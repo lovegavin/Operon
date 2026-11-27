@@ -31,7 +31,7 @@
  ],
  "paper": "Methods（队列/多样性/DA）· Results（多样性/群落）· Discussion（异质性）",
  "operators": {
-  "total": 30,
+  "total": 31,
   "ids": [
    "aggregate",
    "aldex2",
@@ -62,7 +62,8 @@
    "tsallis",
    "unweighted_unifrac",
    "varpart",
-   "weighted_unifrac"
+   "weighted_unifrac",
+   "g_test"
   ]
  },
  "readers_hint": [

@@ -50,7 +50,7 @@
  ],
  "paper": "Methods（队列/预处理/统计）· Results（DE/富集/生存）· Discussion（复现性与批次效应）",
  "operators": {
-  "total": 50,
+  "total": 51,
   "ids": [
    "atac_tss_enrichment",
    "bam_gene_counts",
@@ -101,7 +101,8 @@
    "tmm_normalize",
    "vcf_normalize",
    "vina_dock_batch",
-   "wilcoxon"
+   "wilcoxon",
+   "filter_by"
   ]
  },
  "readers_hint": [

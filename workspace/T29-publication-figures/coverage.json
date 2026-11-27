@@ -27,7 +27,7 @@
  ],
  "paper": "Methods（图形规范）· Results（素材清单）· Discussion（可读性）",
  "operators": {
-  "total": 32,
+  "total": 33,
   "ids": [
    "barnard_test",
    "barplot",
@@ -60,7 +60,8 @@
    "structure_packing_density",
    "uplift_qini_curve",
    "violin",
-   "volcano"
+   "volcano",
+   "ma_plot"
   ]
  },
  "readers_hint": [
