@@ -171,7 +171,9 @@
    "expr": "min(complex_interface_min_distance_angstrom) <= 6.0"
   }
  ],
- "known_gaps": [],
+ "known_gaps": [
+  "已知缺口：与 T01 相同，复合物折叠走 ColabFold multimer_v3 的服务端 MMseqs2 MSA（两条链各一份），不是 AF2 原生 jackhmmer/hhblits a3m；不得把该步骤改写为单序列折叠。"
+ ],
  "assigned_operators": 52,
  "version": 1
 }

@@ -136,7 +136,9 @@
    "expr": "mean(plddt_msa) - mean(plddt_single) > 0"
   }
  ],
- "known_gaps": [],
+ "known_gaps": [
+  "已知缺口：s4 的 MSA 来自 ColabFold 服务端 MMseqs2（联网）；AF2 原生 MSA 可用 `alphafold2_msa_search` 单独产出 a3m 作对照，但当前 colabfold_predict 的 `msa_a3m` 只接受一个文件、且不能与 `partner_fasta` 同时使用，故本线路不把原生 a3m 注入折叠。"
+ ],
  "assigned_operators": 37,
  "version": 1
 }

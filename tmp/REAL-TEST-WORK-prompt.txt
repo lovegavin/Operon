@@ -12,6 +12,29 @@
    用返回的 Bearer token 调 `operon_*` 工具；或直接用已配置好的 `mcp__operon__*` 工具。
 4. `operon_status` 确认 `connected=true`；远端 profile 断开时用 `operon_remote_status(brief=true)` 看清楚再报，**不要**自己 ssh 修。
 
+## 0.5 环境准备（执行者自己做，别等主控）
+
+路线里每个算子都跑在隔离环境里，环境没装好时算子会直接报 `isolated environment '<name>' is not installed`。按下面顺序办：
+
+1. `operon_environments` 看每个环境的 `status`（`ready` / `missing` / `stale`）。
+2. 读本组三个任务的 `route.json`，收集所有算子 id，按下表得到要准备的环境集合：
+   - `alphafold2_*` → `alphafold2`（原生 MSA 需要它；含 jackhmmer/hhblits）
+   - `colabfold_predict` → `colabfold`
+   - `rfdiffusion_design` → `rfdiffusion`
+   - `proteinmpnn_*`、`antibody_cdr_redesign` → `proteinmpnn`
+   - `structure_openmm_*`、`interface_*_energy`、`interface_mmgbsa_delta` → `openmm81`
+   - `flye_assemble`、`align_reads`、`assembly_*`、`atac_*`、`peak_*`、`trnascan_se`、`crispr_array_detect`、`foldseek_*` → `genomics`
+   - `hic_*` → `hic`；`hmmer_*`、`pfam_*`、`rfam_*` → `hmmer`；`vina_*` → `vina310`
+   - `boltz_*` → `boltz`；`openfold_predict` → `openfold`；`antifold_*` → `antifold`
+   - 其余（`sc_*`、`image_*`、`flow_*`、`stats*`、`protein_*`、`structure_*` 通用等）→ `core`
+3. 缺哪个装哪个：`operon_environments_prepare(names=["colabfold","rfdiffusion",...])`。
+   在远端执行时带 `profile_id`；一次装不完就分批装，装完用 `operon_environments` 复查 `status: ready`。
+4. 资源文件：`operon_resources` 看 `missing`；AF2 库用 `operon_resource_link(name="alphafold2", source="<本地 AF2 数据目录>")` 之类挂上，
+   下载型资源用 `operon_resource_download`。资源路径按环境的默认位置，不要自己往算子参数里塞临时路径。
+5. 环境准备失败（网络、conda、权限）= 按 blocked 记录原文错误并回报，**不许**换算子、换数据或改路线绕过。
+
+环境准备属于执行前的准备工作，不是改路线：装好之后严格按 `route.json` 原样执行，`route.json` 一个字节都不许动。
+
 ## 1. 唯一权威：route.json（这是硬约束）
 
 每个任务目录里有一份 `route.json`，它写死了：输入文件、reader、算子、参数、输出、可判定的数值断言（`metrics`）与已知缺口（`known_gaps`）。

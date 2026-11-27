@@ -67,4 +67,4 @@
 4. 未完成项与原因（只列真实原因）
 
 ## 6. 已知缺口（写报告时必须照抄进限制一节）
-- 无
+- 已知缺口：复合物折叠的两条链 MSA 由 ColabFold 服务端 MMseqs2（`msa_host`）分别生成；库内还没有把两条 AF2 原生 a3m（jackhmmer/hhblits）注入 colabfold_batch 的算子，所以复合物折叠不是 AF2 原生 MSA。单链折叠可用 `alphafold2_msa_search` 产出 a3m。

@@ -67,4 +67,4 @@
 4. 未完成项与原因（只列真实原因）
 
 ## 6. 已知缺口（写报告时必须照抄进限制一节）
-- 无
+- 已知缺口：s4 的 MSA 来自 ColabFold 服务端 MMseqs2（联网）；AF2 原生 MSA 可用 `alphafold2_msa_search` 单独产出 a3m 作对照，但当前 colabfold_predict 的 `msa_a3m` 只接受一个文件、且不能与 `partner_fasta` 同时使用，故本线路不把原生 a3m 注入折叠。

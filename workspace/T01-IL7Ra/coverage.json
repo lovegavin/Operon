@@ -267,7 +267,7 @@
   "protein_properties",
   "export_results"
  ],
- "route_sha256": "ce2af3a6ec4e408d91d3e50e35c7dfb45b849ac1ac3d25a0a1bfbf6e99960487",
+ "route_sha256": "4a323d1d28d0e9adff211821ae7db86f83dfaf780c20701af62784b5cf3ba393",
  "executed": [
   {
    "operator": "MmcifReader",

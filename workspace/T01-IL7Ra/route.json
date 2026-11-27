@@ -165,7 +165,9 @@
    "expr": "min(instability_index) < 45.0"
   }
  ],
- "known_gaps": [],
+ "known_gaps": [
+  "已知缺口：复合物折叠的两条链 MSA 由 ColabFold 服务端 MMseqs2（`msa_host`）分别生成；库内还没有把两条 AF2 原生 a3m（jackhmmer/hhblits）注入 colabfold_batch 的算子，所以复合物折叠不是 AF2 原生 MSA。单链折叠可用 `alphafold2_msa_search` 产出 a3m。"
+ ],
  "assigned_operators": 52,
  "version": 1
 }
