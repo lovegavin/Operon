@@ -80,12 +80,28 @@
     "sequences"
    ],
    "params": {
-    "msa_mode": "single_sequence",
+    "msa_mode": "mmseqs2_uniref_env",
+    "msa_host": "https://api.colabfold.com",
+    "partner_fasta": "P43220.fasta",
+    "model_type": "alphafold2_multimer_v3",
     "num_models": 1,
     "sequence_index": 1
    },
    "out": "folds",
-   "check": "每条序列 1 个 PDB + pLDDT 均值"
+   "check": "binder 与伙伴链折成异源二聚体（multimer_v3），输出含 pLDDT 与 ipTM"
+  },
+  {
+   "id": "s6b",
+   "kind": "op",
+   "op": "minibinder_interface",
+   "in_": [
+    "folds"
+   ],
+   "params": {
+    "binder_chain": "A"
+   },
+   "out": "complex_interface",
+   "check": "折叠复合物中 binder 链与非 binder 链的接触数、最小原子间距、界面埋面积"
   },
   {
    "id": "s7",
@@ -97,6 +113,28 @@
    "params": {},
    "out": "developability",
    "check": "输出聚集倾向、净电荷、疏水斑块三类指标"
+  },
+  {
+   "id": "props",
+   "kind": "op",
+   "op": "protein_properties",
+   "in_": [
+    "sequences"
+   ],
+   "params": {},
+   "out": "protein_properties",
+   "check": "给出 GRAVY、等电点、分子量与芳香性"
+  },
+  {
+   "id": "stab",
+   "kind": "op",
+   "op": "protein_instability",
+   "in_": [
+    "sequences"
+   ],
+   "params": {},
+   "out": "protein_instability",
+   "check": "给出 instability index 与 stable 判定"
   },
   {
    "id": "s8",
@@ -127,6 +165,10 @@
   {
    "name": "interface_distance",
    "expr": "min(interface_min_distance_angstrom) <= 6.0"
+  },
+  {
+   "name": "complex_interface_distance",
+   "expr": "min(complex_interface_min_distance_angstrom) <= 6.0"
   }
  ],
  "known_gaps": [],

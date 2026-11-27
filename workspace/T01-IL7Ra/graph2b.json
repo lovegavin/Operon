@@ -1,0 +1,130 @@
+{
+ "schema_version": 2,
+ "name": "T01 IL-7Ra design QC (instability + interface)",
+ "base_dir": "T01-IL7Ra",
+ "runtime": {
+  "execution": {
+   "kind": "ssh",
+   "profile_id": "93d9ed000f3349f3a3496f0d712ca29a"
+  }
+ },
+ "nodes": [
+  {
+   "id": "seq_fa",
+   "kind": "source",
+   "source": {
+    "path": "results/native/proteinmpnn/6cbee49af75344e2a80a704b619adfd8/seqs/structure.fa",
+    "location": {
+     "kind": "local"
+    },
+    "reader": "FastaReader",
+    "args": {
+     "alphabet": "protein"
+    },
+    "dims": [
+     "sequence",
+     "position"
+    ],
+    "labels": {
+     "sequence": "auto",
+     "position": "builtin"
+    }
+   }
+  },
+  {
+   "id": "instability",
+   "kind": "operator",
+   "operator": "protein_instability",
+   "params": {}
+  },
+  {
+   "id": "composition",
+   "kind": "operator",
+   "operator": "protein_composition",
+   "params": {}
+  },
+  {
+   "id": "design_pdb",
+   "kind": "source",
+   "source": {
+    "path": "results/native/rfdiffusion/e44362abd7da49a0a880f4d5dbec7a6c/design_0.pdb",
+    "location": {
+     "kind": "local"
+    },
+    "reader": "PdbReader",
+    "dims": [
+     "atom",
+     "field"
+    ],
+    "labels": {
+     "atom": "auto",
+     "field": "builtin"
+    }
+   }
+  },
+  {
+   "id": "iface",
+   "kind": "operator",
+   "operator": "minibinder_interface",
+   "params": {
+    "binder_chains": "A",
+    "target_chains": "B",
+    "cutoff": 5.0
+   }
+  },
+  {
+   "id": "exp_instability",
+   "kind": "operator",
+   "operator": "export_results",
+   "params": {
+    "format": "csv",
+    "filename": "t01_instability"
+   }
+  },
+  {
+   "id": "exp_seqstats",
+   "kind": "operator",
+   "operator": "export_results",
+   "params": {
+    "format": "csv",
+    "filename": "t01_sequence_stats"
+   }
+  },
+  {
+   "id": "exp_iface",
+   "kind": "operator",
+   "operator": "export_results",
+   "params": {
+    "format": "csv",
+    "filename": "t01_interface"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e1",
+   "source": "seq_fa",
+   "target": "instability"
+  },
+  {
+   "id": "e3",
+   "source": "seq_fa",
+   "target": "composition"
+  },
+  {
+   "id": "e4",
+   "source": "design_pdb",
+   "target": "iface"
+  },
+  {
+   "id": "e5",
+   "source": "instability",
+   "target": "exp_instability"
+  },
+  {
+   "id": "e7",
+   "source": "iface",
+   "target": "exp_iface"
+  }
+ ]
+}

@@ -27,7 +27,10 @@
   "proteinmpnn_design",
   "antibody_numbering_kabat",
   "colabfold_predict",
+  "minibinder_interface",
   "antibody_developability",
+  "protein_properties",
+  "protein_instability",
   "export_results"
  ],
  "figures": [
@@ -223,7 +226,8 @@
   "vhh_length": "all(120 <= len(seq) <= 140 for seq in sequences)",
   "cdr3_length": "all(5 <= cdr3_len <= 20)",
   "plddt_median": "median(plddt) >= 60.0",
-  "interface_distance": "min(interface_min_distance_angstrom) <= 6.0"
+  "interface_distance": "min(interface_min_distance_angstrom) <= 6.0",
+  "complex_interface_distance": "min(complex_interface_min_distance_angstrom) <= 6.0"
  },
  "main_operators": [
   "structure_extract_chain",
@@ -231,8 +235,11 @@
   "proteinmpnn_design",
   "antibody_numbering_kabat",
   "colabfold_predict",
+  "minibinder_interface",
   "antibody_developability",
+  "protein_properties",
+  "protein_instability",
   "export_results"
  ],
- "route_sha256": "f7e9e325b6555d5d2390687fbd90c479317c8bbdb1e2dc01c698bf0a292d2705"
+ "route_sha256": "03b89faa006fd383b57e9f39a77aa6e5128e9974c992267105f9e5d0f7f1b666"
 }

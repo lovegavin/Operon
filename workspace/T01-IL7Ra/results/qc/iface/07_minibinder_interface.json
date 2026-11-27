@@ -1,0 +1,13 @@
+{
+  "binder_chains": [
+    "A"
+  ],
+  "target_chains": [
+    "B"
+  ],
+  "cutoff": 5.0,
+  "min_contacts": 1,
+  "n_binder_residues": 58,
+  "n_interface_residues": 1,
+  "n_atom_contacts": 2
+}

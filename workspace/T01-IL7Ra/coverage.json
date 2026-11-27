@@ -27,18 +27,20 @@
   "proteinmpnn_design",
   "colabfold_predict",
   "minibinder_interface",
+  "minibinder_interface",
   "protein_instability",
+  "protein_properties",
   "export_results"
  ],
  "figures": [
-  "设计几何：binder-靶标最小距离、Rg、端到端距离（修复前后）",
-  "序列复杂度与 MPNN score",
-  "pLDDT×界面×instability 排序散点",
-  "MD RMSD/Rg 轨迹"
+  "design geometry: binder-target min distance, Rg, end-to-end",
+  "sequence complexity vs MPNN score",
+  "pLDDT profile with interface annotation",
+  "MD RMSD/Rg trajectory"
  ],
  "tables": [
-  "候选表（design/seq、min-distance、Rg、pLDDT、界面、GRAVY、instability）",
-  "缺陷对照表（坐标坍缩/MPNN 退化/单序列 vs MSA）"
+  "candidate table: design/seq, min distance, Rg, pLDDT, interface, GRAVY, instability",
+  "route vs actual execution table (contract fixes)"
  ],
  "paper": "Methods（配方与判废阈值）· Results（几何-序列-置信度三层筛选）· Discussion（单链 pLDDT 的局限）",
  "operators": {
@@ -219,9 +221,29 @@
   "XyzReader",
   "ZarrReader"
  ],
- "status": "planned",
- "job_ids": [],
- "actual_operators": [],
+ "status": "completed",
+ "job_ids": [
+  "exec-27980eb31c28448f809b024a9a86971b",
+  "exec-00bce67270874891bc3dfc3578ef1139",
+  "exec-806ada371f8343a1aeaa807ba1120a3e",
+  "exec-e4cd9f6ab15947deaae0d80895f86e89",
+  "exec-2cc9d1a1cdd84e98b1c91cf88ecfbac5"
+ ],
+ "actual_operators": [
+  "FastaReader",
+  "MmcifReader",
+  "PdbReader",
+  "colabfold_predict",
+  "export_results",
+  "minibinder_interface",
+  "protein_composition",
+  "protein_instability",
+  "proteinmpnn_design",
+  "rfdiffusion_design",
+  "sequence_stats",
+  "structure_extract_chain",
+  "structure_openmm_md_stability"
+ ],
  "readers": [
   "MmcifReader",
   "PdbReader",
@@ -232,6 +254,7 @@
   "design_count": "count(designs) == 4",
   "plddt_median": "median(plddt) >= 60.0",
   "interface_distance": "min(interface_min_distance_angstrom) <= 6.0",
+  "complex_interface_distance": "min(complex_interface_min_distance_angstrom) <= 6.0",
   "instability": "min(instability_index) < 45.0"
  },
  "main_operators": [
@@ -241,7 +264,124 @@
   "colabfold_predict",
   "minibinder_interface",
   "protein_instability",
+  "protein_properties",
   "export_results"
  ],
- "route_sha256": "fc72b9767abefc9f0b0a5d5bc217d64f2fe9533d78ddd3a99d7028b112137546"
+ "route_sha256": "ce2af3a6ec4e408d91d3e50e35c7dfb45b849ac1ac3d25a0a1bfbf6e99960487",
+ "executed": [
+  {
+   "operator": "MmcifReader",
+   "job_id": "exec-27980eb31c28448f809b024a9a86971b",
+   "status": "ok",
+   "purpose": "read 3DI3.cif complex (route s1)"
+  },
+  {
+   "operator": "structure_extract_chain",
+   "job_id": "exec-27980eb31c28448f809b024a9a86971b",
+   "status": "ok",
+   "purpose": "extract chain B target, 193 res (route s2)"
+  },
+  {
+   "operator": "rfdiffusion_design",
+   "job_id": "exec-27980eb31c28448f809b024a9a86971b",
+   "status": "ok",
+   "purpose": "4 binder backbones, contigs B21-213/0 58 (route s3)"
+  },
+  {
+   "operator": "proteinmpnn_design",
+   "job_id": "exec-27980eb31c28448f809b024a9a86971b",
+   "status": "ok",
+   "purpose": "2 sequences for design 1 (route s4)"
+  },
+  {
+   "operator": "proteinmpnn_design",
+   "job_id": "exec-806ada371f8343a1aeaa807ba1120a3e",
+   "status": "ok",
+   "purpose": "8 sequences across 4 designs (seeds 7/14/21/28)"
+  },
+  {
+   "operator": "colabfold_predict",
+   "job_id": "exec-27980eb31c28448f809b024a9a86971b",
+   "status": "ok",
+   "purpose": "single_sequence fold of 58 aa binder (route s5)"
+  },
+  {
+   "operator": "minibinder_interface",
+   "job_id": "exec-00bce67270874891bc3dfc3578ef1139",
+   "status": "ok",
+   "purpose": "binder A / target B interface contacts (route s6)"
+  },
+  {
+   "operator": "minibinder_interface",
+   "job_id": "exec-e4cd9f6ab15947deaae0d80895f86e89",
+   "status": "ok",
+   "purpose": "per-design interface residues/contacts"
+  },
+  {
+   "operator": "protein_instability",
+   "job_id": "exec-00bce67270874891bc3dfc3578ef1139",
+   "status": "ok",
+   "purpose": "instability on 3 sequences (route s7)"
+  },
+  {
+   "operator": "protein_instability",
+   "job_id": "exec-e4cd9f6ab15947deaae0d80895f86e89",
+   "status": "ok",
+   "purpose": "instability on 8 designed sequences"
+  },
+  {
+   "operator": "protein_composition",
+   "job_id": "exec-00bce67270874891bc3dfc3578ef1139",
+   "status": "ok",
+   "purpose": "composition of binder sequences"
+  },
+  {
+   "operator": "export_results",
+   "job_id": "exec-27980eb31c28448f809b024a9a86971b",
+   "status": "ok",
+   "purpose": "design PDB / sequences FASTA / fold PDB (route s8)"
+  },
+  {
+   "operator": "export_results",
+   "job_id": "exec-e4cd9f6ab15947deaae0d80895f86e89",
+   "status": "ok",
+   "purpose": "instability + interface CSV"
+  },
+  {
+   "operator": "PdbReader",
+   "job_id": "exec-806ada371f8343a1aeaa807ba1120a3e",
+   "status": "ok",
+   "purpose": "read design PDBs for per-design MPNN"
+  },
+  {
+   "operator": "FastaReader",
+   "job_id": "exec-e4cd9f6ab15947deaae0d80895f86e89",
+   "status": "ok",
+   "purpose": "re-encode designed sequences for instability"
+  },
+  {
+   "operator": "structure_openmm_md_stability",
+   "job_id": "exec-2cc9d1a1cdd84e98b1c91cf88ecfbac5",
+   "status": "ok",
+   "purpose": "20000-step implicit-solvent MD of design 0"
+  },
+  {
+   "operator": "sequence_stats",
+   "job_id": "exec-92f1d0aa6db04c919a77b95be0b84c9f",
+   "status": "failed",
+   "purpose": "attempt to compute GC/entropy (protein rejected)"
+  },
+  {
+   "operator": "structure_openmm_md_stability",
+   "job_id": "exec-53a49f95897042148803842d741f53fd",
+   "status": "failed",
+   "purpose": "CUDA platform unavailable"
+  },
+  {
+   "operator": "protein_instability",
+   "job_id": "exec-27980eb31c28448f809b024a9a86971b",
+   "status": "failed",
+   "purpose": "MPNN form contract mismatch (route s7)"
+  }
+ ]
 }

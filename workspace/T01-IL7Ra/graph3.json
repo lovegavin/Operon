@@ -1,0 +1,219 @@
+{
+ "schema_version": 2,
+ "name": "T01 MPNN 4 designs",
+ "base_dir": "T01-IL7Ra",
+ "nodes": [
+  {
+   "id": "d0",
+   "kind": "source",
+   "source": {
+    "path": "results/native/rfdiffusion/e44362abd7da49a0a880f4d5dbec7a6c/design_0.pdb",
+    "location": {
+     "kind": "local"
+    },
+    "reader": "PdbReader",
+    "dims": [
+     "atom",
+     "field"
+    ],
+    "labels": {
+     "atom": "auto",
+     "field": "builtin"
+    }
+   }
+  },
+  {
+   "id": "m0",
+   "kind": "operator",
+   "operator": "proteinmpnn_design",
+   "params": {
+    "num_seq_per_target": 2,
+    "sampling_temp": "0.1",
+    "design_index": 1,
+    "chains": "A",
+    "device": "cuda",
+    "seed": 7
+   }
+  },
+  {
+   "id": "x0",
+   "kind": "operator",
+   "operator": "export_results",
+   "params": {
+    "format": "fasta",
+    "filename": "t01_seqs_d0"
+   }
+  },
+  {
+   "id": "d1",
+   "kind": "source",
+   "source": {
+    "path": "results/native/rfdiffusion/e44362abd7da49a0a880f4d5dbec7a6c/design_1.pdb",
+    "location": {
+     "kind": "local"
+    },
+    "reader": "PdbReader",
+    "dims": [
+     "atom",
+     "field"
+    ],
+    "labels": {
+     "atom": "auto",
+     "field": "builtin"
+    }
+   }
+  },
+  {
+   "id": "m1",
+   "kind": "operator",
+   "operator": "proteinmpnn_design",
+   "params": {
+    "num_seq_per_target": 2,
+    "sampling_temp": "0.1",
+    "design_index": 1,
+    "chains": "A",
+    "device": "cuda",
+    "seed": 14
+   }
+  },
+  {
+   "id": "x1",
+   "kind": "operator",
+   "operator": "export_results",
+   "params": {
+    "format": "fasta",
+    "filename": "t01_seqs_d1"
+   }
+  },
+  {
+   "id": "d2",
+   "kind": "source",
+   "source": {
+    "path": "results/native/rfdiffusion/e44362abd7da49a0a880f4d5dbec7a6c/design_2.pdb",
+    "location": {
+     "kind": "local"
+    },
+    "reader": "PdbReader",
+    "dims": [
+     "atom",
+     "field"
+    ],
+    "labels": {
+     "atom": "auto",
+     "field": "builtin"
+    }
+   }
+  },
+  {
+   "id": "m2",
+   "kind": "operator",
+   "operator": "proteinmpnn_design",
+   "params": {
+    "num_seq_per_target": 2,
+    "sampling_temp": "0.1",
+    "design_index": 1,
+    "chains": "A",
+    "device": "cuda",
+    "seed": 21
+   }
+  },
+  {
+   "id": "x2",
+   "kind": "operator",
+   "operator": "export_results",
+   "params": {
+    "format": "fasta",
+    "filename": "t01_seqs_d2"
+   }
+  },
+  {
+   "id": "d3",
+   "kind": "source",
+   "source": {
+    "path": "results/native/rfdiffusion/e44362abd7da49a0a880f4d5dbec7a6c/design_3.pdb",
+    "location": {
+     "kind": "local"
+    },
+    "reader": "PdbReader",
+    "dims": [
+     "atom",
+     "field"
+    ],
+    "labels": {
+     "atom": "auto",
+     "field": "builtin"
+    }
+   }
+  },
+  {
+   "id": "m3",
+   "kind": "operator",
+   "operator": "proteinmpnn_design",
+   "params": {
+    "num_seq_per_target": 2,
+    "sampling_temp": "0.1",
+    "design_index": 1,
+    "chains": "A",
+    "device": "cuda",
+    "seed": 28
+   }
+  },
+  {
+   "id": "x3",
+   "kind": "operator",
+   "operator": "export_results",
+   "params": {
+    "format": "fasta",
+    "filename": "t01_seqs_d3"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0a",
+   "source": "d0",
+   "target": "m0"
+  },
+  {
+   "id": "e0b",
+   "source": "m0",
+   "target": "x0"
+  },
+  {
+   "id": "e1a",
+   "source": "d1",
+   "target": "m1"
+  },
+  {
+   "id": "e1b",
+   "source": "m1",
+   "target": "x1"
+  },
+  {
+   "id": "e2a",
+   "source": "d2",
+   "target": "m2"
+  },
+  {
+   "id": "e2b",
+   "source": "m2",
+   "target": "x2"
+  },
+  {
+   "id": "e3a",
+   "source": "d3",
+   "target": "m3"
+  },
+  {
+   "id": "e3b",
+   "source": "m3",
+   "target": "x3"
+  }
+ ],
+ "runtime": {
+  "execution": {
+   "kind": "ssh",
+   "profile_id": "93d9ed000f3349f3a3496f0d712ca29a"
+  }
+ }
+}

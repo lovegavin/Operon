@@ -5,9 +5,10 @@
 4. colabfold_predict
 5. minibinder_interface
 6. protein_instability
-7. export_results
+7. protein_properties
+8. export_results
 
-# 本任务分配算子的余量（45 个，可登记但不得替换主链）
+# 本任务分配算子的余量（44 个，可登记但不得替换主链）
 - alphafold2_batch_predict
 - alphafold2_predict
 - alphafold2_rank_models
@@ -19,7 +20,6 @@
 - primer_design
 - protein_gravy_window
 - protein_nuclear_export_signal
-- protein_properties
 - proteinmpnn_design_cluster
 - proteinmpnn_design_diversity
 - proteinmpnn_design_profile

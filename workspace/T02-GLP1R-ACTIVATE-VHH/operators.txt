@@ -4,8 +4,11 @@
 3. proteinmpnn_design
 4. antibody_numbering_kabat
 5. colabfold_predict
-6. antibody_developability
-7. export_results
+6. minibinder_interface
+7. antibody_developability
+8. protein_properties
+9. protein_instability
+10. export_results
 
 # 本任务分配算子的余量（47 个，可登记但不得替换主链）
 - antifold_design

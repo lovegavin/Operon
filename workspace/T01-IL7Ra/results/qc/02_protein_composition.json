@@ -1,0 +1,28 @@
+{
+  "n_proteins": 3,
+  "skipped_unsupported": 0,
+  "residues": [
+    "A",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "K",
+    "L",
+    "M",
+    "N",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "V",
+    "W",
+    "Y"
+  ],
+  "total_residues": 174,
+  "mean_length": 58.0
+}

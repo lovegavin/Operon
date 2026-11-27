@@ -1,0 +1,108 @@
+{
+  "schema_version": 2,
+  "name": "T01 IL-7Ra minibinder design",
+  "base_dir": "T01-IL7Ra",
+  "memory": {"enabled": true, "auto_spill": true},
+  "runtime": {
+    "execution": {"kind": "ssh", "profile_id": "93d9ed000f3349f3a3496f0d712ca29a"}
+  },
+  "nodes": [
+    {
+      "id": "complex_cif",
+      "kind": "source",
+      "title": "3DI3 complex mmCIF",
+      "source": {
+        "reader": "MmcifReader",
+        "path": "input/3DI3.cif",
+        "dims": ["atom", "field"],
+        "labels": {"atom": "auto", "field": "builtin"},
+        "args": {},
+        "location": {"kind": "local"}
+      }
+    },
+    {
+      "id": "target",
+      "kind": "operator",
+      "operator": "structure_extract_chain",
+      "title": "Extract IL-7Ra chain B",
+      "params": {"chains": "B", "filename": "target_B.pdb", "output": "target"}
+    },
+    {
+      "id": "designs",
+      "kind": "operator",
+      "operator": "rfdiffusion_design",
+      "title": "RFdiffusion binder design (4)",
+      "params": {
+        "contigs": "B21-213/0 58",
+        "num_designs": 4,
+        "design_index": 0,
+        "device": "cuda",
+        "output": "designs"
+      }
+    },
+    {
+      "id": "sequences",
+      "kind": "operator",
+      "operator": "proteinmpnn_design",
+      "title": "ProteinMPNN sequences",
+      "params": {
+        "num_seq_per_target": 2,
+        "sampling_temp": "0.1",
+        "design_index": 1,
+        "chains": "A",
+        "device": "cuda",
+        "output": "sequences"
+      }
+    },
+    {
+      "id": "folds",
+      "kind": "operator",
+      "operator": "colabfold_predict",
+      "title": "ColabFold single-sequence",
+      "params": {
+        "msa_mode": "single_sequence",
+        "num_models": 1,
+        "sequence_index": 1,
+        "output": "folds"
+      }
+    },
+    {
+      "id": "instability",
+      "kind": "operator",
+      "operator": "protein_instability",
+      "title": "Instability index",
+      "params": {"output": "instability"}
+    },
+    {
+      "id": "export_designs",
+      "kind": "operator",
+      "operator": "export_results",
+      "title": "Export design PDBs",
+      "params": {"format": "pdb", "filename": "t01_designs", "output": "export_designs"}
+    },
+    {
+      "id": "export_sequences",
+      "kind": "operator",
+      "operator": "export_results",
+      "title": "Export binder FASTA",
+      "params": {"format": "fasta", "filename": "t01_sequences", "output": "export_sequences"}
+    },
+    {
+      "id": "export_folds",
+      "kind": "operator",
+      "operator": "export_results",
+      "title": "Export folded PDBs",
+      "params": {"format": "pdb", "filename": "t01_folds", "output": "export_folds"}
+    }
+  ],
+  "edges": [
+    {"id": "e1", "source": "complex_cif", "target": "target", "sourceHandle": "out", "targetHandle": "in-0"},
+    {"id": "e2", "source": "target", "target": "designs", "sourceHandle": "out", "targetHandle": "in-0"},
+    {"id": "e3", "source": "designs", "target": "sequences", "sourceHandle": "out", "targetHandle": "in-0"},
+    {"id": "e4", "source": "sequences", "target": "folds", "sourceHandle": "out", "targetHandle": "in-0"},
+    {"id": "e6", "source": "sequences", "target": "instability", "sourceHandle": "out", "targetHandle": "in-0"},
+    {"id": "e7", "source": "designs", "target": "export_designs", "sourceHandle": "out", "targetHandle": "in-0"},
+    {"id": "e8", "source": "sequences", "target": "export_sequences", "sourceHandle": "out", "targetHandle": "in-0"},
+    {"id": "e9", "source": "folds", "target": "export_folds", "sourceHandle": "out", "targetHandle": "in-0"}
+  ]
+}

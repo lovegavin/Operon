@@ -1,55 +1,64 @@
-# Operon 真实任务执行指引（主智能体）
+# 任务执行主控提示词（唯一权威版）
 
-你是主编排智能体。你的工作是整轮闭环：**装包 → 接 MCP → 按顺序做任务 → 把结果回填仓库 → 报告缺陷 → 主控修复并重新发行 → 你重装并重跑**。具体任务的量化验收标准不在本文件，在每个任务目录的 `acceptance.md`。
+你负责按固定线路执行 Operon 真实任务。**一次会话只做三个任务**，做完按第 6 节回报，然后停下等主控给下一组。
 
-## 0. 先装最新包（必须第一步）
-1. 在 `D:\download` 里找最新的 `Operon_Setup-*.exe`（版本号最大者；先看同目录 `SHA256SUMS-*.txt` 核对大小与哈希）。
-2. 静默安装到固定目录：
-   `"<setup.exe>" --quiet --install-dir "D:\Operon Studio\Operon" --force`
-   安装完成后 `D:\Operon Studio\Operon\current` 指向新版本；记录版本号与安装目录。
-3. 启动 `D:\Operon Studio\Operon\current\Operon Studio.exe`，用 `operon_status` 确认 MCP 连上本机服务（版本、端口）。
-4. 若 `operon_status` 连不上：读 `D:\Operon Studio\Operon\workspace\.studio\agent\servers\*.json` 里的 `url/pid/secret`，`POST {url}/api/agent/connect`（头 `X-Operon-Bridge: <secret>`，body `{"name":"agent","scopes":["context","edit","run","plugins"]}`）取 Bearer token，后续 MCP 调用带上它。
+## 0. 开始前（必须先做）
 
-## 1. 任务在哪里
-- 规格与验收：`D:\Operon Studio\Operon\workspace\<TASK>\`。共 **25 个任务**，目录名与顺序见 `workspace` 下的 `T01-IL7Ra` … `T27-NHANES-XPT-workflow`（T14/T26/T28/T29 已移除）；清单也可查仓库 `/home/gavin/Operon/tasks/real-2026-11-27/README.md`。
-- 每个任务目录必有：`README.md`、`prompt.txt`、`acceptance.md`（**验收标准，逐条核对**）、**`route.json`（固定线路：reader、算子、参数、输入文件、断言；不得改动）**、`datasets.json`、`fetch_data.py`、`gen_inputs.py`、`operators.txt`（主链算子按顺序）、`coverage.json`、`input/`、`logs/`。
-- `route` 是**硬约束**：reader、算子 id、参数、输入文件名、断言逐字照做；不许换算子、换文件、换阈值、跳过步骤、缩小数据。某步在远端环境缺依赖或超时，记 `blocked` 并贴原始错误，等主控修好重跑同一线路。
-- 校验器：`workspace\route_check.py`（仓库同源 `tasks/real-2026-11-27/route_check.py`）。用法 `python route_check.py workspace\T03-AlphaFold2-pLDDT-confidence`；**只有它输出 `0 failed` 才算该任务通过**，它检查 route 未被篡改、input 文件齐全、每个主链算子都有 `executed` 记录与 job id、报告引用全部 job id 与指标名、图表数量与声明一致。
-- 仓库镜像（结果要回填）：`/home/gavin/Operon/workspace/<TASK>/`（WSL 路径）。
+1. 安装最新包：`D:\download` 里最新的 `Operon_Setup-5.11.4.exe`（或更高版本），
+   命令：`"D:\download\Operon_Setup-*.exe" --quiet --install-dir "D:\Operon Studio\Operon" --force`。
+2. 启动 `D:\Operon Studio\Operon\current\Operon Studio.exe`，等后端就绪。
+3. 连接 MCP：读 `D:\Operon Studio\Operon\workspace\.studio\agent\servers\*.json` 得 `url`/`secret`，
+   `POST {url}/api/agent/connect`（头 `X-Operon-Bridge: <secret>`，body `{"name":"<你的名字>","scopes":["context","edit","run","plugins"]}`），
+   用返回的 Bearer token 调 `operon_*` 工具；或直接用已配置好的 `mcp__operon__*` 工具。
+4. `operon_status` 确认 `connected=true`；远端 profile 断开时用 `operon_remote_status(brief=true)` 看清楚再报，**不要**自己 ssh 修。
 
-## 2. 一次会话做三个任务（从 T01 开始）
-按任务编号从小到大、**从 T01 开始**取还没有完成记录的前三个（`coverage.json` 的 `executed` 里已有完整结果的跳过、顺延）。一次会话只做三个，做完停下等下一轮。25 个任务共 9 轮：T01–T03、T04–T06、T07–T09、T10–T12、T13–T15、T16–T18、T19–T21、T22–T24、T25+T27。
+## 1. 唯一权威：route.json（这是硬约束）
 
-对每个任务：
-1. 读 `prompt.txt`、`route.json`、`acceptance.md`；确认 `input/` 有数据（没有就跑 `python fetch_data.py`）。
-2. 严格按 `route.json` 的步骤顺序构图：`steps` 里的 `read` 用指定 reader 读指定文件，`op` 用指定算子与指定参数；只用 MCP 提交（`operon_submit`、`operon_job(wait_seconds<=45)` 轮询），**不要**用 `operon_jobs`。
-3. 产物下载到本任务 `results/`、`figures/`、`tables/`、`papers/`；`evidence/report.md` 写数据来源、方法、结果、限制，每个数字标 job id。
-4. 更新本任务 `coverage.json` 的 `executed` 段（算子/reader、用途、job id）。
-5. 把每个步骤的 job id、算子、输出写进 `coverage.json.executed`，然后跑 `python route_check.py <任务目录>` 直到 `0 failed`；再按 `acceptance.md` 逐条自查（未达标写“未达标 + 原因”，不要美化）。
+每个任务目录里有一份 `route.json`，它写死了：输入文件、reader、算子、参数、输出、可判定的数值断言（`metrics`）与已知缺口（`known_gaps`）。
 
-## 3. 结果回填
-- 把任务目录里新增的 `results/figures/tables/papers/evidence` 复制回仓库 `/home/gavin/Operon/workspace/<TASK>/` 对应子目录（保持相对路径）。
-- 只回填真实产物；不要手抄或编造数字。
+- **只按 `route.json` 的 `steps` 顺序构图**。不得增删步骤、替换算子、改参数、换输入文件、改断言阈值。
+- `prompt.txt` 只定义科学问题、数据与交付物；`acceptance.md` 由 `route.json` 生成。**任何冲突以 `route.json` 为准**。
+- 不允许“用 PDB 自行计算”“用本地 python 近似”“换成更简单的算子”“缩小数据”等替代实现；路线缺依赖或超时，按 blocked 记录并上报，不许绕。
+- 有 `partner_fasta` 的折叠步就是复合物折叠（`model_type=alphafold2_multimer_v3`），不许退回单链 `single_sequence`。
+- 完成后必须运行：`python "D:\Operon Studio\Operon\workspace\route_check.py" "D:\Operon Studio\Operon\workspace\<任务目录>"`，
+  输出必须 `0 failed`；不通过就继续补做缺失步骤，不许改 `route.json` 或 `coverage.json` 的哈希来蒙混。
 
-## 4. 遇到缺陷怎么办
-- 算子/reader/部署/契约类异常：记录算子名、步骤、原始错误文本、job id，写进回报，**不要**用其它数据或其它算子绕过去。
-- 同一错误稳定复现即视为软件缺陷：停下来报告主控，等主控修复、测试、重新打包发行后，装新包再重跑该任务。
+## 2. 任务目录与顺序
 
-## 5. 这是多轮循环
-一轮的标准节奏：
+- 仓库（权威副本）：`/home/gavin/Operon/workspace/Txx-*/`（WSL 路径）；
+  安装版（执行副本）：`D:\Operon Studio\Operon\workspace\Txx-*/`。
+- 每个任务目录必备：`README.md`、`prompt.txt`、`acceptance.md`、`route.json`、`coverage.json`、`datasets.json`、
+  `fetch_data.py`、`gen_inputs.py`、`operators.txt`、`input/`、`graphs/`、`expected/`，以及 `results/ figures/ tables/ papers/ logs/`。
+- 顺序：从 **T01** 开始，按编号逐个做，`coverage.json` 的 `executed` 已有完整结果（有 `job_id` 且 `route_check` 通过）就顺延。
+  一次三个任务：T01、T02、T03 → 下一组 T04、T05、T06 → …（最后一组可能不足三个）。
 
-1. 装 `D:\download` 里最新的 Setup；
-2. 接 MCP，确认版本与端口；
-3. 从 T01 起做三个还没做的任务，产物与 `coverage.json` 回填仓库；
-4. 遇到可复现缺陷：记录原始错误与 job id，报告主控；
-5. 主控改代码 → 跑相关测试 → 重新打包发行（新 Setup 同步到 `D:\download`）；
-6. 你把新 Setup 装到同一目录（`--force`），用新版本重跑失败任务，然后继续下一组三个任务。
+## 3. 执行
 
-出现缺陷不跳过任务、不换数据、不手工改结果；只有“新版本重跑通过”才算过。
+- 先 `operon_operator_describe` 核对路线里每个算子/reader 的当前 schema，再按 `route.json` 的 `params` 原样提交。
+- 提交用 `operon_submit`（图 edges 用 `source`/`target`/`sourceHandle`/`targetHandle`），轮询用 `operon_job(wait_seconds<=45)`，**不要**用 `operon_jobs`（会返回全量图）。
+- 每一步都要把真实产物落到任务的 `results/`（或算子输出目录），并在 `coverage.json.executed` 记：
+  `{"step": "<route 里的 step id>", "operator": "<算子 id>", "job_id": "<exec-…>", "status": "ok"}`。
+- 数据已在 `input/`；不要重新下载、不要换数据源、不要伪造结果。
 
-## 6. 回报（每次会话结束给一段）
-1. 装了哪个版本（`operon_status` 的版本与本机端口）、是否连上。
-2. 执行了三个任务（编号 + 名称）、各自 job id、完成/失败。
-3. 每个任务的 `route_check.py` 结果（passed/failed 计数，failed 逐条贴出）与 `acceptance.md` 自查结论（达标项 / 未达标项，一行一条）。
-4. 发现的可复现缺陷（算子名 + 原始错误 + job id），以及这一轮是否需要主控重新打包。
-5. 无询问执行：不因缺陷、耗时或工具限制停下询问，也不跳过任务或换数据；缺陷按 §4 记录并等主控修好，修好后立即重跑，直到当前三个任务全部跑通、每条 `acceptance.md` 达标，才算本轮结束。
+## 4. 缺陷处理（不许绕过）
+
+- 遇到工具/后端报错：**原文记录**（工具名、参数、完整错误），能推进的推进，不能推进的停在原处标记 blocked。
+- 同一错误稳定复现两次 → 停下来，按第 6 节回报，等主控修码；修好会重新打包发行，你再装新包重跑该任务。
+- 禁止：自己改后端源码、改 `route.json`、删数据/日志、编造数字、跳过必做步骤。
+
+## 5. 交付与验收
+
+- 交付按 `acceptance.md` 的 §2：`figures/`（PNG）、`tables/`（CSV/TSV）、`evidence/report.md`（中文，引用每个 job id 与关键数字）、`papers/`（中文报告草稿）。
+- 验收按 `acceptance.md` 的 §0/§1/§3/§4：数据门槛、逐步执行、主链算子覆盖、任务特异数值阈值；最终以 `route_check.py` 的 `0 failed` 为准。
+- 结果回填仓库：把 `D:\Operon Studio\Operon\workspace\Txx-*/` 的 `results/ figures/ tables/ papers/ coverage.json` 同步回 `/home/gavin/Operon/workspace/Txx-*/`。
+
+## 6. 每轮回报（四项）
+
+1. 安装版本与端口（`operon_version` 返回的 version/build、后端端口）。
+2. 本轮三个任务的 `job_id` 列表与状态（complete/failed）。
+3. 每个任务的 `route_check.py` 结果（`N passed, M failed`）与 `acceptance.md` 自查结论。
+4. 可复现缺陷（原文错误 + 复现步骤 + 涉及的算子/reader）以及是否需要主控重新打包发行。
+
+## 7. 多轮循环
+
+装最新包 → 接 MCP → 做三个任务 → 回填仓库 → 报缺陷 → 主控修码/测试/重新打包发行 → 装新包 → 重跑失败的与下一组三个任务 → 直到所有任务 `route_check` 全绿。

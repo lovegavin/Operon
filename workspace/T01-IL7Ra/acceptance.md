@@ -19,10 +19,12 @@
 2. `structure_extract_chain` 输入 `complex_cif`，参数 `{"chain": "B"}`，输出 `target`；断言：target 为 B 链 21–213 的蛋白坐标，原子数 1400–1700
 3. `rfdiffusion_design` 输入 `target`，参数 `{"contigs": "B21-213/0 58", "design_index": 0, "num_designs": 4}`，输出 `designs`；断言：得到 4 个 58 aa binder 骨架，且每个骨架与 target 最小原子间距 ≤ 6 Å
 4. `proteinmpnn_design` 输入 `designs`，参数 `{"design_index": 1, "num_seq_per_target": 2, "sampling_temp": "0.1"}`，输出 `sequences`；断言：每个设计 2 条序列，序列长度 58
-5. `colabfold_predict` 输入 `sequences`，参数 `{"msa_mode": "single_sequence", "num_models": 1, "sequence_index": 1}`，输出 `folds`；断言：每条序列得到 1 个 PDB 与 pLDDT 均值
-6. `minibinder_interface` 输入 `complex_cif`、`designs`，参数 `{"binder_chain": "B"}`，输出 `interface_metrics`；断言：输出界面接触数、最小原子间距、界面埋面积三列
-7. `protein_instability` 输入 `sequences`，参数 `{}`，输出 `instability`；断言：每条序列一个 instability_index 与 stable 标记
-8. `export_results` 输入 `folds`、`sequences`、`designs`，参数 `{}`，输出 `exports`；断言：导出 4 个设计 PDB + 4 个 FASTA + 8 个折叠 PDB
+5. `colabfold_predict` 输入 `sequences`，参数 `{"model_type": "alphafold2_multimer_v3", "msa_host": "https://api.colabfold.com", "msa_mode": "mmseqs2_uniref_env", "num_models": 1, "partner_fasta": "P16871.fasta", "sequence_index": 1}`，输出 `folds`；断言：binder 与伙伴链折成异源二聚体（multimer_v3），输出含 pLDDT 与 ipTM
+6. `minibinder_interface` 输入 `folds`，参数 `{"binder_chain": "A"}`，输出 `complex_interface`；断言：折叠复合物中 binder 链与非 binder 链的接触数、最小原子间距、界面埋面积
+7. `minibinder_interface` 输入 `complex_cif`、`designs`，参数 `{"binder_chain": "B"}`，输出 `interface_metrics`；断言：输出界面接触数、最小原子间距、界面埋面积三列
+8. `protein_instability` 输入 `sequences`，参数 `{}`，输出 `instability`；断言：每条序列一个 instability_index 与 stable 标记
+9. `protein_properties` 输入 `sequences`，参数 `{}`，输出 `protein_properties`；断言：给出 GRAVY、等电点、分子量与芳香性
+10. `export_results` 输入 `folds`、`sequences`、`designs`，参数 `{}`，输出 `exports`；断言：导出 4 个设计 PDB + 4 个 FASTA + 8 个折叠 PDB
 
 允许的偏差只有两种：①同一算子的可选参数按 `route.json` 给出值使用；②某步在远端环境缺少依赖时，记为 `blocked` 并贴原始错误，等主控修复后重跑同一线路。**不得**换算子、换文件、换阈值、跳过步骤。
 
@@ -31,6 +33,7 @@
 - `design_count`：`count(designs) == 4`
 - `plddt_median`：`median(plddt) >= 60.0`
 - `interface_distance`：`min(interface_min_distance_angstrom) <= 6.0`
+- `complex_interface_distance`：`min(complex_interface_min_distance_angstrom) <= 6.0`
 - `instability`：`min(instability_index) < 45.0`
 
 ## 2. 交付门槛
@@ -49,7 +52,7 @@
 - Methods（配方与判废阈值）· Results（几何-序列-置信度三层筛选）· Discussion（单链 pLDDT 的局限）
 
 ## 3. 覆盖门槛
-- 主链算子 7 个必须全部真实调用（见上表）；本任务共分配 52 个算子，其余算子可在覆盖时登记，但**不得替换主链算子**。
+- 主链算子 8 个必须全部真实调用（见上表）；本任务共分配 52 个算子，其余算子可在覆盖时登记，但**不得替换主链算子**。
 - 在 `coverage.json` 的 `executed` 段登记每个实际调用（算子/reader、job id、用途、成功或失败）。
 
 ## 4. 任务特异门槛

@@ -22,25 +22,11 @@
 - 无预生成骨架，需要自己跑 RFdiffusion。
 
 ## 路线（按顺序）
-1. **读入**：`operon_operator_describe` 确认 `MmcifReader`、`structure_extract_chain`、
-   `rfdiffusion_design`、`proteinmpnn_design`、`colabfold_predict`、`export_results`、
-   `protein_properties`、`protein_instability` 的参数与端口。
-2. **靶标准备**：`MmcifReader` 读 6X18 → `structure_extract_chain`(chains=`F`) → 校验坐标离散度
-   （不得全为 1.0），导出 PDB；随后把该 PDB 中的坐标统计（最小/最大值、CA-CA 距离均值）写进日志。
-3. **骨架生成**：`rfdiffusion_design`，`contigs="F38-138/0 58"`、`num_designs=4`、`design_index=0`，
-   等待作业完成后导出 4 个 design PDB，并检查每条 binder 与靶标的最小重原子距离（应 < 6 Å）。
-4. **序列设计**：对 4 条骨架各跑 `proteinmpnn_design`：
-   `device=cpu`、`chains=A`、`num_seq_per_target=2`、`sampling_temp` 分别 0.1 与 0.2、`seed` 7/14/21/28。
-   期望 8 条 58 aa 序列。
-5. **复杂度筛查**：任一残基占比 >35% 或 ≥8 连续相同残基 → 判废并记录原因。
-6. **单链折叠**：`colabfold_predict`（`msa_mode=single_sequence`、`num_models=1`、`num_recycles=1`），
-   记录 pLDDT（PDB 的 CA B-factor 均值）。
-7. **复合物折叠（必做）**：把 binder 序列与 6X18 链 F 38–138 序列写成两记录 FASTA，
-   折成复合物，记录 ipTM、界面残基、界面面积（8 Å 内重原子对，注明计算方法）。
-8. **理化与排序**：`protein_properties` + `protein_instability`；候选表字段同 T01：
-   design / seq / 长度 / 最大残基占比 / pLDDT / ipTM / 界面残基 / GRAVY / instability / 判定。
-9. **交付**：FASTA、PDB、`candidates.csv`、图（pLDDT vs ipTM、复杂度、Top 候选界面）、中文报告，
-   写入仓库 `workspace/T02-GLP1R-ACTIVATE-VHH/`。
+本任务的执行线路**只有一条**，已冻结在同目录 `route.json`（输入文件、reader、算子、参数、输出与数值断言逐条写死）。
+
+- 按 `route.json` 的 `steps` 顺序构图，**不得**增删步骤、替换算子、改参数、换输入文件或改断言阈值。
+- 本文件只定义科学问题、数据与交付物；任何步骤层面的冲突以 `route.json` 为准。
+- 完成后必须让 `workspace\route_check.py <任务目录>` 输出 `0 failed`；缺依赖或超时按 blocked 记录，不得绕过。
 
 ## 验收门槛
 本任务的量化门槛不在本文件：见同目录 `acceptance.md`（数据、分析、交付、覆盖、任务特异门槛、回报格式）。逐条核对，每条都要有证据（文件路径、job id、数字）。
