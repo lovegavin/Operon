@@ -1,26 +1,49 @@
 [
  {
-  "name": "PDB 1UBQ",
+  "name": "Ubiquitin crystal structure 1UBQ",
   "url": "https://files.rcsb.org/download/1UBQ.pdb",
   "format": "PDB",
-  "size": "80 KB",
-  "license": "PDB CC0",
-  "citation": "Vijay-Kumar 1987"
+  "size": "77 KB",
+  "bytes": 78570,
+  "license": "public domain / open",
+  "note": "RCSB PDB; 76-residue ubiquitin, 1.8 A X-ray; pLDDT proxy comparison target."
  },
  {
-  "name": "PDB 1L2Y",
+  "name": "Trp-cage NMR structure 1L2Y",
   "url": "https://files.rcsb.org/download/1L2Y.pdb",
   "format": "PDB",
-  "size": "960 KB",
-  "license": "PDB CC0",
-  "citation": "Neidigh 2002"
+  "size": "937 KB",
+  "bytes": 959202,
+  "license": "public domain / open",
+  "note": "RCSB PDB; 20-residue miniprotein, 38-model NMR ensemble."
  },
  {
-  "name": "PDB 3DI3",
+  "name": "Interleukin-7 structure 3DI3",
   "url": "https://files.rcsb.org/download/3DI3.cif",
   "format": "mmCIF",
-  "size": "313 KB",
-  "license": "PDB CC0",
-  "citation": "RCSB"
+  "size": "306 KB",
+  "bytes": 312813,
+  "license": "public domain / open",
+  "note": "RCSB PDB mmCIF; 3.0 A X-ray structure for a second confidence benchmark."
+ },
+ {
+  "name": "Ubiquitin sequence 1UBQ",
+  "url": "https://www.rcsb.org/fasta/entry/1UBQ",
+  "format": "FASTA",
+  "size": "123 B",
+  "bytes": 123,
+  "license": "public domain / open",
+  "note": "RCSB sequence FASTA for 1UBQ (files.rcsb.org/download/*.fasta is 404; .fasta appended by filename override).",
+  "filename": "1UBQ.fasta"
+ },
+ {
+  "name": "Interleukin-7 sequence 3DI3",
+  "url": "https://www.rcsb.org/fasta/entry/3DI3",
+  "format": "FASTA",
+  "size": "502 B",
+  "bytes": 502,
+  "license": "public domain / open",
+  "note": "RCSB sequence FASTA for 3DI3 (multi-chain construct).",
+  "filename": "3DI3.fasta"
  }
 ]

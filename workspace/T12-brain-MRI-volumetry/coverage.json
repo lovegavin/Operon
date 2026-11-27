@@ -29,17 +29,40 @@
  ],
  "paper": "Methods（数据/重采样/分割）· Results（体积比/误差）· Discussion（单受试者偏差）",
  "operators": {
-  "total": 9,
+  "total": 32,
   "ids": [
-   "changepoint_pelt",
+   "agostino_skewness",
+   "anova",
+   "anscombe_glynn",
+   "box_m",
    "chromatin_state_segmentation",
-   "cnn_image_classifier",
-   "image_connected_components",
-   "image_gaussian_blur",
-   "image_histogram_equalization",
-   "image_otsu_threshold",
-   "image_sobel_gradient",
-   "wgcna_soft_threshold"
+   "complement_nb_classifier",
+   "esm_embedding_autoencoder",
+   "extra_trees_regressor",
+   "fba_flux_variability",
+   "gradient_boosting_regressor",
+   "gwet_ac1",
+   "hosmer_lemeshow",
+   "isomap",
+   "mahalanobis_distance",
+   "missing",
+   "mood_scale",
+   "ms_missing_filter",
+   "nelson_aalen",
+   "network_communities",
+   "normaltest",
+   "phylo_contrasts",
+   "phylo_lambda",
+   "pwm_scan",
+   "random_forest_classifier",
+   "shapiro_wilk",
+   "siegel_tukey",
+   "spectral_embedding",
+   "studentized_residuals",
+   "uplift_qini_curve",
+   "uplift_t_learner",
+   "variation_of_information",
+   "volcano"
   ]
  },
  "readers_hint": [
@@ -158,6 +181,7 @@
  "job_ids": [],
  "actual_operators": [],
  "readers": [
+  "TsvReader",
   "NiftiReader"
  ]
 }

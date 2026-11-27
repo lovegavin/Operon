@@ -10,6 +10,7 @@ import gzip
 import json
 import os
 import sys
+import tarfile
 import urllib.request
 
 UA = {"User-Agent": "Mozilla/5.0 (compatible; operon-fetch/1.0)"}
@@ -65,6 +66,22 @@ def download(ds, outdir, force):
         os.remove(dest)
     part = dest + ".part"
     have = os.path.getsize(part) if os.path.exists(part) else 0
+    if ds.get("tail_bytes") and part and os.path.exists(part) and have == expect:
+        os.replace(part, dest)
+        print("   exists (tail): %s %d bytes" % (os.path.basename(dest), have))
+        return
+    if ds.get("tail_bytes") and not (os.path.exists(dest) and not force):
+        n = int(ds["tail_bytes"])
+        hreq = urllib.request.Request(ds["url"], headers=dict(UA, Range="bytes=0-4000"))
+        with urllib.request.urlopen(hreq, timeout=120) as hr:
+            header = hr.read().split(b"\n")[0] + b"\n"
+        treq = urllib.request.Request(ds["url"], headers=dict(UA, Range="bytes=-%d" % n))
+        with urllib.request.urlopen(treq, timeout=300) as tr:
+            body = tr.read()
+        body = body[body.find(b"\n") + 1:]
+        with open(part, "wb") as fh:
+            fh.write(header); fh.write(body)
+        print("   tail slice: %d bytes of rows + 1 header line" % len(body))
     limit = ds.get("range_bytes")
     if limit and have >= int(limit):
         print("   reslicing from local prefix (%d bytes)" % have)
@@ -76,12 +93,15 @@ def download(ds, outdir, force):
             req.add_header("Range", "bytes=%d-" % have)
         if have:
             print("   resuming %s at %d bytes" % (label, have))
-        with urllib.request.urlopen(req, timeout=180) as resp, open(part, "ab" if have else "wb") as fh:
-            if have and resp.status != 206:
-                fh.close()
-                os.remove(part)
-                have = 0
-                fh = open(part, "wb")
+        resp = urllib.request.urlopen(req, timeout=180)
+        if have and resp.status != 206:
+            # Server ignored the Range header: restart in place, never unlink an
+            # open .part (that would keep writing to a deleted inode).
+            have = 0
+            fh = open(part, "wb")
+        else:
+            fh = open(part, "ab" if have else "wb")
+        with resp, fh:
             while True:
                 chunk = resp.read(CHUNK)
                 if not chunk:
@@ -99,6 +119,15 @@ def download(ds, outdir, force):
             with open(part, "r+b") as fh:
                 fh.truncate(end)
         got = end
+    if ds.get("tar_members"):
+        with tarfile.open(part, "r:gz") as tf:
+            for member, out_name in ds["tar_members"].items():
+                data = tf.extractfile(member).read()
+                with open(os.path.join(outdir, out_name), "wb") as dst:
+                    dst.write(data)
+                print("   extracted: %s %d bytes" % (out_name, len(data)))
+        os.remove(part)
+        return
     if ds.get("gzip_decode"):
         with gzip.open(part, "rb") as src, open(dest, "wb") as dst:
             dst.write(src.read())

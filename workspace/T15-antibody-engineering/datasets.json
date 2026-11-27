@@ -1,38 +1,64 @@
 [
  {
-  "name": "PDB 1HZH (human IgG1 b12)",
-  "url": "https://files.rcsb.org/download/1HZH.pdb",
+  "name": "PDB 1HZH (intact human IgG1 antibody)",
   "filename": "1HZH.pdb",
+  "url": "https://files.rcsb.org/download/1HZH.pdb",
   "format": "PDB",
-  "size": "950 KB",
-  "license": "PDB CC0",
-  "citation": "Saphire et al. 2001"
+  "bytes": 950778,
+  "size": "0.95 MB",
+  "license": "PDB open access",
+  "citation": "1HZH, Saphire et al. 2001"
  },
  {
   "name": "PDB 1IGT (intact mouse IgG2a)",
-  "url": "https://files.rcsb.org/download/1IGT.pdb",
   "filename": "1IGT.pdb",
+  "url": "https://files.rcsb.org/download/1IGT.pdb",
   "format": "PDB",
-  "size": "1.2 MB",
-  "license": "PDB CC0",
-  "citation": "Harris et al. 1997"
+  "bytes": 1143639,
+  "size": "1.14 MB",
+  "license": "PDB open access",
+  "citation": "1IGT, Harris et al. 1998"
  },
  {
-  "name": "PDB 1N8Z (trastuzumab Fab / HER2)",
-  "url": "https://files.rcsb.org/download/1N8Z.pdb",
+  "name": "PDB 1N8Z (Fab HER2/trastuzumab)",
   "filename": "1N8Z.pdb",
+  "url": "https://files.rcsb.org/download/1N8Z.pdb",
   "format": "PDB",
-  "size": "4 MB",
-  "license": "PDB CC0",
-  "citation": "Cho et al. 2003"
+  "bytes": 703809,
+  "size": "0.70 MB",
+  "license": "PDB open access",
+  "citation": "1N8Z, Cho et al. 2003"
  },
  {
-  "name": "PDB 3HFM (HyHEL-10 Fab / lysozyme)",
-  "url": "https://files.rcsb.org/download/3HFM.pdb",
+  "name": "PDB 3HFM (Fab HyHEL-10/lysozyme)",
   "filename": "3HFM.pdb",
+  "url": "https://files.rcsb.org/download/3HFM.pdb",
   "format": "PDB",
-  "size": "1.5 MB",
-  "license": "PDB CC0",
-  "citation": "Braden et al. 1994"
+  "bytes": 390825,
+  "size": "0.39 MB",
+  "license": "PDB open access",
+  "citation": "3HFM"
+ },
+ {
+  "name": "mmCIF 1HZH",
+  "filename": "1HZH.cif",
+  "url": "https://files.rcsb.org/download/1HZH.cif",
+  "format": "mmCIF",
+  "bytes": 1125841,
+  "size": "1.13 MB",
+  "license": "PDB open access",
+  "citation": "1HZH",
+  "note": "same structure in the PDBx/mmCIF format used by MmcifReader"
+ },
+ {
+  "name": "RCSB FASTA 1HZH",
+  "filename": "1HZH.fasta",
+  "url": "https://www.rcsb.org/fasta/entry/1HZH",
+  "format": "FASTA",
+  "bytes": 864,
+  "size": "864 B",
+  "license": "PDB open access",
+  "citation": "1HZH sequence",
+  "note": "chain sequences in FASTA for the numbering/developability step"
  }
 ]

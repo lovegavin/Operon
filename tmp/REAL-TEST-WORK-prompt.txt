@@ -11,12 +11,12 @@
 4. 若 `operon_status` 连不上：读 `D:\Operon Studio\Operon\workspace\.studio\agent\servers\*.json` 里的 `url/pid/secret`，`POST {url}/api/agent/connect`（头 `X-Operon-Bridge: <secret>`，body `{"name":"agent","scopes":["context","edit","run","plugins"]}`）取 Bearer token，后续 MCP 调用带上它。
 
 ## 1. 任务在哪里
-- 规格与验收：`D:\Operon Studio\Operon\workspace\<TASK>\`，`<TASK>` 从 `T01-IL7Ra` 起，直到 `T29-publication-figures`。
-- 每个任务目录必有：`README.md`、`prompt.txt`（本任务角色与交付）、`acceptance.md`（**验收标准，逐条核对**）、`datasets.json`、`fetch_data.py`、`gen_inputs.py`、`operators.txt`、`graphs/`、`expected/`、`input/`、`logs/`。
+- 规格与验收：`D:\Operon Studio\Operon\workspace\<TASK>\`。共 **25 个任务**，目录名与顺序见 `workspace` 下的 `T01-IL7Ra` … `T27-NHANES-XPT-workflow`（T14/T26/T28/T29 已移除）；清单也可查仓库 `/home/gavin/Operon/tasks/real-2026-11-27/README.md`。
+- 每个任务目录必有：`README.md`、`prompt.txt`（本任务角色与交付）、`acceptance.md`（**验收标准，逐条核对**）、`datasets.json`、`fetch_data.py`、`gen_inputs.py`、`operators.txt`、`coverage.json`、`input/`、`logs/`；`graphs/` 与 `expected/` 只有在已有的任务（目前 T01/T02）里才有，其余任务由你按 `operators.txt` 与 `acceptance.md` 用 MCP 自行构图并保存到本任务 `graphs/`。
 - 仓库镜像（结果要回填）：`/home/gavin/Operon/workspace/<TASK>/`（WSL 路径）。
 
 ## 2. 一次会话做三个任务（从 T01 开始）
-按任务编号从小到大、**从 T01 开始**取还没有完成记录的前三个（`coverage.json` 的 `executed` 里已有完整结果的跳过、顺延）。一次会话只做三个，做完停下等下一轮。
+按任务编号从小到大、**从 T01 开始**取还没有完成记录的前三个（`coverage.json` 的 `executed` 里已有完整结果的跳过、顺延）。一次会话只做三个，做完停下等下一轮。25 个任务共 9 轮：T01–T03、T04–T06、T07–T09、T10–T12、T13–T15、T16–T18、T19–T21、T22–T24、T25+T27。
 
 对每个任务：
 1. 读 `prompt.txt` 与 `acceptance.md`；确认 `input/` 有数据（没有就跑 `python fetch_data.py`）。

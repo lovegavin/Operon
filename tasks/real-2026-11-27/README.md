@@ -1,50 +1,37 @@
-# 真实任务评估集（29 个任务）
+# Real evaluation tasks
 
-T01–T29 共 29 个真实任务，**任务工作目录在 `workspace/<TASK>/`**，本目录只保留索引。
+- tasks: **25**
+- operators: **1074 distinct / 1079 assignments** (mean 43.2 per task, range 28–52)
+- readers: **65 assignments** (mean 2.60 per task, range 0–5)
 
-## 目录约定
+Every task has real inputs under `input/`; the readers listed for a task are exactly the ones that parse those files. Five design operators are shared by T01 and T02 because both graphs use them.
 
-- `workspace/T01-IL7Ra` … `workspace/T29-publication-figures`
-- 每个任务目录包含：`README.md`、`prompt.txt`（本任务角色与交付）、`acceptance.md`（**本任务验收标准**）、`datasets.json`、`fetch_data.py`、`gen_inputs.py`、`operators.txt`、`graphs/`、`expected/`、`input/`、`logs/`，执行后产生 `results/`、`figures/`、`tables/`、`papers/`、`evidence/`。
-- 安装版副本（供执行对话使用）：`D:\Operon Studio\Operon\workspace\<TASK>\`，通常只放 `prompt.txt` 与 `input/`。
+| task | operators | readers | input files | input bytes | formats |
+| --- | --- | --- | --- | --- | --- |
+| `workspace/T01-IL7Ra` | 52 | 3 | 5 | 569,995 | FASTA, PDB, mmCIF |
+| `workspace/T02-GLP1R-ACTIVATE-VHH` | 52 | 3 | 4 | 2,155,766 | FASTA, PDB, mmCIF |
+| `workspace/T03-AlphaFold2-pLDDT-confidence` | 37 | 3 | 6 | 1,351,210 | FASTA, PDB, mmCIF |
+| `workspace/T04-protein-family-conservation` | 52 | 3 | 6 | 161,982 | FASTA, PDB, Stockholm |
+| `workspace/T05-GEO-differential-expression` | 52 | 5 | 7 | 30,833,876 | CLS, GCT, GEO series matrix, GMT, RNK |
+| `workspace/T06-10x-PBMC-single-cell` | 52 | 3 | 6 | 66,845,067 | 10x MEX (matrix.mtx + barcodes.tsv + genes.tsv), HDF5 (10x Cell Ranger v3), TSV (gzip) |
+| `workspace/T07-1kGP-GWAS-PRS` | 52 | 3 | 5 | 46,262,855 | GWAS-SSF TSV, PED, TSV, VCF (bgzip) |
+| `workspace/T08-GM12878-HiC` | 33 | 3 | 4 | 30,157,481 | BED.gz, TSV (chrom.sizes), cooler mcool (HDF5) |
+| `workspace/T09-MicrobiomeHD` | 52 | 2 | 6 | 1,066,813 | CSV, TSV |
+| `workspace/T10-TMT-proteomics` | 52 | 3 | 4 | 7,947,128 | FASTA, MGF (gzip), mzTab |
+| `workspace/T11-ZINC-docking` | 52 | 4 | 5 | 23,238,596 | PDB, SDF, SMILES |
+| `workspace/T12-brain-MRI-volumetry` | 32 | 2 | 6 | 3,313,114 | NIfTI, TSV |
+| `workspace/T13-GENCODE-RefSeq-annotation` | 34 | 3 | 4 | 110,797,627 | FASTA.gz, GFF3.gz, GTF.gz, OBO |
+| `workspace/T15-antibody-engineering` | 31 | 3 | 7 | 4,315,756 | FASTA, PDB, mmCIF |
+| `workspace/T16-genome-assembly-QC` | 32 | 3 | 5 | 12,898,445 | FASTA.gz, GFF3.gz, TSV |
+| `workspace/T17-sequencing-QC-BAM-ATAC` | 29 | 1 | 2 | 5,867 | BAM, BED.gz, FASTA.gz |
+| `workspace/T18-methylation-epigenetics` | 52 | 2 | 4 | 274,008,198 | CSV, TSV.gz, TXT.gz |
+| `workspace/T19-ONT-long-read` | 29 | 0 | 1 | 0 | FASTA.gz, FASTQ.gz, PAF |
+| `workspace/T20-AIRR-repertoire` | 33 | 2 | 4 | 6,666,475 | FASTA, TSV, TSV.gz |
+| `workspace/T21-tabular-ML-benchmark` | 52 | 2 | 9 | 5,300,973 | ZIP |
+| `workspace/T22-clinical-statistics` | 52 | 2 | 10 | 12,464,352 | JSON, XPT (SAS transport) -> CSV |
+| `workspace/T23-QM9-MD-energetics` | 28 | 3 | 4 | 2,439,343 | CSV, PDB, SDF |
+| `workspace/T24-FCS-EDF-signals` | 33 | 3 | 4 | 1,464,183 | EDF, FCS, TXT |
+| `workspace/T25-Visium-spatial` | 52 | 3 | 6 | 578,016 | CSV, H5, JSON, PNG |
+| `workspace/T27-NHANES-XPT-workflow` | 52 | 1 | 7 | 8,701,603 | XPT (SAS transport) -> CSV |
 
-## 执行方式
-
-1. 安装 `D:\download` 里最新的 `Operon_Setup-*.exe`。
-2. 每个对话负责 **3 个任务**，分组见 `/home/gavin/Operon/tmp/REAL-TEST-PLAN-3tasks.md`。
-3. 任务是否合格，一律按任务目录下的 `acceptance.md` 逐条核对。
-4. 结果回填到仓库 `workspace/<TASK>/` 对应子目录，并更新 `coverage.json` 的 `executed`。
-
-## 任务清单
-
-| 任务 | 目录 | 主题 |
-| --- | --- | --- |
-| T01 | `workspace/T01-IL7Ra` | IL7Rα 小 binder 设计（RFdiffusion + ProteinMPNN + ColabFold） |
-| T02 | `workspace/T02-GLP1R-ACTIVATE-VHH` | GLP-1R 拮抗 VHH 设计（nanobody + 复合物折叠） |
-| T03 | `workspace/T03-AlphaFold2-pLDDT-confidence` | 结构预测置信度校准 |
-| T04 | `workspace/T04-protein-family-conservation` | 蛋白家族保守性与系统发育 |
-| T05 | `workspace/T05-GEO-differential-expression` | GEO 差异表达与富集 |
-| T06 | `workspace/T06-10x-PBMC-single-cell` | 10x PBMC 单细胞 |
-| T07 | `workspace/T07-1kGP-GWAS-PRS` | 千人基因组 GWAS/PRS |
-| T08 | `workspace/T08-GM12878-HiC` | GM12878 Hi-C 区室与 TAD |
-| T09 | `workspace/T09-MicrobiomeHD` | MicrobiomeHD 跨研究复现 |
-| T10 | `workspace/T10-TMT-proteomics` | TMT 蛋白组定量 |
-| T11 | `workspace/T11-ZINC-docking` | ZINC 对接虚拟筛选 |
-| T12 | `workspace/T12-brain-MRI-volumetry` | 脑 MRI 体积测量 |
-| T13 | `workspace/T13-GENCODE-RefSeq-annotation` | GENCODE/RefSeq 注释一致性 |
-| T14 | `workspace/T14-research-summary` | 研究汇总报告 |
-| T15 | `workspace/T15-antibody-engineering` | 抗体工程与可开发性 |
-| T16 | `workspace/T16-genome-assembly-QC` | 基因组组装 QC |
-| T17 | `workspace/T17-sequencing-QC-BAM-ATAC` | 测序 QC 与 ATAC 峰 |
-| T18 | `workspace/T18-methylation-epigenetics` | 甲基化与表观遗传 |
-| T19 | `workspace/T19-ONT-long-read` | ONT 长读长组装 |
-| T20 | `workspace/T20-AIRR-repertoire` | AIRR 免疫组库 |
-| T21 | `workspace/T21-tabular-ML-benchmark` | 表格 ML 基准 |
-| T22 | `workspace/T22-clinical-statistics` | 临床统计 |
-| T23 | `workspace/T23-QM9-MD-energetics` | QM9 与 MD 能量 |
-| T24 | `workspace/T24-FCS-EDF-signals` | FCS/EDF 信号处理 |
-| T25 | `workspace/T25-Visium-spatial` | Visium 空间转录组 |
-| T26 | `workspace/T26-multi-task-project` | 多任务项目汇总 |
-| T27 | `workspace/T27-NHANES-XPT-workflow` | NHANES XPT 工作流 |
-| T28 | `workspace/T28-reader-consistency` | reader 一致性矩阵 |
-| T29 | `workspace/T29-publication-figures` | 出版级图表 |
+Acceptance gates for each task live in its `acceptance.md`; the three-task plan is in `tmp/REAL-TEST-PLAN-3tasks.md`.

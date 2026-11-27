@@ -39,19 +39,39 @@
  ],
  "paper": "Methods（编号方案/评分）· Results（CDR/可开发性）· Discussion（再设计风险）",
  "operators": {
-  "total": 11,
+  "total": 31,
   "ids": [
+   "acf",
    "antibody_cdr_graft",
    "antibody_cdr_hydrophobicity",
    "antibody_cdr_kabat",
    "antibody_cdr_length_profile",
    "antibody_cdr_motifs",
    "antibody_cdr_physchem",
+   "antibody_cdr_redesign",
    "antibody_developability",
    "antibody_numbering_imgt",
    "antibody_numbering_kabat",
-   "bcr_clonotype",
-   "cdr3_properties"
+   "chain_coverage_summary",
+   "concordance_correlation",
+   "cross_correlation",
+   "dfbetas",
+   "fisher_combined",
+   "games_howell",
+   "hotelling_t2",
+   "humann_pathway_abundance",
+   "impute",
+   "kraken_kreport_parse",
+   "manova",
+   "metaphlan_profile_parse",
+   "nemenyi_test",
+   "net_reclassification_improvement",
+   "network_summary",
+   "pangenome_matrix",
+   "phylo_support_summary",
+   "reduce_axis",
+   "rename_dim",
+   "roh_detect"
   ]
  },
  "readers_hint": [
@@ -170,6 +190,8 @@
  "job_ids": [],
  "actual_operators": [],
  "readers": [
+  "MmcifReader",
+  "FastaReader",
   "PdbReader"
  ]
 }

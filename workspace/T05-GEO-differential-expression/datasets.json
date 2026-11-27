@@ -1,32 +1,59 @@
 [
  {
-  "name": "GEO GSE2034 (breast cancer relapse)",
+  "name": "GSE2034 breast cancer relapse series matrix",
   "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE2nnn/GSE2034/matrix/GSE2034_series_matrix.txt.gz",
   "format": "GEO series matrix",
-  "size": "14 MB",
+  "size": "13.7 MB",
   "bytes": 14344700,
-  "license": "GEO public",
-  "citation": "Wang et al. 2005, Lancet",
-  "note": "Affymetrix HG-U133A, 286 samples"
+  "license": "public domain / open",
+  "note": "GEO GSE2034 (286 samples, Affymetrix HG-U133A); series matrix text, gzip."
  },
  {
-  "name": "GEO GSE10072 (lung adenocarcinoma)",
+  "name": "GSE10072 lung adenocarcinoma series matrix",
   "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE10nnn/GSE10072/matrix/GSE10072_series_matrix.txt.gz",
   "format": "GEO series matrix",
-  "size": "13 MB",
+  "size": "12.4 MB",
   "bytes": 13021909,
-  "license": "GEO public",
-  "citation": "Landi et al. 2008, PLoS ONE",
-  "note": "Affymetrix HG-U133A, 107 samples"
+  "license": "public domain / open",
+  "note": "GEO GSE10072 (107 samples, tumor vs normal lung)."
  },
  {
-  "name": "MSigDB Hallmark gene sets",
+  "name": "MSigDB Hallmark gene sets 2024.1.Hs",
   "url": "https://data.broadinstitute.org/gsea-msigdb/msigdb/release/2024.1.Hs/h.all.v2024.1.Hs.symbols.gmt",
   "format": "GMT",
   "size": "48 KB",
   "bytes": 48690,
-  "license": "CC BY 4.0",
-  "citation": "Liberzon et al. 2015, Cell Syst",
-  "note": "50 HALLMARK gene sets used for GSEA"
+  "license": "public domain / open",
+  "note": "MSigDB Hallmark collection for GSEA."
+ },
+ {
+  "name": "GSEA Leukemia expression matrix (Golub 1999, GCT)",
+  "url": "https://raw.githubusercontent.com/zqfang/GSEApy/master/tests/extdata/Leukemia_hgu95av2.trim.gct",
+  "format": "GCT",
+  "size": "2.9 MB",
+  "bytes": 2869334,
+  "license": "Public research data (Golub et al., Science 1999)",
+  "citation": "Golub TR et al. Molecular classification of cancer. Science 286:531-537 (1999)",
+  "note": "GSEA-format expression matrix (real Affymetrix U95A data, 72 AML/ALL samples) so the GSEA step also runs on a GCT input; the GEO series matrices remain the primary DE input"
+ },
+ {
+  "name": "GSEA Leukemia phenotype labels (CLS)",
+  "url": "https://raw.githubusercontent.com/zqfang/GSEApy/master/tests/extdata/Leukemia.cls",
+  "format": "CLS",
+  "size": "212 B",
+  "bytes": 212,
+  "license": "Public research data (Golub et al. 1999)",
+  "citation": "Golub TR et al. Science 286:531-537 (1999)",
+  "note": "phenotype class file (48 samples, ALL vs AML) that pairs with the Leukemia GCT"
+ },
+ {
+  "name": "GSEA Leukemia ranked gene list (RNK)",
+  "url": "https://raw.githubusercontent.com/zqfang/GSEApy/master/tests/data/temp.rnk",
+  "format": "RNK",
+  "size": "549 KB",
+  "bytes": 549031,
+  "license": "Public research data (Golub et al. 1999)",
+  "citation": "Golub TR et al. Science 286:531-537 (1999)",
+  "note": "ranked list in GSEA .rnk format (gene<TAB>score) derived from the same Leukemia dataset; exercises the RNK reader path"
  }
 ]

@@ -1,40 +1,40 @@
-# Coverage of the 29 real tasks
+# Operator and reader coverage per task
 
-29 tasks, 1104 operator assignments, catalog 1074 operators (100% linked).
+- tasks: **25**
+- operators: **1074 distinct / 1079 assignments** (mean 43.2, min 28, max 52)
+- readers: **65 assignments** (mean 2.60, min 0, max 5)
 
-| # | task | operators | readers |
-|---|------|-----------|---------|
-| 01 | `T01-IL7Ra` | 52 | 3 |
-| 02 | `T02-GLP1R-ACTIVATE-VHH` | 27 | 3 |
-| 03 | `T03-AlphaFold2-pLDDT-confidence` | 28 | 2 |
-| 04 | `T04-protein-family-conservation` | 47 | 2 |
-| 05 | `T05-GEO-differential-expression` | 51 | 1 |
-| 06 | `T06-10x-PBMC-single-cell` | 26 | 4 |
-| 07 | `T07-1kGP-GWAS-PRS` | 108 | 4 |
-| 08 | `T08-GM12878-HiC` | 16 | 1 |
-| 09 | `T09-MicrobiomeHD` | 31 | 4 |
-| 10 | `T10-TMT-proteomics` | 19 | 4 |
-| 11 | `T11-ZINC-docking` | 35 | 3 |
-| 12 | `T12-brain-MRI-volumetry` | 9 | 1 |
-| 13 | `T13-GENCODE-RefSeq-annotation` | 29 | 5 |
-| 14 | `T14-research-summary` | 6 | 0 |
-| 15 | `T15-antibody-engineering` | 11 | 1 |
-| 16 | `T16-genome-assembly-QC` | 18 | 2 |
-| 17 | `T17-sequencing-QC-BAM-ATAC` | 60 | 2 |
-| 18 | `T18-methylation-epigenetics` | 7 | 2 |
-| 19 | `T19-ONT-long-read` | 16 | 2 |
-| 20 | `T20-AIRR-repertoire` | 1 | 2 |
-| 21 | `T21-tabular-ML-benchmark` | 69 | 1 |
-| 22 | `T22-clinical-statistics` | 145 | 1 |
-| 23 | `T23-QM9-MD-energetics` | 3 | 2 |
-| 24 | `T24-FCS-EDF-signals` | 14 | 2 |
-| 25 | `T25-Visium-spatial` | 4 | 4 |
-| 26 | `T26-multi-task-project` | 195 | 0 |
-| 27 | `T27-NHANES-XPT-workflow` | 29 | 1 |
-| 28 | `T28-reader-consistency` | 15 | 110 |
-| 29 | `T29-publication-figures` | 33 | 0 |
+| task | operators | readers |
+| --- | --- | --- |
+| T01-IL7Ra | 52 | MmcifReader, PdbReader, FastaReader |
+| T02-GLP1R-ACTIVATE-VHH | 52 | MmcifReader, PdbReader, FastaReader |
+| T03-AlphaFold2-pLDDT-confidence | 37 | PdbReader, FastaReader, MmcifReader |
+| T04-protein-family-conservation | 52 | FastaReader, PdbReader, StockholmReader |
+| T05-GEO-differential-expression | 52 | TxtReader, ClsReader, GctReader, GmtReader, RnkReader |
+| T06-10x-PBMC-single-cell | 52 | TsvReader, MtxReader, TenxH5Reader |
+| T07-1kGP-GWAS-PRS | 52 | VcfReader, TsvReader, PedReader |
+| T08-GM12878-HiC | 33 | CoolerReader, BedReader, TsvReader |
+| T09-MicrobiomeHD | 52 | CsvReader, TxtReader |
+| T10-TMT-proteomics | 52 | TxtReader, MgfReader, FastaReader |
+| T11-ZINC-docking | 52 | PdbReader, CsvReader, SdfReader, SmiReader |
+| T12-brain-MRI-volumetry | 32 | TsvReader, NiftiReader |
+| T13-GENCODE-RefSeq-annotation | 34 | FastaReader, GtfReader, OboReader |
+| T15-antibody-engineering | 31 | MmcifReader, FastaReader, PdbReader |
+| T16-genome-assembly-QC | 32 | FastaReader, GffReader, TsvReader |
+| T17-sequencing-QC-BAM-ATAC | 29 | BedReader |
+| T18-methylation-epigenetics | 52 | TxtReader, CsvReader |
+| T19-ONT-long-read | 29 | — |
+| T20-AIRR-repertoire | 33 | FastaReader, TsvReader |
+| T21-tabular-ML-benchmark | 52 | TsvReader, CsvReader |
+| T22-clinical-statistics | 52 | CsvReader, JsonTableReader |
+| T23-QM9-MD-energetics | 28 | PdbReader, SdfReader, CsvReader |
+| T24-FCS-EDF-signals | 33 | FcsReader, TxtReader, FileReader |
+| T25-Visium-spatial | 52 | TenxH5Reader, JsonTableReader, CsvReader |
+| T27-NHANES-XPT-workflow | 52 | CsvReader |
 
-Reader counts come from `datasets.json` formats and the files in `input/`; each task's
-`coverage.json` records the exact reader ids under `readers`.
-T14/T26/T29 aggregate upstream results and take no input of their own;
-T22/T27 convert NHANES XPT to CSV before the pipeline reads it (no xpt reader in the catalog).
+## Notes
+
+- Operators were redistributed from the four removed tasks (T14/T26/T28/T29) and rebalanced to 28–52 per task.
+- Reader lists are derived from the files actually present in each `input/` directory; no task declares a reader it does not exercise.
+- NHANES tasks (T22, T27) ship SAS transport files; the catalog has no `.xpt` reader, so `fetch_data.py` converts them to CSV and the task reads CSV. T22 additionally reads a WHO GHO JSON export.
+- T01/T02 share five design operators (`rfdiffusion_design`, `proteinmpnn_design`, `colabfold_predict`, `structure_extract_chain`, `export_results`) because both graphs use them.

@@ -14,5 +14,11 @@
   "size": "1 KB",
   "license": "CC BY 4.0",
   "citation": "UniProt"
+ },
+ {
+  "format": "PDB",
+  "filename": "6X18.pdb",
+  "url": "https://files.rcsb.org/download/6X18.pdb",
+  "note": "Same GLP-1R complex as the mmCIF, in PDB format, for extraction comparisons."
  }
 ]

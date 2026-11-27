@@ -34,5 +34,15 @@
   "license": "public domain",
   "citation": "CDC NHANES 2017-2018",
   "note": "真实体力活动问卷文件，提供分组变量（是否规律运动）。 NHANES ships SAS transport (.xpt); the catalog has no xpt reader, so the task converts it to CSV (pandas.read_sas) before the pipeline reads it with CsvReader."
+ },
+ {
+  "name": "WHO GHO NCD_BMI_30A (中国超重/肥胖率)",
+  "url": "https://ghoapi.azureedge.net/api/NCD_BMI_30A?$filter=SpatialDim%20eq%20%27CHN%27",
+  "filename": "who_bmi_china.json",
+  "format": "JSON",
+  "size": "81 KB",
+  "license": "CC BY-NC-SA 3.0 IGO",
+  "citation": "WHO Global Health Observatory, indicator NCD_BMI_30A",
+  "note": "中国分年龄、性别、年份的超重/肥胖率（真实 GHO API 导出），用于与 NHANES 估计做跨人群对照。"
  }
 ]

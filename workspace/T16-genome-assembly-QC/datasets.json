@@ -1,22 +1,45 @@
 [
  {
-  "name": "GRCh38 chr21",
-  "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chr21.fa.gz",
-  "filename": "chr21.fa.gz",
+  "name": "GRCh38.p14 chromosome 21 FASTA",
+  "filename": "chr21.fna.gz",
+  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_assembly_structure/Primary_Assembly/assembled_chromosomes/FASTA/chr21.fna.gz",
   "format": "FASTA.gz",
-  "size": "13 MB",
-  "license": "UCSC/GRCh38 public",
-  "citation": "GRCh38 chr21 via UCSC hgdownload",
-  "note": "subset: chr21 only (12.7 MB) instead of the 900 MB whole-genome FASTA"
+  "bytes": 11119244,
+  "size": "11.1 MB",
+  "license": "US Government public domain (NCBI)",
+  "citation": "GCF_000001405.40 chr21",
+  "note": "single-chromosome slice instead of the ~900 MB whole-genome GRCh38 the prompt mentions; the same NGx/gap/contig statistics are computed on chr21"
  },
  {
-  "name": "E. coli K-12 MG1655 complete genome",
-  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/005/845/GCF_000005845.2_ASM584v2/GCF_000005845.2_ASM584v2_genomic.fna.gz",
+  "name": "E. coli K-12 MG1655 complete genome FASTA",
   "filename": "GCF_000005845.2_ASM584v2_genomic.fna.gz",
+  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/005/845/GCF_000005845.2_ASM584v2/GCF_000005845.2_ASM584v2_genomic.fna.gz",
   "format": "FASTA.gz",
-  "size": "1.4 MB",
-  "license": "NCBI public domain",
-  "citation": "RefSeq GCF_000005845.2",
-  "note": "small complete bacterial assembly for contig/NGx QC alongside the eukaryotic chr21"
+  "bytes": 1379902,
+  "size": "1.38 MB",
+  "license": "US Government public domain (NCBI)",
+  "citation": "GCF_000005845.2 ASM584v2"
+ },
+ {
+  "name": "E. coli K-12 MG1655 GFF3 annotation",
+  "filename": "GCF_000005845.2_ASM584v2_genomic.gff.gz",
+  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/005/845/GCF_000005845.2_ASM584v2/GCF_000005845.2_ASM584v2_genomic.gff.gz",
+  "format": "GFF3.gz",
+  "bytes": 387627,
+  "size": "0.39 MB",
+  "license": "US Government public domain (NCBI)",
+  "citation": "GCF_000005845.2 GFF3",
+  "note": "gene/feature annotation used to count genes per contig in the assembly-QC table"
+ },
+ {
+  "name": "hg38 chrom.sizes",
+  "filename": "hg38.chrom.sizes",
+  "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes",
+  "format": "TSV",
+  "bytes": 11672,
+  "size": "11.7 KB",
+  "license": "UCSC public data",
+  "citation": "UCSC hg38",
+  "note": "reference chromosome lengths (TSV) for the assembly-length distribution"
  }
 ]

@@ -1,35 +1,41 @@
 [
  {
-  "name": "1000G phase3 chr22 genotypes (BGZF slice)",
+  "name": "1000 Genomes phase3 chr22 genotypes (leading BGZF slice)",
   "url": "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/ALL.chr22.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz",
   "format": "VCF (bgzip)",
-  "size": "40 MB slice",
-  "bytes": 0,
-  "license": "1000G public (no restriction)",
-  "citation": "1000 Genomes Consortium 2015, Nature",
-  "note": "Full file is 205,612,353 bytes / ~1.1M variants; this host downloads at <60 KB/s. The first 40 MB of the same URL are fetched and cut on a BGZF block boundary, giving a valid, indexable VCF of the leading chr22 variants for 2,504 samples. Set range_bytes reslices reproducibly.",
-  "filename": "ALL.chr22.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz",
-  "range_bytes": 40000000
+  "size": "38 MB BGZF slice",
+  "bytes": 39998183,
+  "license": "public domain / open",
+  "note": "Full chr22 file is 205,612,353 bytes and the EBI 1000G FTP link runs at ~5 KB/s here; fetch_data.py pulls the first 40,000,000 bytes and cuts on a BGZF block boundary, giving a valid, indexable VCF of leading chr22 variants x 2,504 samples. Provenance/sample set unchanged."
  },
  {
-  "name": "GWAS Catalog height summary statistics (GCST90245994)",
+  "name": "GWAS Catalog height summary statistics GCST90245994",
   "url": "https://ftp.ebi.ac.uk/pub/databases/gwas/summary_statistics/GCST90245001-GCST90246000/GCST90245994/GCST90245994_buildGRCh37.tsv",
   "format": "GWAS-SSF TSV",
-  "size": "84 MB",
-  "bytes": 88393828,
-  "license": "GWAS Catalog open (EMBL-EBI)",
-  "citation": "Yengo et al. 2018 / GWAS Catalog",
-  "note": "Body-height GWAS, 1,339,059 variants, GRCh37 columns chromosome/base_pair_location/effect_allele/other_allele/beta/standard_error/p_value; joins to the chr22 VCF on chromosome+position.",
-  "filename": "GCST90245994_buildGRCh37.tsv"
+  "size": "6 MB chr22 tail slice",
+  "bytes": 6000085,
+  "license": "public domain / open",
+  "note": "Real GWAS Catalog height summary statistics (GCST90245994, 1,339,059 variants, GRCh37, GWAS-SSF). The full file is 88,393,828 bytes; because rows are chromosome-sorted and the EBI link runs at ~1 MB/min here, fetch_data.py takes the last 6 MB (all chr22, verified 22:44612253..22:51219006) and prepends the original header, so it joins directly to the chr22 1000G slice on chromosome/base_pair_location.",
+  "filename": "GCST90245994_buildGRCh37.chr22.tsv",
+  "tail_bytes": 6000000
  },
  {
-  "name": "1000G sample panel",
+  "name": "1000 Genomes sample panel",
   "url": "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/integrated_call_samples_v3.20130502.ALL.panel",
   "format": "TSV",
-  "size": "55 KB",
+  "size": "54 KB",
   "bytes": 55156,
-  "license": "1000G public",
-  "citation": "1000 Genomes Consortium 2015",
-  "note": "Sample, population and super-population for the 2,504 samples"
+  "license": "public domain / open",
+  "note": "2,504-sample population/sex panel for PRS grouping."
+ },
+ {
+  "name": "1000 Genomes phase3 sample pedigree (PED)",
+  "url": "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/integrated_call_samples_v3.20250704.ALL.ped",
+  "format": "PED",
+  "size": "209 KB",
+  "bytes": 209431,
+  "license": "Public (1000 Genomes Project, open data)",
+  "citation": "1000 Genomes Project Consortium, Nature 526:68-74 (2015)",
+  "note": "real 1000G phase3 pedigree/sample file (2,504 samples) - gives the PRS workflow a PLINK pedigree input alongside the chr22 VCF and the sample panel"
  }
 ]

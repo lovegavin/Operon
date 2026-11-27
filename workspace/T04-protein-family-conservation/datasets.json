@@ -5,9 +5,8 @@
   "format": "Stockholm",
   "size": "12 KB",
   "bytes": 11908,
-  "license": "CC0 1.0",
-  "citation": "Pfam 37.0 (InterPro)",
-  "note": "API returns gzip; stored decompressed so the Stockholm reader can parse it",
+  "license": "public domain / open",
+  "note": "InterPro seed alignment; API returns gzip, fetch_data.py decompresses to Stockholm (.sto).",
   "filename": "Pfam_PF00240_seed.sto",
   "gzip_decode": true
  },
@@ -15,11 +14,10 @@
   "name": "Pfam PF00042 seed alignment (globin)",
   "url": "https://www.ebi.ac.uk/interpro/wwwapi/entry/pfam/PF00042/?annotation=alignment:seed&download",
   "format": "Stockholm",
-  "size": "19 KB",
+  "size": "18 KB",
   "bytes": 18771,
-  "license": "CC0 1.0",
-  "citation": "Pfam 37.0 (InterPro)",
-  "note": "API returns gzip; stored decompressed",
+  "license": "public domain / open",
+  "note": "InterPro seed alignment; gzip-transfer, stored decompressed.",
   "filename": "Pfam_PF00042_seed.sto",
   "gzip_decode": true
  },
@@ -27,22 +25,30 @@
   "name": "Pfam PF00001 seed alignment (7tm_1)",
   "url": "https://www.ebi.ac.uk/interpro/wwwapi/entry/pfam/PF00001/?annotation=alignment:seed&download",
   "format": "Stockholm",
-  "size": "53 KB",
+  "size": "51 KB",
   "bytes": 52610,
-  "license": "CC0 1.0",
-  "citation": "Pfam 37.0 (InterPro)",
-  "note": "API returns gzip; stored decompressed",
+  "license": "public domain / open",
+  "note": "InterPro seed alignment; gzip-transfer, stored decompressed.",
   "filename": "Pfam_PF00001_seed.sto",
   "gzip_decode": true
  },
  {
-  "name": "PDB 1UBQ (ubiquitin)",
+  "name": "Ubiquitin structure 1UBQ",
   "url": "https://files.rcsb.org/download/1UBQ.pdb",
   "format": "PDB",
   "size": "77 KB",
   "bytes": 78570,
-  "license": "PDB public domain",
-  "citation": "Vijay-Kumar, Bugg & Cook 1987",
-  "note": "Structure used to map conserved ubiquitin-family positions"
+  "license": "public domain / open",
+  "note": "Maps PF00240 columns onto ubiquitin 3D structure."
+ },
+ {
+  "name": "Ubiquitin sequence 1UBQ",
+  "url": "https://www.rcsb.org/fasta/entry/1UBQ",
+  "format": "FASTA",
+  "size": "123 B",
+  "bytes": 123,
+  "license": "public domain / open",
+  "note": "RCSB FASTA (files.rcsb.org/download/*.fasta is 404; name override).",
+  "filename": "1UBQ.fasta"
  }
 ]

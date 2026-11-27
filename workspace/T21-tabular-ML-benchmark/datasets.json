@@ -1,28 +1,58 @@
 [
  {
-  "name": "UCI Adult (census income)",
-  "url": "https://archive.ics.uci.edu/static/public/2/adult.zip",
+  "name": "UCI Adult census income (ZIP -> adult.data)",
   "filename": "adult.zip",
-  "format": "ZIP archive; the CSV payload inside is read with CsvReader",
-  "size": "5.7 MB",
-  "license": "CC BY 4.0",
-  "citation": "Dua & Graff 2019, UCI ML Repository id 2",
+  "url": "https://archive.ics.uci.edu/static/public/2/adult.zip",
+  "format": "ZIP",
+  "bytes": 620237,
+  "size": "0.62 MB",
+  "license": "CC BY 4.0 (UCI)",
+  "citation": "UCI Adult, Kohavi 1996",
   "extract": [
    "adult.data"
   ],
-  "note": "adult.data in the zip: 32561 rows x 15 columns; replaces dead /ml/machine-learning-databases/adult/adult.data Unpack the archive; adult.data/wine.data are CSV without a header row."
+  "note": "replaces the dead /ml/machine-learning-databases/adult/adult.data URL; 32,562 rows x 15 columns extracted"
  },
  {
-  "name": "UCI Wine",
-  "url": "https://archive.ics.uci.edu/static/public/109/wine.zip",
+  "name": "UCI Wine (ZIP -> wine.data)",
   "filename": "wine.zip",
-  "format": "ZIP archive; the CSV payload inside is read with CsvReader",
-  "size": "20 KB",
-  "license": "CC BY 4.0",
-  "citation": "Dua & Graff 2019, UCI ML Repository id 109",
+  "url": "https://archive.ics.uci.edu/static/public/109/wine.zip",
+  "format": "ZIP",
+  "bytes": 6038,
+  "size": "6 KB",
+  "license": "CC BY 4.0 (UCI)",
+  "citation": "UCI Wine",
   "extract": [
    "wine.data"
   ],
-  "note": "wine.data in the zip: 178 rows x 14 columns Unpack the archive; adult.data/wine.data are CSV without a header row."
+  "note": "178 rows x 14 columns"
+ },
+ {
+  "name": "UCI Iris (ZIP -> iris.data)",
+  "filename": "iris.zip",
+  "url": "https://archive.ics.uci.edu/static/public/53/iris.zip",
+  "format": "ZIP",
+  "bytes": null,
+  "size": "5 KB",
+  "license": "CC BY 4.0 (UCI)",
+  "citation": "UCI Iris, Fisher 1936",
+  "extract": [
+   "iris.data"
+  ],
+  "note": "150 rows x 5 columns, second real benchmark table"
+ },
+ {
+  "name": "UCI SMS Spam Collection (ZIP -> SMSSpamCollection TSV)",
+  "filename": "sms+spam+collection.zip",
+  "url": "https://archive.ics.uci.edu/static/public/228/sms+spam+collection.zip",
+  "format": "ZIP",
+  "bytes": null,
+  "size": "0.2 MB",
+  "license": "CC BY 4.0 (UCI)",
+  "citation": "UCI SMS Spam Collection",
+  "extract": [
+   "SMSSpamCollection"
+  ],
+  "note": "5,574 labelled text rows in TSV form for the text/tabular reader"
  }
 ]

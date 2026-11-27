@@ -18,5 +18,11 @@
   "license": "CC0 1.0",
   "citation": "Nagar et al. 2002, Cancer Res 62:4236",
   "note": "真实晶体结构，含配体 STI（伊马替尼），作为蛋白-配体 MD 的拓扑与起始构象。"
+ },
+ {
+  "format": "SDF",
+  "filename": "STI_ideal.sdf",
+  "url": "https://files.rcsb.org/ligands/download/STI_ideal.sdf",
+  "note": "Ideal conformer of imatinib (STI) from the RCSB ligand dictionary, used to seed the MD ligand."
  }
 ]

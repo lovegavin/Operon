@@ -14,5 +14,11 @@
   "size": "1 KB",
   "license": "CC BY 4.0",
   "citation": "UniProt"
+ },
+ {
+  "format": "PDB",
+  "filename": "3DI3.pdb",
+  "url": "https://files.rcsb.org/download/3DI3.pdb",
+  "note": "Same IL-7Ralpha ternary complex as the mmCIF, in PDB format, for toolbox round-trip."
  }
 ]

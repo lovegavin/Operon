@@ -1,11 +1,35 @@
 [
  {
-  "name": "not-applicable",
-  "url": null,
-  "format": "none",
-  "size": "0",
-  "license": "n/a",
-  "citation": "n/a",
-  "note": "T14 summarizes the expected/ outputs of upstream tasks T01-T13; it has no external public dataset. input/ intentionally empty."
+  "name": "ENCODE ATAC-seq file metadata report (CSV)",
+  "filename": "encode_atac_file_report.csv",
+  "url": "https://www.encodeproject.org/report/?type=File&assay_title=ATAC-seq&format=csv",
+  "format": "CSV",
+  "bytes": null,
+  "size": "~0.3 MB",
+  "license": "ENCODE data use policy",
+  "citation": "ENCODE Portal file report",
+  "note": "T14's own inputs are the expected/ products of tasks T01-T13 (tasks/real-2026-11-27/*/expected); these three real public metadata tables are the downloadable provenance records the summary joins (file id, size, checksum, job linkage)"
+ },
+ {
+  "name": "GEO GSE87571 series matrix (TXT)",
+  "filename": "GSE87571_series_matrix.txt.gz",
+  "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE87nnn/GSE87571/matrix/GSE87571_series_matrix.txt.gz",
+  "format": "TXT.gz",
+  "bytes": 29218,
+  "size": "29 KB",
+  "license": "GEO public data",
+  "citation": "GSE87571",
+  "note": "real GEO series metadata (sample annotations) used as the cross-task provenance example"
+ },
+ {
+  "name": "ENCODE ATAC-seq file metadata report (JSON)",
+  "filename": "encode_atac_file_report.json",
+  "url": "https://www.encodeproject.org/report/?type=File&assay_title=ATAC-seq&format=json",
+  "format": "JSON",
+  "bytes": null,
+  "size": "~0.2 MB",
+  "license": "ENCODE data use policy",
+  "citation": "ENCODE Portal file report",
+  "note": "same report in JSON, used for the machine-readable trace table"
  }
 ]

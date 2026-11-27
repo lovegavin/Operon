@@ -6,7 +6,8 @@
   "format": "TSV",
   "size": "88 KB",
   "license": "MIT",
-  "citation": "Duvallet 2017 Nat Commun"
+  "citation": "Duvallet 2017 Nat Commun",
+  "bytes": 87462
  },
  {
   "name": "MicrobiomeHD CRC Zeller species table",
@@ -15,7 +16,8 @@
   "format": "CSV",
   "size": "1.2 KB",
   "license": "MIT",
-  "citation": "Zeller 2014"
+  "citation": "Zeller 2014",
+  "bytes": 1186
  },
  {
   "name": "MicrobiomeHD obesity Goodrich table",
@@ -24,7 +26,8 @@
   "format": "CSV",
   "size": "6.8 KB",
   "license": "MIT",
-  "citation": "Goodrich 2014"
+  "citation": "Goodrich 2014",
+  "bytes": 940489
  },
  {
   "name": "MicrobiomeHD IBD Huttenhower table",
@@ -33,7 +36,8 @@
   "format": "CSV",
   "size": "24 KB",
   "license": "MIT",
-  "citation": "Huttenhower 2014"
+  "citation": "Huttenhower 2014",
+  "bytes": 34426
  },
  {
   "name": "MicrobiomeHD HIV Dubourg table",
@@ -42,6 +46,7 @@
   "format": "TSV",
   "size": "3.3 KB",
   "license": "MIT",
-  "citation": "Dubourg 2016"
+  "citation": "Dubourg 2016",
+  "bytes": 3250
  }
 ]

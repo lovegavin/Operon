@@ -1,32 +1,46 @@
 [
  {
-  "name": "GENCODE v49 basic annotation GTF",
-  "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_49/gencode.v49.basic.annotation.gtf.gz",
+  "name": "GENCODE release 49 basic annotation (GTF)",
   "filename": "gencode.v49.basic.annotation.gtf.gz",
+  "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_49/gencode.v49.basic.annotation.gtf.gz",
   "format": "GTF.gz",
+  "bytes": 67888546,
   "size": "68 MB",
-  "license": "GENCODE open (CC BY 4.0)",
-  "citation": "Frankish et al. 2019, GENCODE release 49",
-  "note": "basic (protein-coding) GTF; whole genome, pipelines restrict to chr22"
+  "license": "CC BY 4.0 / GENCODE terms",
+  "citation": "Frankish et al., GENCODE 2025, release 49",
+  "note": "whole-genome basic GTF; the pipeline restricts it to chr22 (T13 prompt works on chr22)"
  },
  {
-  "name": "RefSeq GRCh38.p14 GFF3",
-  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_genomic.gff.gz",
+  "name": "NCBI RefSeq GRCh38.p14 annotation (GFF3)",
   "filename": "GCF_000001405.40_GRCh38.p14_genomic.gff.gz",
+  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_genomic.gff.gz",
   "format": "GFF3.gz",
+  "bytes": 78351486,
   "size": "78 MB",
-  "license": "NCBI public domain",
-  "citation": "O'Leary et al. 2016, RefSeq GCF_000001405.40",
-  "note": "replaces dead https://ftp.ncbi.nlm.nih.gov/refseq/H_sapiens/annotation/GRCh38_latest_genomic.gff.gz"
+  "license": "US Government public domain (NCBI)",
+  "citation": "GCF_000001405.40 GRCh38.p14",
+  "note": "replaces the dead RefSeq URL .../refseq/H_sapiens/annotation/GRCh38_latest_genomic.gff.gz (404); restricted to chr22 downstream"
  },
  {
-  "name": "GO basic OBO",
-  "url": "https://release.geneontology.org/2026-08-05/ontology/go-basic.obo",
+  "name": "Gene Ontology basic OBO",
   "filename": "go-basic.obo",
+  "url": "https://purl.obolibrary.org/obo/go-basic.obo",
   "format": "OBO",
+  "bytes": 32227785,
   "size": "32 MB",
   "license": "CC BY 4.0",
-  "citation": "Gene Ontology Consortium",
-  "note": "current release; replaces dead 2024-11-01 release path"
+  "citation": "Gene Ontology Consortium, release 2026-08",
+  "note": "filtered GO graph used for the enrichment step"
+ },
+ {
+  "name": "GRCh38.p14 chromosome 22 FASTA",
+  "filename": "chr22.fna.gz",
+  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_assembly_structure/Primary_Assembly/assembled_chromosomes/FASTA/chr22.fna.gz",
+  "format": "FASTA.gz",
+  "bytes": 10681296,
+  "size": "10.7 MB",
+  "license": "US Government public domain (NCBI)",
+  "citation": "GCF_000001405.40 chr22",
+  "note": "single-chromosome slice instead of the 900 MB whole-genome FASTA"
  }
 ]

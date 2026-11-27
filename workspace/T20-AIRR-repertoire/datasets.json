@@ -1,22 +1,35 @@
 [
  {
-  "name": "AIRR-format TCR/BCR rearrangement table (scirpy issue 625, 158 records)",
-  "url": "https://raw.githubusercontent.com/scverse/scirpy/main/src/scirpy/tests/data/airr/issue_625.tsv",
+  "name": "AIRR rearrangement TSV (scirpy test data, 158 records)",
   "filename": "issue_625.tsv",
+  "url": "https://raw.githubusercontent.com/scverse/scirpy/main/src/scirpy/tests/data/airr/issue_625.tsv",
   "format": "TSV",
+  "bytes": 282983,
   "size": "283 KB",
-  "license": "MIT (scirpy)",
-  "citation": "scverse/scirpy tests/data/airr/issue_625.tsv",
-  "note": "AIRR v1 columns sequence_id, v_call, d_call, j_call, junction, junction_aa; replaces the dead examples/AIRR-seq/PBMC_IgG.tsv URL"
+  "license": "BSD-3-Clause (scirpy)",
+  "citation": "scverse/scirpy airr/issue_625.tsv",
+  "note": "real AIRR v1 rearrangement table with v_call/d_call/j_call/junction/junction_aa (CDR3) columns"
  },
  {
-  "name": "AIRR standards canonical rearrangement example (101 records)",
-  "url": "https://raw.githubusercontent.com/airr-community/airr-standards/master/lang/R/inst/extdata/rearrangement-example.tsv.gz",
+  "name": "AIRR rearrangement example TSV.GZ (101 records)",
   "filename": "rearrangement-example.tsv.gz",
+  "url": "https://raw.githubusercontent.com/airr-community/airr-standards/master/lang/R/inst/extdata/rearrangement-example.tsv.gz",
   "format": "TSV.gz",
+  "bytes": 22564,
   "size": "23 KB",
-  "license": "CC BY 4.0 (airr-community)",
-  "citation": "airr-community/airr-standards",
-  "note": "small curated AIRR example used for schema/column checks (small real subset; the full-study repertoires that used to be linked are no longer served)"
+  "license": "CC BY 4.0 (AIRR Standards)",
+  "citation": "airr-community/airr-standards extdata",
+  "note": "the AIRR Standards reference rearrangement file (V/D/J calls, junction, junction_aa)"
+ },
+ {
+  "name": "IMGT/GENE-DB reference sequences (FASTA)",
+  "filename": "IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP",
+  "url": "https://www.imgt.org/download/GENE-DB/IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP",
+  "format": "FASTA",
+  "bytes": 6360928,
+  "size": "6.4 MB",
+  "license": "IMGT terms of use",
+  "citation": "IMGT/GENE-DB",
+  "note": "real germline V/D/J reference sequences used to check the V-gene calls in the repertoire"
  }
 ]

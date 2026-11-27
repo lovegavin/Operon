@@ -6,10 +6,10 @@ interrupted transfers resume from ``<name>.part`` with an HTTP Range request.
 Exit code is 0 only when all datasets are present and complete.
 """
 import argparse
-import gzip
 import json
 import os
 import sys
+import tarfile
 import urllib.request
 
 UA = {"User-Agent": "Mozilla/5.0 (compatible; operon-fetch/1.0)"}
@@ -18,117 +18,84 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATASETS = json.load(open(os.path.join(HERE, "datasets.json"), encoding="utf-8"))
 
 
-def target_path(outdir, ds):
-    name = ds.get("filename") or ds["url"].rstrip("/").split("/")[-1].split("?")[0]
-    return os.path.join(outdir, name)
-
-
-def bgzf_complete_end(path):
-    """Return the byte offset just past the last complete BGZF block."""
-    size = os.path.getsize(path)
-    pos = last = 0
-    with open(path, "rb") as fh:
-        while pos + 18 <= size:
-            fh.seek(pos)
-            head = fh.read(18)
-            if head[:3] != b"\x1f\x8b\x08" or not (head[3] & 4):
-                break
-            xlen = int.from_bytes(head[10:12], "little")
-            fh.seek(pos + 12)
-            extra = fh.read(xlen)
-            bsize, i = None, 0
-            while i + 4 <= len(extra):
-                slen = int.from_bytes(extra[i + 2:i + 4], "little")
-                if extra[i] == 66 and extra[i + 1] == 67 and slen == 2:
-                    bsize = int.from_bytes(extra[i + 4:i + 6], "little")
-                    break
-                i += 4 + slen
-            if bsize is None:
-                break
-            nxt = pos + bsize + 1
-            if nxt > size:
-                break
-            last = pos = nxt
-    return last
-
-
-def download(ds, outdir, force):
-    dest = target_path(outdir, ds)
-    expect = int(ds["bytes"])
-    label = os.path.basename(dest)
-    if os.path.exists(dest) and not force:
-        got = os.path.getsize(dest)
-        if got == expect:
-            print("   exists: %s %d bytes" % (label, got))
-            return
-        print("   replacing %s: %d bytes on disk, %d expected" % (label, got, expect))
-        os.remove(dest)
+def fetch_to(url, dest, expect):
     part = dest + ".part"
     have = os.path.getsize(part) if os.path.exists(part) else 0
-    limit = ds.get("range_bytes")
-    if limit and have >= int(limit):
-        print("   reslicing from local prefix (%d bytes)" % have)
-    else:
-        req = urllib.request.Request(ds["url"], headers=UA)
-        if limit:
-            req.add_header("Range", "bytes=%d-%d" % (have, int(limit) - 1))
-        elif have:
-            req.add_header("Range", "bytes=%d-" % have)
-        if have:
-            print("   resuming %s at %d bytes" % (label, have))
-        with urllib.request.urlopen(req, timeout=180) as resp, open(part, "ab" if have else "wb") as fh:
-            if have and resp.status != 206:
-                fh.close()
-                os.remove(part)
-                have = 0
-                fh = open(part, "wb")
-            while True:
-                chunk = resp.read(CHUNK)
-                if not chunk:
-                    break
-                fh.write(chunk)
-                have += len(chunk)
-                if have % (32 * CHUNK) < CHUNK:
-                    print("   %s: %.1f MB" % (label, have / 1e6), flush=True)
-    got = os.path.getsize(part)
-    if limit:
-        end = bgzf_complete_end(part)
-        if not end:
-            raise RuntimeError("no complete BGZF block in %s" % part)
-        if end != got:
-            with open(part, "r+b") as fh:
-                fh.truncate(end)
-        got = end
-    if ds.get("gzip_decode"):
-        with gzip.open(part, "rb") as src, open(dest, "wb") as dst:
-            dst.write(src.read())
+    if have > expect:
         os.remove(part)
-        got = os.path.getsize(dest)
+        have = 0
+    req = urllib.request.Request(url, headers=UA)
+    if have:
+        req.add_header("Range", "bytes=%d-" % have)
+        print("   resuming %s at %d bytes" % (os.path.basename(dest), have))
+    resp = urllib.request.urlopen(req, timeout=180)
+    if have and resp.status != 206:
+        have = 0
+        fh = open(part, "wb")
     else:
-        os.replace(part, dest)
+        fh = open(part, "ab" if have else "wb")
+    with resp, fh:
+        while True:
+            block = resp.read(CHUNK)
+            if not block:
+                break
+            fh.write(block)
+    got = os.path.getsize(part)
     if got != expect:
         raise RuntimeError("size mismatch: got %d bytes, datasets.json says %d" % (got, expect))
-    print("   saved: %s %d bytes" % (label, got))
+    os.replace(part, dest)
+    print("   saved: %s %d bytes" % (os.path.basename(dest), got))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--force", action="store_true", help="re-download even if present")
-    ap.add_argument("--dry-run", action="store_true", help="print the plan only")
+    ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     outdir = os.path.join(HERE, "input")
     os.makedirs(outdir, exist_ok=True)
     failed = 0
     for ds in DATASETS:
-        print("[%-10s] %-10s %s" % (ds.get("format", "?"), ds.get("size", "?"), ds["name"]))
+        print("[%s] %s %s" % (ds.get("format", "?"), ds.get("size", "?"), ds["name"]))
         print("   <- %s" % ds["url"])
-        if args.dry_run:
-            continue
+        members = ds.get("members")
         try:
-            download(ds, outdir, args.force)
-        except Exception as exc:  # noqa: BLE001 - report every failure, keep going
+            if members:
+                missing = [(m, o, n) for m, (o, n) in members.items()
+                           if not (os.path.exists(os.path.join(outdir, o)) and
+                                   os.path.getsize(os.path.join(outdir, o)) == n)]
+                if not missing:
+                    print("   exists: %d extracted member file(s)" % len(members))
+                    continue
+                tar_bytes = int(ds["tar_bytes"])
+                tmp = os.path.join(outdir, ds["filename"])
+                if args.dry_run:
+                    print("   would download %d bytes and extract %d files" % (tar_bytes, len(members)))
+                    continue
+                fetch_to(ds["url"], tmp, tar_bytes)
+                with tarfile.open(tmp, "r:gz") as tf:
+                    for member, (out_name, n) in members.items():
+                        data = tf.extractfile(member).read()
+                        if len(data) != n:
+                            raise RuntimeError("member %s: got %d bytes, expected %d" % (member, len(data), n))
+                        with open(os.path.join(outdir, out_name), "wb") as dst:
+                            dst.write(data)
+                        print("   extracted: %s %d bytes" % (out_name, len(data)))
+                os.remove(tmp)
+                continue
+            dest = os.path.join(outdir, ds.get("filename") or ds["url"].rstrip("/").split("/")[-1].split("?")[0])
+            expect = int(ds["bytes"])
+            if os.path.exists(dest) and os.path.getsize(dest) == expect:
+                print("   exists: %s %d bytes" % (os.path.basename(dest), expect))
+                continue
+            if os.path.exists(dest):
+                os.remove(dest)
+            if args.dry_run:
+                print("   would download %d bytes" % expect)
+                continue
+            fetch_to(ds["url"], dest, expect)
+        except Exception as exc:  # noqa: BLE001
+            print("FAILED: %s %s" % (type(exc).__name__, exc))
             failed += 1
-            print("   FAILED: %s %s" % (type(exc).__name__, exc))
     if failed:
         print("%d dataset(s) failed" % failed)
         return 1

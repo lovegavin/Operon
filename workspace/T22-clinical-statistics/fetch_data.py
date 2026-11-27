@@ -89,6 +89,35 @@ def _fetch(url, target, range_bytes=None):
     return head
 
 
+def _convert_xpt():
+    """Convert every downloaded SAS transport file to CSV beside it.
+
+    The catalog has no .xpt reader, so the task materialises CSV with pandas and
+    the pipeline reads that CSV through CsvReader. The .xpt original is kept.
+    """
+    try:
+        import pandas as pd
+    except ImportError as error:  # pragma: no cover - environment problem
+        raise SystemExit(f"pandas is required to convert SAS transport files: {error}") from error
+    frames = {}
+    for source in sorted(INPUT.glob("*.xpt")):
+        target = source.with_suffix(".csv")
+        if target.exists() and not getattr(_convert_xpt, "force", False):
+            print("   converted exists:", target.name)
+            _log(f"OK   exists      {target.stat().st_size:>10}  {target.name}  <- {source.name}")
+            frames[source.name] = target
+            continue
+        try:
+            frame = pd.read_sas(source, format="xport")
+            frame.to_csv(target, index=False)
+            print("   converted:", source.name, "->", target.name, len(frame), "rows")
+            _log(f"OK   converted   {target.stat().st_size:>10}  {target.name}  <- {source.name} rows={len(frame)}")
+            frames[source.name] = target
+        except Exception as exc:  # noqa: BLE001
+            _log(f"FAIL convert {type(exc).__name__}: {exc}  <- {source.name}")
+            raise
+    return frames
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
@@ -134,6 +163,14 @@ def main() -> int:
             _log(f"FAIL {type(exc).__name__}: {exc}  <- {url}")
     if not args.dry_run:
         _log(f"--- done: {len(DATASETS) - failed}/{len(DATASETS)} ok, {failed} failed")
+        if failed == 0:
+            _convert_xpt.force = args.force
+            try:
+                converted = _convert_xpt()
+            except Exception as exc:  # noqa: BLE001
+                print("   FAILED converting SAS transport files:", type(exc).__name__, exc)
+                return 1
+            print("   converted:", len(converted), "SAS files -> CSV")
     return 1 if failed else 0
 
 

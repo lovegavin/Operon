@@ -1,13 +1,30 @@
 [
  {
-  "name": "4DN GM12878 in-situ Hi-C mcool (4DNFI23M4PPX)",
+  "name": "GM12878 in situ Hi-C contact matrix (mcool)",
   "url": "https://4dn-open-data-public.s3.amazonaws.com/fourfront-webprod/wfoutput/366724cc-de20-4c88-b9a6-c88992a88a9f/4DNFI23M4PPX.mcool",
   "format": "cooler mcool (HDF5)",
-  "size": "30 MB",
+  "size": "28.6 MB",
   "bytes": 30020793,
-  "license": "4DN open data (CC BY 4.0)",
-  "citation": "Rao et al. 2014, Cell (4DN processed)",
-  "note": "data.4dnucleome.org/@@download now answers 403 (login required); this is the same processed file published on the 4DN open-data S3 bucket. GM12878 in-situ Hi-C, MboI + bio-dUTP (experiment set 4DNESJNPEKZD).",
-  "filename": "4DNFI23M4PPX.mcool"
+  "license": "public domain / open",
+  "note": "4DN accession 4DNFI23M4PPX, GM12878 in situ Hi-C (MboI + bio-dUTP, Tri-Link), experiment set 4DNESJNPEKZD; data.4dnucleome.org/@@download returns 403 (login required) so the public open-data S3 object is used. Multi-resolution cooler."
+ },
+ {
+  "name": "hg38 chromosome sizes",
+  "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes",
+  "format": "TSV (chrom.sizes)",
+  "size": "11 KB",
+  "bytes": 11672,
+  "license": "public domain / open",
+  "note": "UCSC hg38 chrom.sizes for bin/axis sanity checks and region arithmetic."
+ },
+ {
+  "name": "4DN GM12878 Hi-C boundary calls (BED)",
+  "url": "https://4dn-open-data-public.s3.amazonaws.com/fourfront-webprod/wfoutput/15b1a7db-6d72-4134-a90f-fcfeb644b92f/4DNFIVK5JOFU.bed.gz",
+  "format": "BED.gz",
+  "size": "125 KB",
+  "bytes": 125016,
+  "license": "Open data (4D Nucleome / ENCODE)",
+  "citation": "4D Nucleome Data Portal, file 4DNFIVK5JOFU",
+  "note": "GM12878 Hi-C boundary calls (file_type=boundaries) for the insulation/boundary annotation step; taken from the 4DN open-data S3 mirror because data.4dnucleome.org @@download returns 403 Not logged in"
  }
 ]

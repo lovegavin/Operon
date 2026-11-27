@@ -1,12 +1,35 @@
 [
  {
-  "name": "ONT PromethION ultra-long reads (DRR1104068)",
-  "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/DRR110/008/DRR1104068/DRR1104068_1.fastq.gz",
+  "name": "DDBJ DRA DRR1104068 PromethION reads (FASTQ)",
   "filename": "DRR1104068_1.fastq.gz",
+  "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/DRR110/008/DRR1104068/DRR1104068_1.fastq.gz",
   "format": "FASTQ.gz",
+  "bytes": 174682566,
   "size": "175 MB",
-  "license": "ENA open data",
-  "citation": "ENA run DRR1104068 (PromethION, 196 Mbp)",
-  "note": "single ENA run; ~4k ultra-long reads"
+  "license": "DDBJ/DRA open data",
+  "citation": "DRR1104068 (PromethION)",
+  "note": "real Oxford Nanopore PromethION run, 4,000-read subset"
+ },
+ {
+  "name": "GRCh38.p14 chromosome 21 FASTA (reference)",
+  "filename": "chr21.fna.gz",
+  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_assembly_structure/Primary_Assembly/assembled_chromosomes/FASTA/chr21.fna.gz",
+  "format": "FASTA.gz",
+  "bytes": 11119244,
+  "size": "11.1 MB",
+  "license": "US Government public domain (NCBI)",
+  "citation": "GCF_000001405.40 chr21",
+  "note": "reference contig for the read-length/coverage report"
+ },
+ {
+  "name": "Real PAF alignment (pafr test data)",
+  "filename": "fungi.paf",
+  "url": "https://raw.githubusercontent.com/dwinter/pafr/master/inst/extdata/fungi.paf",
+  "format": "PAF",
+  "bytes": 615390,
+  "size": "0.62 MB",
+  "license": "MIT (dwinter/pafr)",
+  "citation": "pafr inst/extdata/fungi.paf",
+  "note": "a real minimap2 PAF (fungal assembly-to-reference alignment) shipped as pafr test data; used as the PAF parsing/alignment-statistics input - it is NOT derived from DRR1104068"
  }
 ]

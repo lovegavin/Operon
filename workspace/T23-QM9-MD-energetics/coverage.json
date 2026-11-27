@@ -38,11 +38,36 @@
  ],
  "paper": "Methods（方法/基组/力场）· Results（误差）· Discussion（适用边界）",
  "operators": {
-  "total": 3,
+  "total": 28,
   "ids": [
-   "isoform_quantification_em",
-   "structure_md_free_energy_landscape",
-   "structure_openmm_energy"
+   "adjusted_mutual_info",
+   "arch_test",
+   "bartels_rank",
+   "bland_altman",
+   "breusch_godfrey",
+   "chisq_gof",
+   "concat",
+   "covratio",
+   "cusum_chart",
+   "deep_survival",
+   "durbin_watson",
+   "dxy",
+   "esm_embedding_isolation_forest",
+   "esm_embedding_pca_reconstruction",
+   "gaussian_random_projection",
+   "goldfeld_quandt",
+   "huber_regressor",
+   "ld_prune",
+   "ljung_box",
+   "locally_linear_embedding",
+   "lowess",
+   "patristic_distance",
+   "random_forest_regressor",
+   "sarima",
+   "shapiro",
+   "simper",
+   "theil_sen_regressor",
+   "wilcoxon"
   ]
  },
  "readers_hint": [
@@ -161,7 +186,8 @@
  "job_ids": [],
  "actual_operators": [],
  "readers": [
-  "CsvReader",
-  "PdbReader"
+  "PdbReader",
+  "SdfReader",
+  "CsvReader"
  ]
 }

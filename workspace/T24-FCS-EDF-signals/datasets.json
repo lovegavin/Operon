@@ -17,5 +17,11 @@
   "license": "ODC-BY 1.0",
   "citation": "Schalk et al. 2009, IEEE TBME 56:2035",
   "note": "真实 64 通道 EEG 记录（160 Hz，约 61 秒，开眼静息态）。"
+ },
+ {
+  "format": "TXT",
+  "filename": "RECORDS",
+  "url": "https://physionet.org/files/eegmmidb/1.0.0/RECORDS",
+  "note": "PhysioNet RECORDS index listing the EDF runs, read before the signal files."
  }
 ]

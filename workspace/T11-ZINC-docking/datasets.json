@@ -1,27 +1,38 @@
 [
  {
-  "name": "PDB 1IEP (Abl kinase / imatinib complex)",
+  "name": "Abl kinase / imatinib complex 1IEP",
   "url": "https://files.rcsb.org/download/1IEP.pdb",
   "format": "PDB",
-  "size": "435 KB",
-  "license": "PDB CC0",
-  "citation": "Nagar et al. 2002, Cancer Res 62:4236"
+  "size": "424 KB",
+  "bytes": 434565,
+  "license": "public domain / open",
+  "note": "RCSB PDB; docking receptor with STI ligand."
  },
  {
-  "name": "ZINC 250k drug-like SMILES",
+  "name": "ZINC 250k SMILES",
   "url": "https://raw.githubusercontent.com/the-matter-lab/chemical_vae/main/models/zinc/250k_rndm_zinc_drugs_clean_3.csv",
   "format": "SMILES",
-  "size": "22 MB",
-  "license": "ZINC academic",
-  "citation": "Irwin & Shoichet 2005, J Chem Inf Model 45:177",
-  "note": "ZINC250k subset (250,000 molecules) from the chemical_vae repository, which moved from aspuru-guzik-group to the-matter-lab; the old 250k_rndm_zinc_drugs_clean_5.txt path now returns 404."
+  "size": "21.6 MB",
+  "bytes": 22606589,
+  "license": "public domain / open",
+  "note": "ZINC-250k subset (repo moved from aspuru-guzik-group to the-matter-lab; old ...clean_5.txt is 404)."
  },
  {
-  "name": "RDKit NCI 5k SMILES",
+  "name": "RDKit NCI first 5k SMILES",
   "url": "https://raw.githubusercontent.com/rdkit/rdkit/master/Data/NCI/first_5K.smi",
   "format": "SMILES",
-  "size": "190 KB",
-  "license": "BSD-3-Clause",
-  "citation": "RDKit"
+  "size": "188 KB",
+  "bytes": 192664,
+  "license": "public domain / open",
+  "note": "RDKit test SMILES set."
+ },
+ {
+  "name": "Imatinib ideal-coordinate SDF",
+  "url": "https://files.rcsb.org/ligands/download/STI_ideal.sdf",
+  "format": "SDF",
+  "size": "4.7 KB",
+  "bytes": 4778,
+  "license": "public domain / open",
+  "note": "RCSB ligand STI (imatinib) ideal SDF; SdfReader reference ligand, V2000 molfile."
  }
 ]

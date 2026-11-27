@@ -1,12 +1,35 @@
 [
  {
   "name": "ENCODE ATAC-seq BAM ENCFF198ETH",
-  "url": "https://www.encodeproject.org/files/ENCFF198ETH/@@download/ENCFF198ETH.bam",
   "filename": "ENCFF198ETH.bam",
+  "url": "https://www.encodeproject.org/files/ENCFF198ETH/@@download/ENCFF198ETH.bam",
   "format": "BAM",
+  "bytes": 70826779,
   "size": "71 MB",
-  "license": "ENCODE open",
-  "citation": "ENCODE ATAC-seq, file ENCFF198ETH",
-  "note": "replaces dead ENCFF356LFX link; smallest ATAC-seq BAM on ENCODE (70.8 MB)"
+  "license": "ENCODE data use policy",
+  "citation": "ENCODE ENCFF198ETH",
+  "note": "smallest real ATAC-seq BAM on the ENCODE portal; the file id in the old spec (ENCFF356LFX) returns 404"
+ },
+ {
+  "name": "ENCODE hg38 blacklist v2 (BED)",
+  "filename": "hg38-blacklist.v2.bed.gz",
+  "url": "https://raw.githubusercontent.com/Boyle-Lab/Blacklist/master/lists/hg38-blacklist.v2.bed.gz",
+  "format": "BED.gz",
+  "bytes": 5867,
+  "size": "5.9 KB",
+  "license": "MIT (Boyle-Lab/Blacklist)",
+  "citation": "Amemiya et al. 2019, blacklist v2",
+  "note": "real BED of artefact regions; used to mask peaks and compute FRiP outside blacklisted loci"
+ },
+ {
+  "name": "GRCh38.p14 chromosome 22 FASTA (reference)",
+  "filename": "chr22.fna.gz",
+  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_assembly_structure/Primary_Assembly/assembled_chromosomes/FASTA/chr22.fna.gz",
+  "format": "FASTA.gz",
+  "bytes": 10681296,
+  "size": "10.7 MB",
+  "license": "US Government public domain (NCBI)",
+  "citation": "GCF_000001405.40 chr22",
+  "note": "reference sequence for the coverage/insert-size section (the ENCODE BAM is hg38)"
  }
 ]

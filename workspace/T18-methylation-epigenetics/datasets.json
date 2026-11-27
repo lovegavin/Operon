@@ -1,22 +1,35 @@
 [
  {
-  "name": "Illumina HumanMethylation450 probe manifest (486,436 lines)",
-  "url": "https://webdata.illumina.com/downloads/productfiles/humanmethylation450/humanmethylation450_15017482_v1-2.csv",
+  "name": "Illumina HumanMethylation450 v1.2 array manifest (CSV)",
   "filename": "humanmethylation450_15017482_v1-2.csv",
+  "url": "https://webdata.illumina.com/downloads/productfiles/humanmethylation450/humanmethylation450_15017482_v1-2.csv",
   "format": "CSV",
+  "bytes": 197091968,
   "size": "197 MB",
-  "license": "Illumina product annotation (public download)",
-  "citation": "Illumina HumanMethylation450_15017482 v1.2 manifest",
-  "note": "real manifest with cg probe ids, CHR and MAPINFO; gzip mirror of the same annotation at https://ftp.ncbi.nlm.nih.gov/geo/platforms/GPL13nnn/GPL13534/suppl/GPL13534_HumanMethylation450_15017482_v.1.1.csv.gz (61 MB) if the Illumina host is unreachable"
+  "license": "Illumina product documentation",
+  "citation": "HumanMethylation450_15017482_v1-2",
+  "note": "manifest with probe coordinates, gene and Relation_to_UCSC_CpG_Island annotation (486,436 lines, 485,553 loci); gzip mirror at https://ftp.ncbi.nlm.nih.gov/geo/platforms/GPL13nnn/GPL13534/suppl/GPL13534_HumanMethylation450_15017482_v.1.1.csv.gz"
  },
  {
-  "name": "GEO GSE32148 450K beta matrix (peripheral blood, Crohn/UC/control, 48 samples)",
-  "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE32nnn/GSE32148/suppl/GSE32148_matrix_processed_peripheralBlood.txt.gz",
+  "name": "GEO GSE32148 450K beta matrix (processed)",
   "filename": "GSE32148_matrix_processed_peripheralBlood.txt.gz",
+  "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE32nnn/GSE32148/suppl/GSE32148_matrix_processed_peripheralBlood.txt.gz",
   "format": "TXT.gz",
+  "bytes": 76236089,
   "size": "76 MB",
-  "license": "GEO public",
+  "license": "GEO public data",
   "citation": "GSE32148, PMID 22467598",
-  "note": "replaces GSE111629: that series matrix contains no data rows (header only) and its beta supplement is 1.2 GB; GSE32148 supplies real 450K beta values plus detection p-values for 48 samples"
+  "note": "replaces GSE111629 from the old spec: its series matrix carries no data rows (header only) and its beta supplement is 1.2 GB; GSE32148 gives 24 samples x 450K beta values"
+ },
+ {
+  "name": "UCSC hg19 CpG islands (TSV)",
+  "filename": "cpgIslandExt.txt.gz",
+  "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/database/cpgIslandExt.txt.gz",
+  "format": "TSV.gz",
+  "bytes": 680141,
+  "size": "0.68 MB",
+  "license": "UCSC public data",
+  "citation": "UCSC hg19 cpgIslandExt",
+  "note": "independent CpG-island definition used to cross-check the manifest island annotation in the DMP/DMR step"
  }
 ]

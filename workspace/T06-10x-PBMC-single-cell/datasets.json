@@ -1,24 +1,49 @@
 [
  {
-  "name": "10x PBMC 10k v3 filtered feature-barcode matrix",
+  "name": "10x Genomics PBMC 10k v3 filtered feature-barcode matrix",
   "url": "https://s3-us-west-2.amazonaws.com/10x.files/samples/cell-exp/3.0.0/pbmc_10k_v3/pbmc_10k_v3_filtered_feature_bc_matrix.h5",
-  "format": "10x HDF5",
-  "size": "37 MB",
+  "filename": "pbmc_10k_v3_filtered_feature_bc_matrix.h5",
+  "format": "HDF5 (10x Cell Ranger v3)",
+  "size": "38 MB",
   "bytes": 37491093,
   "license": "CC BY 4.0 (10x Genomics)",
-  "citation": "Zheng et al. 2017, Nat Commun",
-  "note": "cf.10xgenomics.com returns HTTP 403 on this host; the identical object is served from the 10x public S3 bucket. ~11k PBMC, 33k genes.",
-  "filename": "pbmc_10k_v3_filtered_feature_bc_matrix.h5"
+  "citation": "Zheng et al. 2017 Nat Commun 8:14049",
+  "note": "cf.10xgenomics.com returns 403 from this host; byte-identical object pulled from the public 10x S3 mirror (HTTP 206, Content-Range confirms 37,491,093). ~10k PBMC, 3' v3 chemistry."
  },
  {
-  "name": "PanglaoDB mouse/human cell-type markers",
+  "name": "PanglaoDB mouse/human cell-type marker table",
   "url": "https://panglaodb.se/markers/PanglaoDB_markers_27_Mar_2020.tsv.gz",
+  "filename": "PanglaoDB_markers_27_Mar_2020.tsv.gz",
   "format": "TSV (gzip)",
   "size": "312 KB",
   "bytes": 311558,
-  "license": "CC BY 4.0",
-  "citation": "Franzen et al. 2019, Database",
-  "note": "Substitute for CellMarker 2.0: the CellMarker site is now a JS single-page app (old xlsx paths 404) and the official mirror 117.50.127.228 times out. PanglaoDB is a real curated marker table with the same role.",
-  "filename": "PanglaoDB_markers_27_Mar_2020.tsv.gz"
+  "license": "CC BY 4.0 (PanglaoDB)",
+  "citation": "Franzen et al. 2019 Database 2019:baz046",
+  "note": "Substitute for CellMarker 2.0: bio-bigdata.hrbmu.edu.cn is a JS SPA whose old xlsx paths 404 and 117.50.127.228 times out. Real curated marker table used for cluster annotation."
+ },
+ {
+  "name": "10x Genomics PBMC 3k filtered gene-barcode matrices (MEX triplet)",
+  "url": "https://s3-us-west-2.amazonaws.com/10x.files/samples/cell-exp/1.1.0/pbmc3k/pbmc3k_filtered_gene_bc_matrices.tar.gz",
+  "filename": "pbmc3k_filtered_gene_bc_matrices.tar.gz",
+  "format": "10x MEX (matrix.mtx + barcodes.tsv + genes.tsv)",
+  "size": "7.6 MB",
+  "tar_bytes": 7621991,
+  "license": "CC BY 4.0 (10x Genomics)",
+  "citation": "Zheng et al. 2017 Nat Commun 8:14049",
+  "members": {
+   "filtered_gene_bc_matrices/hg19/matrix.mtx": [
+    "matrix.mtx",
+    28179564
+   ],
+   "filtered_gene_bc_matrices/hg19/genes.tsv": [
+    "genes.tsv",
+    816952
+   ],
+   "filtered_gene_bc_matrices/hg19/barcodes.tsv": [
+    "barcodes.tsv",
+    45900
+   ]
+  },
+  "note": "Second real 10x dataset (2,700 PBMC, hg19) in MEX form so MtxReader/TsvReader have a triplet to parse; the archive is extracted and removed, leaving the three member files."
  }
 ]
