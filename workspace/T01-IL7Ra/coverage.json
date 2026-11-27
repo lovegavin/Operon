@@ -21,14 +21,14 @@
   }
  ],
  "route": [
-  "MmcifReader 读 3DI3",
-  "structure_extract_chain 取链 B（校验坐标离散度）",
-  "rfdiffusion_design contig B21-213/0 58，4 设计",
-  "proteinmpnn_design 每设计 2 序列",
-  "colabfold_predict 单序列 + 真实 MSA 两条件",
-  "protein_properties / protein_instability / 界面指标",
-  "structure_openmm_md_stability 5000 步",
-  "export_results 导出"
+  "read MmcifReader:3DI3.cif",
+  "structure_extract_chain",
+  "rfdiffusion_design",
+  "proteinmpnn_design",
+  "colabfold_predict",
+  "minibinder_interface",
+  "protein_instability",
+  "export_results"
  ],
  "figures": [
   "设计几何：binder-靶标最小距离、Rg、端到端距离（修复前后）",
@@ -226,5 +226,22 @@
   "MmcifReader",
   "PdbReader",
   "FastaReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "design_count": "count(designs) == 4",
+  "plddt_median": "median(plddt) >= 60.0",
+  "interface_distance": "min(interface_min_distance_angstrom) <= 6.0",
+  "instability": "min(instability_index) < 45.0"
+ },
+ "main_operators": [
+  "structure_extract_chain",
+  "rfdiffusion_design",
+  "proteinmpnn_design",
+  "colabfold_predict",
+  "minibinder_interface",
+  "protein_instability",
+  "export_results"
+ ],
+ "route_sha256": "fc72b9767abefc9f0b0a5d5bc217d64f2fe9533d78ddd3a99d7028b112137546"
 }

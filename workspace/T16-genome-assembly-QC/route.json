@@ -1,0 +1,160 @@
+{
+ "task": "T16",
+ "slug": "T16-genome-assembly-QC",
+ "title": "细菌基因组完成图的连续性、间隙与注释密度评估",
+ "question": "对真实的 E. coli 完成图（GCF_000005845.2），N50/NGx 曲线、contig 数与 gap 统计能否支撑“完成图”结论？其 GFF 注释的基因密度与外显子结构是否与 4.6 Mb 基因组的预期一致？与 chr21/hg38.chrom.sizes 的对照说明真核染色体尺度差异。",
+ "inputs": [
+  "GCF_000005845.2_ASM584v2_genomic.fna.gz",
+  "GCF_000005845.2_ASM584v2_genomic.gff.gz",
+  "chr21.fna.gz",
+  "hg38.chrom.sizes"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "FastaReader",
+   "files": [
+    "GCF_000005845.2_ASM584v2_genomic.fna.gz"
+   ],
+   "out": "asm"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "GffReader",
+   "files": [
+    "GCF_000005845.2_ASM584v2_genomic.gff.gz"
+   ],
+   "out": "gff"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "FastaReader",
+   "files": [
+    "chr21.fna.gz"
+   ],
+   "out": "chr21"
+  },
+  {
+   "id": "s4",
+   "kind": "read",
+   "reader": "TsvReader",
+   "files": [
+    "hg38.chrom.sizes"
+   ],
+   "out": "chrom_sizes"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "assembly_stats",
+   "in_": [
+    "asm"
+   ],
+   "params": {},
+   "out": "stats",
+   "check": "给出 contig 数、总长、N50、最大 contig"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "assembly_ngx_curve",
+   "in_": [
+    "asm"
+   ],
+   "params": {
+    "step": 5
+   },
+   "out": "ngx",
+   "check": "NGx 曲线单调，NG50 存在"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "assembly_contiguity",
+   "in_": [
+    "asm"
+   ],
+   "params": {},
+   "out": "contiguity",
+   "check": "给出 L50 与 contig 长度分布"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "assembly_gap_stats",
+   "in_": [
+    "asm"
+   ],
+   "params": {},
+   "out": "gaps",
+   "check": "gap 数 ≥ 0，gap 总长占比 < 5%"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "assembly_length_bins",
+   "in_": [
+    "asm"
+   ],
+   "params": {},
+   "out": "bins",
+   "check": "长度分箱覆盖 contig 长度分布"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "gff_feature_stats",
+   "in_": [
+    "gff"
+   ],
+   "params": {},
+   "out": "features",
+   "check": "按 feature 类型统计数量（gene/CDS 非零）"
+  },
+  {
+   "id": "s11",
+   "kind": "op",
+   "op": "genome_gene_density",
+   "in_": [
+    "asm",
+    "gff"
+   ],
+   "params": {},
+   "out": "density",
+   "check": "基因密度 0.7–1.2 gene/kb"
+  },
+  {
+   "id": "s12",
+   "kind": "op",
+   "op": "interval_stats",
+   "in_": [
+    "chrom_sizes"
+   ],
+   "params": {},
+   "out": "chrom",
+   "check": "报告染色体条数与长度分布，chr21 与 4.6 Mb 基因组量级差 > 10×"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "contig_count",
+   "expr": "contig_count <= 10"
+  },
+  {
+   "name": "n50",
+   "expr": "n50 >= 1000000"
+  },
+  {
+   "name": "gene_density",
+   "expr": "0.7 <= gene_density <= 1.2"
+  }
+ ],
+ "known_gaps": [
+  "数据集只含完成图与 GFF，没有测序读段、GFA 与 CheckM 输出，因此不做 k-mer 谱、组装图与 CheckM 断言；k-mer/CheckM 需要另取读段，本任务不伪造。"
+ ],
+ "assigned_operators": 32,
+ "version": 1
+}

@@ -13,11 +13,15 @@
   }
  ],
  "route": [
-  "CoolerReader chr21 100kb",
-  "matrix_balancing/matrix_stats",
-  "compartment_analysis/eigenvector",
-  "tad_detection/insulation/boundary",
-  "bed_interval_operations"
+  "read CoolerReader:4DNFI23M4PPX.mcool",
+  "read BedReader:4DNFIVK5JOFU.bed.gz",
+  "read TsvReader:hg38.chrom.sizes",
+  "analyze_contacts",
+  "hic_contact_matrix",
+  "hic_distance_decay",
+  "build_contacts",
+  "pca",
+  "interval_jaccard"
  ],
  "figures": [
   "原始 vs 平衡化矩阵",
@@ -187,5 +191,20 @@
   "CoolerReader",
   "BedReader",
   "TsvReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "matrix_symmetry": "max|M - M.T| / max(M) < 1e-6",
+  "ps_slope": "-1.5 <= slope <= -0.5",
+  "pc1_var": "var_explained_pc1 >= 0.2"
+ },
+ "main_operators": [
+  "analyze_contacts",
+  "hic_contact_matrix",
+  "hic_distance_decay",
+  "build_contacts",
+  "pca",
+  "interval_jaccard"
+ ],
+ "route_sha256": "31f2ccc408afaa6d61ef90d11feb724104b29efe247f00cc9225be44ef9e681f"
 }

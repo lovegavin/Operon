@@ -21,14 +21,18 @@
   }
  ],
  "route": [
-  "TsvReader/CsvReader",
-  "train_test_split/feature_scaling",
-  "分类器（RF/GBM/SVM/KNN/AdaBoost/朴素贝叶斯…）",
-  "回归器（线性/岭/Lasso/树集成）",
-  "聚类（KMeans/层次/DBSCAN/BIRCH）",
-  "降维（PCA/t-SNE/UMAP）",
-  "异常检测（IForest/LOF/自编码器）",
-  "指标（AUC/F1/ARI/轮廓）"
+  "read CsvReader:adult.data,wine.data,iris.data",
+  "read TsvReader:SMSSpamCollection",
+  "ml_train_test_split",
+  "decision_tree_classifier",
+  "random_forest_classifier",
+  "ada_boost_classifier",
+  "knn",
+  "classification_metrics",
+  "ml_learning_curve",
+  "pca",
+  "dbscan",
+  "silhouette"
  ],
  "figures": [
   "模型准确率/耗时对比",
@@ -218,5 +222,24 @@
   "CsvReader",
   "JsonTableReader"
  ],
- "readers_note": "CSV payload after unpacking the UCI archive."
+ "readers_note": "CSV payload after unpacking the UCI archive.",
+ "route_file": "route.json",
+ "route_metrics": {
+  "best_accuracy": "max(accuracy) >= 0.6",
+  "metrics_present": "all of accuracy/precision/recall/F1/AUC computed",
+  "learning_curve_points": "n_points >= 5"
+ },
+ "main_operators": [
+  "ml_train_test_split",
+  "decision_tree_classifier",
+  "random_forest_classifier",
+  "ada_boost_classifier",
+  "knn",
+  "classification_metrics",
+  "ml_learning_curve",
+  "pca",
+  "dbscan",
+  "silhouette"
+ ],
+ "route_sha256": "4caf9b97b6b4abb8c2b31c93bb1312dd51391ad777657547b6fccb8814a7c815"
 }

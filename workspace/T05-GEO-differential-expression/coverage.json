@@ -29,13 +29,15 @@
   }
  ],
  "route": [
-  "TsvReader 读矩阵/GMT",
-  "log_transform/quantile_normalize/filter",
-  "pca_transform/sample_clustering/heatmap",
-  "differential_expression/multiple_testing_correction",
-  "gsea_enrichment/over_representation",
-  "kaplan_meier_plot/cox_regression",
-  "descriptive_stats/normality/effect_size"
+  "read TxtReader:GSE10072_series_matrix.txt.gz",
+  "read GctReader:Leukemia_hgu95av2.trim.gct",
+  "read ClsReader:Leukemia.cls",
+  "read GmtReader:h.all.v2024.1.Hs.symbols.gmt",
+  "log_transform",
+  "limma_de",
+  "gsea",
+  "ma_plot",
+  "heatmap"
  ],
  "figures": [
   "PCA 与聚类",
@@ -227,5 +229,19 @@
   "GctReader",
   "GmtReader",
   "RnkReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "de_significant": "count(adj.P.Val < 0.05) >= 100",
+  "direction_check": "logFC of known marker genes has expected sign for >= 3 genes",
+  "gsea_hits": "count(padj < 0.25) >= 3"
+ },
+ "main_operators": [
+  "log_transform",
+  "limma_de",
+  "gsea",
+  "ma_plot",
+  "heatmap"
+ ],
+ "route_sha256": "df239c95e4ce6c87837b87643e7123ea06da005b2fb85b7dde26c3a769577933"
 }

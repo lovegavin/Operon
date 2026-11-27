@@ -1,0 +1,146 @@
+{
+ "task": "T09",
+ "slug": "T09-MicrobiomeHD",
+ "title": "MicrobiomeHD 五项研究的差异类群与跨研究一致性",
+ "question": "在 MicrobiomeHD 的 5 个真实 OTU/物种表（结直肠癌、IBD、HIV、肥胖）上，ANCOM-BC/ALDEx2 找出的差异类群在留一研究交叉验证中是否可重复？α/β 多样性差异方向是否一致？",
+ "inputs": [
+  "crc_zeller.species.csv",
+  "ibd_hut.table_s1.csv",
+  "ob_goodrich.table_s2.csv",
+  "hiv_dubourg.table_S4.txt",
+  "literature_based_meta_analysis.txt"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "CsvReader",
+   "files": [
+    "crc_zeller.species.csv",
+    "ibd_hut.table_s1.csv",
+    "ob_goodrich.table_s2.csv"
+   ],
+   "out": "tables"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "TxtReader",
+   "files": [
+    "hiv_dubourg.table_S4.txt",
+    "literature_based_meta_analysis.txt"
+   ],
+   "out": "text_tables"
+  },
+  {
+   "id": "s3",
+   "kind": "op",
+   "op": "diversity",
+   "in_": [
+    "tables"
+   ],
+   "params": {
+    "metrics": [
+     "shannon",
+     "simpson"
+    ]
+   },
+   "out": "alpha",
+   "check": "每个研究给出 case/control 的 α 多样性均值"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "betadiver",
+   "in_": [
+    "tables"
+   ],
+   "params": {
+    "method": "bray"
+   },
+   "out": "beta",
+   "check": "样本间距离矩阵维度 = 样本数"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "pcoa",
+   "in_": [
+    "beta"
+   ],
+   "params": {
+    "n_components": 3
+   },
+   "out": "pcoa",
+   "check": "前两轴解释方差合计 > 30%"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "anosim",
+   "in_": [
+    "beta",
+    "groups"
+   ],
+   "params": {
+    "permutations": 999
+   },
+   "out": "anosim",
+   "check": "给出 R 与 p"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "aldex2",
+   "in_": [
+    "tables"
+   ],
+   "params": {
+    "fdr": 0.1
+   },
+   "out": "aldex",
+   "check": "每个研究输出差异类群表，padj 列存在"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "leave_one_out",
+   "in_": [
+    "aldex"
+   ],
+   "params": {},
+   "out": "loo",
+   "check": "留一研究后差异类群方向一致率 ≥ 0.5"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "meta_analysis",
+   "in_": [
+    "aldex"
+   ],
+   "params": {
+    "method": "random"
+   },
+   "out": "meta",
+   "check": "给出合并效应与 I²"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "studies_processed",
+   "expr": "count(studies) == 5"
+  },
+  {
+   "name": "alpha_direction",
+   "expr": "same direction of alpha diversity in >= 3 of 4 studies"
+  },
+  {
+   "name": "loo_consistency",
+   "expr": "loo_consistency >= 0.5"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

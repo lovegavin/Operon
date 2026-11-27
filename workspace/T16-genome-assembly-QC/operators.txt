@@ -1,32 +1,38 @@
-assembly_contig_stats
-assembly_contiguity
-assembly_gap_stats
-assembly_length_bins
-assembly_ngx_curve
-assembly_ngx_metrics
-assembly_stats
-bin
-bracken_reestimate
-calibration_curve
-checkm_quality_parse
-genome_alignment_stats
-genome_cds_check
-genome_intergenic_regions
-genome_kmer_similarity
-genome_kmer_spectrum
-genome_mash_distance
-genome_promoter_extract
-genome_rearrangement_summary
-genome_synteny_blocks
-hic_pair_stats
-kmer_count
-liftover_intervals
-linear_mixed_model
-nucleosome_positioning
-pangenome_curve
-peak_gap_stats
-phylo_distance_matrix
-plasmid_contig_filter
-primer_specificity
-varimax_rotation
-vcf_hardy_weinberg
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. assembly_stats
+2. assembly_ngx_curve
+3. assembly_contiguity
+4. assembly_gap_stats
+5. assembly_length_bins
+6. gff_feature_stats
+7. genome_gene_density
+8. interval_stats
+
+# 本任务分配算子的余量（27 个，可登记但不得替换主链）
+- assembly_contig_stats
+- assembly_ngx_metrics
+- bin
+- bracken_reestimate
+- calibration_curve
+- checkm_quality_parse
+- genome_alignment_stats
+- genome_cds_check
+- genome_intergenic_regions
+- genome_kmer_similarity
+- genome_kmer_spectrum
+- genome_mash_distance
+- genome_promoter_extract
+- genome_rearrangement_summary
+- genome_synteny_blocks
+- hic_pair_stats
+- kmer_count
+- liftover_intervals
+- linear_mixed_model
+- nucleosome_positioning
+- pangenome_curve
+- peak_gap_stats
+- phylo_distance_matrix
+- plasmid_contig_filter
+- primer_specificity
+- varimax_rotation
+- vcf_hardy_weinberg

@@ -1,33 +1,39 @@
-analyze_contacts
-annotate
-bootstrap_ci
-build_contacts
-causal_forest_ate
-chow_test
-decision_curve
-fba_flux_distribution
-find_orfs
-fleiss_kappa
-hic_contact_matrix
-interval_censored_regression
-interval_stats
-lda
-lda_classifier
-line
-mediation_analysis
-min_max_scale
-mismatch_distribution
-network_centrality
-paga_connectivity
-pcnm
-procrustes
-proportion_ci
-qda
-rda
-redundancy_analysis
-rna_editing_detect
-softmax
-standardized_residuals
-unweighted_unifrac
-vecm
-winsorize
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. analyze_contacts
+2. hic_contact_matrix
+3. hic_distance_decay
+4. build_contacts
+5. pca
+6. interval_jaccard
+
+# 本任务分配算子的余量（30 个，可登记但不得替换主链）
+- annotate
+- bootstrap_ci
+- causal_forest_ate
+- chow_test
+- decision_curve
+- fba_flux_distribution
+- find_orfs
+- fleiss_kappa
+- interval_censored_regression
+- interval_stats
+- lda
+- lda_classifier
+- line
+- mediation_analysis
+- min_max_scale
+- mismatch_distribution
+- network_centrality
+- paga_connectivity
+- pcnm
+- procrustes
+- proportion_ci
+- qda
+- rda
+- redundancy_analysis
+- rna_editing_detect
+- softmax
+- standardized_residuals
+- unweighted_unifrac
+- vecm
+- winsorize

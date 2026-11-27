@@ -1,0 +1,140 @@
+{
+ "task": "T01",
+ "slug": "T01-IL7Ra",
+ "title": "IL-7Rα 复合物上的 58 aa minibinder 设计与序列优化",
+ "question": "以 3DI3 中 IL-7Rα（B 链 21–213）为靶点，RFdiffusion 生成 58 aa 骨架、ProteinMPNN 给出序列、ColabFold 单序列折叠打分后，能否得到界面贴近（最小原子间距 ≤ 6 Å）、pLDDT ≥ 60、instability < 45 的 binder 候选？",
+ "inputs": [
+  "3DI3.cif",
+  "3DI3.pdb",
+  "3DI3_B21-213.fasta",
+  "P16871.fasta"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "MmcifReader",
+   "files": [
+    "3DI3.cif"
+   ],
+   "out": "complex_cif"
+  },
+  {
+   "id": "s2",
+   "kind": "op",
+   "op": "structure_extract_chain",
+   "in_": [
+    "complex_cif"
+   ],
+   "params": {
+    "chain": "B"
+   },
+   "out": "target",
+   "check": "target 为 B 链 21–213 的蛋白坐标，原子数 1400–1700"
+  },
+  {
+   "id": "s3",
+   "kind": "op",
+   "op": "rfdiffusion_design",
+   "in_": [
+    "target"
+   ],
+   "params": {
+    "contigs": "B21-213/0 58",
+    "num_designs": 4,
+    "design_index": 0
+   },
+   "out": "designs",
+   "check": "得到 4 个 58 aa binder 骨架，且每个骨架与 target 最小原子间距 ≤ 6 Å"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "proteinmpnn_design",
+   "in_": [
+    "designs"
+   ],
+   "params": {
+    "num_seq_per_target": 2,
+    "sampling_temp": "0.1",
+    "design_index": 1
+   },
+   "out": "sequences",
+   "check": "每个设计 2 条序列，序列长度 58"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "colabfold_predict",
+   "in_": [
+    "sequences"
+   ],
+   "params": {
+    "msa_mode": "single_sequence",
+    "num_models": 1,
+    "sequence_index": 1
+   },
+   "out": "folds",
+   "check": "每条序列得到 1 个 PDB 与 pLDDT 均值"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "minibinder_interface",
+   "in_": [
+    "complex_cif",
+    "designs"
+   ],
+   "params": {
+    "binder_chain": "B"
+   },
+   "out": "interface_metrics",
+   "check": "输出界面接触数、最小原子间距、界面埋面积三列"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "protein_instability",
+   "in_": [
+    "sequences"
+   ],
+   "params": {},
+   "out": "instability",
+   "check": "每条序列一个 instability_index 与 stable 标记"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "export_results",
+   "in_": [
+    "folds",
+    "sequences",
+    "designs"
+   ],
+   "params": {},
+   "out": "exports",
+   "check": "导出 4 个设计 PDB + 4 个 FASTA + 8 个折叠 PDB"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "design_count",
+   "expr": "count(designs) == 4"
+  },
+  {
+   "name": "plddt_median",
+   "expr": "median(plddt) >= 60.0"
+  },
+  {
+   "name": "interface_distance",
+   "expr": "min(interface_min_distance_angstrom) <= 6.0"
+  },
+  {
+   "name": "instability",
+   "expr": "min(instability_index) < 45.0"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

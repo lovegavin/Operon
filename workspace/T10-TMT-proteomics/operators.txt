@@ -1,52 +1,55 @@
-adjusted_rand
-adjusted_rand_index
-bh_adjust
-calinski_harabasz
-canonical_correlation
-classification_metrics
-correction
-davies_bouldin
-esm3_embedding
-esm_if_position_entropy
-esm_masked_marginal
-gcn_node_classifier
-isoform_quantification_em
-mhc_binding_motif
-ml_stratified_folds
-ms2_spectral_angle
-peak_merge
-peak_peak_distance
-peak_summit_offset
-peptide_coverage
-peptide_fragment_ions
-peptide_isotope_envelope
-peptide_mass
-peptide_modified_mass
-peptide_qvalue
-peptide_spectrum_annotation
-protein_charge_curve
-protein_digest
-protein_extinction
-protein_inference
-protein_kinase_motifs
-protein_nls_motifs
-protein_pts1_signal
-protein_rollup
-proteomics_ibaq
-psm_balance
-psm_match
-ptm_occupancy
-rdkit_ring_systems
-resource_preflight
-sequence_rna_cofold_ensemble
-sequence_rna_ensemble
-sequence_signal_peptide
-sequence_signal_peptide_v2
-site_frequency_spectrum
-spectral_entropy
-spectrum_library_match
-stats_fdr
-structure_cis_peptides
-structure_disulfide_bonds
-structure_helix_geometry
-vina_dock_batch
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. peptide_mass
+2. psm_match
+3. peptide_qvalue
+4. protein_inference
+5. protein_rollup
+6. ptm_occupancy
+7. proteomics_ibaq
+
+# 本任务分配算子的余量（45 个，可登记但不得替换主链）
+- adjusted_rand
+- adjusted_rand_index
+- bh_adjust
+- calinski_harabasz
+- canonical_correlation
+- classification_metrics
+- correction
+- davies_bouldin
+- esm3_embedding
+- esm_if_position_entropy
+- esm_masked_marginal
+- gcn_node_classifier
+- isoform_quantification_em
+- mhc_binding_motif
+- ml_stratified_folds
+- ms2_spectral_angle
+- peak_merge
+- peak_peak_distance
+- peak_summit_offset
+- peptide_coverage
+- peptide_fragment_ions
+- peptide_isotope_envelope
+- peptide_modified_mass
+- peptide_spectrum_annotation
+- protein_charge_curve
+- protein_digest
+- protein_extinction
+- protein_kinase_motifs
+- protein_nls_motifs
+- protein_pts1_signal
+- psm_balance
+- rdkit_ring_systems
+- resource_preflight
+- sequence_rna_cofold_ensemble
+- sequence_rna_ensemble
+- sequence_signal_peptide
+- sequence_signal_peptide_v2
+- site_frequency_spectrum
+- spectral_entropy
+- spectrum_library_match
+- stats_fdr
+- structure_cis_peptides
+- structure_disulfide_bonds
+- structure_helix_geometry
+- vina_dock_batch

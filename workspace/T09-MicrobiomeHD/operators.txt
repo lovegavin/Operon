@@ -1,52 +1,56 @@
-aldex2
-alphafold2_msa_search
-alternative_polyadenylation
-ancom_bc
-ani_from_kmers
-barnard_test
-betadiver
-cca
-chacko_test
-correspondence_analysis
-crispr_mit_specificity
-cronbach_alpha
-cuzick
-cuzick_test
-dbrda
-difference_in_differences
-diversity
-diversity_simpson
-faith_pd
-fba_flux_balance
-fisher_alpha
-foldseek_search
-haplotype_blocks
-haplotype_diversity
-homogeneity_completeness_v_measure
-ibd_segments
-indicator_species
-isolation_forest_anomaly
-jonckheere_terpstra
-krippendorff_alpha
-leave_one_out
-ligand_isotope_pattern
-limma_de
-meta_analysis
-meta_regression
-ml_grid_search
-nucleotide_diversity
-nucleotide_transformer_embedding
-patterson_fst
-pcoa
-pedigree_inbreeding
-permanova
-ptm_localization_score
-pwm_from_counts
-rarefaction
-recombination_rate
-renyi
-specaccum
-specpool
-taxon_abundance_collapse
-time_dependent_auc
-tsallis
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. diversity
+2. betadiver
+3. pcoa
+4. anosim
+5. aldex2
+6. leave_one_out
+7. meta_analysis
+
+# 本任务分配算子的余量（46 个，可登记但不得替换主链）
+- alphafold2_msa_search
+- alternative_polyadenylation
+- ancom_bc
+- ani_from_kmers
+- barnard_test
+- cca
+- chacko_test
+- correspondence_analysis
+- crispr_mit_specificity
+- cronbach_alpha
+- cuzick
+- cuzick_test
+- dbrda
+- difference_in_differences
+- diversity_simpson
+- faith_pd
+- fba_flux_balance
+- fisher_alpha
+- foldseek_search
+- haplotype_blocks
+- haplotype_diversity
+- homogeneity_completeness_v_measure
+- ibd_segments
+- indicator_species
+- isolation_forest_anomaly
+- jonckheere_terpstra
+- krippendorff_alpha
+- ligand_isotope_pattern
+- limma_de
+- meta_regression
+- ml_grid_search
+- nucleotide_diversity
+- nucleotide_transformer_embedding
+- patterson_fst
+- pedigree_inbreeding
+- permanova
+- ptm_localization_score
+- pwm_from_counts
+- rarefaction
+- recombination_rate
+- renyi
+- specaccum
+- specpool
+- taxon_abundance_collapse
+- time_dependent_auc
+- tsallis

@@ -1,0 +1,121 @@
+{
+ "task": "T04",
+ "slug": "T04-protein-family-conservation",
+ "title": "Pfam 家族保守性与结构约束的关系",
+ "question": "PF00001/PF00042/PF00240 三个 Pfam seed 中，MSA 列保守性（信息量、gap 比例）能否预测结构核心残基？保守列在 1UBQ 结构上是否更靠近疏水核心？",
+ "inputs": [
+  "Pfam_PF00001_seed.sto",
+  "Pfam_PF00042_seed.sto",
+  "Pfam_PF00240_seed.sto",
+  "1UBQ.pdb",
+  "1UBQ.fasta"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "StockholmReader",
+   "files": [
+    "Pfam_PF00001_seed.sto",
+    "Pfam_PF00042_seed.sto",
+    "Pfam_PF00240_seed.sto"
+   ],
+   "out": "msas"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "PdbReader",
+   "files": [
+    "1UBQ.pdb"
+   ],
+   "out": "ubq"
+  },
+  {
+   "id": "s3",
+   "kind": "op",
+   "op": "msa_trim",
+   "in_": [
+    "msas"
+   ],
+   "params": {
+    "gap_threshold": 0.5
+   },
+   "out": "trimmed",
+   "check": "三个 MSA 修剪后仍 ≥ 20 列"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "msa_column_stats",
+   "in_": [
+    "trimmed"
+   ],
+   "params": {},
+   "out": "column_stats",
+   "check": "每列给出守恒度、gap 比例、信息量"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "msa_consensus",
+   "in_": [
+    "trimmed"
+   ],
+   "params": {},
+   "out": "consensus",
+   "check": "每个家族一条 consensus 序列"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "hmmer_domains",
+   "in_": [
+    "consensus"
+   ],
+   "params": {},
+   "out": "domains",
+   "check": "每个 consensus 至少 1 个 domain hit"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "structure_ca_distance_matrix",
+   "in_": [
+    "ubq"
+   ],
+   "params": {},
+   "out": "ca_matrix",
+   "check": "76×76 距离矩阵，对角为 0"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "correlation",
+   "in_": [
+    "conservation_score",
+    "burial_score"
+   ],
+   "params": {},
+   "out": "corr",
+   "check": "给出保守性–埋藏度相关 r 与 p"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "msa_depth",
+   "expr": "min(n_seqs) >= 20"
+  },
+  {
+   "name": "conservation_burial_r",
+   "expr": "r_conservation_burial >= 0.2"
+  },
+  {
+   "name": "domains_found",
+   "expr": "count(domains) >= 3"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

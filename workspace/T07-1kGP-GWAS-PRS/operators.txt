@@ -1,52 +1,57 @@
-coding_variant_filter
-coexpression_modules
-corresp
-effective_population_size
-esm_variant_effect
-fst_outlier_scan
-genotype_allele_balance
-genotype_call_rate_qc
-genotype_filter
-genotype_mendelian_error
-genotype_pca_loadings
-gwas_association
-gwas_inflation
-gwas_top_hits
-hardy_weinberg
-ihs_selection
-integrated_brier_score
-integrated_discrimination_improvement
-liftover_variants
-maf
-module_trait_correlation
-mood_median
-nestedness
-nucleotide_transformer_variant_effect
-pileup_variants
-prs
-prs_af_filter
-prs_harmonize
-prs_ld_clump
-relatedness
-restriction_digest
-restriction_fragment_stats
-rna_structure_distance
-roc_comparison
-sequence_rna_cofold
-sequence_rna_duplex
-sequence_rna_fold
-structure_md_salt_bridge_occupancy
-structure_missing_residues
-structure_pocket_detect
-variant_consequence
-variant_impact_summary
-vcf_concat
-vcf_concordance
-vcf_filter
-vcf_merge
-vcf_normalize
-vcf_relatedness
-vcf_sample_stats
-vcf_site_missingness
-vcf_stats
-wgcna_soft_threshold
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. genotype_call_rate_qc
+2. maf
+3. ld_prune
+4. genotype_pca
+5. gwas_association
+6. gwas_inflation
+7. prs_ld_clump
+8. prs
+9. roc_comparison
+
+# 本任务分配算子的余量（45 个，可登记但不得替换主链）
+- coding_variant_filter
+- coexpression_modules
+- corresp
+- effective_population_size
+- esm_variant_effect
+- fst_outlier_scan
+- genotype_allele_balance
+- genotype_filter
+- genotype_mendelian_error
+- genotype_pca_loadings
+- gwas_top_hits
+- hardy_weinberg
+- ihs_selection
+- integrated_brier_score
+- integrated_discrimination_improvement
+- liftover_variants
+- module_trait_correlation
+- mood_median
+- nestedness
+- nucleotide_transformer_variant_effect
+- pileup_variants
+- prs_af_filter
+- prs_harmonize
+- relatedness
+- restriction_digest
+- restriction_fragment_stats
+- rna_structure_distance
+- sequence_rna_cofold
+- sequence_rna_duplex
+- sequence_rna_fold
+- structure_md_salt_bridge_occupancy
+- structure_missing_residues
+- structure_pocket_detect
+- variant_consequence
+- variant_impact_summary
+- vcf_concat
+- vcf_concordance
+- vcf_filter
+- vcf_merge
+- vcf_normalize
+- vcf_relatedness
+- vcf_sample_stats
+- vcf_site_missingness
+- vcf_stats
+- wgcna_soft_threshold

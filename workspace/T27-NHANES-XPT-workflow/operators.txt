@@ -1,52 +1,59 @@
-additive_glm
-additive_spline_regression
-aft
-bayesian_linear_regression
-boschloo_exact
-causal_forest_cate
-chao1
-conditional_logistic
-conditional_logit
-cramer_v
-deep_quantile_regressor
-delong_auc
-dfgls
-dunn_index
-dunn_test
-epidemic_case_fatality
-esm_embedding
-ewma_chart
-fligner_killeen
-fligner_wolfe
-garch
-gaussian_process_regressor
-glmm_logistic
-hdbscan_cluster
-iv_2sls
-join
-linear_regression
-logistic_regression
-ml_logistic_fit
-ms1_isotope_pattern
-multinomial_logit
-mutual_information
-normalizing_flow_density
-ordinal_logistic
-pivot
-pls_regression
-regression_discontinuity
-ridge_regression
-robust_scale
-select
-sen_slope
-sequence_transmembrane_topology
-somers_d
-splicing_psi
-stuart_maxwell
-tobit
-transformer_classifier
-var_model
-weighted_kappa
-weighted_unifrac
-zero_inflated_poisson
-zivot_andrews
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. join
+2. select
+3. describe
+4. missing
+5. normaltest
+6. weighted_kappa
+7. linear_regression
+8. logistic_regression
+9. export_results
+
+# 本任务分配算子的余量（47 个，可登记但不得替换主链）
+- additive_glm
+- additive_spline_regression
+- aft
+- bayesian_linear_regression
+- boschloo_exact
+- causal_forest_cate
+- chao1
+- conditional_logistic
+- conditional_logit
+- cramer_v
+- deep_quantile_regressor
+- delong_auc
+- dfgls
+- dunn_index
+- dunn_test
+- epidemic_case_fatality
+- esm_embedding
+- ewma_chart
+- fligner_killeen
+- fligner_wolfe
+- garch
+- gaussian_process_regressor
+- glmm_logistic
+- hdbscan_cluster
+- iv_2sls
+- ml_logistic_fit
+- ms1_isotope_pattern
+- multinomial_logit
+- mutual_information
+- normalizing_flow_density
+- ordinal_logistic
+- pivot
+- pls_regression
+- regression_discontinuity
+- ridge_regression
+- robust_scale
+- sen_slope
+- sequence_transmembrane_topology
+- somers_d
+- splicing_psi
+- stuart_maxwell
+- tobit
+- transformer_classifier
+- var_model
+- weighted_unifrac
+- zero_inflated_poisson
+- zivot_andrews

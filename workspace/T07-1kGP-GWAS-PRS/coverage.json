@@ -29,13 +29,18 @@
   }
  ],
  "route": [
-  "VcfReader 读 chr22",
-  "variant_qc/missingness/hwe/maf",
-  "ld_calculation/ld_pruning",
+  "read VcfReader:ALL.chr22.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz",
+  "read TsvReader:GCST90245994_buildGRCh37.chr22.tsv",
+  "read PedReader:integrated_call_samples_v3.20250704.ALL.ped",
+  "genotype_call_rate_qc",
+  "maf",
+  "ld_prune",
+  "genotype_pca",
   "gwas_association",
-  "prs_scoring",
-  "variant_annotation",
-  "回归/效应量"
+  "gwas_inflation",
+  "prs_ld_clump",
+  "prs",
+  "roc_comparison"
  ],
  "figures": [
   "MAF/缺失率与保留数",
@@ -223,5 +228,23 @@
   "VcfReader",
   "TsvReader",
   "PedReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "snp_after_qc": "n_snps_qc >= 10000",
+  "lambda_gc": "0.8 <= lambda_gc <= 1.3",
+  "prs_r2": "max(prs_r2) > 0.0"
+ },
+ "main_operators": [
+  "genotype_call_rate_qc",
+  "maf",
+  "ld_prune",
+  "genotype_pca",
+  "gwas_association",
+  "gwas_inflation",
+  "prs_ld_clump",
+  "prs",
+  "roc_comparison"
+ ],
+ "route_sha256": "d8a33e0e1eb605cdef4f0c5f021ce645679782bf33c65b087f08948279d4e06e"
 }

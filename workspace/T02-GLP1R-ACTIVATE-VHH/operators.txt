@@ -1,52 +1,57 @@
-antifold_design
-antifold_score
-boltz_complex_confidence
-boltz_predict
-colabfold_predict
-concordance_index
-describe
-durbin_test
-esm3_sasa_prediction
-esm3_sequence_generation
-esm_if_interface_redesign
-esm_pseudo_likelihood
-export_results
-gc_skew_profile
-interface_alanine_scan
-interface_hydrophobic_patch
-interface_mmgbsa_delta
-isolation_forest
-nmf
-protein_aliphatic_index
-protein_er_retention
-protein_mitochondrial_targeting
-protein_nglyc_sequons
-proteinmpnn_design
-proteinmpnn_interface_scan
-proteinmpnn_interface_temperature_scan
-proteinmpnn_native_recovery_scan
-proteinmpnn_temperature_ladder
-rfdiffusion_design
-sc_cluster_profile
-sequence_aggregation_propensity
-sequence_cai
-sequence_gc_skew_profile
-sequence_kmer_profile
-sequence_net_charge
-skillings_mack
-structure_altloc_inventory
-structure_amide_pi_bonds
-structure_anm_modes
-structure_aromatic_stacking
-structure_cation_pi
-structure_chi_angles
-structure_extract_chain
-structure_halogen_bond_scan
-structure_md_contact_occupancy
-structure_md_dihedral_occupancy
-structure_md_quasiharmonic_entropy
-structure_md_rotamer_states
-structure_md_sasa_occupancy
-structure_md_ss_occupancy
-structure_surface_hydrophobicity
-vhh_humanization_score
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. structure_extract_chain
+2. rfdiffusion_design
+3. proteinmpnn_design
+4. antibody_numbering_kabat
+5. colabfold_predict
+6. antibody_developability
+7. export_results
+
+# 本任务分配算子的余量（47 个，可登记但不得替换主链）
+- antifold_design
+- antifold_score
+- boltz_complex_confidence
+- boltz_predict
+- concordance_index
+- describe
+- durbin_test
+- esm3_sasa_prediction
+- esm3_sequence_generation
+- esm_if_interface_redesign
+- esm_pseudo_likelihood
+- gc_skew_profile
+- interface_alanine_scan
+- interface_hydrophobic_patch
+- interface_mmgbsa_delta
+- isolation_forest
+- nmf
+- protein_aliphatic_index
+- protein_er_retention
+- protein_mitochondrial_targeting
+- protein_nglyc_sequons
+- proteinmpnn_interface_scan
+- proteinmpnn_interface_temperature_scan
+- proteinmpnn_native_recovery_scan
+- proteinmpnn_temperature_ladder
+- sc_cluster_profile
+- sequence_aggregation_propensity
+- sequence_cai
+- sequence_gc_skew_profile
+- sequence_kmer_profile
+- sequence_net_charge
+- skillings_mack
+- structure_altloc_inventory
+- structure_amide_pi_bonds
+- structure_anm_modes
+- structure_aromatic_stacking
+- structure_cation_pi
+- structure_chi_angles
+- structure_halogen_bond_scan
+- structure_md_contact_occupancy
+- structure_md_dihedral_occupancy
+- structure_md_quasiharmonic_entropy
+- structure_md_rotamer_states
+- structure_md_sasa_occupancy
+- structure_md_ss_occupancy
+- structure_surface_hydrophobicity
+- vhh_humanization_score

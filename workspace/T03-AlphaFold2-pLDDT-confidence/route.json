@@ -1,0 +1,142 @@
+{
+ "task": "T03",
+ "slug": "T03-AlphaFold2-pLDDT-confidence",
+ "title": "ColabFold/AF2 的 pLDDT–PAE 与实验结构、B-factor 的一致性",
+ "question": "对 1UBQ、1L2Y、3DI3 三个真实结构，ColabFold 单序列与带 MSA 折叠的 pLDDT/PAE 与实验 B-factor、实验结构 RMSD/TM-score 的相关性有多强？单序列与 MSA 的差值是否稳定为正？",
+ "inputs": [
+  "1UBQ.pdb",
+  "1UBQ.fasta",
+  "1L2Y.pdb",
+  "3DI3.cif",
+  "3DI3.fasta"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "PdbReader",
+   "files": [
+    "1UBQ.pdb",
+    "1L2Y.pdb"
+   ],
+   "out": "exp_pdb"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "FastaReader",
+   "files": [
+    "1UBQ.fasta",
+    "3DI3.fasta"
+   ],
+   "out": "seqs"
+  },
+  {
+   "id": "s3",
+   "kind": "op",
+   "op": "colabfold_predict",
+   "in_": [
+    "seqs"
+   ],
+   "params": {
+    "msa_mode": "single_sequence",
+    "num_models": 1,
+    "sequence_index": 1
+   },
+   "out": "fold_single",
+   "check": "每个序列 1 个 PDB + pLDDT"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "colabfold_predict",
+   "in_": [
+    "seqs"
+   ],
+   "params": {
+    "msa_mode": "mmseqs2_uniref_env",
+    "msa_host": "https://api.colabfold.com",
+    "num_models": 1,
+    "sequence_index": 1
+   },
+   "out": "fold_msa",
+   "check": "MSA 路线取得 a3m 与 PDB，pLDDT 均值可提取"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "structure_tm_score",
+   "in_": [
+    "fold_single",
+    "exp_pdb"
+   ],
+   "params": {},
+   "out": "tm",
+   "check": "每个结构一个 TM-score ∈ [0,1]"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "structure_rmsd",
+   "in_": [
+    "fold_single",
+    "exp_pdb"
+   ],
+   "params": {},
+   "out": "rmsd",
+   "check": "每个结构一个 Cα RMSD（Å）"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "structure_pae_summary",
+   "in_": [
+    "fold_single"
+   ],
+   "params": {},
+   "out": "pae",
+   "check": "每个结构给出 PAE 均值/最大值"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "correlation",
+   "in_": [
+    "plddt_per_residue",
+    "bfactor_per_residue"
+   ],
+   "params": {},
+   "out": "plddt_bfactor",
+   "check": "给出 r 与 p；三个结构各一行"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "ttest_paired",
+   "in_": [
+    "plddt_single",
+    "plddt_msa"
+   ],
+   "params": {},
+   "out": "paired",
+   "check": "配对检验给出统计量与 p 值"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "tm_ubiquitin",
+   "expr": "tm('1UBQ') >= 0.8"
+  },
+  {
+   "name": "plddt_bfactor_r",
+   "expr": "abs(r_plddt_bfactor) >= 0.2 for at least two structures"
+  },
+  {
+   "name": "msa_gain",
+   "expr": "mean(plddt_msa) - mean(plddt_single) > 0"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 37,
+ "version": 1
+}

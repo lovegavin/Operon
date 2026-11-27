@@ -1,52 +1,60 @@
-aggregate
-eta_squared
-gaussian_mixture
-go_term_similarity
-hidden_markov_viterbi
-kernel_shap
-ligand_brics_fragments
-ligand_dbe
-ligand_exact_mass
-ligand_formula_parse
-ligand_mass_fraction
-ligand_molecular_formula
-ligand_nitrogen_rule
-ligand_pdbqt_flexible
-ligand_pdbqt_prepare
-ligand_rgroup_decomposition
-mrpp
-ms2_cosine_similarity
-ortholog_cluster
-prioritize
-rdkit_admet_rules
-rdkit_atom_environment_histogram
-rdkit_charge_profile
-rdkit_conformer_cluster
-rdkit_conformer_energy
-rdkit_descriptors
-rdkit_esol
-rdkit_fragment_overlap
-rdkit_functional_group_counts
-rdkit_mcs
-rdkit_mcs_cluster
-rdkit_morgan_fingerprint
-rdkit_murcko_fingerprint
-rdkit_oral_bioavailability
-rdkit_pharmacophore_features
-rdkit_qed
-rdkit_sa_score
-rdkit_scaffold
-rdkit_scaffold_diversity
-rdkit_scaffold_tree
-rdkit_similarity
-rdkit_smarts_matches
-rdkit_smiles_augment
-rdkit_tautomer
-roc_curve
-smiles_standardize
-structure_ligand_geometry_qc
-structure_ligand_interaction_fingerprint
-structure_ligand_pose_rmsd
-structure_ligand_strain
-structure_zinc_sites
-vina_dock_python
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. structure_pdbqt_flexible_receptor
+2. ligand_pdbqt_prepare
+3. vina_dock_batch
+4. structure_ligand_redock_qc
+5. vina_pose_cluster
+6. prioritize
+7. roc_comparison
+
+# 本任务分配算子的余量（50 个，可登记但不得替换主链）
+- aggregate
+- eta_squared
+- gaussian_mixture
+- go_term_similarity
+- hidden_markov_viterbi
+- kernel_shap
+- ligand_brics_fragments
+- ligand_dbe
+- ligand_exact_mass
+- ligand_formula_parse
+- ligand_mass_fraction
+- ligand_molecular_formula
+- ligand_nitrogen_rule
+- ligand_pdbqt_flexible
+- ligand_rgroup_decomposition
+- mrpp
+- ms2_cosine_similarity
+- ortholog_cluster
+- rdkit_admet_rules
+- rdkit_atom_environment_histogram
+- rdkit_charge_profile
+- rdkit_conformer_cluster
+- rdkit_conformer_energy
+- rdkit_descriptors
+- rdkit_esol
+- rdkit_fragment_overlap
+- rdkit_functional_group_counts
+- rdkit_mcs
+- rdkit_mcs_cluster
+- rdkit_morgan_fingerprint
+- rdkit_murcko_fingerprint
+- rdkit_oral_bioavailability
+- rdkit_pharmacophore_features
+- rdkit_qed
+- rdkit_sa_score
+- rdkit_scaffold
+- rdkit_scaffold_diversity
+- rdkit_scaffold_tree
+- rdkit_similarity
+- rdkit_smarts_matches
+- rdkit_smiles_augment
+- rdkit_tautomer
+- roc_curve
+- smiles_standardize
+- structure_ligand_geometry_qc
+- structure_ligand_interaction_fingerprint
+- structure_ligand_pose_rmsd
+- structure_ligand_strain
+- structure_zinc_sites
+- vina_dock_python

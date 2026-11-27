@@ -1,0 +1,166 @@
+{
+ "task": "T06",
+ "slug": "T06-10x-PBMC-single-cell",
+ "title": "10x PBMC 单细胞聚类、标记基因与拟时序",
+ "question": "在 10x pbmc_10k_v3（h5 与 mtx 两种入口）上，QC→归一化→HVG→PCA→kNN→Leiden 能否稳定得到 8–12 个簇，并用 PanglaoDB 标记基因给簇命名？IL7R/MS4A1 等标记是否落在预期簇？",
+ "inputs": [
+  "pbmc_10k_v3_filtered_feature_bc_matrix.h5",
+  "matrix.mtx",
+  "genes.tsv",
+  "barcodes.tsv",
+  "PanglaoDB_markers_27_Mar_2020.tsv.gz"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "TenxH5Reader",
+   "files": [
+    "pbmc_10k_v3_filtered_feature_bc_matrix.h5"
+   ],
+   "out": "h5"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "MtxReader",
+   "files": [
+    "matrix.mtx",
+    "genes.tsv",
+    "barcodes.tsv"
+   ],
+   "out": "mex"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "TsvReader",
+   "files": [
+    "PanglaoDB_markers_27_Mar_2020.tsv.gz"
+   ],
+   "out": "markers"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "qc_metrics",
+   "in_": [
+    "h5"
+   ],
+   "params": {
+    "min_genes": 200,
+    "max_mito": 0.2
+   },
+   "out": "qc",
+   "check": "给出每细胞基因数、UMI、线粒体比例，过滤后细胞数 4000–10000"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "counts_normalize",
+   "in_": [
+    "h5"
+   ],
+   "params": {
+    "target_sum": 10000,
+    "log1p": true
+   },
+   "out": "norm",
+   "check": "归一化矩阵非负、最大值 ≤ 10"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "hvg",
+   "in_": [
+    "norm"
+   ],
+   "params": {
+    "n_top": 2000
+   },
+   "out": "hvg",
+   "check": "选出 2000 个高变基因"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "pca",
+   "in_": [
+    "hvg"
+   ],
+   "params": {
+    "n_components": 30
+   },
+   "out": "pcs",
+   "check": "30 个主成分，PC1 方差占比最大"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "sc_knn_graph",
+   "in_": [
+    "pcs"
+   ],
+   "params": {
+    "n_neighbors": 15
+   },
+   "out": "graph",
+   "check": "图节点数 = 细胞数"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "sc_leiden_cluster",
+   "in_": [
+    "graph"
+   ],
+   "params": {
+    "resolution": 1.0
+   },
+   "out": "clusters",
+   "check": "簇数 8–12，最小簇 ≥ 50 细胞"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "marker_score",
+   "in_": [
+    "clusters",
+    "markers"
+   ],
+   "params": {},
+   "out": "marker_scores",
+   "check": "每个簇给出前 5 个标记基因与评分"
+  },
+  {
+   "id": "s11",
+   "kind": "op",
+   "op": "graph_pseudotime",
+   "in_": [
+    "graph"
+   ],
+   "params": {
+    "root_cluster": "CD4 T"
+   },
+   "out": "pseudotime",
+   "check": "每个细胞一个 pseudotime ∈ [0,1]"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "cell_count",
+   "expr": "4000 <= n_cells <= 10000"
+  },
+  {
+   "name": "cluster_count",
+   "expr": "8 <= n_clusters <= 12"
+  },
+  {
+   "name": "marker_hit",
+   "expr": "IL7R in top markers of a T-cell cluster"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

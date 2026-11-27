@@ -1,0 +1,135 @@
+{
+ "task": "T13",
+ "slug": "T13-GENCODE-RefSeq-annotation",
+ "title": "GENCODE/RefSeq 注释在真实 GTF 上的一致性与基因结构统计",
+ "question": "对 GENCODE GTF 与 RefSeq GFF 在同一基因组区间，转录本/外显子计数、基因长度分布、重叠基因与 feature 组成能否用注释算子复现，并与 OBO/FASTA 的定义对齐？",
+ "inputs": [
+  "gencode.v49.basic.annotation.gtf.gz",
+  "GCF_000001405.40_GRCh38.p14_genomic.gff.gz",
+  "go-basic.obo",
+  "chr22.fna.gz"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "GtfReader",
+   "files": [
+    "gencode.v49.basic.annotation.gtf.gz"
+   ],
+   "out": "gtf"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "GffReader",
+   "files": [
+    "GCF_000001405.40_GRCh38.p14_genomic.gff.gz"
+   ],
+   "out": "gff"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "OboReader",
+   "files": [
+    "go-basic.obo"
+   ],
+   "out": "obo"
+  },
+  {
+   "id": "s4",
+   "kind": "read",
+   "reader": "FastaReader",
+   "files": [
+    "chr22.fna.gz"
+   ],
+   "out": "chr22"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "gff_feature_stats",
+   "in_": [
+    "gff"
+   ],
+   "params": {},
+   "out": "feature_stats",
+   "check": "给出 feature 类型计数（gene/mRNA/exon/CDS）"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "gene_structure",
+   "in_": [
+    "gtf"
+   ],
+   "params": {},
+   "out": "structure",
+   "check": "每个基因给出外显子数与转录本数"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "annotation_gene_length",
+   "in_": [
+    "gtf"
+   ],
+   "params": {},
+   "out": "lengths",
+   "check": "基因长度分布中位数 1–100 kb"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "annotation_overlap_check",
+   "in_": [
+    "gtf"
+   ],
+   "params": {},
+   "out": "overlaps",
+   "check": "同一链上外显子重叠比例 < 5%"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "interval_overlap",
+   "in_": [
+    "gencode_genes",
+    "refseq_genes"
+   ],
+   "params": {},
+   "out": "shared",
+   "check": "两注释的交集基因数 > 100"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "annotation_completeness",
+   "in_": [
+    "gtf",
+    "chr22"
+   ],
+   "params": {},
+   "out": "completeness",
+   "check": "给出完整率或覆盖比例 ∈ [0,1]"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "exon_count",
+   "expr": "n_exons > 100000"
+  },
+  {
+   "name": "overlap_fraction",
+   "expr": "exon_overlap_fraction < 0.05"
+  },
+  {
+   "name": "shared_genes",
+   "expr": "n_shared_genes > 100"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 34,
+ "version": 1
+}

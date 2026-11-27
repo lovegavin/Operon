@@ -13,11 +13,18 @@
   }
  ],
  "route": [
-  "BamReader",
-  "bam_flagstat/read_length/gene_bias",
-  "coverage/peak_call/peak_quality",
+  "read BamReader:ENCFF198ETH.bam",
+  "read BedReader:hg38-blacklist.v2.bed.gz",
+  "read FastaReader:chr22.fna.gz",
+  "bam_flagstat",
+  "bam_mapq_distribution",
+  "bam_read_length_stats",
+  "bam_alignment_summary",
+  "atac_fragment_size",
   "atac_peak_call",
-  "FRiP 与峰注释"
+  "interval_overlap",
+  "peak_signal_stats",
+  "peak_chrom_summary"
  ],
  "figures": [
   "flagstat 汇总",
@@ -182,5 +189,23 @@
   "BamReader",
   "FastaReader",
   "BedReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "mapq_pass": "frac_mapq30 > 0.7",
+  "peak_count": "n_peaks > 10000",
+  "blacklist_overlap": "blacklist_overlap < 0.1"
+ },
+ "main_operators": [
+  "bam_flagstat",
+  "bam_mapq_distribution",
+  "bam_read_length_stats",
+  "bam_alignment_summary",
+  "atac_fragment_size",
+  "atac_peak_call",
+  "interval_overlap",
+  "peak_signal_stats",
+  "peak_chrom_summary"
+ ],
+ "route_sha256": "585f042303f42223d2ac7062ee5f7bf3b54b86e90fae144a0ca299d9b32fd64c"
 }

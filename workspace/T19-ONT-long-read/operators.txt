@@ -1,29 +1,33 @@
-adf_test
-arima
-boxplot
-chi_square_gof
-conger_kappa
-dca
-engle_granger
-fastq_adapter_scan
-fastq_adapter_trim
-fastq_deduplicate
-fastq_duplication_profile
-fastq_gc_distribution
-fastq_overrepresented
-fastq_quality_profile
-fastq_quality_trim
-fastq_stats
-fine_gray
-flow_gate
-flye_assemble
-hurst_exponent
-hwe
-johansen
-kmo_test
-ld_decay
-pam
-partial_mantel
-press
-reverse_complement
-van_waerden
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. fastq_stats
+2. fastq_quality_profile
+3. fastq_adapter_scan
+4. fastq_quality_trim
+5. fastq_gc_distribution
+6. flye_assemble
+7. assembly_ngx_metrics
+8. reverse_complement
+
+# 本任务分配算子的余量（22 个，可登记但不得替换主链）
+- adf_test
+- arima
+- boxplot
+- chi_square_gof
+- conger_kappa
+- dca
+- engle_granger
+- fastq_adapter_trim
+- fastq_deduplicate
+- fastq_duplication_profile
+- fastq_overrepresented
+- fine_gray
+- flow_gate
+- hurst_exponent
+- hwe
+- johansen
+- kmo_test
+- ld_decay
+- pam
+- partial_mantel
+- press
+- van_waerden

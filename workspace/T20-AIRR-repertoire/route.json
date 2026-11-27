@@ -1,0 +1,139 @@
+{
+ "task": "T20",
+ "slug": "T20-AIRR-repertoire",
+ "title": "AIRR 重排数据的克隆型、多样性与 V/J 使用",
+ "question": "在 AIRR 标准的真实 TSV 重排数据上，CDR3 克隆型、多样性（Shannon/Simpson）、V/J 基因使用与 IMGT 参考的一致性如何？不同采样深度下多样性估计偏差多大？",
+ "inputs": [
+  "rearrangement-example.tsv.gz",
+  "issue_625.tsv",
+  "germline-example.json",
+  "IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "TsvReader",
+   "files": [
+    "rearrangement-example.tsv.gz",
+    "issue_625.tsv"
+   ],
+   "out": "airr"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "JsonTableReader",
+   "files": [
+    "germline-example.json"
+   ],
+   "out": "germline"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "FastaReader",
+   "files": [
+    "IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP"
+   ],
+   "out": "imgt"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "bcr_clonotype",
+   "in_": [
+    "airr"
+   ],
+   "params": {
+    "cdr3_col": "junction_aa"
+   },
+   "out": "clonotypes",
+   "check": "克隆型数 > 10，每个克隆型给出细胞数"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "cdr3_properties",
+   "in_": [
+    "airr"
+   ],
+   "params": {},
+   "out": "cdr3",
+   "check": "给出长度、疏水性、净电荷"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "tcr_diversity",
+   "in_": [
+    "clonotypes"
+   ],
+   "params": {
+    "metrics": [
+     "shannon",
+     "simpson"
+    ]
+   },
+   "out": "diversity",
+   "check": "给出 Shannon 与 Simpson 指数"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "codon_usage",
+   "in_": [
+    "airr"
+   ],
+   "params": {},
+   "out": "codon",
+   "check": "给出密码子使用频率表"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "rarefaction",
+   "in_": [
+    "clonotypes"
+   ],
+   "params": {
+    "depths": [
+     100,
+     500,
+     1000
+    ]
+   },
+   "out": "rarefaction",
+   "check": "三个深度下多样性单调不降"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "correlation",
+   "in_": [
+    "v_usage_depth",
+    "diversity_depth"
+   ],
+   "params": {},
+   "out": "depth_effect",
+   "check": "给出深度–多样性相关 r"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "clonotype_count",
+   "expr": "n_clonotypes > 10"
+  },
+  {
+   "name": "diversity_positive",
+   "expr": "shannon > 0 and simpson in (0,1)"
+  },
+  {
+   "name": "rarefaction_monotone",
+   "expr": "diversity(d1) <= diversity(d2) <= diversity(d3)"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 33,
+ "version": 1
+}

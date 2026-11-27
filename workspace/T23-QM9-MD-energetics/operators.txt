@@ -1,28 +1,37 @@
-adjusted_mutual_info
-arch_test
-bartels_rank
-bland_altman
-breusch_godfrey
-chisq_gof
-concat
-covratio
-cusum_chart
-deep_survival
-durbin_watson
-dxy
-esm_embedding_isolation_forest
-esm_embedding_pca_reconstruction
-gaussian_random_projection
-goldfeld_quandt
-huber_regressor
-ld_prune
-ljung_box
-locally_linear_embedding
-lowess
-patristic_distance
-random_forest_regressor
-sarima
-shapiro
-simper
-theil_sen_regressor
-wilcoxon
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. rdkit_descriptors
+2. rdkit_conformer_energy
+3. rdkit_admet_rules
+4. correlation
+5. interface_mmgbsa_delta
+6. structure_ligand_pose_rmsd
+
+# 本任务分配算子的余量（28 个，可登记但不得替换主链）
+- adjusted_mutual_info
+- arch_test
+- bartels_rank
+- bland_altman
+- breusch_godfrey
+- chisq_gof
+- concat
+- covratio
+- cusum_chart
+- deep_survival
+- durbin_watson
+- dxy
+- esm_embedding_isolation_forest
+- esm_embedding_pca_reconstruction
+- gaussian_random_projection
+- goldfeld_quandt
+- huber_regressor
+- ld_prune
+- ljung_box
+- locally_linear_embedding
+- lowess
+- patristic_distance
+- random_forest_regressor
+- sarima
+- shapiro
+- simper
+- theil_sen_regressor
+- wilcoxon

@@ -1,52 +1,59 @@
-agostino_test
-allele_specific_methylation
-anscombe_test
-bhapkar_test
-brown_forsythe
-brunner_munzel
-cochran_c_test
-compare_groups
-cox_stuart_test
-egger_test
-fligner_kruskal
-friedman
-g_test
-goodman_kruskal_gamma
-grubbs_test
-hmm_baum_welch
-kpss_test
-kruskal
-levene
-levene_test
-lillie_test
-lilliefors_test
-mann_whitney
-mauchly_test
-mood_median_test
-moses_test
-page_test
-pearson_test
-permutation_test
-pettitt_test
-phillips_perron
-poisson_means_test
-poisson_test
-power_t_test
-quade_test
-rainbow_test
-rank_test
-reset_test
-runs_test
-shapiro_francia
-sign_test
-snk_test
-structure_domain_boundary
-stuart_maxwell_test
-turning_point
-turning_point_test
-var_test
-variance_ratio
-welch_anova
-white_test
-woolf_test
-yuen_test
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. shapiro_wilk
+2. levene
+3. mann_whitney
+4. brunner_munzel
+5. linear_regression
+6. logistic_regression
+7. compare_groups
+8. correlation
+
+# 本任务分配算子的余量（48 个，可登记但不得替换主链）
+- agostino_test
+- allele_specific_methylation
+- anscombe_test
+- bhapkar_test
+- brown_forsythe
+- cochran_c_test
+- cox_stuart_test
+- egger_test
+- fligner_kruskal
+- friedman
+- g_test
+- goodman_kruskal_gamma
+- grubbs_test
+- hmm_baum_welch
+- kpss_test
+- kruskal
+- levene_test
+- lillie_test
+- lilliefors_test
+- mauchly_test
+- mood_median_test
+- moses_test
+- page_test
+- pearson_test
+- permutation_test
+- pettitt_test
+- phillips_perron
+- poisson_means_test
+- poisson_test
+- power_t_test
+- quade_test
+- rainbow_test
+- rank_test
+- reset_test
+- runs_test
+- shapiro_francia
+- sign_test
+- snk_test
+- structure_domain_boundary
+- stuart_maxwell_test
+- turning_point
+- turning_point_test
+- var_test
+- variance_ratio
+- welch_anova
+- white_test
+- woolf_test
+- yuen_test

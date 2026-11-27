@@ -1,37 +1,44 @@
-binomial_test
-codon_design_qc
-difference_sign
-factor_analysis
-harvey_collier
-histogram
-jarque_bera
-mcnemar
-mhc_anchor_score
-normalized_mutual_info
-precision_recall_curve
-propensity_score
-propensity_score_matching
-sequence_cysteine_pairing
-sequence_disorder_predictor
-sequence_dnds
-sequence_g4_quadruplex_scan
-sequence_hydrophobic_moment
-sequence_isoelectric_point
-sequence_liability_scan
-sequence_restriction_sites
-sequence_rna_accessibility
-sequence_stats
-sequence_tm_segments
-sgd_regressor
-silhouette
-silhouette_score
-structure_md_conformational_clusters
-structure_md_ligand_rmsd
-structure_pae_summary
-transpose
-ttest_paired
-vae_anomaly
-vif
-vina_pose_rmsd
-youden_index
-zscore
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. colabfold_predict
+2. structure_tm_score
+3. structure_rmsd
+4. structure_pae_summary
+5. correlation
+6. ttest_paired
+
+# 本任务分配算子的余量（35 个，可登记但不得替换主链）
+- binomial_test
+- codon_design_qc
+- difference_sign
+- factor_analysis
+- harvey_collier
+- histogram
+- jarque_bera
+- mcnemar
+- mhc_anchor_score
+- normalized_mutual_info
+- precision_recall_curve
+- propensity_score
+- propensity_score_matching
+- sequence_cysteine_pairing
+- sequence_disorder_predictor
+- sequence_dnds
+- sequence_g4_quadruplex_scan
+- sequence_hydrophobic_moment
+- sequence_isoelectric_point
+- sequence_liability_scan
+- sequence_restriction_sites
+- sequence_rna_accessibility
+- sequence_stats
+- sequence_tm_segments
+- sgd_regressor
+- silhouette
+- silhouette_score
+- structure_md_conformational_clusters
+- structure_md_ligand_rmsd
+- transpose
+- vae_anomaly
+- vif
+- vina_pose_rmsd
+- youden_index
+- zscore

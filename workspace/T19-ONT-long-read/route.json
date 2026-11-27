@@ -1,0 +1,161 @@
+{
+ "task": "T19",
+ "slug": "T19-ONT-long-read",
+ "title": "ONT 超长读段的 QC、组装与注释连贯性",
+ "question": "对 ENA 的 PromethION 真实读段（DRR1104068），读段 QC、adapter 修剪、组装（flye）与 contig 注释能否得到连贯的基因组草图？与参考（chr21 子集）比较误差在哪里？",
+ "inputs": [
+  "DRR1104068_1.fastq.gz",
+  "chr21.fna.gz",
+  "fungi.paf"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "FastqReader",
+   "files": [
+    "DRR1104068_1.fastq.gz"
+   ],
+   "out": "fastq"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "FastaReader",
+   "files": [
+    "chr21.fna.gz"
+   ],
+   "out": "ref"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "PafReader",
+   "files": [
+    "fungi.paf"
+   ],
+   "out": "paf"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "fastq_stats",
+   "in_": [
+    "fastq"
+   ],
+   "params": {},
+   "out": "stats",
+   "check": "读段数 == 4000，N50 与中位长度 > 5 kb"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "fastq_quality_profile",
+   "in_": [
+    "fastq"
+   ],
+   "params": {},
+   "out": "quality",
+   "check": "给出逐位质量分布，Q 中位数 > 8"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "fastq_adapter_scan",
+   "in_": [
+    "fastq"
+   ],
+   "params": {
+    "adapters": [
+     "ONT"
+    ]
+   },
+   "out": "adapters",
+   "check": "给出 adapter 命中率"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "fastq_quality_trim",
+   "in_": [
+    "fastq"
+   ],
+   "params": {
+    "min_q": 8,
+    "min_len": 1000
+   },
+   "out": "trimmed",
+   "check": "修剪后保留读段比例 50%–100%"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "fastq_gc_distribution",
+   "in_": [
+    "trimmed"
+   ],
+   "params": {},
+   "out": "gc",
+   "check": "GC 分布峰值 30%–70%"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "flye_assemble",
+   "in_": [
+    "trimmed"
+   ],
+   "params": {
+    "mode": "nano-raw",
+    "genome_size": "200m",
+    "threads": 16,
+    "min_overlap": 1000,
+    "timeout_seconds": 14400
+   },
+   "out": "asm",
+   "check": "组装 contig 数 > 0；若 4 小时内未完成记为 blocked，不得换数据"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "assembly_ngx_metrics",
+   "in_": [
+    "asm"
+   ],
+   "params": {},
+   "out": "ngx",
+   "check": "给出 N50/NG50/NG90"
+  },
+  {
+   "id": "s11",
+   "kind": "op",
+   "op": "reverse_complement",
+   "in_": [
+    "ref"
+   ],
+   "params": {},
+   "out": "ref_rc",
+   "check": "长度与原序列一致"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "read_n50",
+   "expr": "read_n50 >= 5000"
+  },
+  {
+   "name": "read_count",
+   "expr": "n_reads == 4000"
+  },
+  {
+   "name": "kept_reads",
+   "expr": "0.5 <= kept_fraction <= 1.0"
+  }
+ ],
+ "known_gaps": [
+  "fungi.paf 是 pafr 的真实格式样本，与 DRR1104068 无对应关系：只用于格式解析与统计，不做比对一致性断言。",
+  "DRR1104068 是 PromethION 真实读段但无参考组装，flye 组装按 200 Mb 基因组规模配置；若 4 小时超时按 blocked 上报，不得替换数据集或偷偷降采样。"
+ ],
+ "assigned_operators": 29,
+ "version": 1
+}

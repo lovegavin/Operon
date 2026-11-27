@@ -21,11 +21,15 @@
   }
  ],
  "route": [
-  "读 QM9/复合物",
-  "quantum_chem/dft 单点与优化",
-  "分子描述符/轨道能级",
-  "MM/自由能计算",
-  "误差统计"
+  "read CsvReader:qm9_subset.csv",
+  "read PdbReader:1IEP.pdb",
+  "read SdfReader:STI_ideal.sdf",
+  "rdkit_descriptors",
+  "rdkit_conformer_energy",
+  "rdkit_admet_rules",
+  "correlation",
+  "interface_mmgbsa_delta",
+  "structure_ligand_pose_rmsd"
  ],
  "figures": [
   "能量误差分布",
@@ -189,5 +193,20 @@
   "PdbReader",
   "SdfReader",
   "CsvReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "descriptor_count": "n_descriptors >= 20",
+  "energy_corr": "abs(r_descriptor_energy) >= 0.3",
+  "pose_rmsd": "pose_rmsd <= 2.0"
+ },
+ "main_operators": [
+  "rdkit_descriptors",
+  "rdkit_conformer_energy",
+  "rdkit_admet_rules",
+  "correlation",
+  "interface_mmgbsa_delta",
+  "structure_ligand_pose_rmsd"
+ ],
+ "route_sha256": "18e8e4c53233beac8871ca5212539c0709ab2cd7c9c425b4ee88096c41c46457"
 }

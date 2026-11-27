@@ -1,0 +1,146 @@
+{
+ "task": "T10",
+ "slug": "T10-TMT-proteomics",
+ "title": "TMT 定量蛋白组的肽段鉴定、蛋白推断与 PTM 占用率",
+ "question": "在 PRIDE 真实 MGF 与 mzTab 定量结果上，肽段匹配、FDR 过滤、蛋白 rollup 与磷酸化占用率能否在 1% FDR 下给出稳定的蛋白定量表？与 mzTab 报告的蛋白数差多少？",
+ "inputs": [
+  "PRIDE_Exp_Complete_Ac_22134.pride.mgf.gz",
+  "F063721.dat-mztab.txt",
+  "erwinia_carotovora.fasta"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "MgfReader",
+   "files": [
+    "PRIDE_Exp_Complete_Ac_22134.pride.mgf.gz"
+   ],
+   "out": "mgf"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "TxtReader",
+   "files": [
+    "F063721.dat-mztab.txt"
+   ],
+   "out": "mztab"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "FastaReader",
+   "files": [
+    "erwinia_carotovora.fasta"
+   ],
+   "out": "db"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "peptide_mass",
+   "in_": [
+    "mgf"
+   ],
+   "params": {
+    "tolerance_ppm": 10
+   },
+   "out": "masses",
+   "check": "每条谱一个理论质量"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "psm_match",
+   "in_": [
+    "mgf",
+    "db"
+   ],
+   "params": {
+    "fdr": 0.01
+   },
+   "out": "psms",
+   "check": "1% FDR 下 PSM 数 > 100"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "peptide_qvalue",
+   "in_": [
+    "psms"
+   ],
+   "params": {
+    "method": "percolator-like"
+   },
+   "out": "qvalues",
+   "check": "q 值单调，最小 q ≤ 0.01"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "protein_inference",
+   "in_": [
+    "psms",
+    "db"
+   ],
+   "params": {},
+   "out": "proteins",
+   "check": "推断蛋白数 > 50，且每个蛋白至少 2 条 unique 肽"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "protein_rollup",
+   "in_": [
+    "proteins"
+   ],
+   "params": {
+    "method": "sum"
+   },
+   "out": "protein_table",
+   "check": "蛋白 × 样本定量表，无全零行"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "ptm_occupancy",
+   "in_": [
+    "psms"
+   ],
+   "params": {
+    "site": "S/T/Y"
+   },
+   "out": "occupancy",
+   "check": "每个磷酸化位点给出占用率 ∈ [0,1]"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "proteomics_ibaq",
+   "in_": [
+    "protein_table"
+   ],
+   "params": {},
+   "out": "ibaq",
+   "check": "每个蛋白 iBAQ 值 > 0"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "psm_fdr",
+   "expr": "n_psm_at_1pct >= 100"
+  },
+  {
+   "name": "protein_count",
+   "expr": "n_proteins >= 50"
+  },
+  {
+   "name": "mztab_agreement",
+   "expr": "|n_proteins - n_mztab_proteins| / n_mztab_proteins <= 0.5"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

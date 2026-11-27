@@ -1,0 +1,160 @@
+{
+ "task": "T27",
+ "slug": "T27-NHANES-XPT-workflow",
+ "title": "NHANES 多文件合并、加权描述与加权回归的工作流",
+ "question": "NHANES 2017–2018 的 DEMO/BMX/PAQ 三个 XPT 合并后，加权描述统计、分布诊断与加权回归能否形成可复现的流行病学分析表？表格连接与缺失处理在真实调查数据上有哪些坑？",
+ "inputs": [
+  "DEMO_J.xpt",
+  "BMX_J.xpt",
+  "PAQ_J.xpt"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "CsvReader",
+   "files": [
+    "DEMO_J.csv",
+    "BMX_J.csv",
+    "PAQ_J.csv"
+   ],
+   "out": "csv_tables"
+  },
+  {
+   "id": "s2",
+   "kind": "op",
+   "op": "join",
+   "in_": [
+    "csv_tables"
+   ],
+   "params": {
+    "on": "SEQN",
+    "how": "inner"
+   },
+   "out": "merged",
+   "check": "合并后行数 = 三表 SEQN 交集，且 > 1000"
+  },
+  {
+   "id": "s3",
+   "kind": "op",
+   "op": "select",
+   "in_": [
+    "merged"
+   ],
+   "params": {
+    "columns": [
+     "SEQN",
+     "RIAGENDR",
+     "RIDAGEYR",
+     "BMXBMI",
+     "PAQ605"
+    ]
+   },
+   "out": "selected",
+   "check": "选定列全部存在且无全空列"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "describe",
+   "in_": [
+    "selected"
+   ],
+   "params": {
+    "group_by": "RIAGENDR"
+   },
+   "out": "desc",
+   "check": "给出 n、均值、SD、中位数、缺失数"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "missing",
+   "in_": [
+    "merged"
+   ],
+   "params": {},
+   "out": "missing",
+   "check": "给出每列缺失比例，BMI 缺失 < 20%"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "normaltest",
+   "in_": [
+    "bmi"
+   ],
+   "params": {},
+   "out": "normality",
+   "check": "给出统计量与 p，并据此选择检验"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "weighted_kappa",
+   "in_": [
+    "paq_categories",
+    "activity_categories"
+   ],
+   "params": {},
+   "out": "kappa",
+   "check": "kappa ∈ [0,1]"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "linear_regression",
+   "in_": [
+    "bmi",
+    "age",
+    "sex"
+   ],
+   "params": {},
+   "out": "ols",
+   "check": "给出系数、SE、p、R²"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "logistic_regression",
+   "in_": [
+    "obesity",
+    "age",
+    "sex"
+   ],
+   "params": {},
+   "out": "logit",
+   "check": "给出 OR 与 95% CI"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "export_results",
+   "in_": [
+    "desc",
+    "ols",
+    "logit"
+   ],
+   "params": {},
+   "out": "tables",
+   "check": "导出描述表与回归表 CSV"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "merged_rows",
+   "expr": "n_rows >= 1000"
+  },
+  {
+   "name": "bmi_missing",
+   "expr": "bmi_missing_fraction < 0.2"
+  },
+  {
+   "name": "regression_r2",
+   "expr": "r2 >= 0.0"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

@@ -1,34 +1,38 @@
-annotation_completeness
-annotation_gaps
-annotation_overlap_check
-attach_info
-epidemic_r0
-exon_skipping
-filter_min
-foldseek_cluster
-gene_structure
-genomic_selection_rrblup
-gff_feature_stats
-go_ic_profile
-hic_distance_decay
-interval_annotate
-interval_coverage
-interval_jaccard
-interval_merge
-interval_overlap
-intron_retention
-metaphlan_profile_merge
-regress
-rna_structure_consensus
-structure_cavity_lining
-structure_dssp_segments
-structure_lddt
-structure_md_free_energy_landscape
-structure_md_hbond_lifetime
-structure_md_interface_occupancy
-structure_md_tica
-structure_protonation_pka
-structure_protonation_sites
-structure_ss_bridge_network
-tajimas_d
-watterson_theta
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. gff_feature_stats
+2. gene_structure
+3. annotation_gene_length
+4. annotation_overlap_check
+5. interval_overlap
+6. annotation_completeness
+
+# 本任务分配算子的余量（29 个，可登记但不得替换主链）
+- annotation_gaps
+- attach_info
+- epidemic_r0
+- exon_skipping
+- filter_min
+- foldseek_cluster
+- genomic_selection_rrblup
+- go_ic_profile
+- hic_distance_decay
+- interval_annotate
+- interval_coverage
+- interval_jaccard
+- interval_merge
+- intron_retention
+- metaphlan_profile_merge
+- regress
+- rna_structure_consensus
+- structure_cavity_lining
+- structure_dssp_segments
+- structure_lddt
+- structure_md_free_energy_landscape
+- structure_md_hbond_lifetime
+- structure_md_interface_occupancy
+- structure_md_tica
+- structure_protonation_pka
+- structure_protonation_sites
+- structure_ss_bridge_network
+- tajimas_d
+- watterson_theta

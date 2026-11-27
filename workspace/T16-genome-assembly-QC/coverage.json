@@ -13,10 +13,18 @@
   }
  ],
  "route": [
-  "FastaReader",
-  "assembly_stats/contig_stats/ngx/gapstats/length_bins",
-  "kmer 统计",
-  "contiguity 汇总"
+  "read FastaReader:GCF_000005845.2_ASM584v2_genomic.fna.gz",
+  "read GffReader:GCF_000005845.2_ASM584v2_genomic.gff.gz",
+  "read FastaReader:chr21.fna.gz",
+  "read TsvReader:hg38.chrom.sizes",
+  "assembly_stats",
+  "assembly_ngx_curve",
+  "assembly_contiguity",
+  "assembly_gap_stats",
+  "assembly_length_bins",
+  "gff_feature_stats",
+  "genome_gene_density",
+  "interval_stats"
  ],
  "figures": [
   "NGx 曲线",
@@ -184,5 +192,22 @@
   "FastaReader",
   "GffReader",
   "TsvReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "contig_count": "contig_count <= 10",
+  "n50": "n50 >= 1000000",
+  "gene_density": "0.7 <= gene_density <= 1.2"
+ },
+ "main_operators": [
+  "assembly_stats",
+  "assembly_ngx_curve",
+  "assembly_contiguity",
+  "assembly_gap_stats",
+  "assembly_length_bins",
+  "gff_feature_stats",
+  "genome_gene_density",
+  "interval_stats"
+ ],
+ "route_sha256": "388ead24f956a14e2b7c67c9ab41fbf7a281890f9e3095aef08b3e47c14e192d"
 }

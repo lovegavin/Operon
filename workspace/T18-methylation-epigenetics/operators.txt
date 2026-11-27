@@ -1,52 +1,55 @@
-arch_lm
-autoencoder_anomaly
-bartlett_sphericity
-beta_regression
-betadisper
-bisulfite_conversion_rate
-changepoint_pelt
-confusion_matrix
-dmr_window_scan
-doubly_robust_ate
-epidemic_growth_rate
-epidemic_seir_fit
-esm_embedding_kmeans_silhouette
-esm_embedding_neighbors
-esm_embedding_pca
-esm_embedding_ridge_probe
-fowlkes_mallows
-interface_hbond_network
-ligand_adduct_mz
-lightgbm_classifier
-mantel_haenszel
-metabolite_mass_match
-methylation_beta_value
-methylation_m_value
-motif_scan_pwm
-nmds
-pair_confusion_matrix
-primer_tm
-rdkit_fragment_profile
-rdkit_reaction_pairwise_enumerate
-rdkit_reaction_smarts_apply
-sarimax_forecast
-sasa_per_residue
-sequence_beta_propensity
-sequence_cpg_island
-sequence_dinucleotide_frequency
-sequence_kmer_enrichment
-sequence_repeat_finder
-silhouette_samples
-storey_qvalue
-structure_cavity_druggability
-structure_cavity_scan
-structure_glycosylation_sites
-structure_gnm_flexibility
-structure_helix_bend
-structure_helix_helix_angle
-structure_ligand_redock_qc
-structure_md_hbond_occupancy
-synthetic_control
-tamhane_t2
-varpart
-xgboost_regressor
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. methylation_beta_value
+2. methylation_m_value
+3. dmr_window_scan
+4. sequence_cpg_island
+5. bisulfite_conversion_rate
+6. storey_qvalue
+
+# 本任务分配算子的余量（46 个，可登记但不得替换主链）
+- arch_lm
+- autoencoder_anomaly
+- bartlett_sphericity
+- beta_regression
+- betadisper
+- changepoint_pelt
+- confusion_matrix
+- doubly_robust_ate
+- epidemic_growth_rate
+- epidemic_seir_fit
+- esm_embedding_kmeans_silhouette
+- esm_embedding_neighbors
+- esm_embedding_pca
+- esm_embedding_ridge_probe
+- fowlkes_mallows
+- interface_hbond_network
+- ligand_adduct_mz
+- lightgbm_classifier
+- mantel_haenszel
+- metabolite_mass_match
+- motif_scan_pwm
+- nmds
+- pair_confusion_matrix
+- primer_tm
+- rdkit_fragment_profile
+- rdkit_reaction_pairwise_enumerate
+- rdkit_reaction_smarts_apply
+- sarimax_forecast
+- sasa_per_residue
+- sequence_beta_propensity
+- sequence_dinucleotide_frequency
+- sequence_kmer_enrichment
+- sequence_repeat_finder
+- silhouette_samples
+- structure_cavity_druggability
+- structure_cavity_scan
+- structure_glycosylation_sites
+- structure_gnm_flexibility
+- structure_helix_bend
+- structure_helix_helix_angle
+- structure_ligand_redock_qc
+- structure_md_hbond_occupancy
+- synthetic_control
+- tamhane_t2
+- varpart
+- xgboost_regressor

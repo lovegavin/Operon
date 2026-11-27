@@ -21,12 +21,17 @@
   }
  ],
  "route": [
-  "读抗体结构/序列",
-  "antibody_numbering_kabat/imgu",
-  "CDR 长度/物化/亲水性",
+  "read MmcifReader:1HZH.cif",
+  "read PdbReader:1HZH.pdb,1IGT.pdb,1N8Z.pdb,3HFM.pdb",
+  "read FastaReader:1HZH.fasta",
+  "antibody_numbering_kabat",
+  "antibody_numbering_imgt",
+  "antibody_cdr_length_profile",
+  "antibody_cdr_hydrophobicity",
   "antibody_developability",
-  "antibody_cdr_redesign/graft",
-  "与文献排序比较"
+  "structure_extract_chain",
+  "structure_missing_residues",
+  "structure_bfactor_profile"
  ],
  "figures": [
   "CDR 长度分布",
@@ -193,5 +198,22 @@
   "MmcifReader",
   "FastaReader",
   "PdbReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "cdr3_length": "5 <= cdr_h3_length <= 25",
+  "numbering_present": "kabat and imgt numbering both produced",
+  "missing_fraction": "missing_fraction < 0.10"
+ },
+ "main_operators": [
+  "antibody_numbering_kabat",
+  "antibody_numbering_imgt",
+  "antibody_cdr_length_profile",
+  "antibody_cdr_hydrophobicity",
+  "antibody_developability",
+  "structure_extract_chain",
+  "structure_missing_residues",
+  "structure_bfactor_profile"
+ ],
+ "route_sha256": "3a404d7b65e18fad9b1e532f20dba04df14eeb6ea96c2bc4be8a3be017bf49eb"
 }

@@ -1,0 +1,159 @@
+{
+ "task": "T11",
+ "slug": "T11-ZINC-docking",
+ "title": "ZINC 分子库对 1IEP（Abl–STI）的对接与优先级排序",
+ "question": "以 1IEP 的 STI 结合口袋为靶点，对 ZINC 子集做配体准备、Vina 对接与打分排序，已知阳性 STI 的对接构象 RMSD 与富集倍数说明该流程能否复现已知结合模式？",
+ "inputs": [
+  "1IEP.pdb",
+  "250k_rndm_zinc_drugs_clean_3.csv",
+  "STI_ideal.sdf",
+  "first_5K.smi"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "PdbReader",
+   "files": [
+    "1IEP.pdb"
+   ],
+   "out": "receptor_pdb"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "SdfReader",
+   "files": [
+    "STI_ideal.sdf"
+   ],
+   "out": "ligand_sdf"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "SmiReader",
+   "files": [
+    "first_5K.smi"
+   ],
+   "out": "ligands_smi"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "structure_pdbqt_flexible_receptor",
+   "in_": [
+    "receptor_pdb"
+   ],
+   "params": {
+    "ligand": "STI"
+   },
+   "out": "receptor_pdbqt",
+   "check": "生成受体 pdbqt，原子数与原 PDB 重原子数一致"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "ligand_pdbqt_prepare",
+   "in_": [
+    "ligands_smi"
+   ],
+   "params": {
+    "ph": 7.4
+   },
+   "out": "ligand_pdbqt",
+   "check": "每个分子生成 pdbqt，失败率 < 5%"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "vina_dock_batch",
+   "in_": [
+    "receptor_pdbqt",
+    "ligand_pdbqt"
+   ],
+   "params": {
+    "box_center": [
+     16.0,
+     24.0,
+     36.0
+    ],
+    "box_size": [
+     22,
+     22,
+     22
+    ],
+    "exhaustiveness": 8
+   },
+   "out": "poses",
+   "check": "每个配体给出 best affinity（kcal/mol）"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "structure_ligand_redock_qc",
+   "in_": [
+    "poses",
+    "ligand_sdf"
+   ],
+   "params": {},
+   "out": "redock",
+   "check": "STI 重对接 RMSD ≤ 2.0 Å"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "vina_pose_cluster",
+   "in_": [
+    "poses"
+   ],
+   "params": {
+    "rmsd": 2.0
+   },
+   "out": "clusters",
+   "check": "给出 cluster 数与代表构象"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "prioritize",
+   "in_": [
+    "poses",
+    "ligand_props"
+   ],
+   "params": {
+    "top": 100
+   },
+   "out": "ranked",
+   "check": "排名表含 affinity、QED、SA、MW 四列"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "roc_comparison",
+   "in_": [
+    "ranked",
+    "labels"
+   ],
+   "params": {},
+   "out": "enrichment",
+   "check": "给出 ROC/AUC 或富集曲线"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "redock_rmsd",
+   "expr": "sti_redock_rmsd <= 2.0"
+  },
+  {
+   "name": "docked_ligands",
+   "expr": "n_docked >= 100"
+  },
+  {
+   "name": "top_affinity",
+   "expr": "min(affinity) <= -7.0"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

@@ -1,0 +1,132 @@
+{
+ "task": "T05",
+ "slug": "T05-GEO-differential-expression",
+ "title": "GEO 转录组的差异表达与通路富集复现",
+ "question": "在 GSE10072（肺癌 vs 正常，TxtReader 的 series matrix）与 Golub 白血病 GCT/CLS 上，limma 差异表达、limma_de 的 logFC 分布、GSEA 与 limma 结果的交集能否复现文献方向？",
+ "inputs": [
+  "GSE10072_series_matrix.txt.gz",
+  "GSE2034_series_matrix.txt.gz",
+  "Leukemia.cls",
+  "Leukemia_hgu95av2.trim.gct",
+  "h.all.v2024.1.Hs.symbols.gmt",
+  "temp.rnk"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "TxtReader",
+   "files": [
+    "GSE10072_series_matrix.txt.gz"
+   ],
+   "out": "gse10072"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "GctReader",
+   "files": [
+    "Leukemia_hgu95av2.trim.gct"
+   ],
+   "out": "golub"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "ClsReader",
+   "files": [
+    "Leukemia.cls"
+   ],
+   "out": "labels"
+  },
+  {
+   "id": "s4",
+   "kind": "read",
+   "reader": "GmtReader",
+   "files": [
+    "h.all.v2024.1.Hs.symbols.gmt"
+   ],
+   "out": "hallmark"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "log_transform",
+   "in_": [
+    "gse10072"
+   ],
+   "params": {
+    "pseudocount": 1.0
+   },
+   "out": "log_expr",
+   "check": "表达矩阵非负且量级 ≤ 20"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "limma_de",
+   "in_": [
+    "log_expr",
+    "groups"
+   ],
+   "params": {
+    "fdr": 0.05
+   },
+   "out": "de_table",
+   "check": "输出 logFC、t、P.Value、adj.P.Val 四列，显著基因数 > 0"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "gsea",
+   "in_": [
+    "de_table",
+    "hallmark"
+   ],
+   "params": {
+    "permutations": 1000
+   },
+   "out": "gsea_table",
+   "check": "每条通路给出 ES、NES、p、padj"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "ma_plot",
+   "in_": [
+    "de_table"
+   ],
+   "params": {},
+   "out": "ma_figure",
+   "check": "生成 M–A 图文件"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "heatmap",
+   "in_": [
+    "top_genes"
+   ],
+   "params": {},
+   "out": "heatmap_figure",
+   "check": "生成 top 50 基因热图"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "de_significant",
+   "expr": "count(adj.P.Val < 0.05) >= 100"
+  },
+  {
+   "name": "direction_check",
+   "expr": "logFC of known marker genes has expected sign for >= 3 genes"
+  },
+  {
+   "name": "gsea_hits",
+   "expr": "count(padj < 0.25) >= 3"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

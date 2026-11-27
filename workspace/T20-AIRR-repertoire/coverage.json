@@ -13,11 +13,15 @@
   }
  ],
  "route": [
-  "AirrReader",
-  "cdr3_properties/clonotype",
-  "diversity/rarefaction",
-  "vj_usage",
-  "统计与图"
+  "read TsvReader:rearrangement-example.tsv.gz,issue_625.tsv",
+  "read JsonTableReader:germline-example.json",
+  "read FastaReader:IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP",
+  "bcr_clonotype",
+  "cdr3_properties",
+  "tcr_diversity",
+  "codon_usage",
+  "rarefaction",
+  "correlation"
  ],
  "figures": [
   "克隆型大小分布",
@@ -186,5 +190,20 @@
   "FastaReader",
   "JsonTableReader",
   "TsvReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "clonotype_count": "n_clonotypes > 10",
+  "diversity_positive": "shannon > 0 and simpson in (0,1)",
+  "rarefaction_monotone": "diversity(d1) <= diversity(d2) <= diversity(d3)"
+ },
+ "main_operators": [
+  "bcr_clonotype",
+  "cdr3_properties",
+  "tcr_diversity",
+  "codon_usage",
+  "rarefaction",
+  "correlation"
+ ],
+ "route_sha256": "813496157fb39a2b84ea62ddb4d4e6ec28a4644c06ba741853b4bfde95ec740a"
 }

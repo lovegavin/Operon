@@ -29,12 +29,14 @@
   }
  ],
  "route": [
-  "StockholmReader 读种子比对",
-  "alignment_stats/conservation/consensus",
-  "distance_matrix + neighbor_joining_tree",
-  "tree_compare/tree_rooting",
-  "motif_discovery/selection_pressure",
-  "保守位点映射到结构"
+  "read StockholmReader:Pfam_PF00001_seed.sto,Pfam_PF00042_seed.sto,Pfam_PF00240_seed.sto",
+  "read PdbReader:1UBQ.pdb",
+  "msa_trim",
+  "msa_column_stats",
+  "msa_consensus",
+  "hmmer_domains",
+  "structure_ca_distance_matrix",
+  "correlation"
  ],
  "figures": [
   "比对覆盖度与保守性曲线",
@@ -222,5 +224,20 @@
   "FastaReader",
   "PdbReader",
   "StockholmReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "msa_depth": "min(n_seqs) >= 20",
+  "conservation_burial_r": "r_conservation_burial >= 0.2",
+  "domains_found": "count(domains) >= 3"
+ },
+ "main_operators": [
+  "msa_trim",
+  "msa_column_stats",
+  "msa_consensus",
+  "hmmer_domains",
+  "structure_ca_distance_matrix",
+  "correlation"
+ ],
+ "route_sha256": "b7fee6908a468a0dc5b77fe797fad64663350eab193f225f082245029aa14a3d"
 }

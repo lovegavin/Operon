@@ -1,29 +1,33 @@
-anosim
-atac_fragment_size
-atac_peak_call
-atac_peak_quality
-atac_tss_enrichment
-bam_alignment_summary
-bam_flagstat
-bam_gene_bias
-bam_gene_counts
-bam_mapq_distribution
-bam_read_length_stats
-consensus_sequence
-flow_compensate
-fst
-heterozygosity
-mack_wolfe
-pacf
-peak_chrom_summary
-peak_density_profile
-peak_nearest_gene
-peak_overlap_matrix
-peak_signal_stats
-peak_strand_bias
-peak_tss_distance
-peak_tss_enrichment
-peak_width_signal_correlation
-peak_width_stats
-restriction_sites
-sequence_orf_finder
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. bam_flagstat
+2. bam_mapq_distribution
+3. bam_read_length_stats
+4. bam_alignment_summary
+5. atac_fragment_size
+6. atac_peak_call
+7. interval_overlap
+8. peak_signal_stats
+9. peak_chrom_summary
+
+# 本任务分配算子的余量（21 个，可登记但不得替换主链）
+- anosim
+- atac_peak_quality
+- atac_tss_enrichment
+- bam_gene_bias
+- bam_gene_counts
+- consensus_sequence
+- flow_compensate
+- fst
+- heterozygosity
+- mack_wolfe
+- pacf
+- peak_density_profile
+- peak_nearest_gene
+- peak_overlap_matrix
+- peak_strand_bias
+- peak_tss_distance
+- peak_tss_enrichment
+- peak_width_signal_correlation
+- peak_width_stats
+- restriction_sites
+- sequence_orf_finder

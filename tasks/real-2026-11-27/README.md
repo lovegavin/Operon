@@ -35,3 +35,9 @@ Every task has real inputs under `input/`; the readers listed for a task are exa
 | `workspace/T27-NHANES-XPT-workflow` | 52 | 1 | 7 | 8,701,603 | XPT (SAS transport) -> CSV |
 
 Acceptance gates for each task live in its `acceptance.md`; the three-task plan is in `tmp/REAL-TEST-PLAN-3tasks.md`.
+
+## 怎么用
+
+- 每个任务目录里的 `route.json` 是**固定线路**（reader、算子 id、参数、输入文件名、断言），执行者不得改；`acceptance.md` 的 §1 就是它的可读版本。
+- `route_check.py` 是本目录下的校验器，用法 `python route_check.py /home/gavin/Operon/workspace/T03-AlphaFold2-pLDDT-confidence`；输出 `0 failed` 才算该任务通过（检查 route 未被篡改、input 齐全、主链算子都有 job id、报告引用全部指标、图表数量一致）。
+- 执行流程与回报格式见 `/home/gavin/Operon/tmp/REAL-TEST-WORK-prompt.txt`；每会话做三个任务，按编号从小到大。

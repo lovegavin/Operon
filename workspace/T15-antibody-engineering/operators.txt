@@ -1,31 +1,37 @@
-acf
-antibody_cdr_graft
-antibody_cdr_hydrophobicity
-antibody_cdr_kabat
-antibody_cdr_length_profile
-antibody_cdr_motifs
-antibody_cdr_physchem
-antibody_cdr_redesign
-antibody_developability
-antibody_numbering_imgt
-antibody_numbering_kabat
-chain_coverage_summary
-concordance_correlation
-cross_correlation
-dfbetas
-fisher_combined
-games_howell
-hotelling_t2
-humann_pathway_abundance
-impute
-kraken_kreport_parse
-manova
-metaphlan_profile_parse
-nemenyi_test
-net_reclassification_improvement
-network_summary
-pangenome_matrix
-phylo_support_summary
-reduce_axis
-rename_dim
-roh_detect
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. antibody_numbering_kabat
+2. antibody_numbering_imgt
+3. antibody_cdr_length_profile
+4. antibody_cdr_hydrophobicity
+5. antibody_developability
+6. structure_extract_chain
+7. structure_missing_residues
+8. structure_bfactor_profile
+
+# 本任务分配算子的余量（26 个，可登记但不得替换主链）
+- acf
+- antibody_cdr_graft
+- antibody_cdr_kabat
+- antibody_cdr_motifs
+- antibody_cdr_physchem
+- antibody_cdr_redesign
+- chain_coverage_summary
+- concordance_correlation
+- cross_correlation
+- dfbetas
+- fisher_combined
+- games_howell
+- hotelling_t2
+- humann_pathway_abundance
+- impute
+- kraken_kreport_parse
+- manova
+- metaphlan_profile_parse
+- nemenyi_test
+- net_reclassification_improvement
+- network_summary
+- pangenome_matrix
+- phylo_support_summary
+- reduce_axis
+- rename_dim
+- roh_detect

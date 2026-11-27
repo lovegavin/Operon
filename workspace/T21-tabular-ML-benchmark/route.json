@@ -1,0 +1,181 @@
+{
+ "task": "T21",
+ "slug": "T21-tabular-ML-benchmark",
+ "title": "UCI 表格数据上的分类/回归/聚类基准与学习曲线",
+ "question": "在 UCI Adult / Wine / Iris 与 SMS Spam 真表格上，多种分类器、回归器、聚类与降维实现能否给出可复现的基准排名与学习曲线？数据切分与调参对排名影响多大？",
+ "inputs": [
+  "adult.data",
+  "wine.data",
+  "iris.data",
+  "SMSSpamCollection"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "CsvReader",
+   "files": [
+    "adult.data",
+    "wine.data",
+    "iris.data"
+   ],
+   "out": "csv"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "TsvReader",
+   "files": [
+    "SMSSpamCollection"
+   ],
+   "out": "sms"
+  },
+  {
+   "id": "s3",
+   "kind": "op",
+   "op": "ml_train_test_split",
+   "in_": [
+    "csv"
+   ],
+   "params": {
+    "test_size": 0.2,
+    "stratify": true
+   },
+   "out": "split",
+   "check": "训练/测试不重叠，标签比例近似"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "decision_tree_classifier",
+   "in_": [
+    "split"
+   ],
+   "params": {
+    "max_depth": 5
+   },
+   "out": "dt",
+   "check": "测试集准确率 ≥ 0.6"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "random_forest_classifier",
+   "in_": [
+    "split"
+   ],
+   "params": {
+    "n_estimators": 200
+   },
+   "out": "rf",
+   "check": "测试集准确率 ≥ 0.6"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "ada_boost_classifier",
+   "in_": [
+    "split"
+   ],
+   "params": {
+    "n_estimators": 100
+   },
+   "out": "ada",
+   "check": "测试集准确率 ≥ 0.6"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "knn",
+   "in_": [
+    "split"
+   ],
+   "params": {
+    "k": 5
+   },
+   "out": "knn",
+   "check": "测试集准确率 ≥ 0.5"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "classification_metrics",
+   "in_": [
+    "predictions",
+    "labels"
+   ],
+   "params": {},
+   "out": "metrics",
+   "check": "给出 accuracy/precision/recall/F1/AUC"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "ml_learning_curve",
+   "in_": [
+    "split"
+   ],
+   "params": {
+    "steps": 5
+   },
+   "out": "curve",
+   "check": "给出训练/验证分数随样本数变化"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "pca",
+   "in_": [
+    "features"
+   ],
+   "params": {
+    "n_components": 2
+   },
+   "out": "pcs",
+   "check": "两个主成分解释方差合计 > 40%"
+  },
+  {
+   "id": "s11",
+   "kind": "op",
+   "op": "dbscan",
+   "in_": [
+    "features"
+   ],
+   "params": {
+    "eps": 0.5,
+    "min_samples": 5
+   },
+   "out": "clusters",
+   "check": "给出簇数与噪声比例"
+  },
+  {
+   "id": "s12",
+   "kind": "op",
+   "op": "silhouette",
+   "in_": [
+    "features",
+    "clusters"
+   ],
+   "params": {},
+   "out": "silhouette",
+   "check": "轮廓系数 ∈ [-1,1]"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "best_accuracy",
+   "expr": "max(accuracy) >= 0.6"
+  },
+  {
+   "name": "metrics_present",
+   "expr": "all of accuracy/precision/recall/F1/AUC computed"
+  },
+  {
+   "name": "learning_curve_points",
+   "expr": "n_points >= 5"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

@@ -1,33 +1,39 @@
-anderson_darling
-bartlett
-bayesian_ridge_regressor
-box_pierce
-brennan_prediger
-breusch_pagan
-calibration_slope
-cochran_q
-cumulative_incidence
-drop
-elastic_net_regressor
-envfit
-extra_trees_classifier
-gradient_boosting_classifier
-granger_causality
-ica
-intraclass_correlation
-leverage
-logrank_test
-manhattan
-mantel
-multinomial_nb_classifier
-psm_effect
-seasonal_decompose
-sgd_classifier
-structure_pdbqt_flexible_receptor
-structure_phi_psi
-structure_radius_of_gyration
-structure_salt_bridges
-tost_equivalence
-translate
-truncated_svd
-xic_extract
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. flow_compensate
+2. flow_gate
+3. flow_transform
+4. ica
+5. seasonal_decompose
+6. granger_causality
+
+# 本任务分配算子的余量（30 个，可登记但不得替换主链）
+- anderson_darling
+- bartlett
+- bayesian_ridge_regressor
+- box_pierce
+- brennan_prediger
+- breusch_pagan
+- calibration_slope
+- cochran_q
+- cumulative_incidence
+- drop
+- elastic_net_regressor
+- envfit
+- extra_trees_classifier
+- gradient_boosting_classifier
+- intraclass_correlation
+- leverage
+- logrank_test
+- manhattan
+- mantel
+- multinomial_nb_classifier
+- psm_effect
+- sgd_classifier
+- structure_pdbqt_flexible_receptor
+- structure_phi_psi
+- structure_radius_of_gyration
+- structure_salt_bridges
+- tost_equivalence
+- translate
+- truncated_svd
+- xic_extract

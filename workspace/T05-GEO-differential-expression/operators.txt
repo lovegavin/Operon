@@ -1,52 +1,56 @@
-approx_entropy
-bai_perron
-barplot
-bonferroni
-box_cox
-brier_score
-combat
-correlation
-cox_regression
-cox_stuart
-deming_regression
-distance_matrix
-dotplot
-enrich_go
-enrichment_plot
-epidemic_sir_fit
-flow_transform
-forest_plot
-gamma_regression
-genotype_grm
-genotype_pca
-gsea
-heatmap
-inverse_gaussian_regression
-iptw_effect
-kaplan_meier
-ld_matrix
-lfq_median_normalize
-lfq_quantile_normalize
-log_transform
-ma_plot
-metabolite_set_enrichment
-metagenomics_clr
-msa_identity_matrix
-negative_binomial_regression
-normalize
-passing_bablok
-pca
-periodogram
-phylo_support_filter
-poisson_regression
-power_transform
-probit_regression
-quantile_regression
-quantile_transform
-rank_transform
-rdd
-remove_batch_effect
-robust_regression
-spline_regression
-ttest_one_sample
-zero_inflated_negative_binomial
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. log_transform
+2. limma_de
+3. gsea
+4. ma_plot
+5. heatmap
+
+# 本任务分配算子的余量（48 个，可登记但不得替换主链）
+- approx_entropy
+- bai_perron
+- barplot
+- bonferroni
+- box_cox
+- brier_score
+- combat
+- correlation
+- cox_regression
+- cox_stuart
+- deming_regression
+- distance_matrix
+- dotplot
+- enrich_go
+- enrichment_plot
+- epidemic_sir_fit
+- flow_transform
+- forest_plot
+- gamma_regression
+- genotype_grm
+- genotype_pca
+- inverse_gaussian_regression
+- iptw_effect
+- kaplan_meier
+- ld_matrix
+- lfq_median_normalize
+- lfq_quantile_normalize
+- metabolite_set_enrichment
+- metagenomics_clr
+- msa_identity_matrix
+- negative_binomial_regression
+- normalize
+- passing_bablok
+- pca
+- periodogram
+- phylo_support_filter
+- poisson_regression
+- power_transform
+- probit_regression
+- quantile_regression
+- quantile_transform
+- rank_transform
+- rdd
+- remove_batch_effect
+- robust_regression
+- spline_regression
+- ttest_one_sample
+- zero_inflated_negative_binomial

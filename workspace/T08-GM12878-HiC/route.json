@@ -1,0 +1,135 @@
+{
+ "task": "T08",
+ "slug": "T08-GM12878-HiC",
+ "title": "GM12878 Hi-C 接触矩阵、距离衰减与 B  compartment 特征",
+ "question": "在 4DN GM12878 mcool 与 blacklist bed 上，构建接触矩阵、计算距离衰减 P(s)、并检验 A/B compartment 的 PC1 与 bed 注释区段的一致性如何？",
+ "inputs": [
+  "4DNFI23M4PPX.mcool",
+  "4DNFIVK5JOFU.bed.gz",
+  "hg38.chrom.sizes"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "CoolerReader",
+   "files": [
+    "4DNFI23M4PPX.mcool"
+   ],
+   "out": "cool"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "BedReader",
+   "files": [
+    "4DNFIVK5JOFU.bed.gz"
+   ],
+   "out": "blacklist"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "TsvReader",
+   "files": [
+    "hg38.chrom.sizes"
+   ],
+   "out": "chrom_sizes"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "analyze_contacts",
+   "in_": [
+    "cool"
+   ],
+   "params": {
+    "resolution": 100000
+   },
+   "out": "matrix",
+   "check": "矩阵为对称方阵，对角线为最高计数"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "hic_contact_matrix",
+   "in_": [
+    "matrix"
+   ],
+   "params": {
+    "normalize": "ice"
+   },
+   "out": "norm_matrix",
+   "check": "归一化后行和近似相等"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "hic_distance_decay",
+   "in_": [
+    "norm_matrix"
+   ],
+   "params": {
+    "max_distance": 100000000.0
+   },
+   "out": "ps",
+   "check": "P(s) 随距离单调下降，拟合幂指数 ∈ [-1.5,-0.5]"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "build_contacts",
+   "in_": [
+    "matrix",
+    "chrom_sizes"
+   ],
+   "params": {
+    "bin": 100000
+   },
+   "out": "bins",
+   "check": "bin 数与矩阵维度一致"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "pca",
+   "in_": [
+    "norm_matrix"
+   ],
+   "params": {
+    "n_components": 2
+   },
+   "out": "pc1",
+   "check": "PC1 解释 > 20% 方差，符号可翻转"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "interval_jaccard",
+   "in_": [
+    "pc1_positive_bins",
+    "blacklist"
+   ],
+   "params": {},
+   "out": "jaccard",
+   "check": "给出 Jaccard ∈ [0,1]"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "matrix_symmetry",
+   "expr": "max|M - M.T| / max(M) < 1e-6"
+  },
+  {
+   "name": "ps_slope",
+   "expr": "-1.5 <= slope <= -0.5"
+  },
+  {
+   "name": "pc1_var",
+   "expr": "var_explained_pc1 >= 0.2"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 33,
+ "version": 1
+}

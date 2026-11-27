@@ -13,12 +13,16 @@
   }
  ],
  "route": [
-  "XptReader",
-  "descriptive_stats/normality_test/variance_test",
-  "两组检验（t/Welch/Mann-Whitney/Kruskal/Brunner-Munzel…）",
-  "多组检验（ANOVA/Welch/Kruskal/Friedman…）",
-  "相关/回归（线性/稳健/logistic/Cox）",
-  "多重校正与效应量"
+  "read CsvReader:DEMO_J.csv,BMX_J.csv,PAQ_J.csv",
+  "read JsonTableReader:who_bmi_china.json",
+  "shapiro_wilk",
+  "levene",
+  "mann_whitney",
+  "brunner_munzel",
+  "linear_regression",
+  "logistic_regression",
+  "compare_groups",
+  "correlation"
  ],
  "figures": [
   "分布诊断图",
@@ -206,5 +210,22 @@
   "CsvReader",
   "JsonTableReader"
  ],
- "readers_note": "SAS transport (.xpt) has no reader in the catalog; fetch_data.py converts it to CSV and the pipeline reads that CSV with CsvReader."
+ "readers_note": "SAS transport (.xpt) has no reader in the catalog; fetch_data.py converts it to CSV and the pipeline reads that CSV with CsvReader.",
+ "route_file": "route.json",
+ "route_metrics": {
+  "tests_reported": "shapiro, levene, mann_whitney, brunner_munzel all reported",
+  "pvalue_shift_table": "table of p-values across test choices present",
+  "regression_ci": "OR with 95% CI reported"
+ },
+ "main_operators": [
+  "shapiro_wilk",
+  "levene",
+  "mann_whitney",
+  "brunner_munzel",
+  "linear_regression",
+  "logistic_regression",
+  "compare_groups",
+  "correlation"
+ ],
+ "route_sha256": "e309e0e9f28d72264728f84fff818f1361a3ee4ef9ee39a549b7ff9555d5ccd5"
 }

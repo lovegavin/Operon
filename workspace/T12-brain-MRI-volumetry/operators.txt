@@ -1,32 +1,39 @@
-agostino_skewness
-anova
-anscombe_glynn
-box_m
-chromatin_state_segmentation
-complement_nb_classifier
-esm_embedding_autoencoder
-extra_trees_regressor
-fba_flux_variability
-gradient_boosting_regressor
-gwet_ac1
-hosmer_lemeshow
-isomap
-mahalanobis_distance
-missing
-mood_scale
-ms_missing_filter
-nelson_aalen
-network_communities
-normaltest
-phylo_contrasts
-phylo_lambda
-pwm_scan
-random_forest_classifier
-shapiro_wilk
-siegel_tukey
-spectral_embedding
-studentized_residuals
-uplift_qini_curve
-uplift_t_learner
-variation_of_information
-volcano
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. image_gaussian_blur
+2. image_otsu_threshold
+3. image_connected_components
+4. variation_of_information
+5. correlation
+6. anova
+
+# 本任务分配算子的余量（30 个，可登记但不得替换主链）
+- agostino_skewness
+- anscombe_glynn
+- box_m
+- chromatin_state_segmentation
+- complement_nb_classifier
+- esm_embedding_autoencoder
+- extra_trees_regressor
+- fba_flux_variability
+- gradient_boosting_regressor
+- gwet_ac1
+- hosmer_lemeshow
+- isomap
+- mahalanobis_distance
+- missing
+- mood_scale
+- ms_missing_filter
+- nelson_aalen
+- network_communities
+- normaltest
+- phylo_contrasts
+- phylo_lambda
+- pwm_scan
+- random_forest_classifier
+- shapiro_wilk
+- siegel_tukey
+- spectral_embedding
+- studentized_residuals
+- uplift_qini_curve
+- uplift_t_learner
+- volcano

@@ -21,11 +21,16 @@
   }
  ],
  "route": [
-  "MzxmlReader",
-  "spectrum_qc/peak_detection/precursor",
-  "peptide_identification/fdr",
-  "quantification/protein_rollup",
-  "统计与图"
+  "read MgfReader:PRIDE_Exp_Complete_Ac_22134.pride.mgf.gz",
+  "read TxtReader:F063721.dat-mztab.txt",
+  "read FastaReader:erwinia_carotovora.fasta",
+  "peptide_mass",
+  "psm_match",
+  "peptide_qvalue",
+  "protein_inference",
+  "protein_rollup",
+  "ptm_occupancy",
+  "proteomics_ibaq"
  ],
  "figures": [
   "TIC/峰数/质量误差",
@@ -213,5 +218,21 @@
   "TxtReader",
   "MgfReader",
   "FastaReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "psm_fdr": "n_psm_at_1pct >= 100",
+  "protein_count": "n_proteins >= 50",
+  "mztab_agreement": "|n_proteins - n_mztab_proteins| / n_mztab_proteins <= 0.5"
+ },
+ "main_operators": [
+  "peptide_mass",
+  "psm_match",
+  "peptide_qvalue",
+  "protein_inference",
+  "protein_rollup",
+  "ptm_occupancy",
+  "proteomics_ibaq"
+ ],
+ "route_sha256": "066a462252321df9378577cfe4d35006e1db18d8e2d5fba6a058fc63ca6f8d33"
 }

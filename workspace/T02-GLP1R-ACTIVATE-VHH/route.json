@@ -1,0 +1,135 @@
+{
+ "task": "T02",
+ "slug": "T02-GLP1R-ACTIVATE-VHH",
+ "title": "GLP-1R 跨膜区上的 VHH 纳米抗体设计",
+ "question": "以 6X18 中 GLP-1R（F 链 38–138）为表位，设计 120–140 aa 的 VHH：CDR3 长度 5–20、界面埋面积 > 400 Å²、ColabFold 单序列 pLDDT ≥ 60，并用抗体可开发性指标筛掉聚集倾向高的序列。",
+ "inputs": [
+  "6X18.cif",
+  "6X18.pdb",
+  "P43220.fasta"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "MmcifReader",
+   "files": [
+    "6X18.cif"
+   ],
+   "out": "complex_cif"
+  },
+  {
+   "id": "s2",
+   "kind": "op",
+   "op": "structure_extract_chain",
+   "in_": [
+    "complex_cif"
+   ],
+   "params": {
+    "chain": "F"
+   },
+   "out": "epitope",
+   "check": "F 链 38–138 的受体片段，原子数 780–860"
+  },
+  {
+   "id": "s3",
+   "kind": "op",
+   "op": "rfdiffusion_design",
+   "in_": [
+    "epitope"
+   ],
+   "params": {
+    "contigs": "F38-138/0 58",
+    "num_designs": 4,
+    "design_index": 0
+   },
+   "out": "backbones",
+   "check": "4 个 58 aa 骨架，最小原子间距 ≤ 6 Å"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "proteinmpnn_design",
+   "in_": [
+    "backbones"
+   ],
+   "params": {
+    "num_seq_per_target": 2,
+    "sampling_temp": "0.1",
+    "design_index": 1
+   },
+   "out": "sequences",
+   "check": "每骨架 2 条序列"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "antibody_numbering_kabat",
+   "in_": [
+    "sequences"
+   ],
+   "params": {},
+   "out": "kabat",
+   "check": "每条序列给出 Kabat 编号与 CDR1/CDR2/CDR3 区段"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "colabfold_predict",
+   "in_": [
+    "sequences"
+   ],
+   "params": {
+    "msa_mode": "single_sequence",
+    "num_models": 1,
+    "sequence_index": 1
+   },
+   "out": "folds",
+   "check": "每条序列 1 个 PDB + pLDDT 均值"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "antibody_developability",
+   "in_": [
+    "sequences"
+   ],
+   "params": {},
+   "out": "developability",
+   "check": "输出聚集倾向、净电荷、疏水斑块三类指标"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "export_results",
+   "in_": [
+    "folds",
+    "sequences"
+   ],
+   "params": {},
+   "out": "exports",
+   "check": "4 个设计 PDB + 4 个 FASTA + 8 个折叠 PDB"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "vhh_length",
+   "expr": "all(120 <= len(seq) <= 140 for seq in sequences)"
+  },
+  {
+   "name": "cdr3_length",
+   "expr": "all(5 <= cdr3_len <= 20)"
+  },
+  {
+   "name": "plddt_median",
+   "expr": "median(plddt) >= 60.0"
+  },
+  {
+   "name": "interface_distance",
+   "expr": "min(interface_min_distance_angstrom) <= 6.0"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

@@ -1,0 +1,133 @@
+{
+ "task": "T12",
+ "slug": "T12-brain-MRI-volumetry",
+ "title": "MNI152 脑图谱分区体积与灰白质分割一致性",
+ "question": "在 TemplateFlow 的 MNI152 T1w 与 Schaefer100/HOSPA 分区上，阈值+连通域方法给出的分区体积与图谱标签体积的误差多大？不同阈值下分割的稳定性（VI）如何？",
+ "inputs": [
+  "tpl-MNI152NLin2009cAsym_res-02_T1w.nii.gz",
+  "tpl-MNI152NLin2009cAsym_res-02_atlas-Schaefer2018_desc-100Parcels17Networks_dseg.nii.gz",
+  "tpl-MNI152NLin2009cAsym_res-02_atlas-HOSPA_desc-th0_dseg.nii.gz",
+  "tpl-MNI152NLin6Asym_res-02_T1w.nii.gz",
+  "tpl-MNI152NLin2009cAsym_atlas-Schaefer2018_desc-100Parcels17Networks_dseg.tsv"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "NiftiReader",
+   "files": [
+    "tpl-MNI152NLin2009cAsym_res-02_T1w.nii.gz"
+   ],
+   "out": "t1"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "NiftiReader",
+   "files": [
+    "tpl-MNI152NLin2009cAsym_res-02_atlas-Schaefer2018_desc-100Parcels17Networks_dseg.nii.gz"
+   ],
+   "out": "schaefer"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "TsvReader",
+   "files": [
+    "tpl-MNI152NLin2009cAsym_atlas-Schaefer2018_desc-100Parcels17Networks_dseg.tsv"
+   ],
+   "out": "labels"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "image_gaussian_blur",
+   "in_": [
+    "t1"
+   ],
+   "params": {
+    "sigma": 1.0
+   },
+   "out": "smooth",
+   "check": "输出与输入同形状，非零体素数不变"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "image_otsu_threshold",
+   "in_": [
+    "smooth"
+   ],
+   "params": {},
+   "out": "mask",
+   "check": "返回阈值 ∈ [0,1]，掩膜占体素 20%–60%"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "image_connected_components",
+   "in_": [
+    "mask"
+   ],
+   "params": {
+    "connectivity": 1
+   },
+   "out": "cc",
+   "check": "最大连通域占比 > 80%"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "variation_of_information",
+   "in_": [
+    "cc",
+    "schaefer"
+   ],
+   "params": {},
+   "out": "vi",
+   "check": "VI ∈ [0, log2(N)]"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "correlation",
+   "in_": [
+    "per_region_volume",
+    "atlas_volume"
+   ],
+   "params": {},
+   "out": "corr",
+   "check": "给出 r 与 p；分区体积与图谱体积正相关"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "anova",
+   "in_": [
+    "per_region_volume_by_threshold"
+   ],
+   "params": {},
+   "out": "anova",
+   "check": "不同阈值下体积差异给出 F 与 p"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "mask_fraction",
+   "expr": "0.2 <= mask_fraction <= 0.6"
+  },
+  {
+   "name": "volume_corr",
+   "expr": "r_volume >= 0.8"
+  },
+  {
+   "name": "vi_bounded",
+   "expr": "0.0 <= vi <= log2(100)"
+  }
+ ],
+ "known_gaps": [
+  "catalog 中没有脑影像分割/配准专用算子：本线路用 NiftiReader + image_* 通用影像算子 + 统计比较，不声称复现 FreeSurfer/FMRIPrep 级别的分割。"
+ ],
+ "assigned_operators": 32,
+ "version": 1
+}

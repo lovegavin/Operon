@@ -21,10 +21,15 @@
   }
  ],
  "route": [
-  "FcsReader/EdfReader",
-  "流式门控/补偿",
-  "EEG 滤波/伪迹/事件检测",
-  "统计与图"
+  "read FcsReader:0877408774_B08.fcs",
+  "read FileReader:S001R01.edf",
+  "read TxtReader:RECORDS",
+  "flow_compensate",
+  "flow_gate",
+  "flow_transform",
+  "ica",
+  "seasonal_decompose",
+  "granger_causality"
  ],
  "figures": [
   "FSC/SSC 门控图",
@@ -192,5 +197,20 @@
   "FcsReader",
   "TxtReader",
   "FileReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "gated_fraction": "sum(gate_fractions) <= 1.0",
+  "compensation_ok": "negative_fraction < 0.05",
+  "ica_components": "n_components == 5"
+ },
+ "main_operators": [
+  "flow_compensate",
+  "flow_gate",
+  "flow_transform",
+  "ica",
+  "seasonal_decompose",
+  "granger_causality"
+ ],
+ "route_sha256": "8cec2f5c127f7d51bdc5f8007e0aabc4cf83b580a9a76321dfd7793ca81929c4"
 }

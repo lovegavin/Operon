@@ -21,13 +21,17 @@
   }
  ],
  "route": [
-  "H5adReader/TenxH5Reader",
-  "cell_qc_metrics/doublet_detection/filter_cells",
-  "normalize/highly_variable_genes",
-  "pca/umap_embedding",
-  "graph_clustering/leiden",
-  "marker_gene_detection/cell_type_annotation",
-  "trajectory/pseudotime"
+  "read TenxH5Reader:pbmc_10k_v3_filtered_feature_bc_matrix.h5",
+  "read MtxReader:matrix.mtx,genes.tsv,barcodes.tsv",
+  "read TsvReader:PanglaoDB_markers_27_Mar_2020.tsv.gz",
+  "qc_metrics",
+  "counts_normalize",
+  "hvg",
+  "pca",
+  "sc_knn_graph",
+  "sc_leiden_cluster",
+  "marker_score",
+  "graph_pseudotime"
  ],
  "figures": [
   "QC 小提琴与双细胞得分",
@@ -216,5 +220,22 @@
   "TsvReader",
   "MtxReader",
   "TenxH5Reader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "cell_count": "4000 <= n_cells <= 10000",
+  "cluster_count": "8 <= n_clusters <= 12",
+  "marker_hit": "IL7R in top markers of a T-cell cluster"
+ },
+ "main_operators": [
+  "qc_metrics",
+  "counts_normalize",
+  "hvg",
+  "pca",
+  "sc_knn_graph",
+  "sc_leiden_cluster",
+  "marker_score",
+  "graph_pseudotime"
+ ],
+ "route_sha256": "4d54354b5cbed4cd21b5a3ebaf0279f5ce2dca683fad735296f9b4d4c739aaa4"
 }

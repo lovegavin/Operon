@@ -21,11 +21,16 @@
   }
  ],
  "route": [
-  "读 β 矩阵与 manifest",
+  "read TxtReader:GSE32148_matrix_processed_peripheralBlood.txt.gz",
+  "read TxtReader:cpgIslandExt.txt.gz",
+  "read GtfReader:hg19.ncbiRefSeq.gtf.gz",
+  "read CsvReader:humanmethylation450_15017482_v1-2.csv",
+  "methylation_beta_value",
+  "methylation_m_value",
+  "dmr_window_scan",
+  "sequence_cpg_island",
   "bisulfite_conversion_rate",
-  "归一化/差异甲基化",
-  "CpG 岛/基因注释",
-  "统计与火山图"
+  "storey_qvalue"
  ],
  "figures": [
   "β 分布",
@@ -213,5 +218,20 @@
   "TxtReader",
   "GtfReader",
   "CsvReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "beta_range": "all(0 <= beta <= 1)",
+  "dmr_count": "n_dmr > 0",
+  "conversion_rate": "conversion_rate >= 0.95"
+ },
+ "main_operators": [
+  "methylation_beta_value",
+  "methylation_m_value",
+  "dmr_window_scan",
+  "sequence_cpg_island",
+  "bisulfite_conversion_rate",
+  "storey_qvalue"
+ ],
+ "route_sha256": "05b8f360cc07d0f287197d214e0bdb0945dc26ce2572e746f62e33e7e131d5b2"
 }

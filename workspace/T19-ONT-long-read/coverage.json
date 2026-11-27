@@ -13,11 +13,17 @@
   }
  ],
  "route": [
-  "FastqReader",
-  "read_qc/length_quality",
-  "assembly_contig_stats/ngx",
-  "gene_prediction/annotation",
-  "参考比较"
+  "read FastqReader:DRR1104068_1.fastq.gz",
+  "read FastaReader:chr21.fna.gz",
+  "read PafReader:fungi.paf",
+  "fastq_stats",
+  "fastq_quality_profile",
+  "fastq_adapter_scan",
+  "fastq_quality_trim",
+  "fastq_gc_distribution",
+  "flye_assemble",
+  "assembly_ngx_metrics",
+  "reverse_complement"
  ],
  "figures": [
   "读段长度/质量分布",
@@ -181,5 +187,22 @@
  "readers": [
   "FastqReader",
   "FastaReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "read_n50": "read_n50 >= 5000",
+  "read_count": "n_reads == 4000",
+  "kept_reads": "0.5 <= kept_fraction <= 1.0"
+ },
+ "main_operators": [
+  "fastq_stats",
+  "fastq_quality_profile",
+  "fastq_adapter_scan",
+  "fastq_quality_trim",
+  "fastq_gc_distribution",
+  "flye_assemble",
+  "assembly_ngx_metrics",
+  "reverse_complement"
+ ],
+ "route_sha256": "9120946350cc2e2b22f57cca4b6d65f70ea00b159607c98000b3cada8213025b"
 }

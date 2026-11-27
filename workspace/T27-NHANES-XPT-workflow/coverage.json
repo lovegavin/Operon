@@ -29,13 +29,16 @@
   }
  ],
  "route": [
-  "XptReader 读三个文件",
-  "join/merge/select/derive",
-  "缺失编码与清洗",
-  "descriptive_stats/groupby/pivot",
-  "normality/variance/两组与多组检验",
-  "weighted regression",
-  "Table 1"
+  "read CsvReader:DEMO_J.csv,BMX_J.csv,PAQ_J.csv",
+  "join",
+  "select",
+  "describe",
+  "missing",
+  "normaltest",
+  "weighted_kappa",
+  "linear_regression",
+  "logistic_regression",
+  "export_results"
  ],
  "figures": [
   "样本流程图",
@@ -222,5 +225,23 @@
  "readers": [
   "CsvReader"
  ],
- "readers_note": "SAS transport (.xpt) has no reader in the catalog; fetch_data.py converts it to CSV and the pipeline reads that CSV with CsvReader."
+ "readers_note": "SAS transport (.xpt) has no reader in the catalog; fetch_data.py converts it to CSV and the pipeline reads that CSV with CsvReader.",
+ "route_file": "route.json",
+ "route_metrics": {
+  "merged_rows": "n_rows >= 1000",
+  "bmi_missing": "bmi_missing_fraction < 0.2",
+  "regression_r2": "r2 >= 0.0"
+ },
+ "main_operators": [
+  "join",
+  "select",
+  "describe",
+  "missing",
+  "normaltest",
+  "weighted_kappa",
+  "linear_regression",
+  "logistic_regression",
+  "export_results"
+ ],
+ "route_sha256": "73982913430871f0eb2c0fc3ba4101890d4a69d99eee4ee798c778811d1a89ab"
 }

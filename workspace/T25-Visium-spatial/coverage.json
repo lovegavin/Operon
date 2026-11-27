@@ -13,11 +13,16 @@
   }
  ],
  "route": [
-  "VisiumReader",
-  "spatial_qc/normalize",
-  "spatial_clustering/neighborhood",
-  "region_markers",
-  "ligand_receptor"
+  "read TenxH5Reader:visium_filtered_feature_bc_matrix.h5",
+  "read CsvReader:visium_tissue_positions_list.csv",
+  "read JsonTableReader:visium_scalefactors_json.json",
+  "qc_metrics",
+  "counts_normalize",
+  "sc_spatial_neighbors",
+  "sc_spatial_domains",
+  "moran",
+  "sc_spatial_variable_genes",
+  "image_otsu_threshold"
  ],
  "figures": [
   "空间聚类图",
@@ -205,5 +210,21 @@
   "TenxH5Reader",
   "JsonTableReader",
   "CsvReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "spot_count": "n_spots > 1000",
+  "domain_count": "n_domains == 8",
+  "moran_significant": "n_sig_moran > 50"
+ },
+ "main_operators": [
+  "qc_metrics",
+  "counts_normalize",
+  "sc_spatial_neighbors",
+  "sc_spatial_domains",
+  "moran",
+  "sc_spatial_variable_genes",
+  "image_otsu_threshold"
+ ],
+ "route_sha256": "038b10ccd8138699a8483afff9182dc91d566f600f34e080eb6aa18b6cff91da"
 }

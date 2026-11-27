@@ -29,11 +29,16 @@
   }
  ],
  "route": [
-  "GtfReader/GffReader/OboReader",
-  "interval_merge/overlap",
-  "gene_structure_stats/exon_intron/utr",
-  "annotation_compare",
-  "go_enrichment"
+  "read GtfReader:gencode.v49.basic.annotation.gtf.gz",
+  "read GffReader:GCF_000001405.40_GRCh38.p14_genomic.gff.gz",
+  "read OboReader:go-basic.obo",
+  "read FastaReader:chr22.fna.gz",
+  "gff_feature_stats",
+  "gene_structure",
+  "annotation_gene_length",
+  "annotation_overlap_check",
+  "interval_overlap",
+  "annotation_completeness"
  ],
  "figures": [
   "基因/转录本/外显子数量对照",
@@ -204,5 +209,20 @@
   "FastaReader",
   "GtfReader",
   "OboReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "exon_count": "n_exons > 100000",
+  "overlap_fraction": "exon_overlap_fraction < 0.05",
+  "shared_genes": "n_shared_genes > 100"
+ },
+ "main_operators": [
+  "gff_feature_stats",
+  "gene_structure",
+  "annotation_gene_length",
+  "annotation_overlap_check",
+  "interval_overlap",
+  "annotation_completeness"
+ ],
+ "route_sha256": "bc2356949a3957ac64a81f6618e6fd6dbee0a3fd0d880bc24c6d056001e6c39d"
 }

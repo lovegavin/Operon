@@ -1,52 +1,58 @@
-agglomerative
-by_adjust
-causal_forest_importance
-chi_square
-cliffs_delta
-cluster_axis
-cnn_image_classifier
-cohens_d
-cohens_h
-cohens_kappa
-conover_test
-core_genome_size
-cramer_von_mises
-distance_correlation
-esm_if_masked_region_scan
-explode
-fisher_exact
-hdbscan
-hierarchical_clustering
-holm_adjust
-image_connected_components
-image_gaussian_blur
-image_histogram_equalization
-image_otsu_threshold
-image_sobel_gradient
-kendall_tau
-ligand_contact_profile
-mann_kendall
-metagenomics_bray_curtis
-ml_partial_dependence
-mlp_classifier
-moran
-ms1_feature_detect
-mutational_signature_decomposition
-odds_ratio
-optics
-order_axis
-partial_correlation
-rank_axis
-rank_biserial
-result_report
-risk_ratio
-sc_spatial_domains
-sc_spatial_neighbors
-scale_features
-scheffe_test
-structure_ligand_burial
-structure_ligand_clash
-structure_ligand_residue_map
-tmm_normalize
-tukey_hsd
-tukey_test
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. qc_metrics
+2. counts_normalize
+3. sc_spatial_neighbors
+4. sc_spatial_domains
+5. moran
+6. sc_spatial_variable_genes
+7. image_otsu_threshold
+
+# 本任务分配算子的余量（48 个，可登记但不得替换主链）
+- agglomerative
+- by_adjust
+- causal_forest_importance
+- chi_square
+- cliffs_delta
+- cluster_axis
+- cnn_image_classifier
+- cohens_d
+- cohens_h
+- cohens_kappa
+- conover_test
+- core_genome_size
+- cramer_von_mises
+- distance_correlation
+- esm_if_masked_region_scan
+- explode
+- fisher_exact
+- hdbscan
+- hierarchical_clustering
+- holm_adjust
+- image_connected_components
+- image_gaussian_blur
+- image_histogram_equalization
+- image_sobel_gradient
+- kendall_tau
+- ligand_contact_profile
+- mann_kendall
+- metagenomics_bray_curtis
+- ml_partial_dependence
+- mlp_classifier
+- ms1_feature_detect
+- mutational_signature_decomposition
+- odds_ratio
+- optics
+- order_axis
+- partial_correlation
+- rank_axis
+- rank_biserial
+- result_report
+- risk_ratio
+- scale_features
+- scheffe_test
+- structure_ligand_burial
+- structure_ligand_clash
+- structure_ligand_residue_map
+- tmm_normalize
+- tukey_hsd
+- tukey_test

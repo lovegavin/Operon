@@ -1,52 +1,55 @@
-alphafold2_batch_predict
-alphafold2_predict
-alphafold2_rank_models
-colabfold_predict
-esm3_secondary_structure
-esm_if_design
-export_results
-interface_contact_map
-ligandmpnn_design
-minibinder_interface
-openfold_predict
-primer_design
-protein_gravy_window
-protein_instability
-protein_nuclear_export_signal
-protein_properties
-proteinmpnn_design
-proteinmpnn_design_cluster
-proteinmpnn_design_diversity
-proteinmpnn_design_profile
-proteinmpnn_ensemble_score
-proteinmpnn_hotspot_masked_design
-proteinmpnn_interface_design
-proteinmpnn_interface_redesign
-proteinmpnn_masked_design
-proteinmpnn_masked_interface_design
-proteinmpnn_masked_interface_score
-proteinmpnn_multi_model_consensus
-proteinmpnn_noise_robustness
-proteinmpnn_omit_design
-proteinmpnn_position_entropy
-proteinmpnn_probability_profile
-proteinmpnn_score
-proteinmpnn_tied_design
-rfdiffusion_design
-sequence_complexity
-sequence_hydrophobicity_profile
-structure_bfactor_profile
-structure_contact_order
-structure_convert_format
-structure_disorder_profile
-structure_dockq
-structure_extract_chain
-structure_interface_core
-structure_interface_residue_energy
-structure_ligand_pose_qc
-structure_openmm_energy
-structure_openmm_md_rmsf
-structure_openmm_md_stability
-structure_paratope_predict
-structure_plddt_profile
-structure_tm_score
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. structure_extract_chain
+2. rfdiffusion_design
+3. proteinmpnn_design
+4. colabfold_predict
+5. minibinder_interface
+6. protein_instability
+7. export_results
+
+# 本任务分配算子的余量（45 个，可登记但不得替换主链）
+- alphafold2_batch_predict
+- alphafold2_predict
+- alphafold2_rank_models
+- esm3_secondary_structure
+- esm_if_design
+- interface_contact_map
+- ligandmpnn_design
+- openfold_predict
+- primer_design
+- protein_gravy_window
+- protein_nuclear_export_signal
+- protein_properties
+- proteinmpnn_design_cluster
+- proteinmpnn_design_diversity
+- proteinmpnn_design_profile
+- proteinmpnn_ensemble_score
+- proteinmpnn_hotspot_masked_design
+- proteinmpnn_interface_design
+- proteinmpnn_interface_redesign
+- proteinmpnn_masked_design
+- proteinmpnn_masked_interface_design
+- proteinmpnn_masked_interface_score
+- proteinmpnn_multi_model_consensus
+- proteinmpnn_noise_robustness
+- proteinmpnn_omit_design
+- proteinmpnn_position_entropy
+- proteinmpnn_probability_profile
+- proteinmpnn_score
+- proteinmpnn_tied_design
+- sequence_complexity
+- sequence_hydrophobicity_profile
+- structure_bfactor_profile
+- structure_contact_order
+- structure_convert_format
+- structure_disorder_profile
+- structure_dockq
+- structure_interface_core
+- structure_interface_residue_energy
+- structure_ligand_pose_qc
+- structure_openmm_energy
+- structure_openmm_md_rmsf
+- structure_openmm_md_stability
+- structure_paratope_predict
+- structure_plddt_profile
+- structure_tm_score

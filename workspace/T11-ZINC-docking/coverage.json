@@ -29,13 +29,16 @@
   }
  ],
  "route": [
-  "SmiReader",
-  "molecule_standardization/protonation",
-  "descriptors/morgan_fingerprint",
-  "similarity/clustering/scaffold",
-  "lipinski/admet",
-  "protein_ligand_docking",
-  "统计与排序"
+  "read PdbReader:1IEP.pdb",
+  "read SdfReader:STI_ideal.sdf",
+  "read SmiReader:first_5K.smi",
+  "structure_pdbqt_flexible_receptor",
+  "ligand_pdbqt_prepare",
+  "vina_dock_batch",
+  "structure_ligand_redock_qc",
+  "vina_pose_cluster",
+  "prioritize",
+  "roc_comparison"
  ],
  "figures": [
   "描述符与 RO5 通过率",
@@ -224,5 +227,21 @@
   "CsvReader",
   "SdfReader",
   "SmiReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "redock_rmsd": "sti_redock_rmsd <= 2.0",
+  "docked_ligands": "n_docked >= 100",
+  "top_affinity": "min(affinity) <= -7.0"
+ },
+ "main_operators": [
+  "structure_pdbqt_flexible_receptor",
+  "ligand_pdbqt_prepare",
+  "vina_dock_batch",
+  "structure_ligand_redock_qc",
+  "vina_pose_cluster",
+  "prioritize",
+  "roc_comparison"
+ ],
+ "route_sha256": "95a0130fff1c4c3599b8a40bcf9d92336be747d263adf507b32b60c9e045429f"
 }

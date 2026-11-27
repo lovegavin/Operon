@@ -1,0 +1,151 @@
+{
+ "task": "T25",
+ "slug": "T25-Visium-spatial",
+ "title": "Visium 空间转录组的区域聚类与空间自相关",
+ "question": "在真实 Visium（10x 组织切片 h5 + 位置表 + 图像）上，空间近邻、区域聚类与 Moran's I能否重建组织区域结构？区域标记基因与配体–受体共定位是否一致？",
+ "inputs": [
+  "visium_filtered_feature_bc_matrix.h5",
+  "visium_tissue_positions_list.csv",
+  "visium_scalefactors_json.json",
+  "visium_tissue_hires_image.png",
+  "visium_tissue_lowres_image.png"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "TenxH5Reader",
+   "files": [
+    "visium_filtered_feature_bc_matrix.h5"
+   ],
+   "out": "counts"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "CsvReader",
+   "files": [
+    "visium_tissue_positions_list.csv"
+   ],
+   "out": "positions"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "JsonTableReader",
+   "files": [
+    "visium_scalefactors_json.json"
+   ],
+   "out": "scalefactors"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "qc_metrics",
+   "in_": [
+    "counts"
+   ],
+   "params": {
+    "min_genes": 200
+   },
+   "out": "qc",
+   "check": "保留 spot 数 > 1000"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "counts_normalize",
+   "in_": [
+    "counts"
+   ],
+   "params": {
+    "target_sum": 10000
+   },
+   "out": "norm",
+   "check": "归一化矩阵非负"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "sc_spatial_neighbors",
+   "in_": [
+    "positions"
+   ],
+   "params": {
+    "n_neighbors": 6
+   },
+   "out": "graph",
+   "check": "每个 spot 6 个近邻，图连通"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "sc_spatial_domains",
+   "in_": [
+    "norm",
+    "graph"
+   ],
+   "params": {
+    "n_domains": 8
+   },
+   "out": "domains",
+   "check": "得到 8 个空间域，最小域 ≥ 20 spots"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "moran",
+   "in_": [
+    "norm",
+    "graph"
+   ],
+   "params": {},
+   "out": "moran",
+   "check": "给出每个基因的 Moran's I 与 p，显著基因数 > 50"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "sc_spatial_variable_genes",
+   "in_": [
+    "norm",
+    "positions"
+   ],
+   "params": {
+    "n_top": 200
+   },
+   "out": "svg",
+   "check": "选出 200 个空间可变基因"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "image_otsu_threshold",
+   "in_": [
+    "hires_image"
+   ],
+   "params": {},
+   "out": "tissue_mask",
+   "check": "组织掩膜覆盖 30%–90% 图像"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "spot_count",
+   "expr": "n_spots > 1000"
+  },
+  {
+   "name": "domain_count",
+   "expr": "n_domains == 8"
+  },
+  {
+   "name": "moran_significant",
+   "expr": "n_sig_moran > 50"
+  }
+ ],
+ "known_gaps": [
+  "catalog 中没有 Visium 专用 reader/算子：用 TenxH5Reader + CsvReader + 通用空间算子（sc_spatial_*、moran）实现，不声称复现 SpaceRanger 的完整流程。"
+ ],
+ "assigned_operators": 52,
+ "version": 1
+}

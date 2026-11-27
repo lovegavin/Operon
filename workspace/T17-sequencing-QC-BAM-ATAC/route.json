@@ -1,0 +1,161 @@
+{
+ "task": "T17",
+ "slug": "T17-sequencing-QC-BAM-ATAC",
+ "title": "ATAC-seq/BAM 比对质控与 peak 调用的一致性",
+ "question": "对真实 BAM（ENCODE ATAC）与 blacklist BED，比对统计、MAPQ 分布、片段长度、TSS 富集与 peak 调用能否给出标准 ATAC QC 结论？peak 与 blacklist 的重叠比例是否合理？",
+ "inputs": [
+  "ENCFF198ETH.bam",
+  "hg38-blacklist.v2.bed.gz",
+  "chr22.fna.gz"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "BamReader",
+   "files": [
+    "ENCFF198ETH.bam"
+   ],
+   "out": "bam"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "BedReader",
+   "files": [
+    "hg38-blacklist.v2.bed.gz"
+   ],
+   "out": "blacklist"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "FastaReader",
+   "files": [
+    "chr22.fna.gz"
+   ],
+   "out": "chr22"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "bam_flagstat",
+   "in_": [
+    "bam"
+   ],
+   "params": {},
+   "out": "flagstat",
+   "check": "给出 total/mapped/duplicate 计数"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "bam_mapq_distribution",
+   "in_": [
+    "bam"
+   ],
+   "params": {},
+   "out": "mapq",
+   "check": "MAPQ ≥ 30 的比例 > 0.7"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "bam_read_length_stats",
+   "in_": [
+    "bam"
+   ],
+   "params": {},
+   "out": "readlen",
+   "check": "给出长度分布与中位数"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "bam_alignment_summary",
+   "in_": [
+    "bam"
+   ],
+   "params": {},
+   "out": "align",
+   "check": "比对率 > 0.9"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "atac_fragment_size",
+   "in_": [
+    "bam"
+   ],
+   "params": {},
+   "out": "fragments",
+   "check": "片段长度直方图存在核小体周期峰（~200 bp）"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "atac_peak_call",
+   "in_": [
+    "bam"
+   ],
+   "params": {
+    "qvalue": 0.05
+   },
+   "out": "peaks",
+   "check": "peak 数 > 10000"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "interval_overlap",
+   "in_": [
+    "peaks",
+    "blacklist"
+   ],
+   "params": {},
+   "out": "overlap",
+   "check": "peak 与 blacklist 重叠比例 < 10%"
+  },
+  {
+   "id": "s11",
+   "kind": "op",
+   "op": "peak_signal_stats",
+   "in_": [
+    "peaks"
+   ],
+   "params": {},
+   "out": "signal",
+   "check": "输出 signalValue/pValue/qValue 的分布摘要"
+  },
+  {
+   "id": "s12",
+   "kind": "op",
+   "op": "peak_chrom_summary",
+   "in_": [
+    "peaks"
+   ],
+   "params": {},
+   "out": "chrom_summary",
+   "check": "按染色体统计 peak 数与总长度"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "mapq_pass",
+   "expr": "frac_mapq30 > 0.7"
+  },
+  {
+   "name": "peak_count",
+   "expr": "n_peaks > 10000"
+  },
+  {
+   "name": "blacklist_overlap",
+   "expr": "blacklist_overlap < 0.1"
+  }
+ ],
+ "known_gaps": [
+  "数据集中没有 TSS/基因注释（只有 chr22 FASTA 与 blacklist BED），因此不做 TSS 富集断言；TSS 富集需要 hg38 注释 GTF，本任务不伪造。"
+ ],
+ "assigned_operators": 29,
+ "version": 1
+}

@@ -29,12 +29,15 @@
   }
  ],
  "route": [
-  "读三个实验结构",
-  "colabfold_predict(single_sequence 与 msa_host)",
-  "superpose/RMSD/TM-score 与实验比较",
-  "pLDDT/PAE 与 B-factor 对照",
-  "MD stability+rmsf",
-  "统计：相关与误差分布"
+  "read PdbReader:1UBQ.pdb,1L2Y.pdb",
+  "read FastaReader:1UBQ.fasta,3DI3.fasta",
+  "colabfold_predict",
+  "colabfold_predict",
+  "structure_tm_score",
+  "structure_rmsd",
+  "structure_pae_summary",
+  "correlation",
+  "ttest_paired"
  ],
  "figures": [
   "逐残基 pLDDT vs B-factor",
@@ -208,5 +211,20 @@
   "PdbReader",
   "FastaReader",
   "MmcifReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "tm_ubiquitin": "tm('1UBQ') >= 0.8",
+  "plddt_bfactor_r": "abs(r_plddt_bfactor) >= 0.2 for at least two structures",
+  "msa_gain": "mean(plddt_msa) - mean(plddt_single) > 0"
+ },
+ "main_operators": [
+  "colabfold_predict",
+  "structure_tm_score",
+  "structure_rmsd",
+  "structure_pae_summary",
+  "correlation",
+  "ttest_paired"
+ ],
+ "route_sha256": "1f3005b55ee1d4c45f068b1ff7201c156f40f63294d553a4b1c0482b8c684026"
 }

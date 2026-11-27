@@ -1,0 +1,156 @@
+{
+ "task": "T22",
+ "slug": "T22-clinical-statistics",
+ "title": "NHANES 子集上的正态性/方差齐性检验与两组比较",
+ "question": "在 NHANES 2017–2018 的 BMI/人口学/体力活动真实子集上，不同正态性与方差齐性检验如何改变两组比较与回归的选择？选错检验带来的 p 值偏差有多大？",
+ "inputs": [
+  "DEMO_J.csv",
+  "BMX_J.csv",
+  "PAQ_J.csv",
+  "who_bmi_china.json"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "CsvReader",
+   "files": [
+    "DEMO_J.csv",
+    "BMX_J.csv",
+    "PAQ_J.csv"
+   ],
+   "out": "nhanes"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "JsonTableReader",
+   "files": [
+    "who_bmi_china.json"
+   ],
+   "out": "who"
+  },
+  {
+   "id": "s3",
+   "kind": "op",
+   "op": "shapiro_wilk",
+   "in_": [
+    "bmi_by_group"
+   ],
+   "params": {},
+   "out": "shapiro",
+   "check": "每组给出 W 与 p"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "levene",
+   "in_": [
+    "bmi_by_group"
+   ],
+   "params": {
+    "center": "median"
+   },
+   "out": "levene",
+   "check": "给出 W 与 p，判断方差齐性"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "mann_whitney",
+   "in_": [
+    "bmi_by_group"
+   ],
+   "params": {},
+   "out": "mw",
+   "check": "给出 U 与 p"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "brunner_munzel",
+   "in_": [
+    "bmi_by_group"
+   ],
+   "params": {},
+   "out": "bm",
+   "check": "给出效应量与 p"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "linear_regression",
+   "in_": [
+    "bmi",
+    "covariates"
+   ],
+   "params": {
+    "covariates": [
+     "age",
+     "sex",
+     "income"
+    ]
+   },
+   "out": "ols",
+   "check": "每个系数给出 beta/se/t/p"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "logistic_regression",
+   "in_": [
+    "obesity",
+    "covariates"
+   ],
+   "params": {},
+   "out": "logit",
+   "check": "给出 OR 与 95% CI"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "compare_groups",
+   "in_": [
+    "bmi_by_group"
+   ],
+   "params": {
+    "tests": [
+     "t",
+     "mw",
+     "bm"
+    ]
+   },
+   "out": "compare",
+   "check": "三种检验 p 值并列成表"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "correlation",
+   "in_": [
+    "bmi",
+    "paq_minutes"
+   ],
+   "params": {},
+   "out": "corr",
+   "check": "给出 r 与 p"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "tests_reported",
+   "expr": "shapiro, levene, mann_whitney, brunner_munzel all reported"
+  },
+  {
+   "name": "pvalue_shift_table",
+   "expr": "table of p-values across test choices present"
+  },
+  {
+   "name": "regression_ci",
+   "expr": "OR with 95% CI reported"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

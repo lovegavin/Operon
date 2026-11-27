@@ -1,52 +1,56 @@
-align_reads
-alignment_coverage
-alignment_insert_size
-bds_test
-codon_adaptation
-codon_gc_harmonize
-codon_optimize
-cooks_distance
-cophenetic_correlation
-decision_tree_classifier
-decision_tree_regressor
-epitope_conservation
-foldseek_align
-gtdb_taxonomy_parse
-hmmer_domains
-interpro_domain_summary
-motif_discovery_em
-motif_enrichment
-motif_scan
-msa_column_stats
-msa_consensus
-msa_trim
-neighbor_joining
-pairwise_alignment
-pfam_architecture
-phylo_ancestral
-phylo_bootstrap
-phylo_neighbor_joining
-phylo_tree_distance
-phylogenetics_gtr_likelihood
-phylogenetics_jc69_likelihood
-prosite_scan
-pwm_information
-rfam_scan
-robinson_foulds
-rt_alignment
-selection_index
-sequence_codon_adaptation
-structure_ca_distance_matrix
-structure_metal_coordination
-tree_balance
-tree_consensus
-tree_dating
-tree_mrca
-tree_outgroup_root
-tree_parsimony_score
-tree_prune_tips
-tree_quartet_support
-tree_robinson_foulds
-tree_root_midpoint
-tree_ultrametric
-upgma
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. msa_trim
+2. msa_column_stats
+3. msa_consensus
+4. hmmer_domains
+5. structure_ca_distance_matrix
+6. correlation
+
+# 本任务分配算子的余量（47 个，可登记但不得替换主链）
+- align_reads
+- alignment_coverage
+- alignment_insert_size
+- bds_test
+- codon_adaptation
+- codon_gc_harmonize
+- codon_optimize
+- cooks_distance
+- cophenetic_correlation
+- decision_tree_classifier
+- decision_tree_regressor
+- epitope_conservation
+- foldseek_align
+- gtdb_taxonomy_parse
+- interpro_domain_summary
+- motif_discovery_em
+- motif_enrichment
+- motif_scan
+- neighbor_joining
+- pairwise_alignment
+- pfam_architecture
+- phylo_ancestral
+- phylo_bootstrap
+- phylo_neighbor_joining
+- phylo_tree_distance
+- phylogenetics_gtr_likelihood
+- phylogenetics_jc69_likelihood
+- prosite_scan
+- pwm_information
+- rfam_scan
+- robinson_foulds
+- rt_alignment
+- selection_index
+- sequence_codon_adaptation
+- structure_metal_coordination
+- tree_balance
+- tree_consensus
+- tree_dating
+- tree_mrca
+- tree_outgroup_root
+- tree_parsimony_score
+- tree_prune_tips
+- tree_quartet_support
+- tree_robinson_foulds
+- tree_root_midpoint
+- tree_ultrametric
+- upgma

@@ -21,12 +21,14 @@
   }
  ],
  "route": [
-  "读 6X18 取链 F（P43220 38-138）",
-  "rfdiffusion_design F38-138/0 58，4 设计",
-  "proteinmpnn_design 2 序列/设计",
-  "colabfold_predict 单序列",
-  "界面/理化/MD(top1)",
-  "跨靶标统计"
+  "read MmcifReader:6X18.cif",
+  "structure_extract_chain",
+  "rfdiffusion_design",
+  "proteinmpnn_design",
+  "antibody_numbering_kabat",
+  "colabfold_predict",
+  "antibody_developability",
+  "export_results"
  ],
  "figures": [
   "两靶标几何对比",
@@ -215,5 +217,22 @@
   "MmcifReader",
   "PdbReader",
   "FastaReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "vhh_length": "all(120 <= len(seq) <= 140 for seq in sequences)",
+  "cdr3_length": "all(5 <= cdr3_len <= 20)",
+  "plddt_median": "median(plddt) >= 60.0",
+  "interface_distance": "min(interface_min_distance_angstrom) <= 6.0"
+ },
+ "main_operators": [
+  "structure_extract_chain",
+  "rfdiffusion_design",
+  "proteinmpnn_design",
+  "antibody_numbering_kabat",
+  "colabfold_predict",
+  "antibody_developability",
+  "export_results"
+ ],
+ "route_sha256": "f7e9e325b6555d5d2390687fbd90c479317c8bbdb1e2dc01c698bf0a292d2705"
 }

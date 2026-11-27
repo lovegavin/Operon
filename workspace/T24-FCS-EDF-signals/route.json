@@ -1,0 +1,138 @@
+{
+ "task": "T24",
+ "slug": "T24-FCS-EDF-signals",
+ "title": "流式 FCS 门控/补偿与 EDF 生理信号的事件检测",
+ "question": "在真实 FCS（FlowRepository）与 PhysioNet EDF 上，门控与补偿能否复现原文细胞群比例，滤波/分解/事件检测能否稳定检出信号事件？",
+ "inputs": [
+  "0877408774_B08.fcs",
+  "S001R01.edf",
+  "RECORDS"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "FcsReader",
+   "files": [
+    "0877408774_B08.fcs"
+   ],
+   "out": "fcs"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "FileReader",
+   "files": [
+    "S001R01.edf"
+   ],
+   "out": "edf"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "TxtReader",
+   "files": [
+    "RECORDS"
+   ],
+   "out": "records"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "flow_compensate",
+   "in_": [
+    "fcs"
+   ],
+   "params": {
+    "matrix": "auto"
+   },
+   "out": "compensated",
+   "check": "补偿后通道相关下降，负值比例 < 5%"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "flow_gate",
+   "in_": [
+    "compensated"
+   ],
+   "params": {
+    "gate": "lymphocyte"
+   },
+   "out": "gates",
+   "check": "给出各门比例，合计 ≤ 1"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "flow_transform",
+   "in_": [
+    "compensated"
+   ],
+   "params": {
+    "method": "logicle"
+   },
+   "out": "transformed",
+   "check": "变换后数值范围对称"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "ica",
+   "in_": [
+    "edf"
+   ],
+   "params": {
+    "n_components": 5
+   },
+   "out": "components",
+   "check": "给出 5 个独立成分与解释方差"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "seasonal_decompose",
+   "in_": [
+    "edf_series"
+   ],
+   "params": {
+    "period": 100
+   },
+   "out": "decomp",
+   "check": "趋势/季节/残差三分量齐全"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "granger_causality",
+   "in_": [
+    "channel_a",
+    "channel_b"
+   ],
+   "params": {
+    "maxlag": 10
+   },
+   "out": "granger",
+   "check": "给出 F 与 p"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "gated_fraction",
+   "expr": "sum(gate_fractions) <= 1.0"
+  },
+  {
+   "name": "compensation_ok",
+   "expr": "negative_fraction < 0.05"
+  },
+  {
+   "name": "ica_components",
+   "expr": "n_components == 5"
+  }
+ ],
+ "known_gaps": [
+  "catalog 中没有 EDF/EEG 专用算子：EDF 用 FileReader 读出后走通用时序算子（ICA、分解、Granger）；在 route.json 中显式声明该缺口。"
+ ],
+ "assigned_operators": 33,
+ "version": 1
+}

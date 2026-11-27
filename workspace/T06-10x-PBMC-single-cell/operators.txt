@@ -1,52 +1,56 @@
-amrfinder_plus
-annotation_gene_length
-antismash_bgc
-cell_communication
-cell_cycle_score
-conserved_gene_order
-counts_normalize
-crispr_array_detect
-doublet_detect
-esm_embedding_umap_projection
-fba_gene_knockout
-filter_by
-gene_list_to_hits
-genome_gene_density
-go_gene_similarity
-graph_pseudotime
-gsva_plage
-hvg
-kalman_local_level
-kalman_smoother
-marker_score
-metabolite_adduct_annotation
-mlst_typing
-module_eigengenes
-morisita
-ora
-particle_filter_bootstrap
-peak_annotate
-peak_overlap_count
-prodigal_genes
-pseudobulk
-pseudotime_dpt
-qc_metrics
-qtl_interval_mapping
-resource_fetch
-sc_batch_ilisi
-sc_batch_kbet
-sc_cnv_score
-sc_deconvolution
-sc_knn_graph
-sc_leiden_cluster
-sc_marker_specificity
-sc_pseudobulk_de
-sc_rank_genes
-sc_spatial_variable_genes
-ssgsea
-structure_md_communication_path
-structure_md_dssp_transitions
-structure_md_markov_states
-structure_md_pca
-trajectory_gene_trends
-trnascan_se
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. qc_metrics
+2. counts_normalize
+3. hvg
+4. pca
+5. sc_knn_graph
+6. sc_leiden_cluster
+7. marker_score
+8. graph_pseudotime
+
+# 本任务分配算子的余量（45 个，可登记但不得替换主链）
+- amrfinder_plus
+- annotation_gene_length
+- antismash_bgc
+- cell_communication
+- cell_cycle_score
+- conserved_gene_order
+- crispr_array_detect
+- doublet_detect
+- esm_embedding_umap_projection
+- fba_gene_knockout
+- filter_by
+- gene_list_to_hits
+- genome_gene_density
+- go_gene_similarity
+- gsva_plage
+- kalman_local_level
+- kalman_smoother
+- metabolite_adduct_annotation
+- mlst_typing
+- module_eigengenes
+- morisita
+- ora
+- particle_filter_bootstrap
+- peak_annotate
+- peak_overlap_count
+- prodigal_genes
+- pseudobulk
+- pseudotime_dpt
+- qtl_interval_mapping
+- resource_fetch
+- sc_batch_ilisi
+- sc_batch_kbet
+- sc_cnv_score
+- sc_deconvolution
+- sc_marker_specificity
+- sc_pseudobulk_de
+- sc_rank_genes
+- sc_spatial_variable_genes
+- ssgsea
+- structure_md_communication_path
+- structure_md_dssp_transitions
+- structure_md_markov_states
+- structure_md_pca
+- trajectory_gene_trends
+- trnascan_se

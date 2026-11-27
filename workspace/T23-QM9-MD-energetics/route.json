@@ -1,0 +1,133 @@
+{
+ "task": "T23",
+ "slug": "T23-QM9-MD-energetics",
+ "title": "QM9 分子描述符与 1IEP 复合物的能量/稳定性分析",
+ "question": "在 QM9 子集（真实 CSV）与 1IEP 蛋白–配体复合物上，RDKit 描述符、构象能、ADMET 规则与MM-GBSA 近似能否把分子按稳定性排序？与 QM9 参考能的相关性多强？",
+ "inputs": [
+  "qm9_subset.csv",
+  "1IEP.pdb",
+  "STI_ideal.sdf"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "CsvReader",
+   "files": [
+    "qm9_subset.csv"
+   ],
+   "out": "qm9"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "PdbReader",
+   "files": [
+    "1IEP.pdb"
+   ],
+   "out": "complex"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "SdfReader",
+   "files": [
+    "STI_ideal.sdf"
+   ],
+   "out": "ligand"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "rdkit_descriptors",
+   "in_": [
+    "qm9"
+   ],
+   "params": {
+    "smiles_col": "smiles"
+   },
+   "out": "descriptors",
+   "check": "每个分子 ≥ 20 个描述符，无全空列"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "rdkit_conformer_energy",
+   "in_": [
+    "qm9"
+   ],
+   "params": {
+    "n_conformers": 10
+   },
+   "out": "conformer",
+   "check": "每个分子给出最低构象能（kcal/mol）"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "rdkit_admet_rules",
+   "in_": [
+    "qm9"
+   ],
+   "params": {},
+   "out": "admet",
+   "check": "输出 Lipinski/Veber 违规计数"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "correlation",
+   "in_": [
+    "descriptor_mw",
+    "reference_energy"
+   ],
+   "params": {},
+   "out": "corr",
+   "check": "给出 r 与 p，并说明相关不等于因果"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "interface_mmgbsa_delta",
+   "in_": [
+    "complex"
+   ],
+   "params": {
+    "ligand_resname": "STI"
+   },
+   "out": "mmgbsa",
+   "check": "给出 ΔG 近似值（kcal/mol）"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "structure_ligand_pose_rmsd",
+   "in_": [
+    "complex",
+    "ligand"
+   ],
+   "params": {},
+   "out": "pose_rmsd",
+   "check": "RMSD ≤ 2 Å 说明构象与晶体一致"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "descriptor_count",
+   "expr": "n_descriptors >= 20"
+  },
+  {
+   "name": "energy_corr",
+   "expr": "abs(r_descriptor_energy) >= 0.3"
+  },
+  {
+   "name": "pose_rmsd",
+   "expr": "pose_rmsd <= 2.0"
+  }
+ ],
+ "known_gaps": [
+  "catalog 中没有 DFT/xtb 量化计算算子：本线路用 RDKit 描述符/构象能与 MM-GBSA 近似，明确不声称给 DFT 级别单点能。"
+ ],
+ "assigned_operators": 28,
+ "version": 1
+}

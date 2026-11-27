@@ -1,0 +1,153 @@
+{
+ "task": "T15",
+ "slug": "T15-antibody-engineering",
+ "title": "抗体序列编号、CDR 表征与可开发性评估",
+ "question": "对真实抗体轻重链（PDB + FASTA + 已有编号表），Kabat/IMGT 编号、CDR 长度与疏水性、可开发性指标能否与参考编号一致？哪些 CDR 位点提示聚集风险？",
+ "inputs": [
+  "1HZH.cif",
+  "1HZH.pdb",
+  "1HZH.fasta",
+  "1IGT.pdb",
+  "1N8Z.pdb",
+  "3HFM.pdb"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "MmcifReader",
+   "files": [
+    "1HZH.cif"
+   ],
+   "out": "fab_cif"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "PdbReader",
+   "files": [
+    "1HZH.pdb",
+    "1IGT.pdb",
+    "1N8Z.pdb",
+    "3HFM.pdb"
+   ],
+   "out": "fabs"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "FastaReader",
+   "files": [
+    "1HZH.fasta"
+   ],
+   "out": "seqs"
+  },
+  {
+   "id": "s4",
+   "kind": "op",
+   "op": "antibody_numbering_kabat",
+   "in_": [
+    "seqs"
+   ],
+   "params": {},
+   "out": "kabat",
+   "check": "每条链给出 Kabat 位点编号"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "antibody_numbering_imgt",
+   "in_": [
+    "seqs"
+   ],
+   "params": {},
+   "out": "imgt",
+   "check": "每条链给出 IMGT 位点编号"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "antibody_cdr_length_profile",
+   "in_": [
+    "kabat"
+   ],
+   "params": {},
+   "out": "cdr_lengths",
+   "check": "CDR-H3 长度落在 5–25"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "antibody_cdr_hydrophobicity",
+   "in_": [
+    "kabat"
+   ],
+   "params": {},
+   "out": "cdr_hydro",
+   "check": "每个 CDR 一个疏水性分数"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "antibody_developability",
+   "in_": [
+    "seqs"
+   ],
+   "params": {},
+   "out": "developability",
+   "check": "输出净电荷、pI、聚集倾向"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "structure_extract_chain",
+   "in_": [
+    "fab_cif"
+   ],
+   "params": {
+    "chain": "H"
+   },
+   "out": "heavy",
+   "check": "重链坐标取出，原子数 1000–3000"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "structure_missing_residues",
+   "in_": [
+    "fabs"
+   ],
+   "params": {},
+   "out": "missing",
+   "check": "四个 Fab 各自报缺失残基段，缺失比例 < 10%"
+  },
+  {
+   "id": "s11",
+   "kind": "op",
+   "op": "structure_bfactor_profile",
+   "in_": [
+    "heavy"
+   ],
+   "params": {},
+   "out": "bfactor",
+   "check": "给出 CDR 区与框架区的 B-factor 对照"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "cdr3_length",
+   "expr": "5 <= cdr_h3_length <= 25"
+  },
+  {
+   "name": "numbering_present",
+   "expr": "kabat and imgt numbering both produced"
+  },
+  {
+   "name": "missing_fraction",
+   "expr": "missing_fraction < 0.10"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 31,
+ "version": 1
+}

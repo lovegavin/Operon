@@ -1,33 +1,38 @@
-ansari_bradley
-bcr_clonotype
-bioenv
-bonett_seier
-cdr3_properties
-chisq_out_test
-circrna_detect
-cochran_armitage
-codon_usage
-codon_usage_bias
-dffits
-event_study
-genome_rearrangement
-gower_distance
-humann_pathway_collapse
-isotonic
-kendall_w
-ks_2samp
-mardia_test
-numeric_gini_coefficient
-power_anova
-power_prop_test
-protein_composition
-reduce
-rmst
-rna_structure_features
-rscu_table
-scatter
-sequence_gc_profile
-tcr_diversity
-theil_u
-violin
-von_neumann
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. bcr_clonotype
+2. cdr3_properties
+3. tcr_diversity
+4. codon_usage
+5. rarefaction
+6. correlation
+
+# 本任务分配算子的余量（29 个，可登记但不得替换主链）
+- ansari_bradley
+- bioenv
+- bonett_seier
+- chisq_out_test
+- circrna_detect
+- cochran_armitage
+- codon_usage_bias
+- dffits
+- event_study
+- genome_rearrangement
+- gower_distance
+- humann_pathway_collapse
+- isotonic
+- kendall_w
+- ks_2samp
+- mardia_test
+- numeric_gini_coefficient
+- power_anova
+- power_prop_test
+- protein_composition
+- reduce
+- rmst
+- rna_structure_features
+- rscu_table
+- scatter
+- sequence_gc_profile
+- theil_u
+- violin
+- von_neumann

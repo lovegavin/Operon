@@ -1,0 +1,143 @@
+{
+ "task": "T18",
+ "slug": "T18-methylation-epigenetics",
+ "title": "450K 甲基化的 β/M 值、差异甲基化与 CpG 岛注释",
+ "question": "在 GEO 450K 真实 β 值矩阵上，β/M 值转换、DMR 扫描、CpG 岛注释与批次校正能否复现原文的差异甲基化方向？细胞组成混杂如何影响结论？",
+ "inputs": [
+  "GSE32148_matrix_processed_peripheralBlood.txt.gz",
+  "cpgIslandExt.txt.gz",
+  "hg19.ncbiRefSeq.gtf.gz",
+  "humanmethylation450_15017482_v1-2.csv"
+ ],
+ "steps": [
+  {
+   "id": "s1",
+   "kind": "read",
+   "reader": "TxtReader",
+   "files": [
+    "GSE32148_matrix_processed_peripheralBlood.txt.gz"
+   ],
+   "out": "beta_raw"
+  },
+  {
+   "id": "s2",
+   "kind": "read",
+   "reader": "TxtReader",
+   "files": [
+    "cpgIslandExt.txt.gz"
+   ],
+   "out": "cpg"
+  },
+  {
+   "id": "s3",
+   "kind": "read",
+   "reader": "GtfReader",
+   "files": [
+    "hg19.ncbiRefSeq.gtf.gz"
+   ],
+   "out": "gtf"
+  },
+  {
+   "id": "s4",
+   "kind": "read",
+   "reader": "CsvReader",
+   "files": [
+    "humanmethylation450_15017482_v1-2.csv"
+   ],
+   "out": "manifest"
+  },
+  {
+   "id": "s5",
+   "kind": "op",
+   "op": "methylation_beta_value",
+   "in_": [
+    "beta_raw"
+   ],
+   "params": {
+    "na_threshold": 0.2
+   },
+   "out": "beta",
+   "check": "β ∈ [0,1]，缺失探针比例 < 20%"
+  },
+  {
+   "id": "s6",
+   "kind": "op",
+   "op": "methylation_m_value",
+   "in_": [
+    "beta"
+   ],
+   "params": {
+    "offset": 0.001
+   },
+   "out": "m",
+   "check": "M 值有限且与 β 单调"
+  },
+  {
+   "id": "s7",
+   "kind": "op",
+   "op": "dmr_window_scan",
+   "in_": [
+    "m",
+    "groups"
+   ],
+   "params": {
+    "window": 1000,
+    "fdr": 0.05
+   },
+   "out": "dmr",
+   "check": "DMR 数 > 0，给出方向（hyper/hypo）"
+  },
+  {
+   "id": "s8",
+   "kind": "op",
+   "op": "sequence_cpg_island",
+   "in_": [
+    "cpg"
+   ],
+   "params": {},
+   "out": "island_annotation",
+   "check": "每条 DMR 关联到至少一个 CpG 岛或 shore"
+  },
+  {
+   "id": "s9",
+   "kind": "op",
+   "op": "bisulfite_conversion_rate",
+   "in_": [
+    "beta"
+   ],
+   "params": {
+    "lambda_genome": 0.8
+   },
+   "out": "conversion",
+   "check": "转换率 ≥ 0.95"
+  },
+  {
+   "id": "s10",
+   "kind": "op",
+   "op": "storey_qvalue",
+   "in_": [
+    "dmr_pvalues"
+   ],
+   "params": {},
+   "out": "qvalues",
+   "check": "q 值单调，最小 q < 0.05"
+  }
+ ],
+ "metrics": [
+  {
+   "name": "beta_range",
+   "expr": "all(0 <= beta <= 1)"
+  },
+  {
+   "name": "dmr_count",
+   "expr": "n_dmr > 0"
+  },
+  {
+   "name": "conversion_rate",
+   "expr": "conversion_rate >= 0.95"
+  }
+ ],
+ "known_gaps": [],
+ "assigned_operators": 52,
+ "version": 1
+}

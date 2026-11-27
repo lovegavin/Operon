@@ -1,52 +1,60 @@
-ada_boost_classifier
-ada_boost_regressor
-birch
-boltz_affinity_summary
-conformal_classification_sets
-conformal_split_regression
-dbscan
-esm3_fold
-esm3_inverse_folding
-esm_embedding_knn_density
-esm_embedding_linear_probe
-esm_embedding_mlp_probe
-esm_embedding_outlier_scan
-esm_embedding_pca_loadings
-esm_if_mutation_scan
-esm_if_redesign
-esm_if_score
-esmfold_predict
-interface_bsa
-interface_distance_histogram
-interface_hotspots
-kernel_pca
-knn
-lasso_regression
-ligand_efficiency
-ligandmpnn_active_site_design
-ligandmpnn_score
-ligandmpnn_side_chain_packing
-lof_outlier_score
-mds
-ml_feature_ablation
-ml_learning_curve
-ml_train_test_split
-mlp_regressor
-pains_filter
-pca_loadings
-proteinmpnn_bias_matrix
-proteinmpnn_bias_scan
-proteinmpnn_perplexity
-structure_contacts
-structure_hbonds
-structure_packing_density
-structure_rmsd
-structure_secondary_structure
-svm_classifier
-svm_regressor
-topic_lda
-tsne
-umap
-vhh_humanization_mutations
-vina_dock
-vina_pose_cluster
+# 主链算子（按执行顺序，id 与参数见 route.json 与 acceptance.md §1）
+1. ml_train_test_split
+2. decision_tree_classifier
+3. random_forest_classifier
+4. ada_boost_classifier
+5. knn
+6. classification_metrics
+7. ml_learning_curve
+8. pca
+9. dbscan
+10. silhouette
+
+# 本任务分配算子的余量（47 个，可登记但不得替换主链）
+- ada_boost_regressor
+- birch
+- boltz_affinity_summary
+- conformal_classification_sets
+- conformal_split_regression
+- esm3_fold
+- esm3_inverse_folding
+- esm_embedding_knn_density
+- esm_embedding_linear_probe
+- esm_embedding_mlp_probe
+- esm_embedding_outlier_scan
+- esm_embedding_pca_loadings
+- esm_if_mutation_scan
+- esm_if_redesign
+- esm_if_score
+- esmfold_predict
+- interface_bsa
+- interface_distance_histogram
+- interface_hotspots
+- kernel_pca
+- lasso_regression
+- ligand_efficiency
+- ligandmpnn_active_site_design
+- ligandmpnn_score
+- ligandmpnn_side_chain_packing
+- lof_outlier_score
+- mds
+- ml_feature_ablation
+- mlp_regressor
+- pains_filter
+- pca_loadings
+- proteinmpnn_bias_matrix
+- proteinmpnn_bias_scan
+- proteinmpnn_perplexity
+- structure_contacts
+- structure_hbonds
+- structure_packing_density
+- structure_rmsd
+- structure_secondary_structure
+- svm_classifier
+- svm_regressor
+- topic_lda
+- tsne
+- umap
+- vhh_humanization_mutations
+- vina_dock
+- vina_pose_cluster

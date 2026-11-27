@@ -13,12 +13,15 @@
   }
  ],
  "route": [
-  "NiftiReader",
-  "resample/smoothing",
-  "threshold/morphology",
-  "segmentation/volume",
-  "registration",
-  "统计与切片"
+  "read NiftiReader:tpl-MNI152NLin2009cAsym_res-02_T1w.nii.gz",
+  "read NiftiReader:tpl-MNI152NLin2009cAsym_res-02_atlas-Schaefer2018_desc-100Parcels17Networks_dseg.nii.gz",
+  "read TsvReader:tpl-MNI152NLin2009cAsym_atlas-Schaefer2018_desc-100Parcels17Networks_dseg.tsv",
+  "image_gaussian_blur",
+  "image_otsu_threshold",
+  "image_connected_components",
+  "variation_of_information",
+  "correlation",
+  "anova"
  ],
  "figures": [
   "原始/直方图/阈值切片",
@@ -183,5 +186,20 @@
  "readers": [
   "TsvReader",
   "NiftiReader"
- ]
+ ],
+ "route_file": "route.json",
+ "route_metrics": {
+  "mask_fraction": "0.2 <= mask_fraction <= 0.6",
+  "volume_corr": "r_volume >= 0.8",
+  "vi_bounded": "0.0 <= vi <= log2(100)"
+ },
+ "main_operators": [
+  "image_gaussian_blur",
+  "image_otsu_threshold",
+  "image_connected_components",
+  "variation_of_information",
+  "correlation",
+  "anova"
+ ],
+ "route_sha256": "782ed031e8689ea4b3d2f33125a6991f7b19ae83dd9a40c1dc16aa2769e5a2fb"
 }
