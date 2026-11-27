@@ -217,6 +217,26 @@ def search_database(
     return matches[0].parent if matches else Path(outdir)
 
 
+def first_fasta_sequence(path: Path) -> str:
+    """Return the first record of a FASTA file as an upper-case sequence."""
+
+    residues: list[str] = []
+    seen = False
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith(">"):
+            if seen:
+                break
+            seen = True
+            continue
+        if not seen:
+            continue
+        residues.append(line)
+    return "".join(residues).upper()
+
+
 def predict(
 
     sequence: str,
@@ -232,6 +252,7 @@ def predict(
     mmseqs_path: str = "",
     msa_threads: int = 8,
     msa_a3m: str = "",
+    model_type: str = "",
     device: str = "cpu",
     timeout: int = 3600,
 ) -> tuple[Path, Path | None]:
@@ -274,6 +295,8 @@ def predict(
     ]
     if not msa_a3m:
         command += ["--msa-mode", msa_mode]
+    if model_type:
+        command += ["--model-type", model_type]
     command += ["--overwrite"]
     host_url = msa_host_url(msa_host)
     if host_url:
@@ -377,6 +400,29 @@ class ColabfoldPredictStep(Step):
         if not sequence:
             raise StepError("colabfold_predict: the input sequence is empty")
 
+        model_type = str(params.get("model_type") or "").strip()
+        partner_fasta = str(params.get("partner_fasta") or "").strip()
+        if partner_fasta:
+            partner_path = Path(partner_fasta).expanduser()
+            if not partner_path.is_file():
+                raise StepError(
+                    f"colabfold_predict: partner_fasta '{partner_fasta}' does not exist; "
+                    "point it at a FASTA file holding the partner chain sequence"
+                )
+            partner_sequence = first_fasta_sequence(partner_path)
+            if not partner_sequence:
+                raise StepError(
+                    f"colabfold_predict: partner_fasta '{partner_fasta}' holds no sequence"
+                )
+            if str(params.get("msa_a3m") or "").strip():
+                raise StepError(
+                    "colabfold_predict: a heteromer fold needs one alignment per chain; "
+                    "msa_a3m only covers the first chain, so leave it empty"
+                )
+            sequence = f"{sequence}:{partner_sequence}"
+            if not model_type:
+                model_type = "alphafold2_multimer_v3"
+
         binary = str(params.get("colabfold_path") or "colabfold_batch")
         resolved = shutil.which(binary) or (binary if Path(binary).is_file() else None)
         if resolved is None:
@@ -426,6 +472,7 @@ class ColabfoldPredictStep(Step):
                 mmseqs_path=str(params.get("mmseqs_path") or ""),
                 msa_threads=int(params.get("msa_threads") if params.get("msa_threads") is not None else 8),
                 msa_a3m=msa_a3m,
+                model_type=model_type,
                 device=device,
                 timeout=timeout,
             )
@@ -463,6 +510,8 @@ class ColabfoldPredictStep(Step):
                     "msa_db1": db1,
                     "msa_db2": db2,
                     "msa_a3m": msa_a3m,
+                    "model_type": model_type,
+                    "partner_fasta": partner_fasta,
                 }
             )
         finally:
