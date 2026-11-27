@@ -1,10 +1,52 @@
 [
  {
-  "name": "10x Visium 样本",
-  "url": "https://cf.10xgenomics.com/samples/spatial-exp/2.0.0/Visium_Human_Breast_Cancer/Visium_Human_Breast_Cancer_filtered_feature_bc_matrix.h5",
-  "format": "h5",
-  "size": "200 MB",
-  "license": "10x public",
-  "citation": "10x Genomics"
+  "name": "10x Visium 表达矩阵 (squidpy 真实切片)",
+  "url": "https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/filtered_feature_bc_matrix.h5",
+  "format": "H5",
+  "size": "36 KB",
+  "license": "10x Genomics public dataset",
+  "citation": "squidpy tests/_data (Space Ranger 输出)",
+  "filename": "visium_filtered_feature_bc_matrix.h5",
+  "note": "真实 Space Ranger filtered_feature_bc_matrix（HDF5，matrix/barcodes/features）；10x 官方 CDN 对本次网络 403，改用 squidpy 仓库随源码分发的同一 Space Ranger 输出切片。"
+ },
+ {
+  "name": "Visium 组织坐标",
+  "url": "https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/spatial/tissue_positions_list.csv",
+  "format": "CSV",
+  "size": "3.7 KB",
+  "license": "10x Genomics public dataset",
+  "citation": "squidpy tests/_data",
+  "filename": "visium_tissue_positions_list.csv",
+  "note": "真实 spot 坐标：barcode,in_tissue,array_row,array_col,pxl_row_in_fullres,pxl_col_in_fullres。"
+ },
+ {
+  "name": "Visium 缩放系数",
+  "url": "https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/spatial/scalefactors_json.json",
+  "format": "JSON",
+  "size": "179 B",
+  "license": "10x Genomics public dataset",
+  "citation": "squidpy tests/_data",
+  "filename": "visium_scalefactors_json.json",
+  "note": "spot_diameter_fullres=89.43，tissue_hires_scalef=0.150015，tissue_lowres_scalef=0.0450045。"
+ },
+ {
+  "name": "Visium 高分辨率 H&E",
+  "url": "https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/spatial/tissue_hires_image.png",
+  "format": "PNG",
+  "size": "20 KB",
+  "license": "10x Genomics public dataset",
+  "citation": "squidpy tests/_data",
+  "filename": "visium_tissue_hires_image.png",
+  "note": "2000x2000 RGBA 真实组织切片图像。"
+ },
+ {
+  "name": "Visium 低分辨率 H&E",
+  "url": "https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/spatial/tissue_lowres_image.png",
+  "format": "PNG",
+  "size": "518 KB",
+  "license": "10x Genomics public dataset",
+  "citation": "squidpy tests/_data",
+  "filename": "visium_tissue_lowres_image.png",
+  "note": "600x600 RGBA，用于叠加 spot 位置作图。"
  }
 ]

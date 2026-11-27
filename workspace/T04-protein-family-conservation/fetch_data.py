@@ -1,70 +1,139 @@
-"""Download the real open datasets for T04 into input/.
+#!/usr/bin/env python3
+"""Download the public datasets referenced by datasets.json into input/.
 
-python fetch_data.py --dry-run | (no args) | --force
-No synthetic substitution: failures are reported and the script exits non-zero.
+Every file is checked against the exact byte count recorded in datasets.json;
+interrupted transfers resume from ``<name>.part`` with an HTTP Range request.
+Exit code is 0 only when all datasets are present and complete.
 """
 import argparse
+import gzip
 import json
-import pathlib
+import os
 import sys
 import urllib.request
 
-HERE = pathlib.Path(__file__).resolve().parent
-INPUT = HERE / "input"
-DATASETS = [
- {
-  "name": "Pfam PF00042 seed",
-  "url": "https://www.ebi.ac.uk/interpro/wwwapi/entry/pfam/PF00042/?annotation=alignment:seed&download",
-  "format": "Stockholm",
-  "size": "8 KB",
-  "license": "Pfam CC0",
-  "citation": "Mistry 2021"
- },
- {
-  "name": "Pfam PF00001 seed",
-  "url": "https://www.ebi.ac.uk/interpro/wwwapi/entry/pfam/PF00001/?annotation=alignment:seed&download",
-  "format": "Stockholm",
-  "size": "1 MB",
-  "license": "Pfam CC0",
-  "citation": "Mistry 2021"
- },
- {
-  "name": "PDB 1UBQ",
-  "url": "https://files.rcsb.org/download/1UBQ.pdb",
-  "format": "PDB",
-  "size": "80 KB",
-  "license": "PDB CC0",
-  "citation": "Vijay-Kumar 1987"
- }
-]
+UA = {"User-Agent": "Mozilla/5.0 (compatible; operon-fetch/1.0)"}
+CHUNK = 1 << 20
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATASETS = json.load(open(os.path.join(HERE, "datasets.json"), encoding="utf-8"))
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--force", action="store_true")
-    args = parser.parse_args()
-    INPUT.mkdir(exist_ok=True)
+def target_path(outdir, ds):
+    name = ds.get("filename") or ds["url"].rstrip("/").split("/")[-1].split("?")[0]
+    return os.path.join(outdir, name)
+
+
+def bgzf_complete_end(path):
+    """Return the byte offset just past the last complete BGZF block."""
+    size = os.path.getsize(path)
+    pos = last = 0
+    with open(path, "rb") as fh:
+        while pos + 18 <= size:
+            fh.seek(pos)
+            head = fh.read(18)
+            if head[:3] != b"\x1f\x8b\x08" or not (head[3] & 4):
+                break
+            xlen = int.from_bytes(head[10:12], "little")
+            fh.seek(pos + 12)
+            extra = fh.read(xlen)
+            bsize, i = None, 0
+            while i + 4 <= len(extra):
+                slen = int.from_bytes(extra[i + 2:i + 4], "little")
+                if extra[i] == 66 and extra[i + 1] == 67 and slen == 2:
+                    bsize = int.from_bytes(extra[i + 4:i + 6], "little")
+                    break
+                i += 4 + slen
+            if bsize is None:
+                break
+            nxt = pos + bsize + 1
+            if nxt > size:
+                break
+            last = pos = nxt
+    return last
+
+
+def download(ds, outdir, force):
+    dest = target_path(outdir, ds)
+    expect = int(ds["bytes"])
+    label = os.path.basename(dest)
+    if os.path.exists(dest) and not force:
+        got = os.path.getsize(dest)
+        if got == expect:
+            print("   exists: %s %d bytes" % (label, got))
+            return
+        print("   replacing %s: %d bytes on disk, %d expected" % (label, got, expect))
+        os.remove(dest)
+    part = dest + ".part"
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    limit = ds.get("range_bytes")
+    if limit and have >= int(limit):
+        print("   reslicing from local prefix (%d bytes)" % have)
+    else:
+        req = urllib.request.Request(ds["url"], headers=UA)
+        if limit:
+            req.add_header("Range", "bytes=%d-%d" % (have, int(limit) - 1))
+        elif have:
+            req.add_header("Range", "bytes=%d-" % have)
+        if have:
+            print("   resuming %s at %d bytes" % (label, have))
+        with urllib.request.urlopen(req, timeout=180) as resp, open(part, "ab" if have else "wb") as fh:
+            if have and resp.status != 206:
+                fh.close()
+                os.remove(part)
+                have = 0
+                fh = open(part, "wb")
+            while True:
+                chunk = resp.read(CHUNK)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                have += len(chunk)
+                if have % (32 * CHUNK) < CHUNK:
+                    print("   %s: %.1f MB" % (label, have / 1e6), flush=True)
+    got = os.path.getsize(part)
+    if limit:
+        end = bgzf_complete_end(part)
+        if not end:
+            raise RuntimeError("no complete BGZF block in %s" % part)
+        if end != got:
+            with open(part, "r+b") as fh:
+                fh.truncate(end)
+        got = end
+    if ds.get("gzip_decode"):
+        with gzip.open(part, "rb") as src, open(dest, "wb") as dst:
+            dst.write(src.read())
+        os.remove(part)
+        got = os.path.getsize(dest)
+    else:
+        os.replace(part, dest)
+    if got != expect:
+        raise RuntimeError("size mismatch: got %d bytes, datasets.json says %d" % (got, expect))
+    print("   saved: %s %d bytes" % (label, got))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--force", action="store_true", help="re-download even if present")
+    ap.add_argument("--dry-run", action="store_true", help="print the plan only")
+    args = ap.parse_args()
+    outdir = os.path.join(HERE, "input")
+    os.makedirs(outdir, exist_ok=True)
     failed = 0
-    for item in DATASETS:
-        url = item["url"]
-        name = url.rstrip("/").split("/")[-1].split("?")[0] or item["name"].replace(" ", "_")
-        target = INPUT / name
-        print(f"[{item['format']:10s}] {item['size']:10s} {item['name']}  <- {url}")
+    for ds in DATASETS:
+        print("[%-10s] %-10s %s" % (ds.get("format", "?"), ds.get("size", "?"), ds["name"]))
+        print("   <- %s" % ds["url"])
         if args.dry_run:
             continue
-        if target.exists() and not args.force:
-            print("   exists:", target.name, target.stat().st_size)
-            continue
         try:
-            with urllib.request.urlopen(url, timeout=300) as response, open(target, "wb") as handle:
-                while chunk := response.read(1 << 20):
-                    handle.write(chunk)
-            print("   saved:", target.name, target.stat().st_size)
-        except Exception as exc:  # noqa: BLE001
+            download(ds, outdir, args.force)
+        except Exception as exc:  # noqa: BLE001 - report every failure, keep going
             failed += 1
-            print("   FAILED:", type(exc).__name__, exc)
-    return 1 if failed else 0
+            print("   FAILED: %s %s" % (type(exc).__name__, exc))
+    if failed:
+        print("%d dataset(s) failed" % failed)
+        return 1
+    print("all datasets complete")
+    return 0
 
 
 if __name__ == "__main__":

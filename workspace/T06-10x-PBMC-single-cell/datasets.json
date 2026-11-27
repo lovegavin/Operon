@@ -1,18 +1,24 @@
 [
  {
-  "name": "10x PBMC 4k h5",
-  "url": "https://cf.10xgenomics.com/samples/cell-exp/2.1.0/pbmc4k/pbmc4k_filtered_gene_bc_matrices_h5.h5",
-  "format": "h5",
-  "size": "30 MB",
-  "license": "10x public",
-  "citation": "Zheng 2017"
+  "name": "10x PBMC 10k v3 filtered feature-barcode matrix",
+  "url": "https://s3-us-west-2.amazonaws.com/10x.files/samples/cell-exp/3.0.0/pbmc_10k_v3/pbmc_10k_v3_filtered_feature_bc_matrix.h5",
+  "format": "10x HDF5",
+  "size": "37 MB",
+  "bytes": 37491093,
+  "license": "CC BY 4.0 (10x Genomics)",
+  "citation": "Zheng et al. 2017, Nat Commun",
+  "note": "cf.10xgenomics.com returns HTTP 403 on this host; the identical object is served from the 10x public S3 bucket. ~11k PBMC, 33k genes.",
+  "filename": "pbmc_10k_v3_filtered_feature_bc_matrix.h5"
  },
  {
-  "name": "CellMarker 2.0",
-  "url": "http://117.50.127.228/CellMarker/CellMarker_download_files/file/Cell_marker_Human.xlsx",
-  "format": "xlsx",
-  "size": "2 MB",
-  "license": "academic use",
-  "citation": "Hu 2023"
+  "name": "PanglaoDB mouse/human cell-type markers",
+  "url": "https://panglaodb.se/markers/PanglaoDB_markers_27_Mar_2020.tsv.gz",
+  "format": "TSV (gzip)",
+  "size": "312 KB",
+  "bytes": 311558,
+  "license": "CC BY 4.0",
+  "citation": "Franzen et al. 2019, Database",
+  "note": "Substitute for CellMarker 2.0: the CellMarker site is now a JS single-page app (old xlsx paths 404) and the official mirror 117.50.127.228 times out. PanglaoDB is a real curated marker table with the same role.",
+  "filename": "PanglaoDB_markers_27_Mar_2020.tsv.gz"
  }
 ]

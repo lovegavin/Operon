@@ -1,18 +1,38 @@
 [
  {
-  "name": "PDB 1HZH",
+  "name": "PDB 1HZH (human IgG1 b12)",
   "url": "https://files.rcsb.org/download/1HZH.pdb",
+  "filename": "1HZH.pdb",
   "format": "PDB",
-  "size": "1.1 MB",
+  "size": "950 KB",
   "license": "PDB CC0",
-  "citation": "Saphire 2001"
+  "citation": "Saphire et al. 2001"
  },
  {
-  "name": "SAbDab summary",
-  "url": "https://opig.stats.ox.ac.uk/webapps/newsabdab/sabdab/summary/all",
-  "format": "CSV",
-  "size": "20 MB",
-  "license": "academic",
-  "citation": "Dunbar 2014"
+  "name": "PDB 1IGT (intact mouse IgG2a)",
+  "url": "https://files.rcsb.org/download/1IGT.pdb",
+  "filename": "1IGT.pdb",
+  "format": "PDB",
+  "size": "1.2 MB",
+  "license": "PDB CC0",
+  "citation": "Harris et al. 1997"
+ },
+ {
+  "name": "PDB 1N8Z (trastuzumab Fab / HER2)",
+  "url": "https://files.rcsb.org/download/1N8Z.pdb",
+  "filename": "1N8Z.pdb",
+  "format": "PDB",
+  "size": "4 MB",
+  "license": "PDB CC0",
+  "citation": "Cho et al. 2003"
+ },
+ {
+  "name": "PDB 3HFM (HyHEL-10 Fab / lysozyme)",
+  "url": "https://files.rcsb.org/download/3HFM.pdb",
+  "filename": "3HFM.pdb",
+  "format": "PDB",
+  "size": "1.5 MB",
+  "license": "PDB CC0",
+  "citation": "Braden et al. 1994"
  }
 ]

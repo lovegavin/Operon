@@ -1,18 +1,22 @@
 [
  {
-  "name": "QM9",
+  "name": "QM9 子集 (DeepChem CSV 前 2 MB)",
   "url": "https://deepchemdata.s3-us-west-1.amazonaws.com/datasets/qm9.csv",
   "format": "CSV",
-  "size": "20 MB",
-  "license": "CC0",
-  "citation": "Ramakrishnan 2014"
+  "size": "2 MB",
+  "license": "CC0 1.0",
+  "citation": "Ramakrishnan et al. 2014, Sci Data 1:140022",
+  "filename": "qm9_subset.csv",
+  "range_bytes": 2000000,
+  "note": "完整 qm9.csv 共 29,856,825 字节；本任务用 HTTP Range 取前 2,000,000 字节并在末行截断，约 1.5 万条真实分子（含 mol_id,smiles,19 个 QC 描述符），不重排不改写。"
  },
  {
-  "name": "PDB 1IEP",
+  "name": "PDB 1IEP (Abl 激酶-伊马替尼复合物)",
   "url": "https://files.rcsb.org/download/1IEP.pdb",
   "format": "PDB",
   "size": "435 KB",
-  "license": "PDB CC0",
-  "citation": "Nagar 2002"
+  "license": "CC0 1.0",
+  "citation": "Nagar et al. 2002, Cancer Res 62:4236",
+  "note": "真实晶体结构，含配体 STI（伊马替尼），作为蛋白-配体 MD 的拓扑与起始构象。"
  }
 ]

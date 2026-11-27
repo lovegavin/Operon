@@ -1,10 +1,47 @@
 [
  {
-  "name": "MicrobiomeHD",
-  "url": "https://raw.githubusercontent.com/cduvallet/microbiomeHD/master/data.zip",
-  "format": "zip/TSV",
-  "size": "20 MB",
+  "name": "MicrobiomeHD literature meta table",
+  "url": "https://raw.githubusercontent.com/cduvallet/microbiomeHD/master/data/lit_search/literature_based_meta_analysis.txt",
+  "filename": "literature_based_meta_analysis.txt",
+  "format": "TSV",
+  "size": "88 KB",
   "license": "MIT",
-  "citation": "Duvallet 2017"
+  "citation": "Duvallet 2017 Nat Commun"
+ },
+ {
+  "name": "MicrobiomeHD CRC Zeller species table",
+  "url": "https://raw.githubusercontent.com/cduvallet/microbiomeHD/master/data/lit_search/data_from_papers/crc_zeller.species.csv",
+  "filename": "crc_zeller.species.csv",
+  "format": "CSV",
+  "size": "1.2 KB",
+  "license": "MIT",
+  "citation": "Zeller 2014"
+ },
+ {
+  "name": "MicrobiomeHD obesity Goodrich table",
+  "url": "https://raw.githubusercontent.com/cduvallet/microbiomeHD/master/data/lit_search/data_from_papers/ob_goodrich.table_s2.csv",
+  "filename": "ob_goodrich.table_s2.csv",
+  "format": "CSV",
+  "size": "6.8 KB",
+  "license": "MIT",
+  "citation": "Goodrich 2014"
+ },
+ {
+  "name": "MicrobiomeHD IBD Huttenhower table",
+  "url": "https://raw.githubusercontent.com/cduvallet/microbiomeHD/master/data/lit_search/data_from_papers/ibd_hut.table_s1.csv",
+  "filename": "ibd_hut.table_s1.csv",
+  "format": "CSV",
+  "size": "24 KB",
+  "license": "MIT",
+  "citation": "Huttenhower 2014"
+ },
+ {
+  "name": "MicrobiomeHD HIV Dubourg table",
+  "url": "https://raw.githubusercontent.com/cduvallet/microbiomeHD/master/data/lit_search/data_from_papers/hiv_dubourg.table_S4.txt",
+  "filename": "hiv_dubourg.table_S4.txt",
+  "format": "TSV",
+  "size": "3.3 KB",
+  "license": "MIT",
+  "citation": "Dubourg 2016"
  }
 ]

@@ -1,18 +1,22 @@
 [
  {
-  "name": "GEO 甲基化矩阵",
-  "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE1nnn/GSE111629/matrix/GSE111629_series_matrix.txt.gz",
-  "format": "matrix",
-  "size": "5 MB",
-  "license": "GEO public",
-  "citation": "GEO"
+  "name": "Illumina HumanMethylation450 probe manifest (486,436 lines)",
+  "url": "https://webdata.illumina.com/downloads/productfiles/humanmethylation450/humanmethylation450_15017482_v1-2.csv",
+  "filename": "humanmethylation450_15017482_v1-2.csv",
+  "format": "CSV",
+  "size": "197 MB",
+  "license": "Illumina product annotation (public download)",
+  "citation": "Illumina HumanMethylation450_15017482 v1.2 manifest",
+  "note": "real manifest with cg probe ids, CHR and MAPINFO; gzip mirror of the same annotation at https://ftp.ncbi.nlm.nih.gov/geo/platforms/GPL13nnn/GPL13534/suppl/GPL13534_HumanMethylation450_15017482_v.1.1.csv.gz (61 MB) if the Illumina host is unreachable"
  },
  {
-  "name": "Illumina 450K manifest",
-  "url": "https://webdata.illumina.com/downloads/productfiles/humanmethylation450/humanmethylation450_15017482_v1-2.csv",
-  "format": "CSV",
-  "size": "100 MB",
-  "license": "Illumina",
-  "citation": "Illumina"
+  "name": "GEO GSE32148 450K beta matrix (peripheral blood, Crohn/UC/control, 48 samples)",
+  "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE32nnn/GSE32148/suppl/GSE32148_matrix_processed_peripheralBlood.txt.gz",
+  "filename": "GSE32148_matrix_processed_peripheralBlood.txt.gz",
+  "format": "TXT.gz",
+  "size": "76 MB",
+  "license": "GEO public",
+  "citation": "GSE32148, PMID 22467598",
+  "note": "replaces GSE111629: that series matrix contains no data rows (header only) and its beta supplement is 1.2 GB; GSE32148 supplies real 450K beta values plus detection p-values for 48 samples"
  }
 ]

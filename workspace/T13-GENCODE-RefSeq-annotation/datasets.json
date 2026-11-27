@@ -1,26 +1,32 @@
 [
  {
-  "name": "GENCODE v49 GTF",
-  "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_49/gencode.v49.annotation.gtf.gz",
-  "format": "GTF",
-  "size": "50 MB",
-  "license": "GENCODE open",
-  "citation": "Frankish 2019"
+  "name": "GENCODE v49 basic annotation GTF",
+  "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_49/gencode.v49.basic.annotation.gtf.gz",
+  "filename": "gencode.v49.basic.annotation.gtf.gz",
+  "format": "GTF.gz",
+  "size": "68 MB",
+  "license": "GENCODE open (CC BY 4.0)",
+  "citation": "Frankish et al. 2019, GENCODE release 49",
+  "note": "basic (protein-coding) GTF; whole genome, pipelines restrict to chr22"
  },
  {
-  "name": "RefSeq GFF3",
-  "url": "https://ftp.ncbi.nlm.nih.gov/refseq/H_sapiens/annotation/GRCh38_latest_genomic.gff.gz",
-  "format": "GFF3",
-  "size": "90 MB",
+  "name": "RefSeq GRCh38.p14 GFF3",
+  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_genomic.gff.gz",
+  "filename": "GCF_000001405.40_GRCh38.p14_genomic.gff.gz",
+  "format": "GFF3.gz",
+  "size": "78 MB",
   "license": "NCBI public domain",
-  "citation": "O'Leary 2016"
+  "citation": "O'Leary et al. 2016, RefSeq GCF_000001405.40",
+  "note": "replaces dead https://ftp.ncbi.nlm.nih.gov/refseq/H_sapiens/annotation/GRCh38_latest_genomic.gff.gz"
  },
  {
   "name": "GO basic OBO",
-  "url": "https://release.geneontology.org/2024-11-01/ontology/go-basic.obo",
+  "url": "https://release.geneontology.org/2026-08-05/ontology/go-basic.obo",
+  "filename": "go-basic.obo",
   "format": "OBO",
-  "size": "35 MB",
+  "size": "32 MB",
   "license": "CC BY 4.0",
-  "citation": "GO Consortium"
+  "citation": "Gene Ontology Consortium",
+  "note": "current release; replaces dead 2024-11-01 release path"
  }
 ]

@@ -1,10 +1,22 @@
 [
  {
   "name": "GRCh38 chr21",
-  "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_49/GRCh38.p14.genome.fa.gz",
-  "format": "FASTA",
-  "size": "900 MB",
-  "license": "GENCODE open",
-  "citation": "Frankish 2019"
+  "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chr21.fa.gz",
+  "filename": "chr21.fa.gz",
+  "format": "FASTA.gz",
+  "size": "13 MB",
+  "license": "UCSC/GRCh38 public",
+  "citation": "GRCh38 chr21 via UCSC hgdownload",
+  "note": "subset: chr21 only (12.7 MB) instead of the 900 MB whole-genome FASTA"
+ },
+ {
+  "name": "E. coli K-12 MG1655 complete genome",
+  "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/005/845/GCF_000005845.2_ASM584v2/GCF_000005845.2_ASM584v2_genomic.fna.gz",
+  "filename": "GCF_000005845.2_ASM584v2_genomic.fna.gz",
+  "format": "FASTA.gz",
+  "size": "1.4 MB",
+  "license": "NCBI public domain",
+  "citation": "RefSeq GCF_000005845.2",
+  "note": "small complete bacterial assembly for contig/NGx QC alongside the eukaryotic chr21"
  }
 ]

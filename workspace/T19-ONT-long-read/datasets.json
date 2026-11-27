@@ -1,10 +1,12 @@
 [
  {
-  "name": "ENA ONT 读段",
-  "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/ERR/0/ERR/ERR10141077.fastq.gz",
-  "format": "FASTQ",
-  "size": "500 MB",
-  "license": "ENA open",
-  "citation": "EBI"
+  "name": "ONT PromethION ultra-long reads (DRR1104068)",
+  "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/DRR110/008/DRR1104068/DRR1104068_1.fastq.gz",
+  "filename": "DRR1104068_1.fastq.gz",
+  "format": "FASTQ.gz",
+  "size": "175 MB",
+  "license": "ENA open data",
+  "citation": "ENA run DRR1104068 (PromethION, 196 Mbp)",
+  "note": "single ENA run; ~4k ultra-long reads"
  }
 ]

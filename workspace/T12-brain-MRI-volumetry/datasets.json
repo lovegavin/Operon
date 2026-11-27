@@ -1,10 +1,19 @@
 [
  {
-  "name": "MNI152 T1 2mm",
-  "url": "https://raw.githubusercontent.com/neurospin/brainomics_data/master/MNI152_T1_2mm.nii.gz",
+  "name": "MNI152NLin6Asym T1w template (2 mm)",
+  "url": "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_res-02_T1w.nii.gz",
   "format": "NIfTI",
-  "size": "10 MB",
-  "license": "FSL academic",
-  "citation": "Mazziotta 2001"
+  "size": "9 MB",
+  "license": "CC0 / TemplateFlow",
+  "citation": "Mazziotta et al. 2001, NeuroImage 13:S1",
+  "note": "Substitute for the neurospin GitHub copy (404): this is the MNI152 T1w template in NIfTI from TemplateFlow's public S3 bucket."
+ },
+ {
+  "name": "MNI152NLin2009cAsym T1w template (2 mm)",
+  "url": "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin2009cAsym/tpl-MNI152NLin2009cAsym_res-02_T1w.nii.gz",
+  "format": "NIfTI",
+  "size": "1.8 MB",
+  "license": "CC0 / TemplateFlow",
+  "citation": "Fonov et al. 2011, NeuroImage 54:313"
  }
 ]

@@ -1,7 +1,10 @@
-"""Download the real open datasets for T09 into input/.
+"""Download the real open datasets for T09-MicrobiomeHD into input/.
 
 python fetch_data.py --dry-run | (no args) | --force
-No synthetic substitution: failures are reported and the script exits non-zero.
+
+The file list comes from datasets.json: add an entry there, never inline a URL
+here. No synthetic substitution: failures are reported and the script exits
+non-zero.
 """
 import argparse
 import json
@@ -11,16 +14,19 @@ import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 INPUT = HERE / "input"
-DATASETS = [
- {
-  "name": "MicrobiomeHD",
-  "url": "https://raw.githubusercontent.com/cduvallet/microbiomeHD/master/data.zip",
-  "format": "zip/TSV",
-  "size": "20 MB",
-  "license": "MIT",
-  "citation": "Duvallet 2017"
- }
-]
+
+
+def load() -> list[dict]:
+    data = json.loads((HERE / "datasets.json").read_text(encoding="utf-8"))
+    if not isinstance(data, list) or not data:
+        raise SystemExit("datasets.json must be a non-empty list of dataset entries")
+    return data
+
+
+def target_name(item: dict) -> str:
+    url = item["url"]
+    stem = item.get("filename") or url.rstrip("/").split("/")[-1].split("?")[0]
+    return stem or item["name"].replace(" ", "_")
 
 
 def main() -> int:
@@ -30,10 +36,9 @@ def main() -> int:
     args = parser.parse_args()
     INPUT.mkdir(exist_ok=True)
     failed = 0
-    for item in DATASETS:
+    for item in load():
         url = item["url"]
-        name = url.rstrip("/").split("/")[-1].split("?")[0] or item["name"].replace(" ", "_")
-        target = INPUT / name
+        target = INPUT / target_name(item)
         print(f"[{item['format']:10s}] {item['size']:10s} {item['name']}  <- {url}")
         if args.dry_run:
             continue
@@ -41,7 +46,7 @@ def main() -> int:
             print("   exists:", target.name, target.stat().st_size)
             continue
         try:
-            with urllib.request.urlopen(url, timeout=300) as response, open(target, "wb") as handle:
+            with urllib.request.urlopen(url, timeout=600) as response, open(target, "wb") as handle:
                 while chunk := response.read(1 << 20):
                     handle.write(chunk)
             print("   saved:", target.name, target.stat().st_size)

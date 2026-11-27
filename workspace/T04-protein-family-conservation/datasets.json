@@ -1,26 +1,48 @@
 [
  {
-  "name": "Pfam PF00042 seed",
+  "name": "Pfam PF00240 seed alignment (ubiquitin)",
+  "url": "https://www.ebi.ac.uk/interpro/wwwapi/entry/pfam/PF00240/?annotation=alignment:seed&download",
+  "format": "Stockholm",
+  "size": "12 KB",
+  "bytes": 11908,
+  "license": "CC0 1.0",
+  "citation": "Pfam 37.0 (InterPro)",
+  "note": "API returns gzip; stored decompressed so the Stockholm reader can parse it",
+  "filename": "Pfam_PF00240_seed.sto",
+  "gzip_decode": true
+ },
+ {
+  "name": "Pfam PF00042 seed alignment (globin)",
   "url": "https://www.ebi.ac.uk/interpro/wwwapi/entry/pfam/PF00042/?annotation=alignment:seed&download",
   "format": "Stockholm",
-  "size": "8 KB",
-  "license": "Pfam CC0",
-  "citation": "Mistry 2021"
+  "size": "19 KB",
+  "bytes": 18771,
+  "license": "CC0 1.0",
+  "citation": "Pfam 37.0 (InterPro)",
+  "note": "API returns gzip; stored decompressed",
+  "filename": "Pfam_PF00042_seed.sto",
+  "gzip_decode": true
  },
  {
-  "name": "Pfam PF00001 seed",
+  "name": "Pfam PF00001 seed alignment (7tm_1)",
   "url": "https://www.ebi.ac.uk/interpro/wwwapi/entry/pfam/PF00001/?annotation=alignment:seed&download",
   "format": "Stockholm",
-  "size": "1 MB",
-  "license": "Pfam CC0",
-  "citation": "Mistry 2021"
+  "size": "53 KB",
+  "bytes": 52610,
+  "license": "CC0 1.0",
+  "citation": "Pfam 37.0 (InterPro)",
+  "note": "API returns gzip; stored decompressed",
+  "filename": "Pfam_PF00001_seed.sto",
+  "gzip_decode": true
  },
  {
-  "name": "PDB 1UBQ",
+  "name": "PDB 1UBQ (ubiquitin)",
   "url": "https://files.rcsb.org/download/1UBQ.pdb",
   "format": "PDB",
-  "size": "80 KB",
-  "license": "PDB CC0",
-  "citation": "Vijay-Kumar 1987"
+  "size": "77 KB",
+  "bytes": 78570,
+  "license": "PDB public domain",
+  "citation": "Vijay-Kumar, Bugg & Cook 1987",
+  "note": "Structure used to map conserved ubiquitin-family positions"
  }
 ]

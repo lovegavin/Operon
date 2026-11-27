@@ -1,26 +1,29 @@
 [
  {
-  "name": "NHANES DEMO_J",
+  "name": "NHANES DEMO_J (人口学)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/DEMO_J.xpt",
   "format": "XPT",
-  "size": "3 MB",
+  "size": "3.4 MB",
   "license": "public domain",
-  "citation": "CDC"
+  "citation": "CDC NHANES 2017-2018",
+  "note": "RIDAGEYR、RIAGENDR、RIDRETH3、INDFMPIR、WTMEC2YR 等合并键与权重列。"
  },
  {
-  "name": "NHANES BMX_J",
+  "name": "NHANES BMX_J (体格测量)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/BMX_J.xpt",
   "format": "XPT",
-  "size": "3 MB",
+  "size": "1.5 MB",
   "license": "public domain",
-  "citation": "CDC"
+  "citation": "CDC NHANES 2017-2018",
+  "note": "BMXBMI、BMXWT、BMXHT、BMXWAIST。"
  },
  {
-  "name": "NHANES PAQ_J",
+  "name": "NHANES PAQ_J (体力活动)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/PAQ_J.xpt",
   "format": "XPT",
-  "size": "5 MB",
+  "size": "0.8 MB",
   "license": "public domain",
-  "citation": "CDC"
+  "citation": "CDC NHANES 2017-2018",
+  "note": "PAQ605/PAQ620/PAQ635 等活动分组变量。"
  }
 ]

@@ -1,10 +1,22 @@
 [
  {
-  "name": "AIRR example",
-  "url": "https://raw.githubusercontent.com/airr-community/airr-standards/master/examples/AIRR-seq/PBMC_IgG.tsv",
+  "name": "AIRR-format TCR/BCR rearrangement table (scirpy issue 625, 158 records)",
+  "url": "https://raw.githubusercontent.com/scverse/scirpy/main/src/scirpy/tests/data/airr/issue_625.tsv",
+  "filename": "issue_625.tsv",
   "format": "TSV",
-  "size": "2 MB",
-  "license": "CC BY 4.0",
-  "citation": "AIRR Community"
+  "size": "283 KB",
+  "license": "MIT (scirpy)",
+  "citation": "scverse/scirpy tests/data/airr/issue_625.tsv",
+  "note": "AIRR v1 columns sequence_id, v_call, d_call, j_call, junction, junction_aa; replaces the dead examples/AIRR-seq/PBMC_IgG.tsv URL"
+ },
+ {
+  "name": "AIRR standards canonical rearrangement example (101 records)",
+  "url": "https://raw.githubusercontent.com/airr-community/airr-standards/master/lang/R/inst/extdata/rearrangement-example.tsv.gz",
+  "filename": "rearrangement-example.tsv.gz",
+  "format": "TSV.gz",
+  "size": "23 KB",
+  "license": "CC BY 4.0 (airr-community)",
+  "citation": "airr-community/airr-standards",
+  "note": "small curated AIRR example used for schema/column checks (small real subset; the full-study repertoires that used to be linked are no longer served)"
  }
 ]

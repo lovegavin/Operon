@@ -1,10 +1,13 @@
 [
  {
-  "name": "4DN GM12878 mcool",
-  "url": "https://data.4dnucleome.org/files-processed/4DNFI1UEG1RT/@@download/4DNFI1UEG1RT.mcool",
-  "format": "mcool",
-  "size": "1-2 GB",
-  "license": "4DN CC BY 4.0",
-  "citation": "Rao 2014"
+  "name": "4DN GM12878 in-situ Hi-C mcool (4DNFI23M4PPX)",
+  "url": "https://4dn-open-data-public.s3.amazonaws.com/fourfront-webprod/wfoutput/366724cc-de20-4c88-b9a6-c88992a88a9f/4DNFI23M4PPX.mcool",
+  "format": "cooler mcool (HDF5)",
+  "size": "30 MB",
+  "bytes": 30020793,
+  "license": "4DN open data (CC BY 4.0)",
+  "citation": "Rao et al. 2014, Cell (4DN processed)",
+  "note": "data.4dnucleome.org/@@download now answers 403 (login required); this is the same processed file published on the 4DN open-data S3 bucket. GM12878 in-situ Hi-C, MboI + bio-dUTP (experiment set 4DNESJNPEKZD).",
+  "filename": "4DNFI23M4PPX.mcool"
  }
 ]

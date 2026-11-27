@@ -1,10 +1,12 @@
 [
  {
-  "name": "ENCODE ATAC BAM",
-  "url": "https://www.encodeproject.org/files/ENCFF356LFX/@@download/ENCFF356LFX.bam",
+  "name": "ENCODE ATAC-seq BAM ENCFF198ETH",
+  "url": "https://www.encodeproject.org/files/ENCFF198ETH/@@download/ENCFF198ETH.bam",
+  "filename": "ENCFF198ETH.bam",
   "format": "BAM",
-  "size": "300 MB",
+  "size": "71 MB",
   "license": "ENCODE open",
-  "citation": "ENCODE 2012"
+  "citation": "ENCODE ATAC-seq, file ENCFF198ETH",
+  "note": "replaces dead ENCFF356LFX link; smallest ATAC-seq BAM on ENCODE (70.8 MB)"
  }
 ]

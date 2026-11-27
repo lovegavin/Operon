@@ -1,18 +1,33 @@
 [
  {
-  "name": "PXD000001 mzXML",
-  "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2012/03/PXD000001/TMT_Erwinia_1uLSike_Top10HCD_isol2_45stepped_60min_01.mzXML",
-  "format": "mzXML",
-  "size": "200 MB",
-  "license": "CC0",
-  "citation": "PXD000001"
+  "name": "PXD000001 TMT Erwinia MGF peak lists",
+  "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2012/03/PXD000001/generated/PRIDE_Exp_Complete_Ac_22134.pride.mgf.gz",
+  "format": "MGF (gzip)",
+  "size": "6 MB",
+  "bytes": 5984662,
+  "license": "CC0 1.0",
+  "citation": "Gatto et al. 2011 / PRIDE PXD000001",
+  "note": "The canonical TMT-Erwinia mzXML on this URL is 232 MB and downloads at <20 KB/s here; this is the same PRIDE run's generated MGF peak list (5.7 MB) read by MgfReader instead of MzxmlReader. Identification/quantitation use the paired mzTab file.",
+  "filename": "PRIDE_Exp_Complete_Ac_22134.pride.mgf.gz"
  },
  {
-  "name": "UniProt Erwinia",
-  "url": "https://rest.uniprot.org/uniprotkb/stream?query=organism_id:465817&format=fasta",
+  "name": "PXD000001 mzTab identification + quantitation",
+  "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2012/03/PXD000001/F063721.dat-mztab.txt",
+  "format": "mzTab",
+  "size": "305 KB",
+  "bytes": 304798,
+  "license": "CC0 1.0",
+  "citation": "Gatto et al. 2011",
+  "note": "Peptide/protein identifications and TMT reporter intensities for the same run"
+ },
+ {
+  "name": "Erwinia carotovora protein FASTA",
+  "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2012/03/PXD000001/erwinia_carotovora.fasta",
   "format": "FASTA",
-  "size": "2 MB",
-  "license": "CC BY 4.0",
-  "citation": "UniProt"
+  "size": "1.7 MB",
+  "bytes": 1657668,
+  "license": "CC0 1.0",
+  "citation": "PRIDE PXD000001",
+  "note": "Search database for the Erwinia carotovora proteome"
  }
 ]

@@ -9,7 +9,52 @@
 ## 数据（必须是这些真实开源数据）
 | 数据集 | 格式 | 规模 | 许可 | URL |
 | --- | --- | --- | --- | --- |
-| 格式样例目录 | mixed | 随格式 | 见上游 | tasks/real-2026-11-27/T28/input |
+| PDB 结构 (1CRN) | PDB | 49 KB | CC0 1.0 | https://files.rcsb.org/download/1CRN.pdb |
+| mmCIF 结构 (1CRN) | mmCIF | 69 KB | CC0 1.0 | https://files.rcsb.org/download/1CRN.cif |
+| FASTA 序列 (1IEP) | FASTA | 378 B | CC0 1.0 | https://www.rcsb.org/fasta/entry/1IEP |
+| FCS 流式 (flowCore) | FCS | 159 KB | flowCore/Bioconductor package data | https://raw.githubusercontent.com/RGLab/flowCore/master/inst/extdata/0877408774.B08 |
+| HDF5 表达矩阵 (Visium) | H5 | 36 KB | 10x Genomics public dataset | https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/filtered_feature_bc_matrix.h5 |
+| CSV spot 坐标 (Visium) | CSV | 3.7 KB | 10x Genomics public dataset | https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/spatial/tissue_positions_list.csv |
+| JSON 缩放系数 (Visium) | JSON | 179 B | 10x Genomics public dataset | https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/spatial/scalefactors_json.json |
+| PNG 组织切片 (Visium) | PNG | 20 KB | 10x Genomics public dataset | https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/spatial/tissue_hires_image.png |
+| H5AD (squidpy 参考) | H5AD | 36 KB | BSD-3-Clause | https://raw.githubusercontent.com/scverse/squidpy/main/tests/_data/ligrec_pvalues_reference.h5ad |
+| CSV 表格 (pandas tips) | CSV | 7.9 KB | BSD-3-Clause | https://raw.githubusercontent.com/pandas-dev/pandas/main/pandas/tests/io/data/csv/tips.csv |
+| XLSX 工作簿 (pandas) | XLSX | 12 KB | BSD-3-Clause | https://raw.githubusercontent.com/pandas-dev/pandas/main/pandas/tests/io/data/excel/test1.xlsx |
+| XLS 工作簿 (pandas) | XLS | 5.6 KB | BSD-3-Clause | https://raw.githubusercontent.com/pandas-dev/pandas/main/pandas/tests/io/data/excel/test2.xls |
+| Parquet 列存 (pandas) | Parquet | 2.2 KB | BSD-3-Clause | https://raw.githubusercontent.com/pandas-dev/pandas/main/pandas/tests/io/data/parquet/simple.parquet |
+| netCDF (xarray bears) | netCDF | 1.2 KB | Apache-2.0 | https://raw.githubusercontent.com/pydata/xarray/main/xarray/tests/data/bears.nc |
+| NIfTI-1 (nibabel) | NIfTI | 143 B | MIT | https://raw.githubusercontent.com/nipy/nibabel/master/nibabel/tests/data/standard.nii.gz |
+| MGH/MGZ (nibabel) | MGZ | 680 B | MIT | https://raw.githubusercontent.com/nipy/nibabel/master/nibabel/tests/data/test.mgz |
+| GIFTI 表面 (nibabel) | GIFTI | 1.5 KB | MIT | https://raw.githubusercontent.com/nipy/nibabel/master/nibabel/gifti/tests/data/external.gii |
+| EDF EEG (mne) | EDF | 4.6 KB | BSD-3-Clause | https://raw.githubusercontent.com/mne-tools/mne-testing-data/master/EDF/SC4001EC-Hypnogram.edf |
+| BDF EEG (mne) | BDF | 61 KB | BSD-3-Clause | https://raw.githubusercontent.com/mne-tools/mne-testing-data/master/BDF/test_bdf_stim_channel.bdf |
+| CNT EEG (mne antio) | CNT | 170 KB | BSD-3-Clause | https://raw.githubusercontent.com/mne-tools/mne-testing-data/master/antio/user_annotations/test-user-annotation-legacy.cnt |
+| BrainVision 头文件 (mne) | VHDR | 1.4 KB | BSD-3-Clause | https://raw.githubusercontent.com/mne-tools/mne-testing-data/master/antio/CA_208_refs/test-ref.vhdr |
+| TSV 通道表 (mne MOTION) | TSV | 360 B | BSD-3-Clause | https://raw.githubusercontent.com/mne-tools/mne-testing-data/master/MOTION/sub-S1/motion/sub-S1_tracksys-qualisys_channels.tsv |
+| GenBank (biopython) | GenBank | 567 B | BSD-3-Clause | https://raw.githubusercontent.com/biopython/biopython/master/Tests/GenBank/example_NA.gb |
+| EMBL (biopython) | EMBL | 448 B | BSD-3-Clause | https://raw.githubusercontent.com/biopython/biopython/master/Tests/EMBL/xx_after_co.embl |
+| PHYLIP (biopython) | PHYLIP | 521 B | BSD-3-Clause | https://raw.githubusercontent.com/biopython/biopython/master/Tests/Phylip/hennigian.phy |
+| NEXUS (biopython) | NEXUS | 3.6 KB | BSD-3-Clause | https://raw.githubusercontent.com/biopython/biopython/master/Tests/Nexus/test_Nexus_input.nex |
+| CLUSTAL 比对 (biopython) | Clustal | 2.5 KB | BSD-3-Clause | https://raw.githubusercontent.com/biopython/biopython/master/Tests/Clustalw/opuntia.aln |
+| GFF (biopython) | GFF | 8.4 KB | BSD-3-Clause | https://raw.githubusercontent.com/biopython/biopython/master/Tests/SwissProt/multi_ex.gff |
+| Newick 树 (biopython) | Newick | 120 B | BSD-3-Clause | https://raw.githubusercontent.com/biopython/biopython/master/Tests/TreeConstruction/trees.tre |
+| BAM 比对 (hts-specs) | BAM | 871 KB | MIT | https://raw.githubusercontent.com/samtools/hts-specs/master/test/bam/passed/level-9.bam |
+| SAM 比对 (pysam) | SAM | 277 B | MIT | https://raw.githubusercontent.com/pysam-developers/pysam/master/tests/pysam_data/ex5.sam |
+| VCF 变异 (hts-specs) | VCF | 870 B | MIT | https://raw.githubusercontent.com/samtools/hts-specs/master/test/vcf/4.2/passed/passed_body_samples.vcf |
+| VCF.gz + 索引 (pysam) | VCF.gz | 328 B | MIT | https://raw.githubusercontent.com/pysam-developers/pysam/master/tests/tabix_data/example.vcf.gz |
+| CRAM 压缩比对 (hts-specs) | CRAM | 540 B | MIT | https://raw.githubusercontent.com/samtools/hts-specs/master/test/cram/3.0/passed/1002_qual.cram |
+| GTF 注释 (pysam) | GTF | 1.8 KB | MIT | https://raw.githubusercontent.com/pysam-developers/pysam/master/tests/pysam_data/test.gtf |
+| BED 区间 (pysam) | BED | 26 B | MIT | https://raw.githubusercontent.com/pysam-developers/pysam/master/tests/pysam_data/ex1.bed |
+| FASTQ 测序读段 (pysam) | FASTQ | 320 KB | MIT | https://raw.githubusercontent.com/pysam-developers/pysam/master/tests/pysam_data/faidx_ex1.fq |
+| FASTA 核酸 (pysam) | FASTA | 3.2 KB | MIT | https://raw.githubusercontent.com/pysam-developers/pysam/master/tests/pysam_data/ex1.fa |
+| SDF 小分子 (MDAnalysis) | SDF | 4.8 KB | GPL-2.0-or-later | https://raw.githubusercontent.com/MDAnalysis/mdanalysis/master/testsuite/MDAnalysisTests/data/molecule.sdf |
+| MOL2 小分子 (MDAnalysis) | MOL2 | 4.4 KB | GPL-2.0-or-later | https://raw.githubusercontent.com/MDAnalysis/mdanalysis/master/testsuite/MDAnalysisTests/data/mol2/Molecule.mol2 |
+| PSF 拓扑 (MDAnalysis) | PSF | 2.0 KB | GPL-2.0-or-later | https://raw.githubusercontent.com/MDAnalysis/mdanalysis/master/testsuite/MDAnalysisTests/data/watdyn.psf |
+| TRR 轨迹 (MDAnalysis) | TRR | 1.3 KB | GPL-2.0-or-later | https://raw.githubusercontent.com/MDAnalysis/mdanalysis/master/testsuite/MDAnalysisTests/data/surface.trr |
+| XTC 轨迹 (MDAnalysis) | XTC | 580 B | GPL-2.0-or-later | https://raw.githubusercontent.com/MDAnalysis/mdanalysis/master/testsuite/MDAnalysisTests/data/coordinates/test.xtc |
+| DCD 轨迹 (MDAnalysis) | DCD | 1.1 KB | GPL-2.0-or-later | https://raw.githubusercontent.com/MDAnalysis/mdanalysis/master/testsuite/MDAnalysisTests/data/coordinates/test.dcd |
+| XYZ 坐标 (MDAnalysis) | XYZ | 1.1 KB | GPL-2.0-or-later | https://raw.githubusercontent.com/MDAnalysis/mdanalysis/master/testsuite/MDAnalysisTests/data/coordinates/test.xyz |
+| PDBQT 对接输入 (MDAnalysis) | PDBQT | 144 KB | GPL-2.0-or-later | https://raw.githubusercontent.com/MDAnalysis/mdanalysis/master/testsuite/MDAnalysisTests/data/pdbqt_inputpdbqt.pdbqt |
 
 引用：
 - 格式样例目录: 各数据源
@@ -22,10 +67,7 @@
 - 论文小节：Methods（样例来源）· Results（通过率）· Discussion（缺口）
 
 ## 验收标准
-- 数据：全部来自上面列出的真实数据源；用 `fetch_data.py` 下载，禁止合成/随机替代。
-- 分析：完成上面的路线；失败必须报原文（算子、步骤、错误）。
-- 结果：每个数字能追溯到 job id；图可复现。
-- 覆盖：在 `coverage.json` 登记实际调用的算子与 reader（评估副产物）。
+本任务的量化门槛不在本文件：见同目录 `acceptance.md`（数据、分析、交付、覆盖、任务特异门槛、回报格式）。按它逐条核对，每条都要有证据。
 
 ## 汇报格式
 1. 结论（3 句内回答科学问题）

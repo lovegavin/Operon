@@ -9,9 +9,9 @@
 ## 数据（必须是这些真实开源数据）
 | 数据集 | 格式 | 规模 | 许可 | URL |
 | --- | --- | --- | --- | --- |
-| NHANES DEMO_J | XPT | 3 MB | public domain | https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/DEMO_J.xpt |
-| NHANES BMX_J | XPT | 3 MB | public domain | https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/BMX_J.xpt |
-| NHANES PAQ_J | XPT | 5 MB | public domain | https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/PAQ_J.xpt |
+| NHANES DEMO_J (人口学) | XPT | 3.4 MB | public domain | https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/DEMO_J.xpt |
+| NHANES BMX_J (体格测量) | XPT | 1.5 MB | public domain | https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/BMX_J.xpt |
+| NHANES PAQ_J (体力活动) | XPT | 0.8 MB | public domain | https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/PAQ_J.xpt |
 
 引用：
 - NHANES DEMO_J: CDC
@@ -28,10 +28,7 @@
 - 论文小节：Methods（权重/合并）· Results（基线/关联）· Discussion（调查数据特殊性）
 
 ## 验收标准
-- 数据：全部来自上面列出的真实数据源；用 `fetch_data.py` 下载，禁止合成/随机替代。
-- 分析：完成上面的路线；失败必须报原文（算子、步骤、错误）。
-- 结果：每个数字能追溯到 job id；图可复现。
-- 覆盖：在 `coverage.json` 登记实际调用的算子与 reader（评估副产物）。
+本任务的量化门槛不在本文件：见同目录 `acceptance.md`（数据、分析、交付、覆盖、任务特异门槛、回报格式）。按它逐条核对，每条都要有证据。
 
 ## 汇报格式
 1. 结论（3 句内回答科学问题）

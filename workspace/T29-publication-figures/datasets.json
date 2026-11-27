@@ -1,10 +1,12 @@
 [
  {
-  "name": "T01–T28 产物",
-  "url": "tasks/real-2026-11-27/*/figures",
+  "name": "T01–T28 产物（出版图任务）",
+  "url": null,
   "format": "mixed",
-  "size": "随上游",
-  "license": "见上游",
-  "citation": "本仓库"
+  "size": "n/a",
+  "license": "见上游任务",
+  "citation": "本仓库 tasks/",
+  "not_applicable": true,
+  "note": "本任务只把上游任务已生成的真实结果重绘为出版级图（≥4 张），无外部公开数据需要下载；fetch_data.py 不做网络请求并返回 0。"
  }
 ]

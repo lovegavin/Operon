@@ -1,26 +1,32 @@
 [
  {
-  "name": "GEO GSE2034",
+  "name": "GEO GSE2034 (breast cancer relapse)",
   "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE2nnn/GSE2034/matrix/GSE2034_series_matrix.txt.gz",
-  "format": "matrix",
-  "size": "5 MB",
+  "format": "GEO series matrix",
+  "size": "14 MB",
+  "bytes": 14344700,
   "license": "GEO public",
-  "citation": "Wang 2005"
+  "citation": "Wang et al. 2005, Lancet",
+  "note": "Affymetrix HG-U133A, 286 samples"
  },
  {
-  "name": "GEO GSE10072",
+  "name": "GEO GSE10072 (lung adenocarcinoma)",
   "url": "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE10nnn/GSE10072/matrix/GSE10072_series_matrix.txt.gz",
-  "format": "matrix",
-  "size": "10 MB",
+  "format": "GEO series matrix",
+  "size": "13 MB",
+  "bytes": 13021909,
   "license": "GEO public",
-  "citation": "Landi 2008"
+  "citation": "Landi et al. 2008, PLoS ONE",
+  "note": "Affymetrix HG-U133A, 107 samples"
  },
  {
-  "name": "MSigDB Hallmark",
+  "name": "MSigDB Hallmark gene sets",
   "url": "https://data.broadinstitute.org/gsea-msigdb/msigdb/release/2024.1.Hs/h.all.v2024.1.Hs.symbols.gmt",
   "format": "GMT",
-  "size": "180 KB",
+  "size": "48 KB",
+  "bytes": 48690,
   "license": "CC BY 4.0",
-  "citation": "Liberzon 2015"
+  "citation": "Liberzon et al. 2015, Cell Syst",
+  "note": "50 HALLMARK gene sets used for GSEA"
  }
 ]

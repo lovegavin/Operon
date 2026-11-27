@@ -9,8 +9,8 @@
 ## 数据（必须是这些真实开源数据）
 | 数据集 | 格式 | 规模 | 许可 | URL |
 | --- | --- | --- | --- | --- |
-| QM9 | CSV | 20 MB | CC0 | https://deepchemdata.s3-us-west-1.amazonaws.com/datasets/qm9.csv |
-| PDB 1IEP | PDB | 435 KB | PDB CC0 | https://files.rcsb.org/download/1IEP.pdb |
+| QM9 子集 (DeepChem CSV 前 2 MB) | CSV | 2 MB | CC0 1.0 | https://deepchemdata.s3-us-west-1.amazonaws.com/datasets/qm9.csv |
+| PDB 1IEP (Abl 激酶-伊马替尼复合物) | PDB | 435 KB | CC0 1.0 | https://files.rcsb.org/download/1IEP.pdb |
 
 引用：
 - QM9: Ramakrishnan 2014
@@ -26,10 +26,7 @@
 - 论文小节：Methods（方法/基组/力场）· Results（误差）· Discussion（适用边界）
 
 ## 验收标准
-- 数据：全部来自上面列出的真实数据源；用 `fetch_data.py` 下载，禁止合成/随机替代。
-- 分析：完成上面的路线；失败必须报原文（算子、步骤、错误）。
-- 结果：每个数字能追溯到 job id；图可复现。
-- 覆盖：在 `coverage.json` 登记实际调用的算子与 reader（评估副产物）。
+本任务的量化门槛不在本文件：见同目录 `acceptance.md`（数据、分析、交付、覆盖、任务特异门槛、回报格式）。按它逐条核对，每条都要有证据。
 
 ## 汇报格式
 1. 结论（3 句内回答科学问题）

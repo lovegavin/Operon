@@ -1,10 +1,38 @@
 [
  {
-  "name": "NHANES PAQ",
+  "name": "NHANES DEMO_J (人口学)",
+  "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/DEMO_J.xpt",
+  "format": "XPT",
+  "size": "3.4 MB",
+  "license": "public domain",
+  "citation": "CDC NHANES 2017-2018",
+  "note": "真实 NHANES 2017-2018 人口学文件：年龄、性别、种族、收入比、体检权重 WTMEC2YR。"
+ },
+ {
+  "name": "NHANES BMX_J (体格测量)",
+  "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/BMX_J.xpt",
+  "format": "XPT",
+  "size": "1.5 MB",
+  "license": "public domain",
+  "citation": "CDC NHANES 2017-2018",
+  "note": "真实体格测量文件：身高、体重、BMI、腰围，提供连续型临床结局。"
+ },
+ {
+  "name": "NHANES BIOPRO_J (临床生化)",
+  "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/BIOPRO_J.xpt",
+  "format": "XPT",
+  "size": "2.1 MB",
+  "license": "public domain",
+  "citation": "CDC NHANES 2017-2018",
+  "note": "真实临床生化文件：总胆固醇、HDL、空腹血糖、肌酐、尿酸等实验室指标。"
+ },
+ {
+  "name": "NHANES PAQ_J (体力活动)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/PAQ_J.xpt",
   "format": "XPT",
-  "size": "5 MB",
+  "size": "0.8 MB",
   "license": "public domain",
-  "citation": "CDC NHANES"
+  "citation": "CDC NHANES 2017-2018",
+  "note": "真实体力活动问卷文件，提供分组变量（是否规律运动）。"
  }
 ]

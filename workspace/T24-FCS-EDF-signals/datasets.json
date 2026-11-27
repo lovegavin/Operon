@@ -1,18 +1,21 @@
 [
  {
-  "name": "FlowRepository FCS",
-  "url": "https://flowrepository.org/fcs/FR-FCM-ZY3P/example.fcs",
+  "name": "流式细胞术 FCS (flowCore 测试数据)",
+  "url": "https://raw.githubusercontent.com/RGLab/flowCore/master/inst/extdata/0877408774.B08",
   "format": "FCS",
-  "size": "20 MB",
-  "license": "CC BY 4.0",
-  "citation": "FlowRepository"
+  "size": "159 KB",
+  "license": "flowCore/Bioconductor package data",
+  "citation": "RGLab flowCore inst/extdata",
+  "filename": "0877408774_B08.fcs",
+  "note": "FCS 2.0 真实采集文件（原文件名无扩展名，下载后补 .fcs），FSC/SSC/FL1/FL2/FL3 五参数。"
  },
  {
-  "name": "PhysioNet EEG",
+  "name": "PhysioNet EEG EDF (S001R01)",
   "url": "https://physionet.org/files/eegmmidb/1.0.0/S001/S001R01.edf",
   "format": "EDF",
-  "size": "10 MB",
-  "license": "ODC-BY",
-  "citation": "Schalk 2009"
+  "size": "1.2 MB",
+  "license": "ODC-BY 1.0",
+  "citation": "Schalk et al. 2009, IEEE TBME 56:2035",
+  "note": "真实 64 通道 EEG 记录（160 Hz，约 61 秒，开眼静息态）。"
  }
 ]
