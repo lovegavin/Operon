@@ -175,5 +175,11 @@
  ],
  "status": "planned",
  "job_ids": [],
- "actual_operators": []
+ "actual_operators": [],
+ "readers": [
+  "FastaFileReader",
+  "FastaReader",
+  "MgfReader",
+  "MztabReader"
+ ]
 }

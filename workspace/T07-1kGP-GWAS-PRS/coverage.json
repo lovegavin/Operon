@@ -274,5 +274,11 @@
  ],
  "status": "planned",
  "job_ids": [],
- "actual_operators": []
+ "actual_operators": [],
+ "readers": [
+  "TsvFileReader",
+  "TsvReader",
+  "VcfFileReader",
+  "VcfReader"
+ ]
 }

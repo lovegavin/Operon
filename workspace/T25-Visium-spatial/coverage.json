@@ -152,5 +152,11 @@
  ],
  "status": "planned",
  "job_ids": [],
- "actual_operators": []
+ "actual_operators": [],
+ "readers": [
+  "CsvReader",
+  "H5Reader",
+  "JsonTableReader",
+  "TenxH5Reader"
+ ]
 }

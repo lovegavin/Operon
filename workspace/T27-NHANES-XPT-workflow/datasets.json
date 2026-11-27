@@ -2,28 +2,28 @@
  {
   "name": "NHANES DEMO_J (人口学)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/DEMO_J.xpt",
-  "format": "XPT",
+  "format": "XPT (SAS transport) -> CSV",
   "size": "3.4 MB",
   "license": "public domain",
   "citation": "CDC NHANES 2017-2018",
-  "note": "RIDAGEYR、RIAGENDR、RIDRETH3、INDFMPIR、WTMEC2YR 等合并键与权重列。"
+  "note": "RIDAGEYR、RIAGENDR、RIDRETH3、INDFMPIR、WTMEC2YR 等合并键与权重列。 NHANES ships SAS transport (.xpt); the catalog has no xpt reader, so the task converts it to CSV (pandas.read_sas) before the pipeline reads it with CsvReader."
  },
  {
   "name": "NHANES BMX_J (体格测量)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/BMX_J.xpt",
-  "format": "XPT",
+  "format": "XPT (SAS transport) -> CSV",
   "size": "1.5 MB",
   "license": "public domain",
   "citation": "CDC NHANES 2017-2018",
-  "note": "BMXBMI、BMXWT、BMXHT、BMXWAIST。"
+  "note": "BMXBMI、BMXWT、BMXHT、BMXWAIST。 NHANES ships SAS transport (.xpt); the catalog has no xpt reader, so the task converts it to CSV (pandas.read_sas) before the pipeline reads it with CsvReader."
  },
  {
   "name": "NHANES PAQ_J (体力活动)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/PAQ_J.xpt",
-  "format": "XPT",
+  "format": "XPT (SAS transport) -> CSV",
   "size": "0.8 MB",
   "license": "public domain",
   "citation": "CDC NHANES 2017-2018",
-  "note": "PAQ605/PAQ620/PAQ635 等活动分组变量。"
+  "note": "PAQ605/PAQ620/PAQ635 等活动分组变量。 NHANES ships SAS transport (.xpt); the catalog has no xpt reader, so the task converts it to CSV (pandas.read_sas) before the pipeline reads it with CsvReader."
  }
 ]

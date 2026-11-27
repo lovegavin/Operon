@@ -193,5 +193,12 @@
  ],
  "status": "planned",
  "job_ids": [],
- "actual_operators": []
+ "actual_operators": [],
+ "readers": [
+  "Gff3Reader",
+  "GffFileReader",
+  "GffReader",
+  "GtfReader",
+  "OboReader"
+ ]
 }

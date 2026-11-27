@@ -3,26 +3,26 @@
   "name": "UCI Adult (census income)",
   "url": "https://archive.ics.uci.edu/static/public/2/adult.zip",
   "filename": "adult.zip",
-  "format": "ZIP",
+  "format": "ZIP archive; the CSV payload inside is read with CsvReader",
   "size": "5.7 MB",
   "license": "CC BY 4.0",
   "citation": "Dua & Graff 2019, UCI ML Repository id 2",
   "extract": [
    "adult.data"
   ],
-  "note": "adult.data in the zip: 32561 rows x 15 columns; replaces dead /ml/machine-learning-databases/adult/adult.data"
+  "note": "adult.data in the zip: 32561 rows x 15 columns; replaces dead /ml/machine-learning-databases/adult/adult.data Unpack the archive; adult.data/wine.data are CSV without a header row."
  },
  {
   "name": "UCI Wine",
   "url": "https://archive.ics.uci.edu/static/public/109/wine.zip",
   "filename": "wine.zip",
-  "format": "ZIP",
+  "format": "ZIP archive; the CSV payload inside is read with CsvReader",
   "size": "20 KB",
   "license": "CC BY 4.0",
   "citation": "Dua & Graff 2019, UCI ML Repository id 109",
   "extract": [
    "wine.data"
   ],
-  "note": "wine.data in the zip: 178 rows x 14 columns"
+  "note": "wine.data in the zip: 178 rows x 14 columns Unpack the archive; adult.data/wine.data are CSV without a header row."
  }
 ]

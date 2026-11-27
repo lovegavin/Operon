@@ -195,5 +195,9 @@
  ],
  "status": "planned",
  "job_ids": [],
- "actual_operators": []
+ "actual_operators": [],
+ "readers": [
+  "CsvReader"
+ ],
+ "readers_note": "NHANES ships SAS transport (.xpt); the catalog has no xpt reader, so the task converts it to CSV (pandas.read_sas) before the pipeline reads it with CsvReader."
 }

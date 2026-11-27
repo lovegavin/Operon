@@ -185,5 +185,11 @@
  ],
  "status": "planned",
  "job_ids": [],
- "actual_operators": []
+ "actual_operators": [],
+ "readers": [
+  "H5Reader",
+  "TenxH5Reader",
+  "TsvFileReader",
+  "TsvReader"
+ ]
 }

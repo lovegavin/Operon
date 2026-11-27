@@ -2,37 +2,37 @@
  {
   "name": "NHANES DEMO_J (人口学)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/DEMO_J.xpt",
-  "format": "XPT",
+  "format": "XPT (SAS transport) -> CSV",
   "size": "3.4 MB",
   "license": "public domain",
   "citation": "CDC NHANES 2017-2018",
-  "note": "真实 NHANES 2017-2018 人口学文件：年龄、性别、种族、收入比、体检权重 WTMEC2YR。"
+  "note": "真实 NHANES 2017-2018 人口学文件：年龄、性别、种族、收入比、体检权重 WTMEC2YR。 NHANES ships SAS transport (.xpt); the catalog has no xpt reader, so the task converts it to CSV (pandas.read_sas) before the pipeline reads it with CsvReader."
  },
  {
   "name": "NHANES BMX_J (体格测量)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/BMX_J.xpt",
-  "format": "XPT",
+  "format": "XPT (SAS transport) -> CSV",
   "size": "1.5 MB",
   "license": "public domain",
   "citation": "CDC NHANES 2017-2018",
-  "note": "真实体格测量文件：身高、体重、BMI、腰围，提供连续型临床结局。"
+  "note": "真实体格测量文件：身高、体重、BMI、腰围，提供连续型临床结局。 NHANES ships SAS transport (.xpt); the catalog has no xpt reader, so the task converts it to CSV (pandas.read_sas) before the pipeline reads it with CsvReader."
  },
  {
   "name": "NHANES BIOPRO_J (临床生化)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/BIOPRO_J.xpt",
-  "format": "XPT",
+  "format": "XPT (SAS transport) -> CSV",
   "size": "2.1 MB",
   "license": "public domain",
   "citation": "CDC NHANES 2017-2018",
-  "note": "真实临床生化文件：总胆固醇、HDL、空腹血糖、肌酐、尿酸等实验室指标。"
+  "note": "真实临床生化文件：总胆固醇、HDL、空腹血糖、肌酐、尿酸等实验室指标。 NHANES ships SAS transport (.xpt); the catalog has no xpt reader, so the task converts it to CSV (pandas.read_sas) before the pipeline reads it with CsvReader."
  },
  {
   "name": "NHANES PAQ_J (体力活动)",
   "url": "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/PAQ_J.xpt",
-  "format": "XPT",
+  "format": "XPT (SAS transport) -> CSV",
   "size": "0.8 MB",
   "license": "public domain",
   "citation": "CDC NHANES 2017-2018",
-  "note": "真实体力活动问卷文件，提供分组变量（是否规律运动）。"
+  "note": "真实体力活动问卷文件，提供分组变量（是否规律运动）。 NHANES ships SAS transport (.xpt); the catalog has no xpt reader, so the task converts it to CSV (pandas.read_sas) before the pipeline reads it with CsvReader."
  }
 ]

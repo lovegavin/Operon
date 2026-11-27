@@ -229,5 +229,9 @@
  ],
  "status": "planned",
  "job_ids": [],
- "actual_operators": []
+ "actual_operators": [],
+ "readers": [
+  "CsvReader"
+ ],
+ "readers_note": "CSV payload after unpacking the UCI archive."
 }
