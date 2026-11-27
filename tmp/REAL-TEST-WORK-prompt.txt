@@ -12,18 +12,20 @@
 
 ## 1. 任务在哪里
 - 规格与验收：`D:\Operon Studio\Operon\workspace\<TASK>\`。共 **25 个任务**，目录名与顺序见 `workspace` 下的 `T01-IL7Ra` … `T27-NHANES-XPT-workflow`（T14/T26/T28/T29 已移除）；清单也可查仓库 `/home/gavin/Operon/tasks/real-2026-11-27/README.md`。
-- 每个任务目录必有：`README.md`、`prompt.txt`（本任务角色与交付）、`acceptance.md`（**验收标准，逐条核对**）、`datasets.json`、`fetch_data.py`、`gen_inputs.py`、`operators.txt`、`coverage.json`、`input/`、`logs/`；`graphs/` 与 `expected/` 只有在已有的任务（目前 T01/T02）里才有，其余任务由你按 `operators.txt` 与 `acceptance.md` 用 MCP 自行构图并保存到本任务 `graphs/`。
+- 每个任务目录必有：`README.md`、`prompt.txt`、`acceptance.md`（**验收标准，逐条核对**）、**`route.json`（固定线路：reader、算子、参数、输入文件、断言；不得改动）**、`datasets.json`、`fetch_data.py`、`gen_inputs.py`、`operators.txt`（主链算子按顺序）、`coverage.json`、`input/`、`logs/`。
+- `route` 是**硬约束**：reader、算子 id、参数、输入文件名、断言逐字照做；不许换算子、换文件、换阈值、跳过步骤、缩小数据。某步在远端环境缺依赖或超时，记 `blocked` 并贴原始错误，等主控修好重跑同一线路。
+- 校验器：`workspace\route_check.py`（仓库同源 `tasks/real-2026-11-27/route_check.py`）。用法 `python route_check.py workspace\T03-AlphaFold2-pLDDT-confidence`；**只有它输出 `0 failed` 才算该任务通过**，它检查 route 未被篡改、input 文件齐全、每个主链算子都有 `executed` 记录与 job id、报告引用全部 job id 与指标名、图表数量与声明一致。
 - 仓库镜像（结果要回填）：`/home/gavin/Operon/workspace/<TASK>/`（WSL 路径）。
 
 ## 2. 一次会话做三个任务（从 T01 开始）
 按任务编号从小到大、**从 T01 开始**取还没有完成记录的前三个（`coverage.json` 的 `executed` 里已有完整结果的跳过、顺延）。一次会话只做三个，做完停下等下一轮。25 个任务共 9 轮：T01–T03、T04–T06、T07–T09、T10–T12、T13–T15、T16–T18、T19–T21、T22–T24、T25+T27。
 
 对每个任务：
-1. 读 `prompt.txt` 与 `acceptance.md`；确认 `input/` 有数据（没有就跑 `python fetch_data.py`）。
-2. 只用 MCP 提交作业：`operon_submit`（graph 来自 `graphs/`，或按 `prompt.txt` 的路线自己组 graph）、`operon_job(wait_seconds<=45)` 轮询；**不要**用 `operon_jobs`（会返回全量 graph 撑爆上下文）。
+1. 读 `prompt.txt`、`route.json`、`acceptance.md`；确认 `input/` 有数据（没有就跑 `python fetch_data.py`）。
+2. 严格按 `route.json` 的步骤顺序构图：`steps` 里的 `read` 用指定 reader 读指定文件，`op` 用指定算子与指定参数；只用 MCP 提交（`operon_submit`、`operon_job(wait_seconds<=45)` 轮询），**不要**用 `operon_jobs`。
 3. 产物下载到本任务 `results/`、`figures/`、`tables/`、`papers/`；`evidence/report.md` 写数据来源、方法、结果、限制，每个数字标 job id。
 4. 更新本任务 `coverage.json` 的 `executed` 段（算子/reader、用途、job id）。
-5. 用 `acceptance.md` 逐条自查：未达标的写“未达标 + 原因”，不要美化。
+5. 把每个步骤的 job id、算子、输出写进 `coverage.json.executed`，然后跑 `python route_check.py <任务目录>` 直到 `0 failed`；再按 `acceptance.md` 逐条自查（未达标写“未达标 + 原因”，不要美化）。
 
 ## 3. 结果回填
 - 把任务目录里新增的 `results/figures/tables/papers/evidence` 复制回仓库 `/home/gavin/Operon/workspace/<TASK>/` 对应子目录（保持相对路径）。
@@ -48,6 +50,6 @@
 ## 6. 回报（每次会话结束给一段）
 1. 装了哪个版本（`operon_status` 的版本与本机端口）、是否连上。
 2. 执行了三个任务（编号 + 名称）、各自 job id、完成/失败。
-3. 每个任务对 `acceptance.md` 的自查结论（达标项 / 未达标项，一行一条）。
+3. 每个任务的 `route_check.py` 结果（passed/failed 计数，failed 逐条贴出）与 `acceptance.md` 自查结论（达标项 / 未达标项，一行一条）。
 4. 发现的可复现缺陷（算子名 + 原始错误 + job id），以及这一轮是否需要主控重新打包。
 5. 无询问执行：不因缺陷、耗时或工具限制停下询问，也不跳过任务或换数据；缺陷按 §4 记录并等主控修好，修好后立即重跑，直到当前三个任务全部跑通、每条 `acceptance.md` 达标，才算本轮结束。
