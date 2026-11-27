@@ -31,5 +31,16 @@
   "license": "IMGT terms of use",
   "citation": "IMGT/GENE-DB",
   "note": "real germline V/D/J reference sequences used to check the V-gene calls in the repertoire"
+ },
+ {
+  "name": "AIRR germline-set example (V/D/J reference JSON)",
+  "filename": "germline-example.json",
+  "url": "https://raw.githubusercontent.com/airr-community/airr-standards/master/lang/R/inst/extdata/germline-example.json",
+  "format": "JSON",
+  "size": "19 KB",
+  "bytes": 19328,
+  "license": "CC BY 4.0 (AIRR Community)",
+  "citation": "airr-community/airr-standards germline-example.json",
+  "note": "real AIRR germline_set JSON (V/D/J gene segments) used alongside the IMGT reference FASTA"
  }
 ]

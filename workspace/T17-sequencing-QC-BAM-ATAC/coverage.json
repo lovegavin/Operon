@@ -179,6 +179,8 @@
  "job_ids": [],
  "actual_operators": [],
  "readers": [
+  "BamReader",
+  "FastaReader",
   "BedReader"
  ]
 }

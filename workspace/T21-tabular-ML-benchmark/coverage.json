@@ -215,7 +215,8 @@
  "actual_operators": [],
  "readers": [
   "TsvReader",
-  "CsvReader"
+  "CsvReader",
+  "JsonTableReader"
  ],
  "readers_note": "CSV payload after unpacking the UCI archive."
 }

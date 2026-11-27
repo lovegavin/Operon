@@ -178,5 +178,8 @@
  "status": "planned",
  "job_ids": [],
  "actual_operators": [],
- "readers": []
+ "readers": [
+  "FastqReader",
+  "FastaReader"
+ ]
 }

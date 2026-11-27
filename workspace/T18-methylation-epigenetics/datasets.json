@@ -31,5 +31,16 @@
   "license": "UCSC public data",
   "citation": "UCSC hg19 cpgIslandExt",
   "note": "independent CpG-island definition used to cross-check the manifest island annotation in the DMP/DMR step"
+ },
+ {
+  "name": "hg19 RefSeq gene annotation GTF",
+  "filename": "hg19.ncbiRefSeq.gtf.gz",
+  "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/bigZips/genes/hg19.ncbiRefSeq.gtf.gz",
+  "format": "GTF.gz",
+  "size": "19.7 MB",
+  "bytes": 19718897,
+  "license": "public (UCSC/NCBI RefSeq)",
+  "citation": "UCSC hg19 genes track",
+  "note": "real gene annotation in hg19 space (the 450K manifest and GSE32148 matrix are hg19) so DMP/DMR hits can be mapped to genes with GtfReader"
  }
 ]

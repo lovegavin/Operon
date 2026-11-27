@@ -200,6 +200,7 @@
  "job_ids": [],
  "actual_operators": [],
  "readers": [
+  "GffReader",
   "FastaReader",
   "GtfReader",
   "OboReader"

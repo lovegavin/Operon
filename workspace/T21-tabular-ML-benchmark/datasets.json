@@ -54,5 +54,16 @@
    "SMSSpamCollection"
   ],
   "note": "5,574 labelled text rows in TSV form for the text/tabular reader"
+ },
+ {
+  "name": "UCI Adult dataset metadata (JSON)",
+  "filename": "uci_adult_dataset.json",
+  "url": "https://archive.ics.uci.edu/api/dataset?id=2",
+  "format": "JSON",
+  "size": "5.9 KB",
+  "bytes": 5936,
+  "license": "CC BY 4.0 (UCI ML Repository)",
+  "citation": "UCI ML Repository dataset id=2 (Adult)",
+  "note": "dataset-level metadata (variables, missing values, citation) from the UCI API, used to cross-check the column schema of adult.data"
  }
 ]

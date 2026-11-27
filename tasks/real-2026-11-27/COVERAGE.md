@@ -2,7 +2,7 @@
 
 - tasks: **25**
 - operators: **1074 distinct / 1079 assignments** (mean 43.2, min 28, max 52)
-- readers: **65 assignments** (mean 2.60, min 0, max 5)
+- readers: **73 assignments** (mean 2.92, min 1, max 5)
 
 | task | operators | readers |
 | --- | --- | --- |
@@ -18,14 +18,14 @@
 | T10-TMT-proteomics | 52 | TxtReader, MgfReader, FastaReader |
 | T11-ZINC-docking | 52 | PdbReader, CsvReader, SdfReader, SmiReader |
 | T12-brain-MRI-volumetry | 32 | TsvReader, NiftiReader |
-| T13-GENCODE-RefSeq-annotation | 34 | FastaReader, GtfReader, OboReader |
+| T13-GENCODE-RefSeq-annotation | 34 | GffReader, FastaReader, GtfReader, OboReader |
 | T15-antibody-engineering | 31 | MmcifReader, FastaReader, PdbReader |
 | T16-genome-assembly-QC | 32 | FastaReader, GffReader, TsvReader |
-| T17-sequencing-QC-BAM-ATAC | 29 | BedReader |
-| T18-methylation-epigenetics | 52 | TxtReader, CsvReader |
-| T19-ONT-long-read | 29 | — |
-| T20-AIRR-repertoire | 33 | FastaReader, TsvReader |
-| T21-tabular-ML-benchmark | 52 | TsvReader, CsvReader |
+| T17-sequencing-QC-BAM-ATAC | 29 | BamReader, FastaReader, BedReader |
+| T18-methylation-epigenetics | 52 | TxtReader, GtfReader, CsvReader |
+| T19-ONT-long-read | 29 | FastqReader, FastaReader |
+| T20-AIRR-repertoire | 33 | FastaReader, JsonTableReader, TsvReader |
+| T21-tabular-ML-benchmark | 52 | TsvReader, CsvReader, JsonTableReader |
 | T22-clinical-statistics | 52 | CsvReader, JsonTableReader |
 | T23-QM9-MD-energetics | 28 | PdbReader, SdfReader, CsvReader |
 | T24-FCS-EDF-signals | 33 | FcsReader, TxtReader, FileReader |
