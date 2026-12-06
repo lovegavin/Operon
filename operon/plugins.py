@@ -33,7 +33,11 @@ def _legacy_library_state(value):
     source = value.get("source_library") or {}
     # Ordinary wheel installs retain an empty source-ownership receipt. Its
     # presence is not legacy provenance and must not erase the new generation.
-    return (bool(source) and source != {"packages": []}) or version.startswith("8.")
+    # A v3 library install writes a source receipt AND the release it came
+    # from; only an 8.x release, or a receipt with no release at all, marks
+    # the pre-split train that 5.x must drop.
+    return (version.startswith("8.")
+            or (bool(source) and source != {"packages": []} and not version))
 
 
 def require_current_state(value):
@@ -318,10 +322,21 @@ class PluginManager:
         return self._catalog(self.state(), catalog)
 
     def _catalog(self, state, catalog):
-        value = {**deepcopy(catalog), "operators": [], "readers": []}
+        # Building the entry list deep-copies every descriptor and runs
+        # catalog_entry ~1.2k times, and graph_catalog is requested dozens of
+        # times during one UI start. Cache on the published generation: a new
+        # generation means the catalog changed, so a rebuild is required.
+        cache = getattr(self, "_catalog_cache", None)
+        if cache is not None and cache[0] == state.get("generation") and cache[1] is catalog:
+            return cache[2]
+        value = {**catalog, "operators": [], "readers": []}
         for descriptor in active_descriptors(state):
             value["operators" if descriptor["kind"] == "operator" else "readers"].append(catalog_entry(descriptor))
         value["plugin_generation"] = state["generation"]
+        # Keep a strong reference to the catalog object: identity is the cache
+        # key, so the entry must not survive long enough for its id() to be
+        # reused by a different catalog.
+        self._catalog_cache = (state.get("generation"), catalog, value)
         return value
 
     def snapshot(self, graph):

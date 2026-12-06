@@ -1,6 +1,7 @@
 """Isolated interpreter bridge for operators with conflicting runtimes."""
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -296,9 +297,10 @@ def test_proxy_step_forwards_the_lock_to_run_step(monkeypatch):
     seen = {}
 
     def fake_run_step(descriptor, inputs, params, python, *, timeout, paths, outputs=None, lock=None,
-                      tools=None, cancel=None, artifacts_root=None, out_dir=None, exports=None):
+                      tools=None, cancel=None, artifacts_root=None, out_dir=None, exports=None, console=None):
         seen['lock'] = lock
         seen['paths'] = paths
+        seen['console'] = console
         return None, {}, ''
 
     monkeypatch.setattr(environments, 'run_step', fake_run_step)
@@ -317,6 +319,7 @@ def test_proxy_step_forwards_the_lock_to_run_step(monkeypatch):
     step.run(Ctx(), [])
 
     assert seen['lock'] == lock
+    assert seen['console'] is sys.stdout
 
 def test_revive_uses_the_label_encoder_the_library_ships():
     from operon.env_worker import _revive

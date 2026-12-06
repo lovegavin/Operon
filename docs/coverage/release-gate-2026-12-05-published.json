@@ -1,0 +1,383 @@
+{
+  "application_version": "5.12.57",
+  "artifacts": {
+    "Operon-Setup-5.12.57.exe": {
+      "bytes": 404632169,
+      "sha256": "bec011fb9194624f38ff0e53759d689120df740f6130e4bbe9df4ba174b51925"
+    },
+    "Operon-Studio-v5.12.57-Windows-x64.zip": {
+      "bytes": 332854604,
+      "sha256": "efdb72386cb0489533cdab70a3c2ac8b29434769e0948fde0e8afde8b30b32b7"
+    }
+  },
+  "steps": [
+    {
+      "name": "published_assets",
+      "ok": true
+    },
+    {
+      "name": "install",
+      "ok": true
+    },
+    {
+      "name": "health",
+      "ok": true
+    },
+    {
+      "name": "libraries",
+      "ok": true
+    },
+    {
+      "name": "environment_prepare",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "name": "environment_ready",
+      "ok": true
+    },
+    {
+      "name": "workflow",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "published_assets": {
+    "tag": "v5.12.57",
+    "release_id": 469393838,
+    "assets": [
+      {
+        "name": "Operon-Setup-5.12.57.exe",
+        "bytes": 404632169,
+        "local_sha256": "bec011fb9194624f38ff0e53759d689120df740f6130e4bbe9df4ba174b51925",
+        "remote_sha256": "bec011fb9194624f38ff0e53759d689120df740f6130e4bbe9df4ba174b51925",
+        "downloaded_bytes": 404632169,
+        "downloaded_sha256": "bec011fb9194624f38ff0e53759d689120df740f6130e4bbe9df4ba174b51925",
+        "download_matches_local": true,
+        "state": "match"
+      },
+      {
+        "name": "Operon-Studio-v5.12.57-Windows-x64.zip",
+        "bytes": 332854604,
+        "local_sha256": "efdb72386cb0489533cdab70a3c2ac8b29434769e0948fde0e8afde8b30b32b7",
+        "remote_sha256": "efdb72386cb0489533cdab70a3c2ac8b29434769e0948fde0e8afde8b30b32b7",
+        "downloaded_bytes": 332854604,
+        "downloaded_sha256": "efdb72386cb0489533cdab70a3c2ac8b29434769e0948fde0e8afde8b30b32b7",
+        "download_matches_local": true,
+        "state": "match"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "bytes": 196,
+        "local_sha256": "1e018b6e90907a6516bbe9e4597f3d8e01be1a1314574bfbc5bedce10c463b80",
+        "remote_sha256": "1e018b6e90907a6516bbe9e4597f3d8e01be1a1314574bfbc5bedce10c463b80",
+        "downloaded_bytes": 196,
+        "downloaded_sha256": "1e018b6e90907a6516bbe9e4597f3d8e01be1a1314574bfbc5bedce10c463b80",
+        "download_matches_local": true,
+        "state": "match"
+      }
+    ],
+    "passed": true
+  },
+  "install": {
+    "seconds": 19.7,
+    "exit": 0,
+    "result": {
+      "status": "installed",
+      "installDir": "D:\\Operon Studio\\Operon-gate-published\\install",
+      "executable": "D:\\Operon Studio\\Operon-gate-published\\install\\versions\\5.12.57-efdb72386cb0\\Operon Studio.exe",
+      "profile": "C:\\Users\\梦天曦\\.operon\\profiles\\f5483846eb9546eaaeb58c4641b958d8",
+      "log": "C:\\Users\\梦天曦\\AppData\\Local\\Operon\\Setup\\20261204T215603-a073050c\\setup.log",
+      "message": null
+    }
+  },
+  "health": {
+    "status": 200,
+    "body": {
+      "status": "ok",
+      "studio": "5.12.57",
+      "version": "5.12.57",
+      "build": "efdb72386cb0",
+      "display": "5.12.57 (efdb7238)"
+    }
+  },
+  "libraries": {
+    "status": 200,
+    "names": [
+      "main-v2.6.18"
+    ],
+    "body": {
+      "libraries": [
+        {
+          "name": "main-v2.6.18",
+          "library_name": "main",
+          "library_version": "2.6.18",
+          "sha256": "14a6467f5f143bdcebd562238b161c168eb0b7bac29fa55a9c50ae4dfd8814ce",
+          "installed_at": "2026-12-04T21:56:25+00:00",
+          "packages": 7,
+          "descriptors": 1190,
+          "operators": 1079,
+          "readers": 111
+        }
+      ],
+      "count": 1
+    }
+  },
+  "job": {
+    "status": 202,
+    "job_id": "20261204T220428-f9bfe489",
+    "body": {
+      "id": "20261204T220428-f9bfe489",
+      "name": "我的工作流",
+      "status": "queued",
+      "created_at": "2026-12-04T22:04:28.890920+00:00",
+      "finished_at": null,
+      "error": null,
+      "exit_code": null,
+      "logs_complete": false,
+      "order": [
+        "comp"
+      ],
+      "graph": {
+        "schema_version": 2,
+        "name": "我的工作流",
+        "base_dir": "D:\\Operon Studio\\Operon-gate-published\\install\\workspace",
+        "nodes": [
+          {
+            "id": "src",
+            "kind": "source",
+            "script": null,
+            "operator": null,
+            "title": "",
+            "position": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "params": {},
+            "context_params": {},
+            "source": {
+              "reader": "FastaReader",
+              "path": "input/gate.fasta",
+              "dims": [
+                "sequence",
+                "position"
+              ],
+              "labels": {
+                "sequence": "builtin"
+              },
+              "args": {
+                "alphabet": "protein"
+              },
+              "location": null
+            },
+            "input_count": 1,
+            "route": null
+          },
+          {
+            "id": "comp",
+            "kind": "operator",
+            "script": null,
+            "operator": "protein_composition",
+            "title": "",
+            "position": {
+              "x": 300.0,
+              "y": 0.0
+            },
+            "params": {
+              "sequence_dim": "sequence",
+              "position_dim": "position",
+              "residue_dim": "residue",
+              "output": "composition"
+            },
+            "context_params": {},
+            "source": null,
+            "input_count": 1,
+            "route": null
+          }
+        ],
+        "edges": [
+          {
+            "adaptation": null,
+            "id": "e1",
+            "source": "src",
+            "target": "comp",
+            "sourceHandle": "out",
+            "targetHandle": "in-0"
+          }
+        ],
+        "memory": {
+          "enabled": true,
+          "auto_spill": true
+        },
+        "params": {},
+        "runtime": {},
+        "manifest_extra": {},
+        "interface": null,
+        "plugin_lock": {
+          "FastaReader": {
+            "version": "2.6.18",
+            "sha256": "027ec3e60bab96b1c5f651728bf2a75940d3d7bd1ba0479b5fef83966d719131",
+            "package": "operon-readers",
+            "code_sha": "51e42ee3f76ff4c016228a30834142974fed0bb5f183962634178e59178ebbe0",
+            "declaration_sha": "406d49ae67d71e70023b4c0ff8bbc26fe7158681ca9b1f3885408b3118c2f391",
+            "execution_sha": "6a846cb9279be46f0258cd6153f91b43fe770769250b5ec8ac8badbf1f099999"
+          },
+          "protein_composition": {
+            "version": "2.6.18",
+            "sha256": "9b5ef630b3aa3465e830bec5937b9dcc4b2e76fd3f40ffc275af59858ecfc2fe",
+            "package": "operon-core",
+            "code_sha": "9bf4a1016ba10a94abd7a742d7f1d826aa7e6e9e140bc051e97a556a7d187bcc",
+            "declaration_sha": "0b5e54416a7c21c7bbce20ebc635b75ab3780ac3979381a6ad9d554416a789b8",
+            "execution_sha": "c23835bc723d9279d7fc029ef607d0dc62066e24df99e7379beb621dc14eb61a"
+          }
+        }
+      },
+      "owner": {
+        "pid": 66072,
+        "created": 1796421866.9144888,
+        "service_id": "0524d858226d4ef7af06146e02432234"
+      },
+      "request_id": null,
+      "request_digest": "d725179735272055bfe0c8b3467c88379b5ff634e52a7ee060eb482d3b42f940",
+      "principal": "梦天曦",
+      "output_dir": "D:\\Operon Studio\\Operon-gate-published\\install\\workspace\\results\\20261204T220428-f9bfe489\\results",
+      "allocation": {
+        "budget_bytes": 14211413811,
+        "reserved_bytes": 14479849267,
+        "process_limit_bytes": 14479849267,
+        "cpu_threads": 1,
+        "memory_enabled": true,
+        "gpu_count": 0,
+        "available_at_start_bytes": 32177442816,
+        "host_capacity_bytes": 28959698534,
+        "policy": "fixed-startup-pool",
+        "state": "queued"
+      },
+      "queued_reason": "Waiting for available host memory and CPU",
+      "reservation_key": "D:\\Operon Studio\\Operon-gate-published\\install\\workspace\\.studio\\jobs\\20261204T220428-f9bfe489",
+      "compute_complete": false,
+      "tree_exited": false,
+      "artifact_committed": false,
+      "resources_released": false,
+      "scheduling": "coordinator",
+      "progress": {
+        "phase": "queued",
+        "completed": 0,
+        "total": 1,
+        "percent": 0.0
+      },
+      "plugins": {
+        "generation": "422d885880fe4e24984014b66aa63d11",
+        "packages": [
+          {
+            "protocol_version": 3,
+            "origin": "wheel",
+            "enabled": true,
+            "name": "operon-core",
+            "version": "2.6.18",
+            "sha256": "9b5ef630b3aa3465e830bec5937b9dcc4b2e76fd3f40ffc275af59858ecfc2fe",
+            "execution_sha": "c23835bc723d9279d7fc029ef607d0dc62066e24df99e7379beb621dc14eb61a",
+            "wheel": "packages\\9b5ef630b3aa3465e830bec5937b9dcc4b2e76fd3f40ffc275af59858ecfc2fe\\operon_core-2.6.18-py3-none-any.whl"
+          },
+          {
+            "protocol_version": 3,
+            "origin": "wheel",
+            "enabled": true,
+            "name": "operon-expression",
+            "version": "2.6.18",
+            "sha256": "0842bd8d1d600e3c57256495e80dce216ec6423ade827f7e8427d8d000330ee7",
+            "execution_sha": "7d48d41d1511ed10ca9f833d261b393f1cf8e06af6f892906f0c98ece4346648",
+            "wheel": "packages\\0842bd8d1d600e3c57256495e80dce216ec6423ade827f7e8427d8d000330ee7\\operon_expression-2.6.18-py3-none-any.whl"
+          },
+          {
+            "protocol_version": 3,
+            "origin": "wheel",
+            "enabled": true,
+            "name": "operon-genetics",
+            "version": "2.6.18",
+            "sha256": "a33dd091876819d355ecef6338d13e5fb3ff6a553beca3d8265e63b593fb6828",
+            "execution_sha": "f39be524fad7bc7106382cbf8c12e8009c7946522fa14db9f6df9e8a433d234a",
+            "wheel": "packages\\a33dd091876819d355ecef6338d13e5fb3ff6a553beca3d8265e63b593fb6828\\operon_genetics-2.6.18-py3-none-any.whl"
+          },
+          {
+            "protocol_version": 3,
+            "origin": "wheel",
+            "enabled": true,
+            "name": "operon-hic",
+            "version": "2.6.18",
+            "sha256": "b937e26ac687c5978b1a2563b7b0493d3ac55a45d581e42d29da104655e664ff",
+            "execution_sha": "094bbced03bc052e52171b9efb8ddae984b4721203b29fc84a74dbea699cf910",
+            "wheel": "packages\\b937e26ac687c5978b1a2563b7b0493d3ac55a45d581e42d29da104655e664ff\\operon_hic-2.6.18-py3-none-any.whl"
+          },
+          {
+            "protocol_version": 3,
+            "origin": "wheel",
+            "enabled": true,
+            "name": "operon-microbiome",
+            "version": "2.6.18",
+            "sha256": "62a8c98ed7bcf46c194bc24fa35f08261bb8ef5f18a98e13e8f722559fb1c393",
+            "execution_sha": "5b2d241e874cba3321685a9baf04ffcf6a7af20b728c53d18df529e207b3c9e0",
+            "wheel": "packages\\62a8c98ed7bcf46c194bc24fa35f08261bb8ef5f18a98e13e8f722559fb1c393\\operon_microbiome-2.6.18-py3-none-any.whl"
+          },
+          {
+            "protocol_version": 3,
+            "origin": "wheel",
+            "enabled": true,
+            "name": "operon-plots",
+            "version": "2.6.18",
+            "sha256": "d03cb4e8a60c4640301d73dd531ca92ac54d85a15b32e1df1213f78312692275",
+            "execution_sha": "3ec81a83143263c3d85bd73dde04a97657de64fada4fc5efa6e5d35e5c59498d",
+            "wheel": "packages\\d03cb4e8a60c4640301d73dd531ca92ac54d85a15b32e1df1213f78312692275\\operon_plots-2.6.18-py3-none-any.whl"
+          },
+          {
+            "protocol_version": 3,
+            "origin": "wheel",
+            "enabled": true,
+            "name": "operon-readers",
+            "version": "2.6.18",
+            "sha256": "027ec3e60bab96b1c5f651728bf2a75940d3d7bd1ba0479b5fef83966d719131",
+            "execution_sha": "6a846cb9279be46f0258cd6153f91b43fe770769250b5ec8ac8badbf1f099999",
+            "wheel": "packages\\027ec3e60bab96b1c5f651728bf2a75940d3d7bd1ba0479b5fef83966d719131\\operon_readers-2.6.18-py3-none-any.whl"
+          }
+        ],
+        "libraries": [
+          "main-v2.6.18"
+        ],
+        "operators": {
+          "FastaReader": {
+            "library": "main-v2.6.18",
+            "package": "operon-readers",
+            "version": "2.6.18",
+            "code_sha": "51e42ee3f76ff4c016228a30834142974fed0bb5f183962634178e59178ebbe0",
+            "declaration_sha": "406d49ae67d71e70023b4c0ff8bbc26fe7158681ca9b1f3885408b3118c2f391",
+            "execution_sha": "6a846cb9279be46f0258cd6153f91b43fe770769250b5ec8ac8badbf1f099999",
+            "sha256": "027ec3e60bab96b1c5f651728bf2a75940d3d7bd1ba0479b5fef83966d719131"
+          },
+          "protein_composition": {
+            "library": "main-v2.6.18",
+            "package": "operon-core",
+            "version": "2.6.18",
+            "code_sha": "9bf4a1016ba10a94abd7a742d7f1d826aa7e6e9e140bc051e97a556a7d187bcc",
+            "declaration_sha": "0b5e54416a7c21c7bbce20ebc635b75ab3780ac3979381a6ad9d554416a789b8",
+            "execution_sha": "c23835bc723d9279d7fc029ef607d0dc62066e24df99e7379beb621dc14eb61a",
+            "sha256": "9b5ef630b3aa3465e830bec5937b9dcc4b2e76fd3f40ffc275af59858ecfc2fe"
+          }
+        }
+      },
+      "queue_position": 1,
+      "lifecycle": {
+        "compute_complete": false,
+        "artifact_committed": false,
+        "tree_exited": false,
+        "resources_released": false,
+        "lease_state": null,
+        "resource_authority": "legacy-admission"
+      },
+      "summary": null,
+      "report": null,
+      "reused": false
+    },
+    "finished": true
+  },
+  "server_log": "D:\\Operon Studio\\Operon-gate-published\\server.log"
+}

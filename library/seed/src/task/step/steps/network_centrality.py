@@ -8,12 +8,12 @@ from src.task.context import Context
 
 from ._network_utils import (
     adjacency,
-    betweenness,
-    closeness,
     degrees,
-    eigenvector,
-    pagerank,
     read_edges,
+    weighted_betweenness,
+    weighted_closeness,
+    weighted_eigenvector,
+    weighted_pagerank,
 )
 
 _METRICS = ["degree", "betweenness", "closeness", "eigenvector", "pagerank"]
@@ -67,7 +67,7 @@ class NetworkCentralityStep(Step):
 
     def run(self, ctx: Context, inputs):
         params = ctx.step_params
-        nodes, edges = read_edges(
+        nodes, edges, edge_stats = read_edges(
             inputs[0],
             str(params.get("edge_dim", "edge")),
             str(params.get("field_dim", "field")),
@@ -79,12 +79,16 @@ class NetworkCentralityStep(Step):
         graph = adjacency(nodes, edges)
         degree = degrees(graph)
         n = len(nodes)
+        # Degree centrality stays a count of distinct neighbours (independent of the
+        # weight column); the path-based and flow-based metrics use the edge weights,
+        # with the weight acting as a distance for betweenness/closeness and as a
+        # transition strength for eigenvector/pagerank.
         values = {
             "degree": {name: degree[name] / (n - 1) if n > 1 else 0.0 for name in nodes},
-            "betweenness": betweenness(graph),
-            "closeness": closeness(graph),
-            "eigenvector": eigenvector(graph),
-            "pagerank": pagerank(graph),
+            "betweenness": weighted_betweenness(graph),
+            "closeness": weighted_closeness(graph),
+            "eigenvector": weighted_eigenvector(graph),
+            "pagerank": weighted_pagerank(graph),
         }
         out_name = str(params.get("output", "centrality"))
         node_dim = str(params.get("node_dim", "node"))
@@ -103,7 +107,11 @@ class NetworkCentralityStep(Step):
             info={"n_nodes": n,
                   "top_degree": max(nodes, key=lambda name: values["degree"][name]),
                   "top_betweenness": max(nodes, key=lambda name: values["betweenness"][name]),
-                  "top_pagerank": max(nodes, key=lambda name: values["pagerank"][name])},
+                  "top_pagerank": max(nodes, key=lambda name: values["pagerank"][name]),
+                  "weighted": edge_stats["weighted"],
+                  "n_weights_used": edge_stats["n_kept"],
+                  "n_weights_skipped": edge_stats["n_nonpositive"],
+                  "n_self_loops": edge_stats["n_self_loops"]},
         )
 
     def export(self, ctx):

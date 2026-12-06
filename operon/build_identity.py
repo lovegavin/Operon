@@ -41,7 +41,7 @@ def source_digest(root):
     are canonical, so the digest is taken over them.
     """
     from operon.remote.provision import archive_digest, source_archive
-    return archive_digest(source_archive(Path(root)))
+    return archive_digest(source_archive(Path(root), include_library=False))
 
 
 def _installed_library_document(root):
@@ -103,8 +103,16 @@ def _library_identity_from(document, descriptors):
 
 def library_identity(root):
     from operon.library_location import source_root
-    seed = source_root(root)
     root = Path(root)
+    # A 5.x installation publishes the authoritative installed library in
+    # ``<root>/library/registry.json``.  It must win over the seed index: a
+    # managed copy also ships the authoring seed, whose builtin index can still
+    # carry placeholder content hashes, so preferring the seed made the desktop
+    # and the server disagree even after the same library was installed on both.
+    installed_document, installed = _installed_library_document(root)
+    if installed_document["packages"]:
+        return _library_identity_from(installed_document, installed)
+    seed = source_root(root)
     document = None
     if seed is not None:
         index = seed / "operon/builtin_packages.json"
@@ -114,11 +122,10 @@ def library_identity(root):
             except (OSError, ValueError):
                 document = None
     if document is None:
-        document, installed = _installed_library_document(root)
-        if not installed and not document["packages"]:
+        if not installed and not installed_document["packages"]:
             return {"bundle_sha256": "", "library_version": "",
                     "package_count": 0, "descriptor_count": 0, "catalog_digest": ""}
-        return _library_identity_from(document, installed)
+        return _library_identity_from(installed_document, installed)
     descriptors = [descriptor for package in document.get("packages", [])
                    for descriptor in package.get("descriptors", [])]
     release = {}

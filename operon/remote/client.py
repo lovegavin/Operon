@@ -193,7 +193,15 @@ class SSHConnection:
                 parts = self.buffer.split(b'\n'); self.buffer = parts.pop(); self.lines.extend(parts)
                 continue
             if self.channel.closed or self.channel.exit_status_ready():
-                raise RemoteError('服务器连接已结束。请确认远端 Python 已安装本版 Operon。\n'+self.stderr[-2000:], code='remote_disconnected')
+                # P0-1: the channel dying mid-command says nothing about the
+                # installed Python version.  A tunnel reset or an sshd idle
+                # timeout looks exactly like this, and the remote installer
+                # keeps running after the desktop gives up, so name the real
+                # cause and keep the tail that explains it.
+                raise RemoteError(
+                    '服务器连接在等待期间被关闭（网络或隧道中断、会话超时）；'
+                    '远端命令可能仍在继续，重连后重试即可续作。\n'
+                    + self.stderr[-2000:], code='remote_disconnected')
             time.sleep(.02)
         raise TimeoutError('服务器响应超时；任务可能仍在服务器运行，重连后查看运行记录。')
 

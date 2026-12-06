@@ -8,6 +8,7 @@
     "~/.local/share/operon/external",
     "~/operon-resources"
   ],
+  "version": 2,
   "resources": [
     {
       "id": "proteinmpnn",
@@ -25,10 +26,6 @@
       ],
       "link_unit": "tree",
       "link_root": "",
-      "envs": [
-        "proteinmpnn",
-        "esm3"
-      ],
       "units": [
         {
           "name": "ProteinMPNN",
@@ -92,9 +89,6 @@
       ],
       "link_unit": "tree",
       "link_root": "",
-      "envs": [
-        "ligandmpnn"
-      ],
       "units": [
         {
           "name": "LigandMPNN",
@@ -164,10 +158,6 @@
       ],
       "link_unit": "items",
       "link_root": "esm2",
-      "envs": [
-        "esm2",
-        "proteinmpnn"
-      ],
       "units": [
         {
           "name": "esm2_t6_8M_UR50D.pt",
@@ -217,9 +207,6 @@
       ],
       "link_unit": "items",
       "link_root": "esm_if1",
-      "envs": [
-        "esm2"
-      ],
       "units": [
         {
           "name": "esm_if1_gvp4_t16_142M_UR50.pt",
@@ -256,9 +243,6 @@
       ],
       "link_unit": "items",
       "link_root": "esmfold",
-      "envs": [
-        "esmfold"
-      ],
       "units": [
         {
           "name": "esmfold_3B_v1.pt",
@@ -288,9 +272,6 @@
       ],
       "link_unit": "items",
       "link_root": "colabfold",
-      "envs": [
-        "colabfold"
-      ],
       "units": [
         {
           "name": "colabfold",
@@ -372,9 +353,6 @@
         "uniprot/uniprot_sprot.fasta",
         "pdb_mmcif/mmcif_files",
         "pdb_mmcif/obsolete.dat"
-      ],
-      "envs": [
-        "alphafold2"
       ],
       "units": [
         {
@@ -655,9 +633,6 @@
       ],
       "link_unit": "tree",
       "link_root": "RFdiffusion",
-      "envs": [
-        "rfdiffusion"
-      ],
       "units": [
         {
           "name": "RFdiffusion",
@@ -692,9 +667,6 @@
       ],
       "link_unit": "items",
       "link_root": "prodigal",
-      "envs": [
-        "antismash"
-      ],
       "units": [
         {
           "name": "prodigal",
@@ -747,9 +719,6 @@
       ],
       "link_unit": "tree",
       "link_root": "Pfam-A.hmm",
-      "envs": [
-        "hmmer"
-      ],
       "units": [
         {
           "name": "Pfam-A.hmm",
@@ -832,9 +801,6 @@
       },
       "link_unit": "tree",
       "link_root": "boltz",
-      "envs": [
-        "boltz"
-      ],
       "units": [
         {
           "name": "boltz",
@@ -868,9 +834,6 @@
       ],
       "link_unit": "tree",
       "link_root": "Rfam.cm",
-      "envs": [
-        "hmmer"
-      ],
       "units": [
         {
           "name": "Rfam.cm",
@@ -931,9 +894,6 @@
       ],
       "link_unit": "tree",
       "link_root": "amrfinder",
-      "envs": [
-        "antismash"
-      ],
       "units": [
         {
           "name": "amrfinder",
@@ -1018,9 +978,6 @@
       ],
       "link_unit": "tree",
       "link_root": "antismash",
-      "envs": [
-        "antismash"
-      ],
       "units": [
         {
           "name": "antismash",
@@ -1120,9 +1077,6 @@
       ],
       "link_unit": "tree",
       "link_root": "openfold",
-      "envs": [
-        "openfold"
-      ],
       "units": [
         {
           "name": "openfold",
@@ -1162,9 +1116,6 @@
       ],
       "link_unit": "items",
       "link_root": "antifold",
-      "envs": [
-        "antifold"
-      ],
       "units": [
         {
           "name": "antifold",
@@ -1202,9 +1153,6 @@
       ],
       "link_unit": "items",
       "link_root": "ccd",
-      "envs": [
-        "dssp"
-      ],
       "units": [
         {
           "name": "components.cif",
@@ -1393,9 +1341,6 @@
       ],
       "link_unit": "items",
       "link_root": "vina",
-      "envs": [
-        "core"
-      ],
       "units": [
         {
           "name": "vina_1.2.5_linux_x86_64",
@@ -1430,11 +1375,7 @@
       ],
       "link_unit": "tree",
       "link_root": "alphafold2_code",
-      "envs": [
-        "alphafold2"
-      ],
       "notes": "A checkout is usually shared and read-only, so it is linked rather than copied; workers export OPERON_ALPHAFOLD2_HOME from the linked root and the operator locates run_alphafold.py without a per-run parameter."
     }
-  ],
-  "version": 2
+  ]
 }

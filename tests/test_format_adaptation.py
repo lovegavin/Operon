@@ -187,7 +187,7 @@ def test_kernel_exports_without_operon(tmp_path):
     script = tmp_path / 'run.py'
     script.write_text('import sys\nimport numpy as np\nfrom converter_kernels import array_to_npy\n'
                       'a=array_to_npy(np.arange(12).reshape(3,4), "out.npy", buffer_bytes=16)\n'
-                      'assert a.sum()==66\nassert not any(k.startswith("operon") for k in sys.modules)\n')
+                      'assert a.sum()==66\nassert not any(k.startswith("operon") and k != "operon_import_paths" for k in sys.modules)\n')
     result = subprocess.run([sys.executable, str(script)], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 

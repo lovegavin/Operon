@@ -67,7 +67,7 @@ class StructureMdMarkovStatesStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_md_markov_states",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "马尔可夫状态模型",
         "description": (

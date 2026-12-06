@@ -79,6 +79,12 @@ from operon.dependencies import DependencySession
 from operon.plugins import run_process
 import operon.install_targets
 {setup}
+_sync = DependencySession.sync
+def _sync_without_environment_bridge(self, state):
+    _sync(self, state)
+    for entry in self.entries.values():
+        entry['resources'].update(environment=None)
+DependencySession.sync = _sync_without_environment_bridge
 DependencySession._inspect = lambda self, state, entries: {{
     item['id']: {{'status': 'failed', 'error': 'Synthetic missing dependency'}} for item in entries}}
 def repair(manager, state, entries):

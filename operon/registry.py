@@ -21,6 +21,47 @@ from operon.port_rules import check_descriptor
 ROOT = source_root() or Path(__file__).resolve().parents[1]
 PACKAGE_INDEX = Path("operon/builtin_packages.json")
 ROUTE_INDEX = Path("src/web/builtin_routes.json")
+REGISTRY_STATE = Path(".registry-state.json")
+SOURCE_FOLDERS = ("src/task/step/steps", "src/reader/readers")
+
+
+def _stat_entry(path, root):
+    st = path.stat()
+    return [path.relative_to(root).as_posix(), st.st_size, st.st_mtime_ns]
+
+
+def source_fingerprint(root=ROOT):
+    """Cheap stat-only identity of every file the generated indexes derive from.
+
+    Rehashing descriptors imports every operator module; keeping the previous
+    stat signature lets ``maintain('check')`` skip that work until a source,
+    environment assignment or route file actually changes.
+    """
+    base = source_root(root)
+    entries = []
+    for folder in SOURCE_FOLDERS:
+        for path in sorted((base / folder).glob('[!_]*.py')):
+            entries.append(_stat_entry(path, base))
+    for extra in ("operon/environment_assignments.json",):
+        path = base / extra
+        if path.is_file():
+            entries.append(_stat_entry(path, base))
+    for pattern in ("**/task.yaml", "**/task.yml"):
+        for path in sorted(base.glob(pattern)):
+            if path.is_file():
+                entries.append(_stat_entry(path, base))
+    return entries
+
+
+def maintenance_lock_path(destination):
+    """The maintenance lock lives in writable state, never in the source tree."""
+    try:
+        from operon.client import data_directory
+        state = data_directory()
+        state.mkdir(parents=True, exist_ok=True)
+        return state / "registry-maintenance.lock"
+    except Exception:
+        return Path(destination) / ".registry-maintenance.lock"
 
 
 def read_json(path, default):
@@ -63,8 +104,43 @@ def scan_sources(root=ROOT, sources=None, warnings_out=None):
     return descriptors, errors
 
 
+def environment_owners(root=None):
+    """Return ``{kind: {id: environment}}`` declared by the library manifest.
+
+    Section 14.9 of the readiness handover makes the direction single: each
+    environment lists the operators and readers it provides, and no descriptor
+    names an environment back.  The manifest is therefore the only declaration
+    a build reads; a descriptor that claims a different owner is an error.
+    """
+
+    from . import environments as _environments
+
+    path = _environments.manifest_path(root)
+    document = read_json(path, {})
+    entries = document.get("environments") if isinstance(document, dict) else None
+    if not isinstance(entries, dict) and isinstance(document, dict):
+        entries = {key: value for key, value in document.items() if isinstance(value, dict)}
+    entries = entries or {}
+    owners = {"operator": {}, "reader": {}}
+    for name, entry in entries.items():
+        if not isinstance(entry, dict):
+            continue
+        for kind, field in (("operator", "operators"), ("reader", "readers")):
+            for identifier in entry.get(field) or []:
+                identifier = str(identifier)
+                previous = owners[kind].get(identifier)
+                if previous is not None and previous != str(name):
+                    raise ValueError(
+                        f"{base}/operon/environments.json: {kind} {identifier!r} is "
+                        f"declared by both {previous!r} and {name!r}"
+                    )
+                owners[kind][identifier] = str(name)
+    return owners
+
+
 def environment_map(root=None):
-    """Return the operator-to-environment map shipped with a library tree."""
+    """Return the operator-to-environment map shipped with a legacy library tree."""
+
     base = source_root(root or ROOT)
     data = read_json(base / "operon/environment_assignments.json", {})
     mapping = data.get("operators") or {}
@@ -73,20 +149,46 @@ def environment_map(root=None):
 
 
 def stamp_environments(descriptors, root=None):
-    """Attach the owning environment to every descriptor before it is packaged."""
+    """Check that every descriptor is owned by exactly one environment.
+
+    The library manifest declares ownership (``operators`` / ``readers`` on each
+    environment).  A tree that predates that declaration still supplies the
+    legacy assignment file, and only in that case is the map written onto the
+    descriptor so old bundles keep working.
+    """
+
     base = source_root(root or ROOT)
-    mapping, default = environment_map(base)
-    known = set((read_json(base / "operon/environments.json", {}).get("environments") or {}).keys())
+    entries = read_json(base / "operon/environments.json", {}).get("environments") or {}
+    known = set(entries)
     if not known:
         return descriptors
+    owners = environment_owners(base)
+    declared = bool(owners["operator"] or owners["reader"])
     from operon_sdk.declarations import declaration_hash
     for descriptor, _, source in descriptors:
+        identifier = str(descriptor["id"])
+        kind = "reader" if str(descriptor.get("kind") or "") == "reader" else "operator"
         resources = descriptor.setdefault("resources", {})
-        name = str(resources.get("environment") or mapping.get(descriptor["id"]) or default)
-        if name not in known:
-            raise ValueError(f"{source}: {descriptor['id']} declares unknown environment {name!r}")
-        if resources.get("environment") != name:
-            resources["environment"] = name
+        claimed = str(resources.get("environment") or "")
+        if declared:
+            owner = owners[kind].get(identifier)
+            if owner is None:
+                raise ValueError(
+                    f"{source}: {identifier} is not declared by any environment in "
+                    f"{base}/operon/environments.json"
+                )
+            if claimed and claimed != owner:
+                raise ValueError(
+                    f"{source}: {identifier} declares environment {claimed!r} but "
+                    f"{owner!r} owns it"
+                )
+            continue
+        mapping, default = environment_map(base)
+        owner = str(claimed or mapping.get(identifier) or default)
+        if owner not in known:
+            raise ValueError(f"{source}: {identifier} declares unknown environment {owner!r}")
+        if claimed != owner:
+            resources["environment"] = owner
             descriptor["declaration_sha"] = declaration_hash(descriptor)
     return descriptors
 
@@ -304,9 +406,26 @@ def inventory(root=ROOT, source_ref=None, route_roots=None):
     return result
 
 
+def stale_indexes(root=ROOT, route_roots=None):
+    """Generated index paths that no longer match the sources."""
+    return list(maintain("check", root=root, route_roots=route_roots)["changed"])
+
+
+
 def maintain(action="check", *, root=ROOT, route_roots=None, output_dir=None, scope="all"):
     from operon_sdk.protocol import PROTOCOL_VERSION, catalog_entry
     root = source_root(root)
+    destination = Path(output_dir).resolve() if output_dir else root
+    fingerprint = None if route_roots is not None else source_fingerprint(root)
+    if action == "check" and scope == "all" and fingerprint is not None:
+        cached = read_json(destination / REGISTRY_STATE, None)
+        if (isinstance(cached, dict) and cached.get("source") == fingerprint
+                and (destination / PACKAGE_INDEX).is_file()
+                and (destination / ROUTE_INDEX).is_file()):
+            return {"action": "check", "operators": cached.get("operators", 0),
+                    "readers": cached.get("readers", 0), "packages": cached.get("packages", 0),
+                    "routes": cached.get("routes", 0), "changed": [], "errors": [],
+                    "route_errors": 0, "warnings": [], "written": []}
     previous = read_json(root / PACKAGE_INDEX, {"protocol_version": PROTOCOL_VERSION, "packages": []})
     warnings = []
     descriptors, errors = scan_sources(root, warnings_out=warnings)
@@ -322,24 +441,58 @@ def maintain(action="check", *, root=ROOT, route_roots=None, output_dir=None, sc
     outputs = {}
     if scope != "routes":
         outputs[PACKAGE_INDEX] = candidate
+    route_errors = []
     if scope != "packages":
         routes, route_errors = build_routes(root, catalog, read_json(root / ROUTE_INDEX, {}), route_roots)
         errors += route_errors
         outputs[ROUTE_INDEX] = routes
-    destination = Path(output_dir).resolve() if output_dir else root
     changed = [path.as_posix() for path, data in outputs.items() if read_json(destination / path, None) != data]
+    package_errors = [item for item in errors if item not in route_errors]
     report = {"action": action, "operators": len(catalog["operators"]), "readers": len(catalog["readers"]),
               "packages": len(candidate["packages"]), "routes": len(outputs.get(ROUTE_INDEX, {}).get("routes", [])),
-              "changed": changed, "errors": errors, "warnings": warnings, "written": []}
-    if errors:
+              "changed": changed, "errors": errors, "route_errors": len(route_errors),
+              "warnings": warnings, "written": []}
+    if package_errors:
         return report
     if action == "build":
         from src.web.storage import FileLock, atomic_json
-        with FileLock(destination / ".registry-maintenance.lock"):
+        def write_indexes():
             for path, data in outputs.items():
                 if path.as_posix() in changed:
                     atomic_json(destination / path, data)
                     report["written"].append(str(destination / path))
+
+        try:
+            with FileLock(maintenance_lock_path(destination)):
+                write_indexes()
+        except OSError as exc:
+            # Windows advisory locks are unavailable on some UNC/network paths.
+            # Writing stays atomic per file, so only serialization is lost.
+            report["warnings"].append({
+                "source": maintenance_lock_path(destination).as_posix(),
+                "warning": f"file locking is unavailable on this path; concurrent index builds are not serialized: {exc}",
+            })
+            write_indexes()
+        if route_errors:
+            # A route that failed to build is absent from the route index. The
+            # fingerprint only proves the sources are unchanged; caching it
+            # would hide the failure from later checks, so leave the state file
+            # alone and let the next check rescan and report it again.
+            report["warnings"].append({
+                "source": REGISTRY_STATE.as_posix(),
+                "warning": "route errors prevented caching the source fingerprint",
+            })
+            return report
+        try:
+            atomic_json(destination / REGISTRY_STATE, {
+                "schema_version": 1,
+                "source": fingerprint if fingerprint is not None else source_fingerprint(root),
+                "operators": report["operators"], "readers": report["readers"],
+                "packages": report["packages"], "routes": report["routes"],
+            })
+        except OSError as exc:
+            report["warnings"].append({"source": REGISTRY_STATE.as_posix(),
+                                       "warning": f"registry fingerprint could not be cached: {exc}"})
     return report
 
 

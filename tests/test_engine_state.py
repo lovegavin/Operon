@@ -119,12 +119,15 @@ def test_transaction_commits_state_event_and_outbox_together(tmp_path):
     assert store.unit(store.units('run-1')[0]['id'])['state'] == AttemptState.READY.value
     page = EventStream(store).page(0)
     assert [event['kind'] for event in page.events] == ['pool_registered', 'run_submitted']
-    assert [item['command'] for item in store.pending_outbox()] == ['dispatch']
+    # A submission is durable through its run/unit/request rows and event; it must not
+    # enqueue an outbox command, because no consumer drains a submission command and the
+    # coordinator only launches attempts.
+    assert [item['command'] for item in store.pending_outbox()] == []
     # Replaying the same request does not create a second run or outbox row.
     replay = submission(store)
     assert replay.reused and replay.record['run_id'] == 'run-1'
     assert len(store.list_runs()) == 1
-    assert len(store.pending_outbox()) == 1
+    assert len(store.pending_outbox()) == 0
 
 
 def test_injected_crash_inside_transaction_leaves_no_partial_record(tmp_path):

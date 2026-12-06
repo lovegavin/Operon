@@ -27,7 +27,7 @@ Install and run — [quickstart.md](quickstart.md),
 
 Execution environments — [EXECUTION_ENVIRONMENTS.md](EXECUTION_ENVIRONMENTS.md),
 [readiness.md](readiness.md), [dependency_isolation.md](dependency_isolation.md),
-[stage_cache.md](stage_cache.md), [resource_runtime.md](resource_runtime.md),
+[stage_cache.md](stage_cache.md), [index_catalog.md](index_catalog.md), [resource_runtime.md](resource_runtime.md),
 [large_resources.md](large_resources.md), [workflow_parameters.md](workflow_parameters.md).
 
 Remote and servers — [REMOTE_EXECUTION.md](REMOTE_EXECUTION.md),
@@ -53,6 +53,7 @@ Authoring operators and Readers — [operator_protocol.md](operator_protocol.md)
 [plugins.md](plugins.md).
 
 Automation and agents — [headless_api.md](headless_api.md),
+[mcp_bootstrap.md](mcp_bootstrap.md),
 [api_quickstart.md](api_quickstart.md), [agent_operations.md](agent_operations.md),
 [agent_api.md](agent_api.md), [agent_environment_repair.md](agent_environment_repair.md),
 [canvas_collaboration.md](canvas_collaboration.md).

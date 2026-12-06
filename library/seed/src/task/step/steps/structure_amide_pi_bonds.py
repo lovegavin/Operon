@@ -28,10 +28,13 @@ def amide_pi_bonds(
 ) -> list[dict]:
     """Pair amide carbons with aromatic ring planes."""
     rows: list[dict] = []
+    used: set[str] = set()
     for amide in amides:
         carbon = amide["carbon"]
         direction = amide["n_bond"]
         for ring in rings:
+            if amide["residue"] == ring["residue"]:
+                continue
             delta = ring["centroid"] - carbon
             distance = float(np.linalg.norm(delta))
             if distance > max_distance:
@@ -42,9 +45,13 @@ def amide_pi_bonds(
             offset = float(abs(np.dot(carbon - ring["centroid"], ring["normal"])))
             if offset > max_offset:
                 continue
+            bond = f"{amide['label']}-{ring['label']}"
+            if bond in used:
+                bond = f"{bond}#{ring['ring_index']}"
+            used.add(bond)
             rows.append(
                 {
-                    "bond": f"{amide['label']}-{ring['label']}",
+                    "bond": bond,
                     "donor": amide["label"],
                     "ring": ring["label"],
                     "ring_index": ring["ring_index"],
@@ -68,7 +75,7 @@ class StructureAmidePiBondsStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_amide_pi_bonds",
-        "version": "1.0.0",
+        "version": "1.0.2",
         "kind": "operator",
         "title": "Amide-pi interactions",
         "category": "Machine Learning",

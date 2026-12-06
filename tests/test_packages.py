@@ -197,11 +197,16 @@ def run_worker(manager, state, directory, sources, steps):
     io_path(directory / 'plugins.lock.json').write_text(json.dumps(state), encoding='utf-8')
     manifest = {'sources': sources, 'steps': steps, 'runtime': {'memory': {'enabled': True, 'budget_mb': 4, 'chunk_mb': .01}}}
     io_path(directory / 'task.yaml').write_text(yaml.safe_dump(manifest), encoding='utf-8')
+    import os
+    env = dict(os.environ)
+    env.setdefault('PYTHONUTF8', '1')
+    env.setdefault('PYTHONIOENCODING', 'utf-8')
     result = subprocess.run([manager.python_for(state), str(ROOT / 'scripts/run.py'), str(directory)], cwd=ROOT,
-                            capture_output=True, text=True, encoding='utf-8', timeout=45)
+                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45,
+                            env=env)
     assert result.returncode == 0, result.stdout + result.stderr
-    summary = json.loads(io_path(directory / 'output/run_summary.json').read_text())
-    return json.loads(io_path(summary['memory_report']).read_text()), summary
+    summary = json.loads(io_path(directory / 'output/run_summary.json').read_text(encoding='utf-8'))
+    return json.loads(io_path(summary['memory_report']).read_text(encoding='utf-8')), summary
 
 
 def test_hot_builtin_wheels_preserve_disk_and_stream_and_old_lock(tmp_path, builtin_wheels):

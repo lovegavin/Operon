@@ -23,6 +23,65 @@ from src.task.step.steps._native_results import output_directory, remember_nativ
 
 
 
+_STANDARD_AA = {
+    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
+    "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
+}
+
+
+def _residue_identities(path: Path) -> dict[tuple[str, int, str], str]:
+    """Map (chain, author number, insertion code) to the residue name."""
+    identities: dict[tuple[str, int, str], str] = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.startswith(("ATOM  ", "HETATM")):
+            continue
+        name = line[17:20].strip()
+        if name not in _STANDARD_AA:
+            continue
+        try:
+            number = int(line[22:26])
+        except ValueError:
+            continue
+        identities.setdefault((line[21], number, line[26].strip()), name)
+    return identities
+
+
+def _native_residue_tokens(path: Path, chains: str) -> str:
+    """Return ``A1 A2 ...`` tokens for every amino-acid residue, in file order.
+
+    The upstream packer redesigns the sequence before packing side chains; passing
+    every native residue through ``--fixed_residues`` keeps the input sequence and
+    turns the run into a true repack.
+    """
+
+    wanted = {c.strip() for c in chains.replace(",", " ").split() if c.strip()}
+    tokens: list[str] = []
+    seen: set[tuple[str, str, str]] = set()
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.startswith(("ATOM", "HETATM")):
+            continue
+        resname = line[17:20].strip().upper()
+        if resname not in _STANDARD_AA:
+            continue
+        chain = line[21].strip()
+        if wanted and chain not in wanted:
+            continue
+        resseq = line[22:26].strip()
+        icode = line[26].strip() if len(line) > 26 else ""
+        if not resseq:
+            continue
+        try:
+            resseq = str(int(resseq))
+        except ValueError:
+            pass
+        key = (chain, resseq, icode)
+        if key in seen:
+            continue
+        seen.add(key)
+        tokens.append(f"{chain}{resseq}{icode}")
+    return " ".join(tokens)
+
+
 class LigandmpnnSideChainPackingStep(Step):
     """Pack side chains of a fixed backbone with the LigandMPNN packer."""
 
@@ -37,7 +96,7 @@ class LigandmpnnSideChainPackingStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "ligandmpnn_side_chain_packing",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "LigandMPNN side-chain packing",
         "description": (
@@ -117,7 +176,11 @@ class LigandmpnnSideChainPackingStep(Step):
         device = resolve_device(params.get("device"), "ligandmpnn_side_chain_packing", python=str(params.get("python_executable") or ""))
         if device not in ("cpu", "cuda"):
             raise StepError("ligandmpnn_side_chain_packing: device must be 'cpu' or 'cuda'")
-        chain_text = str(params.get("chains", "")).strip()
+        chain_text = str(params.get("chains", "")).strip().replace(",", " ")
+        preserve_sequence = bool(params.get("preserve_sequence", True))
+        repack_everything = bool(
+            params.get("repack_everything", preserve_sequence)
+        )
         timeout = int(params.get("timeout_seconds", 1800) or 1800)
         model_type = str(params.get("model_type", "ligand_mpnn")).strip() or "ligand_mpnn"
         if model_type not in (
@@ -154,7 +217,7 @@ class LigandmpnnSideChainPackingStep(Step):
                 "--number_of_packs_per_design",
                 str(int(params.get("number_of_packs_per_design", 1) or 1)),
                 "--repack_everything",
-                "1" if bool(params.get("repack_everything", False)) else "0",
+                "1" if repack_everything else "0",
                 "--packed_suffix",
                 str(params.get("packed_suffix", "_packed")).strip() or "_packed",
                 "--seed",
@@ -163,7 +226,16 @@ class LigandmpnnSideChainPackingStep(Step):
                 "0",
             ]
             if chain_text:
-                command += ["--parse_these_chains_only", chain_text]
+                command += ["--parse_these_chains_only", chain_text.replace(",", ",")]
+            if preserve_sequence:
+                explicit = str(params.get("fixed_residues", "")).strip()
+                tokens = explicit or _native_residue_tokens(structure, chain_text)
+                if not tokens:
+                    raise StepError(
+                        "ligandmpnn_side_chain_packing: preserve_sequence is on but no "
+                        "amino-acid residues were found in the structure"
+                    )
+                command += ["--fixed_residues", tokens]
             env = dict(os.environ)
             env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
             env["CUDA_VISIBLE_DEVICES"] = "" if device == "cpu" else "0"
@@ -193,6 +265,25 @@ class LigandmpnnSideChainPackingStep(Step):
                     "ligandmpnn_side_chain_packing: the packer produced no packed PDB "
                     f"under {out_dir}"
                 )
+            if preserve_sequence:
+                before = _residue_identities(structure)
+                after = _residue_identities(packed[0])
+                missing = sorted(key for key in before if key not in after)
+                changed = sorted(
+                    (key, before[key], after[key])
+                    for key in before
+                    if key in after and after[key] != before[key]
+                )
+                if missing or changed:
+                    detail = "; ".join(
+                        f"{chain}:{number}{icode or ''} {was}->{now}"
+                        for (chain, number, icode), was, now in changed[:5]
+                    ) or f"{len(missing)} residue(s) missing from the packed structure"
+                    raise StepError(
+                        "ligandmpnn_side_chain_packing: preserve_sequence is on but the "
+                        f"packed structure changed {len(changed)} residue identit"
+                        f"{'y' if len(changed) == 1 else 'ies'}: {detail}"
+                    )
             form = read_source(
                 packed[0], ["atom", "field"], {"atom": "auto", "field": "builtin"}
             )

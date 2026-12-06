@@ -204,6 +204,12 @@ Full index: [docs/README.md](docs/README.md).
 
 ## Development
 
+The packaged desktop application needs no Node.js, .NET or Python installation:
+it bundles its own CPython runtime and a signature-verified WebView2 bootstrapper.
+Node.js is only required for building the canvas bundle from source, and it is
+**not** installed by the installer -- install Node.js 20 LTS or newer yourself
+(`npm` ships with it) before running the frontend build below.
+
 ```text
 python -m pip install -e '.[dev]'
 python -m pytest -q                          # full suite

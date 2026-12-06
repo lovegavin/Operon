@@ -28,7 +28,210 @@ from . import environment_estimates as estimates
 from . import environments
 
 PIP_TRANSFER = ['--disable-pip-version-check', '--no-input', '--timeout', '120', '--retries', '3', '--progress-bar', 'off']
-PIP_INDEX = ['--index-url', os.environ.get('OPERON_PIP_INDEX') or 'https://pypi.org/simple']
+PIP_FALLBACK_INDEX = 'https://pypi.org/simple'
+# The complete index catalogue this installer knows: the official index first,
+# then every public mirror.  Each entry carries its own probe endpoint (see
+# ``_probe_url`` and ``pip_index_catalog``) so a host can measure them all and
+# install from whichever answers fastest; unreachable entries stay in the
+# catalogue with a failed probe instead of disappearing.
+PIP_INDEX_CATALOG: tuple[tuple[str, str], ...] = (
+    ('pypi', 'https://pypi.org/simple'),
+    ('tuna', 'https://pypi.tuna.tsinghua.edu.cn/simple'),
+    ('aliyun', 'https://mirrors.aliyun.com/pypi/simple'),
+    ('tencent', 'https://mirrors.cloud.tencent.com/pypi/simple'),
+    ('huawei', 'https://repo.huaweicloud.com/repository/pypi/simple'),
+    ('ustc', 'https://mirrors.ustc.edu.cn/pypi/simple'),
+    ('bfsu', 'https://mirrors.bfsu.edu.cn/pypi/web/simple'),
+    ('douban', 'https://pypi.doubanio.com/simple'),
+    ('netease', 'https://mirrors.163.com/pypi/simple'),
+    ('pythonhosted', 'https://pypi.python.org/simple'),
+)
+# CUDA wheel roots, same rule: official first, mirrors probed.  The version tag
+# decides which sub-directory carries the pinned build.
+CUDA_INDEX_CATALOG: tuple[tuple[str, str], ...] = (
+    ('pytorch', 'https://download.pytorch.org/whl'),
+    ('aliyun', 'https://mirrors.aliyun.com/pytorch-wheels'),
+    ('sjtu', 'https://mirror.sjtu.edu.cn/pytorch-wheels'),
+    ('bfsu', 'https://mirrors.bfsu.edu.cn/pytorch-wheels'),
+)
+PIP_PROBE_SECONDS = 3.0
+_PIP_PROBES: dict[str, float | None] = {}
+_PIP_INDEX_ORDER: list[str] | None = None
+_CUDA_PROBES: dict[str, float | None] = {}
+_CUDA_ORDERS: dict[str, list[str]] = {}
+
+
+def _probe_url(index_url: str) -> str:
+    """Endpoint the probe asks for: a small, always-present package listing."""
+    return f"{index_url.rstrip('/')}/pip/"
+
+
+def _probe_index(url: str, timeout: float = PIP_PROBE_SECONDS) -> float | None:
+    """Seconds an index needed to answer a small request, or ``None`` on failure."""
+    request = urllib.request.Request(_probe_url(url), method='HEAD')
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            response.read(1)
+    except Exception:
+        return None
+    return time.monotonic() - started
+
+
+def _index_order(log=None) -> list[str]:
+    """Indexes ordered by the latency this host actually measured.
+
+    The official index is authoritative and always in the list, but a mirror that
+    answers faster on this machine is tried first; an index that does not carry a
+    pinned requirement is skipped by the resolver, so measured speed decides what
+    is used and availability decides what falls through.  Probes are cached for
+    the life of the process: one environment install resolves several times.
+    """
+    global _PIP_INDEX_ORDER
+    if _PIP_INDEX_ORDER is not None:
+        return _PIP_INDEX_ORDER
+    measured: list[tuple[float, str]] = []
+    for url in (url for _, url in PIP_INDEX_CATALOG):
+        if url not in _PIP_PROBES:
+            _PIP_PROBES[url] = _probe_index(url)
+        latency = _PIP_PROBES[url]
+        if latency is not None:
+            measured.append((latency, url))
+    measured.sort(key=lambda item: item[0])
+    ordered = [url for _, url in measured]
+    if PIP_FALLBACK_INDEX not in ordered:
+        ordered.append(PIP_FALLBACK_INDEX)
+    _PIP_INDEX_ORDER = ordered
+    if log is not None and len(ordered) > 1:
+        _emit(log, 'pip indexes by measured latency: ' + ', '.join(ordered))
+    return ordered
+
+
+def pip_index_catalog(log=None) -> list[dict]:
+    """Every known index with the latency its probe measured on this host."""
+    order = _index_order(log)
+    reachable = {url: latency for url, latency in _PIP_PROBES.items() if latency is not None}
+    position = {url: rank for rank, url in enumerate(order)}
+    rows = []
+    for name, url in PIP_INDEX_CATALOG:
+        latency = _PIP_PROBES.get(url)
+        rows.append({
+            'name': name,
+            'index_url': url,
+            'probe_url': _probe_url(url),
+            'reachable': latency is not None,
+            'latency_ms': None if latency is None else round(latency * 1000),
+            'rank': position.get(url),
+        })
+    rows.sort(key=lambda row: (row['rank'] is None, row['rank'] if row['rank'] is not None else 0))
+    return rows
+
+
+def _pip_index_attempts(log=None) -> list[list[str]]:
+    """Index flags for one pip resolution, best measured link first.
+
+    The process environment cannot silently redirect this: a machine-wide
+    ``pip.ini`` pointing at a regional mirror is a known failure source (mirrors
+    lag, drop pinned wheels, and serve CPU builds where a CUDA wheel was
+    declared), so the installer always names its own index.  ``OPERON_PIP_INDEX``
+    is the only supported override, for hosts without public egress.
+    """
+    declared = os.environ.get('OPERON_PIP_INDEX') or ''
+    if declared:
+        attempts = [['--index-url', declared]]
+        if declared.rstrip('/') != PIP_FALLBACK_INDEX:
+            attempts.append(['--index-url', PIP_FALLBACK_INDEX])
+        return attempts
+    return [['--index-url', url] for url in _index_order(log)]
+
+
+_INDEX_MISS_MARKERS = ('Could not find a version that satisfies',
+                       'No matching distribution found',
+                       'from versions: none')
+
+
+def _index_fallback_worthwhile(message: str) -> bool:
+    """Whether a failure looks like a mirror that does not carry the wheel.
+
+    A mirror can also answer ``403 Client Error: Forbidden`` for the wheel URL
+    itself (the Tsinghua WAF blocks the campus egress path for some files while
+    the index still lists them).  That is a per-index failure, not a missing
+    requirement, so the next index in the measured order has to be tried.
+    """
+    text = str(message)
+    if any(marker in text for marker in _INDEX_MISS_MARKERS):
+        return True
+    return 'Client Error: Forbidden' in text or 'HTTP error 403' in text
+
+
+def _wheel_family(requirement: str) -> str | None:
+    """Operating system a wheel requirement was built for, or None.
+
+    A ``pip_wheels`` entry may name a platform-tagged wheel file (the compiled
+    extensions that PyPI does not serve).  Declarations list one wheel per
+    platform, so the installer has to drop the ones this host cannot load
+    instead of letting pip reject the whole command: a Linux-only
+    ``torch_scatter`` link made ``esm2`` report that a Windows environment had
+    no supported wheel at all.
+    """
+    name = str(requirement).split('#', 1)[0].split('?', 1)[0].rstrip('/').rsplit('/', 1)[-1]
+    if not name.lower().endswith('.whl'):
+        return None
+    tag = name[:-4].split('-')[-1].lower()
+    if not tag or tag == 'any':
+        return None
+    if tag.startswith('win'):
+        return 'windows'
+    if tag.startswith(('manylinux', 'musllinux', 'linux')):
+        return 'linux'
+    if tag.startswith('macosx'):
+        return 'darwin'
+    return None
+
+
+def _host_wheel_family() -> str:
+    if sys.platform == 'win32':
+        return 'windows'
+    if sys.platform == 'darwin':
+        return 'darwin'
+    return 'linux'
+
+
+def _wheel_requirements(wheels: list[str], log) -> list[str]:
+    """Keep only the wheels built for this host; report the skipped ones."""
+    host = _host_wheel_family()
+    kept: list[str] = []
+    for requirement in wheels:
+        family = _wheel_family(requirement)
+        if family is None or family == host:
+            kept.append(requirement)
+        else:
+            _emit(log, f'skipping wheel built for {family}: {requirement}')
+    return kept
+
+
+def _pip_run(command, specs, *, log, env, timeout, progress=None, control=None,
+             stall=None, startup=None, watch=None, flags=()):
+    """Run one pip install, retrying an index miss through the public index."""
+    stall = BUILD_STALL_SECONDS if stall is None else stall
+    startup = PIP_STARTUP_SECONDS if startup is None else startup
+    attempts = _pip_index_attempts(log)
+    if len(attempts) == 1:
+        # A single transient miss (proxy hiccup, index cache warm-up) must not
+        # turn a declared dependency into "no versions", so retry once.
+        attempts = attempts + attempts
+    failure = None
+    for position, extra in enumerate(attempts):
+        try:
+            return _run([*command, *flags, *extra, *PIP_TRUSTED, *specs], log=log, env=env,
+                        timeout=timeout, progress=progress, control=control, stall=stall,
+                        startup=startup, watch=watch)
+        except RuntimeError as error:  # noqa: PERF203 - the retry is the point
+            failure = error
+            if position + 1 == len(attempts) or not _index_fallback_worthwhile(str(error)):
+                raise
+            _emit(log, f'pip index {extra or "configured"} does not carry the requirement: {error}')
+    raise failure
 PIP_TRUSTED = ['--trusted-host', os.environ['OPERON_PIP_TRUSTED_HOST']] if os.environ.get('OPERON_PIP_TRUSTED_HOST') else []
 CONDA_FORGE = 'conda-forge'
 CONDA_BIOCONDA = 'bioconda'
@@ -41,6 +244,12 @@ UNSUPPORTED_HINT = (
 )
 STALL_SECONDS = 60.0
 BUILD_STALL_SECONDS = STALL_SECONDS
+# A transfer makes progress as file growth, not as log lines, so its stall
+# window is wider than a command that talks to the console.
+# A 2.4 GB CUDA wheel over a slow mirror can stall for minutes; a transfer
+# window that trips at three minutes restarts the download instead of
+# finishing it. Fifteen minutes tolerates the gap and still ends a real hang.
+TRANSFER_STALL_SECONDS = 900.0
 # The first line can take a while: pip resolves a large dependency graph before it
 # prints anything, and micromamba unpacks its payload before the first progress bar.
 # Only the silence *after* the command started talking is limited by ``stall``.
@@ -511,7 +720,7 @@ def _gpu_available() -> bool:
     if shutil.which('nvidia-smi') is None:
         return False
     try:
-        probe = subprocess.run(['nvidia-smi', '-L'], capture_output=True, text=True, timeout=20)
+        probe = subprocess.run(['nvidia-smi', '-L'], capture_output=True, text=True, errors='replace', timeout=20)
     except (OSError, subprocess.SubprocessError):
         return False
     return probe.returncode == 0 and 'GPU' in (probe.stdout or '')
@@ -599,14 +808,136 @@ def _process_io(pid):
         return None
 
 
+_WATCH_ENTRY_LIMIT = 20000
+_WATCH_DEPTH = 8
+
+
+def _directory_bytes(path):
+    """Return (total bytes, entry count) below ``path`` within a fixed budget."""
+
+    total = 0
+    entries = 0
+    stack = [(Path(path), 0)]
+    while stack:
+        current, depth = stack.pop()
+        try:
+            for entry in os.scandir(current):
+                entries += 1
+                if entries > _WATCH_ENTRY_LIMIT:
+                    return total, entries
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        total += entry.stat(follow_symlinks=False).st_size
+                    elif depth < _WATCH_DEPTH and entry.is_dir(follow_symlinks=False):
+                        stack.append((Path(entry.path), depth + 1))
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return total, entries
+
+
 def _activity_signature(paths):
+    """Summarise the byte-level progress of files and directories a child writes.
+
+    An entry count alone cannot tell a growing 3 GB download from a stalled one:
+    pip keeps the same temporary files while the payload grows. Summing the bytes
+    below each watched path is what lets the watchdog distinguish "still
+    downloading" from "hung"; the entry count stays as a cheap tie-breaker.
+    """
+
     signature = []
     for path in paths:
         try:
-            signature.append((str(path), len(os.listdir(path))))
+            if not path.exists():
+                signature.append((str(path), -1))
+                continue
+            if path.is_file():
+                stat = path.stat()
+                signature.append((str(path), 'file', stat.st_size, stat.st_mtime_ns))
+                continue
+            size, entries = _directory_bytes(path)
+            signature.append((str(path), 'dir', size, entries))
         except OSError:
-            signature.append((str(path), -1))
+            signature.append((str(path), 'missing', -1, -1))
     return tuple(signature)
+
+
+def _pip_volume_base(command):
+    """Return cache/scratch directories on the environment's own volume.
+
+    ``command[0]`` is the staging interpreter (``<staging>/python.exe`` on
+    Windows, ``<staging>/bin/python`` elsewhere), so the library root and the
+    environment entry are both reachable from it without threading more state
+    through the installer.
+    """
+    try:
+        python = Path(str(command[0]))
+        staging = python.parent if os.name == 'nt' else python.parent.parent
+        environments = staging.parent
+        library = environments.parent
+        if not library.is_dir():
+            return None
+        cache = library / '.pip-cache'
+        cache.mkdir(parents=True, exist_ok=True)
+        return {'cache': cache, 'scratch': staging}
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _ensure_free_space(path, needed_bytes, *, label='installation'):
+    """Fail fast with a clear message instead of an errno-28 deep in pip."""
+    import shutil as _shutil
+    try:
+        free = _shutil.disk_usage(str(path)).free
+    except OSError:
+        return
+    if free < int(needed_bytes):
+        raise EnvironmentError(
+            f'{label} needs about {int(needed_bytes) / 1e9:.1f} GB free, but '
+            f'{path} has {free / 1e9:.1f} GB. Free disk space and prepare the '
+            f'environment again.')
+
+
+def _is_pip(command):
+    names = {Path(str(part)).name.lower().removesuffix('.exe') for part in command}
+    return bool(names & {'pip', 'pip3'})
+
+
+def _pip_progress_environment(command, env):
+    """Give one pip run a private cache and temp directory the watchdog can watch.
+
+    pip reports a download as file growth, never as console output, so a stalled
+    transfer used to look exactly like a healthy one: the process kept writing
+    bytes and the kernel I/O counters kept resetting the watchdog (the esm2 torch
+    download sat that way for forty-five minutes). A directory only this run
+    writes to turns real progress into a cheap signal, and it also bounds what
+    has to be removed afterwards.
+    """
+
+    if not _is_pip(command):
+        return env, [], None
+    volume = _pip_volume_base(command)
+    prepared = dict(env or os.environ)
+    # Keep pip's caches and scratch on the volume that owns the environment.
+    # The old default (the user profile cache) filled a small system drive with
+    # a 2.4 GB CUDA wheel and its extracted copy, so torch installs died with
+    # "No space left on device" while the install volume had hundreds of GB.
+    if volume is not None:
+        scratch = Path(tempfile.mkdtemp(prefix='.pip-tmp-', dir=volume['scratch']))
+    else:
+        scratch = Path(tempfile.mkdtemp(prefix='operon-pip-progress-'))
+    # One shared wheel cache makes a 2.4 GB CUDA wheel download once instead of
+    # once per environment; only the temp directory stays private to this run.
+    cache = Path(os.environ.get('OPERON_PIP_CACHE_DIR')
+                 or (volume['cache'] if volume is not None
+                     else (Path.home() / '.cache' / 'operon' / 'pip')))
+    prepared['PIP_CACHE_DIR'] = str(cache)
+    for name in ('TEMP', 'TMP', 'TMPDIR'):
+        prepared[name] = str(scratch / 'tmp')
+    cache.mkdir(parents=True, exist_ok=True)
+    (scratch / 'tmp').mkdir(parents=True, exist_ok=True)
+    return prepared, [scratch, cache], scratch
 
 
 def _run(argv, *, log, env=None, timeout=3600, progress=None, control=None,
@@ -614,6 +945,12 @@ def _run(argv, *, log, env=None, timeout=3600, progress=None, control=None,
     command = [str(part) for part in argv]
     if control is not None:
         control.check()
+    watched = [Path(item) for item in (watch or ()) if item]
+    scratch = None
+    if not watched:
+        env, watched, scratch = _pip_progress_environment(command, env)
+        if scratch is not None and float(stall or 0.0) >= BUILD_STALL_SECONDS:
+            stall = TRANSFER_STALL_SECONDS
     _emit(log, '$ ' + ' '.join(command))
     if progress is not None:
         progress.update({'command': ' '.join(command)[:400], 'pid': None, 'updated_at': _now()})
@@ -650,6 +987,8 @@ def _run(argv, *, log, env=None, timeout=3600, progress=None, control=None,
                     line = raw.decode('utf-8', 'replace').strip()
                     if not line:
                         continue
+                    if not first_output[0]:
+                        first_output[0] = time.monotonic()
                     chunks.append(line)
                     if progress is not None:
                         _track_line(line, progress)
@@ -667,9 +1006,9 @@ def _run(argv, *, log, env=None, timeout=3600, progress=None, control=None,
 
     reader = threading.Thread(target=drain, name='operon-run-reader', daemon=True)
     reader.start()
-    watched = [Path(item) for item in (watch or ()) if item]
     activity = _activity_signature(watched)
     sampled = time.monotonic()
+    sample_interval = min(5.0, max(0.25, (float(stall) if stall else 5.0) / 4.0))
     sampled_io = [time.monotonic()]
     io_mark = [_process_io(process.pid)]
     try:
@@ -677,13 +1016,13 @@ def _run(argv, *, log, env=None, timeout=3600, progress=None, control=None,
             if control is not None and control.stopped:
                 process.kill()
                 raise Cancelled(f'preparation was cancelled during {" ".join(command[:2])}')
-            if watched and time.monotonic() - sampled > 5.0:
+            if watched and time.monotonic() - sampled > sample_interval:
                 sampled = time.monotonic()
                 current = _activity_signature(watched)
                 if current != activity:
                     activity = current
                     last_output[0] = time.monotonic()
-            if time.monotonic() - sampled_io[0] > 1.0:
+            if not watched and time.monotonic() - sampled_io[0] > 1.0:
                 sampled_io[0] = time.monotonic()
                 current_io = _process_io(process.pid)
                 if current_io is not None:
@@ -692,7 +1031,8 @@ def _run(argv, *, log, env=None, timeout=3600, progress=None, control=None,
                     io_mark[0] = current_io
             waited = time.monotonic() - last_output[0]
             if first_output[0]:
-                limit, what = stall, f'produced no output for {stall:.0f}s'
+                limit, what = stall, (f'made no file progress or output for {stall:.0f}s'
+                                      if watched else f'produced no output for {stall:.0f}s')
             else:
                 grace = STARTUP_SECONDS if startup is None else startup
                 limit, what = grace, f'printed nothing in {grace:.0f}s'
@@ -710,6 +1050,8 @@ def _run(argv, *, log, env=None, timeout=3600, progress=None, control=None,
     finally:
         if control is not None:
             control.process = None
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
     reader.join(timeout=10)
     output = '\n'.join(chunks)
     if progress is not None:
@@ -1001,6 +1343,18 @@ def _mamba_env(directory: Path) -> dict:
     env['CONDA_PKGS_DIRS'] = str(directory / 'packages')
     env.setdefault('HOME', str(directory / 'home'))
     env.setdefault('USERPROFILE', str(directory / 'home'))
+    # micromamba/libmamba negotiate the conda channels on their own and do not
+    # honour NO_PROXY the way pip does.  A desktop proxy left in the launcher
+    # environment made every solve fail with "Could not connect to server ...
+    # over proxy 127.0.0.1" even though conda.anaconda.org was reachable
+    # directly.  Keep the package-facing children off the desktop proxy unless
+    # the site opts in through OPERON_ENV_PROXY.
+    explicit = (env.get('OPERON_ENV_PROXY') or '').strip()
+    for name in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY',
+                 'http_proxy', 'https_proxy', 'all_proxy'):
+        env.pop(name, None)
+        if explicit:
+            env[name] = explicit
     return env
 
 
@@ -1153,9 +1507,9 @@ def apply_patches(directory, entry, log=None) -> list:
             else:
                 updated = current + ('' if not current or current.endswith('\n') else '\n') + content
             target.write_text(updated, encoding='utf-8')
-            applied.append(str(target.relative_to(directory)))
+            applied.append(target.relative_to(directory).as_posix())
             if log is not None:
-                log(f'patched {target.relative_to(directory)}')
+                log(f'patched {target.relative_to(directory).as_posix()}')
     return applied
 
 
@@ -1455,18 +1809,109 @@ def repair_metadata_versions(prefix: Path, log=None) -> int:
     return repaired
 
 
-def _install_torch(entry: dict, command: list, env: dict, log, *, progress=None, control=None) -> None:
-    """Install a CUDA build of torch, falling back to the interpreter default index.
+CUDA_INDEX_BASE = 'https://download.pytorch.org/whl'
 
-    A declaration may point at a regional mirror because the full wheel set is
-    hundreds of megabytes.  Mirrors disappear, and then the pinned version looks
-    unavailable even though the interpreter can still reach its own index, so a
-    failed mirror attempt is retried once without the override.
+
+def _cuda_tag_for(version: str) -> str | None:
+    """CUDA wheel tag (``cu121`` …) matching a torch release, when known."""
+    matched = re.match(r'(\d+)\.(\d+)', str(version).strip())
+    if not matched:
+        return None
+    table = {(2, 3): 'cu121', (2, 4): 'cu124', (2, 5): 'cu124', (2, 6): 'cu124',
+             (2, 7): 'cu126', (2, 8): 'cu128', (2, 9): 'cu128'}
+    return table.get((int(matched[1]), int(matched[2])))
+
+
+def _cuda_index_for(version: str) -> str | None:
+    """Official CUDA wheel index matching a torch release, when it is known."""
+    tag = _cuda_tag_for(version)
+    return f'{CUDA_INDEX_BASE}/{tag}' if tag else None
+
+
+def _serves_cuda(url: str) -> bool:
+    """True when an index publishes CUDA builds of torch."""
+    text = str(url or '').rstrip('/').lower()
+    return bool(re.search(r'/(?:whl|pytorch-wheels)/cu\d+', text)) or 'nvidia' in text
+
+
+def _probe_cuda(url: str, timeout: float = PIP_PROBE_SECONDS) -> float | None:
+    """Latency of the CUDA wheel directory for one tag, or ``None``."""
+    request = urllib.request.Request(f"{url.rstrip('/')}/", method='HEAD')
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            response.read(1)
+    except Exception:
+        return None
+    return time.monotonic() - started
+
+
+def _cuda_index_order(version: str, log=None) -> list[str]:
+    """CUDA wheel roots for one tag, fastest measured mirror first.
+
+    The official PyTorch index is authoritative and always last-resort; every
+    mirror in ``CUDA_INDEX_CATALOG`` is probed for the exact tag, so a host that
+    reaches only one of them still installs a CUDA build instead of silently
+    taking the CPU wheel from PyPI.
+    """
+    tag = _cuda_tag_for(version)
+    if tag is None:
+        raise RuntimeError(f'no CUDA wheel index is known for torch {version or "(unpinned)"}')
+    cached = _CUDA_ORDERS.get(tag)
+    if cached is not None:
+        return cached
+    measured: list[tuple[float, str]] = []
+    for name, base in CUDA_INDEX_CATALOG:
+        url = f'{base}/{tag}'
+        if url not in _CUDA_PROBES:
+            _CUDA_PROBES[url] = _probe_cuda(url)
+        latency = _CUDA_PROBES[url]
+        if latency is not None:
+            measured.append((latency, url))
+    measured.sort(key=lambda item: item[0])
+    ordered = [url for _, url in measured]
+    official = f'{CUDA_INDEX_BASE}/{tag}'
+    if official not in ordered:
+        ordered.append(official)
+    _CUDA_ORDERS[tag] = ordered
+    if log is not None:
+        _emit(log, f'CUDA wheel indexes by measured latency: ' + ', '.join(ordered))
+    return ordered
+
+
+def _install_torch(entry: dict, command: list, env: dict, log, *, progress=None, control=None) -> None:
+    """Install torch from a CUDA wheel index when the environment asks for CUDA.
+
+    A GPU environment must not end up with the CPU build that a PyPI mirror
+    happens to serve, so a declared mirror that does not carry CUDA wheels is
+    skipped instead of attempted, and the fallback is the official CUDA index
+    rather than the interpreter default.  CPU environments keep the older
+    behaviour: declared index first, then one retry on the public index.
     """
     version = str(entry.get('torch_version') or '').strip()
     target = f'torch=={version}' if version else 'torch'
     index = str(entry.get('torch_index_url') or '').strip()
-    attempts = ([['--index-url', index]] if index else []) + [[]]
+    cuda = bool(entry.get('torch_cuda'))
+    attempts: list[list[str]] = []
+    if cuda:
+        if index and _serves_cuda(index):
+            attempts.append(['--index-url', index])
+        elif index and log is not None:
+            log(f'torch index {index} does not carry CUDA builds; probing CUDA wheel mirrors')
+        for url in _cuda_index_order(version, log):
+            if all(url not in item for item in attempts):
+                attempts.append(['--index-url', url])
+        if not attempts:
+            raise RuntimeError(f'no CUDA wheel index is known for torch {version or "(unpinned)"}')
+    else:
+        if index:
+            attempts.append(['--index-url', index])
+        for url in _index_order(log):
+            if index and index.rstrip('/') == url:
+                continue
+            attempts.append(['--index-url', url])
+        if not attempts:
+            attempts.append([])
     failure = None
     for position, extra in enumerate(attempts):
         try:
@@ -1480,10 +1925,84 @@ def _install_torch(entry: dict, command: list, env: dict, log, *, progress=None,
             if log is not None:
                 log(f'torch install through {index or "the default index"} failed: {error}')
     if failure is not None:
+        if cuda:
+            raise RuntimeError(
+                f'CUDA build of torch {version or "(unpinned)"} could not be installed: '
+                f'{failure}') from failure
         raise failure
 
 
+def _conda_spec_name(spec: str) -> str:
+    """Package name of a conda spec such as ``fpocket>=3.1`` or ``bwa=0.7.18``."""
+    return re.split(r"[<>=!\s]", str(spec).strip(), maxsplit=1)[0].lower()
+
+
+def _unavailable_conda(message: str, packages) -> list[str]:
+    """Declared packages this platform has no conda build for.
+
+    Cross-platform manifests declare tools that only exist for linux-64 (for
+    example fpocket).  libmamba reports each one as ``<name> ... does not exist
+    (perhaps a typo or a missing channel)``; skipping just those packages keeps
+    the rest of the environment usable on Windows instead of failing the whole
+    preparation.
+    """
+    text = str(message)
+    reported = set()
+    marker = "找不到这些 conda 包："
+    if marker in text:
+        listed = text.split(marker, 1)[1].split("。", 1)[0]
+        for name in listed.replace("，", "、").split("、"):
+            if name.strip():
+                reported.add(_conda_spec_name(name))
+    if "does not exist" not in text and not reported:
+        return []
+    for line in text.splitlines():
+        if "does not exist" not in line:
+            continue
+        tail = line.split("\u2500")[-1].strip()
+        if not tail:
+            continue
+        reported.add(_conda_spec_name(tail.split()[0]))
+    known = {_conda_spec_name(spec): spec for spec in packages}
+    return [known[name] for name in known if name in reported]
+
+
+def _install_conda_packages(entry, staging, log, root, progress, control, mamba):
+    """Install the environment's conda packages, dropping platform-only ones."""
+    remaining = list(entry.get("conda_packages") or [])
+    skipped: list[str] = []
+    for _attempt in range(4):
+        if not remaining:
+            break
+        try:
+            _run([mamba, '--no-rc', 'install', '-y', '-p', staging, *_conda_flags(entry),
+                  '--strict-channel-priority', *remaining], log=log, env=_mamba_env(base(root)),
+                 timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
+                 startup=CONDA_STARTUP_SECONDS, watch=[base(root), staging, _mamba_cache(root)])
+            remaining = []
+            break
+        except RuntimeError as error:
+            unavailable = _unavailable_conda(error, remaining)
+            if not unavailable:
+                raise
+            skipped.extend(unavailable)
+            remaining = [spec for spec in remaining if spec not in unavailable]
+            _emit(log, 'conda packages have no build for this platform: ' + ', '.join(unavailable))
+    if skipped:
+        try:
+            (Path(staging) / '.operon-conda-skipped.json').write_text(
+                json.dumps(sorted(skipped), indent=1), encoding='utf-8')
+        except OSError:
+            pass
+    return skipped
+
+
 def _install(entry: dict, staging: Path, log, root=None, progress=None, control=None):
+    # A CUDA torch wheel plus its extracted copy is around 7 GB; refusing up
+    # front beats a half-written environment and an errno 28 the user cannot
+    # interpret.
+    needed = 9 * 1024 ** 3 if entry.get('torch_cuda') else 4 * 1024 ** 3
+    _ensure_free_space(staging, needed, label=f"environment '{entry.get('name') or entry.get('id') or 'unknown'}'")
     python = _python(staging)
     # Use the extended prefix only for pip filesystem writes. Keep the actual
     # interpreter and DLL lookup paths native (the retained 5.1.9 loader fix).
@@ -1492,16 +2011,13 @@ def _install(entry: dict, staging: Path, log, root=None, progress=None, control=
     direct = entry.get('pip_pypi') or []
     # Base build tooling must exist before any source build or `--no-build-isolation` install.
     # `pkg_resources` ships with setuptools below 81; some packages (pdbfixer) still import it.
-    _run([*install, *PIP_TRANSFER, '--no-input', *PIP_INDEX, *PIP_TRUSTED,
-          'setuptools>=68,<81', 'wheel'], log=log, timeout=900, env=_pip_env(python),
-         startup=PIP_STARTUP_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS)
+    _pip_run(install, ['setuptools>=68,<81', 'wheel'], flags=(*PIP_TRANSFER, '--no-input'),
+             log=log, timeout=900, env=_pip_env(python), startup=PIP_STARTUP_SECONDS,
+             progress=progress, control=control, stall=BUILD_STALL_SECONDS)
     conda_packages = entry.get('conda_packages') or []
     if conda_packages:
         mamba = _micromamba(base(root), log, control)
-        _run([mamba, '--no-rc', 'install', '-y', '-p', staging, *_conda_flags(entry),
-              '--strict-channel-priority', *conda_packages], log=log, env=_mamba_env(base(root)),
-             timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
-             startup=CONDA_STARTUP_SECONDS, watch=[base(root), staging, _mamba_cache(root)])
+        _install_conda_packages(entry, staging, log, root, progress, control, mamba)
         repair_metadata_versions(staging, log)
     if entry.get('torch_cpu'):
         _run([*install, *PIP_TRANSFER, 'torch',
@@ -1510,37 +2026,37 @@ def _install(entry: dict, staging: Path, log, root=None, progress=None, control=
     if entry.get('torch_cuda'):
         _install_torch(entry, install, _pip_env(python), log, progress=progress, control=control)
     if direct:
-        _run([*install, *PIP_TRANSFER, *PIP_INDEX, *PIP_TRUSTED, *direct], log=log,
-             timeout=PIP_TRANSFER_SECONDS, progress=progress, control=control,
-             stall=BUILD_STALL_SECONDS, env=_pip_env(python), startup=PIP_STARTUP_SECONDS,
-             watch=[base(root), staging])
-    wheels = entry.get('pip_wheels') or []
+        _pip_run(install, direct, flags=tuple(PIP_TRANSFER), log=log,
+                 timeout=PIP_TRANSFER_SECONDS, progress=progress, control=control,
+                 stall=BUILD_STALL_SECONDS, env=_pip_env(python), startup=PIP_STARTUP_SECONDS,
+                 watch=[base(root), staging])
+    wheels = _wheel_requirements(entry.get('pip_wheels') or [], log)
     if wheels:
-        _run([*install, *PIP_TRANSFER, '--only-binary=:all:', *PIP_INDEX, *PIP_TRUSTED, *wheels],
-             log=log, timeout=PIP_TRANSFER_SECONDS, progress=progress, control=control,
-             stall=BUILD_STALL_SECONDS, env=_pip_env(python), startup=PIP_STARTUP_SECONDS,
-             watch=[base(root), staging])
+        _pip_run(install, wheels, flags=(*PIP_TRANSFER, '--only-binary=:all:'), log=log,
+                 timeout=PIP_TRANSFER_SECONDS, progress=progress, control=control,
+                 stall=BUILD_STALL_SECONDS, env=_pip_env(python), startup=PIP_STARTUP_SECONDS,
+                 watch=[base(root), staging])
     requirements = entry.get('requirements') or []
     if requirements:
-        _run([*install, *PIP_TRANSFER, '--prefer-binary', *PIP_INDEX, *PIP_TRUSTED, *requirements],
-             log=log, timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
-             env=_pip_env(python), startup=PIP_STARTUP_SECONDS)
+        _pip_run(install, requirements, flags=(*PIP_TRANSFER, '--prefer-binary'), log=log,
+                 timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
+                 env=_pip_env(python), startup=PIP_STARTUP_SECONDS)
     best_effort = entry.get('best_effort') or []
     if best_effort:
         # Declared, attempted, and reported, but never fatal: these are the
         # modules that need a compiler the host may not have.
         _attempt_best_effort(
             best_effort,
-            lambda requirement: _run(
-                [*install, *PIP_TRANSFER, '--prefer-binary', *PIP_INDEX, *PIP_TRUSTED, requirement],
+            lambda requirement: _pip_run(
+                install, [requirement], flags=(*PIP_TRANSFER, '--prefer-binary'),
                 log=log, timeout=TRANSFER_SECONDS, progress=progress, control=control,
                 stall=BUILD_STALL_SECONDS, env=_pip_env(python), startup=PIP_STARTUP_SECONDS),
             log)
     no_deps = entry.get('no_deps') or []
     if no_deps:
-        _run([*install, *PIP_TRANSFER, '--no-deps', *PIP_INDEX, *PIP_TRUSTED, *no_deps], log=log,
-             timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
-             env=_pip_env(python), startup=PIP_STARTUP_SECONDS)
+        _pip_run(install, no_deps, flags=(*PIP_TRANSFER, '--no-deps'), log=log,
+                 timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
+                 env=_pip_env(python), startup=PIP_STARTUP_SECONDS)
     no_build = entry.get('no_build_isolation') or []
     if no_build:
         # A source build that runs inside the environment must not resolve its own
@@ -1556,12 +2072,73 @@ def _install(entry: dict, staging: Path, log, root=None, progress=None, control=
              env=_pip_env(python, entry.get('build_env')), startup=PIP_STARTUP_SECONDS)
 
 
+# Package hosts the environment installers talk to directly.  A desktop proxy is
+# configured for the update and library channels (GitHub), and applies to every
+# child process, so pip and conda inherited it and a proxy that blocks
+# download.pytorch.org answered ``Tunnel connection failed: 403 Forbidden`` for
+# every CUDA wheel.  Package managers reach these hosts on their own.
+_PACKAGE_HOSTS = (
+    'pypi.org', 'files.pythonhosted.org', 'download.pytorch.org',
+    'download-r2.pytorch.org', 'storage.googleapis.com', 'mirrors.aliyun.com',
+    'pypi.tuna.tsinghua.edu.cn', 'mirrors.cloud.tencent.com',
+    'mirrors.huaweicloud.com', 'repo.anaconda.com', 'conda.anaconda.org',
+    'anaconda.org', 'conda-forge.org',
+)
+# The CUDA wheel index redirects to download-r2.pytorch.org and the mirrors
+# hand out their own CDN host names, so whole suffixes are bypassed as well.
+_PACKAGE_SUFFIXES = (
+    'pytorch.org', 'pythonhosted.org', 'googleapis.com', 'aliyun.com',
+    'tuna.tsinghua.edu.cn', 'tencent.com', 'huaweicloud.com', 'anaconda.org',
+    'conda-forge.org', 'pyg.org',
+)
+
+
+def _package_no_proxy(env: dict[str, str]) -> None:
+    """Keep the desktop proxy out of package downloads for this interpreter.
+
+    ``OPERON_ENV_PROXY`` opts an installation back in (an offline site whose
+    only route to the internet is the desktop proxy); otherwise the package
+    hosts bypass it.
+    """
+    explicit = (env.get('OPERON_ENV_PROXY') or os.environ.get('OPERON_ENV_PROXY') or '').strip()
+    if explicit:
+        for name in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY',
+                     'http_proxy', 'https_proxy', 'all_proxy'):
+            env[name] = explicit
+        return
+    proxies = ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY',
+               'http_proxy', 'https_proxy', 'all_proxy')
+    if not any(env.get(name) for name in proxies):
+        return
+    current = [item.strip() for item in
+               (env.get('NO_PROXY') or env.get('no_proxy') or '').split(',') if item.strip()]
+    extra = [*_PACKAGE_HOSTS, *(f'.{suffix}' for suffix in _PACKAGE_SUFFIXES)]
+    merged = list(dict.fromkeys([*current, *extra]))
+    value = ','.join(merged)
+    env['NO_PROXY'] = value
+    env['no_proxy'] = value
+
+
 def _probe_environment(python: Path) -> dict[str, str]:
+    """The environment one environment-own interpreter needs.
+
+    The launcher may carry ``PYTHONHOME``/``PYTHONPATH``/``PYTHONSTARTUP`` for the
+    application runtime.  Inheriting them makes the environment's interpreter load
+    the runtime's modules (and therefore the runtime's compiled wheels), so a
+    conda environment reported ``WinError 126`` while loading a torch build that
+    was never installed into it.  Only OS/DLL settings travel; module resolution
+    belongs to the target interpreter.  ``Scripts`` sits on PATH because the pip
+    console entry points of a conda environment link their DLLs from there.
+    """
     env = os.environ.copy()
+    for name in ('PYTHONHOME', 'PYTHONPATH', 'PYTHONSTARTUP', 'PYTHONUSERBASE'):
+        env.pop(name, None)
+    env['PYTHONNOUSERSITE'] = '1'
     base = python.parent.parent if python.parent.name.lower() in {'scripts', 'bin'} else python.parent
-    folders = [python.parent, base, base / 'Library' / 'bin', base / 'bin']
+    folders = [python.parent, base, base / 'Scripts', base / 'Library' / 'bin', base / 'bin']
     env['PATH'] = os.pathsep.join(
         [*(str(item) for item in folders if item.is_dir()), env.get('PATH', '')])
+    _package_no_proxy(env)
     return env
 
 
@@ -1678,6 +2255,11 @@ def _inherited_site_packages(location: str):
     base interpreter.  Reporting those as missing made a finished environment look
     incomplete and kept it out of the ready set forever.
     """
+    # A conda prefix reports its own packages through ``conda-meta``; only a venv
+    # can inherit site-packages, and a leftover pyvenv.cfg must never widen the
+    # scan of a conda environment to the application runtime.
+    if (Path(location) / 'conda-meta').is_dir():
+        return None
     try:
         text = (Path(location) / 'pyvenv.cfg').read_text(encoding='utf-8', errors='replace')
     except OSError:
@@ -1694,9 +2276,15 @@ def _inherited_site_packages(location: str):
             home = value
     if not inherited or not home:
         return None
-    prefix = Path(home).parent
-    candidates = [prefix / 'Lib' / 'site-packages']
-    candidates.extend(sorted(prefix.glob('lib/python*/site-packages')))
+    # Windows venvs record the directory that holds python.exe (``...\\runtime\\python``),
+    # while POSIX venvs record ``.../bin``.  Only deriving the parent directory
+    # made every Windows ``--system-site-packages`` venv look empty, so a finished
+    # environment could never leave "6 of 8 declared dependencies are installed".
+    roots = [Path(home), Path(home).parent]
+    candidates = []
+    for root in roots:
+        candidates.append(root / 'Lib' / 'site-packages')
+        candidates.extend(sorted(root.glob('lib/python*/site-packages')))
     for candidate in candidates:
         if candidate.is_dir():
             return candidate
@@ -1817,9 +2405,30 @@ def dependency_installed(row: dict, location: str) -> bool:
     return False
 
 
+def _skipped_conda(location: str) -> set:
+    """Conda specs the installer recorded as having no build for this platform."""
+    if not location:
+        return set()
+    try:
+        data = json.loads((Path(location) / '.operon-conda-skipped.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return set()
+    return {str(item) for item in data if item} if isinstance(data, list) else set()
+
+
 def dependency_status(entry, location: str):
     rows = dependency_rows(entry)
-    flags = [{**row, 'installed': bool(location) and dependency_installed(row, location)} for row in rows]
+    skipped = _skipped_conda(location)
+    flags = []
+    for row in rows:
+        flag = {**row, 'installed': bool(location) and dependency_installed(row, location)}
+        if not flag['installed'] and row.get('kind') == 'conda' and str(row.get('name')) in skipped:
+            # A package with no build for this platform was skipped on purpose at
+            # install time; counting it as missing left the environment stuck on
+            # "incomplete" even though everything declared for this platform works.
+            flag['optional'] = True
+            flag['skipped'] = 'no build for this platform'
+        flags.append(flag)
     installed = sum(1 for flag in flags if flag['installed'])
     return installed, len(rows), flags
 
@@ -1888,7 +2497,11 @@ def _install_dependency(name: str, kind: str, requirement: str, root=None, log=N
         _run([mamba, '--no-rc', 'install', '-y', '-p', str(final), *_conda_flags([requirement]),
               '--strict-channel-priority', requirement],
              log=note, env=_mamba_env(base(root)), timeout=TRANSFER_SECONDS, control=control,
-             startup=CONDA_STARTUP_SECONDS, watch=[base(root), final, _mamba_cache(root)])
+             # A conda solve can stay silent for minutes while libmamba walks
+             # the dependency graph; it writes no watched file in that time, so
+             # the short transfer stall killed installs that were working.
+             stall=CONDA_STARTUP_SECONDS, startup=CONDA_STARTUP_SECONDS,
+             watch=[base(root), final, _mamba_cache(root)])
     else:
         python = _python(final)
         prefix = _pip_prefix(final)
@@ -1898,10 +2511,10 @@ def _install_dependency(name: str, kind: str, requirement: str, root=None, log=N
         extra = ['--prefer-binary'] if kind == 'requirements' else []
         if kind == 'pip_wheels':
             extra = ['--only-binary=:all:']
-        _run([python, '-X', 'utf8', '-m', 'pip', 'install', *prefix, *PIP_TRANSFER,
-              *(flags or []), *(extra or []), *PIP_INDEX, *PIP_TRUSTED, requirement],
-             log=note, timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
-             env=_pip_env(python), startup=PIP_STARTUP_SECONDS)
+        _pip_run([python, '-X', 'utf8', '-m', 'pip', 'install', *prefix], [requirement],
+                 flags=(*PIP_TRANSFER, *(flags or []), *(extra or [])), log=note,
+                 timeout=TRANSFER_SECONDS, progress=progress, control=control,
+                 stall=BUILD_STALL_SECONDS, env=_pip_env(python), startup=PIP_STARTUP_SECONDS)
     progress['phase'] = 'complete'
     progress['detail'] = f'installed {requirement}'
     progress['updated_at'] = _now()

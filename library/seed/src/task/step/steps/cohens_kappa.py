@@ -22,7 +22,7 @@ class CohensKappaStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'cohens_kappa',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'operator',
      'title': "Cohen's kappa",
      'category': 'Statistics',
@@ -57,12 +57,26 @@ class CohensKappaStep(Step):
             raise StepError("cohens_kappa: the contingency table must be square")
         if np.any(data < 0):
             raise StepError("cohens_kappa: cell counts must be non-negative")
-        weights = ctx.step_params.get("weights", "none")
-        result = cohens_kappa(
-            data,
-            weights=None if weights == "none" else weights,
-            return_results=True,
-        )
+        weights = str(ctx.step_params.get("weights", "none"))
+        if weights not in {"none", "linear", "quadratic"}:
+            raise StepError(
+                f"cohens_kappa: weights must be 'none', 'linear' or 'quadratic', got {weights!r}"
+            )
+        n_categories = int(data.shape[0])
+        if weights == "none":
+            result = cohens_kappa(data, return_results=True)
+        else:
+            # 'linear' / 'quadratic' are metric names, not ndarray weights.  Passing
+            # a name straight through made statsmodels try float('linear'); passing a
+            # hand-built matrix silently inverted the weighting, because statsmodels
+            # interprets a 2-D array as disagreement weights.  The continuous-score
+            # form (``wt`` plus 1-D scores) implements the Fleiss-Cohen definition.
+            result = cohens_kappa(
+                data,
+                wt=weights,
+                weights=np.arange(n_categories, dtype=np.float64),
+                return_results=True,
+            )
         rows_out = [
             result.kappa, result.std_kappa, result.z_value, result.pvalue_two_sided,
             result.kappa_low, result.kappa_upp,

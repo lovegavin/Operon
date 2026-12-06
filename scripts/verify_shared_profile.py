@@ -33,7 +33,7 @@ def main():
     startup.wShowWindow = 0
 
     def command(args):
-        result = subprocess.run(args, cwd=unrelated, env=env, capture_output=True, text=True,
+        result = subprocess.run(args, cwd=unrelated, env=env, capture_output=True, text=True, errors='replace',
                                 encoding="utf-8", startupinfo=startup, timeout=90)
         assert result.returncode == 0, result.stdout + result.stderr
         return result.stdout

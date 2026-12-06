@@ -24,7 +24,7 @@ class EsmEmbeddingStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
         'id': 'esm_embedding',
-        'version': '1.0.0',
+        'version': '1.0.1',
         'kind': 'operator',
         'title': 'ESM embeddings',
         'description': (
@@ -121,6 +121,9 @@ class EsmEmbeddingStep(Step):
                 },
             },
             info={
+                # Downstream probes (linear/mlp) declare missing_code as a
+                # required input info field; embeddings carry no missing values.
+                "missing_code": np.nan,
                 "model_path": str(params.get("model_path", "")),
                 "device": device,
                 "embedding_dim": width,

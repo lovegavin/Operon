@@ -39,20 +39,63 @@ def read_chrom_sizes(path):
     return sizes
 
 
+def _column_index(columns, width):
+    """Return the geometry column indices for one pairs record."""
+
+    if columns:
+        names = [name.strip().lower() for name in columns]
+        try:
+            return {
+                "chrom1": names.index("chrom1"),
+                "pos1": names.index("pos1"),
+                "chrom2": names.index("chrom2"),
+                "pos2": names.index("pos2"),
+            }
+        except ValueError:
+            pass
+    if width >= 7:
+        # 4DN pairs: readID chrom1 pos1 chrom2 pos2 strand1 strand2 ...
+        return {"chrom1": 1, "pos1": 2, "chrom2": 3, "pos2": 4}
+    if width == 6:
+        # Juicebox pairs: chrom1 pos1 strand1 chrom2 pos2 strand2
+        return {"chrom1": 0, "pos1": 1, "chrom2": 3, "pos2": 4}
+    raise StepError(
+        "pairs: cannot determine the column layout; expected a '#columns:' "
+        f"header or six/seben-column records, got {width} fields"
+    )
+
+
 def iter_pairs(path, max_pairs=0):
+    """Yield ``chrom1, pos1, chrom2, pos2`` for each pair record.
+
+    The 4DN pairs format starts every record with ``readID`` and interleaves
+    the two loci (``chrom1 pos1 chrom2 pos2``), while Juicebox-style files put
+    the first strand right after ``pos1``.  The layout is therefore taken from
+    the ``#columns:`` header when present, and otherwise inferred from the
+    record width.
+    """
+
     seen = 0
+    columns = None
     with open_text(path) as handle:
-        for line in handle:
+        for number, line in enumerate(handle, 1):
             if line.startswith("#"):
+                if line.startswith("#columns:"):
+                    columns = line.split(":", 1)[1].split()
                 continue
             fields = line.split()
             if len(fields) < 6:
                 continue
-            chrom1, pos1, _strand1, chrom2, pos2, _strand2 = fields[:6]
+            index = _column_index(columns, len(fields))
             try:
-                pos1, pos2 = int(pos1), int(pos2)
-            except ValueError:
-                continue
+                chrom1 = fields[index["chrom1"]]
+                chrom2 = fields[index["chrom2"]]
+                pos1 = int(fields[index["pos1"]])
+                pos2 = int(fields[index["pos2"]])
+            except (IndexError, ValueError) as exc:
+                raise StepError(
+                    f"pairs: line {number} does not match the column layout: {line.strip()!r}"
+                ) from exc
             seen += 1
             yield chrom1, pos1, chrom2, pos2
             if max_pairs and seen >= max_pairs:

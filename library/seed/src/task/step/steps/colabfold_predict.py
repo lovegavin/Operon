@@ -329,8 +329,16 @@ def predict(
         )
     structure = rank_pdb(outdir)
     if structure is None:
+        log_tail = ""
+        log_path = outdir / "log.txt"
+        if log_path.is_file():
+            try:
+                log_tail = log_path.read_text(encoding="utf-8", errors="replace").strip()[-1500:]
+            except OSError:
+                log_tail = ""
+        detail = f": {log_tail}" if log_tail else "; no log.txt was written"
         raise StepError(
-            f"colabfold_predict: the predictor produced no rank-001 structure under {outdir}"
+            f"colabfold_predict: the predictor produced no rank-001 structure under {outdir}{detail}"
         )
     scores = sorted(outdir.glob("*scores_rank_001*.json"))
     return structure, scores[0] if scores else None

@@ -15,6 +15,8 @@ from copy import deepcopy
 import json
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -408,7 +410,7 @@ def _entry(document: dict, digest: str, label: str, library_name: str,
     }
 
 
-def _conflicts(libraries: dict, label: str, library_name: str,
+def _conflicts(libraries: dict, label: str, library_name: str, library_version: str,
                identifiers: list[str], package_names: list[str],
                modules: list[str]) -> list[dict]:
     conflicts = []
@@ -416,6 +418,10 @@ def _conflicts(libraries: dict, label: str, library_name: str,
         if other == label:
             continue
         if record.get("library_name", "main") == library_name:
+            # A different version of the same library replaces the installed one;
+            # only an identical version is a genuine duplicate.
+            if str(record.get("library_version") or "") != library_version:
+                continue
             conflicts.append({"kind": "library", "id": library_name, "library": other})
             continue
         known = set(record.get("identifiers") or [])
@@ -431,6 +437,12 @@ def _conflicts(libraries: dict, label: str, library_name: str,
             if module in known_modules:
                 conflicts.append({"kind": "module", "id": module, "library": other})
     return conflicts[:24]
+
+
+def _remove_library_dirs(manager, labels) -> None:
+    """Drop stored archives and manifests of a superseded library version."""
+    for label in labels:
+        shutil.rmtree(Path(manager.directory) / "libraries" / label, ignore_errors=True)
 
 
 def _write_library_manifest(manager, label: str, document: dict) -> None:
@@ -464,11 +476,28 @@ def _write_branch_environments(manager, label: str, values: dict) -> None:
     )
 
 
+def _branch_labels(manager) -> set[str]:
+    """Return the branch labels the installed state knows about.
+
+    ``libraries/`` can also contain directories left behind by releases that
+    were superseded or by legacy installs that this profile no longer records.
+    Those declarations must not take part in environment merging: a stale
+    branch would otherwise veto installing the library that replaces it.
+    """
+
+    try:
+        state = manager.state() or {}
+    except Exception:  # a damaged state still lets the install continue
+        return set()
+    return set(_libraries(state if isinstance(state, dict) else {}))
+
+
 def _merged_environments(manager, label: str, values: dict) -> dict:
     merged = {}
     base = Path(manager.directory) / "libraries"
+    known = _branch_labels(manager)
     for path in sorted(base.glob("*/environments.json")):
-        if path.parent.name == label:
+        if path.parent.name == label or path.parent.name not in known:
             continue
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
@@ -490,10 +519,13 @@ def _merged_environments(manager, label: str, values: dict) -> dict:
     return merged
 
 
-def _compose_environments(manager) -> dict:
+def _compose_environments(manager, keep=()) -> dict:
     merged = {}
     base = Path(manager.directory) / "libraries"
+    known = _branch_labels(manager) | set(keep)
     for path in sorted(base.glob("*/environments.json")):
+        if path.parent.name not in known:
+            continue
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
@@ -677,10 +709,170 @@ def _store_library_archive(manager, source: Path, label: str, digest: str) -> Pa
         return None
 
 
+_SHARED_SKIP = {
+    "numpy", "scipy", "pandas", "matplotlib", "sklearn", "statsmodels", "h5py",
+    "pydantic", "yaml", "requests", "operator", "pathlib", "json", "csv",
+}
+
+# Import names whose distribution name differs.  Descriptors carry the app
+# dependency name (``umap-learn>=0.5``) next to the module they import
+# (``umap``); without this table the requirement fell back to the module name
+# and pip reported "No matching distribution found for umap".
+_SHARED_ALIASES = {
+    "Bio": "biopython",
+    "RNA": "ViennaRNA",
+    "umap": "umap-learn",
+    "esm": "fair-esm",
+    "CV": "opencv-python",
+    "cv2": "opencv-python",
+    "PIL": "Pillow",
+    "yaml": "PyYAML",
+    "sklearn": "scikit-learn",
+    "bed_reader": "bed-reader",
+    "bgen_reader": "bgen-reader",
+    "pysam": "pysam",
+}
+
+
+def _shared_name(value: str) -> str:
+    """PEP 503-style project name for a module or requirement fragment."""
+    head = re.split(r"[<>=!~\[]", value, 1)[0].strip()
+    return re.sub(r"[-_.]+", "-", head).lower()
+
+
+def _shared_dependency_specs(descriptors: list[dict]) -> dict[str, str]:
+    """Map importable module name -> pip requirement for shared-mode code."""
+    specs: dict[str, str] = {}
+    for descriptor in descriptors:
+        execution = descriptor.get("execution") or {}
+        if str(execution.get("mode") or "") != "shared":
+            continue
+        dependencies = [str(item) for item in descriptor.get("dependencies") or []]
+        imports = [str(item) for item in descriptor.get("dependency_imports") or []]
+        for module in imports:
+            root = module.split(".")[0]
+            if not root or root in _SHARED_SKIP or root in specs:
+                continue
+            match = next(
+                (item for item in dependencies
+                 if _shared_name(item) == _shared_name(root)),
+                None,
+            )
+            if match is None:
+                alias = _SHARED_ALIASES.get(root)
+                if alias:
+                    match = next(
+                        (item for item in dependencies
+                         if _shared_name(item) == _shared_name(alias)),
+                        None,
+                    )
+                    specs[root] = match or alias
+                    continue
+            specs[root] = match or root
+    return specs
+
+
+def _reported(shared: dict) -> dict | None:
+    """Only surface shared-dependency work when something actually happened."""
+    if any(shared.get(key) for key in ("installed", "failed", "present")):
+        return shared
+    return None
+
+
+def _ensure_shared_dependencies(descriptors: list[dict]) -> dict:
+    """Provision imports that shared-mode descriptors expect in this process.
+
+    Readers declared with ``execution.mode = "shared"`` run inside the desktop
+    or the remote-server process, so their imports must exist in this
+    interpreter.  Missing ones are installed from PyPI once, at library install
+    time, and the outcome is reported instead of failing lazily at run time.
+    """
+    import importlib
+
+    specs = _shared_dependency_specs(descriptors)
+    missing: list[tuple[str, str]] = []
+    present: list[str] = []
+    for module, spec in specs.items():
+        try:
+            importlib.import_module(module)
+        except Exception:
+            missing.append((module, spec))
+        else:
+            present.append(module)
+    report: dict = {"present": sorted(present), "installed": [], "failed": []}
+    if not missing:
+        return report
+    requirements = sorted({spec for _, spec in missing})
+
+    def _attempt(specs: list[str], source: str | None):
+        command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                   "--no-input", *specs]
+        if source:
+            command.extend(["--index-url", source])
+        try:
+            return subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=1800)
+        except Exception:  # pragma: no cover - environment dependent
+            return None
+
+    def _missing_modules(items):
+        still = []
+        for module, spec in items:
+            importlib.invalidate_caches()
+            try:
+                importlib.import_module(module)
+            except Exception:
+                still.append((module, spec))
+            else:
+                if module not in report["installed"]:
+                    report["installed"].append(module)
+        return still
+
+    # Some private or regional package mirrors lag behind PyPI (bed-reader,
+    # pgenlib and bgen-reader are examples); one unsatisfiable requirement also
+    # aborts a batched install, so fall back to per-requirement attempts.
+    sources: list[str | None] = [None, "https://pypi.org/simple"]
+    remaining = requirement_items = [(m, s_) for m, s_ in missing]
+    for source in sources:
+        if not remaining:
+            break
+        _attempt(sorted({spec for _, spec in remaining}), source)
+        remaining = _missing_modules(remaining)
+    if remaining:
+        unresolved: list[tuple[str, str]] = []
+        for module, spec in list(remaining):
+            success = False
+            last_detail = ""
+            attempted: list[str] = []
+            for source in sources:
+                completed = _attempt([spec], source)
+                if source:
+                    attempted.append(source)
+                if completed is not None:
+                    lines = ((completed.stderr or completed.stdout) or "").strip().splitlines()
+                    if lines:
+                        last_detail = lines[-1]
+                if not _missing_modules([(module, spec)]):
+                    success = True
+                    break
+            if not success:
+                unresolved.append((module, spec))
+                report["failed"].append({
+                    "import": module,
+                    "requirement": spec,
+                    "error": f"ModuleNotFoundError: No module named '{module}'",
+                    "pip": last_detail,
+                    "sources": attempted,
+                })
+        remaining = unresolved
+    return report
+
+
+
 def _result(document: dict, *, label: str, libraries: list[str],
-            installed: bool, idempotent: bool) -> dict:
+            installed: bool, idempotent: bool,
+            shared_dependencies: dict | None = None) -> dict:
     descriptors = sum(len(package["entry_points"]) for package in document["packages"])
-    return {
+    result = {
         "library": label,
         "libraries": libraries,
         "library_version": document["library_version"],
@@ -689,6 +881,9 @@ def _result(document: dict, *, label: str, libraries: list[str],
         "installed": installed,
         "idempotent": idempotent,
     }
+    if shared_dependencies is not None:
+        result["shared_dependencies"] = shared_dependencies
+    return result
 
 
 def install_library(manager, path, *, name: str | None = None,
@@ -720,12 +915,22 @@ def install_library(manager, path, *, name: str | None = None,
                 for module in _wheel_modules(inspected["directory"] / package["wheel"])
             })
             conflicts = _conflicts(
-                libraries, label, library_name, identifiers, package_names, modules
+                libraries, label, library_name, str(document["library_version"]),
+                identifiers, package_names, modules,
             )
             if conflicts:
                 raise LibraryConflict(conflicts)
-            _merged_environments(manager, label, environment_values)
             previous = libraries.get(label) or {}
+            superseded = sorted(
+                other for other, record in libraries.items()
+                if other != label and record.get("library_name", "main") == library_name
+            )
+            if superseded:
+                libraries = {
+                    other: record for other, record in libraries.items()
+                    if other not in superseded
+                }
+            _merged_environments(manager, label, environment_values)
             archive = _store_library_archive(manager, source, label, digest)
             entry = _entry(document, digest, label, library_name, package_names,
                            modules, identifiers, archive, previous.get("installed_at"))
@@ -740,11 +945,14 @@ def install_library(manager, path, *, name: str | None = None,
                 )
                 _write_library_manifest(manager, label, document)
                 _write_branch_environments(manager, label, environment_values)
-                _compose_environments(manager)
+                _compose_environments(manager, keep=(label,))
                 manager._publish(current)
                 _write_operator_metadata(manager, current)
+                _remove_library_dirs(manager, superseded)
+                shared = _ensure_shared_dependencies(current.get("descriptors", []))
                 return _result(document, label=label, libraries=sorted(libraries),
-                               installed=False, idempotent=True)
+                               installed=False, idempotent=True,
+                               shared_dependencies=_reported(shared))
 
             base = deepcopy(current)
             base["descriptors"] = [
@@ -789,11 +997,14 @@ def install_library(manager, path, *, name: str | None = None,
                 state.pop(legacy, None)
             _write_library_manifest(manager, label, document)
             _write_branch_environments(manager, label, environment_values)
-            _compose_environments(manager)
+            _compose_environments(manager, keep=(label,))
             manager._publish(state)
             _write_operator_metadata(manager, state)
+            _remove_library_dirs(manager, superseded)
+            shared = _ensure_shared_dependencies(state.get("descriptors", []))
             return _result(document, label=label, libraries=sorted(libraries),
-                           installed=True, idempotent=False)
+                           installed=True, idempotent=False,
+                           shared_dependencies=_reported(shared))
         finally:
             shutil.rmtree(inspected["directory"], ignore_errors=True)
 

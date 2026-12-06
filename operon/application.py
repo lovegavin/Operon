@@ -99,11 +99,14 @@ class Application:
 
     def prepare(self, graph):
         graph = Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph
+        # Metadata only, like the web prepare endpoint: absolute base_dir is
+        # enforced when a remote execution is actually bound.
         self.storage_inputs.authorize(graph)
         return self.executions.prepare(graph) if self.executions.applies(graph) else self.service.prepare_graph(graph)
 
     def validate(self, graph, *, require_files=False, repair=False):
         graph = Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph
+
         bound = self.storage_inputs.bind(graph)
         result = (self.executions.validate(bound, require_files=require_files) if self.executions.applies(bound)
                   else self.service.validate_graph(bound, require_files=require_files))

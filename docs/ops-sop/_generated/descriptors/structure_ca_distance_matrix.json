@@ -1,0 +1,197 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "structure_ca_distance_matrix",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.structure_ca_distance_matrix:StructureCaDistanceMatrixStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "ab022b531b4695e6b70ad144a96f4940967ab862bb92cac94c90ae96785728ed",
+  "title": "CA distance matrix",
+  "description": "Builds a symmetric residue-by-residue CA-CA distance matrix from a full-atom PDB form, optionally restricted to selected chains.",
+  "documentation": {
+   "path": "structure_ca_distance_matrix.StructureCaDistanceMatrixStep.md",
+   "sha256": "4dfaa6a7077ddf1950b42e83f3d2b750efb76851a1fcfe891e525fd5662d7487",
+   "summary": "Pairwise CA-CA distance matrix for a structure form.  Pairwise CA-CA distances with an optional chain filter.",
+   "sections": [
+    "overview",
+    "ca-distance-matrix",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Machine Learning",
+  "icon": "ChartScatter",
+  "parameters_schema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "title": "StructureCaDistanceMatrixStep parameters",
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "atom_dim": {
+     "type": "string",
+     "default": "atom",
+     "title": "原子维度",
+     "x-ui-group": "basic",
+     "x-ui-order": 0
+    },
+    "field_dim": {
+     "type": "string",
+     "default": "field",
+     "title": "字段维度",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "residue_dim": {
+     "type": "string",
+     "default": "residue",
+     "title": "残基维度",
+     "x-ui-group": "basic",
+     "x-ui-order": 20
+    },
+    "other_residue_dim": {
+     "type": "string",
+     "default": "residue_b",
+     "title": "第二残基维度",
+     "description": "矩阵列方向的残基维度名，必须与 residue_dim 不同。",
+     "x-ui-group": "basic",
+     "x-ui-order": 30
+    },
+    "chains": {
+     "type": "string",
+     "default": "",
+     "title": "链过滤",
+     "description": "逗号分隔的链；空表示全部链。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 40
+    },
+    "output": {
+     "type": "string",
+     "default": "ca_distances",
+     "title": "输出参数",
+     "x-ui-group": "advanced",
+     "x-ui-order": 50
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "dims": [
+      {
+       "param": "atom_dim",
+       "default": "atom"
+      },
+      {
+       "param": "field_dim",
+       "default": "field"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "dependencies": [
+   "numpy>=1.24"
+  ],
+  "dependency_imports": [
+   "numpy"
+  ],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "ab022b531b4695e6b70ad144a96f4940967ab862bb92cac94c90ae96785728ed"
+  }
+ },
+ "documentation": {
+  "path": "structure_ca_distance_matrix.StructureCaDistanceMatrixStep.md",
+  "sha256": "4dfaa6a7077ddf1950b42e83f3d2b750efb76851a1fcfe891e525fd5662d7487",
+  "summary": "Pairwise CA-CA distance matrix for a structure form.  Pairwise CA-CA distances with an optional chain filter.",
+  "sections": [
+   "overview",
+   "ca-distance-matrix",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "ca-distance-matrix": "# CA distance matrix",
+   "purpose": "## Purpose\n\n> Pairwise CA-CA distance matrix for a structure form.\n>\n> Pairwise CA-CA distances with an optional chain filter.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `structure_ca_distance_matrix`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nDeclared Python requirements: `numpy>=1.24`. Prepare them explicitly in the selected execution environment; registration and application startup do not install them.\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/structure_ca_distance_matrix.py` (`StructureCaDistanceMatrixStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| atom_dim | string | False | \"atom\" | 原子维度 |\n| field_dim | string | False | \"field\" | 字段维度 |\n| residue_dim | string | False | \"residue\" | 残基维度 |\n| other_residue_dim | string | False | \"residue_b\" | 矩阵列方向的残基维度名，必须与 residue_dim 不同。 |\n| chains | string | False | \"\" | 逗号分隔的链；空表示全部链。 |\n| output | string | False | \"ca_distances\" | 输出参数 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"dims\": [\n        {\n          \"param\": \"atom_dim\",\n          \"default\": \"atom\"\n        },\n        {\n          \"param\": \"field_dim\",\n          \"default\": \"field\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

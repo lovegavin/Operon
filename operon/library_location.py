@@ -9,20 +9,33 @@ from pathlib import Path
 INDEX = Path('operon/builtin_packages.json')
 
 
+_CHECKOUT_ROOT = None  # Cached: resolving the UNC checkout costs a syscall per document.
+
 def source_root(root=None):
+    global _CHECKOUT_ROOT
     if root is not None:
         root = Path(root).resolve()
         nested = root / 'library/seed'
         return nested if (nested / 'src/task/step/steps').is_dir() else root
+    if _CHECKOUT_ROOT is not None and (_CHECKOUT_ROOT / 'src/task/step/steps').is_dir():
+        return _CHECKOUT_ROOT
     checkout = Path(__file__).resolve().parents[1] / 'library/seed'
     if (checkout / 'src/task/step/steps').is_dir():
+        _CHECKOUT_ROOT = checkout
         return checkout
     spec = importlib.util.find_spec('operon_builtin_library')
     if spec and spec.submodule_search_locations:
         installed = Path(next(iter(spec.submodule_search_locations)))
         if (installed / 'src/task/step/steps').is_dir():
+            _CHECKOUT_ROOT = installed
             return installed
     return None
+
+
+def clear_source_root_cache():
+    """Tests and library installs invalidate the checkout lookup."""
+    global _CHECKOUT_ROOT
+    _CHECKOUT_ROOT = None
 
 
 def asset_path(relative):

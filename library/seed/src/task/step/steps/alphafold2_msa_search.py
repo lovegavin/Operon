@@ -10,7 +10,7 @@ from pathlib import Path
 from src.core import FileArtifact, StepError
 from src.task.step.base import Step
 from src.task.step.steps import _port_inputs
-from src.task.step.steps._native_results import output_directory, remember_native, result_file
+from src.task.step.steps._native_results import output_directory, remember_native, result_file, step_output_directory
 from src.task.step.steps.alphafold2_predict import data_directory
 
 TOOLS = ("jackhmmer", "hhblits")
@@ -293,11 +293,7 @@ class Alphafold2MsaSearchStep(Step):
         out_name = str(params.get("output") or "msa")
         where = "alphafold2_msa_search"
 
-        output_value = str(params.get("output_dir") or "").strip()
-        if not output_value:
-            raise StepError(f"{where}: output_dir is required")
-        output_dir = Path(output_value).expanduser()
-        output_dir.mkdir(parents=True, exist_ok=True)
+        output_dir = step_output_directory(ctx, params, "alphafold2_msa")
 
         binary, kind = resolve_tools(str(params.get("binary") or "jackhmmer"), where)
         data_dir = data_directory(params, where)

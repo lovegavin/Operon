@@ -27,10 +27,20 @@
       "x-ui-group": "检测",
       "x-ui-order": 1
     },
+    "max_mismatches": {
+      "title": "每个重复允许的最大错配数",
+      "type": "integer",
+      "default": 2,
+      "minimum": 0,
+      "maximum": 10,
+      "x-ui-group": "检测",
+      "x-ui-order": 2
+    },
     "minced_path": {
-      "title": "minced 可执行文件",
+      "title": "minced 可执行文件（可选）",
+      "description": "留空时使用内置的错配容忍重复搜索；显式填写时改用 minced，并输出旧的六列结果。",
       "type": "string",
-      "default": "minced",
+      "default": "",
       "x-ui-group": "依赖",
       "x-ui-order": 1
     },

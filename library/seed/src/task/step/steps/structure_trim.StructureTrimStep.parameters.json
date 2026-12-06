@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StructureTrim parameters",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "segments": {
+      "type": "string",
+      "default": "A",
+      "minLength": 1,
+      "description": "Comma-separated CHAIN[:START-END] spans, for example B:21-213,D:1-126. An omitted range keeps the whole chain; '*' matches every chain."
+    },
+    "filename": {
+      "type": "string",
+      "default": "trimmed.pdb",
+      "pattern": "^[A-Za-z0-9._-]+\\.pdb$"
+    },
+    "include_hetatm": {"type": "boolean", "default": false},
+    "atom_dim": {"type": "string", "default": "atom"},
+    "field_dim": {"type": "string", "default": "field"},
+    "output": {"type": "string", "default": "trimmed"}
+  },
+  "required": [],
+  "additionalProperties": false
+}

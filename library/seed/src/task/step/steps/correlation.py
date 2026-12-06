@@ -65,6 +65,9 @@ _METRICS = (
     "cosine", "jaccard", "overlap",
 )
 
+# One metric axis for the two-vector mode.
+_VECTOR_METRICS = ("pearson_r", "pearson_p", "spearman_r", "spearman_p", "n")
+
 
 class CorrelationStep(Step):
     """Pairwise correlation matrix along one axis."""
@@ -89,15 +92,12 @@ class CorrelationStep(Step):
                                'dims': [{'param': 'dim', 'default': None}],
                                'labels': [],
                                'parallel': []}],
-                   'output': {'mode': 'project',
-                              'derived': True,
-                              'info': {'missing_code': {'type': ['number', 'null']},
-                                       'representation': {'type': 'string', 'const': 'correlation'}},
-                              'keep_dims': [{'param': 'dim', 'default': None}],
-                              'append_dims': [{'name': {'param': 'dim', 'suffix': '_b'},
-                                               'labels_from': {'param': 'dim', 'default': None}}]}},
+                   'output': {'mode': 'declare',
+                              'schema': {'numeric': True,
+                                         'info_open': True,
+                                         'axis_info_open': True}}},
      'resources': {'memory_modes': ['full'], 'supports_cuda': False, 'estimate': 'estimate_memory'},
-     'inputs_arity': 1,
+     'inputs_arity': '*',
      'outputs': [],
      'output_parameter': 'output'}
 
@@ -108,6 +108,14 @@ class CorrelationStep(Step):
         return estimate(cls.name, inputs, params, profiles)
 
     def run(self, ctx: Context, inputs) -> None:
+        if len(inputs) == 2:
+            self._run_vectors(ctx, inputs)
+            return
+        if len(inputs) > 2:
+            raise StepError(
+                f"correlation: expects one matrix input or two vectors, "
+                f"got {len(inputs)} inputs"
+            )
         form = inputs[0]
         dim = ctx.step_params.get("dim")
         metric = ctx.step_params.get("metric", "pearson")
@@ -213,6 +221,87 @@ class CorrelationStep(Step):
         print(
             f"[correlation] metric='{metric}' dim='{dim}' "
             f"{n_positions} positions -> {corr.shape}"
+        )
+
+    def _run_vectors(self, ctx: Context, inputs) -> None:
+        """Correlate two one-dimensional numeric vectors.
+
+        Positions are aligned by label when both vectors carry labels and share
+        at least two of them; otherwise they are paired by position and must
+        have the same length.
+        """
+
+        out_name = ctx.step_params.get("output", self.name)
+        left, left_labels = _numeric_vector(inputs[0], "correlation", 1)
+        right, right_labels = _numeric_vector(inputs[1], "correlation", 2)
+        alignment = "position"
+        aligned_labels = None
+        if left_labels and right_labels:
+            shared = [name for name in left_labels if name in set(right_labels)]
+            if len(shared) >= 2:
+                left_index = {name: position for position, name in enumerate(left_labels)}
+                right_index = {name: position for position, name in enumerate(right_labels)}
+                left = left[[left_index[name] for name in shared]]
+                right = right[[right_index[name] for name in shared]]
+                alignment = "labels"
+                aligned_labels = list(shared)
+        if left.size != right.size:
+            raise StepError(
+                f"correlation: the two vectors carry {left.size} and {right.size} positions "
+                f"and share no usable labels; align them by position with equal lengths"
+            )
+        finite = np.isfinite(left) & np.isfinite(right)
+        x = left[finite]
+        y = right[finite]
+        n_pairs = int(x.size)
+        if n_pairs < 2:
+            raise StepError(
+                f"correlation: at least 2 paired finite values are required, got {n_pairs}"
+            )
+        pearson_r = pearson_p = spearman_r = spearman_p = np.nan
+        if n_pairs >= 3 and np.ptp(x) > 0 and np.ptp(y) > 0:
+            try:
+                from scipy.stats import pearsonr, spearmanr
+            except ImportError as exc:
+                raise StepError(
+                    "correlation: scipy is required to correlate two vectors"
+                ) from exc
+            pearson_r, pearson_p = (float(value) for value in pearsonr(x, y))
+            spearman_r, spearman_p = (float(value) for value in spearmanr(x, y))
+        values = [pearson_r, pearson_p, spearman_r, spearman_p, float(n_pairs)]
+        ctx[out_name] = Form(
+            data=np.asarray(values, dtype=np.float32),
+            dims=["metric"],
+            labels={"metric": {name: index for index, name in enumerate(_VECTOR_METRICS)}},
+            info={
+                "missing_code": np.nan,
+                "representation": "correlation",
+                "mode": "vectors",
+                "alignment": alignment,
+                "aligned_labels": aligned_labels,
+                "n_pairs": n_pairs,
+            },
+        )
+        self._export_data = {
+            "dim": "metric",
+            "metric": "vectors",
+            "output_dims": ["metric"],
+            "n_positions": n_pairs,
+            "alignment": alignment,
+            "pearson_r": pearson_r,
+            "pearson_p": pearson_p,
+            "spearman_r": spearman_r,
+            "spearman_p": spearman_p,
+            "n_pairs": n_pairs,
+        }
+        ctx.metadata.setdefault(self.name, {})[out_name] = {
+            "dim": "metric",
+            "metric": "vectors",
+            "n_pairs": n_pairs,
+        }
+        print(
+            f"[correlation] vectors aligned by {alignment}: {n_pairs} pairs "
+            f"pearson_r={pearson_r} spearman_r={spearman_r}"
         )
 
     def export(self, ctx: Context) -> dict:
@@ -327,3 +416,31 @@ def _kendall_tau(x, y):
         ) from exc
     tau, _ = kendalltau(x, y)
     return float(tau) if np.isfinite(tau) else np.nan
+
+
+def _numeric_vector(form, operator: str, index: int):
+    """Reduce a 1-D form or a single-column 2-D form to values and axis labels."""
+
+    if not isinstance(form, Form):
+        raise StepError(
+            f"{operator}: input {index} must be a form, got {type(form).__name__}"
+        )
+    data = np.asarray(form.data)
+    if data.ndim == 1:
+        axis, dim = 0, form.dims[0]
+    elif data.ndim == 2 and 1 in data.shape:
+        axis = 0 if data.shape[1] == 1 else 1
+        dim = form.dims[axis]
+    else:
+        raise StepError(
+            f"{operator}: input {index} must be a 1-D vector or a single column, "
+            f"got shape {tuple(data.shape)}"
+        )
+    values = np.moveaxis(data, axis, 0).reshape(-1).astype(np.float64)
+    mapping = form.labels.get(dim, {}) if form.dims else {}
+    labels = (
+        [name for name, _ in sorted(mapping.items(), key=lambda item: item[1])]
+        if mapping
+        else None
+    )
+    return values, labels

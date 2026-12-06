@@ -35,6 +35,8 @@ Info fields set:
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -54,7 +56,7 @@ class BgenReader(Reader):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'BgenReader',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'reader',
      'title': 'BgenReader',
      'contracts': {'version': 1,
@@ -101,12 +103,20 @@ class BgenReader(Reader):
                 "Install it with: pip install bgen-reader"
             ) from exc
 
-        # Release metadata mmap handles before framework temporary-file cleanup
-        # (especially on Windows).
-        with open_bgen(str(path), verbose=False) as bgen:
-            probs = bgen.read()
-            variant_ids = [str(v) for v in bgen.ids]
-            sample_ids = [str(s) for s in bgen.samples]
+        # bgen-reader constructs a ``.metadata2.mmm`` cache next to the input
+        # by default.  Inputs are read-only for a reader, so build the cache in
+        # the process scratch directory instead and drop it afterwards.
+        cache_dir = tempfile.mkdtemp(prefix="operon-bgen-")
+        metadata_path = Path(cache_dir) / (path.stem + ".metadata2.mmm")
+        try:
+            with open_bgen(
+                str(path), metadata_filepath=str(metadata_path), verbose=False
+            ) as bgen:
+                probs = bgen.read()
+                variant_ids = [str(v) for v in bgen.ids]
+                sample_ids = [str(s) for s in bgen.samples]
+        finally:
+            shutil.rmtree(cache_dir, ignore_errors=True)
         n_samples, n_variants, _ = probs.shape
 
         if probs.shape[2] == 4:

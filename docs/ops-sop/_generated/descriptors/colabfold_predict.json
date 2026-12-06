@@ -1,0 +1,287 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "colabfold_predict",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.colabfold_predict:ColabfoldPredictStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "d97708cb94e48f9efc3b11c6c516e4c35593384c6ff431931468b7b46b0214f8",
+  "title": "ColabFold structure prediction",
+  "description": "Predict a protein structure from one amino-acid sequence with the official colabfold_batch runner and return the rank-001 PDB together with the mean pLDDT, pTM and maximum PAE recorded in the ColabFold scores JSON.",
+  "documentation": {
+   "path": "colabfold_predict.ColabfoldPredictStep.md",
+   "sha256": "252db3f5060ce94e120254bbb6167430a1a07d64166b4542a35cba9817d5cdc3",
+   "summary": "调用本机安装的 `colabfold_batch` 跑 AlphaFold2/ColabFold 预测，把 rank-001 结构读回成“每原子一行”的结构表，并把 pLDDT、pTM、最大 PAE 等指标写进该表的 `info`。",
+   "sections": [
+    "colabfold-结构预测-colabfold_predict",
+    "inputs",
+    "outputs",
+    "parameters",
+    "notes"
+   ],
+   "status": "authored",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Machine Learning",
+  "icon": "Brain",
+  "parameters_schema": {
+   "$schema": "http://json-schema.org/draft-2020-12/schema",
+   "type": "object",
+   "title": "ColabFold 结构预测",
+   "description": "调用官方 colabfold_batch 预测单条序列的结构并读取置信度。",
+   "additionalProperties": false,
+   "properties": {
+    "sequence_dim": {
+     "type": "string",
+     "default": "sequence",
+     "title": "序列维度名",
+     "x-ui-group": "advanced",
+     "x-ui-order": 10
+    },
+    "position_dim": {
+     "type": "string",
+     "default": "position",
+     "title": "位点维度名",
+     "x-ui-group": "advanced",
+     "x-ui-order": 20
+    },
+    "colabfold_path": {
+     "type": "string",
+     "default": "colabfold_batch",
+     "title": "colabfold_batch 路径（默认取 PATH）",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "num_models": {
+     "type": "integer",
+     "default": 1,
+     "title": "模型数",
+     "x-ui-group": "basic",
+     "x-ui-order": 30,
+     "minimum": 1,
+     "maximum": 5
+    },
+    "num_recycles": {
+     "type": "integer",
+     "default": 3,
+     "title": "循环次数",
+     "x-ui-group": "basic",
+     "x-ui-order": 40,
+     "minimum": 1,
+     "maximum": 48
+    },
+    "msa_mode": {
+     "type": "string",
+     "default": "mmseqs2_uniref_env",
+     "title": "MSA 模式",
+     "x-ui-group": "advanced",
+     "x-ui-order": 50,
+     "enum": [
+      "mmseqs2_uniref_env",
+      "mmseqs2_uniref",
+      "single_sequence"
+     ]
+    },
+    "msa_host": {
+     "type": "string",
+     "default": "",
+     "title": "MSA 服务器地址（留空用 ColabFold 默认）",
+     "x-ui-group": "advanced",
+     "x-ui-order": 55
+    },
+    "device": {
+     "type": "string",
+     "default": "auto",
+     "title": "运行设备",
+     "x-ui-group": "advanced",
+     "x-ui-order": 60,
+     "enum": [
+      "auto",
+      "cpu",
+      "cuda"
+     ]
+    },
+    "timeout_seconds": {
+     "type": "integer",
+     "default": 3600,
+     "title": "超时（秒）",
+     "x-ui-group": "advanced",
+     "x-ui-order": 70,
+     "minimum": 60,
+     "maximum": 86400
+    },
+    "output": {
+     "type": "string",
+     "default": "structure",
+     "title": "输出名",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "msa_databases": {
+     "type": "string",
+     "default": "",
+     "title": "本地 MSA 数据库根目录（可选）",
+     "description": "包含 uniref30_2302/uniref30_2302_db 与 colabfold_envdb_202108/colabfold_envdb_202108_db 的 MMseqs2 索引目录；留空则用 --host-url 的远程服务。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 56
+    },
+    "msa_db1": {
+     "type": "string",
+     "default": "",
+     "title": "UniRef30 数据库前缀（可选）",
+     "description": "显式指定 --db1 的路径前缀；设置后覆盖 msa_databases。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 57
+    },
+    "msa_db2": {
+     "type": "string",
+     "default": "",
+     "title": "环境序列数据库前缀（可选）",
+     "description": "显式指定 --db2 的路径前缀；设置后自动追加 --use-env 1。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 58
+    },
+    "sequence_index": {
+     "type": "integer",
+     "default": 0,
+     "minimum": 0,
+     "title": "第几条序列（多序列设计时使用）",
+     "description": "ProteinMPNN 一次给出多条序列时，折叠其中第几条（0 起）。每个设计配一条折叠分支时留 0。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 57
+    },
+    "mmseqs_path": {
+     "type": "string",
+     "default": "",
+     "title": "MMseqs2 binary",
+     "description": "Optional MMseqs2 executable used by colabfold_search; defaults to the mmseqs shipped beside colabfold_batch.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 58
+    },
+    "msa_threads": {
+     "type": "integer",
+     "default": 8,
+     "minimum": 1,
+     "title": "MSA threads",
+     "description": "Threads for the local MMseqs2 search.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 59
+    },
+    "msa_a3m": {
+     "type": "string",
+     "default": "",
+     "title": "Alignment (a3m)",
+     "description": "直接用已有的 a3m 比对折叠（例如 alphafold2_msa_search 的原生 MSA 输出），设置后跳过 ColabFold 自身的 MSA 搜索，也不再使用 msa_host/msa_db1/msa_db2。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 60
+    },
+    "model_type": {
+     "type": "string",
+     "default": "",
+     "title": "模型类型 (model-type)",
+     "description": "传给 colabfold_batch 的 --model-type（如 alphafold2_multimer_v3）。留空表示使用 ColabFold 默认；设置 partner_fasta 时会自动切到 alphafold2_multimer_v3。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 70
+    },
+    "partner_fasta": {
+     "type": "string",
+     "default": "",
+     "title": "伙伴链 FASTA",
+     "description": "把该 FASTA 的第一条序列作为第二条链，与输入序列用 ':' 拼成异源二聚体交给 colabfold_batch，用于 binder–target 复合物折叠；此时不能同时设置 msa_a3m（每链需要各自的比对）。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 80
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "dims": [],
+     "labels": [],
+     "parallel": []
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "environment": "colabfold",
+   "memory_modes": [
+    "full"
+   ],
+   "estimate": "estimate_memory"
+  },
+  "dependencies": [
+   "numpy>=1.24"
+  ],
+  "dependency_imports": [
+   "numpy"
+  ],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "d97708cb94e48f9efc3b11c6c516e4c35593384c6ff431931468b7b46b0214f8"
+  }
+ },
+ "documentation": {
+  "path": "colabfold_predict.ColabfoldPredictStep.md",
+  "sha256": "252db3f5060ce94e120254bbb6167430a1a07d64166b4542a35cba9817d5cdc3",
+  "summary": "调用本机安装的 `colabfold_batch` 跑 AlphaFold2/ColabFold 预测，把 rank-001 结构读回成“每原子一行”的结构表，并把 pLDDT、pTM、最大 PAE 等指标写进该表的 `info`。",
+  "sections": [
+   "colabfold-结构预测-colabfold_predict",
+   "inputs",
+   "outputs",
+   "parameters",
+   "notes",
+   "contracts"
+  ],
+  "status": "authored",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "colabfold-结构预测-colabfold_predict": "# ColabFold 结构预测（colabfold_predict）\n\n调用本机安装的 `colabfold_batch` 跑 AlphaFold2/ColabFold 预测，把 rank-001 结构读回成“每原子一行”的结构表，并把 pLDDT、pTM、最大 PAE 等指标写进该表的 `info`。",
+   "inputs": "## Inputs\n\n| 名称 | 类型/维度 | 必填 | 说明 |\n| --- | --- | --- | --- |\n| `inputs[0]` | 2-D numeric Form，dims 为 `sequence_dim` × `position_dim`（默认 `sequence` × `position`） | 是 | 唯一输入端口（`inputs_arity = 1`）。内容是**序列编码**（`info.representation` 必须为 `sequence_codes`），即用字母表编号表示的氨基酸序列；本算子只接受**一条**序列，多行或多条链会被拒绝（`expected exactly one sequence, got N`）。 |\n\n若上游在 `info[\"sequences\"]` 里放了原始字符串（单条、非空），会优先使用它——这样多聚体用 `:` 分隔链的写法（如 `ACDE:FG`）可以保留；否则由编码矩阵解码。",
+   "outputs": "## Outputs\n\n| 名称 | 类型/维度 | 说明 |\n| --- | --- | --- |\n| `output`（参数 `output` 可改名，默认 `structure`） | ndim = 2 的 numeric Form，dims 为 `atom` × `field` | **每行一个 PDB 原子**（不是指标汇总表）：`atom` 维是原子序号/标签，`field` 维是结构字段（坐标 x/y/z、元素、残基名等，与 `structure_pdb` 读入的结构表一致）。 |\n| 原生文件（副作用） | `prediction.pdb`、`scores.json` | 写到本次运行的输出目录；同时登记为结果文件（结构 PDB，以及存在时的打分 JSON）。 |\n\n`info` 中携带的指标：`mean_plddt`（pLDDT 均值，0–100）、`ptm`（pTM，0–1，单链时可能缺失）、`max_pae`（**PAE 的最大值**，不是平均值）、`n_residues`（残基数）、`model_path`、`scores_path`、`sequences`、`msa_mode`、`msa_host`、`msa_db1`、`msa_db2`。\n\n打分文件缺失时不会失败：`mean_plddt` / `ptm` / `max_pae` 全部为 NaN、`n_residues` 为 0，且不登记 scores 结果文件。输入序列为空、找不到可执行文件、预测超时、返回码非 0、或没有产出 rank-001 结构时都会抛异常，不会返回空表。",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| sequence_dim | string | False | \"sequence\" | 序列维度名 |\n| position_dim | string | False | \"position\" | 位点维度名 |\n| colabfold_path | string | False | \"colabfold_batch\" | colabfold_batch 路径（默认取 PATH） |\n| num_models | integer | False | 1 | 模型数 |\n| num_recycles | integer | False | 3 | 循环次数 |\n| msa_mode | string | False | \"mmseqs2_uniref_env\" | MSA 模式 |\n| msa_host | string | False | \"\" | MSA 服务器地址（留空用 ColabFold 默认） |\n| device | string | False | \"auto\" | 运行设备 |\n| timeout_seconds | integer | False | 3600 | 超时（秒） |\n| output | string | False | \"structure\" | 输出名 |\n| msa_databases | string | False | \"\" | 包含 uniref30_2302/uniref30_2302_db 与 colabfold_envdb_202108/colabfold_envdb_202108_db 的 MMseqs2 索引目录；留空则用 --host-url 的远程服务。 |\n| msa_db1 | string | False | \"\" | 显式指定 --db1 的路径前缀；设置后覆盖 msa_databases。 |\n| msa_db2 | string | False | \"\" | 显式指定 --db2 的路径前缀；设置后自动追加 --use-env 1。 |\n| sequence_index | integer | False | 0 | ProteinMPNN 一次给出多条序列时，折叠其中第几条（0 起）。每个设计配一条折叠分支时留 0。 |\n| mmseqs_path | string | False | \"\" | Optional MMseqs2 executable used by colabfold_search; defaults to the mmseqs shipped beside colabfold_batch. |\n| msa_threads | integer | False | 8 | Threads for the local MMseqs2 search. |\n| msa_a3m | string | False | \"\" | 直接用已有的 a3m 比对折叠（例如 alphafold2_msa_search 的原生 MSA 输出），设置后跳过 ColabFold 自身的 MSA 搜索，也不再使用 msa_host/msa_db1/msa_db2。 |\n| model_type | string | False | \"\" | 传给 colabfold_batch 的 --model-type（如 alphafold2_multimer_v3）。留空表示使用 ColabFold 默认；设置 partner_fasta 时会自动切到 alphafold2_multimer_v3。 |\n| partner_fasta | string | False | \"\" | 把该 FASTA 的第一条序列作为第二条链，与输入序列用 ':' 拼成异源二聚体交给 colabfold_batch，用于 binder–target 复合物折叠；此时不能同时设置 msa_a3m（每链需要各自的比对）。 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "notes": "## Notes\n\n- **`msa_mode` 三种取值的实际差别**：`mmseqs2_uniref_env` 同时搜 UniRef30 与环境库（默认，慢但召回最好）；`mmseqs2_uniref` 只搜 UniRef30（快，适合孤儿蛋白/大复合体）；`single_sequence` 完全不生成 MSA，只用单条序列。**单序列模式下 pTM/ipTM 与 PAE 明显偏悲观**，多聚体界面尤其不可信，不要用它来比较界面质量。\n- **数据库参数的优先级**：`msa_db1` / `msa_db2`（显式）> `msa_databases`（根目录推导）> `msa_host`（远程）。`msa_databases` 只在“没给显式 db 且模式不是 `single_sequence`”时才解析：`uniref30_2302_db` 缺失会直接报错；`colabfold_envdb_202108_db` 若没有 `.dbtype`/`.index` 索引则静默跳过，退化成只用 UniRef30（`mmseqs2_uniref_env` 名义上仍是双库，但实际只查了单库）。\n- 本算子**从不读取** `colabfold_msa` 资源目录（该约 221 GB 的资源只被 `boltz_predict` 使用），也不会自己下载数据库；要用本地库只能通过 `msa_databases` 或 `msa_db1`/`msa_db2` 显式指定。\n- 只读 rank-001：优先 `*_relaxed_rank_001_*.pdb`，没有则退回 `*_unrelaxed_rank_001_*.pdb`；`num_models > 1` 也只是多算几个模型，输出仍只有 rank-001。\n- `mean_plddt` 是全部残基的平均；`max_pae` 是**最大** PAE，反映最不可信的那一段界面，比平均 PAE 更保守。\n- 复合体请用 `:` 分隔链并让上游写入 `info[\"sequences\"]`；只有编码矩阵时链边界会丢失。\n- 运行目录是临时目录，结束后清理；要保留中间文件请用原生结果文件（`prediction.pdb` / `scores.json`）。\n- 可执行文件找不到时的报错会提示 `pip install colabfold[alphafold]` 并指向 `docs/large_resources.md`；`device=cpu` 时会把 `CUDA_VISIBLE_DEVICES` 置空，速度极慢，仅适合冒烟测试。",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"dims\": [],\n      \"labels\": [],\n      \"parallel\": []\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

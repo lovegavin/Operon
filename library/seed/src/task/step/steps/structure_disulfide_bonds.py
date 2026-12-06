@@ -47,7 +47,7 @@ class StructureDisulfideBondsStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_disulfide_bonds",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "Structure disulfide bonds",
         "category": "Machine Learning",
@@ -151,19 +151,21 @@ class StructureDisulfideBondsStep(Step):
             dtype=bool,
         )
         if not sulphur.any():
-            raise StepError(
-                "structure_disulfide_bonds: the structure form has no cysteine SG atoms"
-            )
-        coordinates = np.asarray(
-            [
+            # A structure without cysteine SG atoms has no disulfide bond; that
+            # is a legitimate empty result rather than a failed run.
+            coordinates = np.zeros((0, 3), dtype=np.float64)
+            sulphur_labels = np.asarray([], dtype=object)
+        else:
+            coordinates = np.asarray(
                 [
-                    np.asarray(form.data, dtype=np.float64)[index, column_index(form, field_dim, axis)]
-                    for axis in ("x", "y", "z")
+                    [
+                        np.asarray(form.data, dtype=np.float64)[index, column_index(form, field_dim, axis)]
+                        for axis in ("x", "y", "z")
+                    ]
+                    for index in np.flatnonzero(sulphur)
                 ]
-                for index in np.flatnonzero(sulphur)
-            ]
-        )
-        sulphur_labels = labels[sulphur]
+            )
+            sulphur_labels = labels[sulphur]
         if not np.isfinite(coordinates).all():
             raise StepError(
                 "structure_disulfide_bonds: the cysteine SG coordinates are not finite"

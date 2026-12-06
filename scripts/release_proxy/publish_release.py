@@ -405,35 +405,49 @@ class Client:
                 time.sleep(wait)
         raise SystemExit(f"upload failed for {name}: {last_error}")
 
-    def download_digest(self, asset: dict) -> str:
-        host = "api.github.com"
+    def download_digest(self, asset: dict, destination: Path | None = None) -> str:
         parsed = urllib.parse.urlsplit(asset["url"])
-        host = parsed.hostname or host
+        host = parsed.hostname or "api.github.com"
         path = parsed.path
-        connection = self._connection(host, DEFAULT_UPLOAD_TIMEOUT)
-        connection.blocksize = CHUNK
         digest = hashlib.sha256()
-        try:
-            connection.request(
-                "GET",
-                path,
-                headers={
-                    "Authorization": f"Bearer {self.token}",
-                    "Accept": "application/octet-stream",
-                    "User-Agent": "operon-release-proxy/1.0",
-                },
-            )
-            response = connection.getresponse()
-            if response.status != 200:
-                raise GithubError(response.status, response.read()[:300].decode("utf-8", "replace"))
-            while True:
-                chunk = response.read(CHUNK)
-                if not chunk:
-                    break
-                digest.update(chunk)
-        finally:
-            connection.close()
-        return digest.hexdigest()
+        for _hop in range(6):
+            connection = self._connection(host, DEFAULT_UPLOAD_TIMEOUT)
+            connection.blocksize = CHUNK
+            headers = {
+                "Accept": "application/octet-stream",
+                "User-Agent": "operon-release-proxy/1.0",
+            }
+            if host == "api.github.com":
+                headers["Authorization"] = f"Bearer {self.token}"
+            try:
+                connection.request("GET", path, headers=headers)
+                response = connection.getresponse()
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.getheader("Location") or ""
+                    if not location:
+                        raise GithubError(response.status, "redirect without Location")
+                    target = urllib.parse.urlsplit(location)
+                    host = target.hostname or host
+                    path = target.path + (f"?{target.query}" if target.query else "")
+                    continue
+                if response.status != 200:
+                    raise GithubError(response.status, response.read()[:300].decode("utf-8", "replace"))
+                handle = open(destination, "wb") if destination is not None else None
+                try:
+                    while True:
+                        chunk = response.read(CHUNK)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                        if handle is not None:
+                            handle.write(chunk)
+                finally:
+                    if handle is not None:
+                        handle.close()
+                return digest.hexdigest()
+            finally:
+                connection.close()
+        raise GithubError(302, "too many redirects")
 
 
 def read_token(path: str | None) -> str:

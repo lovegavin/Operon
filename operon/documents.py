@@ -237,6 +237,9 @@ class DocumentHub:
                     "edges": [deepcopy(e) for e in graph["edges"] if e["source"] in included and e["target"] in included],
                     "memory": graph["memory"], "params": graph.get("params", {}),
                     "runtime": graph.get("runtime", {}), "plugin_lock": graph.get("plugin_lock", {}), "contracts": analysis,
+                    # Selection is published with the document so agents do not
+                    # need a second request for the inspected node/field.
+                    "selection": {**deepcopy(presence), "nodes": sorted(selected), "edges": sorted(selected_edges)},
                     "empty_selection": not bool(selected), "total_nodes": len(graph["nodes"])}
 
     def apply(self, session, document, revision, commands, actor="agent", request_id=None):

@@ -51,7 +51,7 @@ class StructureMdFreeEnergyLandscapeStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_md_free_energy_landscape",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "自由能景观",
         "description": (

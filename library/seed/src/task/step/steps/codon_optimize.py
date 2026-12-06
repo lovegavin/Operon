@@ -15,6 +15,7 @@ from ._codon_design_utils import (
     optimize,
     parse_motifs,
     read_reference_cds,
+    STOP_CODONS,
 )
 
 
@@ -28,7 +29,7 @@ class CodonOptimizeStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "codon_optimize",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "Codon optimisation",
         "description": "Reverse-translate proteins with reference codon usage while avoiding motifs and homopolymers.",
@@ -99,6 +100,7 @@ class CodonOptimizeStep(Step):
             out_names.append(name)
             sequences.append(sequence)
             values.append((metrics["cai"], metrics["gc_fraction"], metrics["forbidden_sites"]))
+        max_len = max((len(sequence) for sequence in sequences), default=0)
         data = np.asarray(values, dtype=np.float64).reshape(len(values), 3)
         out = encode_sequences(
             list(sequences),
@@ -116,9 +118,16 @@ class CodonOptimizeStep(Step):
                 "gc_min": gc_min,
                 "gc_max": gc_max,
                 "motifs": motifs,
+                "length_bp": max_len,
                 "metrics": {
-                    name: {"cai": float(row[0]), "gc_fraction": float(row[1]), "forbidden_sites": int(row[2])}
-                    for name, row in zip(out_names, values)
+                    name: {
+                        "cai": float(row[0]),
+                        "gc_fraction": float(row[1]),
+                        "forbidden_sites": int(row[2]),
+                        "length_bp": len(sequence),
+                        "ends_with_stop": sequence[-3:] in STOP_CODONS,
+                    }
+                    for name, row, sequence in zip(out_names, values, sequences)
                 },
             },
         )

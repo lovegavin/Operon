@@ -63,8 +63,24 @@ def start_guard(root):
         api.CloseHandle(handle)
 
 
-def installation_root():
-    return Path(__file__).resolve().parents[1]
+def installation_root(base=None):
+    """Return the directory that owns ``installation.json``.
+
+    The application code lives in ``versions/<id>/`` while the installation
+    record lives one or more levels above it. Each release also carries its own
+    ``operon-install.json`` marker, so a single pass that accepts either file
+    stops at the release directory and never finds ``versions/``. The
+    installation record therefore wins over the per-release marker.
+    """
+    start = Path(base) if base is not None else Path(__file__).resolve().parents[1]
+    candidates = (start, start.parent, start.parent.parent)
+    for candidate in candidates:
+        if (candidate / 'installation.json').is_file():
+            return candidate
+    for candidate in candidates:
+        if (candidate / 'operon-install.json').is_file():
+            return candidate
+    return start
 
 
 def require_idle(root=None):
@@ -101,3 +117,48 @@ def maintenance_active(root):
         return result == 0
     finally:
         api.CloseHandle(handle)
+
+def prune_versions(root=None):
+    """Remove version trees superseded by the installed one.
+
+    An in-place upgrade cannot delete the release whose backend is still
+    serving the request, so Setup retries and finally keeps it. The next start
+    has nothing running from that tree, which makes it the safe point to
+    finish the cleanup the installer had to abandon.
+    """
+    import shutil
+    base = Path(root) if root is not None else installation_root()
+    versions = base / 'versions'
+    marker = base / 'installation.json'
+    if not versions.is_dir() or not marker.is_file():
+        return []
+    try:
+        record = json.loads(marker.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    current = Path(str(record.get('current') or '')).name
+    if not current:
+        return []
+    removed, kept = [], []
+    for entry in sorted(versions.iterdir()):
+        if not entry.is_dir() or entry.name == current:
+            continue
+        if entry.name.startswith('.prune-'):
+            try:
+                shutil.rmtree(entry)
+                removed.append(entry.name)
+            except OSError:
+                kept.append(entry.name)
+            continue
+        scratch = entry.with_name('.prune-' + entry.name)
+        try:
+            entry.rename(scratch)
+        except OSError:
+            kept.append(entry.name)
+            continue
+        try:
+            shutil.rmtree(scratch)
+            removed.append(entry.name)
+        except OSError:
+            kept.append(entry.name)
+    return removed

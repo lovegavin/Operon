@@ -1,0 +1,266 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    },
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "gsea",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.gsea:GseaStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "4a6f947aba6936ee851921a38dbc3f81e256057f712ea1df566b66bbd4c9f106",
+  "title": "Preranked GSEA",
+  "description": "Preranked GSEA：接收 2 个输入，输出 Form；主要参数：Gene Dim、统计维度、Gene Set Dim、Rank Label、Weight、置换次数。",
+  "documentation": {
+   "path": "gsea.GseaStep.md",
+   "sha256": "22e920ece5402594836fdad1e337484339b815ab600a4667c16c57b9795fb8d9",
+   "summary": "Preranked Gene Set Enrichment Analysis (GSEA).  This is the classical weighted Kolmogorov-Smirnov enrichment score (Subramanian et al. 2005), followed by gene-set permutation p-values and BH correction. It is intentionally labelled *preranked*: it does not reorder samples or estimate per-sample phenotypes.  Inputs ------ ranked : [gene, statistic] with a ranking column (default log2FC) sets   : [gene, gene_set] binary membership  The gene-set permutation null is the standard choice for preranked",
+   "sections": [
+    "overview",
+    "preranked-gsea",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Omics",
+  "parameters_schema": {
+   "type": "object",
+   "properties": {
+    "gene_dim": {
+     "type": "string",
+     "default": "gene",
+     "title": "Gene Dim",
+     "x-ui-group": "basic",
+     "x-ui-order": 0
+    },
+    "stat_dim": {
+     "type": "string",
+     "default": "statistic",
+     "title": "统计维度",
+     "x-ui-group": "advanced",
+     "x-ui-order": 10
+    },
+    "gene_set_dim": {
+     "type": "string",
+     "default": "gene_set",
+     "title": "Gene Set Dim",
+     "x-ui-group": "basic",
+     "x-ui-order": 20
+    },
+    "rank_label": {
+     "type": "string",
+     "default": "log2FC",
+     "title": "Rank Label",
+     "x-ui-group": "basic",
+     "x-ui-order": 30
+    },
+    "weight": {
+     "type": "number",
+     "minimum": 0,
+     "default": 1.0,
+     "title": "Weight",
+     "x-ui-group": "basic",
+     "x-ui-order": 40
+    },
+    "n_permutations": {
+     "type": "integer",
+     "minimum": 10,
+     "default": 1000,
+     "title": "置换次数",
+     "x-ui-group": "basic",
+     "x-ui-order": 50
+    },
+    "seed": {
+     "type": "integer",
+     "default": 0,
+     "title": "Seed",
+     "x-ui-group": "basic",
+     "x-ui-order": 60
+    },
+    "min_set_size": {
+     "type": "integer",
+     "minimum": 1,
+     "default": 5,
+     "title": "Min Set Size",
+     "x-ui-group": "basic",
+     "x-ui-order": 70
+    },
+    "max_set_size": {
+     "type": "integer",
+     "minimum": 1,
+     "default": 500,
+     "title": "Max Set Size",
+     "x-ui-group": "basic",
+     "x-ui-order": 80
+    },
+    "correction": {
+     "type": "string",
+     "enum": [
+      "fdr",
+      "bonferroni",
+      "holm",
+      "hommel",
+      "fdr_by"
+     ],
+     "default": "fdr",
+     "title": "Correction",
+     "x-ui-group": "basic",
+     "x-ui-order": 90
+    },
+    "output": {
+     "type": "string",
+     "title": "输出名称",
+     "x-ui-group": "basic",
+     "x-ui-order": 100
+    }
+   },
+   "additionalProperties": false
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {},
+     "dims": [
+      {
+       "param": "gene_dim",
+       "default": "gene"
+      },
+      {
+       "param": "stat_dim",
+       "default": "statistic"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    },
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {},
+     "dims": [
+      {
+       "param": "gene_dim",
+       "default": "gene"
+      },
+      {
+       "param": "gene_set_dim",
+       "default": "gene_set"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": false,
+     "axis_info_open": false,
+     "info": {
+      "missing_code": {
+       "type": [
+        "number",
+        "null"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "inputs_arity": 2,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "b349103dc7e1f5d7a10ff57b1d55f867ff2759a8e6d9af5eaecfcbfbebe4a5be",
+   "package": "operon-expression",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "4a6f947aba6936ee851921a38dbc3f81e256057f712ea1df566b66bbd4c9f106"
+  }
+ },
+ "documentation": {
+  "path": "gsea.GseaStep.md",
+  "sha256": "22e920ece5402594836fdad1e337484339b815ab600a4667c16c57b9795fb8d9",
+  "summary": "Preranked Gene Set Enrichment Analysis (GSEA).  This is the classical weighted Kolmogorov-Smirnov enrichment score (Subramanian et al. 2005), followed by gene-set permutation p-values and BH correction. It is intentionally labelled *preranked*: it does not reorder samples or estimate per-sample phenotypes.  Inputs ------ ranked : [gene, statistic] with a ranking column (default log2FC) sets   : [gene, gene_set] binary membership  The gene-set permutation null is the standard choice for preranked",
+  "sections": [
+   "overview",
+   "preranked-gsea",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "preranked-gsea": "# Preranked GSEA",
+   "purpose": "## Purpose\n\n> Preranked Gene Set Enrichment Analysis (GSEA).\n>\n> This is the classical weighted Kolmogorov-Smirnov enrichment score\n> (Subramanian et al. 2005), followed by gene-set permutation p-values\n> and BH correction. It is intentionally labelled *preranked*: it does\n> not reorder samples or estimate per-sample phenotypes.\n>\n> Inputs\n> ------\n> ranked : [gene, statistic] with a ranking column (default log2FC)\n> sets   : [gene, gene_set] binary membership\n>\n> The gene-set permutation null is the standard choice for preranked\n> GSEA when sample-level expression is not available. The number of\n> permutations is explicit and seeded; results are reproducible.\n>\n> This implementation is independent of fgsea/clusterProfiler. The test\n> suite compares the enrichment-score calculation and null behavior.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `gsea`.\nInput count: `2`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/gsea.py` (`GseaStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| gene_dim | string | False | \"gene\" | Gene Dim |\n| stat_dim | string | False | \"statistic\" | 统计维度 |\n| gene_set_dim | string | False | \"gene_set\" | Gene Set Dim |\n| rank_label | string | False | \"log2FC\" | Rank Label |\n| weight | number | False | 1.0 | Weight |\n| n_permutations | integer | False | 1000 | 置换次数 |\n| seed | integer | False | 0 | Seed |\n| min_set_size | integer | False | 5 | Min Set Size |\n| max_set_size | integer | False | 500 | Max Set Size |\n| correction | string | False | \"fdr\" | Correction |\n| output | string | False | — | 输出名称 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {},\n      \"dims\": [\n        {\n          \"param\": \"gene_dim\",\n          \"default\": \"gene\"\n        },\n        {\n          \"param\": \"stat_dim\",\n          \"default\": \"statistic\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    },\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {},\n      \"dims\": [\n        {\n          \"param\": \"gene_dim\",\n          \"default\": \"gene\"\n        },\n        {\n          \"param\": \"gene_set_dim\",\n          \"default\": \"gene_set\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": false,\n      \"axis_info_open\": false,\n      \"info\": {\n        \"missing_code\": {\n          \"type\": [\n            \"number\",\n            \"null\"\n          ]\n        }\n      }\n    }\n  }\n}\n```"
+  }
+ }
+}

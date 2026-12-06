@@ -8,7 +8,7 @@ from pathlib import Path
 
 from src.core import FileArtifact, StepError
 from src.task.step.base import Step
-from src.task.step.steps._native_results import output_directory, remember_native, result_file
+from src.task.step.steps._native_results import output_directory, remember_native, result_file, step_output_directory
 from src.task.step.steps.alphafold2_predict import (
     DEFAULT_PRESET,
     DEFAULT_TEMPLATE_DATE,
@@ -124,11 +124,7 @@ class Alphafold2BatchPredictStep(Step):
         where = "alphafold2_batch_predict"
 
         fasta_paths = fasta_files(params, where)
-        output_value = str(params.get("output_dir") or "").strip()
-        if not output_value:
-            raise StepError(f"{where}: output_dir is required")
-        output_dir = Path(output_value).expanduser()
-        output_dir.mkdir(parents=True, exist_ok=True)
+        output_dir = step_output_directory(ctx, params, "alphafold2_batch")
         preset = str(params.get("model_preset") or DEFAULT_PRESET)
         if preset not in PRESETS:
             raise StepError(f"{where}: model_preset must be one of {', '.join(PRESETS)}, got '{preset}'")

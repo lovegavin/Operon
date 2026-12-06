@@ -190,6 +190,7 @@ export type Job = {
   id: string;
   name: string;
   status: "queued" | "preparing" | "uploading" | "waiting_connection" | "running" | "complete" | "failed" | "cancelled" | "interrupted";
+  sync?: {status: "done" | "failed"; files?: number; downloaded?: number; bytes?: number; dir?: string; error?: string; at?: string};
   progress?: {phase: string; completed: number; total: number; percent?: number; bytes_done?: number; bytes_total?: number; current?: string};
   allocation?: Record<string, unknown>;
   children?: unknown[];
@@ -322,7 +323,8 @@ export type LargeResource = {
 export type LargeResourceOperation = {id: string; name?: string; kind?: string; status: string;
   error?: string | null; started_at?: string; finished_at?: string | null; mode?: string | null;
   root?: string | null; source?: string | null; completed_bytes?: number; planned_bytes?: number;
-  downloaded_bytes?: number | null; indeterminate?: boolean; percent?: number | null};
+  downloaded_bytes?: number | null; indeterminate?: boolean; percent?: number | null;
+  unit?: string; phase?: string; current?: string};
 export type LargeResourceCancelAnswer = {cancelled?: boolean; completed?: boolean; status?: string;
   id?: string; name?: string};
 export type LargeResourceSnapshot = {library?: {version?: string; tag?: string; release?: string};

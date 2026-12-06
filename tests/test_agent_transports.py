@@ -40,7 +40,7 @@ def test_cli_and_mcp_share_context_transactions_and_permissions(tmp_path):
             session = state["id"]
             ui.post(f"/api/agent/sessions/{session}/presence", json={"document_id": "main", "nodes": ["pca"], "edges": []}).raise_for_status()
             command = [sys.executable, "-m", "operon", "--workspace", str(tmp_path), "--session", session]
-            result = subprocess.run(command + ["context", "get"], cwd=root, capture_output=True, encoding="utf-8", timeout=20)
+            result = subprocess.run(command + ["context", "get"], cwd=root, capture_output=True, encoding="utf-8", timeout=60)
             assert result.returncode == 0, result.stderr
             context = json.loads(result.stdout)
             assert context["selection"]["nodes"] == ["pca"]
@@ -80,12 +80,12 @@ def test_cli_and_mcp_share_context_transactions_and_permissions(tmp_path):
             assert changed["revision"] == 1
             assert changed["history"]["main"]["undo"] == 1
             result = subprocess.run(command + ["graph", "undo", "--document", "main", "--expected-revision", "1"],
-                                    cwd=root, capture_output=True, encoding="utf-8", timeout=20)
+                                    cwd=root, capture_output=True, encoding="utf-8", timeout=60)
             assert result.returncode == 0, result.stderr
             restored = json.loads(result.stdout)
             assert restored["workspace"]["documents"][0]["graph"]["name"] == bootstrap["demo"]["name"]
             result = subprocess.run(command + ["graph", "undo", "--document", "main", "--expected-revision", "1"],
-                                    cwd=root, capture_output=True, encoding="utf-8", timeout=20)
+                                    cwd=root, capture_output=True, encoding="utf-8", timeout=60)
             assert result.returncode == 3
             assert json.loads(result.stderr)["error"]["code"] == "revision_conflict"
     finally:

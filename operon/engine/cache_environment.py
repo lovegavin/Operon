@@ -62,6 +62,21 @@ def inspect(requirements):
             'digest': hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()}
 
 
+def _core_identity():
+    """Stable identity of the bundled core interpreter used for default steps."""
+    try:
+        from operon.environments import resolve
+        python = resolve('core')
+    except Exception as exc:  # noqa: BLE001 - identity must never block reuse decisions
+        return {'resolved': False, 'error': type(exc).__name__}
+    if not python:
+        return {'resolved': False}
+    try:
+        return {'resolved': True, 'python': str(python), 'binary': file_hash(python)}
+    except OSError as exc:
+        return {'resolved': True, 'python': str(python), 'error': type(exc).__name__}
+
+
 def fingerprint(service, stage):
     import os
     import subprocess
@@ -75,14 +90,24 @@ def fingerprint(service, stage):
         state = service.plugins.snapshot(stage)
         selected = set(stage.plugin_lock)
         requirements = {'numpy'}
+        uses_core = False
         for descriptor in state['descriptors']:
             if descriptor['id'] not in selected:
                 continue
             resource = descriptor.get('resources') or {}
+            environment = str(resource.get('environment') or '')
+            # The bundled 'core' environment is the default interpreter for
+            # built-in operators: it carries no isolated code or external tool,
+            # so it stays cache eligible and is fingerprinted below. Any other
+            # named environment, isolation mode, or native tool is unverifiable
+            # here and must refuse reuse.
             if (descriptor.get('execution', {}).get('mode') == 'isolated'
-                    or resource.get('environment') or resource.get('external_tools')
-                    or resource.get('tools') or resource.get('r') is not None):
+                    or resource.get('external_tools') or resource.get('tools')
+                    or resource.get('r') is not None
+                    or (environment and environment != 'core')):
                 return {'verified': False, 'error': 'isolated-or-external-environment-unverified'}
+            if environment == 'core':
+                uses_core = True
             requirements.update(descriptor.get('dependencies') or [])
         python = service.plugins.python_for(state)
         with tempfile.TemporaryDirectory(prefix='cache-probe-', dir=service.directory) as temporary:
@@ -99,7 +124,10 @@ def fingerprint(service, stage):
                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             if result.returncode or not output.is_file():
                 return {'verified': False, 'error': 'execution-environment-probe-failed'}
-            return json.loads(output.read_text(encoding='utf-8'))
+            value = json.loads(output.read_text(encoding='utf-8'))
+            if uses_core:
+                value['bundled_environment'] = _core_identity()
+            return value
     except Exception as exc:
         return {'verified': False, 'error': f'{type(exc).__name__}: {exc}'}
 

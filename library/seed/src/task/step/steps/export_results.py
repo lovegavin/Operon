@@ -127,8 +127,8 @@ class ExportResultsStep(Step):
     definition = {
         'protocol_version': 3, 'id': 'export_results', 'version': '1.0.0',
         'kind': 'operator', 'title': 'Export results', 'category': 'data',
-        'description': 'Export native files or convert annotated data to contact maps, sequences, genome tracks, networks and trees while other branches continue.',
-        'inputs_arity': 1, 'outputs': [], 'output_parameter': 'output',
+        'description': 'Export native files or convert annotated data to contact maps, sequences, genome tracks, networks and trees while other branches continue. Accepts any number of inputs and exports every one of them.',
+        'inputs_arity': '*', 'outputs': [], 'output_parameter': 'output',
         'dependencies': ['numpy>=1.24', 'h5py>=3.8', 'biopython>=1.81'],
         'dependency_imports': ['numpy', 'h5py', 'Bio'],
         'contracts': {'version': 1, 'inputs': [{'kind': ['form', 'file']}],
@@ -171,7 +171,6 @@ class ExportResultsStep(Step):
         return (32 * 1024**2 if contacts else 0) + 3 * buffer + metadata + row, 65536
 
     def run(self, ctx, inputs):
-        value = inputs[0]
         params = ctx.step_params
         requested = canonical_format(params.get('format', 'auto'))
         name = str(params.get('filename', ''))
@@ -180,8 +179,58 @@ class ExportResultsStep(Step):
                      or re.search(r'[<>:"/\\|?*\x00-\x1f]', name)):
             raise StepError('export_results: filename must be a plain portable basename')
         name = name.strip()
-        names = params.get('_input_names', [])
-        source_name = names[0] if names else None
+        names = list(params.get('_input_names') or [])
+        directory = output_directory(ctx, 'exports')
+        multiple = len(inputs) > 1
+        files, formats, reused, reports = {}, {}, [], []
+        for index, value in enumerate(inputs):
+            source_name = names[index] if index < len(names) else None
+            # A run with several inputs must not let them overwrite each other.
+            stem = name + self._suffix(source_name, index) if multiple and name else name
+            report = self._export_value(ctx, value, params, requested, stem,
+                                        source_name, index, multiple, directory)
+            for role, path in report['files'].items():
+                files[self._role(role, index, multiple)] = path
+            for role, kind in report['formats'].items():
+                formats[self._role(role, index, multiple)] = kind
+            reused.extend(report['reused_roles'])
+            reports.append(report)
+        conversion = reports[0]['conversion'] if len(reports) == 1 else [
+            report['conversion'] for report in reports]
+        source = reports[0]['source'] if len(reports) == 1 else [
+            report['source'] for report in reports]
+        artifact = FileArtifact('exported_files', files, info={
+            'formats': formats, 'source': source, 'requested_format': requested,
+            'reused_roles': reused, 'conversion': conversion})
+        ctx[str(params.get('output', self.name))] = artifact
+        if len(reports) == 1:
+            entry = reports[0]
+            self._report = {'format': requested, 'files': files, 'formats': formats,
+                            'reused_roles': reused, 'bytes': artifact.file_bytes,
+                            'source': entry['source'], 'conversion': entry['conversion']}
+        else:
+            self._report = {'format': requested, 'files': files, 'formats': formats,
+                            'reused_roles': reused, 'bytes': artifact.file_bytes,
+                            'n_inputs': len(reports), 'inputs': reports}
+        return None
+
+    @staticmethod
+    def _suffix(source_name, index):
+        """Filename suffix that keeps one exported name per input."""
+        if source_name:
+            cleaned = re.sub(r'[^0-9A-Za-z._-]+', '_', str(source_name)).strip('._-')
+            if cleaned:
+                return f'_{cleaned}'
+        return f'_in{index + 1}'
+
+    @staticmethod
+    def _role(role, index, multiple):
+        """Artifact role of one exported file; single-input roles are unchanged."""
+        return role if not multiple else f'in{index + 1}_{role}'
+
+    def _export_value(self, ctx, value, params, requested, name, source_name,
+                      index, multiple, directory):
+        """Export one input form or file artifact and describe what was written."""
         if isinstance(value, FileArtifact):
             value.validate()
             candidates = [result_file(role, path, value.info.get('formats', {}).get(role,
@@ -191,23 +240,22 @@ class ExportResultsStep(Step):
             candidates = native_results(ctx, source_name)
         matched = candidates if requested in {'auto', 'native'} else [
             entry for entry in candidates if canonical_format(entry.get('format', Path(entry['path']).suffix)) == requested]
-        directory = output_directory(ctx, 'exports')
         conversion = dict(value.info.get('conversion') or {}) if isinstance(value, FileArtifact) else {}
         files, formats, reused = {}, {}, []
         if matched:
             native_names = [Path(entry['path']).name.casefold() for entry in matched]
-            for index, entry in enumerate(matched, 1):
+            for position, entry in enumerate(matched, 1):
                 source = Path(entry['path']).resolve()
                 if not io_path(source).is_file():
                     raise StepError(f'export_results: native file no longer exists: {source.name}')
                 if not isinstance(value, FileArtifact) and not source.is_relative_to(ctx.out_dir.resolve()):
                     raise StepError('export_results: producer native file escapes this task output')
-                role = f'file_{index}'
-                if source.is_relative_to(ctx.out_dir.resolve()) and not name:
+                role = f'file_{position}'
+                if source.is_relative_to(ctx.out_dir.resolve()) and not name and not multiple:
                     target = source
                     reused.append(role)
                 else:
-                    original_name = source.name if native_names.count(source.name.casefold()) == 1 else f'{index}-{source.name}'
+                    original_name = source.name if native_names.count(source.name.casefold()) == 1 else f'{position}-{source.name}'
                     filename = (name + native_suffix(source) if len(matched) == 1 else f'{name}-{original_name}') if name else original_name
                     target = directory / filename
                     pending = target.with_name(target.name + '.part')
@@ -259,12 +307,8 @@ class ExportResultsStep(Step):
                 files['metadata'], formats['metadata'] = str(metadata), 'json'
         if isinstance(value, FileArtifact):
             value.validate()  # Do not publish a copy of an input changed during I/O.
-        artifact = FileArtifact('exported_files', files, info={'formats': formats,
-                                  'source': source_name, 'requested_format': requested, 'reused_roles': reused,
-                                  'conversion': conversion})
-        ctx[str(params.get('output', self.name))] = artifact
-        self._report = {'format': requested, 'files': files, 'formats': formats, 'reused_roles': reused,
-                        'bytes': artifact.file_bytes, 'source': source_name, 'conversion': conversion}
+        return {'source': source_name, 'files': files, 'formats': formats,
+                'reused_roles': reused, 'conversion': conversion}
 
     def export(self, ctx):
         return self._report

@@ -9,8 +9,9 @@
     },
     "duplicate": {
       "type": "string",
-      "default": "sum",
+      "default": "concat",
       "enum": [
+        "concat",
         "sum",
         "mean",
         "first"

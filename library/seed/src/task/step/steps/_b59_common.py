@@ -19,6 +19,17 @@ def numeric(form, dim, name, op):
     return values
 
 
+def numeric_any(form, dim, names, op):
+    lab = labels(form, dim)
+    for name in names:
+        if name in lab:
+            values = np.asarray(form.data[:, lab[name]], dtype=float)
+            if values.size and np.any(~np.isfinite(values)):
+                raise StepError(f"{op}: column '{name}' contains non-finite values")
+            return values
+    raise StepError(f"{op}: none of the columns {list(names)} were found")
+
+
 def strings(form, dim, name, op):
     lab = labels(form, dim)
     if name not in lab:

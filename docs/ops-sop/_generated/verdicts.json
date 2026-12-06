@@ -1,0 +1,238 @@
+{
+  "ClsReader": {
+    "verdict": "careful",
+    "why": "positional sample names S1..; class indices must be integers, not class names"
+  },
+  "FastaReader": {
+    "verdict": "full",
+    "why": "fed protein FASTA to MSA, phylo and colabfold graphs; sequence/position dims stable"
+  },
+  "GctReader": {
+    "verdict": "full",
+    "why": "read Golub GCT (log2 linear) with sample names from header; matched groups table"
+  },
+  "GmtReader": {
+    "verdict": "careful",
+    "why": "extra labels override the built-in parsing and silently empty every gene set"
+  },
+  "MmcifReader": {
+    "verdict": "careful",
+    "why": "native mmCIF column names make TM find no CA; convert to PDB first"
+  },
+  "PdbReader": {
+    "verdict": "full",
+    "why": "read PDB/cif-derived structures for TM/RMSD/SASA/MD in T03; no traps beyond dims atom/field"
+  },
+  "StockholmReader": {
+    "verdict": "careful",
+    "why": "missing info.representation=sequence_codes, so MSA operators reject it; convert to aligned FASTA"
+  },
+  "TxtReader": {
+    "verdict": "full",
+    "why": "fed ranked tables, newick lists and label vectors; builtin header + encoders behaved"
+  },
+  "codon_usage": {
+    "verdict": "full",
+    "why": "codon usage table from real Ensembl CDS (UBB/HBB/ADRB2)"
+  },
+  "colabfold_predict": {
+    "verdict": "careful",
+    "why": "local colabfold envdb resource missing, so only server-side MSA mode; needs cuda"
+  },
+  "correlation": {
+    "verdict": "careful",
+    "why": "needs explicit params.dim; 1-D output cannot be exported as CSV (NPY only)"
+  },
+  "cox_regression": {
+    "verdict": "full",
+    "why": "GSE11121 multivariable Cox, prolif HR 1.92 P=0.0031"
+  },
+  "enrichment_plot": {
+    "verdict": "careful",
+    "why": "fixed statistic labels; bar height is -log10(Q), which ties when P is floored"
+  },
+  "gsea": {
+    "verdict": "careful",
+    "why": "rank_label must match the ranking table labels; P is floored at 1/(n_perm+1) so Q ties"
+  },
+  "heatmap": {
+    "verdict": "full",
+    "why": "top-N z-score heatmaps for T05 DE results"
+  },
+  "hmmer_domains": {
+    "verdict": "full",
+    "why": "real hmmscan against Pfam-A.hmm, one primary hit per family"
+  },
+  "kaplan_meier": {
+    "verdict": "careful",
+    "why": "output.mode none: it renders a figure only, no data artifact"
+  },
+  "limma_de": {
+    "verdict": "careful",
+    "why": "two inputs; group_label lives on the feature dim; logFC = mean_b - mean_a"
+  },
+  "log_transform": {
+    "verdict": "full",
+    "why": "base2/pseudocount turned linear microarray values into log2 before limma_de"
+  },
+  "logrank_test": {
+    "verdict": "full",
+    "why": "GSE11121 DMFS log-rank chi2 7.98 P=0.0047"
+  },
+  "ma_plot": {
+    "verdict": "careful",
+    "why": "lfc_label/p_label must be passed explicitly (logFC/P_VALUE)"
+  },
+  "msa_column_stats": {
+    "verdict": "careful",
+    "why": "same numeric-code output as msa_trim; phylo operators need letter strings"
+  },
+  "msa_consensus": {
+    "verdict": "full",
+    "why": "consensus sequence from Pfam MSA in T04"
+  },
+  "msa_trim": {
+    "verdict": "careful",
+    "why": "emits numeric codes usable only by the msa family; alphabet is the 20 standard residues"
+  },
+  "neighbor_joining": {
+    "verdict": "careful",
+    "why": "emits a node table only; Newick is written by phylo_neighbor_joining"
+  },
+  "phylo_bootstrap": {
+    "verdict": "broken",
+    "why": "accepts only A/C/G/T/U columns, so protein-family bootstrap always fails; use column resampling + engine NJ + tree_consensus"
+  },
+  "phylo_distance_matrix": {
+    "verdict": "careful",
+    "why": "needs letter columns from aligned FASTA; validate reports unknown dims taxon/taxon_b"
+  },
+  "phylo_tree_distance": {
+    "verdict": "careful",
+    "why": "needs an encoded parent column and non-negative branch lengths"
+  },
+  "structure_ca_distance_matrix": {
+    "verdict": "full",
+    "why": "CA distance matrix feeding philogeny-style structure comparisons"
+  },
+  "structure_openmm_md_rmsf": {
+    "verdict": "careful",
+    "why": "same openmm81/CPU limits as the stability operator"
+  },
+  "structure_openmm_md_stability": {
+    "verdict": "careful",
+    "why": "openmm81 must be prepared; CPU only, so 10 ps is the practical length"
+  },
+  "structure_pae_summary": {
+    "verdict": "full",
+    "why": "summarised PAE matrix from colabfold scores.json (mean 14.02, max 27.98)"
+  },
+  "structure_rmsd": {
+    "verdict": "full",
+    "why": "2-input CA RMSD against reference (1UBQ 76, 3DI3 193, 1L2Y 20 residues)"
+  },
+  "structure_tm_score": {
+    "verdict": "careful",
+    "why": "current registry takes ONE input plus reference_path; path is not staged with the job"
+  },
+  "tree_consensus": {
+    "verdict": "careful",
+    "why": "needs a Newick string column labeled tree; documentation says synthetic data only"
+  },
+  "ttest_paired": {
+    "verdict": "careful",
+    "why": "declared contracts disagree with the vector implementation; use a same-shape TxtReader"
+  },
+  "upgma": {
+    "verdict": "careful",
+    "why": "emits a node table only; export of Newick fails without info.newick"
+  },
+  "structure_extract_chain": {
+    "verdict": "full",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/structure_extract_chain.md front matter; reviewed 2026-11-29"
+  },
+  "rfdiffusion_design": {
+    "verdict": "careful",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/rfdiffusion_design.md front matter; reviewed 2026-11-29"
+  },
+  "proteinmpnn_design": {
+    "verdict": "careful",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/proteinmpnn_design.md front matter; reviewed 2026-11-29"
+  },
+  "minibinder_interface": {
+    "verdict": "careful",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/minibinder_interface.md front matter; reviewed 2026-11-29"
+  },
+  "protein_instability": {
+    "verdict": "careful",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/protein_instability.md front matter; reviewed 2026-11-29"
+  },
+  "protein_properties": {
+    "verdict": "careful",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/protein_properties.md front matter; reviewed 2026-11-29"
+  },
+  "antibody_numbering_kabat": {
+    "verdict": "careful",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/antibody_numbering_kabat.md front matter; reviewed 2026-11-29"
+  },
+  "antibody_developability": {
+    "verdict": "careful",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/antibody_developability.md front matter; reviewed 2026-11-29"
+  },
+  "sequence_stats": {
+    "verdict": "careful",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/sequence_stats.md front matter; reviewed 2026-11-29"
+  },
+  "protein_composition": {
+    "verdict": "full",
+    "tasks": [
+      "T01",
+      "T02"
+    ],
+    "why": "from docs/ops-sop/protein_composition.md front matter; reviewed 2026-11-29"
+  },
+  "export_results": {
+    "verdict": "careful",
+    "why": "from docs/ops-sop/export_results.md front matter"
+  },
+  "phylo_neighbor_joining": {
+    "verdict": "full",
+    "why": "from docs/ops-sop/phylo_neighbor_joining.md front matter"
+  }
+}

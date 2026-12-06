@@ -1,10 +1,10 @@
+import { version as studioVersion } from "../package.json";
 import {t, useLocale} from './i18n';
 import {getPreferences, setPreferences} from './preferences';
 import { PluginPanel } from "./PluginPanel";
 import { RuntimeStatusPanel } from "./RuntimeStatusPanel";
 import { PlanPanel } from './PlanPanel';
 import { CanvasPlanDialog } from './CanvasPlanDialog';
-import { version as studioVersion } from "../package.json";
 import {
   Component,
   memo,
@@ -204,7 +204,9 @@ function Studio() {
   const [routes, setRoutes] = useState<RouteDefinition[]>([]);
   const [servers, setServers] = useState<RemoteStatus[]>([]);
   // The palette source is explicit: this installation, or one named server.
-  const [librarySource, setLibrarySource] = useState<string>("local");
+  // The palette always reflects this installation; a remote deployment may
+  // run a different library whose operators cannot execute on this canvas.
+  const [librarySource] = useState<string>("local");
   const [appSettings, setAppSettings] = useState<SettingsSection | null>(null);
   const appearance = useAppearance();
   const [remotePicker, setRemotePicker] = useState<{profileId: string; initial: string; source?: boolean; reader?: string; onSelect: (path: string, source?: DataSource) => void} | null>(null);
@@ -512,6 +514,10 @@ function Studio() {
   async function refreshRoutes() {
     const [registered, state] = await Promise.all([api.routes(), api.libraryState()]);
     setRoutes(registered); setLibraryState(state);
+    const invalid = await api.invalidRoutes(20000);
+    if (invalid.length) {
+      notify(t("有 {v0} 条保存的路线无法读取，已跳过；原文件仍保留。", {v0: invalid.length}), "error");
+    }
   }
   async function refreshPlugins() {
     if (refreshingPlugins) return;
@@ -1375,7 +1381,9 @@ function Studio() {
             <Server size={15}/><select aria-label={t("执行位置")} value={selectedServerId} disabled={!!busy} onChange={e => chooseServer(e.target.value)}>
               <option value="">{t("本机")}</option>
               {selectedServerId && !selectedServer && <option value={selectedServerId}>{t("未配置的服务器")}</option>}
-              {servers.map(server => <option key={server.profile.id} value={server.profile.id}>{server.profile.name}{server.connected ? '' : t(" · 离线")}</option>)}
+              {/* The operator library is always read from this installation:
+                  a remote deployment may run a different library and its
+                  operators cannot execute on the local canvas. */}
             </select>
           </div>
           <button
@@ -1428,10 +1436,6 @@ function Studio() {
           <div className="panel-heading">
             <h2>{t("算子库")}</h2>
             <span className="count-badge">{catalog.operators.filter(item => !libraryState.hidden.includes(item.id)).length + (catalog.readers?.length ?? 0) + routes.length}</span>
-            <select className="library-source" aria-label={t("算子库来源")} title={t("算子库来源")} value={librarySource} onChange={event => setLibrarySource(event.target.value)}>
-              <option value="local">{t("本机")}</option>
-              {servers.map(server => <option key={server.profile.id} value={server.profile.id}>{server.profile.name}{server.connected ? '' : t(" · 离线")}</option>)}
-            </select>
             <button className="icon-button register-route-button" aria-label={t("添加算子")} title={t("添加算子")} onClick={() => setPluginsOpen("add")}><Plus size={18}/></button>
             <button className="icon-button library-refresh" aria-label={t("刷新算子库")} title={t("重新读取算子库")} disabled={refreshingPlugins} onClick={() => void refreshPlugins()}><ArrowClockwise size={16} className={refreshingPlugins ? "spin" : ""}/></button>
             <button

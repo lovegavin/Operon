@@ -33,7 +33,7 @@ def create_app(settings=None):
     root = Path(__file__).resolve().parents[2]
     if settings is None:
         from .profile import make_settings
-        settings = make_settings(root, root / "frontend/dist")
+        settings = make_settings(root)
     from operon.application import Application
     application = Application(settings)
     service = application.service
@@ -60,6 +60,8 @@ def create_app(settings=None):
     mount_plugins(app, service)
     from .library_api import mount_library
     mount_library(app, service)
+    from .update_api import mount_updates
+    mount_updates(app, service)
     from .resource_api import mount_resources
     mount_resources(app, service)
     from .pool_api import mount_pool
@@ -101,7 +103,7 @@ def create_app(settings=None):
             if not hmac.compare_digest(request.headers.get("x-studio-token", ""), token):
                 return JSONResponse({"message": "本地会话已更新，请刷新页面。"}, status_code=403)
         try:
-            await asyncio.to_thread(service.refresh_catalog)
+            service.request_catalog_refresh()
             response = await call_next(request)
         except Exception as error:
             if isinstance(error, LookupError):
@@ -260,6 +262,10 @@ def create_app(settings=None):
     def routes():
         return service.routes.routes()
 
+    @app.get("/api/routes/invalid")
+    def invalid_routes():
+        return service.routes.invalid_routes()
+
     @app.post("/api/routes/register")
     def register_routes(payload: RegisterRoutes):
         return service.routes.register(payload.workflow_ids)
@@ -272,10 +278,62 @@ def create_app(settings=None):
     def manage_library(payload: LibraryAction):
         return service.routes.manage_item(payload.key, payload.action)
 
+    def _attach_environment_owners(catalog) -> None:
+        """Project the forward environment declarations onto the catalog.
+
+        Section 14.9 keeps ownership in the library manifest: every environment
+        lists the operators and readers it provides, and a descriptor never
+        names an environment back.  The panel still needs ``environment`` per
+        entry, so this derives it from ``environments.json`` at request time
+        instead of storing a reverse declaration in every descriptor.
+        """
+
+        if not isinstance(catalog, dict):
+            return
+        try:
+            from operon.registry import environment_owners
+            owners = environment_owners(None)
+        except Exception:  # noqa: BLE001 - a broken manifest must not break the list
+            return
+        import dataclasses
+
+        for kind, field in (("operator", "operators"), ("reader", "readers")):
+            mapping = owners.get(kind) or {}
+            entries = list(catalog.get(field) or ())
+            replaced = False
+            for index, entry in enumerate(entries):
+                identifier = (
+                    entry.get("id") if isinstance(entry, dict) else getattr(entry, "id", None)
+                )
+                owner = mapping.get(str(identifier)) if identifier is not None else None
+                if not owner:
+                    continue
+                if isinstance(entry, dict):
+                    if not entry.get("environment"):
+                        entry["environment"] = owner
+                    continue
+                if getattr(entry, "environment", None):
+                    continue
+                try:
+                    setattr(entry, "environment", owner)
+                except Exception:  # noqa: BLE001 - frozen descriptor: copy instead
+                    try:
+                        entries[index] = dataclasses.replace(entry, environment=owner)
+                        replaced = True
+                    except Exception:  # noqa: BLE001
+                        pass
+            if replaced:
+                catalog[field] = entries
+
     @app.get("/api/operators")
     def operators(generation: str | None = None):
         # Poll the generation without transferring/rendering the full library.
+        # A hot install/uninstall must be visible to the very next poll even if
+        # the asynchronous boundary refresh has not run yet; refresh_catalog is
+        # a cheap no-op when the catalog stamp did not change.
+        service.refresh_catalog()
         catalog = service.catalog
+        _attach_environment_owners(catalog)
         return None if generation and generation == catalog.get('plugin_generation') else catalog
 
     @app.post("/api/validate")

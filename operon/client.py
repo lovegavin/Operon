@@ -19,10 +19,25 @@ def data_directory(profile=None, workspace=None, data_dir=None):
     return resolve_profile(Path(__file__).resolve().parents[1], profile_dir=profile, workspace=workspace, data_dir=data_dir).data_dir
 
 
+MAX_REGISTRATIONS = 64
+
+
+def _prune_registrations(paths):
+    """Remove registrations whose service process is provably gone."""
+    for path in paths:
+        try:
+            path.unlink()
+        except OSError:
+            continue
+
+
 def instances(directory):
     import psutil
     result = []
-    for path in (Path(directory) / "agent/servers").glob("*.json"):
+    files = sorted((Path(directory) / "agent/servers").glob("*.json"),
+                   key=lambda item: item.stat().st_mtime if item.exists() else 0)
+    stale = []
+    for path in files[-MAX_REGISTRATIONS:]:
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
             url = urlsplit(value["url"])
@@ -32,6 +47,8 @@ def instances(directory):
                 if psutil.Process(value["pid"]).create_time() != value["created"]:
                     continue
             except psutil.NoSuchProcess:
+                # The pid is gone: this registration can never become live again.
+                stale.append(path)
                 continue
             except psutil.Error:
                 pass  # The authenticated handshake also works with a hidden process table.
@@ -46,6 +63,8 @@ def instances(directory):
             result.append(value)
         except (ValueError, KeyError, OSError, psutil.Error):
             continue
+    if stale:
+        _prune_registrations(stale)
     return result
 
 

@@ -70,6 +70,12 @@ class WeightedUnifracStep(Step):
         node_dim = ctx.step_params.get("node_dim", "node")
         field_dim = ctx.step_params.get("field_dim", "field")
         out_name = ctx.step_params.get("output", self.name)
+        normalization = str(ctx.step_params.get("normalization", "total_branch"))
+        if normalization not in {"total_branch", "none"}:
+            raise StepError(
+                "weighted_unifrac: normalization must be 'total_branch' or 'none'"
+            )
+        raw_output = str(ctx.step_params.get("raw_output", "") or "")
 
         counts, samples, taxa = abundance_matrix(
             counts_form, sample_dim, taxon_dim, label="weighted_unifrac"
@@ -78,7 +84,11 @@ class WeightedUnifracStep(Step):
             raise StepError("weighted_unifrac: need at least two samples")
         tree = load_tree(tree_form, node_dim, field_dim, label="weighted_unifrac")
         by_node = node_counts(counts, taxa, tree, label="weighted_unifrac")
-        matrix = unifrac_matrix(by_node, tree.length, weighted=True, totals=counts.sum(axis=1))
+        totals = counts.sum(axis=1)
+        normalized = normalization == "total_branch"
+        matrix = unifrac_matrix(
+            by_node, tree.length, weighted=True, totals=totals, normalized=normalized
+        )
 
         out_dim_b = f"{sample_dim}_b"
         labels = {
@@ -86,7 +96,12 @@ class WeightedUnifracStep(Step):
             out_dim_b: {name: index for index, name in enumerate(samples)},
         }
         info, axes = metadata(counts_form, [sample_dim], "weighted_unifrac")
-        info.update(n_taxa=int(counts.shape[1]), n_tips=int(len(tree.tips)))
+        info.update(
+            n_taxa=int(counts.shape[1]),
+            n_tips=int(len(tree.tips)),
+            normalization=normalization,
+            normalized=normalized,
+        )
         ctx[out_name] = Form(
             data=matrix.astype(np.float32),
             dims=[sample_dim, out_dim_b],
@@ -94,14 +109,36 @@ class WeightedUnifracStep(Step):
             info=info,
             axis_info=axes,
         )
+        raw_matrix = unifrac_matrix(
+            by_node, tree.length, weighted=True, totals=totals, normalized=False
+        )
+        if raw_output:
+            # Unnormalised branch fraction kept under an explicitly named output so
+            # the value can be compared with the legacy (unbounded) definition.
+            raw_info = dict(info)
+            raw_info.update(normalization="none", normalized=False)
+            ctx[raw_output] = Form(
+                data=raw_matrix.astype(np.float32),
+                dims=[sample_dim, out_dim_b],
+                labels=labels,
+                info=raw_info,
+                axis_info=axes,
+            )
         finite = matrix[np.isfinite(matrix)]
+        raw_finite = raw_matrix[np.isfinite(raw_matrix)]
+        info["max_unnormalized"] = float(raw_finite.max()) if raw_finite.size else None
+        info["max"] = float(finite.max()) if finite.size else None
         self._export_data = {
             "n_samples": int(counts.shape[0]),
             "n_taxa": int(counts.shape[1]),
             "n_tips": int(len(tree.tips)),
+            "normalization": normalization,
             "mean": float(finite.mean()) if finite.size else None,
             "max": float(finite.max()) if finite.size else None,
+            "max_unnormalized": float(raw_finite.max()) if raw_finite.size else None,
         }
+        if raw_output:
+            self._export_data["raw_output"] = raw_output
         ctx.metadata.setdefault(self.name, {})[out_name] = {
             "n_samples": int(counts.shape[0]),
             "n_tips": int(len(tree.tips)),

@@ -3,8 +3,12 @@ import pytest
 
 from src.core import Form
 from src.task.step.steps.sc_knn_graph import ScKnnGraphStep
-from src.task.step.steps.sc_leiden_cluster import ScLeidenClusterStep
 from src.task.step.steps.sc_pseudobulk_de import ScPseudobulkDeStep
+
+try:  # leidenalg/igraph is an optional runtime dependency, not part of the desktop runtime
+    from src.task.step.steps.sc_leiden_cluster import ScLeidenClusterStep
+except ModuleNotFoundError:  # pragma: no cover - environment-dependent import
+    ScLeidenClusterStep = None
 
 
 class Ctx(dict):
@@ -35,6 +39,7 @@ def test_knn_graph_symmetric():
     assert g.data[0, 1] > 0.3
 
 
+@pytest.mark.skipif(ScLeidenClusterStep is None, reason='leidenalg/igraph is not installed in this environment')
 def test_leiden_two_blocks():
     a = np.zeros((6, 6))
     for i in range(3):

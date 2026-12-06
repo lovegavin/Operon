@@ -69,6 +69,27 @@ def profile_namespace(root):
     return '.' + product
 
 
+def home_root(root):
+    """Optional install-owned home directory; absent keeps the OS user profile.
+
+    Setup may record the home directory that was active when the profile was
+    created (``home`` in ``operon-install.json``).  Later launches then resolve
+    the same profile even when USERPROFILE differs, e.g. an installation that
+    deliberately keeps all state on a non-system drive.
+    """
+    root = Path(root).resolve()
+    value = json.loads((root / 'operon-install.json').read_text(encoding='utf-8'))
+    raw = value.get('home')
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError('Invalid installation home; rerun Operon Setup.')
+    candidate = Path(os.path.expandvars(raw))
+    if not candidate.is_absolute():
+        raise ValueError('Installation home must be absolute; rerun Operon Setup.')
+    return candidate.resolve()
+
+
 def workspace_root(root):
     """Optional install-owned workspace; absent markers keep the legacy profile path."""
     root = Path(root).resolve()

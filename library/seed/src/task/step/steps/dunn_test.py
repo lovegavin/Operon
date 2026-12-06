@@ -22,7 +22,7 @@ class DunnTestStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'dunn_test',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'operator',
      'title': 'Dunn post-hoc test',
      'category': 'Statistics',
@@ -74,7 +74,9 @@ class DunnTestStep(Step):
         rows = []
         comparisons = []
         for i, feature in enumerate(features):
-            values = np.asarray([col[:, i] for col in columns], dtype=np.float64)
+            # Dunn's test is defined for unequal groups: keep one array per group
+            # instead of stacking them into a rectangular matrix.
+            values = [np.asarray(col[:, i], dtype=np.float64) for col in columns]
             values = [v[np.isfinite(v)] for v in values]
             if any(len(v) == 0 for v in values):
                 continue
@@ -101,7 +103,9 @@ class DunnTestStep(Step):
                     if denom <= 0:
                         continue
                     z = (mean_ranks[a] - mean_ranks[b]) / denom
-                    p = float(stats.norm.sf(abs(z)))
+                    # Dunn's test is conventionally reported two-sided
+                    # (2 * Phi(-|z|)), as in scikit-posthocs / PMCMRplus.
+                    p = float(min(1.0, 2.0 * stats.norm.sf(abs(z))))
                     pair_rows.append(
                         (
                             f"{feature}: {groups[a]} vs {groups[b]}",

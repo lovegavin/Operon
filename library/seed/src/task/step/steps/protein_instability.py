@@ -7,6 +7,7 @@ from src.core import Form
 from src.task.context import Context
 from src.task.step.base import Step
 
+from ._protein_common import ensure_sequence_codes
 from ._protein_qc_utils import prepare_sequences, instability_index
 
 _STABLE_CUTOFF = 40.0
@@ -29,15 +30,11 @@ class ProteinInstabilityStep(Step):
             'version': 1,
             'inputs': [{
                 'version': 1,
-                'numeric': True,
-                'info': {'representation': {'type': 'string', 'const': 'sequence_codes'},
-                         'alphabet': {'type': 'string', 'const': 'protein'},
-                         'missing_code': {'type': ['number', 'null']}},
-                'dims': [{'param': 'sequence_dim', 'default': 'sequence'},
-                         {'param': 'position_dim', 'default': 'position'}],
+                'numeric': False,
+                'info': {},
+                'dims': [],
                 'labels': [],
                 'parallel': [],
-                'ndim': 2,
             }],
             'output': {'mode': 'declare',
                        'schema': {'ndim': 2, 'numeric': True, 'info_open': False,
@@ -53,9 +50,9 @@ class ProteinInstabilityStep(Step):
     }
 
     def run(self, ctx: Context, inputs) -> None:
-        form = inputs[0]
         seq_dim = ctx.step_params.get("sequence_dim", "sequence")
         pos_dim = ctx.step_params.get("position_dim", "position")
+        form = ensure_sequence_codes(inputs[0], seq_dim, pos_dim)
         stat_dim = ctx.step_params.get("statistic_dim", "statistic")
         cutoff = float(ctx.step_params.get("stable_cutoff", _STABLE_CUTOFF))
         out_name = ctx.step_params.get("output", self.name)

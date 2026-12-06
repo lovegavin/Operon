@@ -13,7 +13,12 @@ STATISTICS = ("simpson", "inverse_simpson", "evenness", "richness")
 
 
 def simpson_summary(values) -> dict:
-    """Return Simpson diversity, inverse Simpson, evenness and richness."""
+    """Return Simpson diversity (1 - sum p^2), inverse Simpson, evenness and richness.
+
+    ``simpson`` is the Gini-Simpson diversity index ``1 - sum(p_i**2)`` so that it
+    agrees with the ``diversity`` operator. ``inverse_simpson`` is the inverse of
+    the dominance ``1 / sum(p_i**2)`` and ``evenness`` divides it by richness.
+    """
     finite = np.asarray(values, dtype=np.float64).ravel()
     finite = finite[np.isfinite(finite)]
     if finite.size and float(finite.min()) < 0.0:
@@ -23,8 +28,9 @@ def simpson_summary(values) -> dict:
     if total <= 0.0 or richness == 0:
         return {"simpson": 0.0, "inverse_simpson": 0.0, "evenness": 0.0, "richness": 0.0}
     proportions = finite / total
-    simpson = float(np.sum(proportions ** 2))
-    inverse = 1.0 / simpson
+    dominance = float(np.sum(proportions ** 2))
+    simpson = 1.0 - dominance
+    inverse = 1.0 / dominance
     evenness = inverse / richness
     return {
         "simpson": simpson,
@@ -42,7 +48,7 @@ class DiversitySimpsonStep(Step):
         "protocol_version": 3,
         "protocol_revision": "3.7",
         "id": "diversity_simpson",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "Simpson diversity",
         "description": "Computes Simpson diversity, inverse Simpson, evenness and richness of an abundance vector.",

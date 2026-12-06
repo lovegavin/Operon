@@ -167,7 +167,17 @@ internal static class SetupConsole
     }
     internal sealed class Progress : IProgress<InstallProgress>
     {
-        public void Report(InstallProgress value) => Console.Error.WriteLine($"[{value.Percent}%] {value.Message}");
+        private string? lastMessage;
+        private int lastPercent = -100;
+        // Headless mode is machine-readable: a message change is always reported,
+        // ordinary percentage ticks only every ten points.
+        public void Report(InstallProgress value)
+        {
+            if (value.Message == lastMessage && value.Percent - lastPercent < 10) return;
+            lastMessage = value.Message;
+            lastPercent = value.Percent;
+            Console.Error.WriteLine($"[{value.Percent}%] {value.Message}");
+        }
     }
 }
 

@@ -30,6 +30,10 @@
     "caliper": {
       "type": "number",
       "default": 0.1
+    },
+    "replacement": {
+      "type": "boolean",
+      "default": false
     }
   }
 }

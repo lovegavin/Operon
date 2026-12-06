@@ -51,7 +51,7 @@ def main():
 
     def probe(env, success=True):
         response = subprocess.run([str(executable), "--check-runtime"], cwd=unrelated, env=env,
-                                  startupinfo=startup, capture_output=True, text=True, encoding="utf-8", timeout=45)
+                                  startupinfo=startup, capture_output=True, text=True, errors='replace', encoding="utf-8", timeout=45)
         if not success:
             assert response.returncode != 0 and response.stderr.strip(), response.stdout
             return response.stderr

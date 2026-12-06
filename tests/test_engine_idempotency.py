@@ -65,7 +65,8 @@ def test_one_hundred_identical_requests_create_one_run(tmp_path):
     assert len({item['run_id'] for item in results}) == 1
     assert sum(1 for item in results if item['created']) == 1
     assert len(engine.store.list_runs()) == 1
-    assert len(engine.store.pending_outbox(limit=1000)) == 1
+    # One run, and no submission-scoped outbox command: only attempt launches enqueue.
+    assert len(engine.store.pending_outbox(limit=1000)) == 0
     engine.close()
 
 
@@ -86,7 +87,9 @@ def test_distinct_keys_are_distinct_runs_and_outbox_identities(tmp_path):
                for index in range(50)]
     assert len({item['run_id'] for item in results}) == 50
     assert len(engine.store.list_runs()) == 50
-    assert len({item['id'] for item in engine.store.pending_outbox(limit=1000)}) == 50
+    # Fifty distinct runs, and no submission-scoped outbox rows: run identity now lives
+    # only in the runs registry, not in a per-run outbox command.
+    assert engine.store.pending_outbox(limit=1000) == []
     engine.close()
 
 

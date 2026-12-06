@@ -53,6 +53,26 @@ def test_checkm_quality():
     np.testing.assert_allclose(out.data[:, 2], [94.0, 50.0])
 
 
+def test_checkm_quality_accepts_gtdb_columns():
+    form = numeric_form(
+        [[99.0, 1.0, 98.5, 1.2], [80.0, 6.0, 79.0, 6.5]],
+        ["checkm_completeness", "checkm_contamination", "checkm2_completeness", "checkm2_contamination"],
+        "genome",
+    )
+    out = run(CheckmQualityParseStep(), form)
+    np.testing.assert_allclose(out.data[:, 2], [94.0, 50.0])
+
+
+def test_checkm_quality_prefers_plain_names_over_gtdb_aliases():
+    form = numeric_form(
+        [[90.0, 2.0, 50.0, 50.0], [70.0, 4.0, 40.0, 40.0]],
+        ["completeness", "contamination", "checkm_completeness", "checkm_contamination"],
+        "genome",
+    )
+    out = run(CheckmQualityParseStep(), form)
+    np.testing.assert_allclose(out.data[:, 2], [80.0, 50.0])
+
+
 def test_gtdb_ranks():
     taxa = ["d__Bacteria;p__A;c__B;o__C;f__D;g__E;s__F",
             "d__Bacteria;p__A;c__B;o__C;f__D;g__;s__"]

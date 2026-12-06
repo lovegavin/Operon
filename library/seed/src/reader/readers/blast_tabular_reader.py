@@ -10,6 +10,7 @@ import pandas as pd
 
 from src.core import ReaderError
 from src.reader.base import Reader
+from src.reader.readers._sequencing import open_text
 from src.reader.readers._table_common import table_form
 
 
@@ -23,7 +24,7 @@ class BlastTabularReader(Reader):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'BlastTabularReader',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'reader',
      'title': 'BLAST outfmt 6 reader',
      'category': 'Data',
@@ -44,15 +45,18 @@ class BlastTabularReader(Reader):
      'extensions': ['.blast6', '.b6', '.blasttab'],
      'requires_siblings': [],
      'excludes_siblings': [],
-     'handles_compression': False,
-     'file_input': {'dims': ['hit', 'field'], 'labels': {'hit': 'auto', 'field': 'builtin'}}}
+     'handles_compression': True,
+     'file_input': {'dims': ['hit', 'field'], 'labels': {'hit': 'auto', 'field': 'builtin'},
+                   'compression': ['.gz', '.bz2', '.xz']}}
 
 
     def read(self, path: Path, dims: list, labels: dict, **args):
         if len(dims) != 2:
             raise ReaderError(f"BLAST tabular reader requires exactly two dims, got {dims}")
         rows = []
-        for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        with open_text(path) as stream:
+            raw_lines = stream.read().splitlines()
+        for line in raw_lines:
             if not line or line.startswith("#"):
                 continue
             fields = line.split("\t")

@@ -1,0 +1,149 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "log_transform",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.log_transform:LogTransformStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "94553c9920d4c1c30ce065b877fa38661409965c9c9c40d3c9d35c9571864b74",
+  "title": "Log",
+  "description": "按指定底数与伪计数变换",
+  "documentation": {
+   "path": "log_transform.LogTransformStep.md",
+   "sha256": "62bdfa71f2f48e02ac438966bcf80dae0a1551112be01710e1a8947e5aa1df6e",
+   "summary": "Log-transform a Form.  Applies log_base(x + pseudocount) elementwise. Standard third step after normalization, for any count-based matrix (RNA-seq, single-cell, metagenomics, proteomics).  Missing values are preserved: any cell that is missing on input stays missing on output. ``dims``, ``labels``, ``info`` and ``axis_info`` are passed through unchanged.  Params: base        : log base, either 2, 10, \"e\" (default 2) pseudocount : value added before the log (default 1) output      : context key f",
+   "sections": [
+    "overview",
+    "log",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "数据整理",
+  "icon": "Function",
+  "parameters_schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "base": {
+     "title": "底数",
+     "enum": [
+      2,
+      10,
+      "e"
+     ],
+     "default": 2
+    },
+    "pseudocount": {
+     "title": "伪计数",
+     "type": "number",
+     "minimum": 0,
+     "default": 1
+    }
+   },
+   "additionalProperties": true,
+   "required": []
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {},
+     "dims": [],
+     "labels": [],
+     "parallel": []
+    }
+   ],
+   "output": {
+    "mode": "transform",
+    "representation": "log_transform"
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "b349103dc7e1f5d7a10ff57b1d55f867ff2759a8e6d9af5eaecfcbfbebe4a5be",
+   "package": "operon-expression",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "94553c9920d4c1c30ce065b877fa38661409965c9c9c40d3c9d35c9571864b74"
+  }
+ },
+ "documentation": {
+  "path": "log_transform.LogTransformStep.md",
+  "sha256": "62bdfa71f2f48e02ac438966bcf80dae0a1551112be01710e1a8947e5aa1df6e",
+  "summary": "Log-transform a Form.  Applies log_base(x + pseudocount) elementwise. Standard third step after normalization, for any count-based matrix (RNA-seq, single-cell, metagenomics, proteomics).  Missing values are preserved: any cell that is missing on input stays missing on output. ``dims``, ``labels``, ``info`` and ``axis_info`` are passed through unchanged.  Params: base        : log base, either 2, 10, \"e\" (default 2) pseudocount : value added before the log (default 1) output      : context key f",
+  "sections": [
+   "overview",
+   "log",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "log": "# Log",
+   "purpose": "## Purpose\n\n> Log-transform a Form.\n>\n> Applies log_base(x + pseudocount) elementwise. Standard third step\n> after normalization, for any count-based matrix (RNA-seq,\n> single-cell, metagenomics, proteomics).\n>\n> Missing values are preserved: any cell that is missing on input\n> stays missing on output. ``dims``, ``labels``, ``info`` and\n> ``axis_info`` are passed through unchanged.\n>\n> Params:\n>     base        : log base, either 2, 10, \"e\" (default 2)\n>     pseudocount : value added before the log (default 1)\n>     output      : context key for the result (default: step name)\n>\n> Apply log_base(x + pseudocount) elementwise.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `log_transform`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/log_transform.py` (`LogTransformStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| base | any | False | 2 | 底数 |\n| pseudocount | number | False | 1 | 伪计数 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {},\n      \"dims\": [],\n      \"labels\": [],\n      \"parallel\": []\n    }\n  ],\n  \"output\": {\n    \"mode\": \"transform\",\n    \"representation\": \"log_transform\"\n  }\n}\n```"
+  }
+ }
+}

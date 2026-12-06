@@ -11,7 +11,51 @@ from ._ext_common import make_form
 
 
 _STATISTICS = ["Species", "chao", "chao.se", "jack1", "jack1.se",
-               "jack2", "boot", "boot.se", "n"]
+               "jack2", "boot", "boot.se", "n", "ICE", "ACE"]
+
+
+def coverage_estimator(frequencies, threshold: int = 10) -> dict:
+    """Chao & Lee (1992) coverage-based richness estimator (ACE and ICE).
+
+    ``frequencies`` stores, for every observed species, the number of samples
+    that contain it (incidence form, ICE) or the number of individuals counted
+    (abundance form, ACE).  Species with ``frequency <= threshold`` are rare
+    and are corrected with the estimated coverage ``C = 1 - Q1 / N_rare``::
+
+        gamma2 = max(S_rare * sum_i i*(i-1)*Q_i / (C*N_rare*(N_rare-1)) - 1, 0)
+        S      = S_abund + S_rare/C + (Q1/C) * gamma2
+
+    which is the estimator documented by vegan (``estimateR``/``specpool``) and
+    EstimateS, including the ``C`` divisor of the gamma2 correction.
+    """
+    present = np.asarray(frequencies, dtype=np.int64)
+    present = present[present > 0]
+    observed = int(present.size)
+    empty = {"estimate": float(observed), "S_rare": 0, "S_abund": observed,
+             "N_rare": 0, "coverage": 1.0, "gamma2": 0.0, "Q1": 0}
+    if observed == 0:
+        return empty
+    counts = np.bincount(present, minlength=threshold + 2)
+    q = counts[1:threshold + 1].astype(np.float64)
+    s_rare = int(q.sum())
+    n_rare = int(np.dot(np.arange(1, threshold + 1, dtype=np.float64), q))
+    if s_rare == 0 or n_rare < 2:
+        return {"estimate": float(observed), "S_rare": s_rare,
+                "S_abund": observed - s_rare, "N_rare": n_rare,
+                "coverage": 1.0, "gamma2": 0.0, "Q1": int(q[0])}
+    coverage = 1.0 - q[0] / n_rare
+    if coverage <= 0.0:
+        return {"estimate": float("nan"), "S_rare": s_rare,
+                "S_abund": observed - s_rare, "N_rare": n_rare,
+                "coverage": coverage, "gamma2": float("nan"), "Q1": int(q[0])}
+    weights = np.arange(1, threshold + 1, dtype=np.float64)
+    corrected = float(np.dot(weights * (weights - 1.0), q))
+    gamma2 = max(s_rare * corrected / (coverage * n_rare * (n_rare - 1)) - 1.0, 0.0)
+    estimate = ((observed - s_rare) + s_rare / coverage
+                + (q[0] / coverage) * gamma2)
+    return {"estimate": float(estimate), "S_rare": s_rare,
+            "S_abund": observed - s_rare, "N_rare": n_rare,
+            "coverage": float(coverage), "gamma2": float(gamma2), "Q1": int(q[0])}
 
 
 class SpecpoolStep(Step):
@@ -51,8 +95,9 @@ class SpecpoolStep(Step):
         'inputs_arity': 2,
         'outputs': [],
         'output_parameter': 'output',
-        'description': 'Chao, first- and second-order jackknife and bootstrap '
-                       'species-pool richness estimators with standard errors.',
+        'description': 'Chao, first- and second-order jackknife, bootstrap and '
+                       'coverage-based richness estimators (ICE and ACE) with '
+                       'standard errors.',
     }
 
     def run(self, ctx: Context, inputs) -> None:
@@ -61,6 +106,9 @@ class SpecpoolStep(Step):
         taxon_dim = ctx.step_params.get("taxon_dim", "taxon")
         group_label = ctx.step_params["group_label"]
         smallsample = bool(ctx.step_params.get("smallsample", True))
+        rare_threshold = int(ctx.step_params.get("rare_threshold", 10))
+        if rare_threshold < 1:
+            raise StepError("specpool: rare_threshold must be a positive integer")
         out_name = ctx.step_params.get("output", self.name)
         data, samples, taxa = abundance(abundance_form, sample_dim, taxon_dim,
                                         "specpool")
@@ -69,6 +117,7 @@ class SpecpoolStep(Step):
         if not pools:
             raise StepError("specpool: no pools found")
         rows = []
+        coverage_rows = []
         for pool in pools:
             counts = data[codes == pool]
             n = counts.shape[0]
@@ -112,9 +161,14 @@ class SpecpoolStep(Step):
             zp = (joint / n) ** n - np.outer(pn, pn)
             lower = np.tril_indices(zp.shape[0], -1)
             var_boot = float(np.sum(pn * (1.0 - pn)) + 2.0 * np.sum(zp[lower]))
+            ice = coverage_estimator(frequency, rare_threshold)
+            pooled_abundance = np.rint(counts.sum(axis=0)).astype(np.int64)
+            ace = coverage_estimator(pooled_abundance, rare_threshold)
             rows.append([observed, chao, np.sqrt(max(var_chao, 0.0)), jack1,
                          np.sqrt(max(var_jack1, 0.0)), jack2, boot,
-                         np.sqrt(max(var_boot, 0.0)), n])
+                         np.sqrt(max(var_boot, 0.0)), n, ice["estimate"],
+                         ace["estimate"]])
+            coverage_rows.append({"pool": str(pool), "ice": ice, "ace": ace})
         pool_labels = {str(pool): i for i, pool in enumerate(pools)}
         statistics = {name: i for i, name in enumerate(_STATISTICS)}
         ctx[out_name] = make_form(
@@ -122,11 +176,21 @@ class SpecpoolStep(Step):
             ["pool", "statistic"],
             {"pool": pool_labels, "statistic": statistics},
             {"method": "specpool", "smallsample": smallsample,
-             "n_pools": len(pools), "n_taxa": len(taxa)},
+             "rare_threshold": rare_threshold, "n_pools": len(pools),
+             "n_taxa": len(taxa),
+             "coverage_estimators": [{"pool": row["pool"],
+                                      "ice": row["ice"]["estimate"],
+                                      "ace": row["ace"]["estimate"]}
+                                     for row in coverage_rows]},
         )
         self._export = {"pools": [str(p) for p in pools],
                         "n_pools": len(pools),
-                        "species": [int(row[0]) for row in rows]}
+                        "species": [int(row[0]) for row in rows],
+                        "rice": [row["ice"] for row in coverage_rows],
+                        "race": [row["ace"] for row in coverage_rows],
+                        "rare_threshold": rare_threshold,
+                        "ice": [row[9] for row in rows],
+                        "ace": [row[10] for row in rows]}
         print(f"[specpool] pools={len(pools)} taxa={len(taxa)}")
 
     def export(self, ctx: Context) -> dict:

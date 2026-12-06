@@ -19,7 +19,7 @@ class OddsRatioStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'odds_ratio',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'operator',
      'title': 'Odds ratio',
      'category': 'Statistics',
@@ -52,9 +52,8 @@ class OddsRatioStep(Step):
             ctx.step_params.get("col_dim", "col"),
             self.name,
         )
-        table, corrected = corrected_table(
-            table, ctx.step_params.get("correction", "haldane"), self.name
-        )
+        correction = str(ctx.step_params.get("correction", "haldane"))
+        table, corrected = corrected_table(table, correction, self.name)
         result = odds_ratio(table, float(ctx.step_params.get("confidence", 0.95)))
         stats = [
             result["odds_ratio"],
@@ -78,7 +77,11 @@ class OddsRatioStep(Step):
                     "n": 5,
                 },
             },
-            info={"missing_code": np.nan, "correction": "haldane" if corrected else "none"},
+            info={
+                "missing_code": np.nan,
+                "correction": correction,
+                "correction_applied": bool(corrected),
+            },
         )
         self._export_data = {
             "odds_ratio": result["odds_ratio"],
@@ -87,7 +90,8 @@ class OddsRatioStep(Step):
             "log_or": result["log_or"],
             "se": result["se"],
             "n": int(result["n"]),
-            "correction": "haldane" if corrected else "none",
+            "correction": correction,
+            "correction_applied": bool(corrected),
         }
         print(f"[odds_ratio] or={result['odds_ratio']:.4g}")
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import shutil
 import tempfile
 from pathlib import Path
@@ -43,6 +44,23 @@ def ad4_type(element: str) -> str:
     if not symbol:
         raise StepError("vina_dock_python: an atom has no element symbol")
     return _AD4.get(symbol, symbol.title())
+
+
+
+def ligand_torsions(path: Path) -> dict[str, int]:
+    """Read the torsion count of a PDBQT ligand file."""
+
+    branches = 0
+    torsdof = 0
+    for line in io.open(path, encoding="utf-8", errors="replace"):
+        if line.startswith("BRANCH"):
+            branches += 1
+        elif line.startswith("TORSDOF"):
+            try:
+                torsdof = int(line.split()[1])
+            except (IndexError, ValueError):
+                torsdof = branches
+    return {"n_branches": branches, "n_torsions": torsdof or branches}
 
 
 def receptor_pdbqt(form: Form, field_dim: str = "field") -> str:
@@ -247,6 +265,7 @@ class VinaDockPythonStep(Step):
                 "pose_file": str(native_pose),
                 "receptor_file": result["receptor_file"],
                 "scoring": str(params.get("scoring", "vina")),
+                "ligand_torsions": ligand_torsions(ligand_path),
             },
         )
         result_files = [result_file("poses", native_pose, "pdbqt", "Vina docking poses")]

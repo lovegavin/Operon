@@ -127,7 +127,7 @@ def test_stream_describe_matches_full_export(tmp_path, data):
     ctx.forms.spill(ctx.forms.entry("X"), "force_disk_stream")
     run(ctx, [{"name": "describe", "inputs": ["X"]}])
     ctx.finalize()
-    got = json.loads((ctx.out_dir / ctx.artifacts["exports"][0]["export_path"]).read_text())
+    got = json.loads((ctx.out_dir / ctx.artifacts["exports"][0]["export_path"]).read_text(encoding="utf-8"))
     assert got["shape"] == expected["shape"] and got["labels"] == expected["labels"]
     for key in ("min", "max", "mean", "std", "n_valid", "n_missing"):
         a, b = got["global"][key], expected["global"][key]
@@ -182,7 +182,7 @@ def test_alias_versions_and_complete_failure_log(tmp_path):
     assert ctx.forms.entry("X").key != first_id
     assert ctx["X"].data.shape == (4, 2)
     ctx.finalize()
-    summary = json.loads((ctx.out_dir / "run_summary.json").read_text())
+    summary = json.loads((ctx.out_dir / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["status"] == "failed" and summary["n_steps"] == 1
     assert Path(summary["event_log"]).exists()
     assert ctx.memory.report["error"]
@@ -362,7 +362,7 @@ def test_existing_gwas_operator_graph_matches_legacy(tmp_path):
         assert new[name].axis_info == old[name].axis_info
     assert new["assoc_with_pos"].info["pos"] == old["assoc_with_pos"].info["pos"]
     assert len(new.artifacts["exports"]) == 16
-    figures = list(new.memory.run_dir.glob("figures/*.png"))
+    figures = sorted((tmp_path / "managed").rglob("*.png"))
     assert len(figures) == 3 and all(p.stat().st_size > 100 for p in figures)
 
 

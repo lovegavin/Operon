@@ -22,6 +22,7 @@ for amino_acid in AA_CODONS:
     AA_CODONS[amino_acid].sort()
 
 STOP_CODONS = {"TAA", "TAG", "TGA"}
+DEFAULT_STOP_CODON = "TAA"
 COMPLEMENT = str.maketrans("ACGT", "TGCA")
 
 
@@ -120,6 +121,37 @@ def forbidden_hits(sequence, motifs):
     return hits
 
 
+def forbidden_site_starts(sequence, motifs):
+    """Return the start offsets of every forbidden motif on both strands."""
+    sequence = sequence.upper()
+    starts = set()
+    for motif in motifs:
+        motif = str(motif).upper()
+        if not motif:
+            continue
+        for probe in (motif, reverse_complement(motif)):
+            start = sequence.find(probe)
+            while start != -1:
+                starts.add(start)
+                start = sequence.find(probe, start + 1)
+    return starts
+
+
+def local_forbidden_sites(sequence, start, width, motifs):
+    """Forbidden-site starts that a swap at ``[start, start + width)`` can touch.
+
+    A native site elsewhere in the sequence must not veto a synonymous swap;
+    only sites overlapping the edited window are compared, so a swap that
+    merely keeps an existing site is accepted.
+    """
+    if not motifs:
+        return set()
+    flank = max([len(str(motif)) for motif in motifs] + [1]) - 1
+    left = max(0, start - flank)
+    right = min(len(sequence), start + width + flank)
+    return {left + offset for offset in forbidden_site_starts(sequence[left:right], motifs)}
+
+
 def max_homopolymer(sequence):
     best = 0
     run = 1
@@ -166,6 +198,29 @@ def _codon_allowed(prefix, codon, motifs, max_run):
         if len(suffix) == max_run and len(set(suffix)) == 1:
             return False
     return True
+
+
+def choose_stop_codon(sequence, motifs=(), max_run=6, preferred=None):
+    """Pick a terminal stop codon that keeps the junction motif-free.
+
+    ``preferred`` is used when it is a stop codon and passes the same local
+    checks as a sense codon; otherwise the first acceptable stop is chosen and
+    ``TAA`` is the default.
+    """
+    order = []
+    if preferred is not None:
+        preferred = str(preferred).upper()
+        if preferred not in STOP_CODONS:
+            raise StepError("codon_optimize: stop_codon must be TAA, TAG or TGA")
+        order.append(preferred)
+    for codon in (DEFAULT_STOP_CODON, "TAG", "TGA"):
+        if codon not in order:
+            order.append(codon)
+    prefix = sequence[-12:]
+    for codon in order:
+        if _codon_allowed(prefix, codon, motifs, max_run):
+            return codon
+    return order[0]
 
 
 def homopolymer_excess(sequence, max_run=6):
@@ -255,7 +310,8 @@ def repair_motifs(sequence, weights, motifs=(), max_run=6, rounds=200):
     return "".join(dna)
 
 
-def optimize(protein, weights, motifs=(), gc_bounds=(0.3, 0.7), max_run=6):
+def optimize(protein, weights, motifs=(), gc_bounds=(0.3, 0.7), max_run=6, stop_codon=None):
+    trailing_stop = str(protein).strip().endswith("*")
     protein = clean_protein(protein, "codon_optimize")
     low, high = gc_bounds
     dna = []
@@ -279,6 +335,8 @@ def optimize(protein, weights, motifs=(), gc_bounds=(0.3, 0.7), max_run=6):
         dna.append(chosen)
         prefix = "".join(dna)[-12:]
     sequence = "".join(dna)
+    if trailing_stop:
+        sequence += choose_stop_codon(sequence, motifs, max_run, stop_codon)
     sequence = harmonize(sequence, weights, (low + high) / 2.0, motifs, max_run)
     for _ in range(3):
         sequence = repair_motifs(sequence, weights, motifs, max_run)
@@ -292,16 +350,19 @@ def harmonize(sequence, weights, target_gc, motifs=(), max_run=6, rounds=200):
     if length == 0:
         return ""
     for _ in range(rounds):
-        current = gc_fraction("".join(dna))
+        text = "".join(dna)
+        current = gc_fraction(text)
         if abs(current - target_gc) < 0.005:
             break
         want_gc = current < target_gc
+        limit = max(max_run, max_homopolymer(text))
         best = None
         for index in range(0, length - 2, 3):
-            codon = "".join(dna[index:index + 3])
+            codon = text[index:index + 3]
             amino_acid = CODON_TABLE.get(codon)
             if amino_acid in (None, "*", "M", "W"):
                 continue
+            before_sites = local_forbidden_sites(text, index, 3, motifs) if motifs else None
             for alternative in AA_CODONS[amino_acid]:
                 if alternative == codon:
                     continue
@@ -311,10 +372,9 @@ def harmonize(sequence, weights, target_gc, motifs=(), max_run=6, rounds=200):
                     continue
                 if not want_gc and alt_gc >= cur_gc:
                     continue
-                candidate = "".join(dna[:index]) + alternative + "".join(dna[index + 3:])
-                if forbidden_hits(candidate, motifs):
+                candidate = text[:index] + alternative + text[index + 3:]
+                if motifs and local_forbidden_sites(candidate, index, 3, motifs) - before_sites:
                     continue
-                limit = max(max_run, max_homopolymer("".join(dna)))
                 if max_run and max_homopolymer(candidate) > limit:
                     continue
                 loss = weights.get(codon, 0.0) - weights.get(alternative, 0.0)

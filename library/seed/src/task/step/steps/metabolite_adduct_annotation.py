@@ -13,7 +13,7 @@ class MetaboliteAdductAnnotationStep(Step):
     definition = {
     "protocol_version": 3,
     "id": "metabolite_adduct_annotation",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "kind": "operator",
     "title": "Metabolite adduct annotation",
     "category": "Metabolomics",
@@ -133,7 +133,10 @@ class MetaboliteAdductAnnotationStep(Step):
                 if j >= 0 and ppm[j] <= ppm_tolerance and (best[1] < 0 or ppm[j] < best[2]):
                     best = (neutral, j, float(ppm[j]), code, 1.0)
             rows.append([round(float(v), 12) if isinstance(v, float) else v for v in best])
-        names = sorted(feat.labels.get(feature_dim, {})) or [f"feature{i}" for i in range(len(mz))]
+        label_map = feat.labels.get(feature_dim, {})
+        names = list(label_map.keys())
+        if len(names) != len(mz):
+            names = [f"feature{i}" for i in range(len(mz))]
         out = result_form(names, rows,
                           {"adduct_labels": [a[0] for a in adducts]},
                           columns=["neutral_mass", "best_entry_index", "ppm_error", "adduct_code", "matched"])

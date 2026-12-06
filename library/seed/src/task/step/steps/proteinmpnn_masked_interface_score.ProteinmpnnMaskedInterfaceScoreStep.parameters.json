@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ProteinMPNN 界面打分",
-  "description": "用官方 ProteinMPNN 的 --score_only 对现有结构/序列打分，并按界面残基与非界面残基分组统计逐残基负对数似然。",
+  "description": "用官方 ProteinMPNN 的 --conditional_probs_only 模式做逐位置留一条件概率打分（p(s_i | backbone, s_-i)，每个位置打分时该位置的残基身份被遮蔽），并按界面残基与非界面残基分组统计逐残基负对数似然。",
   "type": "object",
   "additionalProperties": false,
   "properties": {

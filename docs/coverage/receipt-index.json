@@ -1,0 +1,1102 @@
+{
+  "generated": "2026-12-05T03:58:03+08:00",
+  "taxonomy": [
+    "complete",
+    "complete_with_limitations",
+    "complete_with_negative_result",
+    "complete_with_platform_blocker",
+    "blocked_by_platform",
+    "unverified"
+  ],
+  "counts": {
+    "complete": 72,
+    "complete_with_platform_blocker": 10,
+    "complete_with_negative_result": 10,
+    "superseded": 9,
+    "complete_with_limitations": 46,
+    "blocked_by_platform": 1
+  },
+  "note": "Normalized terminal state per task. raw_status is preserved verbatim; normalized is a mapping, not a rewrite of the receipt. Manual overrides are marked with basis starting \"manual:\" and preserve the original raw_status. T75-readers-tabular-containers is excluded: it was voided (9/12 inputs were conversions) and superseded by T75b. Rows carrying superseded_by are historical attempts whose target operators were re-run by a later task; they are counted separately and must not be read as open blockers. Five rows were re-derived from coverage.json verdict counts (T55/T69/T97/T102 -> limitations, T75b -> negative_result) instead of trusting the receipt status field alone. T57b2-qini-alias-recheck added on re-derivation (algorithm_limit only, pass=true). 2026-12-05: appended rerun receipts for T87/T65/T66/T101/T54b (needs_rerun triage; see STATUS-2026-12-05.md §3/§8/§9).",
+  "tasks": [
+    {
+      "task": "T01-IL7Ra",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 68
+    },
+    {
+      "task": "T02-GLP1R-ACTIVATE-VHH",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 81
+    },
+    {
+      "task": "T03-AlphaFold2-pLDDT-confidence",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 37
+    },
+    {
+      "task": "T04-protein-family-conservation",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 45
+    },
+    {
+      "task": "T05-GEO-differential-expression",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 22
+    },
+    {
+      "task": "T06-10x-PBMC-single-cell",
+      "raw_status": "complete_with_platform_blocker",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "status",
+      "jobs": 0
+    },
+    {
+      "task": "T06-single-cell-pbmc",
+      "raw_status": "complete_with_failures",
+      "normalized": "complete_with_negative_result",
+      "basis": "status (mapped from raw_status)",
+      "jobs": 0
+    },
+    {
+      "task": "T06b-singlecell-ops-recheck",
+      "raw_status": "complete_with_upstream_lifecycle_blocker",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "status (mapped from raw_status)",
+      "jobs": 7
+    },
+    {
+      "task": "T07-1kGP-GWAS-PRS",
+      "raw_status": "blocked_by_platform",
+      "normalized": "superseded",
+      "basis": "status → superseded by T07b-1kGP-GWAS-PRS-recheck",
+      "jobs": 4,
+      "superseded_by": "T07b-1kGP-GWAS-PRS-recheck"
+    },
+    {
+      "task": "T07-docking-redock",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 3
+    },
+    {
+      "task": "T07-microbiome-body-sites",
+      "raw_status": "",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "pass=false",
+      "jobs": 0
+    },
+    {
+      "task": "T07b-1kGP-GWAS-PRS-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 3
+    },
+    {
+      "task": "T08-GM12878-HiC",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 9
+    },
+    {
+      "task": "T09-MicrobiomeHD",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 3
+    },
+    {
+      "task": "T10-TMT-proteomics",
+      "raw_status": "acceptable",
+      "normalized": "complete",
+      "basis": "status",
+      "jobs": 13
+    },
+    {
+      "task": "T100-resources-unit-scope",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 0
+    },
+    {
+      "task": "T101-variants-annotation-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 4
+    },
+    {
+      "task": "T102-read-level-variants",
+      "raw_status": "",
+      "normalized": "complete_with_limitations",
+      "basis": "coverage.json: 2 个算子全部 input_limited（BAM 参考名与 FASTA 不匹配）",
+      "jobs": 0
+    },
+    {
+      "task": "T103-esmif-interface-redesign",
+      "raw_status": "ok",
+      "normalized": "complete",
+      "basis": "verdict",
+      "jobs": 5
+    },
+    {
+      "task": "T104-spectrum-library-match",
+      "raw_status": "blocked",
+      "normalized": "blocked_by_platform",
+      "basis": "verdict",
+      "jobs": 2
+    },
+    {
+      "task": "T105-readers-structure-chem",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 15
+    },
+    {
+      "task": "T106-readers-alignment",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=list",
+      "jobs": 14
+    },
+    {
+      "task": "T107-readers-massspec",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 7
+    },
+    {
+      "task": "T107b-massspec-recheck",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 3
+    },
+    {
+      "task": "T108-readers-singlecell",
+      "raw_status": "completed",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 10
+    },
+    {
+      "task": "T108b-singlecell-recheck",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 4
+    },
+    {
+      "task": "T108c-h5mu-index-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 2
+    },
+    {
+      "task": "T109-readers-tail",
+      "raw_status": "5 of 7 Readers executed and matched their independent recomputation; 2 Readers (Plink1Reader, Plink2Reader) are blocked by a remote environment defect, not by their own logic.",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state; manual: 5 ok + 2 environment (bed-reader/pgenlib)",
+      "jobs": 0
+    },
+    {
+      "task": "T11-ZINC-docking",
+      "raw_status": "complete_with_platform_blocker",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "status",
+      "jobs": 5
+    },
+    {
+      "task": "T110-interproscan-recheck",
+      "raw_status": "ok",
+      "normalized": "complete",
+      "basis": "verdict",
+      "jobs": 1
+    },
+    {
+      "task": "T111-readers-gzip-text",
+      "raw_status": "",
+      "normalized": "superseded",
+      "basis": "pass=false → superseded by T111c-readers-gzip-recheck",
+      "jobs": 0,
+      "superseded_by": "T111c-readers-gzip-recheck"
+    },
+    {
+      "task": "T111b-readers-gzip-recheck",
+      "raw_status": "complete_with_platform_blocker",
+      "normalized": "superseded",
+      "basis": "terminal_state → superseded by T111c-readers-gzip-recheck",
+      "jobs": 6,
+      "superseded_by": "T111c-readers-gzip-recheck"
+    },
+    {
+      "task": "T111c-readers-gzip-recheck",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 4
+    },
+    {
+      "task": "T112-readers-plink-bgen",
+      "raw_status": "complete_with_platform_blocker",
+      "normalized": "superseded",
+      "basis": "status → superseded by T112d-bgen-cache-recheck",
+      "jobs": 2,
+      "superseded_by": "T112d-bgen-cache-recheck"
+    },
+    {
+      "task": "T112b-readers-plink-bgen-recheck",
+      "raw_status": "complete_with_platform_blocker",
+      "normalized": "superseded",
+      "basis": "status → superseded by T112d-bgen-cache-recheck",
+      "jobs": 2,
+      "superseded_by": "T112d-bgen-cache-recheck"
+    },
+    {
+      "task": "T112c-readers-plink-bgen-recheck",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "final_state",
+      "jobs": 3
+    },
+    {
+      "task": "T112d-bgen-cache-recheck",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 1
+    },
+    {
+      "task": "T113-hic-pair-stats",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 0
+    },
+    {
+      "task": "T113b-hic-fix-recheck",
+      "raw_status": "defect",
+      "normalized": "superseded",
+      "basis": "verdict → superseded by T113c-hic-fix-recheck2",
+      "jobs": 2,
+      "superseded_by": "T113c-hic-fix-recheck2"
+    },
+    {
+      "task": "T113c-hic-fix-recheck2",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "no-status-field; manual: evidence/report.md PASS on FIX-078 v2",
+      "jobs": 1
+    },
+    {
+      "task": "T114-reads-align-hic",
+      "raw_status": "",
+      "normalized": "superseded",
+      "basis": "pass=false → superseded by T117-align-reads-lambda",
+      "jobs": 0,
+      "superseded_by": "T117-align-reads-lambda"
+    },
+    {
+      "task": "T115-image-sobel-histeq",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 0
+    },
+    {
+      "task": "T116-allele-specific-methylation",
+      "raw_status": "ok",
+      "normalized": "complete",
+      "basis": "verdict",
+      "jobs": 1
+    },
+    {
+      "task": "T117-align-reads-lambda",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "manual: evidence/report.md PASS, crosscheck 10/10 ok",
+      "jobs": 0
+    },
+    {
+      "task": "T12-brain-MRI-volumetry",
+      "raw_status": "blocked",
+      "normalized": "superseded",
+      "basis": "status → superseded by T12c-otsu-fix-recheck",
+      "jobs": 1,
+      "superseded_by": "T12c-otsu-fix-recheck"
+    },
+    {
+      "task": "T12b-brain-MRI-recheck",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "status",
+      "jobs": 6
+    },
+    {
+      "task": "T12c-otsu-fix-recheck",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "status",
+      "jobs": 0
+    },
+    {
+      "task": "T13-GENCODE-RefSeq-annotation",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 0
+    },
+    {
+      "task": "T15-antibody-engineering",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 11
+    },
+    {
+      "task": "T16-genome-assembly-QC",
+      "raw_status": "partial",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "status",
+      "jobs": 2
+    },
+    {
+      "task": "T17-sequencing-QC-BAM-ATAC",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 3
+    },
+    {
+      "task": "T18-methylation-epigenetics",
+      "raw_status": "",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "pass=false",
+      "jobs": 6
+    },
+    {
+      "task": "T19-ONT-long-read",
+      "raw_status": "partial_blocked",
+      "normalized": "complete_with_limitations",
+      "basis": "status; manual: report says partial, 4 core ops ok, s8/s9/s10 blocked",
+      "jobs": 2
+    },
+    {
+      "task": "T20-AIRR-repertoire",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "no-status-field; manual: report conclusion complete (no status field in old receipt)",
+      "jobs": 6
+    },
+    {
+      "task": "T21-tabular-ML-benchmark",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 5
+    },
+    {
+      "task": "T22-clinical-statistics",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "status",
+      "jobs": 6
+    },
+    {
+      "task": "T23-QM9-MD-energetics",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "no-status-field; manual: old receipt without status field, report complete",
+      "jobs": 15
+    },
+    {
+      "task": "T24-FCS-EDF-signals",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 1
+    },
+    {
+      "task": "T25-Visium-spatial",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 6
+    },
+    {
+      "task": "T27-NHANES-XPT-workflow",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 2
+    },
+    {
+      "task": "T28-cheminformatics-rdkit",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 15
+    },
+    {
+      "task": "T29-sequence-features",
+      "raw_status": "",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "pass=false",
+      "jobs": 18
+    },
+    {
+      "task": "T30-vcf-genotype-variants",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 17
+    },
+    {
+      "task": "T31-tree-phylo",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 30
+    },
+    {
+      "task": "T32-ml-operators",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 10
+    },
+    {
+      "task": "T33-peak-genome",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 34
+    },
+    {
+      "task": "T34-protein-interface",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 0
+    },
+    {
+      "task": "T35-NHANES-distribution-tests",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 13
+    },
+    {
+      "task": "T36-NHANES-kgroup-trend-tests",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 14
+    },
+    {
+      "task": "T36b-dunn-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 5
+    },
+    {
+      "task": "T37-NHANES-contingency-agreement",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 18
+    },
+    {
+      "task": "T37b-agreement-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 3
+    },
+    {
+      "task": "T38-regression-diagnostics",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 9
+    },
+    {
+      "task": "T38b-regression-diagnostics-recheck",
+      "raw_status": "pass",
+      "normalized": "complete",
+      "basis": "verdict",
+      "jobs": 3
+    },
+    {
+      "task": "T39-glm-count-ordinal",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "final_status",
+      "jobs": 20
+    },
+    {
+      "task": "T40-microbiome-multivariate",
+      "raw_status": "complete_with_negative_result",
+      "normalized": "complete_with_negative_result",
+      "basis": "status",
+      "jobs": 13
+    },
+    {
+      "task": "T40b-corresp-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 4
+    },
+    {
+      "task": "T41-climate-timeseries",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 12
+    },
+    {
+      "task": "T42-survival-risk",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 10
+    },
+    {
+      "task": "T42b-dca-recheck",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 3
+    },
+    {
+      "task": "T43-correction-power-interval",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 8
+    },
+    {
+      "task": "T44-ml-ensembles-regression",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 12
+    },
+    {
+      "task": "T44b-lightgbm-recheck",
+      "raw_status": "pass_with_limits",
+      "normalized": "complete",
+      "basis": "verdict",
+      "jobs": 1
+    },
+    {
+      "task": "T45-ml-discriminative-clustering",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 19
+    },
+    {
+      "task": "T46-ml-dimreduce-metrics",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "final_state",
+      "jobs": 9
+    },
+    {
+      "task": "T47-ml-anomaly-attribution",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 4
+    },
+    {
+      "task": "T48-structure-geometry",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 0
+    },
+    {
+      "task": "T48b-structure-geometry-recheck",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 6
+    },
+    {
+      "task": "T48c-structure-geometry-recheck2",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 7
+    },
+    {
+      "task": "T49-structure-ligand-pocket",
+      "raw_status": "complete_with_negative_result",
+      "normalized": "complete_with_negative_result",
+      "basis": "status",
+      "jobs": 22
+    },
+    {
+      "task": "T49b-ligand-fingerprint-lddt-recheck",
+      "raw_status": "pass",
+      "normalized": "complete",
+      "basis": "verdict",
+      "jobs": 4
+    },
+    {
+      "task": "T50-proteinmpnn-design",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 9
+    },
+    {
+      "task": "T51-microbiome-diversity",
+      "raw_status": "pass",
+      "normalized": "complete",
+      "basis": "status",
+      "jobs": 11
+    },
+    {
+      "task": "T52-expression-enrichment",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 10
+    },
+    {
+      "task": "T53-popgen-1kgp",
+      "raw_status": "pass_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 5
+    },
+    {
+      "task": "T54-rna-primer-codon",
+      "raw_status": "complete_with_negative_result",
+      "normalized": "complete_with_negative_result",
+      "basis": "final_state",
+      "jobs": 7
+    },
+    {
+      "task": "T54b-codon-fix-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 2
+    },
+    {
+      "task": "T55-genome-annotation-variants",
+      "raw_status": "",
+      "normalized": "complete_with_limitations",
+      "basis": "coverage.json: ok 9 / algorithm_limit 3 / input_limited 2",
+      "jobs": 19
+    },
+    {
+      "task": "T56-metagenomics-profiles",
+      "raw_status": "complete_with_negative_result",
+      "normalized": "complete_with_negative_result",
+      "basis": "status",
+      "jobs": 5
+    },
+    {
+      "task": "T56b-metaphlan-merge-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "no-status-field; manual: verdicts all ok, crosscheck 23/23",
+      "jobs": 11
+    },
+    {
+      "task": "T56c-metaphlan-dims-recheck",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "status",
+      "jobs": 4
+    },
+    {
+      "task": "T57-causal-inference",
+      "raw_status": "complete_with_negative_result",
+      "normalized": "complete_with_negative_result",
+      "basis": "terminal_status",
+      "jobs": 5
+    },
+    {
+      "task": "T57b-causal-forest-psm-qini-recheck",
+      "raw_status": "complete_with_negative_result",
+      "normalized": "complete_with_negative_result",
+      "basis": "terminal_state",
+      "jobs": 3
+    },
+    {
+      "task": "T58-table-transforms-tidy",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 12
+    },
+    {
+      "task": "T59-plots-and-sequence-scans",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 15
+    },
+    {
+      "task": "T60-proteomics-and-seq-qc",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 10
+    },
+    {
+      "task": "T62-singlecell-tracks-gcskew",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 3
+    },
+    {
+      "task": "T63-popgen-haplotype-selection",
+      "raw_status": "pass_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 17
+    },
+    {
+      "task": "T64-causal-stats-metabolomics",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 9
+    },
+    {
+      "task": "T64b-metabolite-adduct-labels-recheck",
+      "raw_status": "ok",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 4
+    },
+    {
+      "task": "T65-metagenome-assembly-pangenome",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 12
+    },
+    {
+      "task": "T66-codon-usage-phylogenetics",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 8
+    },
+    {
+      "task": "T67-motif-epigenomics-tidy",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 6
+    },
+    {
+      "task": "T68-esm-protein-language-model",
+      "raw_status": "",
+      "normalized": "superseded",
+      "basis": "pass=false → superseded by T68b-esm-count-contract-recheck",
+      "jobs": 20,
+      "superseded_by": "T68b-esm-count-contract-recheck"
+    },
+    {
+      "task": "T68b-esm-count-contract-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 2
+    },
+    {
+      "task": "T69-structure-prediction-models",
+      "raw_status": "",
+      "normalized": "complete_with_limitations",
+      "basis": "coverage.json: algorithm_limit 1 / input_limited 10",
+      "jobs": 5
+    },
+    {
+      "task": "T70-md-trajectory-analysis",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 4
+    },
+    {
+      "task": "T70b-md-ca-index-recheck",
+      "raw_status": "complete_with_negative_result",
+      "normalized": "complete_with_negative_result",
+      "basis": "terminal_state",
+      "jobs": 4
+    },
+    {
+      "task": "T71-microbiome-phylo-network",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_status",
+      "jobs": 4
+    },
+    {
+      "task": "T72-epidemic-dynamics-psm",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 6
+    },
+    {
+      "task": "T73-singlecell-pseudobulk-batch",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 11
+    },
+    {
+      "task": "T74-fba-ecoli-core",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 6
+    },
+    {
+      "task": "T75b-readers-native-formats",
+      "raw_status": "",
+      "normalized": "complete_with_negative_result",
+      "basis": "coverage.json: executed 2 / defect 1 / input_limited 1",
+      "jobs": 3
+    },
+    {
+      "task": "T76-readers-genbank-embl",
+      "raw_status": "defect",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 2
+    },
+    {
+      "task": "T77-antibody-cdr-vhh",
+      "raw_status": "PASS with 2 input_limited operators (0 defects)",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 7
+    },
+    {
+      "task": "T78-readers-hmm-clustal",
+      "raw_status": "complete_with_negative_result",
+      "normalized": "complete_with_negative_result",
+      "basis": "final_state",
+      "jobs": 3
+    },
+    {
+      "task": "T79-readers-genepred-gaf",
+      "raw_status": "",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "pass=false",
+      "jobs": 2
+    },
+    {
+      "task": "T80-protein-design-ligand-models",
+      "raw_status": "completed_with_findings",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 11
+    },
+    {
+      "task": "T81-motif-msa-scans",
+      "raw_status": "complete_with_platform_blocker",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "terminal_state",
+      "jobs": 2
+    },
+    {
+      "task": "T82-protein-design-vina-models",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 7
+    },
+    {
+      "task": "T83-esm3-nt-survival-models",
+      "raw_status": "pass_with_qualified_evidence",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 14
+    },
+    {
+      "task": "T84-resources-link-download",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 0
+    },
+    {
+      "task": "T85-mhc-epitope-singlecell",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 1
+    },
+    {
+      "task": "T86-vina-flexible-docking",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "final_state",
+      "jobs": 2
+    },
+    {
+      "task": "T87-readers-genomic-tracks",
+      "raw_status": "PASS_WITH_FINDINGS (complete: 11/11 Readers exercised on real published files; 6 ok, 4 defect, 1 input_limited)",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 13
+    },
+    {
+      "task": "T88-md-communication-path-recheck",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 1
+    },
+    {
+      "task": "T89-ligandmpnn-packing-recheck",
+      "raw_status": "defect",
+      "normalized": "complete_with_platform_blocker",
+      "basis": "verdict",
+      "jobs": 6
+    },
+    {
+      "task": "T90-cytoband-columns-recheck",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "status",
+      "jobs": 1
+    },
+    {
+      "task": "T91-readers-embl-fix-recheck",
+      "raw_status": "complete",
+      "normalized": "complete",
+      "basis": "terminal_state",
+      "jobs": 4
+    },
+    {
+      "task": "T92-clustal-consensus-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 1
+    },
+    {
+      "task": "T93-motif-msa-recheck",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 3
+    },
+    {
+      "task": "T94-variants-annotation-tables",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 2
+    },
+    {
+      "task": "T95-resources-download-full",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 0
+    },
+    {
+      "task": "T96-readers-native-batch2",
+      "raw_status": "complete_with_limitations",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 24
+    },
+    {
+      "task": "T97-transcriptomics-events",
+      "raw_status": "",
+      "normalized": "complete_with_limitations",
+      "basis": "coverage.json: 8 个算子全部 input_limited（真实 tidy event 表不可得）",
+      "jobs": 0
+    },
+    {
+      "task": "T98-readers-fix048-recheck",
+      "raw_status": "",
+      "normalized": "complete",
+      "basis": "pass=true",
+      "jobs": 4
+    },
+    {
+      "task": "T99-resources-fix046-047-recheck",
+      "raw_status": "verified_with_defects",
+      "normalized": "complete_with_limitations",
+      "basis": "terminal_state",
+      "jobs": 0
+    },
+    {
+      "task": "T57b2-qini-alias-recheck",
+      "raw_status": "pass=true; uplift_qini_curve verdict=algorithm_limit",
+      "normalized": "complete_with_limitations",
+      "basis": "manual: coverage.json executed shows uplift_qini_curve 1.0.2 with verdict algorithm_limit (prefix-mean qini monotonicity fails by definition); receipt pass=true",
+      "jobs": 1
+    },
+    {
+      "task": "T87-readers-genomic-tracks",
+      "raw_status": "rerun 2026-12-05: WigReader input_limited -> ok (real UCSC wiggleExample.txt, job exec-7fd15d49187b4e9e9d1895c04804c0c8, 19 rows, header region,chrom,start,end,value)",
+      "normalized": "complete_with_limitations",
+      "basis": "rerun:2026-12-05",
+      "job": "exec-7fd15d49187b4e9e9d1895c04804c0c8"
+    },
+    {
+      "task": "T65-metagenome-assembly-pangenome",
+      "raw_status": "rerun 2026-12-05: bracken_reestimate input_limited -> ok (real Kraken report + 7 RefSeq genome lengths, job 20261204T181822-3d934c0e, max|diff|=0.0)",
+      "normalized": "complete_with_limitations",
+      "basis": "rerun:2026-12-05",
+      "job": "20261204T181822-3d934c0e"
+    },
+    {
+      "task": "T66-codon-usage-phylogenetics",
+      "raw_status": "rerun 2026-12-05: codon_usage_bias algorithm limit confirmed (4,318 real E. coli CDS vs Wright Nc; deviation from F<=1e-7 family filter)",
+      "normalized": "complete_with_limitations",
+      "basis": "rerun:2026-12-05",
+      "job": "crosscheck"
+    },
+    {
+      "task": "T101-variants-annotation-recheck",
+      "raw_status": "rerun 2026-12-05: checkm_quality_parse input_limited -> ok (real GTDB ar53 r232 metadata, job exec-441642328c5641cda1428ae9af66f42c, max|diff| 5.34e-06 rel 7.6e-08; local bundle main-v2.6.19 L0-static-clean, not published)",
+      "normalized": "complete_with_limitations",
+      "basis": "rerun:2026-12-05",
+      "job": "exec-441642328c5641cda1428ae9af66f42c"
+    },
+    {
+      "task": "T54b-codon-fix-recheck",
+      "raw_status": "rerun 2026-12-05: vienna row crosscheck fixed (table used motif params; operator ok, job exec-9e2900b7ee0a4a5baad9d97ed8c93dd0, max|diff| 0.0); motif row defect evidence retained",
+      "normalized": "complete_with_limitations",
+      "basis": "rerun:2026-12-05",
+      "job": "exec-9e2900b7ee0a4a5baad9d97ed8c93dd0"
+    }
+  ]
+}

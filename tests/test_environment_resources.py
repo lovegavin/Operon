@@ -79,7 +79,7 @@ def test_snapshot_downgrades_ready_environment_with_missing_resources(monkeypatc
                        'units': [{'name': 'afdb', 'files': [{'path': 'a', 'present': False}]}]},
     })
 
-    snapshot = remote_server.environment_snapshot(object())
+    snapshot = remote_server._compute_snapshot(object())
     item = snapshot['environments']['alphafold2']
     assert item['resources_total'] == 1
     assert item['resources_ready'] == 0
@@ -121,7 +121,7 @@ def test_rsync_only_unit_still_reports_download_support() -> None:
     downloads, allowed = resource_api.unit_downloads('pdb_mmcif', resource, None)
     assert downloads and allowed is None
 
-def test_a_shared_resource_gap_is_only_a_warning(monkeypatch):
+def test_a_shared_resource_gap_also_downgrades(monkeypatch):
     monkeypatch.setattr(remote_server, '_environment_plan', lambda service: (
         '/root', '/source',
         {'boltz': {'status': 'ready', 'error': '', 'location': '/tmp/boltz'}},
@@ -140,9 +140,12 @@ def test_a_shared_resource_gap_is_only_a_warning(monkeypatch):
                           'components': [{'name': 'uniref30_2302', 'files': [{'path': 'a', 'present': False}]}]},
     })
 
-    snapshot = remote_server.environment_snapshot(object())
+    snapshot = remote_server._compute_snapshot(object())
     item = snapshot['environments']['boltz']
-    assert item['status'] == 'ready'
+    # 14.8: a shared unit that is not in place makes the environment incomplete
+    # as well; each environment links its own copy instead of borrowing one.
+    assert item['status'] == 'incomplete'
+    assert item['environment_ready'] is False
     assert item['resources_warning']
 
 
@@ -174,7 +177,7 @@ def test_snapshot_clears_a_stale_resource_reason(monkeypatch):
                        'units': [{'name': 'afdb', 'files': [{'path': 'a', 'present': True}]}]},
     })
 
-    snapshot = remote_server.environment_snapshot(object())
+    snapshot = remote_server._compute_snapshot(object())
     item = snapshot['environments']['alphafold2']
     assert item['resources_ready'] == item['resources_total'] == 1
     assert item['error'] == ''

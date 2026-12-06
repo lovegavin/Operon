@@ -66,8 +66,17 @@ export function pendingDownloads(component: LargeResourceComponent): string[] {
   const missing = missingFiles(component);
   if (!missing.length) return [];
   const downloadable = Array.isArray(component.downloadable) ? component.downloadable : [];
-  return downloadable.map((name) => String(name || ''))
-    .filter((name) => name && missing.includes(name));
+  const names = downloadable.map((name) => String(name || '')).filter(Boolean);
+  const base = (value: string) => value.split('/').pop() || value;
+  // 后端在 unit 级返回的是文件名（uniref30_2302_db），而 missing 是资源内相对路径
+  // （uniref30_2302/uniref30_2302_db）；按完整路径或末段文件名任一匹配都算可下载。
+  const picked = missing.filter((entry) => names.includes(entry)
+    || names.some((name) => base(name) === base(entry)));
+  if (picked.length) return picked;
+  // 后端已声明该单元支持下载，但清单命名口径不一致时，不要误报「没有下载源」。
+  // 仅当后端确实列出了可下载项（只是命名口径不同）才回退；空清单保留 rsync/无来源分支。
+  // 后端只要列出了可下载项，即使字段 download_supported 缺失也应当提供下载。
+  return names.length > 0 ? missing : [];
 }
 
 // 已登记应校验的文件：files / files_present / files_missing / missing 的并集，
@@ -161,9 +170,15 @@ export function downloadStartedMessage(unit: string, files: number): string {
 }
 
 export function downloadPercent(operation?: LargeResourceOperation): number {
+  // 后端已经算好 percent 时优先用它，避免 completed_bytes 尚未刷新时
+  // 按钮和进度条显示成 0%（恢复中的任务尤其明显）。
+  const explicit = Number(operation?.percent);
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return Math.max(0, Math.min(100, Math.floor(explicit)));
+  }
   const planned = Number(operation?.planned_bytes || 0);
   if (planned <= 0) return 0;
-  const completed = Number(operation?.completed_bytes || 0);
+  const completed = Number(operation?.completed_bytes || operation?.downloaded_bytes || 0);
   return Math.max(0, Math.min(100, Math.floor((completed / planned) * 100)));
 }
 
@@ -226,6 +241,10 @@ function UnitCard({ resource, component, busy, download, onLink, onUnlink, onDow
   const buttonTitle = status === 'cancelled' ? action.reason : (download?.error || action.reason);
   // 后端没登记应校验的文件：卡片只说明它不参与就绪判定。
   const undeclared = declared.length === 0;
+  const [open, setOpen] = useState(false);
+  const planned = Number(download?.planned_bytes || 0);
+  const done = Number(download?.downloaded_bytes || 0);
+  const percent = planned > 0 ? Math.min(100, Math.round((done / planned) * 100)) : null;
   return (
     <article
       className="runtime-card resource-unit-card"
@@ -233,8 +252,17 @@ function UnitCard({ resource, component, busy, download, onLink, onUnlink, onDow
       data-resource={resource.id}
       data-state={state}
     >
-      <header className="runtime-card-head">
+      <header className="runtime-card-head" role="button" tabIndex={0} aria-expanded={open}
+        data-testid={`unit-head-${component.name}`}
+        onClick={() => setOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            setOpen((value) => !value);
+          }
+        }}>
         <div className="runtime-card-title">
+          <span className="runtime-card-caret" aria-hidden="true">{open ? '\u25be' : '\u25b8'}</span>
           <h3>{component.name}</h3>
           <code>{resource.title || resource.id}</code>
         </div>
@@ -246,6 +274,34 @@ function UnitCard({ resource, component, busy, download, onLink, onUnlink, onDow
         <div><dt>{t('官方目录或文件')}</dt><dd><code>{component.name}</code></dd></div>
         <div><dt>{t('占用空间')}</dt><dd>{megabytes(component.bytes || resource.size_bytes)}</dd></div>
       </dl>
+      {downloading ? (
+        <div className="runtime-progress" data-testid={`unit-progress-${component.name}`}>
+          <progress max={100} value={percent === null ? undefined : percent} />
+          <span>{percent === null
+            ? (done > 0
+              ? t('正在下载：已写入 {size}', { size: megabytes(done) })
+              : t('正在准备下载…'))
+            : t('{percent}% · {done} / {total}', {
+              percent,
+              done: megabytes(done),
+              total: megabytes(planned),
+            })}</span>
+        </div>
+      ) : null}
+      {open ? (
+        <div className="runtime-unit-detail" data-testid={`unit-detail-${component.name}`}>
+          <p className="runtime-note">
+            {t('已声明 {declared} 个文件，缺少 {missing} 个，可直接下载 {dl} 个，无下载源 {no} 个。', {
+              declared: declared.length,
+              missing: missing.length,
+              dl: pendingDownload.length,
+              no: (component.undownloadable || []).length,
+            })}
+          </p>
+          <p className="runtime-note"><code>{component.path || officialRoot(resource)}</code></p>
+          {download ? <p className="runtime-note" data-download-status={status}>{t('下载状态：{status}', { status })}</p> : null}
+        </div>
+      ) : null}
       {!linked && missing.length
         ? <details className="runtime-missing" open={missing.length <= 4}>
           <summary>{t('缺少 {n} 个文件', { n: missing.length })}</summary>
@@ -327,6 +383,19 @@ export function LargeResourceSection({ target = '', environment, compact }: {
       const items = Array.isArray(answer) ? answer as LargeResource[]
         : ((answer as { resources?: LargeResource[] }).resources || []);
       setResources(items);
+      // 详情弹窗重新打开时，从服务端 operations 恢复仍在跑的下载，避免看起来像被取消。
+      const restored = Array.isArray(answer) ? []
+        : (((answer as { operations?: LargeResourceOperation[] }).operations) || []);
+      setDownloads((previous) => {
+        const next = { ...previous };
+        for (const operation of restored) {
+          if (!operationActive(operation) || !operation.unit) continue;
+          const key = String(operation.unit);
+          if (next[key] && operationActive(next[key].operation)) continue;
+          next[key] = { job: String(operation.id || ''), unit: key, operation };
+        }
+        return next;
+      });
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

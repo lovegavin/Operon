@@ -70,12 +70,12 @@ def test_deep_job_frozen_values_stream_spill_mmap_exchange_and_logs(tmp_path):
             ctx.forms._delete_folder(tmp_path)
     finally:
         ctx.finalize()
-    summary = json.loads(io_path(ctx.out_dir / 'run_summary.json').read_text())
-    report = json.loads(io_path(summary['memory_report']).read_text())
+    summary = json.loads(io_path(ctx.out_dir / 'run_summary.json').read_text(encoding='utf-8'))
+    report = json.loads(io_path(summary['memory_report']).read_text(encoding='utf-8'))
     assert report['status'] == 'complete'
     assert report['plans'][0]['mode'] == 'stream'
     assert not summary['memory_report'].startswith('\\\\?\\')
-    output = json.loads(io_path(ctx.out_dir / summary['steps'][0]['export_path']).read_text())
+    output = json.loads(io_path(ctx.out_dir / summary['steps'][0]['export_path']).read_text(encoding='utf-8'))
     assert output['global']['mean'] == pytest.approx(original.mean())
     assert io_path(ctx.memory.event_path).read_text(encoding='utf-8').strip()
 

@@ -25,7 +25,14 @@ STATISTICS = ("probability",)
 
 
 def probabilities(npz: Path, n_amino_acids: int = 20) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return per-position probabilities, the native S codes, mask and design mask."""
+    """Return per-position probabilities, the native S codes, mask and design mask.
+
+    ProteinMPNN's alphabet has 21 classes; the 21st (X/unknown) class is not part
+    of the reported profile.  The retained standard-amino-acid row is therefore
+    renormalised so that every position sums to one (conditioning on a standard
+    residue, ``p(a_i | a_i != X)``).  Without this the rows summed to ~0.99589
+    whenever ProteinMPNN put mass on X.
+    """
 
     with np.load(npz, allow_pickle=True) as archive:
         log_p = np.asarray(archive["log_p"], dtype=np.float64)
@@ -49,6 +56,12 @@ def probabilities(npz: Path, n_amino_acids: int = 20) -> tuple[np.ndarray, np.nd
         )
     with np.errstate(over="ignore"):
         values = np.exp(log_p[:, :, :n_amino_acids])
+    totals = values.sum(axis=2, keepdims=True)
+    if np.any(~np.isfinite(totals)) or np.any(totals <= 0.0):
+        raise StepError(
+            "proteinmpnn_probability_profile: the probability array has an empty or invalid row"
+        )
+    values = values / totals
     mean = values.mean(axis=0)
     return mean, native, mask, design
 
@@ -85,7 +98,10 @@ class ProteinmpnnProbabilityProfileStep(Step):
         "title": "ProteinMPNN probability profile",
         "description": (
             "Run the official ProteinMPNN runner in --conditional_probs_only mode and report "
-            "the per-position amino-acid probability profile p(s_i | backbone, rest of sequence)."
+            "the per-position amino-acid probability profile p(s_i | backbone, rest of sequence). "
+            "Only the 20 standard amino acids are reported and each position is renormalised to "
+            "sum to one, so ProteinMPNN's optional 21st (X/unknown) class mass is redistributed "
+            "proportionally instead of being silently dropped."
         ),
         "category": "Machine Learning",
         "icon": "ChartLine",
@@ -270,9 +286,10 @@ class ProteinmpnnProbabilityProfileStep(Step):
             "most_likely": [AA_ORDER[int(index)] for index in best],
             "entropy": [round(float(value), 6) for value in entropy],
             "metric": "conditional_probability",
+            "profile_normalised": True,
         }
         out = Form(
-            data=np.asarray(probs, dtype=np.float32),
+            data=np.asarray(probs, dtype=np.float64),
             dims=["position", "amino_acid"],
             labels=labels,
             info=info,

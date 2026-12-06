@@ -91,6 +91,16 @@ def atomic_json(path, value):
             json.dump(value, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        # Windows keeps a destination open to any concurrent reader that did not
+        # opt into delete sharing; a short retry distinguishes that transient
+        # sharing violation from a real permission problem.
+        for attempt in range(20):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.025)
     finally:
         Path(temporary).unlink(missing_ok=True)

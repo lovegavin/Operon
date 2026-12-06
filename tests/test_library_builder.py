@@ -54,7 +54,14 @@ def synthetic_seed(tmp_path: Path) -> Path:
             }
         ),
     )
-    _write(seed / "operon" / "environments.json", json.dumps({"version": 1, "environments": {}}))
+    _write(
+        seed / "operon" / "environments.json",
+        json.dumps({"version": 1, "environments": {"core": {}}}),
+    )
+    _write(
+        seed / "operon" / "environment_assignments.json",
+        json.dumps({"default": "core", "operators": {"aggregate": "core", "RnkReader": "core", "sc_spatial_neighbors": "core"}}),
+    )
 
     for name in (
         "sc_spatial_neighbors.py",
@@ -278,7 +285,7 @@ def test_real_seed_build_and_gate(tmp_path: Path) -> None:
     assert (SEED / "operon" / "builtin_packages.json").is_file()
     dist = tmp_path / "dist"
     assert cli_main(["build", "--source", str(SEED), "--output", str(dist), "--version", "0.0.0"]) == 0
-    bundle = dist / "operon-library-v0.0.0.operon-library.zip"
+    bundle = dist / "operon-library-main-v0.0.0.operon-library.zip"
     assert bundle.is_file()
     assert cli_main(["verify", "--dist", str(dist)]) == 0
 

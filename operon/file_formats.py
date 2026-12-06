@@ -8,7 +8,11 @@ COMPRESSION_SUFFIXES = (*WRAPPERS, '.zst')
 
 def compression_extensions(reader):
     hints = reader.get('file_input') or {}
-    default = [] if reader.get('handles_compression') else WRAPPERS
+    # A reader that does not unwrap wrappers itself still accepts them: the
+    # framework hands it the decompressed bytes. Declaring the capability
+    # therefore never *widens* the contract implicitly, it only narrows the
+    # default, which keeps an accidental double-decompression impossible.
+    default = [] if reader.get('handles_compression') else list(WRAPPERS)
     return [suffix.lower() for suffix in hints.get('compression', default)]
 
 

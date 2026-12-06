@@ -255,7 +255,7 @@ class InterfaceAlanineScanStep(Step):
                     "ndim": 2,
                 }
             ],
-            "output": {"mode": "declare", "schema": {"ndim": 2, "numeric": True, "dims": [{"param": "mutation_dim", "default": "mutation"}, "statistic"], "info_open": True, "axis_info_open": False, "labels": {"statistic": ["wt_delta_kj", "mutant_delta_kj", "delta_delta_kj"]}}},
+            "output": {"mode": "declare", "schema": {"ndim": 2, "numeric": True, "dims": [{"param": "mutation_dim", "default": "mutation"}, "statistic"], "info_open": True, "axis_info_open": False, "labels": {"statistic": ["wt_delta_kj", "mutant_delta_kj", "delta_delta_kj", "excluded", "replicate_conflict"]}}},
             "outputs": [],
         },
         "resources": {"memory_modes": ["full"], "environment": "openmm81", "estimate": "estimate_memory"},
@@ -305,12 +305,16 @@ class InterfaceAlanineScanStep(Step):
             mutation_side,
         )
         mutation_dim = str(params.get("mutation_dim", "mutation"))
+        copy_replicates, copy_warnings = copy_replicate_quality(rows)
+        conflict = float("nan")
+        if copy_replicates.get("available"):
+            conflict = max(float(pair["sign_conflict_fraction"]) for pair in copy_replicates["pairs"])
         data = np.array(
-            [[row["wt_delta"], row["mutant_delta"], row["delta_delta"]] for row in rows],
+            [[row["wt_delta"], row["mutant_delta"], row["delta_delta"],
+              1.0 if row.get("excluded_from_ranking") else 0.0, conflict] for row in rows],
             dtype=np.float32,
         )
         labels = {f"{row['chain']}:{row['number']}:{row['residue']}": index for index, row in enumerate(rows)}
-        copy_replicates, copy_warnings = copy_replicate_quality(rows)
         excluded = [row for row in rows if row.get("excluded_from_ranking")]
         excluded_note = []
         if excluded:
@@ -358,7 +362,7 @@ class InterfaceAlanineScanStep(Step):
         output = Form(
             data=data,
             dims=[mutation_dim, "statistic"],
-            labels={mutation_dim: labels, "statistic": {"wt_delta_kj": 0, "mutant_delta_kj": 1, "delta_delta_kj": 2}},
+            labels={mutation_dim: labels, "statistic": {"wt_delta_kj": 0, "mutant_delta_kj": 1, "delta_delta_kj": 2, "excluded": 3, "replicate_conflict": 4}},
             info={"missing_code": np.nan, **info},
         )
         ctx[str(params.get("output", "scan"))] = output

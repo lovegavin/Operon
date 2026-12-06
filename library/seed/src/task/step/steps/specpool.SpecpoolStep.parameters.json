@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Species pool estimators",
-  "description": "Chao, jackknife and bootstrap species-pool richness estimators with standard errors.",
+  "description": "Chao, jackknife, bootstrap and coverage-based (ICE/ACE) species-pool richness estimators with standard errors.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -44,6 +44,15 @@
       "x-ui-group": "Estimators",
       "x-ui-order": 0
     },
+    "rare_threshold": {
+      "type": "integer",
+      "default": 10,
+      "minimum": 1,
+      "title": "Rare-species threshold",
+      "description": "Species observed in at most this many samples (ICE) or with at most this many individuals (ACE) are treated as rare and receive the coverage correction of Chao & Lee (1992).",
+      "x-ui-group": "Estimators",
+      "x-ui-order": 1
+    },
     "output": {
       "type": "string",
       "default": "specpool",
@@ -53,5 +62,7 @@
       "x-ui-order": 99
     }
   },
-  "required": ["group_label"]
+  "required": [
+    "group_label"
+  ]
 }

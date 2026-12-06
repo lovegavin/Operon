@@ -17,7 +17,7 @@ for i, d in enumerate(sorted(base.iterdir())):
         continue
     try:
         p = subprocess.run([py, "scripts/run.py", str(d)], cwd=str(REPO), env=env,
-                           capture_output=True, text=True, timeout=300)
+                           capture_output=True, text=True, errors='replace', timeout=300)
         ok = p.returncode == 0
         lines = [l for l in (p.stderr or p.stdout).strip().splitlines() if l.strip()]
         err = "" if ok else " | ".join(lines[-3:])[:300]

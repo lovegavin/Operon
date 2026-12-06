@@ -43,6 +43,54 @@ def has_column(form: Form, field_dim: str, name: str) -> bool:
     return column_index(form, field_dim, name) >= 0
 
 
+def ensure_sequence_codes(
+    form: Form,
+    sequence_dim: str = "sequence",
+    position_dim: str = "position",
+) -> Form:
+    """Return *form* as an integer coded ``[sequence, position]`` Form.
+
+    Sequence operators consume the FASTA reader's coded representation
+    (``info["representation"] == "sequence_codes"``).  Some upstream steps and
+    routes instead hand over plain strings in ``info["sequences"]``; adapt that
+    shape once here so both spellings work without changing any operator.
+    A Form that already carries sequence codes is returned unchanged.
+    """
+    if not isinstance(form, Form):
+        return form
+    if form.info.get("representation") == "sequence_codes":
+        return form
+    raw = form.info.get("sequences")
+    if not isinstance(raw, (list, tuple)) or not raw:
+        return form
+    from ._sequence_common import encode_sequences
+
+    sequences = [str(value).upper() for value in raw]
+    alphabet = str(form.info.get("alphabet") or "protein").strip().lower() or "protein"
+    alphabet_map = form.info.get("alphabet_map")
+    if not isinstance(alphabet_map, dict) or not alphabet_map:
+        alphabet_map = None
+    labels = None
+    source = form.labels.get(sequence_dim) if isinstance(form.labels, dict) else None
+    if isinstance(source, dict) and len(source) == len(sequences):
+        ordered = sorted(source.items(), key=lambda item: item[1])
+        longest = max((len(sequence) for sequence in sequences), default=0)
+        labels = {
+            sequence_dim: {str(name): index for index, (name, _position) in enumerate(ordered)},
+            position_dim: {str(index): index for index in range(longest)},
+        }
+    adapted = encode_sequences(
+        sequences,
+        sequence_dim,
+        position_dim,
+        alphabet,
+        alphabet_map=alphabet_map,
+        labels=labels,
+    )
+    adapted.info["adapted_from"] = str(form.info.get("representation") or "sequences")
+    return adapted
+
+
 def _format_number(value) -> str:
     if value is None:
         return "_"

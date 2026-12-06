@@ -32,16 +32,70 @@ def _decode(values) -> list[str]:
     return names
 
 
+def _decode_nullable(node: h5py.Group) -> list:
+    """Decode a MuData nullable-string array stored as a group.
+
+    MuData >= 0.4 stores ``obs/_index`` as a group holding ``codes`` (or
+    ``values``) plus ``categories`` and an optional boolean ``mask``.  Indexing
+    such a group with a slice raises ``Accessing a group is done with bytes or
+    str``, which is why the reader used to fail on every modern file.
+    """
+    if "categories" in node and ("codes" in node or "values" in node):
+        key = "codes" if "codes" in node else "values"
+        codes = np.asarray(node[key][:])
+        categories = _decode(np.asarray(node["categories"][:]))
+        mask = np.asarray(node["mask"][:]) if "mask" in node else None
+        names: list = []
+        for position, code in enumerate(codes):
+            missing = mask is not None and bool(mask[position])
+            if missing or code < 0 or code >= len(categories):
+                names.append(None)
+            else:
+                names.append(categories[int(code)])
+        return names
+    if "values" in node:
+        return list(_decode(np.asarray(node["values"][:])))
+    raise ReaderError("H5mu reader: nullable string group has no codes/categories")
+
+
 def _index_names(group: h5py.Group, dim: str, size: int) -> list[str]:
+    """Return the axis names, following ``attrs['_index']`` to the column.
+
+    MuData / anndata dataframes do not require the index column to be called
+    ``_index``: the axis group carries ``_index = '<column>'`` naming it.  A
+    fallback on the literal name silently produced ``var_0``… while the real
+    feature names lived in ``buzz``/``fizz``.
+    """
     axis = group.get(dim)
-    if not isinstance(axis, h5py.Group) or "_index" not in axis:
-        return [f"{dim}_{index}" for index in range(size)]
-    names = _decode(axis["_index"][:])
+    fallback = [f"{dim}_{index}" for index in range(size)]
+    if not isinstance(axis, h5py.Group):
+        return fallback
+    node = None
+    name = axis.attrs.get("_index")
+    if isinstance(name, bytes):
+        name = name.decode("utf-8")
+    if isinstance(name, str) and name in axis:
+        node = axis[name]
+    elif "_index" in axis:
+        node = axis["_index"]
+    if node is None:
+        return fallback
+    try:
+        if isinstance(node, h5py.Group):
+            if "_index" in node and isinstance(node["_index"], h5py.Group):
+                names = _decode_nullable(node["_index"])
+            else:
+                names = _decode_nullable(node)
+        else:
+            names = list(_decode(np.asarray(node[:])))
+    except ReaderError:
+        return fallback
     if len(names) != size:
         raise ReaderError(
             f"H5mu reader: {dim} index has {len(names)} names for {size} positions"
         )
-    return names
+    return [fallback[position] if name is None else str(name)
+            for position, name in enumerate(names)]
 
 
 def _read_matrix(node, label: str) -> tuple[np.ndarray, str]:
@@ -78,7 +132,7 @@ class H5muReader(Reader):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
         'id': 'H5muReader',
-        'version': '1.0.0',
+        'version': '1.0.2',
         'kind': 'reader',
         'title': 'MuData multimodal HDF5 reader',
         'category': 'Data',

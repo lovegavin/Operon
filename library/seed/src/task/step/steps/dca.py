@@ -25,7 +25,7 @@ class DcaStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'dca',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'operator',
      'title': 'Decision curve analysis',
      'category': 'Statistics',
@@ -135,13 +135,17 @@ class DcaStep(Step):
                 "prevalence": prevalence,
             },
         )
+        # Each row is [net_benefit, treat_all, treat_none, true_positive,
+        # false_positive, n] in the same order as `metric_names`; the export
+        # must use those offsets, not the offsets of the Form's metric axis
+        # shifted by one.
         self._export_data = {
             "thresholds": thresholds.tolist(),
-            "net_benefit": [row[1] for row in rows],
-            "treat_all": [row[2] for row in rows],
-            "treat_none": [row[3] for row in rows],
-            "true_positive": [int(row[4]) for row in rows],
-            "false_positive": [int(row[5]) for row in rows],
+            "net_benefit": [row[0] for row in rows],
+            "treat_all": [row[1] for row in rows],
+            "treat_none": [row[2] for row in rows],
+            "true_positive": [int(row[3]) for row in rows],
+            "false_positive": [int(row[4]) for row in rows],
             "n": n,
             "prevalence": prevalence,
         }

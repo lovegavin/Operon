@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from operon.environments import resolve
 from operon.guidance import guide, TOPICS
 from operon.agent_views import wait_job
 from operon.headless import create_headless_app
@@ -87,6 +88,8 @@ def test_wait_keeps_receipt_timeout_and_does_not_resubmit(monkeypatch):
             wait_job(SimpleNamespace(request=read), {'id': 'job', 'status': 'running'}, value)
 
 
+@pytest.mark.skipif(resolve('core') is None,
+                    reason='requires a prepared core environment (see docs/api_quickstart.md)')
 def test_api_guide_permissions_openapi_and_real_third_party_example(environment):
     from examples.api_client.run_workflow import run_workflow, copy_result
     from operon.client import Client

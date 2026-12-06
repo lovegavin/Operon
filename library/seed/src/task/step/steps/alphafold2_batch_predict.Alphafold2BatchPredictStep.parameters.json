@@ -4,9 +4,7 @@
   "description": "对目录中的多个 FASTA 或显式列出的 FASTA 逐个运行本地 AlphaFold-2，汇总为 summary.csv。",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "output_dir"
-  ],
+  "required": [],
   "properties": {
     "fasta_dir": {
       "type": "string",
@@ -29,8 +27,8 @@
     "output_dir": {
       "type": "string",
       "default": "",
-      "title": "输出目录",
-      "description": "每次运行的原始输出目录；summary.csv 也写在这里。",
+      "title": "子目录（可选）",
+      "description": "可选：本次运行目录内的相对子目录。留空则写入引擎管理的 results 目录；绝对路径与 .. 会被拒绝。",
       "x-ui-group": "basic",
       "x-ui-order": 30
     },

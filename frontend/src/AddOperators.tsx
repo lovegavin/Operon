@@ -4,6 +4,7 @@ import {api} from './api';
 import {normalizeGraph} from './graph';
 import {isRouteArchiveFile, isRouteLibraryFile} from './libraryImport';
 import {isWorkflowBundle, ROUTE_FILE_ACCEPT} from './workflowFiles';
+import {LibraryCatalog} from './LibraryCatalog';
 import type {RouteCollectionSummary} from './api';
 import type {WorkflowSummary} from './types';
 import {t} from './i18n';
@@ -116,6 +117,7 @@ export function AddOperators({busy, onPackage, onChanged, onPending, onError, on
       <div className="operator-install-heading"><span><Package size={24}/></span><div><h3>{t('导入算子库')}</h3><code>.operon-library.zip</code></div>
         <button className="primary-button" disabled={busy} onClick={() => onPackage()}><FileArrowUp size={16}/>{t('导入算子库')}</button></div>
     </section>
+    <LibraryCatalog onInstalled={onChanged}/>
     <h2 className="operator-section-heading">{t('路线算子')}</h2>
     <section className="operator-install-card">
       <div className="operator-install-heading"><span><Stack size={24}/></span><div><h3>{t('导入路线库')}</h3><code>.zip（routes/*.operon.zip）</code></div>

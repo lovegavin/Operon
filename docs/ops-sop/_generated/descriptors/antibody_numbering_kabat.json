@@ -1,0 +1,169 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "antibody_numbering_kabat",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.antibody_numbering_kabat:AntibodyNumberingKabatStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "6411aaff95b5cd32f3959fda920188e3c2f5ca5d03b44378bcf0f6dceb72774f",
+  "title": "Kabat numbering",
+  "description": "Align a VH/VHH sequence to the Kabat reference template and return one row per residue with its Kabat number, insertion suffix and framework/CDR region assignment.",
+  "documentation": {
+   "path": "antibody_numbering_kabat.AntibodyNumberingKabatStep.md",
+   "sha256": "3521e1187f70267d4e2edc61d138d6643db8afbe0d384b9b96dac891237f902b",
+   "summary": "Kabat residue numbering for VH/VHH sequences.  Number a VH/VHH sequence with the Kabat scheme.",
+   "sections": [
+    "overview",
+    "kabat-numbering",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Machine Learning",
+  "icon": "Dna",
+  "parameters_schema": {
+   "$schema": "http://json-schema.org/draft-2020-12/schema",
+   "title": "抗体 Kabat 编号",
+   "description": "将 VH/VHH 序列比对到 Kabat 参考模板，输出每个残基的编号与框架/CDR 归属。",
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "sequence_dim": {
+     "type": "string",
+     "title": "序列维度",
+     "x-ui-group": "Dimension",
+     "x-ui-order": 1,
+     "description": "输入序列编码 Form 的序列维度名。",
+     "default": "sequence"
+    },
+    "position_dim": {
+     "type": "string",
+     "title": "位置维度",
+     "x-ui-group": "Dimension",
+     "x-ui-order": 2,
+     "description": "序列编码 Form 的位置维度名。",
+     "default": "position"
+    },
+    "output": {
+     "type": "string",
+     "title": "输出名",
+     "x-ui-group": "Output",
+     "x-ui-order": 9,
+     "description": "输出 Form 在上下文中的名称。",
+     "default": "numbering"
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": false,
+     "info": {},
+     "dims": [],
+     "labels": [],
+     "parallel": []
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "dependencies": [
+   "biopython>=1.80",
+   "numpy>=1.24"
+  ],
+  "dependency_imports": [],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "6411aaff95b5cd32f3959fda920188e3c2f5ca5d03b44378bcf0f6dceb72774f"
+  }
+ },
+ "documentation": {
+  "path": "antibody_numbering_kabat.AntibodyNumberingKabatStep.md",
+  "sha256": "3521e1187f70267d4e2edc61d138d6643db8afbe0d384b9b96dac891237f902b",
+  "summary": "Kabat residue numbering for VH/VHH sequences.  Number a VH/VHH sequence with the Kabat scheme.",
+  "sections": [
+   "overview",
+   "kabat-numbering",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "kabat-numbering": "# Kabat numbering",
+   "purpose": "## Purpose\n\n> Kabat residue numbering for VH/VHH sequences.\n>\n> Number a VH/VHH sequence with the Kabat scheme.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `antibody_numbering_kabat`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nDeclared Python requirements: `numpy>=1.24`, `biopython>=1.80`. Prepare them explicitly in the selected execution environment; registration and application startup do not install them.\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/antibody_numbering_kabat.py` (`AntibodyNumberingKabatStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| sequence_dim | string | False | \"sequence\" | 输入序列编码 Form 的序列维度名。 |\n| position_dim | string | False | \"position\" | 序列编码 Form 的位置维度名。 |\n| output | string | False | \"numbering\" | 输出 Form 在上下文中的名称。 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": false,\n      \"info\": {},\n      \"dims\": [],\n      \"labels\": [],\n      \"parallel\": []\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

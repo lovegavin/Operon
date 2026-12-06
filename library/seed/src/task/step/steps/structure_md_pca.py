@@ -26,19 +26,42 @@ def load_frames(path: Path | str, operator: str = "structure_md_pca") -> np.ndar
     return np.asarray(frames, dtype=float) * 10.0
 
 
-def ca_indices(topology: Path | str, atom_count: int, operator: str = "structure_md_pca") -> np.ndarray:
+def ca_entries(topology: Path | str, atom_count: int, operator: str = "structure_md_pca") -> tuple[np.ndarray, list[int], list[str]]:
+    """Return CA atom indices (0-based), residue numbers and chains.
+
+    The atom index must be the PDB atom serial minus one, not the line
+    number: REMARK/HEADER lines before the coordinates shift every line
+    number and used to select the wrong atoms (FIX-040).
+    """
+
     topology = Path(topology).expanduser()
     if not topology.is_file():
         raise StepError(f"{operator}: topology_path {topology} is not a file")
-    indices = []
-    for index, line in enumerate(topology.read_text().splitlines()):
-        if line.startswith("ATOM") and line[12:16].strip() == "CA":
-            indices.append(index)
+    indices: list[int] = []
+    numbers: list[int] = []
+    chains: list[str] = []
+    for line in topology.read_text().splitlines():
+        if not line.startswith("ATOM") or line[12:16].strip() != "CA":
+            continue
+        try:
+            serial = int(line[6:11])
+        except ValueError as exc:
+            raise StepError(f"{operator}: atom record without a numeric serial") from exc
+        indices.append(serial - 1)
+        try:
+            numbers.append(int(line[22:26]))
+        except ValueError:
+            numbers.append(len(numbers) + 1)
+        chains.append(line[21].strip())
     if not indices:
         raise StepError(f"{operator}: the topology file carries no CA atom")
     if max(indices) >= atom_count:
         raise StepError(f"{operator}: the trajectory has {atom_count} atoms but the topology indexes atom {max(indices)}")
-    return np.asarray(indices, dtype=int)
+    return np.asarray(indices, dtype=int), numbers, chains
+
+
+def ca_indices(topology: Path | str, atom_count: int, operator: str = "structure_md_pca") -> np.ndarray:
+    return ca_entries(topology, atom_count, operator)[0]
 
 
 def kabsch(frames: np.ndarray) -> np.ndarray:
@@ -93,7 +116,7 @@ class StructureMdPcaStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_md_pca",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "轨迹主成分分析",
         "description": (

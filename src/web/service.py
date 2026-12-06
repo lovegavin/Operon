@@ -68,6 +68,11 @@ def _glob_paths(directory, pattern):
     return (directory / path.relative_to(native) for path in native.glob(pattern))
 
 
+# Upper bound for a text table preview; wide artifacts stay readable without
+# flooding an HTTP/MCP response with a single row.
+TABLE_PREVIEW_COLUMNS = 64
+
+
 class PoolSubmissionError(GraphError):
     code = 'engine_unavailable'
     status = 503
@@ -123,6 +128,9 @@ class Settings:
     library_root: Path | None = None
 
 
+QUEUED_MAX_AGE_SECONDS = 6 * 3600
+
+
 class JobService:
     def __init__(self, settings, catalog, *, pool=None, principal=None):
         self.settings, self.base_catalog = settings, catalog
@@ -154,7 +162,7 @@ class JobService:
         self.plugins = PluginManager(self.directory, manifest_only=settings.manifest_only_registry,
                                      python=settings.worker_python,
                                      library_root=settings.library_root)
-        self._bootstrap_base_library()
+        self._start_base_library_bootstrap()
         try:
             from operon.library_install import ensure_environments
             ensure_environments(self.plugins)
@@ -166,6 +174,9 @@ class JobService:
         self.catalog = self.plugins.extend_catalog(catalog)
         self._catalog_stamp = None
         self._catalog_lock = threading.Lock()
+        self._refresh_guard = threading.Lock()
+        self._refreshing = False
+        self._last_catalog_poll = 0.0
         self._catalog_version = 0
         if not self.directory.is_relative_to(self.root):
             raise ValueError("Studio data directory must be inside the project")
@@ -350,7 +361,8 @@ class JobService:
         return EnvironmentGuard(path)
 
     def execution_environment_guard(self):
-        if self.pool_remote and self.environment_guard is None:
+        if self.pool_remote and (self.environment_guard is None or
+                                 str(getattr(self.environment_guard, 'path', '')).startswith(str(self.root))):
             self.environment_guard = self._shared_environment_guard()
         if self.environment_guard is None:
             raise PoolSubmissionError('The execution environment gate is unavailable')
@@ -453,6 +465,9 @@ class JobService:
         return self._catalog_version
 
     def prepare_graph(self, graph):
+        # Preparing is metadata only: it freezes parameters and reports the
+        # interface. The absolute-local-folder rule governs copying inputs to a
+        # remote host, so it belongs to validate/launch, not here.
         from .source_paths import remote_profile
         from .parameters import freeze_graph
         from .routes import prepare_interface
@@ -466,6 +481,7 @@ class JobService:
     def validate_graph(self, graph, require_files=True):
         from .source_paths import remote_profile
         from .contracts import analyze_graph
+
         if self.remotes and remote_profile(graph):
             return self.remotes.call(remote_profile(graph), 'validate', {'graph': graph.model_dump(mode='json'),
                                                                        'require_files': require_files})
@@ -476,28 +492,50 @@ class JobService:
                 'contracts': analyze_graph(graph, catalog, self.root, input_roots=self.settings.input_roots)}
 
     def refresh_catalog(self):
-        with self._catalog_lock:
-            stamp = self.plugins.catalog_stamp()
-            if stamp is not None and stamp == self._catalog_stamp:
-                return False
-            # Record the stamp from BEFORE reading. A concurrent atomic replace
-            # must invalidate the next read, rather than hiding its generation.
-            state = self.plugins.state()
-            changed = state["generation"] != self.catalog.get("plugin_generation")
-            if changed:
-                self.dependencies.sync(state)
-                value = self.plugins._catalog(state, self.base_catalog)
-                # Replace by identity: a reader either holds the previous
-                # complete generation or the next one, never a mixture.
-                catalog = {**self.catalog, **value}
-                self.catalog = catalog
-                self.routes.catalog = catalog
-                self._catalog_version += 1
-                write_json(self.directory / "operators.json", self.catalog)
-                if self.remotes is not None:
-                    self.remotes.invalidate_build()
+        stamp = self.plugins.catalog_stamp()
+        if stamp is not None and stamp == self._catalog_stamp:
+            return False
+        # Record the stamp from BEFORE reading. A concurrent atomic replace
+        # must invalidate the next read, rather than hiding its generation.
+        state = self.plugins.state()
+        changed = state["generation"] != self.catalog.get("plugin_generation")
+        if not changed:
             self._catalog_stamp = stamp
-            return changed
+            return False
+        # Build the next generation before taking the catalog lock: requests
+        # must keep reading the previous complete catalog while this runs
+        # instead of blocking behind a multi-second rebuild.
+        self.dependencies.sync(state)
+        value = self.plugins._catalog(state, self.base_catalog)
+        with self._catalog_lock:
+            catalog = {**self.catalog, **value}
+            self.catalog = catalog
+            self.routes.catalog = catalog
+            self._catalog_version += 1
+            write_json(self.directory / "operators.json", self.catalog)
+            if self.remotes is not None:
+                self.remotes.invalidate_build()
+        self._catalog_stamp = stamp
+        return True
+
+    def request_catalog_refresh(self, min_interval=1.0):
+        """Schedule a background catalog refresh without blocking the request."""
+        now = time.monotonic()
+        with self._refresh_guard:
+            if self._refreshing or now - self._last_catalog_poll < min_interval:
+                return False
+            self._last_catalog_poll = now
+            self._refreshing = True
+
+        def work():
+            try:
+                self.refresh_catalog()
+            finally:
+                with self._refresh_guard:
+                    self._refreshing = False
+
+        threading.Thread(target=work, name="operon-catalog-refresh", daemon=True).start()
+        return True
 
     def _reconcile_coordinated_job(self, value, record):
         """Project a terminal coordinator run onto its JobService record."""
@@ -526,6 +564,64 @@ class JobService:
         write_json(record, value)
         return True
 
+    def _remote_child_job(self, child):
+        """Read one remote child's authoritative record, if reachable."""
+        target = child.get('target') or {}
+        if target.get('kind') != 'ssh' or getattr(self, 'remotes', None) is None:
+            return None
+        try:
+            from src.web.execution_plan import target_key
+            detail = self.remotes.call(target_key(target), 'job', {'job_id': child.get('id')})
+        except Exception:  # noqa: BLE001 - unreachable is "unknown", not "dead"
+            return None
+        return detail if isinstance(detail, dict) else None
+
+    def _reattach_remote(self, value, record):
+        """Keep an ssh child tracked across local restarts instead of orphaning it."""
+        children = [c for c in (value.get('children') or [])
+                    if (c.get('target') or {}).get('kind') == 'ssh' and c.get('id')]
+        if not children:
+            return False
+        statuses = []
+        changed = False
+        for child in children:
+            detail = self._remote_child_job(child)
+            if detail is None:
+                continue
+            status = str(detail.get('status') or '')
+            if not status:
+                continue
+            if status != child.get('status'):
+                child['status'] = status
+                changed = True
+            progress = detail.get('progress') or child.get('progress')
+            if progress:
+                child['progress'] = progress
+            statuses.append(status)
+        if not statuses:
+            return False
+        value['children'] = children
+        live = [s for s in statuses if s not in ('complete', 'failed', 'cancelled', 'interrupted')]
+        if live:
+            value['status'] = 'running'
+            value['owner'] = self.owner
+            value['logs_complete'] = False
+            value['finished_at'] = None
+            value['error'] = None
+            if changed:
+                write_json(record, value)
+            return True
+        bad = [s for s in statuses if s != 'complete']
+        value['status'] = 'failed' if bad else 'complete'
+        value['finished_at'] = value.get('finished_at') or datetime.now(timezone.utc).isoformat()
+        value['logs_complete'] = True
+        if bad:
+            value['error'] = value.get('error') or '远端子作业未成功完成：' + ', '.join(bad)
+        self._launcher_event(value, 'remote_finished', status=value['status'])
+        self._release(value)
+        write_json(record, value)
+        return True
+
     def _refresh_jobs(self, *, active_only=False):
         if getattr(self, 'pool_remote', False):
             # A pool client is a viewer; never kill/adopt workers or write a
@@ -545,8 +641,31 @@ class JobService:
             value = read_json(record)
             if value:
                 self._reconcile_coordinated_job(value, record)
+                if (value.get('children')
+                        and value['status'] in ('queued', 'preparing', 'running', 'failed',
+                                                'interrupted', 'recovery_required')
+                        and self._reattach_remote(value, record)):
+                    self.jobs[value['id']] = value
+                    continue
                 if value["status"] == "queued":
-                    if not process_alive(value.get('owner', {})):
+                    stamp = value.get('queued_since') or value.get('created_at') or ''
+                    try:
+                        age = (datetime.now(timezone.utc) - datetime.fromisoformat(stamp)).total_seconds()
+                    except (TypeError, ValueError):
+                        age = 0.0
+                    if age > QUEUED_MAX_AGE_SECONDS:
+                        # A queued record whose launcher died hours ago (typically a
+                        # job restored across several service restarts) must not
+                        # reserve admission forever: each restore re-adopts it and
+                        # its stale budget can exceed the whole host.
+                        value['status'] = 'interrupted'
+                        value['error'] = '排队超过 %d 小时仍未被调度（服务已重启），请重新提交。' % (QUEUED_MAX_AGE_SECONDS // 3600)
+                        value['finished_at'] = datetime.now(timezone.utc).isoformat()
+                        value['logs_complete'] = True
+                        self._launcher_event(value, 'queued_expired', status=value['status'], error=value['error'])
+                        self._release(value)
+                        write_json(record, value)
+                    elif not process_alive(value.get('owner', {})):
                         value['owner'] = self.owner
                         write_json(record, value)
                 elif value["status"] == "preparing" and not process_alive(value.get('owner', {})):
@@ -562,6 +681,14 @@ class JobService:
                     self._release(value)
                     write_json(record, value)
                 elif value["status"] == "running" or value.get("logs_complete") is False:
+                    if self._reattach_remote(value, record):
+                        self.jobs[value['id']] = value
+                        continue
+                    if any((c.get('target') or {}).get('kind') == 'ssh'
+                           for c in (value.get('children') or [])):
+                        # Remote children are authoritative: an unreachable
+                        # provider means "unknown", never "dead".
+                        continue
                     owner = value.get("owner", {})
                     try:
                         alive = psutil.Process(owner["pid"]).create_time() == owner["created"]
@@ -571,8 +698,10 @@ class JobService:
                         alive = True  # Insufficient permission is not proof of a dead worker.
                     if not alive:
                         # Do not replay a half-finished analysis after a launcher
-                        # crash.  Coordinator-owned jobs are the exception: the
-                        # coordinator recovery path must adopt a live worker.
+                        # crash.  A worker that is still alive is a *live* run:
+                        # adopt it so a service restart never turns a running
+                        # analysis into an orphan.  Only an unverifiable or dead
+                        # worker is torn down.
                         worker = value.get('worker', {})
                         coordinated_live = (value.get('scheduling') == 'coordinator'
                                             and worker and process_alive(worker)
@@ -616,6 +745,16 @@ class JobService:
                             value["logs_complete"] = True
                             self._release(value)
                             write_json(record, value)
+                elif (value["status"] in ("failed", "interrupted", "recovery_required")
+                      and value.get("worker") and process_alive(value.get("worker"))):
+                    value['owner'] = self.owner
+                    value['status'] = 'running'
+                    value['error'] = None
+                    value['finished_at'] = None
+                    value['logs_complete'] = False
+                    self._launcher_event(value, 'worker_revived', status='running',
+                                         message='The worker outlived its launcher; the record was revived.')
+                    write_json(record, value)
                 guard = getattr(self, 'environment_guard', None)
                 if guard is not None:
                     try:
@@ -684,6 +823,8 @@ class JobService:
 
     def launch(self, graph: Graph, *, request_id=None, principal=None):
         from .source_paths import remote_profile
+        from operon.job_paths import require_absolute_base
+        require_absolute_base(graph)
         if self.remotes and remote_profile(graph):
             return self.remotes.launch(graph)
         if self.pool_remote:
@@ -1006,8 +1147,33 @@ class JobService:
             # ``results_root`` already names the results directory; the task
             # folder that owns ``runs/`` is its parent.
             return Path(explicit).resolve().parent
-        path = Path(base or ".")
-        return path if path.is_absolute() else Path(self.root) / path
+        from operon.job_paths import task_base_path
+        return task_base_path(base, self.root)
+
+    def _start_base_library_bootstrap(self):
+        """Install the bundled base library without blocking the first start.
+
+        A fresh Windows install used to spend up to fifteen minutes inside
+        this single call while the HTTP server was not listening yet, so the
+        desktop shim timed out.  The import is idempotent and guarded by the
+        plugin lock, so running it in the background is safe: the server
+        answers ``/health`` immediately and the palette fills in as soon as
+        the base library is imported.
+        """
+        if getattr(self, '_base_bootstrap_started', False):
+            return
+        self._base_bootstrap_started = True
+
+        def _run():
+            try:
+                self._bootstrap_base_library()
+            except Exception as error:  # never let the bootstrap kill startup
+                print(f'warning: could not install the bundled base library: {error}',
+                      file=sys.stderr)
+
+        thread = threading.Thread(target=_run, name='operon-base-library', daemon=True)
+        thread.start()
+        self._base_bootstrap_thread = thread
 
     def _bootstrap_base_library(self):
         """Install the operator library shipped with a fresh installation.
@@ -1057,7 +1223,12 @@ class JobService:
         return str((self._task_base_root(graph) / "results" / key).resolve())
 
     def _run_skeleton_dir(self, graph, key):
+        """Portable run metadata folder: <task_base>/runs/req-<key>."""
         return (self._task_base_root(graph) / "runs" / key).resolve()
+
+    def _run_job_dir(self, graph, key):
+        """The single directory one job owns: <task_base>/results/req-<key>."""
+        return (self._task_base_root(graph) / "results" / key).resolve()
 
     def _operator_provenance(self, graph, state):
         """Only the operators and Readers this submitted graph actually uses."""
@@ -1089,7 +1260,8 @@ class JobService:
             operators[name] = {
                 "library": descriptor.get("library"),
                 "package": descriptor.get("distribution"),
-                "version": descriptor.get("package_version"),
+                "version": descriptor.get("version") or descriptor.get("package_version"),
+                "package_version": descriptor.get("package_version"),
                 "code_sha": descriptor.get("code_sha"),
                 "declaration_sha": descriptor.get("declaration_sha"),
                 "execution_sha": (descriptor.get("execution_sha")
@@ -1152,8 +1324,8 @@ class JobService:
             "finished_at": job.get("finished_at"),
             "library": list(plugins.get("libraries") or []),
             "operators": dict(plugins.get("operators") or {}),
-            "results": self._relative_path(output, run_dir),
-            "metadata": self._relative_path(directory, run_dir),
+            "results": self._relative_path(output, self.root),
+            "metadata": self._relative_path(directory, self.root),
         }
 
     def _write_logs_readme(self, run_dir, key):
@@ -1196,8 +1368,9 @@ class JobService:
             return
         try:
             run_dir = self._run_skeleton_dir(job.get("graph") or {}, key)
+            from operon.job_paths import ensure_run_skeleton
+            ensure_run_skeleton(run_dir)
             missing = []
-            io_path(run_dir).mkdir(parents=True, exist_ok=True)
             for name in ("job.json", "parameters.json", "plugins.lock.json"):
                 try:
                     source = self.jobs_dir / key / name
@@ -1209,9 +1382,10 @@ class JobService:
                     missing.append(name)
             graph = job.get("graph")
             if graph:
+                write_json(run_dir / "graphs" / "graph.json", graph)
                 write_json(run_dir / "graph.json", graph)
             else:
-                missing.append("graph.json")
+                missing.extend(("graphs/graph.json", "graph.json"))
             self._write_logs_readme(run_dir, key)
             payload = self._run_payload(job)
             if missing:
@@ -1278,8 +1452,12 @@ class JobService:
                               environment=environment)
             environment_lease = True
             temporary = directory / 'tmp'; io_path(temporary).mkdir(exist_ok=True)
+            run_dir = self._run_job_dir(job.get('graph') or {}, key)
+            from operon.job_paths import ensure_run_skeleton, run_environment
+            run_paths = ensure_run_skeleton(run_dir)
             env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8', PYTHONFAULTHANDLER='1',
                        TEMP=str(io_path(temporary)), TMP=str(io_path(temporary)), MPLCONFIGDIR=str(io_path(self.directory / 'matplotlib')))
+            env.update(run_environment(run_dir))
             threads = str(allocation['cpu_threads'])
             for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
                          'NUMEXPR_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'BLIS_NUM_THREADS', 'OPERON_CPU_LIMIT'):
@@ -1301,7 +1479,8 @@ class JobService:
                 # Wheels have no scripts/ tree. Preserve code selection when
                 # dependency resolution chooses a different Python runtime.
                 env['PYTHONPATH'] = os.pathsep.join(part for part in (str(code_root), env.get('PYTHONPATH')) if part)
-                command = [python, '-P', '-m', 'operon.worker', str(directory), '--output', job['output_dir']]
+                command = [python, '-P', '-m', 'operon.worker', str(directory),
+                           '--output', job['output_dir'], '--run-dir', str(run_dir)]
                 if job['graph'].get('runtime', {}).get('native_invocation'):
                     from operon.execution.invocation import write_managed_invocation
                     invocation_path = write_managed_invocation(directory, job, allocation)
@@ -1320,7 +1499,9 @@ class JobService:
             from operon.installation_maintenance import start_guard
             with start_guard(code_root):
                 process = subprocess.Popen(command,
-                                           cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+                                           # Windows refuses a CreateProcess cwd beyond MAX_PATH
+                                           # unless it carries the extended-length prefix.
+                                           cwd=(io_path(self.root) if len(str(self.root)) >= 240 else str(self.root)), env=env, stdin=subprocess.DEVNULL,
                                            stdout=console, stderr=subprocess.STDOUT,
                                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             with self.lock:
@@ -2084,13 +2265,18 @@ class JobService:
         offset = max(0, int(offset))
         limit = max(1, min(int(limit), 1000))
         total = int(data.shape[0])
-        window = data[offset:offset + limit, :min(data.shape[1], 12)].tolist()
+        # A table preview has to keep values and column labels in step: cap the
+        # width once, then slice both the data and the labels with that width.
+        # The previous hard-coded 12-column window silently dropped the tail of
+        # a wide artifact while still advertising its full column list.
+        width = min(int(data.shape[1]), TABLE_PREVIEW_COLUMNS)
+        window = data[offset:offset + limit, :width].tolist()
         labels = self._artifact_labels(path)
         dims = labels.get("dims", []) if labels else []
         mapping = labels.get("labels", {}) if labels else {}
         columns = mapping.get(dims[1]) if len(dims) > 1 else None
         row_labels = mapping.get(dims[0]) if dims else None
-        columns = columns or [f"c{index}" for index in range(data.shape[1])]
+        columns = columns[:width] if columns else [f"c{index}" for index in range(width)]
         row_labels = row_labels[offset:offset + len(window)] if row_labels else [str(offset + index) for index in range(len(window))]
         points = data[:200, :2].tolist() if data.shape[1] >= 2 else []
         del data

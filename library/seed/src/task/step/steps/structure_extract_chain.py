@@ -87,7 +87,14 @@ class StructureExtractChainStep(Step):
         filename = str(params.get('filename') or 'chain.pdb')
         if not filename.endswith('.pdb') or '/' in filename or '\\' in filename:
             raise StepError('structure_extract_chain: filename must be a plain .pdb name')
-        wanted = [item.strip() for item in str(params.get('chains') or 'A').split(',') if item.strip()]
+        # ``chain`` is the singular alias routes use.  ``chains`` keeps precedence
+        # (including its historical default of A) so saved workflows are unchanged.
+        chain_text = str(params.get('chains') or '').strip()
+        if not chain_text:
+            chain_text = str(params.get('chain') or '').strip()
+        if not chain_text:
+            chain_text = 'A'
+        wanted = [item.strip() for item in chain_text.split(',') if item.strip()]
         if not wanted:
             raise StepError('structure_extract_chain: chains must name at least one chain')
         form = inputs[0] if inputs else None

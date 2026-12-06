@@ -124,6 +124,32 @@ def parse_report(text: str) -> list[dict]:
     return hits
 
 
+_DNA_LETTERS = frozenset("ACGTN")
+_RNA_LETTERS = frozenset("ACGTUN")
+_DECLARED_ALPHABETS = frozenset({"dna", "rna", "protein"})
+
+
+def _sequence_alphabet(form: Form, sequences: list[str]) -> str:
+    """Return the input alphabet, preferring the reader-declared value.
+
+    The FASTA reader records ``info["alphabet"]`` as ``dna``, ``rna`` or
+    ``protein``.  Hand-built Forms may omit it, so the decoded letters are
+    used as a fallback: only A/C/G/T/N is DNA, A/C/G/T/U/N is RNA, anything
+    else is protein.
+    """
+    declared = form.info.get("alphabet") if isinstance(form.info, dict) else None
+    if isinstance(declared, str) and declared.lower() in _DECLARED_ALPHABETS:
+        return declared.lower()
+    letters = {letter.upper() for sequence in sequences for letter in sequence}
+    if not letters:
+        return "unknown"
+    if letters <= _DNA_LETTERS:
+        return "dna"
+    if letters <= _RNA_LETTERS:
+        return "rna"
+    return "protein"
+
+
 def run_amrfinder(binary: Path, database: Path, fasta: Path, *, mode: str,
                   organism: str = "", threads: int = 1, timeout: float = 1800.0) -> list[dict]:
     if not database.is_dir():
@@ -183,7 +209,7 @@ class AmrfinderPlusStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "amrfinder_plus",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "AMRFinderPlus resistance genes",
         "category": "Genome",
@@ -229,6 +255,17 @@ class AmrfinderPlusStep(Step):
                                      str(params.get("position_dim", "position")))
         if not sequences:
             raise StepError("amrfinder_plus: the input carries no sequence")
+        alphabet = _sequence_alphabet(inputs[0], sequences)
+        if mode == "protein" and alphabet in {"dna", "rna"}:
+            raise StepError(
+                f"amrfinder_plus: mode=protein received nucleotide sequences (alphabet '{alphabet}'); "
+                "the AMRFinderPlus -p path requires protein input - use mode=nucleotide"
+            )
+        if mode == "nucleotide" and alphabet == "protein":
+            raise StepError(
+                "amrfinder_plus: mode=nucleotide received protein sequences; "
+                "use mode=protein or pass a nucleotide FASTA"
+            )
         database_text = str(params.get("database_dir", "") or "").strip()
         if database_text:
             database = Path(database_text).expanduser()

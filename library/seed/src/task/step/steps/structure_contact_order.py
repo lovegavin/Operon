@@ -91,7 +91,7 @@ class StructureContactOrderStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_contact_order",
-        "version": "1.0.0",
+        "version": "1.0.2",
         "kind": "operator",
         "title": "Structure contact order",
         "description": (
@@ -169,7 +169,9 @@ class StructureContactOrderStep(Step):
         labels = residue_labels(form, field_dim)
         names = decode_column(form, field_dim, "atom_name")
         heavy = heavy_atom_mask(form, field_dim)
-        ca, residues = ca_coordinates(coords[heavy], labels, names)
+        # The heavy-atom mask selects rows; the label and atom-name arrays must
+        # be filtered with the same mask or the indices no longer line up.
+        ca, residues = ca_coordinates(coords[heavy], labels[heavy], names[heavy])
         if len(residues) < 3:
             raise StepError(
                 "structure_contact_order: at least three CA atoms are required for a contact order"
@@ -207,8 +209,8 @@ class StructureContactOrderStep(Step):
         self._export_data = {
             "n_residues": len(residues),
             "n_contacts": n_pairs,
-            "absolute_contact_order": round(absolute, 6),
-            "relative_contact_order": round(relative, 6),
+            "absolute_contact_order": float(absolute),
+            "relative_contact_order": float(relative),
             "cutoff": cutoff,
         }
         print(

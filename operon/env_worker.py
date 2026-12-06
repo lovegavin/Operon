@@ -174,7 +174,7 @@ def main():
         step = cls()
         step.run(ctx, inputs)
         export = step.export(ctx) or {}
-        output_name = request["params"].get("output")
+        output_name = request.get("output_name") or request["params"].get("output")
         form = ctx.values.get(output_name) if output_name else None
         if form is None:
             (directory / "result.json").write_text(

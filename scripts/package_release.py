@@ -18,6 +18,15 @@ from operon.bytecode import io_path
 from operon.remote.provision import SEED_NAMES, SEED_SUFFIXES
 
 
+# Internal evidence directories are not product documentation: they record the
+# machine paths of the development host and must never enter a distributable.
+DOC_EXCLUDED = ('verification', 'coverage')
+
+
+def _ignore_docs(directory, names):
+    return {name for name in names if name in DOC_EXCLUDED}
+
+
 def _windows_path(path):
     """PowerShell needs a Windows path when this builder runs under WSL."""
     if os.name == 'nt' or not shutil.which('wslpath'):
@@ -51,8 +60,14 @@ def verify_runtime_package(python_root, version):
     init = packages / 'operon' / '__init__.py'
     if not init.is_file():
         raise SystemExit(f'Bundled runtime is missing operon: {init}')
-    match = re.search(r'__version__\s*=\s*[\'\"]([^\'\"]+)', init.read_text(encoding='utf-8'))
-    found = match.group(1) if match else 'unknown'
+    probe = subprocess.run(
+        [str(Path(python_root) / 'python.exe'), '-I', '-c', 'import operon; print(operon.__version__)'],
+        capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120,
+    )
+    found = probe.stdout.strip() if probe.returncode == 0 and probe.stdout.strip() else 'unknown'
+    if found == 'unknown':
+        match = re.search(r'__version__\s*=\s*[\'\"]([^\'\"]+)', init.read_text(encoding='utf-8'))
+        found = match.group(1) if match else 'unknown'
     if found != version:
         raise SystemExit(f'Bundled runtime carries operon {found}, expected {version}. '
                          'Rebuild it with scripts/build_runtime.py for this release.')
@@ -63,7 +78,7 @@ def verify_runtime_package(python_root, version):
         raise SystemExit(f'Bundled runtime distribution metadata is {sorted(names)}, expected {expected}.')
     probe = subprocess.run([str(Path(python_root) / 'python.exe'), '-I', '-c',
                             'import scipy, pandas, matplotlib, statsmodels; print(scipy.__version__)'],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, errors='replace')
     if probe.returncode != 0:
         raise SystemExit('Bundled runtime is missing requirements-runtime.txt packages: '
                          + (probe.stderr or probe.stdout).strip()[-600:])
@@ -104,7 +119,7 @@ def main():
     if not args.lite:
         shutil.copytree(io_path(args.runtime), destination / 'runtime/python')
         copy(root / 'scripts/bundled_paths.pth', 'runtime/python/Lib/site-packages/00_operon_paths.pth')
-        copy(root / 'scripts/bundled_imports.py', 'runtime/python/Lib/operon_import_paths.py')
+        copy(root / 'scripts/bundled_imports.py', 'runtime/python/Lib/_operon_paths.py')
         verify_runtime_package(destination / 'runtime/python', version)
         bootstrapper = destination / 'runtime/MicrosoftEdgeWebview2Setup.exe'
         url = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
@@ -173,8 +188,8 @@ def main():
         # Use the shipped interpreter, never the packaging host's Python tag.
         subprocess.run([python, '-I', '-m', 'compileall', '-q', '-f',
                         '--invalidation-mode', 'unchecked-hash', '-s', str(destination),
-                        *[str(destination / p) for p in (*sources, 'runtime/python/Lib/operon_import_paths.py')]], check=True)
-    shutil.copytree(root / 'docs', destination / 'docs', ignore=shutil.ignore_patterns('verification'))
+                        *[str(destination / p) for p in (*sources, 'runtime/python/Lib/_operon_paths.py')]], check=True)
+    shutil.copytree(root / 'docs', destination / 'docs', ignore=_ignore_docs)
     # Ship the small SDK examples referenced by the extension guides.
     shutil.copytree(root / 'examples', destination / 'examples',
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'build', 'dist', '*.egg-info'))

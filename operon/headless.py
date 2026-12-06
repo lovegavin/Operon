@@ -85,7 +85,7 @@ def serve(*, profile_dir=None, workspace=None, data_dir=None, port=0):
     from src.web.profile import make_settings
     root = Path(__file__).resolve().parents[1]
     os.environ['OPERON_REGISTRY_MAINTENANCE'] = '1'
-    settings = make_settings(root, root / 'frontend/dist', profile_dir=profile_dir, workspace=workspace, data_dir=data_dir)
+    settings = make_settings(root, profile_dir=profile_dir, workspace=workspace, data_dir=data_dir)
     if not 0 <= port <= 65535:
         raise ValueError('port must be between 0 and 65535')
     # Lifetime OS lock, separate from the short client-side startup lock. A

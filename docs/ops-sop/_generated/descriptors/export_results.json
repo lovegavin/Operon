@@ -1,0 +1,240 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "id": "export_results",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.export_results:ExportResultsStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "34667f2adbcabb5b02056ab68f5c446e2f0b9274a8da05082dc969fa3763462c",
+  "title": "Export results",
+  "description": "Export native files or convert annotated data to contact maps, sequences, genome tracks, networks and trees while other branches continue. Accepts any number of inputs and exports every one of them.",
+  "documentation": {
+   "path": "export_results.ExportResultsStep.md",
+   "sha256": "d7323c25e56d23fb748d1dccab0d2ba3e645999d5df08cf80b20aff22018ca04",
+   "summary": "`export_results` saves an intermediate or final result as ordinary files. Add it as a branch from any compatible data node; connect further calculations to that same data node. Exporting does not consume or modify the upstream data. The output port contains a `FileArtifact`, not a replacement numeric Form.",
+   "sections": [
+    "export-results",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "native-file-attribution",
+    "fasta-interpretation",
+    "memory-and-limitations",
+    "contact-maps-and-juicebox",
+    "genbank-tracks-networks-and-trees",
+    "opening-specialist-viewers",
+    "examples",
+    "validation"
+   ],
+   "status": "authored",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "data",
+  "parameters_schema": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "format": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "native",
+      "csv",
+      "tsv",
+      "npy",
+      "fasta",
+      "pdb",
+      "cif",
+      "hic",
+      "cool",
+      "genbank",
+      "bed",
+      "bedgraph",
+      "graphml",
+      "newick"
+     ],
+     "default": "auto",
+     "title": "Output format",
+     "description": "Reuse originals or convert data with explicit biological metadata. HIC/Cooler require raw counts and genomic bins; GenBank preserves annotated records or writes DNA sequences.",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "filename": {
+     "type": "string",
+     "default": "",
+     "title": "Filename stem",
+     "description": "Optional basename without extension. Leave empty to reuse same-task original files without copying.",
+     "x-ui-group": "basic",
+     "x-ui-order": 20
+    },
+    "include_labels": {
+     "type": "boolean",
+     "default": true,
+     "title": "Include table labels",
+     "description": "CSV/TSV header and row labels. NPY preserves array dtype and shape; labels remain in the workflow data.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 30
+    },
+    "buffer_mb": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "default": 1,
+     "title": "Write buffer (MiB)",
+     "description": "Bounded NPY/contact I/O buffer. Native compression and bin metadata also use the execution memory budget.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 40
+    },
+    "resolution": {
+     "type": "integer",
+     "minimum": 1,
+     "title": "Contact resolution (bp)",
+     "description": "Optional override; must match source bins. Required for multi-resolution Cooler.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 54
+    },
+    "chrom_sizes": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "title": "Chromosome sizes",
+     "description": "Full chromosome lengths; usually supplied by the contact source. Never inferred from a window.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 55
+    },
+    "assembly": {
+     "type": "string",
+     "default": "",
+     "title": "Reference assembly",
+     "description": "Uses source assembly when empty.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 56
+    },
+    "topology": {
+     "type": "string",
+     "enum": [
+      "linear",
+      "circular"
+     ],
+     "default": "linear",
+     "title": "DNA topology",
+     "description": "For sequence-only GenBank export. Preserved GenBank records keep their original topology.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 57
+    },
+    "value_column": {
+     "type": "integer",
+     "minimum": 0,
+     "default": 0,
+     "title": "bedGraph value column",
+     "description": "Zero-based numeric column to export.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 58
+    },
+    "directed": {
+     "type": "boolean",
+     "default": false,
+     "title": "Directed network",
+     "x-ui-group": "advanced",
+     "x-ui-order": 59
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "kind": [
+      "form",
+      "file"
+     ]
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "kind": "file",
+     "numeric": false,
+     "ndim": 0,
+     "dims": [],
+     "info": {
+      "representation": {
+       "const": "exported_files"
+      }
+     },
+     "info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "dependencies": [
+   "biopython>=1.81",
+   "h5py>=3.8",
+   "numpy>=1.24"
+  ],
+  "dependency_imports": [
+   "Bio",
+   "h5py",
+   "numpy"
+  ],
+  "inputs_arity": "*",
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "34667f2adbcabb5b02056ab68f5c446e2f0b9274a8da05082dc969fa3763462c"
+  }
+ },
+ "documentation": {
+  "path": "export_results.ExportResultsStep.md",
+  "sha256": "d7323c25e56d23fb748d1dccab0d2ba3e645999d5df08cf80b20aff22018ca04",
+  "summary": "`export_results` saves an intermediate or final result as ordinary files. Add it as a branch from any compatible data node; connect further calculations to that same data node. Exporting does not consume or modify the upstream data. The output port contains a `FileArtifact`, not a replacement numeric Form.",
+  "sections": [
+   "export-results",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "native-file-attribution",
+   "fasta-interpretation",
+   "memory-and-limitations",
+   "contact-maps-and-juicebox",
+   "genbank-tracks-networks-and-trees",
+   "opening-specialist-viewers",
+   "examples",
+   "validation",
+   "parameters",
+   "contracts"
+  ],
+  "status": "authored",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "export-results": "# Export results",
+   "purpose": "## Purpose\n\n`export_results` saves an intermediate or final result as ordinary files. Add it\nas a branch from any compatible data node; connect further calculations to that\nsame data node. Exporting does not consume or modify the upstream data. The output\nport contains a `FileArtifact`, not a replacement numeric Form.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nAccepts one Form or FileArtifact. Outputs a FileArtifact with file paths, formats,\nsizes and the roles reused without copying. Files live in the task output folder\nand appear in the existing results viewer, CLI and artifact API. They remain on\nthe execution host: a remote task saves files on the server.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent JSON is the authoritative parameter schema. Saved workflows keep\ntheir own values independently of these defaults.\n\n| Format | Behavior |\n| --- | --- |\n| `auto` | Reuse files from the immediate producer when available; otherwise write a two-dimensional Form as CSV or another tensor as NPY. |\n| `native` | Export every original file; fail if none is available. FileArtifact inputs may contain any native format. |\n| `csv`, `tsv` | Reuse matching originals, or serialize a two-dimensional Form row by row. |\n| `npy` | Reuse matching originals, or write the array with its dtype and shape in bounded buffers; object arrays are rejected. |\n| `fasta` | Reuse original FASTA, or serialize `info.sequences` aligned with the first axis. |\n| `pdb`, `cif` | Reuse original PDB/mmCIF files only. Never reconstruct a structure from an incomplete numeric table. |\n| `hic`, `cool` | Reuse originals or write raw counts from a qualified Form/Cooler in bounded batches. |\n| `genbank` | Preserve original annotated records or write DNA sequences with explicit topology. |\n| `bed`, `bedgraph` | Write first-axis genomic intervals; bedGraph also exports one numeric column. |\n| `graphml` | Write a declared adjacency matrix with node labels and edge weights. |\n| `newick` | Write an existing tree in metadata; does not infer a tree from distances. |\n\nLeave `filename` empty for zero-copy reuse of same-task originals. A custom\nfilename stem creates a separately named copy; multiple files keep their original\nnames under that prefix so index siblings stay paired. Compression suffixes are\npreserved. Duplicate basenames receive a disambiguating number.\nExternal FileArtifact files are copied into the task output so existing\ndesktop and API file links remain usable. Original inputs are never moved.\n\n`include_labels` controls headers and row labels of **converted** CSV/TSV only.\nNative files are byte-for-byte copies or references. NPY is a raw array and does\nnot serialize Form labels, info or axis_info. `buffer_mb` controls the NPY write\nbuffer, not the pipeline's memory budget.",
+   "native-file-attribution": "## Native file attribution\n\nProteinMPNN preserves its original FASTA and a score CSV; RFdiffusion preserves\nits original PDB files before temporary directories are removed. Their Form\noutputs still support downstream calculations. Directly connect an export branch\nto these producers to obtain original files. A later transform must not silently\nexport an ancestor's unmodified native result.\n\nForm-to-native attribution is local to one task and its immediate producer's\nreport. Export in that task, then carry the resulting FileArtifact across tasks\nor execution stages. A restored Form alone is insufficient to locate its original\nfiles; `native` fails with an actionable message in that situation.",
+   "fasta-interpretation": "## FASTA interpretation\n\nConverted FASTA uses first-axis labels as record names. Sequence count must match\nthat axis; axis_info, when present, must assign sequences to it. ProteinMPNN now\ndeclares sequences and headers as design-axis metadata, so subsetting keeps them\naligned. A slash-separated multichain sequence becomes separate records named\n`design|chain=1`, `design|chain=2`, etc. Reused native FASTA retains the tool's\noriginal headers, reference records and chain encoding.",
+   "memory-and-limitations": "## Memory and limitations\n\nThis is a full-mode operator under the existing admission, cache and emergency\nspill policies. It does not claim the report-only streaming protocol. FileArtifact\ninputs are metadata references; NPY conversion writes bounded chunks and tables\nwrite one row at a time. The planner must still admit the input Form and metadata.\nNo extra whole-array concatenation is performed. CSV/TSV rejects tensors with\nother than two dimensions instead of silently flattening them.",
+   "contact-maps-and-juicebox": "## Contact maps and Juicebox\n\nFor a sparse full map, connect the original `.cool` FileArtifact with `format: hic`.\nA `.mcool` source also requires `resolution`. Pixel blocks are read directly; no\ndense genome-wide matrix is created. Rebin explicitly before changing resolution.\n\nA Form must be a square symmetric raw-count window with\n`info.representation = \"contact_window\"`, `balanced = false`, full `chrom_sizes`,\nand a positive `resolution`. Both axes need matching ordered `bin1_chrom/start/end`\nand `bin2_chrom/start/end`, assigned to their dimensions in `axis_info`. Coordinates\nare zero-based, half-open, fixed-width bins (the last chromosome bin may be shorter).\nThe existing contact-window selector now preserves chromosome lengths.\n\nBalanced, log, observed/expected, missing, negative, fractional or asymmetric data\nare rejected. Counts above 2^24 per pixel are rejected to avoid silent precision\nloss in HIC floating-point storage. No normalization vectors are generated. A\nwindow export records its partial coverage in a companion `.metadata.json` file:\nunexported regions must not be interpreted as measured zeros. Use the whole Cooler\nfor whole-genome browsing. Assembly labels do not verify the assembly of the input.\n\nContact writers use `buffer_mb` and task-local temporary storage; estimates include\ncompression overhead and the genome-wide bin table. This is not a strict cap on\nnative-code RSS; existing process limits/emergency spill remain in force. Cancellation\nis checked between batches; native finalization may finish before cooperative cancellation.",
+   "genbank-tracks-networks-and-trees": "## GenBank, tracks, networks and trees\n\n- `genbank`: `info.genbank_records` contains complete original strings aligned to\n  the first axis. `GenBankReader` retains them by default, including sequence,\n  feature locations, qualifiers and topology. `retain_records: false` restores\n  summary-only reading. Alternatively supply DNA `info.sequences`, assigned in\n  `axis_info`, first-axis record IDs, and `topology` (`linear` or `circular`). This\n  path adds no invented annotations. Preserved record text is authoritative;\n  editing numeric summary fields does not edit its sequence/annotations.\n- `bed`/`bedgraph`: declare `info.coordinate_system = \"0-based-half-open\"` and\n  aligned `chrom`, `start`, `end`. `value_column` selects a zero-based numeric\n  column for bedGraph. BED export is BED3, not a reconstruction of optional fields.\n- `graphml`: declare `info.representation = \"adjacency\"`. Both axes need identical\n  ordered labels. Undirected matrices must be symmetric; set `directed` for\n  directed edges. Zero means no edge. Correlation/distance matrices are not\n  automatically treated as networks.\n- `newick`: supply a complete semicolon-terminated tree in `info.newick`. Branch\n  lengths and labels are preserved and parsed before export.\n\nThe dependencies (`hictkpy`, `h5py`, Biopython, NumPy) use the existing dependency\nmanager and conflict isolation. Imports are lazy; the declaration is operator-wide,\nso dependency repair may install all four even for a CSV-only use. V3 is unchanged.",
+   "opening-specialist-viewers": "## Opening specialist viewers\n\nThe updated application results panel offers **Open with** for retained files.\nDesktop applications come first; browser tools are explicit manual-import links.\nAvailability, file loading and scientific interpretation are separate checks.\nOlder applications still read/copy these ordinary files but do not gain the new\nviewer menu from a library-only update. See\n[the viewer catalog and API tutorial](../../../../../../docs/result_viewers.md).\nRemote execution saves results on the server; desktop handoff fetches the selected\noutput and its retained index siblings to the client.",
+   "examples": "## Examples\n\nFor a matrix named `counts`, run these steps in a manifest:\n\n```yaml\nsteps:\n  - name: export_results\n    inputs: [counts]\n    params: {output: counts_csv, format: csv}\n  - name: describe\n    inputs: [counts]\n```\n\nThe first branch creates CSV; the second continues analysis of the same matrix.\nFor ProteinMPNN output `designs`, use `format: fasta` to export only sequences,\nor `format: native` for both original sequences and score table. For RFdiffusion,\nuse `format: pdb` to export all generated backbones.",
+   "validation": "## Validation\n\nRegression tests cover managed-memory branching, labels, safe NPY round trips,\nFASTA alignment, native path reuse, external copies and old-application file\nviewing. Protein design file adapters use synthetic tool outputs in these tests;\nthis does not constitute a validation of model quality.",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| format | string | False | \"auto\" | Reuse originals or convert data with explicit biological metadata. HIC/Cooler require raw counts and genomic bins; GenBank preserves annotated records or writes DNA sequences. |\n| filename | string | False | \"\" | Optional basename without extension. Leave empty to reuse same-task original files without copying. |\n| include_labels | boolean | False | true | CSV/TSV header and row labels. NPY preserves array dtype and shape; labels remain in the workflow data. |\n| buffer_mb | number | False | 1 | Bounded NPY/contact I/O buffer. Native compression and bin metadata also use the execution memory budget. |\n| resolution | integer | False | — | Optional override; must match source bins. Required for multi-resolution Cooler. |\n| chrom_sizes | object | False | — | Full chromosome lengths; usually supplied by the contact source. Never inferred from a window. |\n| assembly | string | False | \"\" | Uses source assembly when empty. |\n| topology | string | False | \"linear\" | For sequence-only GenBank export. Preserved GenBank records keep their original topology. |\n| value_column | integer | False | 0 | Zero-based numeric column to export. |\n| directed | boolean | False | false | Directed network |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"kind\": [\n        \"form\",\n        \"file\"\n      ]\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"kind\": \"file\",\n      \"numeric\": false,\n      \"ndim\": 0,\n      \"dims\": [],\n      \"info\": {\n        \"representation\": {\n          \"const\": \"exported_files\"\n        }\n      },\n      \"info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

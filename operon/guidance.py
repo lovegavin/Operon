@@ -6,6 +6,7 @@ from . import __version__
 
 
 TOPICS = {
+    'bootstrap': ('Read this first', 'Tool inventory, graph contract, delivery contract, verdicts, pitfalls.'),
     'start': ('Start here', 'Choose a task, permissions and the smallest useful query.'),
     'operators': ('Find an operator', 'Search summaries; fetch schemas or selected documentation only.'),
     'canvas': ('Edit a canvas', 'Read selection, apply one transaction and undo safely.'),
@@ -34,4 +35,13 @@ def guide(topic='start', *, if_sha256=None):
 
 
 def instructions():
-    return guide()['content']
+    """Content delivered in the MCP initialize handshake.
+
+    Clients that honour ``instructions`` expose this before any tool call;
+    the full inventory lives in the bootstrap guide so an agent never has to
+    guess which tools exist.
+    """
+    try:
+        return guide('bootstrap')['content']
+    except Exception:  # pragma: no cover - older installations keep working
+        return guide()['content']

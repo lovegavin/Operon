@@ -342,6 +342,7 @@ class ExecutionService:
     def launch(self, graph):
         graph = self.prepare(graph)
         plan = self.plan(graph)
+        self._require_connected(plan)
         key = 'exec-' + uuid.uuid4().hex
         folder = self.path(key); folder.mkdir()
         (folder / 'workflow.operon').write_bytes(export_bundle(graph))
@@ -354,6 +355,36 @@ class ExecutionService:
         self._event(key, 'execution_queued', message='Execution plan saved; preparing required files')
         self._start(key)
         return self.details(key)
+
+    def _require_connected(self, plan):
+        """Refuse to record a job while a remote target has no live session.
+
+        An unavailable server must fail the submission explicitly instead of
+        leaving a job silently queued in ``preparing`` until a disconnect
+        timeout.  Mid-transfer reconnects are a different situation and keep
+        the existing ``waiting_connection`` behaviour.
+        """
+        remotes = getattr(self.service, 'remotes', None)
+        if remotes is None:
+            return
+        wanted = {target_key(unit['target']) for unit in plan.get('units', [])
+                  if isinstance(unit.get('target'), dict) and unit['target'].get('kind') == 'ssh'}
+        if not wanted:
+            return
+        status = {item['profile']['id']: item for item in remotes.status()}
+        for key in sorted(wanted):
+            if (status.get(key) or {}).get('connected'):
+                continue
+            try:
+                remotes.ensure(key)
+            except Exception:  # noqa: BLE001 - password profiles need manual connect
+                pass
+            status = {item['profile']['id']: item for item in remotes.status()}
+            if (status.get(key) or {}).get('connected'):
+                continue
+            name = ((status.get(key) or {}).get('profile') or {}).get('name') or key
+            raise RemoteError('服务器“%s”未连接，作业未提交；请先在服务器面板连接后重试。' % name,
+                              code='remote_disconnected')
 
     def _start(self, key):
         self.cancels[key] = threading.Event()
@@ -731,10 +762,15 @@ class ExecutionService:
                             seeds[name] = node.params[name]
             pin = (stage.plugin_lock or {}).get(node_key)
             if isinstance(pin, dict):
+                implementation = spec.get('implementation') or {}
                 for field in ('version', 'code_sha'):
-                    if pin.get(field) is not None and spec.get(field) is not None and \
-                            str(pin[field]) != str(spec[field]):
-                                reasons.append(f'implementation-mismatch:{node_key}:{field}')
+                    if pin.get(field) is None:
+                        continue
+                    expected = {str(spec.get(field))} if spec.get(field) is not None else set()
+                    if implementation.get(field) is not None:
+                        expected.add(str(implementation[field]))
+                    if expected and str(pin[field]) not in expected:
+                        reasons.append(f'implementation-mismatch:{node_key}:{field}')
             contracts[node_key] = {'deterministic': contract.get('deterministic') is True,
                                    'side_effects': contract.get('side_effects'),
                                    'stochastic': bool(stochastic), 'seeds': seeds,
@@ -1084,6 +1120,7 @@ class ExecutionService:
                         except Exception:
                             self.cancels[key].set()
                             raise
+            self._mirror_results(key, graph)
             self._update(key, status='complete', finished_at=now(), logs_complete=True,
                          progress={'phase': 'complete', 'completed': len(plan['units']), 'total': len(plan['units']), 'percent': 100})
             self._event(key, 'execution_finished', message='All stages completed')
@@ -1099,6 +1136,24 @@ class ExecutionService:
                     return
             self._update(key, status='cancelled' if cancelled else 'failed', error=None if cancelled else str(exc), finished_at=now(), logs_complete=True)
             self._event(key, 'execution_failed', message=str(exc))
+
+    def _mirror_results(self, key, graph):
+        """Copy the remote task results tree home before reporting completion."""
+        try:
+            execution = (graph.runtime or {}).get('execution') or {}
+            if execution.get('kind') != 'ssh' or not execution.get('profile_id'):
+                return
+            base = str(graph.base_dir or '').rstrip('/\\')
+            name = PurePosixPath(base.replace('\\', '/')).name
+            profile = self.service.remotes.profile(execution['profile_id'])
+            workspace = str(profile.get('workspace') or '').rstrip('/')
+            if not name or not workspace:
+                return
+            from operon.remote.mirror import mirror_tree
+            report = mirror_tree(profile, workspace + '/' + name + '/results', Path(base) / 'results')
+            self._event(key, 'results_mirrored', message=json.dumps(report))
+        except Exception as exc:  # noqa: BLE001 - mirror problems never fail the science
+            self._event(key, 'results_mirror_failed', message=str(exc))
 
     def _cancel_children(self, key):
         acknowledged = True

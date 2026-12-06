@@ -18,7 +18,7 @@ def identity(root, value='a' * 32, **extra):
 def test_product_marker_owns_its_profile_without_adopting_other_product_state(tmp_path, monkeypatch, product, namespace):
     install, home = tmp_path / 'relocated install', tmp_path / 'home'
     identity(install, **({'product': product} if product else {}))
-    for older in ('.operon', '.operon'):
+    for older in ('.operon', '.other-product'):
         path = home / older / 'profiles' / ('b' * 32) / 'workflow.json'
         path.parent.mkdir(parents=True)
         path.write_bytes(b'original saved route')
@@ -213,3 +213,19 @@ def test_isolated_desktop_lifespan_does_not_publish_global_runtime(tmp_path, mon
         if existing_hint:
             assert hint.read_bytes() == original
     assert hint.exists() is existing_hint
+
+
+def test_marker_home_keeps_state_on_the_install_drive(tmp_path):
+    install, home = tmp_path / 'install', tmp_path / 'home'
+    other = tmp_path / 'other home'
+    identity(install, home=str(other))
+    result = resolve_profile(install, home=home, environ={})
+    assert result.profile_dir == other / '.operon' / 'profiles' / ('a' * 32)
+    assert not (home / '.operon').exists()
+
+
+def test_relative_marker_home_is_rejected(tmp_path):
+    install = tmp_path / 'install'
+    identity(install, home='./relative')
+    with pytest.raises(ValueError, match='Installation home must be absolute'):
+        resolve_profile(install, home=tmp_path / 'home', environ={})

@@ -19,6 +19,36 @@ def output_directory(ctx, name):
     return directory
 
 
+DRIVE_ABSOLUTE = __import__('re').compile(r'^[A-Za-z]:[\\/]')
+
+
+def step_output_directory(ctx, params, name):
+    """Engine-owned directory for a step's native outputs.
+
+    ``output_dir`` is optional. When omitted the step writes below the run's
+    results directory. A value may only name a relative subdirectory; an
+    absolute path or ``..`` escapes the run and is refused.
+    """
+    raw = str((params or {}).get("output_dir") or "").strip()
+    base = output_directory(ctx, name)
+    if not raw:
+        return base
+    candidate = Path(raw.replace("\\", "/"))
+    if raw.startswith(("/", "\\", "~")):
+        raise ValueError(
+            f"{name}: output_dir must be a relative subdirectory inside the run; "
+            f"omit it to use the engine directory, got {raw!r}"
+        )
+    if candidate.is_absolute() or DRIVE_ABSOLUTE.match(raw) or ".." in candidate.parts:
+        raise ValueError(
+            f"{name}: output_dir must be a relative subdirectory inside the run; "
+            f"omit it to use the engine directory, got {raw!r}"
+        )
+    directory = base / candidate
+    io_path(directory).mkdir(parents=True, exist_ok=True)
+    return directory
+
+
 def result_file(file_id, path, format, title=None):
     path = Path(path)
     return {'id': file_id, 'path': str(path), 'filename': path.name,

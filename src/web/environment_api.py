@@ -181,7 +181,7 @@ def mount_environments(app, service):
             try:
                 completed = subprocess.run(
                     [interpreter, '-c', 'import platform; print(platform.python_version())'],
-                    capture_output=True, text=True, timeout=5)
+                    capture_output=True, text=True, errors='replace', timeout=5)
                 version = completed.stdout.strip().splitlines()[0] if completed.stdout.strip() else ''
             except Exception:
                 version = ''
@@ -457,7 +457,39 @@ def mount_environments(app, service):
                         bucket['shared_ready'] = int(bucket.get('shared_ready', 0)) + 1
         return counts
 
-    def snapshot():
+    snapshot_cache = {'value': None, 'at': 0.0}
+
+    def invalidate_snapshot():
+        """Drop the cached view after a mutation so the next read is fresh."""
+        snapshot_cache['value'] = None
+
+    def operations_view():
+        """Cheap operations list: tracked jobs only, no environment probing."""
+        application = getattr(service, 'application', None)
+        remote = getattr(application, '_environment_jobs', None) or {}
+        rows = []
+        seen = set()
+        with queue_lock:
+            local = list(jobs.values())
+        for value in [*local, *list(remote.values())]:
+            identifier = str(value.get('id') or '')
+            if identifier and identifier in seen:
+                continue
+            if identifier:
+                seen.add(identifier)
+            rows.append(operation(value))
+        return rows
+
+    def snapshot(max_age: float = 15.0):
+        now = time.monotonic()
+        if snapshot_cache['value'] is not None and now - snapshot_cache['at'] < max_age:
+            return snapshot_cache['value']
+        value = compute_snapshot()
+        snapshot_cache['value'] = value
+        snapshot_cache['at'] = time.monotonic()
+        return value
+
+    def compute_snapshot():
         recover_queue()
         application = getattr(service, 'application', None)
         data = None
@@ -492,10 +524,13 @@ def mount_environments(app, service):
                 'total': 0, 'ready': 0, 'missing': [], 'declared': set(),
                 'shared_total': 0, 'shared_ready': 0,
             }
-            item['resources'] = list(bucket.get('names') or [])
-            item['resources_total'] = int(bucket['total'])
-            item['resources_ready'] = int(bucket['ready'])
-            item['resources_missing'] = list(bucket['missing'][:8])
+            total, ready = int(bucket['total']), int(bucket['ready'])
+            missing = [str(name) for name in bucket['missing']]
+            names = [str(name) for name in bucket.get('names') or []]
+            item['resources'] = names
+            item['resources_total'] = total
+            item['resources_ready'] = int(ready)
+            item['resources_missing'] = missing[:8]
             shared_total = int(bucket.get('shared_total', 0))
             item['shared_resources_total'] = shared_total
             item['shared_resources_ready'] = int(bucket.get('shared_ready', 0))
@@ -503,25 +538,34 @@ def mount_environments(app, service):
             # that this environment has at least one shared resource unit.
             item['shared'] = shared_total > 0
             item['managed'] = not item['shared']
-            total, ready = int(bucket['total']), int(bucket['ready'])
-            if total and ready < total:
-                missing_names = [str(name) for name in bucket['missing'][:3]]
+            dependency_total = int(item.get('dependency_total') or 0)
+            dependency_installed = int(item.get('dependency_installed') or 0)
+            dependency_ready = (
+                bool(item.get('dependency_ready'))
+                if 'dependency_ready' in item
+                else (dependency_total == 0 or dependency_installed >= dependency_total)
+            )
+            item['dependency_ready'] = dependency_ready
+            resources_ready = total == 0 or ready >= total
+            # 14.8: an environment is ready only once every dependency is
+            # installed and every resource it declares is in place.  A shared
+            # unit is no exception - each environment links its own copy, so a
+            # missing unit is a missing resource here as well.
+            item['environment_ready'] = bool(dependency_ready and resources_ready)
+            item['resource_states'] = {
+                name: ('missing' if name in missing else 'ready') for name in names
+            }
+            if not resources_ready:
                 reason = '资源未齐备（%d/%d）' % (ready, total)
-                if missing_names:
-                    reason += '：' + '、'.join(missing_names)
+                if missing:
+                    reason += '：' + '、'.join(missing[:3])
                 item['resources_warning'] = reason
                 if not item.get('error'):
                     item['error'] = reason
-                # Only a resource the environment declares in its own manifest
-                # makes the environment unusable.  A shared resource unit (one
-                # an environment merely names, such as a database shared by
-                # several toolchains) is reported as a warning: downgrading to
-                # ``incomplete`` there used to lock a finished environment out
-                # of every client that gates on a ready status.
-                declared_missing = [name for name in bucket['missing']
-                                    if name in (bucket.get('declared') or set())]
-                if declared_missing and str(item.get('status') or '') == 'ready':
+                if str(item.get('status') or '') == 'ready':
                     item['status'] = 'incomplete'
+            elif dependency_ready and str(item.get('status') or '') == 'incomplete' and not item.get('resources_warning'):
+                item['status'] = 'ready'
         return {**data, 'operations': operations}
 
     def _synthetic_log(name: str) -> str:
@@ -600,7 +644,11 @@ def mount_environments(app, service):
         ensure_drainer()
 
     def start(name):
-        environments.describe(name, source_root())
+        # A queued install must be acknowledged immediately; probing the whole
+        # environment here would keep the request open for the duration of the
+        # probe and, worse, delay the cancellation window of this very job.
+        if name not in environments.load(source_root()):
+            environments.describe(name, source_root())
         running = current.get(name)
         if running and jobs.get(running, {}).get('status') in {'running', 'queued'}:
             return jobs[running]
@@ -644,11 +692,13 @@ def mount_environments(app, service):
         with queue_lock:
             pending.append((name, key, work, control))
         ensure_drainer()
+        invalidate_snapshot()
         return job
 
     def start_dependency(name, kind, requirement):
         """Queue one declared dependency install and return the tracked job."""
-        environments.describe(name, source_root())
+        if name not in environments.load(source_root()):
+            environments.describe(name, source_root())
         entry = described().get(name) or {}
         status = str(entry.get('status') or '')
         if status not in {'ready', 'incomplete'}:
@@ -771,16 +821,18 @@ def mount_environments(app, service):
                     name, entries_by_name.get(name), environments.root()) or 0)
         if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
             raise HTTPException(422, '请提供需要准备的环境名称列表。')
+        declared_names = environments.load(source_root())
         for name in names:
-            try:
-                environments.describe(name, source_root())
-            except ValueError as exc:
-                raise HTTPException(404, str(exc)) from exc
+            if name not in declared_names:
+                try:
+                    environments.describe(name, source_root())
+                except ValueError as exc:
+                    raise HTTPException(404, str(exc)) from exc
         prepared = []
         for name in names:
             job = start(name)
             prepared.append({'name': name, 'job': job['id'], 'status': job['status']})
-        return {**snapshot(), 'prepared': prepared}
+        return {'prepared': prepared, 'operations': operations_view()}
 
     @app.post('/api/environments/{name}/retry')
     @app.post('/api/v1/environments/{name}/retry')
@@ -789,7 +841,7 @@ def mount_environments(app, service):
             job = start(name)
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
-        return {**snapshot(), 'job': job['id']}
+        return {'job': job['id'], 'operations': operations_view()}
 
     @app.post('/api/environments/{name}/repair')
     def repair_environment(name: str):
@@ -797,15 +849,19 @@ def mount_environments(app, service):
             result = environment_install.repair(name)
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
-        return {**snapshot(), 'repair': result}
+        return {'repair': result, 'operations': operations_view()}
 
     @app.post('/api/environments/{name}/cancel')
     @app.post('/api/v1/environments/{name}/cancel')
     def cancel(name: str):
-        try:
-            environments.describe(name, source_root())
-        except ValueError as exc:
-            raise HTTPException(404, str(exc)) from exc
+        # Cancellation must not wait for a full status probe: the manifest lookup
+        # is enough to reject an unknown name, and probing here would delay the
+        # stop signal until the very installation it is meant to stop finished.
+        if name not in environments.load(source_root()):
+            try:
+                environments.describe(name, source_root())
+            except ValueError as exc:
+                raise HTTPException(404, str(exc)) from exc
         job_id = None
         # A queued environment never started, so cancellation is queue removal.
         with queue_lock:
@@ -835,6 +891,24 @@ def mount_environments(app, service):
                     cancelled.add(str(job['id']))
                 job_id = job_id or job.get('id')
         if job_id is None:
+            # The drainer hands a job from the queue to the worker before it
+            # flips the status, so a cancel that lands in that window found
+            # neither a pending entry nor a running job.  Resolve the tracked
+            # job of this environment directly instead of reporting no work
+            # while the worker is already installing.
+            known = current.get(name)
+            entry_job = jobs.get(known) if known else None
+            if entry_job is not None and entry_job.get('status') in {'queued', 'running'}:
+                cancelled.add(known)
+                entry_job['status'] = 'cancelled'
+                entry_job['finished_at'] = _now()
+                handle = controls.pop(known, None)
+                if handle is not None:
+                    handle.stop()
+                signal_stop(name)
+                environment_install.mark_cancelled(name)
+                job_id = known
+        if job_id is None:
             reaped = environment_install.reap_stale(name)
             items = (snapshot().get('environments') or {})
             item = items.get(name) or {}
@@ -846,18 +920,20 @@ def mount_environments(app, service):
             else:
                 reason = '没有正在进行的准备任务。'
             return {
-                **snapshot(),
                 'cancelled': False,
                 'job': None,
-                'completed': True,
+                'completed': finished,
                 'reason': reason,
+                'operations': operations_view(),
             }
         handle = controls.get(str(job_id)) if job_id is not None else None
         if handle is not None:
             handle.stop()
         signal_stop(name)
         environment_install.mark_cancelled(name)
-        return {**snapshot(), 'cancelled': True, 'job': job_id, 'completed': False}
+        invalidate_snapshot()
+        return {'cancelled': True, 'job': job_id, 'completed': False,
+                'operations': operations_view()}
 
     @app.get('/api/environments/{name}/log')
     @app.get('/api/v1/environments/{name}/log')

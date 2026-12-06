@@ -144,13 +144,31 @@ def test_download_writes_and_verifies(tmp_path: Path) -> None:
     assert job["bytes"] == len(payload)
 
 
-def test_download_rejects_size_mismatch(tmp_path: Path) -> None:
+def test_download_keeps_a_short_response_for_resume(tmp_path: Path) -> None:
+    # P1-7: a short response is kept for the next attempt, never published.
     entry = {"url": "https://example.com/w.bin", "path": "w.bin", "bytes": 999}
-    with pytest.raises(ValueError, match="size mismatch"):
+    with pytest.raises(ValueError, match="incomplete download for w.bin: got 5 of 999 bytes"):
         resource_api._download(entry, tmp_path, overwrite=False, event=threading.Event(),
                                job={}, opener=lambda url, token: _Response(b"short"))
     assert not (tmp_path / "w.bin").exists()
+    parts = list(tmp_path.rglob("*.part"))
+    assert len(parts) == 1 and parts[0].read_bytes() == b"short"
 
+
+def test_a_truncated_archive_keeps_its_partial_file_for_resume(tmp_path: Path) -> None:
+    """P1-7: a truncated .gz must not be discarded, or every retry restarts."""
+    import gzip
+    archive = gzip.compress(b"payload" * 10)
+    entry = {"url": "https://example.com/Rfam.cm.gz", "path": "Rfam.cm",
+             "bytes": len(archive) + 4096, "archive": "gz"}
+    with pytest.raises(ValueError, match="incomplete download"):
+        resource_api._download(entry, tmp_path, overwrite=False,
+                               event=threading.Event(), job={},
+                               opener=lambda url, token: _Response(archive))
+    partials = list(tmp_path.rglob("*.part"))
+    assert len(partials) == 1 and partials[0].stat().st_size == len(archive)
+    assert not (tmp_path / "Rfam.cm").exists()
+    assert not (tmp_path / "Rfam.cm.extract").exists()
 
 def test_download_honours_cancellation(tmp_path: Path) -> None:
     event = threading.Event()
@@ -159,7 +177,8 @@ def test_download_honours_cancellation(tmp_path: Path) -> None:
     with pytest.raises(resource_api._Cancelled):
         resource_api._download(entry, tmp_path, overwrite=False, event=event,
                                job={}, opener=lambda url, token: _Response(b"data"))
-    assert not (tmp_path / "w.bin.part").exists()
+    # a cancelled download keeps its partial so the next start can resume
+    assert (tmp_path / "w.bin.part").exists()
 
 
 def test_part_bytes_counts_partials(tmp_path: Path) -> None:
@@ -214,7 +233,12 @@ class _StubService:
     }
 
 
-def test_environment_map_follows_descriptor_resources() -> None:
+def test_environment_map_follows_the_library_manifest(monkeypatch) -> None:
+    from operon import environments
+    monkeypatch.setattr(environments, 'load', lambda: {
+        'openfold': {'operators': ['openfold_predict', 'openfold_score'],
+                     'readers': ['openfold_reader']},
+    })
     found = resource_api._environment_map(_StubService())
     assert found == {
         'openfold_predict': 'openfold',
@@ -256,7 +280,9 @@ def test_a_resource_whose_id_is_an_environment_belongs_to_it(monkeypatch, tmp_pa
     assert item['environments'] == ['openfold']
 
 
-def test_environment_map_tolerates_a_service_without_a_catalog() -> None:
+def test_environment_map_tolerates_a_library_without_owner_lists(monkeypatch) -> None:
+    from operon import environments
+    monkeypatch.setattr(environments, 'load', lambda: {})
     assert resource_api._environment_map(object()) == {}
 
 
@@ -581,3 +607,27 @@ def test_modules_resolve_a_namespaced_provider_layout(tmp_path: Path) -> None:
     assert common.VALUE == "common"
     assert fetch.VALUE == "fetch"
     assert link.VALUE == "link"
+
+
+def test_prune_tree_keeps_a_unit_relative_name(tmp_path) -> None:
+    """A proven archive keeps the files its unit declares below the unit dir."""
+    from src.web import resource_api
+
+    root = tmp_path / "alphafold2" / "params"
+    root.mkdir(parents=True)
+    (root / "params_model_1.npz").write_bytes(b"weights")
+    (root / "undeclared.bin").write_bytes(b"junk")
+    resource_api._prune_tree(root, {"params_model_1.npz"}, threading.Event(), lambda *_: None)
+    assert (root / "params_model_1.npz").is_file()
+    assert not (root / "undeclared.bin").exists()
+
+
+def test_prune_tree_keeps_a_resource_relative_name(tmp_path) -> None:
+    """The resource spelling (``params/...``) is accepted as well."""
+    from src.web import resource_api
+
+    root = tmp_path / "alphafold2" / "params"
+    root.mkdir(parents=True)
+    (root / "params_model_2.npz").write_bytes(b"weights")
+    resource_api._prune_tree(root, {"params/params_model_2.npz"}, threading.Event(), lambda *_: None)
+    assert (root / "params_model_2.npz").is_file()

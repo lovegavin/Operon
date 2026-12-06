@@ -160,6 +160,7 @@ def amide_groups(
             groups.append(
                 {
                     "label": first,
+                    "residue": first,
                     "next": second,
                     "chain": chain,
                     "resname": metadata[first][1],

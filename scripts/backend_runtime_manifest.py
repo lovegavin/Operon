@@ -21,7 +21,7 @@ BOUNDARY = ('src.web', 'src.task.step.steps', 'matplotlib', 'torch', 'paramiko',
 
 
 def git(*args):
-    result = subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, errors='replace')
     return result.stdout.strip() if result.returncode == 0 else None
 
 

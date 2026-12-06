@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Install an isolated Operon CLI/API/MCP server; standard-library bootstrap only."""
+"""Install an isolated Operon CLI/API/MCP server; standard-library bootstrap only.
+
+Supported hosts: Linux and macOS. Windows installs use Operon_Setup.exe, which
+additionally registers shortcuts and a per-user uninstall entry.
+"""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -137,8 +141,35 @@ def publish(root, attempt, document, result, content):
         raise
 
 
+def prune_versions(root, keep):
+    """Delete runtime trees that the newly published installation replaced.
+
+    Publishing the server document, launcher and receipt happens first, so a
+    deletion that fails only costs disk; it never breaks the installation.
+    """
+    versions = no_links(root / 'versions')
+    if not versions.is_dir():
+        return []
+    kept = Path(keep).name
+    removed = []
+    for entry in sorted(versions.iterdir()):
+        name = entry.name
+        if name == kept or name == '.install.lock':
+            continue
+        try:
+            if entry.is_symlink() or entry.is_file():
+                entry.unlink()
+            else:
+                import shutil
+                shutil.rmtree(entry)
+        except OSError:
+            continue
+        removed.append(name)
+    return removed
+
+
 def install(args):
-    if sys.platform != 'linux':
+    if sys.platform not in {'linux', 'darwin'}:
         raise ValueError('Use Operon_Setup.exe --quiet for a Windows installation')
     import fcntl
     root = destination(args.prefix)
@@ -224,6 +255,11 @@ def install(args):
                       'install_dir': str(root), 'python': str(python), 'workspace': str(workspace),
                       'server_document': str(root / 'server.json'), 'command': str(launcher), 'log': str(log_path)}
             publish(root, attempt, document, result, content)
+            removed = prune_versions(root, attempt)
+            if removed:
+                result['removed_versions'] = removed
+                atomic_json(root / 'operon-install.json', result)
+                progress('Removed replaced runtime(s): ' + ', '.join(removed))
             progress('Installation complete. Use the command in the JSON result; no desktop is required.')
             return result
         except (Exception, KeyboardInterrupt) as error:

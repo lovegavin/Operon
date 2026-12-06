@@ -1,7 +1,7 @@
 {
   "type": "object",
-  "title": "Embedding spectral projection",
-  "description": "Project an embedding Form with a kNN graph and normalised-Laplacian eigenvectors.",
+  "title": "Embedding graph projection (spectral)",
+  "description": "Spectral graph embedding: k-nearest-neighbour graph + eigenvectors of its normalised Laplacian. This is NOT UMAP; there is no fuzzy-set graph and no stochastic gradient layout.",
   "properties": {
     "sequence_dim": {
       "type": "string",

@@ -39,7 +39,7 @@ def main():
     def run(argv, *, timeout=600, check=True, environment=None, cwd=None):
         start = time.monotonic()
         item = subprocess.run(list(map(str, argv)), cwd=cwd or work, env=environment or env,
-                              capture_output=True, text=True, timeout=timeout)
+                              capture_output=True, text=True, errors='replace', timeout=timeout)
         index = len(report['commands'])
         (work / f'{index:03}.stdout').write_text(item.stdout)
         (work / f'{index:03}.stderr').write_text(item.stderr)

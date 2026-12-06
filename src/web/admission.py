@@ -104,7 +104,7 @@ def gpu_capacity():
     try:
         result = subprocess.run(
             ['nvidia-smi', '--query-gpu=index', '--format=csv,noheader'],
-            capture_output=True, text=True, timeout=8, check=False)
+            capture_output=True, text=True, errors='replace', timeout=8, check=False)
     except (OSError, subprocess.SubprocessError):
         return 0
     if result.returncode:

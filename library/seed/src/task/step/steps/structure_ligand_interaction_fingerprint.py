@@ -126,7 +126,7 @@ class StructureLigandInteractionFingerprintStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_ligand_interaction_fingerprint",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "Ligand interaction fingerprint",
         "category": "Structure",
@@ -164,7 +164,15 @@ class StructureLigandInteractionFingerprintStep(Step):
         form = inputs[0]
         atom_dim = params["atom_dim"]
         field_dim = params["field_dim"]
-        coords = np.asarray(form.data, dtype=np.float64)
+        # Only x/y/z feed the distance geometry; the table also carries
+        # occupancy, bfactor and other numeric columns.
+        data = np.asarray(form.data, dtype=np.float64)
+        axes = [column_index(form, field_dim, name) for name in ("x", "y", "z")]
+        if min(axes) < 0:
+            raise StepError(
+                "structure_ligand_interaction_fingerprint: the structure form has no x/y/z columns"
+            )
+        coords = data[:, axes]
         elements = decode_column(form, field_dim, "element")
         names = decode_column(form, field_dim, "resname")
         chains = decode_column(form, field_dim, "chain")

@@ -1,56 +1,40 @@
-# RFdiffusion backbone design
+# rfdiffusion_design
 
-## Purpose
+Diffusion-based binder or loop generation with RFdiffusion.
 
-> Backbone generation with the official RFdiffusion ``run_inference.py``.
->
-> Generate protein backbones with the official RFdiffusion runner.
+## Input / output
 
-## Inputs and outputs
+* input: optional structure `Form` (`structure_path` also accepted).
+* output: designs `Form` `[design, atom, field]`, `info["designs"]`, `info["sequences"]`.
 
-Kind: `operator`. Operator ID: `rfdiffusion_design`.
-Input count: `0`.
-Original generated PDB files are preserved in the task artifact directory before
-the temporary tool directory is removed. The `[design, atom, field]` Form remains
-available for further calculations. Add an `export_results` branch directly from
-this operator with `format: pdb` or `format: native` to expose all backbones.
-Leave the filename empty to reuse those files without copying. This retains PDB
-annotations that cannot safely be reconstructed from the numeric table alone.
+## Parameters
 
-Read the structured `contracts` section before connecting nodes. It includes
-the accepted data types, dimension constraints and output propagation rule.
+| name | default | meaning |
+|---|---|---|
+| `rfdiffusion_path` | hidden | repo dir with `scripts/run_inference.py` |
+| `python_executable` | hidden | the RFdiffusion conda env python |
+| `contigs` | required | e.g. `A1-100`, `50-80 A1-100,0`, `N1-96/8/N108-126 R29-139` |
+| `num_designs` | 1 | per call |
+| `design_index` | 0 | 1-based when input carries several designs |
+| `hotspots` | "" | comma list, e.g. `B31,B33,B80` (chain+auth number) |
+| `checkpoint` | "" | `…/models/Complex_beta_ckpt.pt` |
+| `device` | auto | `cuda` needed for GPU admission |
+| `timeout_seconds` | 3600 | subprocess timeout |
 
-## Parameter guidance
+## Pitfalls
 
-The adjacent parameter JSON owns defaults, valid choices, ranges and required
-fields. Request the generated `parameters` section and `parameters_schema` for
-the exact interface; do not infer parameter names from prose.
-Saved routes keep their own parameter values independently of current defaults.
-
-## Interpretation
-
-Check output metadata and labels before downstream analysis. The declared output
-contract describes the representation; it does not establish biological validity
-or statistical assumptions for a particular dataset.
-
-## Runtime environment
-
-Runs in the shared Operon interpreter.
-
-## Limitations
-
-Declared memory modes: full. Operon retains the existing planner, disk-backed
-inputs and emergency spill behavior; full-mode operators still require their
-declared working set. Export adapter tests use synthetic tool outputs and do not
-establish the biological quality of generated backbones.
-
-## Examples
-
-Use the registry to discover compatible Readers and validate a complete workflow
-before execution. This generated page does not claim an executable scientific
-example. Add a tested example and replace this generated page with authored
-guidance when extending this operator.
-
-## Source
-
-Implementation: `src/task/step/steps/rfdiffusion_design.py` (`RfdiffusionDesignStep`).
+1. **Hotspots need the complex checkpoint.** `model_runners.py` selects
+   `Complex_base_ckpt.pt` when `ppi.hotspot_res` is non-empty and that file does
+   not exist in the release weights. The operator now refuses to run and tells
+   you to pass `checkpoint=…/Complex_beta_ckpt.pt`.
+2. The subprocess needs `PYTHONPATH=<rfdiffusion dir>` and
+   `LD_LIBRARY_PATH=<dir>/env/lib` — otherwise
+   `ModuleNotFoundError: No module named 'rfdiffusion'` or
+   `ImportError: version 'CXXABI_1.3.9' not found`.
+3. Hotspot residue numbers are **auth** numbering; verify against the staged PDB
+   (mmCIF label numbering differs).
+4. Designs are written to a per-job temp dir (`/tmp/...`). A following
+   `PdbReader` must not read `/tmp`: stage the PDBs into the SSH workspace first,
+   otherwise the engine resolves them as a local Windows temp path.
+5. One card: run a single RFdiffusion process at a time; each extra process
+   roughly doubles per-design wall time.

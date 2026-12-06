@@ -59,6 +59,17 @@ def design_paths(outdir: Path, stem: str = "design") -> list[Path]:
     return sorted(matches, key=index)
 
 
+def parse_hotspots(text: str) -> str:
+    """Normalise ``A45,B67`` hotspot residues for ``ppi.hotspot_res``."""
+    value = ",".join(part.strip() for part in str(text or "").split(",") if part.strip())
+    for part in value.split(",") if value else []:
+        if not re.fullmatch(r"[A-Za-z0-9]{1,4}[-:]?[0-9]+", part):
+            raise StepError(
+                f"rfdiffusion_design: hotspot {part!r} must look like A45 or A45-47"
+            )
+    return value
+
+
 def design_command(
     params: dict,
     runner: Path,
@@ -76,6 +87,18 @@ def design_command(
     ]
     if structure is not None:
         command.append(f"inference.input_pdb={structure.as_posix()}")
+    hotspots = parse_hotspots(str(params.get("hotspots") or ""))
+    if hotspots:
+        command.append(f"ppi.hotspot_res=[{hotspots}]")
+    checkpoint = str(params.get("checkpoint") or "").strip()
+    if hotspots and not checkpoint:
+        raise StepError(
+            "rfdiffusion_design: hotspot runs need checkpoint="
+            "<path to Complex_beta_ckpt.pt>; the default "
+            "Complex_base_ckpt.pt is not distributed"
+        )
+    if checkpoint:
+        command.append(f"inference.ckpt_override_path={checkpoint}")
     return command
 
 
@@ -187,6 +210,7 @@ class RfdiffusionDesignStep(Step):
                     f"rfdiffusion_design: structure_path {structure} is not a file"
                 )
         parse_contigs(str(params.get("contigs") or ""))
+        parse_hotspots(str(params.get("hotspots") or ""))
 
         root_text = str(params.get("rfdiffusion_path") or "").strip()
         root = str(Path(root_text).expanduser().resolve()) if root_text else None

@@ -22,6 +22,14 @@
       "x-ui-group": "basic",
       "x-ui-order": 20
     },
+    "design_dim": {
+      "type": "string",
+      "default": "design",
+      "title": "设计维度",
+      "description": "Axis name of the design axis on a 3-D design stack and on the 3-D output.",
+      "x-ui-group": "basic",
+      "x-ui-order": 25
+    },
     "binder_chains": {
       "type": "string",
       "default": "A",
@@ -30,6 +38,14 @@
       "x-ui-group": "basic",
       "x-ui-order": 30
     },
+    "binder_chain": {
+      "type": "string",
+      "default": "",
+      "title": "Binder 链（单数别名）",
+      "description": "Singular alias for 'binder_chains'. Used only when 'binder_chains' is empty or still at its default 'A'.",
+      "x-ui-group": "basic",
+      "x-ui-order": 35
+    },
     "target_chains": {
       "type": "string",
       "default": "",
@@ -37,6 +53,14 @@
       "description": "Empty means every chain that is not a binder chain.",
       "x-ui-group": "basic",
       "x-ui-order": 40
+    },
+    "target_chain": {
+      "type": "string",
+      "default": "",
+      "title": "Target 链（单数别名）",
+      "description": "Singular alias for 'target_chains'. Used only when 'target_chains' is empty.",
+      "x-ui-group": "basic",
+      "x-ui-order": 45
     },
     "cutoff": {
       "type": "number",

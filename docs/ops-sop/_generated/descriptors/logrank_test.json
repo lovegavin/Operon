@@ -1,0 +1,175 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "logrank_test",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.logrank_test:LogrankTestStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "520187f42a4e6690012493d2ccb2c1409ba7184e16c343363e8134730b35675d",
+  "title": "Log-rank",
+  "description": "整体与两两生存差异检验",
+  "documentation": {
+   "path": "logrank_test.LogrankTestStep.md",
+   "sha256": "02b634b6b8b1a42c639ed4f4f9ba651a46b3a66197b3fa64e0d9a72c15aced83",
+   "summary": "Log-rank test on survival data grouped by a label column.  Compares survival distributions across groups. Statistics are delegated to lifelines:  multivariate_logrank_test   overall test across all groups logrank_test                pairwise test between two groups  Input is a single 2D form with samples as rows and clinical variables as columns.  Output form ----------- dims    = [\"comparison\", \"statistic\"] labels  = {comparison: {\"overall\": 0, \"A vs B\": 1, ...}, statistic: {\"chi2\": 0, \"df\": 1,",
+   "sections": [
+    "overview",
+    "log-rank",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "统计分析",
+  "icon": "Sigma",
+  "parameters_schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "time_label": {
+     "title": "随访时间字段",
+     "type": "string"
+    },
+    "event_label": {
+     "title": "事件字段",
+     "type": "string"
+    },
+    "group_label": {
+     "title": "分组字段",
+     "type": "string"
+    },
+    "group_map": {
+     "title": "分组映射",
+     "type": [
+      "object",
+      "array"
+     ]
+    },
+    "groups": {
+     "title": "显示分组顺序",
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "pairwise": {
+     "title": "两两比较",
+     "type": "boolean",
+     "default": false
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "time_label",
+    "event_label",
+    "group_label"
+   ]
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {},
+     "dims": [],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "logrank_test"
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "dependencies": [
+   "lifelines<0.31,>=0.30"
+  ],
+  "dependency_imports": [
+   "lifelines"
+  ],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "b349103dc7e1f5d7a10ff57b1d55f867ff2759a8e6d9af5eaecfcbfbebe4a5be",
+   "package": "operon-expression",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "520187f42a4e6690012493d2ccb2c1409ba7184e16c343363e8134730b35675d"
+  }
+ },
+ "documentation": {
+  "path": "logrank_test.LogrankTestStep.md",
+  "sha256": "02b634b6b8b1a42c639ed4f4f9ba651a46b3a66197b3fa64e0d9a72c15aced83",
+  "summary": "Log-rank test on survival data grouped by a label column.  Compares survival distributions across groups. Statistics are delegated to lifelines:  multivariate_logrank_test   overall test across all groups logrank_test                pairwise test between two groups  Input is a single 2D form with samples as rows and clinical variables as columns.  Output form ----------- dims    = [\"comparison\", \"statistic\"] labels  = {comparison: {\"overall\": 0, \"A vs B\": 1, ...}, statistic: {\"chi2\": 0, \"df\": 1,",
+  "sections": [
+   "overview",
+   "log-rank",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "log-rank": "# Log-rank",
+   "purpose": "## Purpose\n\n> Log-rank test on survival data grouped by a label column.\n>\n> Compares survival distributions across groups. Statistics are\n> delegated to lifelines:\n>\n>     multivariate_logrank_test   overall test across all groups\n>     logrank_test                pairwise test between two groups\n>\n> Input is a single 2D form with samples as rows and clinical\n> variables as columns.\n>\n> Output form\n> -----------\n>     dims    = [\"comparison\", \"statistic\"]\n>     labels  = {comparison: {\"overall\": 0, \"A vs B\": 1, ...},\n>                statistic: {\"chi2\": 0, \"df\": 1, \"P\": 2}}\n>\n> Params:\n>     time_label   : follow-up time (required)\n>     event_label  : event indicator, 1 = event, 0 = censored (required)\n>     group_label  : group assignment (required)\n>     group_map    : optional dict {raw: display} to remap group values\n>     groups       : optional list of group names to keep, in order\n>     pairwise     : also run pairwise comparisons (default False,\n>                    only used when there are >= 3 groups)\n>     output       : context key for the result (default: step name)\n>\n> Log-rank test for survival differences across groups.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `logrank_test`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nDeclared Python requirements: `lifelines<0.31,>=0.30`. Prepare them explicitly in the selected execution environment; registration and application startup do not install them.\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/logrank_test.py` (`LogrankTestStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| time_label | string | True | — | 随访时间字段 |\n| event_label | string | True | — | 事件字段 |\n| group_label | string | True | — | 分组字段 |\n| group_map | ['object', 'array'] | False | — | 分组映射 |\n| groups | array | False | — | 显示分组顺序 |\n| pairwise | boolean | False | false | 两两比较 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {},\n      \"dims\": [],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"logrank_test\"\n  }\n}\n```"
+  }
+ }
+}

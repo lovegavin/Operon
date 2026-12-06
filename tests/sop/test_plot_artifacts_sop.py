@@ -2,15 +2,22 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
+
+from operon.environments import resolve
 
 from src.core import Form
 from src.task import Context, run
+
+requires_core_environment = pytest.mark.skipif(
+    resolve("core") is None, reason="core environment is not installed")
 
 
 def _context(tmp_path):
     return Context(tmp_path, {})
 
 
+@requires_core_environment
 def test_line_plot_writes_nonempty_png(tmp_path):
     data = np.array(
         [[0.0, 0.50, 0.10, 0.10], [1000.0, 0.52, 0.12, 0.22], [2000.0, 0.49, 0.09, 0.31]],
@@ -32,6 +39,7 @@ def test_line_plot_writes_nonempty_png(tmp_path):
     assert path.exists() and path.stat().st_size > 0
 
 
+@requires_core_environment
 def test_enrichment_plot_writes_nonempty_png(tmp_path):
     data = np.array(
         [[0.001, 8.0], [0.004, 5.0], [0.010, 3.0], [0.020, 2.0]],

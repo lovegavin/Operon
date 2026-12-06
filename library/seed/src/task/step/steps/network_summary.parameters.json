@@ -21,7 +21,8 @@
     },
     "weight_field": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "description": "Optional edge-weight column. With a non-empty value the metrics use the edge weights: non-finite and non-positive weights cannot be traversed and are dropped (counted in the reported n_weights_skipped), self-loops are ignored, duplicate node pairs are summed. Weighted statistics (strength_mean, weighted_clustering, weighted_transitivity, weighted_assortativity) use the weights; n_edges reports the graph edge count and n_edges_raw the original row count."
     },
     "statistic_dim": {
       "type": "string",
@@ -33,7 +34,8 @@
     },
     "output": {
       "type": "string",
-      "default": "summary"
+      "default": "summary",
+      "description": "Name of the statistic x value summary table."
     }
   },
   "required": [

@@ -22,9 +22,15 @@ def cation_pi_bonds(
 ) -> list[dict]:
     """Pair charged cations with aromatic ring planes."""
     rows: list[dict] = []
+    used: set[str] = set()
     for cation in cations:
         centre = cation["centroid"]
         for ring in rings:
+            # A residue cannot donate into its own aromatic ring: the histidine
+            # imidazolium centroid lies inside that ring and would otherwise
+            # report a near-zero "bond" with itself.
+            if cation["residue"] == ring["residue"]:
+                continue
             delta = ring["centroid"] - centre
             distance = float(np.linalg.norm(delta))
             if distance > max_distance:
@@ -32,9 +38,15 @@ def cation_pi_bonds(
             offset = float(abs(np.dot(centre - ring["centroid"], ring["normal"])))
             if offset > max_offset:
                 continue
+            bond = f"{cation['label']}-{ring['label']}"
+            if bond in used:
+                # Heteroaromatic residues expose several rings; keep the label
+                # unique so the output dimension stays addressable.
+                bond = f"{bond}#{ring['ring_index']}"
+            used.add(bond)
             rows.append(
                 {
-                    "bond": f"{cation['label']}-{ring['label']}",
+                    "bond": bond,
                     "cation": cation["label"],
                     "ring": ring["label"],
                     "ring_index": ring["ring_index"],
@@ -55,7 +67,7 @@ class StructureCationPiStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_cation_pi",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "Cation-pi interactions",
         "category": "Machine Learning",

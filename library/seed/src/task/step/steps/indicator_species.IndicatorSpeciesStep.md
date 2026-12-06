@@ -8,8 +8,14 @@
 > For each taxon and group the operator reports the fidelity
 > (proportion of group samples where the taxon is present), the
 > specificity (group mean abundance divided by the sum of group means)
-> and their product, matching ``labdsv::indval`` with
-> ``permutations = 0``. No permutation p-value is produced.
+> and their product, matching ``labdsv::indval``.  The maximum IndVal of a
+> taxon over the groups is compared with a permutation null distribution
+> obtained by shuffling the group labels of the samples:
+>
+>     p = (1 + #{permuted max IndVal >= observed max IndVal}) / (1 + n_perm)
+>
+> as in Dufrene & Legendre (1997) and ``labdsv::indval(..., numitr = n_perm)``.
+> The seed is a parameter with a fixed default so results are reproducible.
 >
 > Per-taxon IndVal scores for every group in a metadata column.
 

@@ -10,6 +10,7 @@ from src.task.step.base import Step
 from ._annotation_utils import fasta_sequences
 from ._sequence_common import encode_sequences
 from ._codon_design_utils import (
+    STOP_CODONS,
     design_metrics,
     gc_fraction,
     harmonize,
@@ -29,7 +30,7 @@ class CodonGcHarmonizeStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "codon_gc_harmonize",
-        "version": "1.0.0",
+        "version": "1.0.2",
         "kind": "operator",
         "title": "Codon GC harmonisation",
         "description": "Move coding sequences toward a target GC content with synonymous codon swaps.",
@@ -97,8 +98,6 @@ class CodonGcHarmonizeStep(Step):
             protein = translate(sequence)
             if "*" in protein[:-1]:
                 continue
-            if protein.endswith("*"):
-                sequence = sequence[:-3]
             harmonised = harmonize(sequence, weights, target, motifs, max_run)
             if translate(harmonised) != translate(sequence):
                 from src.core.errors import StepError
@@ -124,14 +123,17 @@ class CodonGcHarmonizeStep(Step):
                 "target_gc": target,
                 "mean_gc_before": float(np.mean(data[:, 0])) if len(values) else float("nan"),
                 "mean_gc_after": float(np.mean(data[:, 1])) if len(values) else float("nan"),
+                "length_bp": max((len(s) for s in out_sequences), default=0),
                 "metrics": {
                     name: {
                         "gc_before": float(row[0]),
                         "gc_after": float(row[1]),
                         "cai": float(row[2]),
                         "forbidden_sites": int(row[3]),
+                        "length_bp": len(out_sequences[index]),
+                        "ends_with_stop": out_sequences[index][-3:] in STOP_CODONS,
                     }
-                    for name, row in zip(out_names, values)
+                    for index, (name, row) in enumerate(zip(out_names, values))
                 },
             },
         )

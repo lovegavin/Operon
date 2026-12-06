@@ -26,7 +26,7 @@ class InterProScanReader(Reader):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'InterProScanReader',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'reader',
      'title': 'InterProScan tabular output reader',
      'category': 'Data',
@@ -59,9 +59,14 @@ class InterProScanReader(Reader):
             if not line or line.startswith("#"):
                 continue
             fields = line.split("\t")
-            if len(fields) < 15:
-                raise ReaderError(f"InterProScan reader: expected 15 columns, got {len(fields)}")
-            rows.append(fields[:15])
+            # InterProScan 5 writes 13 columns by default, some pipelines 14,
+            # and only the "pathways" build reaches 15. Pad the optional tail
+            # instead of rejecting the row (FIX-065).
+            if len(fields) < 13:
+                raise ReaderError(
+                    f"InterProScan reader: expected at least 13 columns, got {len(fields)}"
+                )
+            rows.append((fields + [""] * 15)[:15])
         if not rows:
             raise ReaderError("InterProScan reader: no match rows")
         df = pd.DataFrame(rows, columns=FIELDS)

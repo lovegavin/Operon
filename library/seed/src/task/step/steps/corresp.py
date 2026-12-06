@@ -18,7 +18,7 @@ class CorrespStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "corresp",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "Correspondence analysis",
         "category": "Statistics",
@@ -103,14 +103,22 @@ class CorrespStep(Step):
             info={"missing_code": np.nan,
                   "column_labels": col_labels,
                   "column_scores": columns.tolist(),
-                  "eigenvalues": singular[:nf].tolist(),
+                  # Correspondence-analysis eigenvalues are the per-axis inertia
+                  # (squared singular values of the standardised residual matrix);
+                  # the singular values themselves are reported separately.
+                  "eigenvalues": (singular[:nf] ** 2).tolist(),
+                  "singular_values": singular[:nf].tolist(),
                   "proportions": (singular[:nf] ** 2 / inertia).tolist(),
                   "total_inertia": inertia,
                   "n_components": nf},
         )
         self._export_data = {
-            "eigenvalues": singular[:nf].tolist(),
+            "eigenvalues": (singular[:nf] ** 2).tolist(),
+            "singular_values": singular[:nf].tolist(),
+            "inertia": (singular[:nf] ** 2).tolist(),
+            "proportions": (singular[:nf] ** 2 / inertia).tolist(),
             "total_inertia": inertia,
+            "column_labels": col_labels,
             "column_scores": columns.tolist(),
         }
         print(f"[{self.name}] inertia={inertia:.6f} components={nf}")

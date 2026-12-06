@@ -9,7 +9,40 @@ from pathlib import Path
 
 from src.core import Form, ReaderError
 from src.reader.base import Reader
-from src.reader.readers._table_common import read_whitespace, table_form
+import pandas as pd
+
+from src.reader.readers._table_common import table_form
+
+_FIELDS = ["chrom", "start", "end", "name", "stain"]
+
+
+def _read_rows(path: Path) -> pd.DataFrame:
+    """Parse the UCSC cytoband table without collapsing empty fields.
+
+    UCSC files are tab separated and alternate/fix contig bands carry an empty
+    band name, so splitting on whitespace shifts the stain column into the name
+    column.  Tabs are preferred; plain whitespace is only a fallback for files
+    that contain no tab at all.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
+    if not lines:
+        raise ReaderError(f"cytoband reader: {path} has no data rows")
+    use_tabs = "\t" in lines[0]
+    rows = []
+    for line in lines:
+        parts = line.split("\t") if use_tabs else line.split()
+        if len(parts) < 5:
+            parts = parts + [""] * (5 - len(parts))
+        rows.append([p.strip() for p in parts[:5]])
+    df = pd.DataFrame(rows, columns=_FIELDS)
+    df["start"] = pd.to_numeric(df["start"], errors="coerce")
+    df["end"] = pd.to_numeric(df["end"], errors="coerce")
+    if df[["start", "end"]].isna().any().any():
+        raise ReaderError(f"cytoband reader: non-numeric coordinates in {path}")
+    df["name"] = df["name"].fillna("").astype(str)
+    df["stain"] = df["stain"].fillna("").astype(str)
+    return df
 
 
 class CytobandReader(Reader):
@@ -22,7 +55,7 @@ class CytobandReader(Reader):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'CytobandReader',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'reader',
      'title': 'Cytogenetic band reader',
      'category': 'Data',
@@ -50,7 +83,7 @@ class CytobandReader(Reader):
     def read(self, path: Path, dims: list, labels: dict, **args) -> Form:
         if len(dims) != 2:
             raise ReaderError(f"cytoband reader requires exactly two dims, got {dims}")
-        df = df = read_whitespace(path, ["chrom", "start", "end", "name", "stain"], "cytoband")
+        df = _read_rows(path)
         return table_form(
             df, dims, labels, "cytoband",
             encoders_cfg=args.get("encoders") or {},

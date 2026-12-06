@@ -48,29 +48,59 @@ def ca_coordinates(form, field_dim: str, residue_dim: str) -> tuple[np.ndarray, 
     return np.asarray(points, dtype=np.float64), labels
 
 
-def helix_runs(ca: np.ndarray, *, ca_distance: float = 3.9, span_distance: float = 6.2, min_length: int = 4) -> list[tuple[int, int]]:
-    """Return half-open [start, stop) runs classified as helices."""
+STEP_TOLERANCE = 0.5
+SPAN_TOLERANCE = 0.5
+
+
+def helix_runs(
+    ca: np.ndarray,
+    *,
+    ca_distance: float = 3.9,
+    span_distance: float = 6.2,
+    min_length: int = 4,
+    step_tolerance: float = STEP_TOLERANCE,
+    span_tolerance: float = SPAN_TOLERANCE,
+) -> list[tuple[int, int]]:
+    """Return half-open ``[start, stop)`` alpha-helical runs of a CA trace.
+
+    A run is seeded at residue ``i`` only when both alpha-helix signatures hold:
+
+    * four consecutive CA--CA steps stay within ``step_tolerance`` of
+      ``ca_distance`` (3.8--3.9 A, the trans-peptide spacing of a helix), and
+    * the CA(i) -> CA(i+4) distance stays within ``span_tolerance`` of
+      ``span_distance`` (6.2 A), the registry of the C=O(i)...H-N(i+4) backbone
+      hydrogen bond that defines an alpha helix.  For an ideal helix this is
+      equivalent to CA(i)--CA(i+3) ~ 5.4 A.
+
+    A bare 3.9 A neighbour test is not a helix criterion: every trans peptide
+    bond has that spacing, so an extended strand passes it too and its measured
+    rise/twist are meaningless (the audit found negative rise and 68--133 deg
+    twist on 1UBQ).  ``rise`` and ``twist`` in :func:`helix_geometry` are
+    measurements of the detected run, never thresholds.
+    """
     if ca_distance <= 0.0 or span_distance <= 0.0:
         raise StepError("structure_helix_geometry: distance thresholds must be positive")
-    flags = np.zeros(ca.shape[0], dtype=bool)
-    for index in range(ca.shape[0] - 3):
-        step = float(np.linalg.norm(ca[index + 1] - ca[index]))
-        span = float(np.linalg.norm(ca[index + 3] - ca[index]))
-        contiguous = float(np.linalg.norm(ca[index + 2] - ca[index + 1]))
-        if step < ca_distance and contiguous < ca_distance and span < span_distance:
-            flags[index : index + 4] = True
+    if step_tolerance <= 0.0 or span_tolerance <= 0.0:
+        raise StepError("structure_helix_geometry: distance tolerances must be positive")
+    count = int(ca.shape[0])
+    if count < 5:
+        return []
+    steps = np.linalg.norm(np.diff(ca, axis=0), axis=1)
+    good_step = np.abs(steps - ca_distance) <= step_tolerance
+    spans = np.linalg.norm(ca[4:] - ca[:-4], axis=1)
+    seeds = [
+        index
+        for index in range(count - 4)
+        if abs(float(spans[index]) - span_distance) <= span_tolerance
+        and bool(np.all(good_step[index : index + 4]))
+    ]
     runs: list[tuple[int, int]] = []
-    start = None
-    for index, flag in enumerate(flags):
-        if flag and start is None:
-            start = index
-        if not flag and start is not None:
-            if index - start >= min_length:
-                runs.append((start, index))
-            start = None
-    if start is not None and flags.shape[0] - start >= min_length:
-        runs.append((start, flags.shape[0]))
-    return runs
+    for index in seeds:
+        if runs and index <= runs[-1][1] + 1:
+            runs[-1] = (runs[-1][0], max(runs[-1][1], index + 5))
+        else:
+            runs.append((index, index + 5))
+    return [(start, stop) for start, stop in runs if stop - start >= min_length]
 
 
 def helix_geometry(points: np.ndarray) -> dict:
@@ -80,23 +110,29 @@ def helix_geometry(points: np.ndarray) -> dict:
     centred = points - points.mean(axis=0, keepdims=True)
     _, _, vectors = np.linalg.svd(centred, full_matrices=False)
     axis = vectors[0]
-    if axis.sum() < 0.0:
+    # Orient the axis along the chain so ``rise`` is the signed advance per
+    # residue; an unoriented SVD axis can flip the sign of every projection.
+    chain_direction = points[-1] - points[0]
+    if float(np.dot(axis, chain_direction)) < 0.0:
+        axis = -axis
+    elif abs(float(np.dot(axis, chain_direction))) < 1e-9 and axis.sum() < 0.0:
         axis = -axis
     projections = centred @ axis
     radial = centred - np.outer(projections, axis)
     radii = np.linalg.norm(radial, axis=1)
     steps = np.diff(projections)
     rise = float(np.mean(steps))
-    twists = []
-    for index in range(radial.shape[0] - 1):
-        first = radial[index]
-        second = radial[index + 1]
-        denominator = np.linalg.norm(first) * np.linalg.norm(second)
-        if denominator <= 0.0:
-            continue
-        cosine = float(np.clip(np.dot(first, second) / denominator, -1.0, 1.0))
-        twists.append(np.degrees(np.arccos(cosine)))
-    twist = float(np.mean(twists)) if twists else 0.0
+    # Twist: rotate each radial vector into a stable (axis, u, v) frame and
+    # take the mean absolute per-residue rotation.  A bare arccos of two
+    # successive radii is sign-blind and degenerates for short, bent runs.
+    reference = np.array([1.0, 0.0, 0.0]) if abs(axis[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    reference = reference - axis * float(np.dot(reference, axis))
+    reference = reference / np.linalg.norm(reference)
+    binormal = np.cross(axis, reference)
+    angles = np.arctan2(radial @ binormal, radial @ reference)
+    deltas = np.degrees(np.diff(angles))
+    deltas = (deltas + 180.0) % 360.0 - 180.0
+    twist = float(np.mean(np.abs(deltas))) if deltas.size else 0.0
     if not np.isfinite(rise) or not np.isfinite(twist):
         raise StepError("structure_helix_geometry: the helix geometry is not finite")
     per_turn = 360.0 / twist if twist > 0.0 else float("inf")
@@ -126,9 +162,10 @@ class StructureHelixGeometryStep(Step):
         "kind": "operator",
         "title": "Structure Helix Geometry",
         "description": (
-            "Detects CA helices and reports the geometric parameters of each one: axial rise "
-            "per residue, helix radius, twist angle and residues per turn, which exposes "
-            "over- or under-wound helical segments."
+            "Detects alpha helices from the CA(i)->CA(i+4) ~ 6.2 A backbone hydrogen-bond "
+            "registry (with four consecutive ~3.8 A CA steps) and reports the geometric "
+            "parameters of each run: axial rise per residue, helix radius, twist angle and "
+            "residues per turn. Rise and twist are measured, not used as detection thresholds."
         ),
         "category": "Machine Learning",
         "icon": "Ruler",

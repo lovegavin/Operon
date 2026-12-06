@@ -21,7 +21,8 @@
     },
     "weight_field": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "description": "Optional edge-weight column. With a non-empty value the metrics use the edge weights: non-finite and non-positive weights cannot be traversed and are dropped (counted in the reported n_weights_skipped), self-loops are ignored, duplicate node pairs are summed. Degree centrality stays a distinct-neighbour count; betweenness/closeness use the weight as a distance and eigenvector/pagerank use it as transition strength."
     },
     "node_dim": {
       "type": "string",
@@ -33,7 +34,8 @@
     },
     "output": {
       "type": "string",
-      "default": "centrality"
+      "default": "centrality",
+      "description": "Name of the node x statistic centrality table."
     }
   },
   "required": [

@@ -92,12 +92,28 @@
       "minimum": 1,
       "maximum": 16
     },
+    "preserve_sequence": {
+      "title": "保留输入序列",
+      "description": "把输入结构里的每个氨基酸都设为固定残基，装包前后序列不变（真正的 repack）",
+      "type": "boolean",
+      "x-ui-group": "输入",
+      "x-ui-order": 9,
+      "default": true
+    },
+    "fixed_residues": {
+      "title": "固定残基列表",
+      "description": "留空则由结构自动推导；格式 A1 A2 B10A",
+      "type": "string",
+      "x-ui-group": "输入",
+      "x-ui-order": 10,
+      "default": ""
+    },
     "repack_everything": {
       "title": "全部重装",
       "description": "连固定残基的侧链也重新装包",
       "type": "boolean",
       "x-ui-group": "输入",
-      "x-ui-order": 9,
+      "x-ui-order": 11,
       "default": false
     },
     "packed_suffix": {
@@ -167,6 +183,8 @@
     "model_type",
     "chains",
     "number_of_packs_per_design",
+    "preserve_sequence",
+    "fixed_residues",
     "repack_everything",
     "packed_suffix",
     "seed",

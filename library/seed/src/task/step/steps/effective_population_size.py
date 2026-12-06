@@ -10,7 +10,7 @@ class EffectivePopulationSizeStep(Step):
 
     definition = {
         "id": "effective_population_size",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "title": "Effective population size from temporal allele frequencies",
         "description": "Effective population size from temporal allele frequencies",
         "category": "Population genetics",
@@ -80,10 +80,23 @@ class EffectivePopulationSizeStep(Step):
     }
 
     def run(self, ctx, inputs):
+        params = ctx.step_params
         names = row_names(inputs[0])
-        p0 = numeric_column(inputs[0], inputs[0].dims[1], "p0")
-        p1 = numeric_column(inputs[0], inputs[0].dims[1], "p1")
-        gen = numeric_column(inputs[0], inputs[0].dims[1], "generations")
+        field_dim = inputs[0].dims[1]
+        p0 = numeric_column(inputs[0], field_dim, "p0")
+        p1 = numeric_column(inputs[0], field_dim, "p1")
+        labels = inputs[0].labels.get(field_dim, {}) or {}
+        if "generations" in labels:
+            gen = numeric_column(inputs[0], field_dim, "generations")
+            generations_source = "column"
+        else:
+            value = float(params.get("generations", 1.0))
+            if not np.isfinite(value) or value <= 0:
+                raise ValueError(
+                    "effective_population_size: generations must be a positive finite number"
+                )
+            gen = np.full(len(names), value, dtype=float)
+            generations_source = "parameter"
         rows, vals = [], []
         for i, v in enumerate(names):
             pm = (p0[i] + p1[i]) / 2.0
@@ -92,5 +105,7 @@ class EffectivePopulationSizeStep(Step):
             ne = gen[i] / (2.0 * fc) if np.isfinite(fc) and fc > 0 else np.nan
             rows.append(v)
             vals.append([fc, ne, gen[i]])
-        ctx[ctx.step_params["output"]] = table(rows, vals, ["fc", "ne", "generations"])
+        out = table(rows, vals, ["fc", "ne", "generations"])
+        out.info["generations_source"] = generations_source
+        ctx[ctx.step_params["output"]] = out
         return None

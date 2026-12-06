@@ -17,7 +17,7 @@ class BedGraphReader(Reader):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'BedGraphReader',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'reader',
      'title': 'Reader for 4-column bedGraph files; output is region x field',
      'category': 'Data',
@@ -42,6 +42,41 @@ class BedGraphReader(Reader):
      'file_input': {'dims': ['region', 'field'], 'labels': {'region': 'auto', 'field': 'builtin'}}}
 
 
+    _HEADER_PREFIXES = ("track", "browser", "#")
+
     def read(self, path: Path, dims: list, labels: dict, **args):
-        df = read_whitespace(path, ["chrom", "start", "end", "value"], "bedGraph")
+        df = self._read_rows(path)
         return table_form(df, dims, labels, "bedGraph", args.get("encoders", {}))
+
+    @classmethod
+    def _read_rows(cls, path: Path):
+        """Read the track body, skipping UCSC ``track``/``browser`` headers."""
+        import io
+
+        import pandas as pd
+
+        from src.core import ReaderError
+
+        kept = []
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise ReaderError(f"bedGraph reader: cannot read {path}: {exc}") from exc
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.lower().startswith(cls._HEADER_PREFIXES):
+                continue
+            kept.append(line)
+        if not kept:
+            raise ReaderError(f"bedGraph reader: no data rows in {path}")
+        try:
+            df = pd.read_csv(io.StringIO("\n".join(kept)), sep=r"\s+", header=None)
+        except Exception as exc:
+            raise ReaderError(f"bedGraph reader: cannot parse {path}: {exc}") from exc
+        if df.shape[1] != 4:
+            raise ReaderError(
+                f"bedGraph reader: expected 4 columns, got {df.shape[1]}")
+        df.columns = ["chrom", "start", "end", "value"]
+        return df

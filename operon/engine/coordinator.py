@@ -229,7 +229,14 @@ class Coordinator:
             self.store.reconcile_transport_leases(self.pool_id)
             for item in self.store.pending_outbox(limit=self.config.launch_batch):
                 if item['command'] != 'launch':
-                    self.store.retry_outbox(item['id'], error='unsupported outbox command', delay=5)
+                    # Retrying an unknown command forever hides the problem: it never becomes
+                    # runnable, it keeps the outbox non-empty and it rewrites the WAL every
+                    # cycle.  Acknowledge it once and leave a durable diagnostic instead.
+                    self.store.ack_outbox(item['id'], result={'state': 'unsupported',
+                                                             'command': item['command']})
+                    result['unsupported'] = result.get('unsupported', 0) + 1
+                    self._diagnose('outbox_unsupported_command', outbox=item['id'],
+                                   command=item['command'], run_id=item.get('run_id'))
                     continue
                 try:
                     if self._launch_outbox(item):

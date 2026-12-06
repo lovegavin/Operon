@@ -57,7 +57,7 @@ def released_replacements(graph, current):
             if (new and new.get('origin') == 'bundled' and
                     receipts.get((key, identity(pin))) == new.get('version') and
                     pin.get('package') == new['distribution'] and
-                    pin.get('version') == new['implementation'].get('version')):
+                    pin.get('version') == new.get('version')):
                 result[key, identity(pin)] = new['implementation']
     return result
 

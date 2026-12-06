@@ -7,6 +7,7 @@ from src.core import Form
 from src.task.context import Context
 from src.task.step.base import Step
 
+from ._protein_common import ensure_sequence_codes
 from ._sequence_common import decode_sequences
 from .protein_properties import _MW, _charge, _isoelectric
 
@@ -117,16 +118,7 @@ class AntibodyDevelopabilityStep(Step):
      'category': 'Machine Learning',
      'icon': 'Scales',
      'contracts': {'version': 1,
-                   'inputs': [{'version': 1,
-                               'numeric': True,
-                               'info': {'representation': {'type': 'string', 'const': 'sequence_codes'},
-                                        'alphabet': {'type': 'string', 'const': 'protein'},
-                                        'missing_code': {'type': ['number', 'null']}},
-                               'dims': [{'param': 'sequence_dim', 'default': 'sequence'},
-                                        {'param': 'position_dim', 'default': 'position'}],
-                               'labels': [],
-                               'parallel': [],
-                               'ndim': 2}],
+                   'inputs': [{'version': 1, 'numeric': False, 'info': {}, 'dims': [], 'labels': [], 'parallel': []}],
                    'output': {'mode': 'declare',
                               'schema': {'ndim': 2,
                                          'numeric': True,
@@ -144,7 +136,6 @@ class AntibodyDevelopabilityStep(Step):
      'description': 'VHH/antibody developability: pI, charge at low and neutral pH, cysteines, deamidation/isomerization/glycosylation motifs, hydrophobic runs.'}
 
     def run(self, ctx: Context, inputs) -> None:
-        form = inputs[0]
         params = ctx.step_params
         seq_dim = str(params.get("sequence_dim", "sequence"))
         pos_dim = str(params.get("position_dim", "position"))
@@ -154,6 +145,7 @@ class AntibodyDevelopabilityStep(Step):
         hydrophobic_text = str(
             params.get("hydrophobic_residues", "AVILMFWY") or "AVILMFWY"
         ).strip().upper()
+        form = ensure_sequence_codes(inputs[0], seq_dim, pos_dim)
         sequences = decode_sequences(form, seq_dim, pos_dim)
         rows = [
             developability_row(

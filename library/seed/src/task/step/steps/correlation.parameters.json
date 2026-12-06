@@ -31,8 +31,5 @@
       "default": null
     }
   },
-  "required": [
-    "dim"
-  ],
   "additionalProperties": false
 }

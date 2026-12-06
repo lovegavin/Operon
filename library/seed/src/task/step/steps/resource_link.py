@@ -272,10 +272,50 @@ def _locate(root: Path, relative: str) -> Path | None:
     return None
 
 
-def _present_files(resource: common.Resource, source: Path) -> list[str]:
+def _unit_files(expected: list[str], key: str) -> list[str]:
+    """Expected files expressed relative to the linked unit directory."""
+
+    if key in {'tree', '.', ''}:
+        return list(expected)
+    prefix = key + '/'
+    kept = [name[len(prefix):] for name in expected if name.startswith(prefix)]
+    return kept or list(expected)
+
+
+def _resolve_unit(source: Path, names: list[str]) -> tuple[Path, dict[str, Path]]:
+    """Directory a unit link must expose, plus the declared files it holds.
+
+    A unit is one upstream folder (``uniref30_2302/uniref30_2302_db``) while
+    the link lives at ``<root>/uniref30_2302``.  ``source`` may be the unit
+    folder itself or any parent containing it, but the link has to point at the
+    folder that directly holds the declared files; pointing at a parent puts
+    the files one level too deep and every status scan reports them missing.
+    """
+
+    if source.is_file():
+        return source, {source.name: source}
+    located: dict[str, Path] = {}
+    for name in names:
+        found = _locate(source, name)
+        if found is not None:
+            located[name] = found
+    if not located:
+        return source, {}
+    parents = {path.parent for path in located.values()}
+    if len(parents) == 1:
+        base = next(iter(parents))
+        if all(str(path.relative_to(base)) == name for name, path in located.items()):
+            return base, located
+    return source, located
+
+
+def _present_files(resource: common.Resource, source: Path,
+                   names: list[str] | None = None) -> list[str]:
     """Expected file names that already exist in the source tree."""
 
-    expected = common.expected_files(resource)
+    expected = [str(name) for name in (
+        names if names is not None else common.expected_files(resource)
+    )]
     if source.is_file():
         return [source.name] if source.name in expected else []
     names: list[str] = []
@@ -289,10 +329,13 @@ def _present_files(resource: common.Resource, source: Path) -> list[str]:
     return names
 
 
-def _probe(resource: common.Resource, source: Path, target: Path) -> tuple[str, int]:
+def _probe(resource: common.Resource, source: Path, target: Path,
+           names: list[str] | None = None) -> tuple[str, int]:
     """Read the first expected file through the link (``probe`` + byte count)."""
 
-    expected = common.expected_files(resource)
+    expected = [str(name) for name in (
+        names if names is not None else common.expected_files(resource)
+    )]
     probe = ""
     handle_path: Path | None = None
     if target.is_file():
@@ -307,8 +350,13 @@ def _probe(resource: common.Resource, source: Path, target: Path) -> tuple[str, 
                 )
             located = _locate(source, relative)
             if located is not None:
-                probe = str(located.relative_to(source))
+                try:
+                    probe = str(located.relative_to(source))
+                except ValueError:
+                    probe = str(relative)
                 handle_path = target / probe
+                if not handle_path.exists():
+                    handle_path = located
                 break
     if handle_path is None:
         listed = ", ".join(expected) or "(none declared)"
@@ -438,7 +486,9 @@ def link(
         else:
             target = root / key
 
-    unit_files = expected if key == 'tree' else [name for name in expected if name == key]
+    unit_files = _unit_files(expected, key)
+    link_src, located = _resolve_unit(src, unit_files)
+    source_ready = bool(located) or src.is_file()
     if _is_link(target) and _points_to(target, real):
         missing = [name for name in unit_files if not (target / name).exists()]
         if missing:
@@ -456,7 +506,7 @@ def link(
             "root": str(root),
             "source": str(recorded.get("source") or receipt.get("source") or src),
             "mode": str(recorded.get("mode") or receipt.get("mode") or _existing_mode(target)),
-            "files": _present_files(resource, src),
+            "files": _present_files(resource, link_src, unit_files),
         }
     # ``realpath`` follows an existing junction, so a linked root would look
     # like the source itself; compare against the un-followed root instead.
@@ -478,7 +528,7 @@ def link(
             "root": str(root),
             "source": str(src),
             "mode": "hardlink",
-            "files": _present_files(resource, src),
+            "files": _present_files(resource, link_src, unit_files),
         }
     merged: list[str] = []
     receipt_now = common.read_receipt(resource) or {}
@@ -487,7 +537,7 @@ def link(
             raise ValueError(f"target already exists: {target}")
         managed = bool(receipt_now) and str(receipt_now.get("target") or "") == str(target)
         if not managed and key == 'tree' and src.is_dir() and expected:
-            merged = _merge_links(src, target, expected)
+            merged = _merge_links(link_src, target, unit_files)
             if not merged:
                 listed = ', '.join(expected) or '(none declared)'
                 raise ValueError(
@@ -497,19 +547,25 @@ def link(
         else:
             _replace_target(target, receipt_now)
 
+    if unit_files and not source_ready:
+        listed = ", ".join(expected) or "(none declared)"
+        raise ValueError(
+            f"source does not contain any expected file of '{resource.id}': {listed}"
+        )
+
     created = False
     if merged:
         mode = 'merge'
-        probe, probe_bytes = _probe(resource, src, target)
+        probe, probe_bytes = _probe(resource, link_src, target, unit_files)
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
             if src.is_dir():
-                mode = _link_directory(src, target)
+                mode = _link_directory(link_src, target)
             else:
-                mode = _link_file(src, target)
+                mode = _link_file(link_src, target)
             created = True
-            probe, probe_bytes = _probe(resource, src, target)
+            probe, probe_bytes = _probe(resource, link_src, target, unit_files)
         except Exception:
             if created:
                 _remove_target(target)
@@ -535,6 +591,7 @@ def link(
             "id": resource.id,
             "name": resource.id,
             "source": str(src),
+            "resolved": str(link_src),
             "target": str(target),
             "mode": mode,
             "created_at": created_at,
@@ -557,7 +614,7 @@ def link(
         "mode": mode,
         "probe": probe,
         "probe_bytes": probe_bytes,
-        "files": _present_files(resource, src),
+        "files": _present_files(resource, link_src, unit_files),
     }
 
 

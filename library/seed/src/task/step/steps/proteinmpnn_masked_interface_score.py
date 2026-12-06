@@ -282,8 +282,11 @@ class ProteinmpnnMaskedInterfaceScoreStep(Step):
         "output_parameter": "output",
         "description": (
             "Score an existing structure/sequence pair with the official "
-            "ProteinMPNN runner in --score_only mode and split the per-residue "
-            "negative log-likelihood into interface and non-interface residues."
+            "ProteinMPNN runner in --conditional_probs_only mode, which scores "
+            "each position once with its own residue masked (leave-one-out "
+            "conditional probabilities p(s_i | backbone, s_-i)), and split the "
+            "per-residue negative log-likelihood into interface and "
+            "non-interface residues."
         ),
     }
 
@@ -405,6 +408,7 @@ class ProteinmpnnMaskedInterfaceScoreStep(Step):
                 "model_name": model,
                 "structure_path": structure.as_posix(),
                 "sequence": sequence,
+                "scoring_mode": "conditional_leave_one_out",
             },
         )
         self._export_data = _export_summary(result)

@@ -57,7 +57,7 @@ class NetworkCommunitiesStep(Step):
 
     def run(self, ctx: Context, inputs):
         params = ctx.step_params
-        nodes, edges = read_edges(
+        nodes, edges, edge_stats = read_edges(
             inputs[0],
             str(params.get("edge_dim", "edge")),
             str(params.get("field_dim", "field")),
@@ -68,9 +68,12 @@ class NetworkCommunitiesStep(Step):
         )
         graph = adjacency(nodes, edges)
         resolution = float(params.get("resolution", 1.0))
-        assignment, score = greedy_communities(graph, resolution=resolution)
+        # Weighted CNM: both the merge gain and the reported modularity use the
+        # summed edge weights (unweighted graphs reduce to the classic definition).
+        weighted = bool(edge_stats["weighted"])
+        assignment, score = greedy_communities(graph, resolution=resolution, weighted=weighted)
         if resolution != 1.0:
-            score = modularity(graph, assignment)
+            score = modularity(graph, assignment, weighted=weighted)
         out_name = str(params.get("output", "communities"))
         node_dim = str(params.get("node_dim", "node"))
         statistic_dim = str(params.get("statistic_dim", "statistic"))
@@ -84,7 +87,11 @@ class NetworkCommunitiesStep(Step):
             labels={node_dim: {name: index for index, name in enumerate(nodes)},
                     statistic_dim: {"community": 0}},
             info={"n_nodes": len(nodes), "n_communities": len(sizes),
-                  "modularity": float(score), "sizes": sorted(sizes.values(), reverse=True)},
+                  "modularity": float(score), "weighted_modularity": float(score),
+                  "sizes": sorted(sizes.values(), reverse=True),
+                  "weighted": weighted,
+                  "n_weights_used": edge_stats["n_kept"],
+                  "n_weights_skipped": edge_stats["n_nonpositive"]},
         )
 
     def export(self, ctx):

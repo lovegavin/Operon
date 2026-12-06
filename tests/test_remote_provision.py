@@ -102,6 +102,7 @@ def test_setup_status_remains_responsive_while_connect_is_busy(tmp_path):
         def __init__(self, *args): started.set(); release.wait(5)
         def close(self): self.connected = False
     manager = RemoteManager(SimpleNamespace(directory=tmp_path), connection_factory=Connection)
+    manager.local_build = lambda: {}
     record = manager.save(dict(name='Test', host='example.org', username='u', environment='managed'))
     errors = []
     def connect():
@@ -163,10 +164,11 @@ def test_native_bootstrap_does_not_mix_conda_and_pip_scientific_abis(monkeypatch
         def run(self, command, **kwargs):
             if '/retire-' in command: return 'BP_RETIRE_RESULT {"retired":[],"blocked":[],"skipped":[]}'
             if 'BP_SYSTEM' in command: return 'BP_SYSTEM=Linux\nBP_ARCH=x86_64\nBP_HOME=/home/test'
+            if 'BP_DONE' in command: return 'BP_DONE=0'
             return ''
         def upload(self, name, data): uploaded[name] = data
     monkeypatch.setattr(module, 'Shell', ScriptShell)
-    monkeypatch.setattr(module, 'source_archive', lambda root: b'synthetic code')
+    monkeypatch.setattr(module, 'source_archive', lambda root, **kwargs: b'synthetic code')
     result = module.provision(None, {}, lambda text: None, threading.Event(), ROOT)
     script = next(data.decode() for name, data in uploaded.items() if name.endswith('.sh'))
     native = next(line for line in script.splitlines() if '"$bp_action"' in line)
@@ -193,13 +195,13 @@ def test_setup_log_is_created_before_upload_and_reported_on_failure(monkeypatch)
             commands.append(command)
             if 'BP_SYSTEM' in command:
                 return 'BP_SYSTEM=Linux\nBP_ARCH=x86_64\nBP_HOME=/home/test'
-            if 'bp_setup_pid' in command:
-                raise RemoteError('synthetic install failure', code='remote_setup_failed')
+            if 'BP_DONE' in command:
+                return 'BP_DONE=1'
             return ''
         def upload(self, path, data):
             uploads.append((path, list(commands)))
     monkeypatch.setattr(module, 'Shell', ScriptShell)
-    monkeypatch.setattr(module, 'source_archive', lambda root: b'synthetic code')
+    monkeypatch.setattr(module, 'source_archive', lambda root, **kwargs: b'synthetic code')
     with pytest.raises(RemoteError, match='完整安装日志') as error:
         module.provision(None, {'managed_root': '/custom/server space'}, messages.append, threading.Event(), ROOT)
     log = '/custom/server space/managed-v1/setup-' + hashlib.sha256(b'synthetic code').hexdigest()[:20] + '.log'
@@ -207,10 +209,10 @@ def test_setup_log_is_created_before_upload_and_reported_on_failure(monkeypatch)
     assert any(log in message for message in messages)
     assert any(log in command and 'printf' in command for _, cmds in uploads for command in cmds)
     assert any('tee -a' in command and 'pipefail' in command for command in commands)
-    final = next(command for command in commands if 'bp_setup_pid' in command)
-    assert " >> '" + log + "'" in final
+    final = next(command for command in commands if 'setsid' in command)
+    assert log in final and 'setsid' in final and 'BP_DETACHED' in final
 
-def test_installer_prefers_mirror_wheels_and_falls_back_to_source(monkeypatch, tmp_path):
+def test_installer_uses_pinned_index_and_falls_back_to_source(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from operon.remote import install_linux as installer
 
@@ -236,9 +238,27 @@ def test_installer_prefers_mirror_wheels_and_falls_back_to_source(monkeypatch, t
     assert '--only-binary=:all:' in calls[0]
     assert '--only-binary=:all:' not in calls[1]
     for command in calls:
-        assert 'https://pypi.tuna.tsinghua.edu.cn/simple' in command
-        assert '--trusted-host' in command
+        assert installer.PIP_INDEX[1] in command
+        # The pinned default is the official index; mirrors lag behind and drop
+        # pinned wheels, so hosts without egress use OPERON_PIP_INDEX instead.
+        assert '--trusted-host' not in command
     assert 'CC' in (installer.compiler_environment())
+
+
+
+def test_pip_index_override_replaces_the_compiled_in_default(monkeypatch):
+    import importlib
+
+    from operon.remote import install_linux as installer
+
+    assert installer.PIP_INDEX == ('-i', 'https://pypi.org/simple')
+    monkeypatch.setenv('OPERON_PIP_INDEX', 'https://mirror.example/simple')
+    reloaded = importlib.reload(installer)
+    try:
+        assert reloaded.PIP_INDEX == ('-i', 'https://mirror.example/simple')
+    finally:
+        monkeypatch.delenv('OPERON_PIP_INDEX')
+        importlib.reload(installer)
 
 
 def test_cxx_toolchain_is_installed_only_for_source_builds():

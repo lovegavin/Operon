@@ -1,0 +1,221 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": []
+  },
+  "id": "kaplan_meier",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.kaplan_meier:KaplanMeierStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "9e2cb5163861805504ace3b8d5b32faf4afcf92d41ebb7501b7c6bd853dbfd4f",
+  "title": "KM",
+  "description": "分组生存曲线与置信区间",
+  "documentation": {
+   "path": "kaplan_meier.KaplanMeierStep.md",
+   "sha256": "f53873fac9c4d213c52cd2402c187397aa12e8e646023046026b7c4eb9c8957a",
+   "summary": "Kaplan-Meier survival curves.  Input is a single 2D form with rows = samples and columns = clinical variables. The operator reads three columns, groups samples by the group column, and draws one survival curve per group.  Group values can be remapped before plotting via ``group_map``. This is the standard way to collapse substages (``Stage IA``, ``Stage IIB``) into main stages (``Stage I``, ``Stage II``), or to merge any set of raw labels into a smaller set of display groups.  Params: time_label",
+   "sections": [
+    "overview",
+    "km",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "可视化",
+  "icon": "ChartLine",
+  "parameters_schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "time_label": {
+     "title": "随访时间字段",
+     "type": "string"
+    },
+    "event_label": {
+     "title": "事件字段",
+     "type": "string"
+    },
+    "group_label": {
+     "title": "分组字段",
+     "type": "string"
+    },
+    "group_map": {
+     "title": "分组映射",
+     "type": [
+      "object",
+      "array"
+     ]
+    },
+    "groups": {
+     "title": "显示分组顺序",
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "filename": {
+     "title": "图片文件名",
+     "type": "string",
+     "x-ui-default": "kaplan_meier.png"
+    },
+    "title": {
+     "title": "图标题",
+     "type": "string"
+    },
+    "xlabel": {
+     "title": "X 轴标题",
+     "type": "string",
+     "default": "Time"
+    },
+    "ylabel": {
+     "title": "Y 轴标题",
+     "type": "string",
+     "default": "Survival probability"
+    },
+    "xlim": {
+     "title": "X 轴范围",
+     "type": [
+      "object",
+      "array"
+     ]
+    },
+    "show_censors": {
+     "title": "显示删失标记",
+     "type": "boolean",
+     "default": true
+    },
+    "show_ci": {
+     "title": "显示置信区间",
+     "type": "boolean",
+     "default": false
+    },
+    "figure_width_mm": {
+     "title": "Figure width (mm)",
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "description": "Physical output width; height keeps its aspect ratio unless set separately."
+    },
+    "figure_height_mm": {
+     "title": "Figure height (mm)",
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "figure_dpi": {
+     "title": "Figure resolution (DPI)",
+     "type": "integer",
+     "minimum": 72,
+     "default": 300,
+     "description": "PNG and rasterized layers; PDF/SVG labels and axes remain vector."
+    },
+    "figure_font_size": {
+     "title": "Figure font size (pt)",
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "default": 8
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "time_label",
+    "event_label",
+    "group_label",
+    "filename"
+   ]
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {},
+     "dims": [],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "none"
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": null,
+  "preview": {
+   "kind": "survival",
+   "caption": "时间与生存概率"
+  },
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "4fab84395cd9a3370d0b6cfa41c07abeba8bf4d619dc52a5c124b5d9bb0c59d4",
+   "package": "operon-plots",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "9e2cb5163861805504ace3b8d5b32faf4afcf92d41ebb7501b7c6bd853dbfd4f"
+  }
+ },
+ "documentation": {
+  "path": "kaplan_meier.KaplanMeierStep.md",
+  "sha256": "f53873fac9c4d213c52cd2402c187397aa12e8e646023046026b7c4eb9c8957a",
+  "summary": "Kaplan-Meier survival curves.  Input is a single 2D form with rows = samples and columns = clinical variables. The operator reads three columns, groups samples by the group column, and draws one survival curve per group.  Group values can be remapped before plotting via ``group_map``. This is the standard way to collapse substages (``Stage IA``, ``Stage IIB``) into main stages (``Stage I``, ``Stage II``), or to merge any set of raw labels into a smaller set of display groups.  Params: time_label",
+  "sections": [
+   "overview",
+   "km",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "km": "# KM",
+   "purpose": "## Purpose\n\n> Kaplan-Meier survival curves.\n>\n> Input is a single 2D form with rows = samples and columns = clinical\n> variables. The operator reads three columns, groups samples by the\n> group column, and draws one survival curve per group.\n>\n> Group values can be remapped before plotting via ``group_map``.\n> This is the standard way to collapse substages (``Stage IA``,\n> ``Stage IIB``) into main stages (``Stage I``, ``Stage II``), or to\n> merge any set of raw labels into a smaller set of display groups.\n>\n> Params:\n>     time_label    : column with follow-up time (required)\n>     event_label   : column with event indicator (required)\n>     group_label   : column with group assignment (required)\n>     group_map     : optional dict {raw_value: display_value}. Raw\n>                     values not in the dict are kept as-is.\n>     groups        : optional list of display group names to keep,\n>                     in output order\n>     filename      : output file name (required)\n>     title         : optional plot title\n>     xlabel        : optional x-label (default \"Time\")\n>     ylabel        : optional y-label (default \"Survival probability\")\n>     show_censors  : mark censored observations (default True)\n>     show_ci       : draw pointwise confidence bands (default False)\n>     xlim          : optional [x_min, x_max]\n>\n> Draw Kaplan-Meier survival curves.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `kaplan_meier`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/kaplan_meier.py` (`KaplanMeierStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| time_label | string | True | — | 随访时间字段 |\n| event_label | string | True | — | 事件字段 |\n| group_label | string | True | — | 分组字段 |\n| group_map | ['object', 'array'] | False | — | 分组映射 |\n| groups | array | False | — | 显示分组顺序 |\n| filename | string | True | — | 图片文件名 |\n| title | string | False | — | 图标题 |\n| xlabel | string | False | \"Time\" | X 轴标题 |\n| ylabel | string | False | \"Survival probability\" | Y 轴标题 |\n| xlim | ['object', 'array'] | False | — | X 轴范围 |\n| show_censors | boolean | False | true | 显示删失标记 |\n| show_ci | boolean | False | false | 显示置信区间 |\n| figure_width_mm | number | False | — | Physical output width; height keeps its aspect ratio unless set separately. |\n| figure_height_mm | number | False | — | Figure height (mm) |\n| figure_dpi | integer | False | 300 | PNG and rasterized layers; PDF/SVG labels and axes remain vector. |\n| figure_font_size | number | False | 8 | Figure font size (pt) |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {},\n      \"dims\": [],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"none\"\n  }\n}\n```"
+  }
+ }
+}

@@ -89,13 +89,48 @@ def prepare_molecule(smiles: str, *, seed: int = 0, optimize: bool = True):
     return molecule
 
 
-def pdbqt_lines(molecule, *, name: str = "LIG") -> list[str]:
-    """Render an RDKit molecule as PDBQT lines."""
+def rotatable_bonds(molecule) -> list[tuple[int, int]]:
+    """Return the AutoDock-rotatable heavy-atom bonds of *molecule*.
+
+    A bond is rotatable when it is a non-ring single bond between two heavy
+    atoms that both keep at least one further heavy neighbour.  Amide and
+    sulfonamide C/S-N bonds are planar and stay rigid, matching the classic
+    AutoDockTools ``chooseTorsions`` rules.
+    """
 
     from rdkit import Chem
 
+    heavy_degree = {
+        atom.GetIdx(): sum(1 for neighbour in atom.GetNeighbors() if neighbour.GetAtomicNum() > 1)
+        for atom in molecule.GetAtoms()
+    }
+    bonds: list[tuple[int, int]] = []
+    for bond in molecule.GetBonds():
+        if bond.GetBondType() != Chem.BondType.SINGLE or bond.IsInRing():
+            continue
+        begin, end = bond.GetBeginAtom(), bond.GetEndAtom()
+        if begin.GetAtomicNum() == 1 or end.GetAtomicNum() == 1:
+            continue
+        if heavy_degree[begin.GetIdx()] < 2 or heavy_degree[end.GetIdx()] < 2:
+            continue
+        pair = {begin.GetSymbol(), end.GetSymbol()}
+        if pair == {"C", "N"} or pair == {"S", "N"}:
+            centre = end if begin.GetSymbol() == "N" else begin
+            planar = any(
+                neighbour.GetSymbol() == "O"
+                and molecule.GetBondBetweenAtoms(centre.GetIdx(), neighbour.GetIdx()).GetBondType()
+                == Chem.BondType.DOUBLE
+                for neighbour in centre.GetNeighbors()
+            )
+            if planar:
+                continue
+        bonds.append((begin.GetIdx(), end.GetIdx()))
+    return bonds
+
+
+def _atom_lines(molecule, name: str) -> list[str]:
     conformer = molecule.GetConformer()
-    lines: list[str] = ["ROOT"]
+    lines: list[str] = []
     for index, atom in enumerate(molecule.GetAtoms(), start=1):
         position = conformer.GetAtomPosition(atom.GetIdx())
         charge = float(atom.GetProp("_GasteigerCharge")) if atom.HasProp("_GasteigerCharge") else 0.0
@@ -115,8 +150,87 @@ def pdbqt_lines(molecule, *, name: str = "LIG") -> list[str]:
                 atype=ad4_type(atom),
             )
         )
+    return lines
+
+
+def _torsion_components(molecule, rotors: list[tuple[int, int]]) -> tuple[list[list[int]], dict]:
+    """Split the molecule into rigid fragments and orient the rotor tree."""
+
+    count = molecule.GetNumAtoms()
+    parent = list(range(count))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(left: int, right: int) -> None:
+        left, right = find(left), find(right)
+        if left != right:
+            parent[right] = left
+
+    rotor_keys = {(min(a, b), max(a, b)) for a, b in rotors}
+    for bond in molecule.GetBonds():
+        key = (min(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()), max(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()))
+        if key not in rotor_keys:
+            union(*key)
+
+    fragments: dict[int, list[int]] = {}
+    for atom in molecule.GetAtoms():
+        fragments.setdefault(find(atom.GetIdx()), []).append(atom.GetIdx())
+    rigid = {root: sorted(atoms) for root, atoms in fragments.items()}
+    root = max(
+        rigid,
+        key=lambda key: (
+            sum(1 for index in rigid[key] if molecule.GetAtomWithIdx(index).GetAtomicNum() > 1),
+            -min(rigid[key]),
+        ),
+    )
+    children: dict[int, list[tuple[int, tuple[int, int]]]] = {key: [] for key in rigid}
+    seen = {root}
+    queue = [root]
+    while queue:
+        current = queue.pop(0)
+        atoms = set(rigid[current])
+        for left, right in rotors:
+            if left in atoms and find(right) not in seen:
+                child = find(right)
+                children[current].append((child, (left, right)))
+            elif right in atoms and find(left) not in seen:
+                child = find(left)
+                children[current].append((child, (right, left)))
+            else:
+                continue
+            seen.add(child)
+            queue.append(child)
+    return [rigid[key] for key in rigid], {"root": root, "children": children, "fragments": rigid}
+
+
+def pdbqt_lines(molecule, *, name: str = "LIG") -> list[str]:
+    """Render an RDKit molecule as a torsion-aware AutoDock PDBQT tree."""
+
+    from rdkit import Chem
+
+    rotors = rotatable_bonds(molecule)
+    fragments, tree = _torsion_components(molecule, rotors)
+    atom_lines = _atom_lines(molecule, name)
+    children = tree["children"]
+    lines: list[str] = ["ROOT"]
+    order: list[int] = []
+
+    def emit(fragment: int) -> None:
+        for index in tree["fragments"][fragment]:
+            lines.append(atom_lines[index])
+            order.append(index)
+        for child, (left, right) in children[fragment]:
+            lines.append(f"BRANCH {left + 1:5d} {right + 1:5d}")
+            emit(child)
+            lines.append("ENDBRANCH")
+
+    emit(tree["root"])
     lines.append("ENDROOT")
-    lines.append("TORSDOF 0")
+    lines.append(f"TORSDOF {len(rotors)}")
     Chem.SanitizeMol(molecule)
     return lines
 
@@ -239,6 +353,7 @@ class LigandPdbqtPrepareStep(Step):
                 "output_path": written,
                 "native_path": str(native_path),
                 "atom_types": sorted({ad4_type(atom) for atom in molecule.GetAtoms()}),
+                "n_torsions": len(rotatable_bonds(molecule)),
             },
         )
         self._export_data = _export_summary(result)

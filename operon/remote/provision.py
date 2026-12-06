@@ -58,31 +58,36 @@ def archive_digest(data):
     return hashlib.sha256(payload).hexdigest()
 
 
-def source_archive(root):
+def source_archive(root, *, include_library=True):
     """Explicit code allowlist. Never includes profiles, datasets, SSH or git files."""
     root = Path(root)
     files = [root / name for name in ('pyproject.toml', 'README.md', 'requirements-hic-linux.txt',
                                      'scripts/run.py', 'scripts/desktop_server.py') if (root / name).is_file()]
-    named = {}
-    for bundle in sorted((root / 'library').glob('operon-library-*.zip')):
-        named[bundle] = 'library/' + bundle.name
-    for bundle in sorted((root / 'library/libraries').glob('*/archive.zip')):
-        named[bundle] = 'library/operon-library-' + bundle.parent.name + '.operon-library.zip'
-    files += sorted(named)
     # The managed installer builds the server library from this source tree.
     # Without it the deployment records the desktop identity but carries no
-    # library and therefore no environment manifest.
-    library = root / 'library'
-    files += [library / name for name in ('pyproject.toml', 'release.json', 'README.md')
-              if (library / name).is_file()]
-    seed = library / 'seed'
-    if seed.is_dir():
-        files += [p for p in seed.rglob('*') if p.is_file()
-                  and _seed_member(p, seed)]
+    # library and therefore no environment manifest.  Identity hashing asks for
+    # the code only: walking a two gigabyte seed tree to drop it costs tens of
+    # seconds on every connect, so skip the whole library scan in that case.
+    named = {}
+    if include_library:
+        for bundle in sorted((root / 'library').glob('operon-library-*.zip')):
+            named[bundle] = 'library/' + bundle.name
+        for bundle in sorted((root / 'library/libraries').glob('*/archive.zip')):
+            named[bundle] = 'library/operon-library-' + bundle.parent.name + '.operon-library.zip'
+        files += sorted(named)
+        library = root / 'library'
+        files += [library / name for name in ('pyproject.toml', 'release.json', 'README.md')
+                  if (library / name).is_file()]
+        seed = library / 'seed'
+        if seed.is_dir():
+            files += [p for p in seed.rglob('*') if p.is_file()
+                      and _seed_member(p, seed)]
     for directory in ('operon', 'operon_sdk', 'operon', 'src'):
         files += [p for p in (root / directory).rglob('*') if p.is_file()
                   and p.suffix in ('.py', '.json', '.md', '.png', '.jpg', '.jpeg', '.svg', '.webp', '.gif', '.yaml', '.yml')
                   and '__pycache__' not in p.parts]
+    if not include_library:
+        files = [p for p in files if p.relative_to(root).parts[0] != 'library']
     stream = io.BytesIO()
     # Sort by archive member name, not by Path: PurePath ordering folds case on
     # Windows, which would permute the tar and change the digest on that host.
@@ -483,8 +488,17 @@ def application_root() -> Path:
     try:
         from operon.environments import code_root
         return Path(code_root())
-    except Exception:
-        return Path(__file__).resolve().parents[2]
+    except Exception:  # noqa: BLE001 - installed trees keep no source checkout
+        pass
+    # Installed builds ship the package inside runtime/python/Lib/site-packages
+    # while the application tree (runtime + library) sits two levels up from
+    # ``operon/__init__.py``'s package parent's parent.  Walk upwards for the
+    # installation root so this helper never answers site-packages: the desktop
+    # hashes that root at connect time and the installer must hash the same one.
+    for parent in Path(__file__).resolve().parents:
+        if (parent / 'library' / 'registry.json').is_file() and (parent / 'runtime').is_dir():
+            return parent
+    return Path(__file__).resolve().parents[2]
 
 
 def provision(connection, profile, progress, cancel, root=None, expected=None, force=False):
@@ -506,8 +520,12 @@ def provision(connection, profile, progress, cancel, root=None, expected=None, f
     _retire_old_servers(shell, home[1].rstrip('/'), managed, progress, force=force)
     data = source_archive(root or application_root())
     digest = archive_digest(data)
-    from operon.build_identity import build_identity
-    identity = build_identity(root or application_root(), source_sha256=digest)
+    from operon.build_identity import build_identity, source_digest
+    # The uploaded archive may carry the bundled library while the published
+    # identity stays the application digest; using the full archive digest here
+    # can never match the connect-time expectation (build_changed).
+    identity = build_identity(root or application_root(),
+                              source_sha256=source_digest(root or application_root()))
     if expected is not None and expected.get('build_id') != identity['build_id']:
         progress('本地程序在连接后发生变化：连接时 build=%s，当前 build=%s；'
                  '未上传任何文件，服务器保留原版本。' % (expected.get('build_id'), identity['build_id']))
@@ -570,19 +588,50 @@ export OPERON_MAMBA={q(mamba)}
 '''
     # Redirect noisy resolver output on the server, but show bounded live lines.
     # The lock prevents two desktops from mutating the same target environment.
+    # The installer runs detached with its own session: a dropped SSH channel
+    # must not interrupt a ten minute setup. A digest-bound completion marker
+    # lets a retry resume (the environment keeps whatever already succeeded).
     script = managed + '/install-' + uuid.uuid4().hex + '.sh'
     shell.upload(script, install.encode())
     progress('检查并补齐 Python、Operon 与 Hi-C 依赖（首次可能需要数分钟）')
-    # Closing SSH requests installer shutdown; an outstanding child may finish.
-    command = ('umask 077; flock ' + q(managed + '/environment.lock') + ' bash ' + q(script) +
-               ' >> ' + q(log) + ' 2>&1 & bp_setup_pid=$!; ' +
-               'trap \'kill "$bp_setup_pid" 2>/dev/null || true\' HUP INT TERM; ' +
-               'while kill -0 "$bp_setup_pid" 2>/dev/null; do tail -n 1 ' + q(log) +
-               '; printf "\\n"; sleep 2; done; wait "$bp_setup_pid"; bp_status=$?; tail -n 12 ' + q(log) + '; exit "$bp_status"')
+    marker = managed + '/install-' + digest[:20] + '.done'
+    detached = ('umask 077; rm -f ' + q(marker) + '; setsid nohup bash -c ' +
+                q('flock ' + q(managed + '/environment.lock') + ' bash ' + q(script) +
+                  ' >> ' + q(log) + ' 2>&1; echo $? > ' + q(marker)) +
+                ' >/dev/null 2>&1 < /dev/null & printf "\\nBP_DETACHED=%s\\n" "$!"')
     try:
-        shell.run(command, timeout=None)
+        shell.run(detached)
     except RemoteError as exc:
         raise RemoteError(str(exc) + '\n完整安装日志：' + log, code=exc.code) from exc
+    progress('安装在服务端独立运行；连接中断不会中止，重新执行安装即可继续')
+    status = None
+    disconnected = ('SSH 连接中断；安装已在服务端独立运行。重新连接后再次执行“安装 / 升级服务端”即可完成登记。'
+                    '\n完整安装日志：' + log)
+    while status is None:
+        if cancel.is_set():
+            raise RemoteError('环境准备已取消；服务端安装会继续完成，重新执行安装可继续。', code='remote_cancelled')
+        try:
+            answer = shell.run('if test -s ' + q(marker) + '; then printf "BP_DONE="; cat ' + q(marker) + '; fi')
+        except RemoteError as exc:
+            if exc.code == 'remote_disconnected':
+                raise RemoteError(disconnected, code='remote_disconnected') from exc
+            raise
+        found = re.search(r'BP_DONE=(\d+)', answer)
+        if found:
+            status = int(found[1])
+            break
+        try:
+            line = shell.run('tail -n 1 ' + q(log) + ' 2>/dev/null')
+        except RemoteError as exc:
+            if exc.code == 'remote_disconnected':
+                raise RemoteError(disconnected, code='remote_disconnected') from exc
+            raise
+        if line.strip():
+            progress(line.strip()[-2000:])
+        time.sleep(3)
+    if status:
+        detail = shell.run('tail -n 12 ' + q(log) + ' 2>/dev/null')
+        raise RemoteError('服务器环境准备失败：\n' + detail + '\n完整安装日志：' + log, code='remote_setup_failed')
     # Publish a stable, server-owned entry point only after successful setup.
     # Other desktop versions read this document without uploading their code.
     shell.run(q(python) + ' -I -m operon.remote.installation register --base ' + q(base)

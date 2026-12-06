@@ -18,6 +18,14 @@ _ROWS = [
     "average_degree",
     "clustering_coefficient",
     "assortativity",
+    "strength_mean",
+    "weighted_clustering",
+    "weighted_transitivity",
+    "weighted_assortativity",
+    "n_edges_raw",
+    "n_edges_merged",
+    "n_edges_self_loops",
+    "n_edges_skipped_nonpositive",
 ]
 
 
@@ -69,7 +77,7 @@ class NetworkSummaryStep(Step):
 
     def run(self, ctx: Context, inputs):
         params = ctx.step_params
-        nodes, edges = read_edges(
+        nodes, edges, edge_stats = read_edges(
             inputs[0],
             str(params.get("edge_dim", "edge")),
             str(params.get("field_dim", "field")),
@@ -79,7 +87,7 @@ class NetworkSummaryStep(Step):
             "network_summary",
         )
         graph = adjacency(nodes, edges)
-        statistics = summary_statistics(graph)
+        statistics = summary_statistics(graph, edge_stats)
         out_name = str(params.get("output", "summary"))
         statistic_dim = str(params.get("statistic_dim", "statistic"))
         value_dim = str(params.get("value_dim", "value"))
@@ -89,9 +97,12 @@ class NetworkSummaryStep(Step):
             dims=[statistic_dim, value_dim],
             labels={statistic_dim: {row: index for index, row in enumerate(_ROWS)},
                     value_dim: {"value": 0}},
-            info={"n_nodes": len(nodes), "n_edges": len(edges),
+            info={"n_nodes": len(nodes), "n_edges": int(statistics["n_edges"]),
+                  "n_edges_raw": int(statistics["n_edges_raw"]),
+                  "n_edges_merged": int(statistics["n_edges_merged"]),
                   "density": statistics["density"],
-                  "n_components": statistics["n_components"]},
+                  "n_components": statistics["n_components"],
+                  "weighted": edge_stats["weighted"]},
         )
 
     def export(self, ctx):

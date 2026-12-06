@@ -25,15 +25,19 @@ def chi1_atoms(topology: Path) -> list[dict]:
         raise StepError(f"structure_md_rotamer_states: topology_path {path} is not a file")
     atoms: dict[str, dict[str, int]] = {}
     order: list[str] = []
-    for index, line in enumerate(path.read_text().splitlines()):
+    for line in path.read_text().splitlines():
         if not line.startswith("ATOM"):
             continue
+        try:
+            serial = int(line[6:11])
+        except ValueError as exc:
+            raise StepError("structure_md_rotamer_states: atom record without a numeric serial") from exc
         name = line[12:16].strip()
         key = f"{line[21].strip()}:{line[17:20].strip()}:{line[22:26].strip()}"
         if key not in atoms:
             atoms[key] = {}
             order.append(key)
-        atoms[key][name] = index
+        atoms[key][name] = serial - 1
     records = []
     for key in order:
         chain, resname, number = key.split(":")
@@ -103,7 +107,7 @@ class StructureMdRotamerStatesStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_md_rotamer_states",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "侧链旋转异构状态",
         "description": (

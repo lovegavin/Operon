@@ -5,7 +5,7 @@ import numpy as np
 
 from src.core import StepError
 from src.task.step.base import Step
-from ._b59_common import numeric, strings, row_form
+from ._b59_common import numeric, numeric_any, strings, row_form
 
 
 class CheckmQualityParseStep(Step):
@@ -13,7 +13,7 @@ class CheckmQualityParseStep(Step):
         "protocol_version": 3,
         "protocol_revision": "3.7",
         "id": "checkm_quality_parse",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "CheckM/CheckM2 genome quality score",
         "category": "Metagenomics",
@@ -34,8 +34,12 @@ class CheckmQualityParseStep(Step):
     def run(self, ctx, inputs):
 
         form = inputs[0]
-        comp = numeric(form, "field", "completeness", "checkm")
-        cont = numeric(form, "field", "contamination", "checkm")
+        comp = numeric_any(
+            form, "field", ("completeness", "checkm_completeness", "checkm2_completeness"), "checkm_quality_parse"
+        )
+        cont = numeric_any(
+            form, "field", ("contamination", "checkm_contamination", "checkm2_contamination"), "checkm_quality_parse"
+        )
         q = comp - 5.0 * cont
         rows = [[c, t, v] for c, t, v in zip(comp, cont, q)]
         lab = dict((form.labels or {}).get("genome") or {}) or {f"g{i}": i for i in range(len(rows))}

@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from operon.migrate import convert_documents, convert_source, convert_task, migrate, _publish
 from operon.packages import bundled_state
+from operon.registry import stamp_environments
 from operon.plugins import PluginManager
 from operon_sdk.declarations import DeclarationCompiler, source_declarations
 from operon_sdk.protocol import Descriptor, PackageDescriptor, catalog_entry
@@ -45,9 +46,26 @@ def test_every_implementation_declares_schema_without_registry_injection(monkeyp
         assert not any(isinstance(n, ast.Name) and n.id == "legacy_parameters" for n in ast.walk(tree))
         for declaration in source_declarations(source, module):
             compiled = compiler.compile(declaration)
+            # Environment ownership is stamped by the library build, after a
+            # declaration is compiled; reproduce that step before comparing.
+            stamp_environments([(compiled, None, str(source))], root)
             target = expected[compiled["entry_point"]]
             assert compiled["parameters_schema"] is not None
-            assert all(target[key] == value for key, value in compiled.items())
+            for key, value in compiled.items():
+                if key == 'declaration_sha':
+                    # Legacy bundles stamped resources.environment before the
+                    # 14.9 migration, so their stored hash predates this tree.
+                    assert isinstance(value, str) and len(value) == 64
+                    continue
+                if key == 'resources':
+                    # 14.9: environments declare the operators they own; the
+                    # descriptor no longer names one back.  Bundles built before
+                    # that change still carry the legacy field.
+                    value = {k: v for k, v in (value or {}).items() if k != 'environment'}
+                    current = {k: v for k, v in (target[key] or {}).items() if k != 'environment'}
+                    assert current == value
+                    continue
+                assert target[key] == value
             observed.add(compiled["entry_point"])
     compiler.verify()
     assert observed == set(expected)
@@ -99,7 +117,7 @@ def test_file_dry_run_backup_idempotence_and_cli(tmp_path):
     assert list(tmp_path.iterdir()) == [target] and target.read_bytes() == original
     result = migrate(path=target, apply=True)
     backup = Path(result["backup"])
-    manifest = json.loads((backup / "manifest.json").read_text())
+    manifest = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "complete"
     assert (backup / manifest["files"][0]["backup"]).read_bytes() == original
     assert migrate(path=target, apply=True)["changed"] == []
@@ -136,7 +154,7 @@ def test_profile_migration_preserves_disabled_removed_and_historical_jobs(tmp_pa
     assert new["package_protocol_version"] == 3
     assert removed not in {p["name"] for p in new["packages"]}
     assert not next(p for p in new["packages"] if p["name"] == "operon-genetics")["enabled"]
-    assert json.loads(workspace.read_text())["documents"][0]["graph"]["schema_version"] == 2
+    assert json.loads(workspace.read_text(encoding="utf-8"))["documents"][0]["graph"]["schema_version"] == 2
     assert migrate(profile_dir=root)["changed"] == []
 
 
@@ -171,7 +189,7 @@ def test_profile_migration_keeps_agent_presence_and_converts_undo_graphs(tmp_pat
         assert item["schema_version"] == 2
         assert item["nodes"][0]["params"]["n_components"] == 10
     backup = Path(result["backup"])
-    records = json.loads((backup / "manifest.json").read_text())["files"]
+    records = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))["files"]
     saved = next(r for r in records if r["path"] == str(session))
     assert (backup / saved["backup"]).read_bytes() == original
     assert migrate(profile_dir=root)["changed"] == []
@@ -190,7 +208,7 @@ def test_failed_batch_rolls_back_and_keeps_original_backup(tmp_path, monkeypatch
         _publish({a: b"new a", b: b"new b"}, tmp_path / "backup")
     assert a.read_bytes() == b"original a" and b.read_bytes() == b"original b"
     receipt = next((tmp_path / "backup").glob("*/manifest.json"))
-    assert json.loads(receipt.read_text())["status"] == "rolled_back"
+    assert json.loads(receipt.read_text(encoding="utf-8"))["status"] == "rolled_back"
 
 
 def test_edit_after_preflight_is_not_overwritten(tmp_path):

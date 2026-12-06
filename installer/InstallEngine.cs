@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -53,8 +53,11 @@ internal sealed class InstallEngine
     {
         this.spec = spec; this.progress = progress;
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var baseDir = Path.GetFullPath(workRoot ?? (string.IsNullOrWhiteSpace(local)
-            ? Path.Combine(Path.GetTempPath(), "OperonSetup") : Path.Combine(local, "Operon", "Setup")));
+        var explicitWork = Environment.GetEnvironmentVariable("OPERON_SETUP_WORK");
+        var fallbackRoot = string.IsNullOrWhiteSpace(local)
+            ? Path.Combine(Path.GetTempPath(), "OperonSetup")
+            : Path.Combine(local, "Operon", "Setup");
+        var baseDir = Path.GetFullPath(workRoot ?? (string.IsNullOrWhiteSpace(explicitWork) ? fallbackRoot : explicitWork));
         string CreateWork(string directory)
         {
             InstallFiles.NoLinks(directory);
@@ -330,6 +333,7 @@ internal sealed class InstallEngine
         using var installLease = new InstallLease("Local\\OperonSetup-" + InstallLease.Identity(root));
         InstallFiles.NoLinks(root);
         var old = ReadReceipt(root);
+        var previousProfile = old?.Profile;
         using var restartGuard = InstallUpgrade.FreezeStarts(old is null ? [] : InstallUpgrade.Targets(root, old));
         string? stage = null, installed = null, resolvedProfile = null;
         InstallLease? profileLease = null;
@@ -369,9 +373,17 @@ internal sealed class InstallEngine
             InstallFiles.AtomicJson(Path.Combine(stage, ".operon-install.json"), new { owner = InstallFiles.Owner, version = spec.Version });
             await InstallFiles.Extract(payload, stage, spec, progress, token);
             Report("正在核对已安装文件…", 76); InstallFiles.VerifyPackage(stage, spec, token);
-            var profileId = Guid.NewGuid().ToString("N");
+            // An in-app update must keep the existing profile: jobs, settings and the
+            // workspace live there. Only a fresh install mints a new identity.
+            var reuseProfile = !string.IsNullOrWhiteSpace(previousProfile) && Directory.Exists(previousProfile);
+            var profileId = reuseProfile ? Path.GetFileName(previousProfile!) : Guid.NewGuid().ToString("N");
+            var home = Environment.GetEnvironmentVariable("USERPROFILE");
+            if (string.IsNullOrWhiteSpace(home)) home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (reuseProfile)
+                home = new DirectoryInfo(previousProfile!).Parent?.Parent?.Parent?.FullName ?? home;
             InstallFiles.AtomicJson(Path.Combine(stage, "operon-install.json"),
-                new { schema_version = 1, isolated = true, profile_id = profileId, product = "operon", workspace = "workspace" });
+                new { schema_version = 1, isolated = true, profile_id = profileId, product = "operon", workspace = "workspace",
+                      home = string.IsNullOrWhiteSpace(home) ? null : home });
             Report("正在验证独立运行环境…", 82);
             var inspection = await Inspect(stage, token);
             resolvedProfile = inspection.GetProperty("profile").GetProperty("profile_dir").GetString()
@@ -380,10 +392,15 @@ internal sealed class InstallEngine
                 throw new InvalidOperationException("用户档案必须位于安装目录之外，以便升级和卸载时保留。");
             profileLease = new InstallLease("Local\\OperonStudio-" + InstallLease.Identity(resolvedProfile));
             token.ThrowIfCancellationRequested();
-            // A fresh profile is never populated from an old registry or target.
-            if (Directory.Exists(resolvedProfile)) throw new IOException("新档案目录已存在，请重新运行安装程序。");
+            // A fresh profile is never populated from an old registry or target; an
+            // update legitimately reuses the profile the previous version owned.
+            if (Directory.Exists(resolvedProfile) && !reuseProfile)
+                throw new IOException("新档案目录已存在，请重新运行安装程序。");
             Report("正在启用独立安装…", 90);
-            var relative = "versions/" + spec.Version + "-" + Guid.NewGuid().ToString("N")[..12];
+            // The directory suffix is the build identity: deriving it from the payload
+            // checksum keeps the same binary reproducible on every machine instead of
+            // inventing a new identity per install (local/remote build mismatches).
+            var relative = "versions/" + spec.Version + "-" + spec.Sha256[..12].ToLowerInvariant();
             installed = InstallFiles.Inside(root, relative);
             await InstallFiles.PromoteStage(stage, installed, token, Log); stage = null;
             PointCurrent(root, relative);
@@ -392,9 +409,19 @@ internal sealed class InstallEngine
             if (options.Register)
             {
                 Report("正在创建快捷方式…", 96);
-                foreach (var folder in new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Operon") })
+                var desktopFolder = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                var programsRoot = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+                var shortcutFolders = new[]
                 {
+                    string.IsNullOrWhiteSpace(desktopFolder) ? "" : desktopFolder,
+                    string.IsNullOrWhiteSpace(programsRoot) ? "" : Path.Combine(programsRoot, "Operon"),
+                };
+                foreach (var raw in shortcutFolders)
+                {
+                    // A service/headless account may expose no Desktop/Programs folder;
+                    // skipping is safer than failing the whole install late.
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    var folder = raw;
                     InstallFiles.NoLinks(folder);
                     Directory.CreateDirectory(folder);
                     var link = Path.Combine(folder, "Operon Studio.lnk");
@@ -1034,7 +1061,11 @@ internal sealed class InstallEngine
     {
         var versions = Path.Combine(root, "versions");
         if (!Directory.Exists(versions)) return;
-        for (var attempt = 0; attempt < 40; attempt++)
+        // A backend serving the upgrade keeps its release tree open; give it
+        // ten seconds, then let the next start finish the cleanup instead of
+        // holding the installer window for ten minutes.
+        var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var attempt = 0; attempt < 10; attempt++)
         {
             var remaining = Directory.EnumerateDirectories(versions)
                 .Where(item => IsStaleVersion(item, keep)).ToList();
@@ -1046,11 +1077,16 @@ internal sealed class InstallEngine
             foreach (var directory in remaining)
             {
                 try { ClearReadOnly(directory); Directory.Delete(directory, true); }
-                catch (Exception error) { Log("Old version retained: " + error.Message); }
+                catch (Exception error)
+                {
+                    if (reported.Add(directory + "|" + error.Message))
+                        Log("Old version retained: " + error.Message
+                            + " (removed automatically the next time Operon starts)");
+                }
             }
             if (!Directory.EnumerateDirectories(versions)
                 .Any(item => IsStaleVersion(item, keep))) break;
-            Thread.Sleep(500);
+            Thread.Sleep(1000);
         }
         try
         {

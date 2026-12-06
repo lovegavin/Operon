@@ -23,14 +23,14 @@ def strings(form, dim):
     return out
 
 
-def matrix_form(names, columns, data, info=None):
+def matrix_form(names, columns, data, info=None, taxon_dim="taxon", sample_dim="sample"):
     data = np.asarray(data, dtype=float)
     columns = list(columns)
     if len(columns) != data.shape[1]:
         columns = [str(c) if i < len(columns) else "s%d" % i for i, c in enumerate(columns)]
         columns += ["s%d" % i for i in range(len(columns), data.shape[1])]
-    labels = {"taxon": {str(n): i for i, n in enumerate(names)},
-              "sample": {str(c): i for i, c in enumerate(columns)}}
-    out = Form(data=data, dims=["taxon", "sample"], labels=labels, info=dict(info or {}))
+    labels = {taxon_dim: {str(n): i for i, n in enumerate(names)},
+              sample_dim: {str(c): i for i, c in enumerate(columns)}}
+    out = Form(data=data, dims=[taxon_dim, sample_dim], labels=labels, info=dict(info or {}))
     out.validate()
     return out

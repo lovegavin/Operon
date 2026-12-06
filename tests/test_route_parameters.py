@@ -157,11 +157,16 @@ def test_missing_corrupt_and_mismatched_values_never_fall_back(studio):
     saved = service.routes.save(SaveWorkflow(graph=graph))
     path = service.routes.directory / saved['parameters_file']
     path.write_text('{broken', encoding='utf-8')
-    with pytest.raises(ValueError, match='原文件已保留'):
-        RouteLibrary(service.routes.directory, service.catalog, service.root)
+    # A corrupt snapshot is quarantined (listed as invalid), never silently
+    # replaced by defaults or by the previous version's values.
+    broken_library = RouteLibrary(service.routes.directory, service.catalog, service.root)
+    assert broken_library.invalid_routes()
+    assert saved['id'] not in broken_library.saved
+    assert path.read_text(encoding='utf-8') == '{broken'
     path.unlink()
-    with pytest.raises(ValueError, match='原文件已保留'):
-        RouteLibrary(service.routes.directory, service.catalog, service.root)
+    missing_library = RouteLibrary(service.routes.directory, service.catalog, service.root)
+    assert missing_library.invalid_routes()
+    assert saved['id'] not in missing_library.saved
     for reference in ('../outside.json', str(service.root / 'outside.json')):
         with pytest.raises(ValueError):
             read_values(service.routes.directory, reference)

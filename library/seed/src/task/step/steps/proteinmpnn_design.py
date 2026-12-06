@@ -60,10 +60,14 @@ def parse_positions(text: str) -> dict[str, list[int]]:
                 )
             current_chain = chain
             token = rest
-        if current_chain is None:
+        shorthand = re.match(r"^([A-Za-z])(\d+(?:-\d+)?)$", token)
+        if shorthand:
+            current_chain = shorthand.group(1)
+            token = shorthand.group(2)
+        elif current_chain is None:
             raise StepError(
                 "proteinmpnn_design: positions must start with a chain, "
-                f"got '{token}'"
+                f"got '{token}' (expected 'A:97-110' or 'A97-110')"
             )
         match = _RANGE.match(token.strip())
         if not match:
@@ -263,6 +267,11 @@ class ProteinMpnnDesignStep(Step):
         command_python = python_executable or environment_python("proteinmpnn") or sys.executable
 
         chain_residues = pdb_chains(structure_path)
+        if not chains and chain_residues:
+            # Routes that omit ``chains`` mean the designed binder; ProteinMPNN
+            # otherwise designs every chain and its FASTA joins them with '/',
+            # which downstream folding steps reject.
+            chains = sorted(chain_residues)[0]
         design_positions = parse_positions(design_text)
         fixed_positions = parse_positions(fixed_text)
         if design_positions and fixed_positions:
@@ -276,7 +285,10 @@ class ProteinMpnnDesignStep(Step):
                 if known is None:
                     raise StepError(
                         f"proteinmpnn_design: design_ranges uses chain '{chain}' "
-                        f"but the structure has {sorted(chain_residues)}"
+                        f"but the structure has {sorted(chain_residues)} "
+                        f"(residue counts: "
+                        f"{ {name: len(numbers) for name, numbers in sorted(chain_residues.items())} })"
+                        f"; use the chain that carries the binder"
                     )
                 missing = [position for position in positions if position not in known]
                 if missing:

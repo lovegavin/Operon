@@ -61,7 +61,7 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
     # This copy is now managed by Operon's release builder, not the uv store.
     shutil.copytree(source, destination, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'EXTERNALLY-MANAGED'))
     shutil.copy2(root / 'scripts/bundled_paths.pth', destination / 'Lib/site-packages/00_operon_paths.pth')
-    shutil.copy2(root / 'scripts/bundled_imports.py', destination / 'Lib/operon_import_paths.py')
+    shutil.copy2(root / 'scripts/bundled_imports.py', destination / 'Lib/_operon_paths.py')
     # python-build-standalone's bootstrap pip can retain a direct_url pointing
     # at its CI build directory. Keep the archive hash, not a dead file URL.
     bootstrap_archives = []
@@ -90,6 +90,11 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
         if not wheelhouse:
             raise ValueError('Offline builds require a complete wheelhouse')
         wheel_options += ['--no-index']
+    else:
+        # Regional mirrors lag behind PyPI (pyyaml 6.0.3 was missing from the
+        # default index while constraints pin it); pip runs under -I so an
+        # environment variable cannot inject a fallback index.
+        wheel_options += ['--extra-index-url', 'https://pypi.org/simple']
     subprocess.run([python, '-I', '-m', 'pip', 'install', '--disable-pip-version-check', *wheel_options,
                     '-c', root / 'constraints-py311-windows.txt', '-r', requested], check=True)
     # Install SDK metadata/code from a wheel without a local direct_url.json or

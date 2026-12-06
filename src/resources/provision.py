@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -66,6 +67,23 @@ def rewrite_url(url: str, *, mirrors: list[str] = (), rewrites: list[tuple[str, 
     return url
 
 
+def _tls_failure(exc: Exception) -> bool:
+    """True when the failure is the TLS layer and a plain-HTTP retry may help.
+
+    EBI's HTTPS front end periodically drops the handshake with
+    ``[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of
+    protocol`` while the same path served over plain HTTP is healthy.  The
+    bytes are still verified against the declared size/SHA-256 afterwards, so
+    retrying such a URL over HTTP does not weaken the integrity check.
+    """
+
+    reason = getattr(exc, 'reason', exc)
+    if isinstance(reason, ssl.SSLError):
+        return True
+    text = str(reason).upper()
+    return 'SSL' in text or 'EOF OCCURRED IN VIOLATION OF PROTOCOL' in text
+
+
 def download(
     url: str,
     dest: Path,
@@ -80,11 +98,13 @@ def download(
     dest.parent.mkdir(parents=True, exist_ok=True)
     partial = dest.with_name(dest.name + ".part")
     last_error: Exception | None = None
+    request_url = url
+    allow_plain_http = request_url.lower().startswith('https://')
     for attempt in range(1, max(retries, 1) + 1):
         try:
             offset = partial.stat().st_size if partial.is_file() else 0
             headers = {"Range": f"bytes={offset}-"} if offset else {}
-            request = urllib.request.Request(url, headers=headers)
+            request = urllib.request.Request(request_url, headers=headers)
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 status = response.getcode()
                 if status == 206:
@@ -120,6 +140,11 @@ def download(
             raise
         except Exception as exc:  # noqa: BLE001
             last_error = exc
+            if allow_plain_http and _tls_failure(exc):
+                allow_plain_http = False
+                request_url = 'http://' + request_url[len('https://'):]
+                if attempt < retries:
+                    continue
             if attempt < retries:
                 time.sleep(min(2 ** attempt, 30))
                 continue

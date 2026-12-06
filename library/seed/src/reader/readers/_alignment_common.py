@@ -39,6 +39,9 @@ def alignment_form(ids, seqs, dims, labels, format_name: str):
         "representation": "sequence_codes",
         "alphabet_map": dict(_CHAR_MAP),
         "unknown_code": _UNKNOWN,
+        # Raw aligned rows, gap characters preserved.  Downstream MSA operators
+        # (e.g. msa_identity_matrix) need the original letters, not the codes.
+        "sequences": list(seqs),
     }
     return Form(data=data, dims=list(dims), labels=final, info=info)
 
@@ -57,6 +60,11 @@ def read_clustal(path, format_name="clustal"):
             continue
         name = parts[0]
         seq = "".join(parts[1:])
+        if not any(ch.isalnum() for ch in name):
+            # CLUSTAL consensus lines ("**:**", ":..:", ...) carry no record.
+            continue
+        if not any(ch.isalpha() or ch in "-.*" for ch in seq):
+            continue
         if name not in seqs:
             order.append(name)
             seqs[name] = ""

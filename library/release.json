@@ -1,5 +1,5 @@
 {
-  "version": "2.1.5",
-  "minimum_application": "5.11.4",
-  "build_application": "5.11.4"
+  "version": "2.6.22",
+  "minimum_application": "5.12.72",
+  "build_application": "5.12.71"
 }

@@ -47,14 +47,29 @@ def encode_frame(df: pd.DataFrame, encoders_cfg: dict, format_name: str):
         try:
             values = series.to_numpy(dtype=np.float64)
             if not np.isfinite(values).any():
-                raise ValueError
+                # A column with no usable number at all is entirely missing data,
+                # not a categorical column: keep it as NaN instead of encoding it.
+                arrays.append(np.full(len(series), np.nan))
+                continue
             arrays.append(values)
             continue
         except (ValueError, TypeError):
             pass
+        texts = series.astype("object").where(series.notna(), None)
+        texts = [None if v is None else str(v) for v in texts]
+        present = [v for v in texts if v is not None and v != ""]
+        if not present:
+            arrays.append(np.full(len(series), np.nan))
+            continue
         name = str(encoders_cfg.get(col) or encoders_cfg.get("all") or "labelencoder")
         encoder = get_encoder(name)
-        arrays.append(encoder.fit_transform(series.fillna("").astype(str).tolist()))
+        codes = encoder.fit_transform(present)
+        lookup = {value: float(code) for value, code in zip(present, codes)}
+        encoded = np.asarray(
+            [lookup.get(v, np.nan) if v not in (None, "") else np.nan for v in texts],
+            dtype=np.float64,
+        )
+        arrays.append(encoded)
         encoders[col] = encoder
     return np.stack(arrays, axis=1), cols, encoders
 

@@ -74,6 +74,12 @@ has a single-writer journal, revision checks and a resumable event log.
 | [mcp_http_parity.md](mcp_http_parity.md) | Parity between frontend API calls, MCP tools and CLI commands. |
 | [windows_foreign_runtime_paths.md](windows_foreign_runtime_paths.md) | Extended-length path constraints for Python and native executables. |
 
+## Release and deployment
+
+| Document | Subject |
+| --- | --- |
+| [release_and_deployment.md](release_and_deployment.md) | How releases are versioned, installed, upgraded and supervised, and which parts of that flow are still proposals. |
+
 ## Incidents
 
 [remote_recovery_incident.md](remote_recovery_incident.md) separates confirmed

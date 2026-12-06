@@ -1,0 +1,1182 @@
+{
+  "registry": "library/registry.json",
+  "descriptors": 1189,
+  "tasks": [
+    {
+      "task": "T01-IL7Ra",
+      "steps": 10,
+      "issues": []
+    },
+    {
+      "task": "T02-GLP1R-ACTIVATE-VHH",
+      "steps": 11,
+      "issues": []
+    },
+    {
+      "task": "T03-AlphaFold2-pLDDT-confidence",
+      "steps": 9,
+      "issues": []
+    },
+    {
+      "task": "T04-protein-family-conservation",
+      "steps": 8,
+      "issues": [
+        {
+          "step": "s3",
+          "code": "unknown_param",
+          "op": "msa_trim",
+          "detail": "gap_threshold"
+        }
+      ]
+    },
+    {
+      "task": "T05-GEO-differential-expression",
+      "steps": 9,
+      "issues": [
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "limma_de",
+          "detail": "fdr"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "limma_de",
+          "detail": "group_a"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "limma_de",
+          "detail": "group_b"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "limma_de",
+          "detail": "group_label"
+        },
+        {
+          "step": "s7",
+          "code": "unknown_param",
+          "op": "gsea",
+          "detail": "permutations"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "ma_plot",
+          "detail": "filename"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "heatmap",
+          "detail": "filename"
+        }
+      ]
+    },
+    {
+      "task": "T06-10x-PBMC-single-cell",
+      "steps": 11,
+      "issues": [
+        {
+          "step": "s4",
+          "code": "unknown_param",
+          "op": "qc_metrics",
+          "detail": "max_mito"
+        },
+        {
+          "step": "s4",
+          "code": "unknown_param",
+          "op": "qc_metrics",
+          "detail": "min_genes"
+        },
+        {
+          "step": "s4",
+          "code": "missing_required",
+          "op": "qc_metrics",
+          "detail": "metrics"
+        },
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "counts_normalize",
+          "detail": "log1p"
+        },
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "counts_normalize",
+          "detail": "target_sum"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "pca",
+          "detail": "dim"
+        },
+        {
+          "step": "s8",
+          "code": "unknown_param",
+          "op": "sc_knn_graph",
+          "detail": "n_neighbors"
+        },
+        {
+          "step": "s11",
+          "code": "unknown_param",
+          "op": "graph_pseudotime",
+          "detail": "root_cluster"
+        }
+      ]
+    },
+    {
+      "task": "T07-1kGP-GWAS-PRS",
+      "steps": 12,
+      "issues": [
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "maf",
+          "detail": "min_maf"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "maf",
+          "detail": "dim"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "ld_prune",
+          "detail": "dim"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "genotype_pca",
+          "detail": "maf"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "genotype_pca",
+          "detail": "max_variants"
+        },
+        {
+          "step": "s8",
+          "code": "unknown_param",
+          "op": "gwas_association",
+          "detail": "covariates"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "gwas_association",
+          "detail": "field_dim"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "gwas_association",
+          "detail": "max_variants"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "gwas_association",
+          "detail": "min_maf"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "gwas_association",
+          "detail": "model"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "gwas_association",
+          "detail": "row_dim"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "gwas_association",
+          "detail": "value_field"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "gwas_inflation",
+          "detail": "statistic_dim"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "gwas_inflation",
+          "detail": "variant_dim"
+        },
+        {
+          "step": "s10",
+          "code": "unknown_param",
+          "op": "prs_ld_clump",
+          "detail": "kb"
+        },
+        {
+          "step": "s10",
+          "code": "unknown_param",
+          "op": "prs_ld_clump",
+          "detail": "r2"
+        },
+        {
+          "step": "s10",
+          "code": "arity_mismatch",
+          "op": "prs_ld_clump",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s11",
+          "code": "unknown_param",
+          "op": "prs",
+          "detail": "thresholds"
+        },
+        {
+          "step": "s11",
+          "code": "missing_required",
+          "op": "prs",
+          "detail": "weight_label"
+        },
+        {
+          "step": "s11",
+          "code": "arity_mismatch",
+          "op": "prs",
+          "detail": "route wires 3 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s12",
+          "code": "missing_required",
+          "op": "roc_comparison",
+          "detail": "score_a"
+        },
+        {
+          "step": "s12",
+          "code": "missing_required",
+          "op": "roc_comparison",
+          "detail": "score_b"
+        },
+        {
+          "step": "s12",
+          "code": "missing_required",
+          "op": "roc_comparison",
+          "detail": "target_label"
+        },
+        {
+          "step": "s12",
+          "code": "arity_mismatch",
+          "op": "roc_comparison",
+          "detail": "route wires 1 input(s), descriptor arity is 3"
+        }
+      ]
+    },
+    {
+      "task": "T08-GM12878-HiC",
+      "steps": 9,
+      "issues": [
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "hic_contact_matrix",
+          "detail": "normalize"
+        },
+        {
+          "step": "s5",
+          "code": "arity_mismatch",
+          "op": "hic_contact_matrix",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s7",
+          "code": "unknown_param",
+          "op": "build_contacts",
+          "detail": "bin"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "build_contacts",
+          "detail": "chromsizes"
+        },
+        {
+          "step": "s7",
+          "code": "arity_mismatch",
+          "op": "build_contacts",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "pca",
+          "detail": "dim"
+        }
+      ]
+    },
+    {
+      "task": "T09-MicrobiomeHD",
+      "steps": 9,
+      "issues": [
+        {
+          "step": "s3",
+          "code": "missing_required",
+          "op": "diversity",
+          "detail": "dim"
+        },
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "anosim",
+          "detail": "permutations"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "anosim",
+          "detail": "group_label"
+        },
+        {
+          "step": "s7",
+          "code": "unknown_param",
+          "op": "aldex2",
+          "detail": "fdr"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "aldex2",
+          "detail": "group_a"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "aldex2",
+          "detail": "group_b"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "aldex2",
+          "detail": "group_label"
+        },
+        {
+          "step": "s7",
+          "code": "arity_mismatch",
+          "op": "aldex2",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "leave_one_out",
+          "detail": "effect_label"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "leave_one_out",
+          "detail": "variance_label"
+        },
+        {
+          "step": "s9",
+          "code": "arity_mismatch",
+          "op": "meta_analysis",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        }
+      ]
+    },
+    {
+      "task": "T10-TMT-proteomics",
+      "steps": 10,
+      "issues": [
+        {
+          "step": "s4",
+          "code": "unknown_param",
+          "op": "peptide_mass",
+          "detail": "tolerance_ppm"
+        },
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "psm_match",
+          "detail": "fdr"
+        },
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "peptide_qvalue",
+          "detail": "method"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "peptide_qvalue",
+          "detail": "decoy_label"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "peptide_qvalue",
+          "detail": "score_label"
+        },
+        {
+          "step": "s7",
+          "code": "arity_mismatch",
+          "op": "protein_inference",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        },
+        {
+          "step": "s8",
+          "code": "arity_mismatch",
+          "op": "protein_rollup",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s9",
+          "code": "unknown_param",
+          "op": "ptm_occupancy",
+          "detail": "site"
+        }
+      ]
+    },
+    {
+      "task": "T11-ZINC-docking",
+      "steps": 10,
+      "issues": [
+        {
+          "step": "s4",
+          "code": "unknown_param",
+          "op": "structure_pdbqt_flexible_receptor",
+          "detail": "ligand"
+        },
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "ligand_pdbqt_prepare",
+          "detail": "ph"
+        },
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "vina_dock_batch",
+          "detail": "box_center"
+        },
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "vina_dock_batch",
+          "detail": "box_size"
+        },
+        {
+          "step": "s6",
+          "code": "arity_mismatch",
+          "op": "vina_dock_batch",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        },
+        {
+          "step": "s7",
+          "code": "arity_mismatch",
+          "op": "structure_ligand_redock_qc",
+          "detail": "route wires 2 input(s), descriptor arity is 3"
+        },
+        {
+          "step": "s8",
+          "code": "unknown_param",
+          "op": "vina_pose_cluster",
+          "detail": "rmsd"
+        },
+        {
+          "step": "s9",
+          "code": "unknown_param",
+          "op": "prioritize",
+          "detail": "top"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "prioritize",
+          "detail": "by"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "prioritize",
+          "detail": "dim"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "prioritize",
+          "detail": "top_n"
+        },
+        {
+          "step": "s9",
+          "code": "arity_mismatch",
+          "op": "prioritize",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        },
+        {
+          "step": "s10",
+          "code": "missing_required",
+          "op": "roc_comparison",
+          "detail": "score_a"
+        },
+        {
+          "step": "s10",
+          "code": "missing_required",
+          "op": "roc_comparison",
+          "detail": "score_b"
+        },
+        {
+          "step": "s10",
+          "code": "missing_required",
+          "op": "roc_comparison",
+          "detail": "target_label"
+        },
+        {
+          "step": "s10",
+          "code": "arity_mismatch",
+          "op": "roc_comparison",
+          "detail": "route wires 2 input(s), descriptor arity is 3"
+        }
+      ]
+    },
+    {
+      "task": "T12-brain-MRI-volumetry",
+      "steps": 9,
+      "issues": [
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "image_connected_components",
+          "detail": "connectivity"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "variation_of_information",
+          "detail": "label_a"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "variation_of_information",
+          "detail": "label_b"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "anova",
+          "detail": "group_label"
+        },
+        {
+          "step": "s9",
+          "code": "arity_mismatch",
+          "op": "anova",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        }
+      ]
+    },
+    {
+      "task": "T13-GENCODE-RefSeq-annotation",
+      "steps": 10,
+      "issues": [
+        {
+          "step": "s10",
+          "code": "arity_mismatch",
+          "op": "annotation_completeness",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        }
+      ]
+    },
+    {
+      "task": "T15-antibody-engineering",
+      "steps": 11,
+      "issues": []
+    },
+    {
+      "task": "T16-genome-assembly-QC",
+      "steps": 12,
+      "issues": [
+        {
+          "step": "s11",
+          "code": "arity_mismatch",
+          "op": "genome_gene_density",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        }
+      ]
+    },
+    {
+      "task": "T17-sequencing-QC-BAM-ATAC",
+      "steps": 12,
+      "issues": []
+    },
+    {
+      "task": "T18-methylation-epigenetics",
+      "steps": 10,
+      "issues": [
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "methylation_beta_value",
+          "detail": "na_threshold"
+        },
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "methylation_m_value",
+          "detail": "offset"
+        },
+        {
+          "step": "s7",
+          "code": "unknown_param",
+          "op": "dmr_window_scan",
+          "detail": "fdr"
+        },
+        {
+          "step": "s7",
+          "code": "unknown_param",
+          "op": "dmr_window_scan",
+          "detail": "window"
+        },
+        {
+          "step": "s7",
+          "code": "arity_mismatch",
+          "op": "dmr_window_scan",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        },
+        {
+          "step": "s9",
+          "code": "unknown_param",
+          "op": "bisulfite_conversion_rate",
+          "detail": "lambda_genome"
+        }
+      ]
+    },
+    {
+      "task": "T19-ONT-long-read",
+      "steps": 11,
+      "issues": [
+        {
+          "step": "s7",
+          "code": "unknown_param",
+          "op": "fastq_quality_trim",
+          "detail": "min_len"
+        },
+        {
+          "step": "s7",
+          "code": "unknown_param",
+          "op": "fastq_quality_trim",
+          "detail": "min_q"
+        }
+      ]
+    },
+    {
+      "task": "T20-AIRR-repertoire",
+      "steps": 9,
+      "issues": [
+        {
+          "step": "s4",
+          "code": "unknown_param",
+          "op": "bcr_clonotype",
+          "detail": "cdr3_col"
+        },
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "tcr_diversity",
+          "detail": "metrics"
+        },
+        {
+          "step": "s8",
+          "code": "unknown_param",
+          "op": "rarefaction",
+          "detail": "depths"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "rarefaction",
+          "detail": "depth"
+        }
+      ]
+    },
+    {
+      "task": "T21-tabular-ML-benchmark",
+      "steps": 12,
+      "issues": [
+        {
+          "step": "s3",
+          "code": "unknown_param",
+          "op": "ml_train_test_split",
+          "detail": "stratify"
+        },
+        {
+          "step": "s3",
+          "code": "unknown_param",
+          "op": "ml_train_test_split",
+          "detail": "test_size"
+        },
+        {
+          "step": "s4",
+          "code": "missing_required",
+          "op": "decision_tree_classifier",
+          "detail": "target_label"
+        },
+        {
+          "step": "s4",
+          "code": "arity_mismatch",
+          "op": "decision_tree_classifier",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "random_forest_classifier",
+          "detail": "target_label"
+        },
+        {
+          "step": "s5",
+          "code": "arity_mismatch",
+          "op": "random_forest_classifier",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "ada_boost_classifier",
+          "detail": "target_label"
+        },
+        {
+          "step": "s6",
+          "code": "arity_mismatch",
+          "op": "ada_boost_classifier",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s7",
+          "code": "unknown_param",
+          "op": "knn",
+          "detail": "k"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "knn",
+          "detail": "target_label"
+        },
+        {
+          "step": "s7",
+          "code": "arity_mismatch",
+          "op": "knn",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "classification_metrics",
+          "detail": "target_label"
+        },
+        {
+          "step": "s9",
+          "code": "unknown_param",
+          "op": "ml_learning_curve",
+          "detail": "steps"
+        },
+        {
+          "step": "s9",
+          "code": "arity_mismatch",
+          "op": "ml_learning_curve",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s10",
+          "code": "missing_required",
+          "op": "pca",
+          "detail": "dim"
+        },
+        {
+          "step": "s12",
+          "code": "missing_required",
+          "op": "silhouette",
+          "detail": "target_label"
+        }
+      ]
+    },
+    {
+      "task": "T22-clinical-statistics",
+      "steps": 10,
+      "issues": [
+        {
+          "step": "s3",
+          "code": "missing_required",
+          "op": "shapiro_wilk",
+          "detail": "value_label"
+        },
+        {
+          "step": "s4",
+          "code": "missing_required",
+          "op": "levene",
+          "detail": "group_label"
+        },
+        {
+          "step": "s4",
+          "code": "arity_mismatch",
+          "op": "levene",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "mann_whitney",
+          "detail": "group_label"
+        },
+        {
+          "step": "s5",
+          "code": "arity_mismatch",
+          "op": "mann_whitney",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "brunner_munzel",
+          "detail": "group_label"
+        },
+        {
+          "step": "s6",
+          "code": "arity_mismatch",
+          "op": "brunner_munzel",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s7",
+          "code": "unknown_param",
+          "op": "linear_regression",
+          "detail": "covariates"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "linear_regression",
+          "detail": "target_label"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "logistic_regression",
+          "detail": "target_label"
+        },
+        {
+          "step": "s9",
+          "code": "unknown_param",
+          "op": "compare_groups",
+          "detail": "tests"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "compare_groups",
+          "detail": "dim"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "compare_groups",
+          "detail": "group_dim"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "compare_groups",
+          "detail": "group_label"
+        },
+        {
+          "step": "s9",
+          "code": "arity_mismatch",
+          "op": "compare_groups",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        }
+      ]
+    },
+    {
+      "task": "T23-QM9-MD-energetics",
+      "steps": 9,
+      "issues": [
+        {
+          "step": "s4",
+          "code": "unknown_param",
+          "op": "rdkit_descriptors",
+          "detail": "smiles_col"
+        },
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "rdkit_conformer_energy",
+          "detail": "n_conformers"
+        },
+        {
+          "step": "s8",
+          "code": "unknown_param",
+          "op": "interface_mmgbsa_delta",
+          "detail": "ligand_resname"
+        }
+      ]
+    },
+    {
+      "task": "T24-FCS-EDF-signals",
+      "steps": 9,
+      "issues": [
+        {
+          "step": "s4",
+          "code": "unknown_param",
+          "op": "flow_compensate",
+          "detail": "matrix"
+        },
+        {
+          "step": "s4",
+          "code": "arity_mismatch",
+          "op": "flow_compensate",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "flow_gate",
+          "detail": "gate"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "flow_gate",
+          "detail": "x_channel"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "flow_gate",
+          "detail": "x_max"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "flow_gate",
+          "detail": "x_min"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "flow_gate",
+          "detail": "y_channel"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "flow_gate",
+          "detail": "y_max"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "flow_gate",
+          "detail": "y_min"
+        },
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "flow_transform",
+          "detail": "method"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "seasonal_decompose",
+          "detail": "value_label"
+        },
+        {
+          "step": "s9",
+          "code": "unknown_param",
+          "op": "granger_causality",
+          "detail": "maxlag"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "granger_causality",
+          "detail": "cause_label"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "granger_causality",
+          "detail": "effect_label"
+        },
+        {
+          "step": "s9",
+          "code": "arity_mismatch",
+          "op": "granger_causality",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        }
+      ]
+    },
+    {
+      "task": "T25-Visium-spatial",
+      "steps": 10,
+      "issues": [
+        {
+          "step": "s4",
+          "code": "unknown_param",
+          "op": "qc_metrics",
+          "detail": "min_genes"
+        },
+        {
+          "step": "s4",
+          "code": "missing_required",
+          "op": "qc_metrics",
+          "detail": "metrics"
+        },
+        {
+          "step": "s5",
+          "code": "unknown_param",
+          "op": "counts_normalize",
+          "detail": "target_sum"
+        },
+        {
+          "step": "s6",
+          "code": "unknown_param",
+          "op": "sc_spatial_neighbors",
+          "detail": "n_neighbors"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "sc_spatial_neighbors",
+          "detail": "field_dim"
+        },
+        {
+          "step": "s6",
+          "code": "missing_required",
+          "op": "sc_spatial_neighbors",
+          "detail": "row_dim"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "sc_spatial_domains",
+          "detail": "field_dim"
+        },
+        {
+          "step": "s7",
+          "code": "missing_required",
+          "op": "sc_spatial_domains",
+          "detail": "row_dim"
+        },
+        {
+          "step": "s7",
+          "code": "arity_mismatch",
+          "op": "sc_spatial_domains",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        },
+        {
+          "step": "s9",
+          "code": "unknown_param",
+          "op": "sc_spatial_variable_genes",
+          "detail": "n_top"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "sc_spatial_variable_genes",
+          "detail": "field_dim"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "sc_spatial_variable_genes",
+          "detail": "row_dim"
+        }
+      ]
+    },
+    {
+      "task": "T27-NHANES-XPT-workflow",
+      "steps": 10,
+      "issues": [
+        {
+          "step": "s2",
+          "code": "unknown_param",
+          "op": "join",
+          "detail": "on"
+        },
+        {
+          "step": "s2",
+          "code": "missing_required",
+          "op": "join",
+          "detail": "dim"
+        },
+        {
+          "step": "s2",
+          "code": "arity_mismatch",
+          "op": "join",
+          "detail": "route wires 1 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s3",
+          "code": "unknown_param",
+          "op": "select",
+          "detail": "columns"
+        },
+        {
+          "step": "s5",
+          "code": "missing_required",
+          "op": "missing",
+          "detail": "dim"
+        },
+        {
+          "step": "s7",
+          "code": "arity_mismatch",
+          "op": "weighted_kappa",
+          "detail": "route wires 2 input(s), descriptor arity is 1"
+        },
+        {
+          "step": "s8",
+          "code": "missing_required",
+          "op": "linear_regression",
+          "detail": "target_label"
+        },
+        {
+          "step": "s8",
+          "code": "arity_mismatch",
+          "op": "linear_regression",
+          "detail": "route wires 3 input(s), descriptor arity is 2"
+        },
+        {
+          "step": "s9",
+          "code": "missing_required",
+          "op": "logistic_regression",
+          "detail": "target_label"
+        },
+        {
+          "step": "s9",
+          "code": "arity_mismatch",
+          "op": "logistic_regression",
+          "detail": "route wires 3 input(s), descriptor arity is 2"
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "tasks": 25,
+    "clean_tasks": 5,
+    "issues": 171
+  }
+}

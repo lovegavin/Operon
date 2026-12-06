@@ -137,6 +137,111 @@ def mount_library(app, service):
         await asyncio.to_thread(service.refresh_catalog)
         return result
 
+    # -- operator catalogue -------------------------------------------------
+    # The catalogue is a discovery aid on top of the release assets: the index
+    # itself carries no executable content, and installing an entry reuses the
+    # exact validated path of an uploaded archive.
+    def _catalogue_error(exc, status, code):
+        detail = getattr(exc, 'detail', None)
+        message = str(exc)
+        content = {'error': {'code': code, 'message': message}}
+        content['detail'] = message
+        if detail:
+            content['error']['detail'] = detail
+        return JSONResponse(status_code=status, content=content)
+
+    async def _catalogue(offline=False, refresh=False):
+        from operon import library_catalog
+        return await asyncio.to_thread(
+            library_catalog.fetch_index, workspace=service.root,
+            offline=offline, refresh=refresh,
+        )
+
+    @app.get("/api/library/catalog")
+    async def library_catalogue_route(q: str = "", tag: str = "", category: str = "",
+                                      limit: int = 25, compatible: bool = False,
+                                      offline: bool = False, refresh: bool = False):
+        from operon import library_catalog
+        try:
+            index = await _catalogue(offline=offline, refresh=refresh)
+        except library_catalog.CatalogDisabled as exc:
+            return _catalogue_error(exc, 409, "catalog_disabled")
+        except library_catalog.CatalogOffline as exc:
+            return _catalogue_error(exc, 503, "catalog_offline")
+        except (library_catalog.CatalogError, OSError, ValueError) as exc:
+            return _catalogue_error(exc, 502, "catalog_error")
+        installed = {}
+        try:
+            from operon.library_install import libraries_view
+            view = await asyncio.to_thread(libraries_view, service.plugins)
+            installed = {str(entry.get("name")): str(entry.get("version") or "")
+                         for entry in view.get("libraries", []) if entry.get("name")}
+        except Exception:
+            installed = {}
+        result = library_catalog.search(
+            index, query=q, tag=tag, category=category, limit=limit,
+            compatible_only=compatible, installed=installed,
+        )
+        return dict(result, source=index.get("source", "network"),
+                    stale=bool(index.get("stale")), release_tag=index.get("release_tag"))
+
+    @app.post("/api/library/catalog/install")
+    async def library_catalogue_install_route(request: Request):
+        from operon import library_catalog
+        from operon.library_install import install_library
+        payload = {}
+        if request.headers.get("content-length") not in (None, "", "0"):
+            try:
+                payload = await request.json()
+            except ValueError as exc:
+                raise HTTPException(400, "请求不是有效的 JSON。") from exc
+        name = str((payload or {}).get("name") or "").strip()
+        version = str((payload or {}).get("version") or "").strip() or None
+        if not name:
+            raise HTTPException(422, "请提供要安装的算子库名称。")
+        try:
+            index = await _catalogue()
+        except library_catalog.CatalogDisabled as exc:
+            return _catalogue_error(exc, 409, "catalog_disabled")
+        except library_catalog.CatalogOffline as exc:
+            return _catalogue_error(exc, 503, "catalog_offline")
+        except (library_catalog.CatalogError, OSError, ValueError) as exc:
+            return _catalogue_error(exc, 502, "catalog_error")
+
+        def installer(path):
+            return install_library(service.plugins, path)
+
+        try:
+            receipt = await asyncio.to_thread(
+                library_catalog.install, index, name, installer=installer,
+                workspace=service.root, version=version,
+            )
+        except library_catalog.CatalogNotFound as exc:
+            return _catalogue_error(exc, 404, "catalog_unknown")
+        except library_catalog.CatalogError as exc:
+            return _catalogue_error(exc, 409, "catalog_install_refused")
+        except (OSError, ValueError) as exc:
+            return _catalogue_error(exc, 400, "library_rejected")
+        await asyncio.to_thread(service.refresh_catalog)
+        return receipt
+
+    @app.get("/api/library/catalog/{name}")
+    async def library_catalogue_entry_route(name: str, offline: bool = False,
+                                            refresh: bool = False):
+        from operon import library_catalog
+        try:
+            index = await _catalogue(offline=offline, refresh=refresh)
+        except library_catalog.CatalogDisabled as exc:
+            return _catalogue_error(exc, 409, "catalog_disabled")
+        except library_catalog.CatalogOffline as exc:
+            return _catalogue_error(exc, 503, "catalog_offline")
+        except (library_catalog.CatalogError, OSError, ValueError) as exc:
+            return _catalogue_error(exc, 502, "catalog_error")
+        try:
+            return library_catalog.describe(index, name)
+        except library_catalog.CatalogNotFound as exc:
+            return _catalogue_error(exc, 404, "catalog_unknown")
+
     @app.post("/api/routes/import-collection")
     async def import_collection_route(request: Request):
         from operon.library_install import RoutePinMismatch, install_routes_collection

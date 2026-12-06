@@ -179,6 +179,10 @@ def parser():
     guide = commands.add_parser('help', aliases=['guide'], help='Read an installed operating guide without starting a service')
     guide.add_argument('topic', nargs='?', default='start')
     guide.add_argument('--if-sha256', help='Omit guide text if this content hash is unchanged')
+    commands.add_parser(
+        'bootstrap',
+        help='Print the MCP bootstrap prompt (tool inventory, graph and delivery contracts)',
+    )
     serve = commands.add_parser('serve', help='Run the application API without a desktop window')
     serve.add_argument('--port', type=int, default=0, help='Loopback port; 0 selects an available port')
     commands.add_parser('service').add_argument('action', choices=['start', 'status', 'stop'])
@@ -434,6 +438,11 @@ def execute(args):
     if args.command in ('help', 'guide'):
         from .guidance import guide
         return guide(args.topic, if_sha256=args.if_sha256)
+    if args.command == 'bootstrap':
+        from .guidance import guide
+
+        print(guide('bootstrap')['content'])
+        return 0
     if args.command == 'serve':
         from .headless import serve
         return serve(profile_dir=args.profile_dir, workspace=args.workspace, data_dir=args.data_dir, port=args.port)

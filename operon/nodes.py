@@ -102,7 +102,7 @@ def _node_ready(name: str, marker: str) -> bool:
             done = subprocess.run(
                 [binary, '-w', str(name), '-N1', '-n1', '-t', '15', 'bash', '-lc',
                  f'test -x {shlex.quote(str(marker))}'],
-                check=False, capture_output=True, text=True, timeout=PROBE_TIMEOUT * 3)
+                check=False, capture_output=True, text=True, errors='replace', timeout=PROBE_TIMEOUT * 3)
             ready = done.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ready = False
@@ -134,7 +134,7 @@ def _slurm_nodes(ready_marker: str | None = None) -> dict:
     try:
         output = subprocess.run(
             [binary, '-h', '-N', '-o', '%N|%P|%a|%t|%C|%m|%e|%G'],
-            check=False, capture_output=True, text=True,
+            check=False, capture_output=True, text=True, errors='replace',
             timeout=PROBE_TIMEOUT).stdout
     except (OSError, subprocess.TimeoutExpired):
         return {'available': False, 'nodes': [], 'idle': 0}

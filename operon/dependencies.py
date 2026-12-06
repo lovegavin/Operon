@@ -132,8 +132,8 @@ def probe_environment(entry_id, environment, imports):
         previous = env.get('LD_LIBRARY_PATH', '')
         env['LD_LIBRARY_PATH'] = os.pathsep.join(
             [*(str(item) for item in libs), *([previous] if previous else [])])
-    result = subprocess.run([str(python), '-X', 'utf8', '-c', script], capture_output=True, text=True,
-                            encoding='utf-8', errors='replace', timeout=300, env=env, cwd=_probe_cwd(python))
+    result = subprocess.run([str(python), '-X', 'utf8', '-c', script], capture_output=True, text=True, errors='replace',
+                            encoding='utf-8', timeout=300, env=env, cwd=_probe_cwd(python))
     if result.returncode:
         detail = result.stderr or result.stdout or ''
         tail = detail.strip().splitlines()[-3:] or ['import failed']

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "atom_dim": {"type": "string", "default": "atom"},
+    "field_dim": {"type": "string", "default": "field"},
+    "sample_dim": {"type": "string", "default": "complex"},
+    "statistic_dim": {"type": "string", "default": "statistic"},
+    "binder_chains": {"type": "string", "default": "B", "minLength": 1},
+    "receptor_chains": {"type": "string", "default": "", "description": "Space- or comma-separated receptor chains; empty means every chain not listed as binder."},
+    "clash_cutoff": {"type": "number", "default": 2.0, "exclusiveMinimum": 0},
+    "contact_cutoff": {"type": "number", "default": 5.0, "exclusiveMinimum": 0},
+    "min_contacts": {"type": "integer", "default": 10, "minimum": 0},
+    "output": {"type": "string", "default": "clash_qc", "minLength": 1}
+  },
+  "required": [],
+  "additionalProperties": false
+}

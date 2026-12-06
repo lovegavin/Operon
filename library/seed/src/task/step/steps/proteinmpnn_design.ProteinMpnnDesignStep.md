@@ -1,61 +1,43 @@
-# ProteinMPNN design
+# proteinmpnn_design
 
-## Purpose
+Run ProteinMPNN on one structure and return designed sequences.
 
-> ProteinMPNN sequence design through the official runner script.
->
-> Design sequences for a PDB structure with ProteinMPNN.
+## Input / output
 
-## Inputs and outputs
+* input: optional structure `Form` `[atom, field]` (or `[design, atom, field]`
+  stack, then `design_index` is **1-based** and required).
+* output: `Form` dims `[design, statistic]`, `info["sequences"]` = list of
+  designed chains.
 
-Kind: `operator`. Operator ID: `proteinmpnn_design`.
-Input count: `0`.
-The numeric design-score Form remains available for downstream analysis.
-Sequences and original headers are declared as design-axis metadata so
-`subset_axis` keeps them aligned when selecting or reordering designs.
+## Parameters
 
-Original ProteinMPNN FASTA and a `scores.csv` table (design, sequence, score,
-global_score, seq_recovery) are preserved under the task's artifact directory.
-Add an `export_results` branch directly from this operator: `format: native`
-exposes both files, `format: fasta` selects sequences and `format: csv` selects
-scores. With an empty filename these same-task files are referenced without
-another copy. Native FASTA preserves reference records and chain encoding from
-the official tool. Further calculations can continue from the Form in parallel.
+| name | default | meaning |
+|---|---|---|
+| `proteinmpnn_path` | hidden | **directory** containing `protein_mpnn_run.py` |
+| `weights_path` | hidden | directory with `v_48_020.pt` etc. |
+| `python_executable` | hidden | interpreter with torch (py3.10 env) |
+| `chains` | "" → first chain | chain ids to design, e.g. `A` |
+| `model_name` | `v_48_020` | MPNN model |
+| `num_seq_per_target` | 8 | sequences per target |
+| `sampling_temp` | `"0.1"` | string, passed verbatim |
+| `seed` | 0 | RNG seed |
+| `fixed_positions` | "" | jsonl path (`<pdb-basename>` key!) |
+| `design_ranges` | "" | e.g. `A26-35,A50-65` |
+| `design_index` | 0 | 1-based index when input is a design stack |
+| `device` | auto | `cuda` needed for GPU admission |
 
-Read the structured `contracts` section before connecting nodes. It includes
-the accepted data types, dimension constraints and output propagation rule.
+## Pitfalls
 
-## Parameter guidance
-
-The adjacent parameter JSON owns defaults, valid choices, ranges and required
-fields. Request the generated `parameters` section and `parameters_schema` for
-the exact interface; do not infer parameter names from prose.
-Saved routes keep their own parameter values independently of current defaults.
-
-## Interpretation
-
-Check output metadata and labels before downstream analysis. The declared output
-contract describes the representation; it does not establish biological validity
-or statistical assumptions for a particular dataset.
-
-## Runtime environment
-
-Runs in the shared Operon interpreter.
-
-## Limitations
-
-Declared memory modes: full. Operon retains the existing planner, disk-backed
-inputs and emergency spill behavior; full-mode operators still require their
-declared working set. Export adapter tests use synthetic tool outputs and do not
-establish the biological quality of generated sequences.
-
-## Examples
-
-Use the registry to discover compatible Readers and validate a complete workflow
-before execution. This generated page does not claim an executable scientific
-example. Add a tested example and replace this generated page with authored
-guidance when extending this operator.
-
-## Source
-
-Implementation: `src/task/step/steps/proteinmpnn_design.py` (`ProteinMpnnDesignStep`).
+1. `proteinmpnn_path` is the **repository directory**, not
+   `.../protein_mpnn_run.py`. Passing the script raises
+   `proteinmpnn_path '…/protein_mpnn_run.py' is not a directory`.
+2. If `chains` is empty ProteinMPNN designs **every** chain and joins the result
+   with `/` (`binder/target`). That string later reaches ColabFold and dies with
+   `Invalid character in the sequence: /`. The operator now defaults to the
+   first chain when `chains` is empty — keep that guard.
+3. `fixed_positions` jsonl keys must be the **pdb file stem**, e.g.
+   `{"VHH_6X18_N_1-126": {"N": [1,2,...]}}`; a custom key silently fixes nothing.
+4. `design_index` 0 means "no design selected"; a design-stack input must use
+   1..N.
+5. MPNN writes a first record that is the input poly-Gly/glycine-rich sequence
+   (`fixed_chains`, no `sample=`); parsers must skip records without `sample`.

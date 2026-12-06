@@ -34,12 +34,13 @@
     },
     "span_distance": {
       "type": "number",
-      "title": "i 到 i+3 距离上限",
+      "title": "i 到 i+4 距离上限 (Å)",
       "minimum": 3.0,
       "maximum": 9.0,
       "default": 6.2,
       "x-ui-group": "advanced",
-      "x-ui-order": 40
+      "x-ui-order": 40,
+      "description": "α 螺旋的 C=O(i)···H–N(i+4) 氢键使 CA(i)→CA(i+4) 约 6.2 Å；同时要求 i..i+3 相邻 CA 步长约 3.9 Å。rise/twist 由该段几何量测，不作为分段阈值。"
     },
     "min_length": {
       "type": "integer",

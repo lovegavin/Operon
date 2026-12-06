@@ -1,0 +1,194 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "msa_trim",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.msa_trim:MsaTrimStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "a9bfc450dbaa71be484a71e4b0edf5b5eb07e83ce585fa9cb5dad72153e5eea4",
+  "title": "Trim alignment columns and rows",
+  "description": "Drop alignment columns whose gap fraction exceeds a threshold and rows that do not cover enough of the retained columns; emits the trimmed alignment as a sequence form.",
+  "documentation": {
+   "path": "msa_trim.MsaTrimStep.md",
+   "sha256": "53f0f093a44f93a9eb9821e9cfac3b252e950f15e62721d54e0281010f7edadc",
+   "summary": "Trim gappy alignment columns and poorly covered rows.",
+   "sections": [
+    "overview",
+    "trim-alignment-columns-and-rows",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Sequence",
+  "icon": "Filter",
+  "parameters_schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "title": "Alignment trimming parameters",
+   "additionalProperties": false,
+   "properties": {
+    "sequence_dim": {
+     "type": "string",
+     "default": "sequence",
+     "description": "Name of the sequence axis."
+    },
+    "position_dim": {
+     "type": "string",
+     "default": "position",
+     "description": "Name of the alignment position axis."
+    },
+    "max_gap_fraction": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "default": 0.5,
+     "description": "Columns with a larger gap fraction are removed."
+    },
+    "min_row_fraction": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "default": 0.5,
+     "description": "Rows covering less of the retained columns are removed."
+    },
+    "alphabet": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "dna",
+      "rna",
+      "protein"
+     ],
+     "default": "auto",
+     "description": "Residue alphabet of the alignment; auto detects it from the retained rows."
+    },
+    "output": {
+     "type": "string",
+     "default": "trimmed",
+     "description": "Name of the trimmed alignment output form."
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "dims": [
+      {
+       "param": "sequence_dim",
+       "default": "sequence"
+      },
+      {
+       "param": "position_dim",
+       "default": "position"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2,
+     "info": {
+      "representation": {
+       "type": "string",
+       "const": "sequence_codes"
+      }
+     }
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "numeric": true,
+     "ndim": 2,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "a9bfc450dbaa71be484a71e4b0edf5b5eb07e83ce585fa9cb5dad72153e5eea4"
+  }
+ },
+ "documentation": {
+  "path": "msa_trim.MsaTrimStep.md",
+  "sha256": "53f0f093a44f93a9eb9821e9cfac3b252e950f15e62721d54e0281010f7edadc",
+  "summary": "Trim gappy alignment columns and poorly covered rows.",
+  "sections": [
+   "overview",
+   "trim-alignment-columns-and-rows",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "trim-alignment-columns-and-rows": "# Trim alignment columns and rows",
+   "purpose": "## Purpose\n\n> Trim gappy alignment columns and poorly covered rows.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `msa_trim`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/msa_trim.py` (`MsaTrimStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| sequence_dim | string | False | \"sequence\" | Name of the sequence axis. |\n| position_dim | string | False | \"position\" | Name of the alignment position axis. |\n| max_gap_fraction | number | False | 0.5 | Columns with a larger gap fraction are removed. |\n| min_row_fraction | number | False | 0.5 | Rows covering less of the retained columns are removed. |\n| alphabet | string | False | \"auto\" | Residue alphabet of the alignment; auto detects it from the retained rows. |\n| output | string | False | \"trimmed\" | Name of the trimmed alignment output form. |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"dims\": [\n        {\n          \"param\": \"sequence_dim\",\n          \"default\": \"sequence\"\n        },\n        {\n          \"param\": \"position_dim\",\n          \"default\": \"position\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2,\n      \"info\": {\n        \"representation\": {\n          \"type\": \"string\",\n          \"const\": \"sequence_codes\"\n        }\n      }\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"numeric\": true,\n      \"ndim\": 2,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

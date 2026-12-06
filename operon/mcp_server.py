@@ -38,6 +38,18 @@ def create_server(client):
     except Exception:  # pragma: no cover - the SDK keeps the attribute private
         pass
 
+    @server.prompt(name='bootstrap',
+                   description='Operon tool inventory, graph contract, delivery rules and pitfalls')
+    def bootstrap_prompt() -> str:
+        """Expose the bootstrap text as an MCP prompt for clients that support prompts."""
+        return guide('bootstrap')['content']
+
+    @server.resource('operon://bootstrap', name='bootstrap', mime_type='text/markdown',
+                     description='Operon bootstrap: tools, contracts, verdicts and pitfalls')
+    def bootstrap_resource() -> str:
+        """Expose the bootstrap text as an MCP resource for clients that support resources."""
+        return guide('bootstrap')['content']
+
     def _download_root():
         value = client.workspace or client.status().get('workspace')
         if not value:
@@ -247,12 +259,16 @@ def create_server(client):
     @server.tool()
     def operon_environments_prepare(names: list[str] | None = None, profile_id: str | None = None,
                                     dependencies: bool = False) -> dict:
-        """Install isolated environments and optionally repair operator dependencies.
+        """Prepare isolated environments by installing their dependencies.
 
-        Requires --allow-plugins and explicit user intent. Pass profile_id to install on that
-        configured remote server; its install runs on the server and survives a client timeout.
-        Missing environments are all prepared when names is omitted. Each environment is a
-        dedicated Python interpreter; installing one can take several minutes.
+        Requires --allow-plugins and explicit user intent. This installs dependencies only;
+        resources (model weights, databases) are prepared separately with
+        operon_resource_download or operon_resource_link, and an environment counts as ready
+        only when both its dependencies and all declared resources are ready.
+        Pass profile_id to install on that configured remote server; its install runs on the
+        server and survives a client timeout. Missing environments are all prepared when names
+        is omitted. Each environment is a dedicated Python interpreter; installing one can take
+        several minutes.
         """
         if profile_id:
             return client.request('/remote/' + quote(profile_id, safe='') + '/environments/prepare',

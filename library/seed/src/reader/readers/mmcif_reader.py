@@ -104,6 +104,33 @@ class MmcifReader(Reader):
         for column in ("Cartn_x", "Cartn_y", "Cartn_z", "occupancy", "B_iso_or_equiv"):
             if column in df.columns:
                 df[column] = pd.to_numeric(df[column].replace({"?": None, ".": None}), errors="coerce")
+        # Non-polymer atoms (waters, ions, ligands) leave label_seq_id as a
+        # placeholder.  Structure operators key atoms by residue number, so an
+        # unparseable row would either raise on float() or collapse onto one
+        # bogus residue.  Keep the polymer rows only.
+        seq_key = next(
+            (name for name in df.columns if name in ("label_seq_id", "auth_seq_id")),
+            None,
+        )
+        if seq_key is not None:
+            numbers = pd.to_numeric(df[seq_key].replace({"?": None, ".": None}), errors="coerce")
+            polymer = numbers.notna()
+            if polymer.any():
+                df = df[polymer].reset_index(drop=True)
+        # Structure operators address the temperature factor as ``bfactor``, the
+        # name the PDB reader publishes.  Keep every native atom_site column in
+        # its original order and append the normalised alias instead, because a
+        # missing B-factor must stay usable as NaN rather than raise.
+        if "bfactor" not in df.columns:
+            native = next(
+                (name for name in df.columns if str(name).lower() == "b_iso_or_equiv"),
+                None,
+            )
+            df["bfactor"] = (
+                pd.to_numeric(df[native].replace({"?": None, ".": None}), errors="coerce")
+                if native is not None
+                else float("nan")
+            )
         row_labels = [
             f"{row.get('label_asym_id', '?')}:{row.get('label_seq_id', '?')}:{row.get('label_atom_id', '?')}"
             for _, row in df.iterrows()

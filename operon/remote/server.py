@@ -109,7 +109,19 @@ def pool_snapshot(service):
 
 
 _ENVIRONMENT_JOBS: dict[str, dict] = {}
+# Worker threads live beside the public job records: a thread object inside a
+# job record makes the environments snapshot unserialisable and closes the
+# daemon connection without a framed reply.
+_ENVIRONMENT_THREADS: dict[str, threading.Thread] = {}
 _ENVIRONMENT_LOCK = threading.Lock()
+
+
+def _public_jobs() -> dict:
+    """Copy the running job records without non-JSON bookkeeping."""
+    with _ENVIRONMENT_LOCK:
+        return {name: {key: value for key, value in job.items()
+                       if key in {'id', 'phase', 'started_at'}}
+                for name, job in _ENVIRONMENT_JOBS.items()}
 
 
 def _now_iso() -> str:
@@ -215,7 +227,7 @@ def declared_resources_gate(ready: int, total: int, status: str) -> bool:
     return bool(total) and int(ready) < int(total) and str(status or '') == 'ready'
 
 
-def environment_snapshot(service) -> dict:
+def _compute_snapshot(service) -> dict:
     _SNAPSHOT_SERVICE['service'] = service
     try:
         root, source, plan = _environment_plan(service)
@@ -247,6 +259,12 @@ def environment_snapshot(service) -> dict:
         item['resources_total'] = all_units
         item['resources_ready'] = ready_units
         item['resources_missing'] = missing_names
+        dependency_total = int(item.get('dependency_total') or 0)
+        dependency_installed = int(item.get('dependency_installed') or 0)
+        dependency_ready = dependency_total == 0 or dependency_installed >= dependency_total
+        item['dependency_ready'] = dependency_ready
+        resources_ready = all_units == 0 or ready_units >= all_units
+        item['environment_ready'] = bool(dependency_ready and resources_ready)
         if all_units and ready_units < all_units:
             # Two tiers.  A resource the environment declares itself is part of
             # readiness and flips the status to ``incomplete`` below.  A resource
@@ -260,17 +278,117 @@ def environment_snapshot(service) -> dict:
             item['resources_warning'] = reason
             if not item.get('error'):
                 item['error'] = reason
-            own_ready, own_total, _ = resource_readiness(declared)
-            item['resources_declared_ready'] = own_ready
-            item['resources_declared_total'] = own_total
-            if declared_resources_gate(own_ready, own_total, item.get('status')):
+            item['resources_declared_ready'] = ready_units
+            item['resources_declared_total'] = all_units
+            # 14.8: a shared unit is no exception.  Every environment links its
+            # own copy, so a missing unit makes that environment incomplete.
+            if declared_resources_gate(ready_units, all_units, item.get('status')):
                 item['status'] = 'incomplete'
         elif str(item.get('error') or '').startswith('资源未齐备'):
             # The units arrived; drop the reason an earlier snapshot left behind.
             item['error'] = ''
-    with _ENVIRONMENT_LOCK:
-        running = {name: dict(value) for name, value in _ENVIRONMENT_JOBS.items()}
+    running = _public_jobs()
     return {'root': str(root), 'source': str(source), 'environments': plan, 'running': running}
+
+
+_SNAPSHOT_CACHE: dict[str, dict] = {}
+_SNAPSHOT_LOCK = threading.Lock()
+_SNAPSHOT_REFRESHING: set[str] = set()
+_SNAPSHOT_TTL = 20.0
+# Probing every environment imports every declared dependency; on a loaded
+# host that legitimately costs minutes.  Ordinary RPC keeps a short read
+# timeout, while the snapshot methods wait long enough to finish the probe.
+_RPC_READ_SECONDS = 90.0
+_RPC_SLOW_SECONDS = 600.0
+_RPC_SLOW_METHODS = frozenset({'environments', 'environments_prepare',
+                              'environments_log', 'environments_dependency'})
+
+
+def read_timeout(method) -> float:
+    """Seconds to wait for one RPC reply, by the daemon method."""
+    return _RPC_SLOW_SECONDS if method in _RPC_SLOW_METHODS else _RPC_READ_SECONDS
+
+
+def _snapshot_key(service) -> str:
+    return str(getattr(service, 'root', '') or 'snapshot')
+
+
+def _store_snapshot(key: str, payload: dict) -> None:
+    with _SNAPSHOT_LOCK:
+        _SNAPSHOT_CACHE[key] = {'at': time.monotonic(), 'payload': payload}
+
+
+def _invalidate_snapshot(service) -> None:
+    """Mark the cached snapshot stale without making the next caller wait."""
+    key = _snapshot_key(service)
+    with _SNAPSHOT_LOCK:
+        cached = _SNAPSHOT_CACHE.get(key)
+        if cached is not None:
+            cached['at'] = 0.0
+
+
+def _refresh_snapshot(service, key: str) -> None:
+    """Refresh a stale snapshot in the background; never block the request."""
+    with _SNAPSHOT_LOCK:
+        if key in _SNAPSHOT_REFRESHING:
+            return
+        _SNAPSHOT_REFRESHING.add(key)
+
+    def work() -> None:
+        try:
+            payload = _compute_snapshot(service)
+        except Exception:
+            payload = None
+        finally:
+            with _SNAPSHOT_LOCK:
+                _SNAPSHOT_REFRESHING.discard(key)
+        if payload is not None:
+            _store_snapshot(key, payload)
+
+    threading.Thread(target=work, name='environment-snapshot', daemon=True).start()
+
+
+def _quick_snapshot(service) -> dict:
+    """Return the plan and running jobs without probing any environment.
+
+    Probing dependencies imports every declared package in every environment;
+    on a loaded host that costs minutes, so request paths use this shape and
+    leave the cached snapshot below as the authoritative status view.
+    """
+    try:
+        root, source, plan = _environment_plan(service)
+    except Exception as exc:
+        return {'root': None, 'source': None, 'environments': {}, 'running': {},
+                'error': f'{type(exc).__name__}: {exc}'}
+    running = _public_jobs()
+    return {'root': str(root), 'source': str(source), 'environments': plan, 'running': running}
+
+
+def environment_snapshot(service, *, max_age: float = _SNAPSHOT_TTL) -> dict:
+    """Return the environment snapshot, reusing a recent probe.
+
+    A full snapshot imports every declared dependency, which can take minutes on
+    a busy host and made the remote transport time out before it could enqueue
+    any work.  A cached snapshot is served immediately; a stale one is served as
+    is while a background thread refreshes it.
+    """
+    key = _snapshot_key(service)
+    cached = _SNAPSHOT_CACHE.get(key)
+    now = time.monotonic()
+    if cached is not None and now - float(cached.get('at') or 0.0) < max_age:
+        return cached['payload']
+    if cached is not None:
+        _refresh_snapshot(service, key)
+        return {**cached['payload'], 'stale': True}
+    # Cold cache: a probe imports every declared dependency and can take
+    # minutes on a loaded host, so answer from the plan immediately and fill
+    # the dependency detail in the background.  Waiting here used to outlast
+    # the client's read timeout and surface as ``remote_disconnected``.
+    _refresh_snapshot(service, key)
+    quick = _quick_snapshot(service)
+    # Keep the cold answer out of the cache: the refresh thread owns it, so
+    # a later request does not read a plan-only payload as authoritative.
+    return {**quick, 'pending': True}
 
 
 def environment_log(service, name: str, limit: int = 200) -> dict:
@@ -323,7 +441,8 @@ def environment_dependency(service, payload: dict | None = None) -> dict:
             pass
 
     threading.Thread(target=work, name=f'remote-dependency-{name}', daemon=True).start()
-    return {**environment_snapshot(service),
+    _invalidate_snapshot(service)
+    return {**_quick_snapshot(service),
             'queued': {'kind': kind, 'name': requirement}}
 
 
@@ -336,7 +455,7 @@ def environment_cancel(service, payload: dict | None = None) -> dict:
     name = str(payload.get('name') or '')
     if not name:
         raise ValueError('environments_cancel requires an environment name')
-    snapshot = environment_snapshot(service)
+    snapshot = _quick_snapshot(service)
     root = snapshot.get('root')
     progress = environment_install.read_progress(name, root) or {}
     pid = progress.get('pid')
@@ -350,7 +469,8 @@ def environment_cancel(service, payload: dict | None = None) -> dict:
     with _ENVIRONMENT_LOCK:
         _ENVIRONMENT_JOBS.pop(name, None)
     environment_install.mark_cancelled(name, root)
-    return {**environment_snapshot(service), 'cancelled': True, 'stopped': stopped}
+    _invalidate_snapshot(service)
+    return {**_quick_snapshot(service), 'cancelled': True, 'stopped': stopped}
 
 
 def environment_retry(service, payload: dict | None = None) -> dict:
@@ -372,16 +492,31 @@ def environment_prepare(service, payload: dict | None = None) -> dict:
     names = payload.get('names') or None
     dependencies = bool(payload.get('dependencies'))
     force = bool(payload.get('force'))
-    snapshot = environment_snapshot(service)
+    # Acknowledge before probing: the full snapshot imports every declared
+    # dependency and can outlive the remote transport timeout, which stranded
+    # preparations the operator had already asked for.  The worker re-reads the
+    # real status itself.
+    snapshot = _quick_snapshot(service)
     if snapshot.get('error'):
         return snapshot
     started = []
+    with _ENVIRONMENT_LOCK:
+        # A worker that already returned must not keep its name reserved: the
+        # bookkeeping used to make a later "prepare" call a silent no-op.
+        for crashed in list(_ENVIRONMENT_JOBS):
+            worker = _ENVIRONMENT_THREADS.get(crashed)
+            if worker is not None and not worker.is_alive():
+                _ENVIRONMENT_JOBS.pop(crashed, None)
+                _ENVIRONMENT_THREADS.pop(crashed, None)
     with _ENVIRONMENT_LOCK:
         for name, entry in (snapshot.get('environments') or {}).items():
             if names is not None and name not in names:
                 continue
             status = (entry or {}).get('status') or ''
-            if not force and not environment_install.needs_preparation(status):
+            explicit = names is not None
+            if not force and not explicit and not environment_install.needs_preparation(status):
+                continue
+            if explicit and not force and status == 'ready':
                 continue
             if name in _ENVIRONMENT_JOBS:
                 continue
@@ -402,9 +537,17 @@ def environment_prepare(service, payload: dict | None = None) -> dict:
         finally:
             with _ENVIRONMENT_LOCK:
                 _ENVIRONMENT_JOBS.pop(name, None)
+                _ENVIRONMENT_THREADS.pop(name, None)
 
+    if started:
+        _invalidate_snapshot(service)
     for name in started:
-        threading.Thread(target=worker, args=(name,), name=f'environment-{name}', daemon=True).start()
+        thread = threading.Thread(target=worker, args=(name,),
+                                  name=f'environment-{name}', daemon=True)
+        with _ENVIRONMENT_LOCK:
+            if name in _ENVIRONMENT_JOBS:
+                _ENVIRONMENT_THREADS[name] = thread
+        thread.start()
     if dependencies:
         affected = []
         for env_name, entry in (snapshot.get('environments') or {}).items():
@@ -421,7 +564,7 @@ def environment_prepare(service, payload: dict | None = None) -> dict:
         if ids:
             threading.Thread(target=repair, name='dependency-repair', daemon=True).start()
     jobs = {name: _ENVIRONMENT_JOBS[name].get('id') for name in started if name in _ENVIRONMENT_JOBS}
-    return {**environment_snapshot(service), 'started': started, 'jobs': jobs,
+    return {**_quick_snapshot(service), 'started': started, 'jobs': jobs,
             'dependencies': dependencies}
 
 
@@ -1113,7 +1256,7 @@ def rpc(workspace, request):
     client = None
     try:
         client = socket.socket(socket.AF_UNIX)
-        client.settimeout(90)
+        client.settimeout(read_timeout(request.get('method')))
         try:
             client.connect(str(address))
         except (FileNotFoundError, ConnectionRefusedError) as exc:
@@ -1323,9 +1466,18 @@ def ensure_daemon(workspace, *, upgrade=False):
                                 details={'phase': 'start', 'retryable': True, 'socket': str(address)})
 
 
+def warm_snapshot(service) -> None:
+    """Probe the environments in the background so the first client is fast."""
+    try:
+        _refresh_snapshot(service, _snapshot_key(service))
+    except Exception:  # noqa: BLE001 - warming must never block startup
+        pass
+
+
 def serve(workspace):
     address = socket_path(workspace)
     service = RemoteService(workspace)
+    warm_snapshot(service)
     address.unlink(missing_ok=True)
     loop = ControlLoop(service.dispatch, limits=limits_from_environment(),
                        on_error=service.record_dispatch_error)

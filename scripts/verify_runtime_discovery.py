@@ -33,7 +33,7 @@ def main():
 
     def probe(env, success=True):
         result = subprocess.run([str(executable), "--check-runtime"], cwd=directory, env=env,
-                                capture_output=True, text=True, encoding="utf-8", timeout=45,
+                                capture_output=True, text=True, errors='replace', encoding="utf-8", timeout=45,
                                 creationflags=subprocess.CREATE_NO_WINDOW)
         if not success:
             assert result.returncode != 0 and result.stderr, result.stdout
@@ -67,7 +67,7 @@ def main():
     checks.append("Registered Conda/venv prefix is discovered with no PATH or activation")
     # Python startup and the exe share the same bootstrap record format.
     child = subprocess.run([sys.executable, "-c", "from operon.runtime import remember_runtime; remember_runtime()"],
-                           cwd=ROOT, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=15)
+                           cwd=ROOT, env=environment, capture_output=True, text=True, errors='replace', encoding="utf-8", timeout=15)
     assert child.returncode == 0, child.stderr
     probe(environment)
     checks.append("Python runtime registration is readable by the relocated desktop host")

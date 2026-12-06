@@ -8,6 +8,7 @@ import numpy as np
 from src.core import Form, ReaderError
 from src.core.numeric import compact_numeric
 from src.reader.base import Reader
+from src.reader.readers._sequencing import open_text
 from src.reader.readers._encoder import get_encoder
 from src.reader.readers._labels import unique_labels
 from src.reader.readers._table_common import read_whitespace
@@ -23,7 +24,7 @@ class MapReader(Reader):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'MapReader',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'reader',
      'title': 'Reader for the four-column PLINK .map format',
      'category': 'Data',
@@ -44,15 +45,17 @@ class MapReader(Reader):
      'extensions': ['.map'],
      'requires_siblings': [],
      'excludes_siblings': [],
-     'handles_compression': False,
-     'file_input': {'dims': ['variant', 'field'], 'labels': {'variant': 'auto', 'field': 'builtin'}}}
+     'handles_compression': True,
+     'file_input': {'dims': ['variant', 'field'], 'labels': {'variant': 'auto', 'field': 'builtin'},
+                   'compression': ['.gz', '.bz2', '.xz']}}
 
 
     def read(self, path: Path, dims: list, labels: dict, **args) -> Form:
         if len(dims) != 2:
             raise ReaderError(f"MAP reader requires exactly two dims, got {dims}")
         variant_dim, field_dim = dims
-        df = read_whitespace(path, ["chrom", "variant", "cm", "bp"], "MAP")
+        with open_text(path) as stream:
+            df = read_whitespace(stream, ["chrom", "variant", "cm", "bp"], "MAP")
         variants = [str(v) for v in df["variant"]]
         data = np.empty((len(df), 3), dtype=np.float64)
         enc = get_encoder((args.get("encoders") or {}).get("chrom", "labelencoder"))

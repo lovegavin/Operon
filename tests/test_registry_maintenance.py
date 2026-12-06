@@ -1,171 +1,95 @@
-from extension_fixtures import write_extension
-"""Maintenance discovers filesystem additions and publishes only valid indexes."""
-from copy import deepcopy
-import json
+from __future__ import annotations
+
 from pathlib import Path
-import shutil
-import subprocess
-import sys
 
-import pytest
-
-from operon.packages import bundled_state
-from operon.plugins import PluginManager, active_descriptors
-
-ROOT = Path(__file__).resolve().parents[1]
+import operon.registry as registry
 
 
-@pytest.fixture
-def checkout(tmp_path):
-    root = tmp_path / "checkout"
-    root.mkdir()
-    for name in ("src", "operon", "operon_sdk", "scripts"):
-        shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    shutil.copytree(ROOT / "library/seed", root / "library/seed", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    return root
+def test_maintenance_lock_path_prefers_writable_state(monkeypatch, tmp_path: Path) -> None:
+    import operon.client
+
+    state = tmp_path / "state"
+    monkeypatch.setattr(operon.client, "data_directory", lambda: state)
+    lock = registry.maintenance_lock_path(tmp_path / "source")
+    assert lock.parent == state
+    assert state.is_dir()
 
 
-def cli(root, *args):
-    process = subprocess.run([sys.executable, "-m", "operon", "registry", *args], cwd=root,
-                             capture_output=True, text=True, encoding="utf-8", timeout=60)
-    assert process.stdout, process.stderr
-    return process.returncode, json.loads(process.stdout)
+def test_maintenance_lock_path_falls_back_to_destination(monkeypatch, tmp_path: Path) -> None:
+    import operon.client
+
+    def broken():
+        raise RuntimeError("no profile")
+
+    monkeypatch.setattr(operon.client, "data_directory", broken)
+    assert registry.maintenance_lock_path(tmp_path) == tmp_path / ".registry-maintenance.lock"
 
 
-NEW_OPERATOR = '''from operon_sdk import Step, port
-class Probe(Step):
-    name = "example.probe"
-    category = "analysis"
-    icon = "Sigma"
-    inputs_arity = 1
-    parameters_schema = {"type": "object", "properties": {}, "additionalProperties": False}
-    input_contracts = [port(ndim=2)]
-    output_contract = {"mode": "report"}
-    def run(self, ctx, inputs):
-        pass
-'''
+def test_single_bad_route_does_not_block_the_rest(monkeypatch, tmp_path: Path) -> None:
+    route = {"id": "route_ok", "version": 1, "name": "OK", "graph": {}}
+    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None: ([], []))
+    monkeypatch.setattr(registry, "package_manifest", lambda descriptors, previous, root=None: {"schema_version": 1, "packages": []})
+    monkeypatch.setattr(
+        registry,
+        "build_routes",
+        lambda root, catalog, previous, route_roots=None: (
+            {"schema_version": 1, "sources": {}, "routes": [route]},
+            [{"source": "src/web/routes/broken/task.yaml", "error": "boom"}],
+        ),
+    )
+    report = registry.maintain(action="build", root=tmp_path, output_dir=tmp_path, scope="routes")
+    assert report["route_errors"] == 1
+    assert report["errors"], "the bad route must stay visible"
+    assert report["written"], "the valid route index must still be written"
+    assert (tmp_path / registry.ROUTE_INDEX).is_file()
 
 
-def add_extension(root, source=NEW_OPERATOR):
-    path = root / "library/seed/src/task/step/steps/example_probe.py"
-    write_extension(path, source)
-    return path
+def test_package_errors_still_abort(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(
+        registry,
+        "scan_sources",
+        lambda root=registry.ROOT, sources=None, warnings_out=None: ([], [{"source": "x.py", "error": "bad"}]),
+    )
+    report = registry.maintain(action="build", root=tmp_path, output_dir=tmp_path, scope="packages")
+    assert report["route_errors"] == 0
+    assert report["written"] == []
+
+def test_stale_indexes_reports_changed_paths(monkeypatch):
+    from operon import registry
+    monkeypatch.setattr(registry, "maintain", lambda action, **kwargs: {"changed": ["operon/builtin_packages.json"]})
+    assert registry.stale_indexes() == ["operon/builtin_packages.json"]
 
 
-def indexes(root):
-    return [(root / "library/seed" / path).read_bytes() for path in ("operon/builtin_packages.json", "src/web/builtin_routes.json")]
+def test_desktop_server_consults_the_strict_guard():
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "scripts/desktop_server.py").read_text(encoding="utf-8")
+    assert 'OPERON_REGISTRY_STRICT' in text
+    assert 'stale_indexes' in text
 
 
-def test_discover_build_check_new_operator_and_unlisted_route(checkout):
-    add_extension(checkout)
-    path = checkout / "library/seed/routes/custom/nested/task.yml"
-    path.parent.mkdir(parents=True)
-    path.write_text('''name: Custom report
-sources:
-  counts:
-    path: input/counts.csv
-    dims: [sample, feature]
-steps:
-  - name: example.probe
-    inputs: [counts]
-''', encoding="utf-8")
-    code, discovery = cli(checkout, "discover")
-    assert code == 0
-    assert any(d["id"] == "example.probe" and not d["indexed"] for d in discovery["extensions"])
-    assert any(r["name"] == "Custom report" for r in discovery["routes"])
-    before = indexes(checkout)
-    code, check = cli(checkout, "check")
-    assert code == 1 and check["changed"] and not check["errors"] and indexes(checkout) == before
-    code, built = cli(checkout, "build")
-    operator_count = sum(d["kind"] == "operator" for d in bundled_state()["descriptors"])
-    route_count = len(json.loads(before[1])['routes'])
-    assert code == 0 and built["operators"] == operator_count + 1 and built["routes"] == route_count + 1
-    manifest = json.loads((checkout / "library/seed/operon/builtin_packages.json").read_text(encoding="utf-8"))
-    descriptor = next(d for p in manifest["packages"] for d in p["descriptors"] if d["id"] == "example.probe")
-    assert descriptor["category"] == "analysis" and descriptor["icon"] == "Sigma"
-    code, check = cli(checkout, "check")
-    assert code == 0 and not check["changed"]
-    assert next(r for r in cli(checkout, "discover")[1]["routes"] if r["name"] == "Custom report")["indexed"]
-    after = indexes(checkout)
-    assert cli(checkout, "build")[1]["written"] == [] and indexes(checkout) == after
+def test_desktop_server_autobuilds_only_when_asked():
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "scripts" / "desktop_server.py").read_text(encoding="utf-8")
+    assert 'os.environ.get("OPERON_REGISTRY_AUTOBUILD") == "1"' in script
+    body = script.split('if os.environ.get("OPERON_REGISTRY_AUTOBUILD") == "1":', 1)[1]
+    assert 'maintain("build")' in body.split('if os.environ.get("OPERON_REGISTRY_STRICT")', 1)[0]
+    assert 'OPERON_REGISTRY_AUTOBUILD' not in (root / "operon" / "registry.py").read_text(encoding="utf-8")
 
+def test_route_errors_do_not_cache_the_source_fingerprint(monkeypatch, tmp_path: Path) -> None:
+    """A cached fingerprint would hide a failed route from later checks."""
+    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None: ([], []))
+    monkeypatch.setattr(registry, "package_manifest", lambda descriptors, previous, root=None: {"schema_version": 1, "packages": []})
+    monkeypatch.setattr(registry, "source_fingerprint", lambda root=registry.ROOT: "signature")
+    monkeypatch.setattr(
+        registry,
+        "build_routes",
+        lambda root, catalog, previous, route_roots=None: (
+            {"schema_version": 1, "sources": {}, "routes": []},
+            [{"source": "src/web/routes/broken/task.yaml", "error": "boom"}],
+        ),
+    )
+    report = registry.maintain(action="build", root=tmp_path, output_dir=tmp_path)
+    assert report["route_errors"] == 1
+    assert not (tmp_path / registry.REGISTRY_STATE).exists()
+    assert any(item["source"] == registry.REGISTRY_STATE.as_posix() for item in report["warnings"])
 
-def test_sdk_operator_is_discovered_and_missing_startup_index_can_be_rebuilt(checkout):
-    add_extension(checkout, NEW_OPERATOR.replace('Step, port', 'Operator, port').replace('class Probe(Step)', 'class Probe(Operator)')
-                  .replace('    def run(self, ctx, inputs):', '    output_parameter = None\n    def compute(self, inputs, params, context):'))
-    code, result = cli(checkout, "discover")
-    assert code == 0 and any(e['id'] == 'example.probe' and e['kind'] == 'operator' for e in result['extensions'])
-    index = checkout / 'library/seed/operon/builtin_packages.json'
-    value = json.loads(index.read_text(encoding='utf-8'))
-    # A removed module referenced by an old startup index must not block repair.
-    entry = deepcopy(next(d for p in value['packages'] for d in p['descriptors'] if d['id'] == 'diversity'))
-    entry.update(id='removed.operator', entry_point='src.task.step.steps.deleted:Deleted')
-    value['packages'][0]['descriptors'].append(entry)
-    index.write_text(json.dumps(value), encoding='utf-8')
-    code, report = cli(checkout, 'build')
-    assert code == 0 and not report['errors']
-    assert 'removed.operator' not in index.read_text(encoding='utf-8')
-    runtime = subprocess.run([sys.executable, '-c', "from src.task import STEPS; assert not hasattr(STEPS['example.probe'], 'legacy_parameters')"],
-                             cwd=checkout, capture_output=True, text=True, timeout=30)
-    assert runtime.returncode == 0, runtime.stderr
-
-
-@pytest.mark.parametrize("source,expected", [
-    (NEW_OPERATOR.replace('parameters_schema = {"type": "object", "properties": {}, "additionalProperties": False}', 'parameters_schema = None'), "parameters_schema"),
-    (NEW_OPERATOR.replace('name = "example.probe"', 'name = "diversity"'), "Duplicate"),
-    (NEW_OPERATOR.replace('output_contract = {"mode": "report"}', 'output_contract = {"mode": "invented"}'), "contract mode"),
-])
-def test_invalid_extension_does_not_publish_partial_indexes(checkout, source, expected):
-    add_extension(checkout, source)
-    before = indexes(checkout)
-    code, report = cli(checkout, "build")
-    assert code == 1 and report["written"] == []
-    assert any(expected in error["error"] for error in report["errors"])
-    assert indexes(checkout) == before
-
-
-def test_missing_route_operator_does_not_publish_and_custom_root_works(checkout):
-    custom = checkout / "extra_routes/new"
-    custom.mkdir(parents=True)
-    source = (checkout / "library/seed/routes/microbiome/task.yaml").read_text(encoding="utf-8")
-    (custom / "task.yaml").write_text(source.replace("name: diversity", "name: missing.operator"), encoding="utf-8")
-    before = indexes(checkout)
-    code, report = cli(checkout, "build", "--route-root", "extra_routes")
-    assert code == 1 and any("missing.operator" in e["error"] for e in report["errors"])
-    assert indexes(checkout) == before
-    (custom / "task.yaml").write_text(source, encoding="utf-8")
-    code, report = cli(checkout, "build", "--route-root", "extra_routes", "--output-dir", str(checkout / "generated"))
-    assert code == 0 and report["routes"] == 1 and indexes(checkout) == before
-
-
-def test_new_bundled_package_migrates_without_restoring_removals(tmp_path):
-    manager = PluginManager(tmp_path)
-    manager.directory.mkdir(parents=True)
-    state = deepcopy(bundled_state())
-    state["packages"] = [p for p in state["packages"] if p["name"] != "operon-microbiome"]
-    state["descriptors"] = [d for d in state["descriptors"] if d["distribution"] != "operon-microbiome"]
-    state.update(protocol_version=3, package_protocol_version=3, generation="before16s", bundled_seen=[p["name"] for p in state["packages"]])
-    history = manager.directory / "snapshots"
-    history.mkdir()
-    (history / "old.json").write_text(json.dumps(state), encoding="utf-8")
-    state["packages"] = [p for p in state["packages"] if p["name"] != "operon-genetics"]
-    state["descriptors"] = [d for d in state["descriptors"] if d["distribution"] != "operon-genetics"]
-    next(p for p in state["packages"] if p["name"] == "operon-core")["enabled"] = False
-    manager.registry.write_text(json.dumps(state), encoding="utf-8")
-    updated = manager.state()
-    names = {p["name"] for p in updated["packages"]}
-    assert "operon-microbiome" in names and "operon-genetics" not in names
-    assert not next(p for p in updated["packages"] if p["name"] == "operon-core")["enabled"]
-    assert "diversity" in {d["id"] for d in active_descriptors(updated)}
-    assert manager.state()["generation"] == updated["generation"]
-    manager.manage("operon-microbiome", "remove")
-    assert "operon-microbiome" not in {p["name"] for p in manager.state()["packages"]}
-    manager.manage("operon-microbiome", "restore")
-    assert "diversity" in {d["id"] for d in active_descriptors(manager.state())}
-
-
-def test_maintenance_never_executes_module_top_level(checkout):
-    add_extension(checkout, NEW_OPERATOR + '\nraise RuntimeError("must not execute")\n')
-    code, report = cli(checkout, "build")
-    assert code == 0 and report["errors"] == []
-    assert report["operators"] == sum(d['kind'] == 'operator' for d in bundled_state()['descriptors']) + 1

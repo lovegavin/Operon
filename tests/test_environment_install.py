@@ -302,9 +302,9 @@ def test_repair_rewrites_stale_staging_shebangs(tmp_path, monkeypatch):
     result = environment_install.repair('demo')
 
     assert result['rewritten'] == 2
-    expected = f'#!{target}/bin/python'
+    expected = f'#!{target.as_posix()}/bin/python'
     assert top.read_text(encoding='utf-8').splitlines()[0] == expected
-    assert deep.read_text(encoding='utf-8').splitlines()[0] == f'#!{target}/bin/python3'
+    assert deep.read_text(encoding='utf-8').splitlines()[0] == f'#!{target.as_posix()}/bin/python3'
     # a second run is a no-op
     assert environment_install.repair('demo')['rewritten'] == 0
 
@@ -394,7 +394,7 @@ def test_a_promoted_environment_forgets_its_staging_prefix(tmp_path):
 
     assert changed == 1
     assert str(stale) not in wrapper.read_text(encoding='utf-8')
-    assert str(root) in wrapper.read_text(encoding='utf-8')
+    assert root.as_posix() in wrapper.read_text(encoding='utf-8')
     assert str(stale).encode('utf-8') in binary.read_bytes()
 
 
@@ -469,7 +469,8 @@ def test_a_venv_is_rebound_to_the_running_interpreter(tmp_path):
     changed = environment_install.rebind_venv(str(environment))
 
     assert changed
-    assert os.readlink(environment / 'bin' / 'python3.11') == sys.executable
+    bound = str(os.readlink(environment / 'bin' / 'python3.11')).removeprefix('\\\\?\\')
+    assert bound == sys.executable
     assert os.readlink(environment / 'bin' / 'python') == 'python3.11'
     config = (environment / 'pyvenv.cfg').read_text(encoding='utf-8')
     assert 'home = ' + str(pathlib.Path(sys.executable).parent) in config
@@ -530,13 +531,13 @@ def test_a_dead_torch_mirror_falls_back_to_the_interpreter_index(monkeypatch):
 
     def fake_run(command, **kwargs):
         seen.append(list(command))
-        if "--index-url" in command:
+        if "https://mirrors.example.invalid/pypi/simple" in command:
             raise RuntimeError("ERROR: Could not find a version that satisfies the requirement torch==2.3.1")
         return None
 
     monkeypatch.setattr(install, "_run", fake_run)
     entry = {
-        "torch_cuda": True,
+        "torch_cuda": False,
         "torch_version": "2.3.1",
         "torch_index_url": "https://mirrors.example.invalid/pypi/simple",
     }
@@ -546,7 +547,10 @@ def test_a_dead_torch_mirror_falls_back_to_the_interpreter_index(monkeypatch):
     assert len(seen) == 2
     assert "--index-url" in seen[0]
     assert "https://mirrors.example.invalid/pypi/simple" in seen[0]
-    assert "--index-url" not in seen[1]
+    # The declared mirror failed, so the next attempt names a known public index
+    # explicitly instead of relying on the interpreter's implicit default.
+    assert "--index-url" in seen[1]
+    assert "https://mirrors.example.invalid/pypi/simple" not in seen[1]
     assert seen[1][-1] == "torch==2.3.1"
     assert messages and "mirrors.example.invalid" in messages[0]
 

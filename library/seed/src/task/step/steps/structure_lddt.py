@@ -14,6 +14,15 @@ from src.task.step.steps._protein_common import decode_column, residue_labels
 from src.task.step.steps.structure_tm_score import ca_map, match_residues
 
 THRESHOLDS = (0.5, 1.0, 2.0, 4.0)
+
+_STANDARD_RESIDUES = frozenset(
+    {
+        "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
+        "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
+        "MSE", "SEC", "PYL", "UNK",
+        "A", "C", "G", "U", "I", "DA", "DC", "DG", "DT", "DI", "DU", "PSU",
+    }
+)
 STATISTICS = ("lddt", "n_pairs", "n_residues")
 
 
@@ -71,7 +80,7 @@ class StructureLddtStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_lddt",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "lDDT 局部距离差异检验",
         "description": (
@@ -116,8 +125,24 @@ class StructureLddtStep(Step):
             raise StepError(f"structure_lddt: reference_path {path} is not a file")
         reference = read_source(str(path), ["atom", "field"], {"atom": "auto", "field": "builtin"})
         field_dim = str(params.get("field_dim", "field"))
-        mobile_map = ca_map(form, field_dim, str(params.get("model_chains", "")))
-        reference_map = ca_map(reference, field_dim, str(params.get("reference_chains", "")))
+        # lDDT scores residues individually, so the key must keep the chain and
+        # must not treat a ligand atom named C1 as a C-alpha.
+        mobile_map = ca_map(
+            form,
+            field_dim,
+            str(params.get("model_chains", "")),
+            keep_chain=True,
+            allow_c1=False,
+            residues=_STANDARD_RESIDUES,
+        )
+        reference_map = ca_map(
+            reference,
+            field_dim,
+            str(params.get("reference_chains", "")),
+            keep_chain=True,
+            allow_c1=False,
+            residues=_STANDARD_RESIDUES,
+        )
         mobile, target, shared = match_residues(mobile_map, reference_map)
         rows = lddt_table(mobile, target, [str(label) for label in shared], cutoff=float(params.get("inclusion_cutoff", 15.0)))
         values = np.asarray([[row["lddt"], row["n_pairs"]] for row in rows], dtype=np.float32)

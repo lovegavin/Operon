@@ -10,6 +10,8 @@ adapter.
 """
 from __future__ import annotations
 
+import re
+
 import gzip
 import collections
 import hashlib
@@ -17,6 +19,7 @@ import importlib
 import os
 import pathlib
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -196,7 +199,9 @@ def _used_by_map(root: Path, release: dict, probes: list[str]) -> dict[str, list
                     if probe in content:
                         found.setdefault(probe, set()).add(owner)
                 elif any(
-                    probe in line and not line.lstrip().startswith(('import ', 'from '))
+                    probe in line
+                    and not line.lstrip().startswith(('import ', 'from '))
+                    and not re.match(rf'^\s*{re.escape(probe)}\s*=', line)
                     for line in content.splitlines()
                 ):
                     # A lower-case resource id counts when the code mentions it
@@ -210,7 +215,26 @@ def _used_by_map(root: Path, release: dict, probes: list[str]) -> dict[str, list
 
 
 def _environment_map(service) -> dict[str, str]:
-    """Map each operator id to the isolated environment its descriptor declares."""
+    """Map each operator id to the environment the library manifest declares.
+
+    Section 14.9: environments own operators and readers; a descriptor does not
+    name an environment back.  Older libraries only have the per-descriptor
+    field, so that stays a fallback while the manifest has no owner lists.
+    """
+    try:
+        from operon import environments
+        entries = environments.load() or {}
+    except Exception:  # noqa: BLE001
+        entries = {}
+    declared: dict[str, str] = {}
+    for name, entry in entries.items():
+        if not isinstance(entry, dict):
+            continue
+        for field in ('operators', 'readers'):
+            for identifier in entry.get(field) or []:
+                declared[str(identifier)] = str(name)
+    if declared:
+        return declared
     catalog = getattr(service, 'catalog', None) or {}
     found: dict[str, str] = {}
     for entry in list(catalog.get('operators') or []) + list(catalog.get('readers') or []):
@@ -233,6 +257,52 @@ def _declared_environments() -> set[str]:
         return {str(name) for name in environments.load()}
     except Exception:  # noqa: BLE001
         return set()
+
+
+def _manifest_entries() -> dict:
+    """Return the library environment manifest, tolerant of both shapes."""
+
+    try:
+        from operon import environments
+        return dict(environments.load() or {})
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _manifest_field(entry, name: str) -> list:
+    """Read one list field from a manifest entry (mapping or dataclass)."""
+
+    value = entry.get(name) if isinstance(entry, dict) else getattr(entry, name, None)
+    return list(value or ())
+
+
+def _owner_environments() -> dict[str, str]:
+    """Return ``{operator_or_reader: environment}`` from the manifest."""
+
+    owners: dict[str, str] = {}
+    for name, entry in _manifest_entries().items():
+        for field in ('operators', 'readers'):
+            for identifier in _manifest_field(entry, field):
+                owners[str(identifier)] = str(name)
+    return owners
+
+
+def _declaring_environments() -> dict[str, list[str]]:
+    """Return ``{resource_id: [environment, ...]}`` from the forward declarations.
+
+    Section 14.9 makes ``environments.json`` the only place an environment
+    declares what it consumes: a resource must never list its environments.
+    This projection keeps the resource panel informative without letting the
+    resource manifest become an owner.
+    """
+
+    declaring: dict[str, list[str]] = {}
+    for name, entry in _manifest_entries().items():
+        for item in _manifest_field(entry, 'resources'):
+            identifier = item.get('id') if isinstance(item, dict) else item
+            if identifier:
+                declaring.setdefault(str(identifier), []).append(str(name))
+    return declaring
 
 
 def _with_percent(job: dict) -> dict:
@@ -533,6 +603,7 @@ def snapshot(service) -> dict:
     used_by = _used_by_map(root, release, [probe for probe in probes if probe])
     environment_of = _environment_map(service)
     declared = _declared_environments()
+    declaring = _declaring_environments()
     link_roots = _link_roots(common)
     items = []
     for resource in resources.values():
@@ -544,11 +615,19 @@ def snapshot(service) -> dict:
             matched.update(used_by.get(resource.env, ()))
         item['downloads'] = [dict(entry) for entry in resource.downloads]
         item['used_by'] = sorted(matched)
-        owned = {environment_of[name] for name in item['used_by']
-                 if environment_of.get(name)}
-        if resource.id in declared:
-            owned.add(resource.id)
-        owned.update(getattr(resource, 'environments', ()) or ())
+        # Section 14.9: the environment declares the resource, never the other
+        # way around.  ``declaring`` is read from environments.json; the older
+        # fallbacks only run for a library built before the forward fields
+        # existed so an imported legacy tree still renders.
+        if declaring:
+            owned = {str(name) for name in declaring.get(resource.id, ())}
+
+        else:
+            owned = {environment_of[name] for name in item['used_by']
+                     if environment_of.get(name)}
+            if resource.id in declared:
+                owned.add(resource.id)
+            owned.update(getattr(resource, 'environments', ()) or ())
         item['environments'] = sorted(owned)
         item['components'] = [dict(entry) for entry in item.get('components') or ()]
         item['official_root'] = str(getattr(resource, 'link_root', '') or item['id'])
@@ -759,7 +838,8 @@ def _run_after(commands: list, *, root: Path, event, emit, job: dict) -> None:
             continue
         emit("BUILD " + " ".join(argv))
         process = subprocess.Popen(argv, cwd=str(root), stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, text=True, bufsize=1)
+                                   stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                   encoding='utf-8', errors='replace')
         tail: collections.deque[str] = collections.deque(maxlen=8)
         assert process.stdout is not None
         for line in process.stdout:
@@ -786,6 +866,17 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             hasher.update(chunk)
     return hasher.hexdigest()
+
+
+def _open_remote(url: str, offset: int):
+    """Open ``url`` with an optional ``Range`` header for resuming a download."""
+
+    import urllib.request
+
+    headers = {"User-Agent": "operon-resource-download/1.0"}
+    if offset:
+        headers["Range"] = f"bytes={int(offset)}-"
+    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
 
 
 def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, opener) -> dict:
@@ -827,45 +918,147 @@ def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, ope
     if whole_archive and target.is_dir() and any(target.iterdir()) and not overwrite:
         return {"path": relative, "status": "existing", "bytes": 0}
     failures: list[str] = []
+    stall_limit = int(os.environ.get("OPERON_RESOURCE_STALL_SECONDS") or "180")
     for url in candidates:
         hasher = hashlib.sha256()
         written = 0
+        if event.is_set():
+            partial.touch(exist_ok=True)
+            raise _Cancelled("cancelled")
+        offset = partial.stat().st_size if partial.is_file() else 0
+        stalled = [False]
         try:
-            with opener(url, str(entry.get("token_env") or "")) as response, partial.open("wb") as handle:
-                while True:
-                    if event.is_set():
-                        handle.close()
-                        partial.unlink(missing_ok=True)
-                        raise _Cancelled("cancelled")
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    hasher.update(chunk)
-                    handle.write(chunk)
-                    written += len(chunk)
-                    job["bytes"] = int(job.get("completed_bytes") or 0) + written
+            if offset:
+                with partial.open("rb") as prefix:
+                    for block in iter(lambda: prefix.read(8 * 1024 * 1024), b""):
+                        hasher.update(block)
+            token_env = str(entry.get("token_env") or "")
+            try:
+                response_cm = opener(url, token_env, offset)
+            except TypeError:
+                if offset:
+                    response_cm = _open_remote(url, offset)
+                else:
+                    response_cm = opener(url, token_env)
+            with response_cm as response, (partial.open("ab") if offset else partial.open("wb")) as handle:
+                status = int(getattr(response, "status", 200) or 200)
+                if offset and status != 206:
+                    handle.seek(0)
+                    handle.truncate(0)
+                    offset = 0
+                    hasher = hashlib.sha256()
+                progress = [time.monotonic()]
+                stop = threading.Event()
+
+                # A blocking ``read`` cannot see the cancel event, and closing an
+                # ``http.client`` response from another thread can block on its
+                # buffered-reader lock (the read holds it).  Shutting the socket
+                # down is lock-free and makes the pending ``recv`` return
+                # immediately on Windows and POSIX, so cancellation and stall
+                # detection both land without waiting for data.
+                raw = getattr(getattr(response, "fp", None), "raw", None)
+                sock = getattr(raw, "_sock", None)
+
+                def _interrupt() -> None:
+                    if sock is not None:
+                        try:
+                            sock.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
+                        try:
+                            sock.close()
+                        except OSError:
+                            pass
+                    else:
+                        try:
+                            response.close()
+                        except Exception:
+                            pass
+
+                def _watch() -> None:
+                    while not stop.wait(2.0):
+                        if event.is_set():
+                            _interrupt()
+                            return
+                        if stall_limit <= 0:
+                            return
+                        if time.monotonic() - progress[0] > stall_limit:
+                            stalled[0] = True
+                            _interrupt()
+                            return
+
+                guard = threading.Thread(target=_watch, name="resource-stall", daemon=True)
+                guard.start()
+                try:
+                    while True:
+                        if event.is_set():
+                            handle.flush()
+                            raise _Cancelled("cancelled")
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        hasher.update(chunk)
+                        handle.write(chunk)
+                        progress[0] = time.monotonic()
+                        written += len(chunk)
+                        job["bytes"] = int(job.get("completed_bytes") or 0) + offset + written
+                finally:
+                    stop.set()
+                if stalled[0]:
+                    raise ValueError(f"download stalled without receiving bytes: {url}")
+                if event.is_set():
+                    raise _Cancelled("cancelled")
         except _Cancelled:
             raise
         except Exception as error:
+            if event.is_set():
+                raise _Cancelled("cancelled") from error
+            if stalled[0]:
+                raise ValueError(f"download stalled without receiving bytes: {url}") from error
             failures.append(f"{url}: {error}")
-            partial.unlink(missing_ok=True)
             continue
         break
     else:
         raise ValueError(f"download failed for {relative}: " + "; ".join(failures))
+    written += offset
     digest = hasher.hexdigest()
+    if expected_bytes and not whole_archive and written != expected_bytes:
+        # Keep ``.part`` so the next start resumes with ``Range`` instead of
+        # paying for the whole file again.  A server that closes the stream
+        # early (proxy resets, idle timeouts) looks exactly like a normal end
+        # of body here, so this check is what turns it into a retryable error.
+        #
+        # Archives are checked too (14.x/P1-7): a truncated ``.gz`` used to fall
+        # through to extraction, fail with "end-of-stream marker", and get its
+        # partial file discarded, so a retry had to start from zero every time.
+        # Comparing the archive length first keeps the resume path intact.
+        raise ValueError(
+            f"incomplete download for {relative}: got {written} of {expected_bytes} bytes; "
+            f"the partial file is kept, a retry resumes from {written}")
     if archive in {"gz", "gzip"}:
         decompressed = target.with_name(target.name + ".extract")
-        with gzip.open(partial, "rb") as source, decompressed.open("wb") as handle:
-            while True:
-                if event.is_set():
-                    handle.close()
-                    decompressed.unlink(missing_ok=True)
-                    raise _Cancelled("cancelled")
-                chunk = source.read(1024 * 1024)
-                if not chunk:
-                    break
-                handle.write(chunk)
+        try:
+            with gzip.open(partial, "rb") as source, decompressed.open("wb") as handle:
+                while True:
+                    if event.is_set():
+                        handle.close()
+                        decompressed.unlink(missing_ok=True)
+                        raise _Cancelled("cancelled")
+                    chunk = source.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+        except _Cancelled:
+            raise
+        except (EOFError, OSError, gzip.BadGzipFile) as error:
+            # A truncated or corrupt prefix can never be repaired by appending
+            # more bytes, so drop it and fail cleanly instead of retrying the
+            # same broken ``.part`` forever.
+            decompressed.unlink(missing_ok=True)
+            partial.unlink(missing_ok=True)
+            raise ValueError(
+                f"stored archive for {relative} is truncated or corrupt ({error}); "
+                "the partial file was discarded so the next attempt restarts the download") from error
         partial.unlink(missing_ok=True)
         os.replace(decompressed, target)
         return {"path": relative, "status": "extracted", "bytes": target.stat().st_size,
@@ -887,8 +1080,9 @@ def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, ope
             )
         return {"path": relative, "status": "extracted", "bytes": extracted, "archive_bytes": written}
     if expected_bytes and written != expected_bytes:
-        partial.unlink(missing_ok=True)
-        raise ValueError(f"download size mismatch for {relative}: got {written}, expected {expected_bytes}")
+        raise ValueError(
+            f"download size mismatch for {relative}: got {written}, expected {expected_bytes}; "
+            f"the partial file is kept, a retry resumes from {written}")
     if expected_sha and digest != expected_sha:
         partial.unlink(missing_ok=True)
         raise ValueError(f"download sha256 mismatch for {relative}: got {digest}, expected {expected_sha}")
@@ -1054,8 +1248,13 @@ def _prune_tree(root: Path, allowed: set[str] | None, event, emit) -> None:
         if event.is_set():
             return
         if path.is_file():
-            relative = path.relative_to(root.parent).as_posix()
-            if relative not in allowed:
+            # A unit declares its files below the unit directory (``params``),
+            # while the resource declares them below the resource root
+            # (``params/params_model_1.npz``).  Accept either spelling so a
+            # proven archive is not pruned away right after extraction.
+            below_unit = path.relative_to(root).as_posix()
+            below_resource = path.relative_to(root.parent).as_posix()
+            if below_unit not in allowed and below_resource not in allowed:
                 path.unlink(missing_ok=True)
                 removed += 1
         elif path.is_dir() and path != root:
@@ -1238,7 +1437,6 @@ def start(service, name: str, root: str | None = None, overwrite: bool = False,
                     emit(f'RSYNC {spec.get("url")} -> {target}')
                     result = _rsync_fetch(spec, target, event=event, job=job, emit=emit)
                 else:
-                    emit(f'GET {entry.get("url")} -> {entry.get("path")}')
                     result = _download(entry, target, overwrite=overwrite, event=event, job=job,
                                        opener=fetch._open_url)
                 job['files'] += 1
@@ -1300,7 +1498,8 @@ def _rsync_fetch(spec: dict, target: Path, *, event: threading.Event,
     command = [binary, '--archive', '--partial', '--info=progress2', url, str(target)]
     emit('RSYNC ' + ' '.join(command))
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, bufsize=1)
+                               text=True, bufsize=1,
+                               encoding='utf-8', errors='replace')
     try:
         for line in process.stdout:  # type: ignore[union-attr]
             if event.is_set():
@@ -1353,7 +1552,8 @@ def _git_fetch(spec: dict, target: Path, *, event: threading.Event,
     command += [url, str(checkout)]
     emit('GIT ' + ' '.join(command))
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, bufsize=1)
+                               text=True, bufsize=1,
+                               encoding='utf-8', errors='replace')
     try:
         for line in process.stdout:  # type: ignore[union-attr]
             if event.is_set():

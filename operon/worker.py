@@ -9,6 +9,7 @@ from pathlib import Path
 
 from operon.run_log import RunLog  # stdlib only, before engine imports
 from operon.bytecode import io_path
+from operon.job_paths import ensure_run_skeleton, install_write_guard, run_environment
 
 
 def main(argv=None) -> None:
@@ -19,11 +20,26 @@ def main(argv=None) -> None:
     parser.add_argument("--process-memory-mb", type=float, help="RSS admission limit in MiB")
     parser.add_argument("--disk-mb", type=float, help="Run-local spill quota in MiB")
     parser.add_argument("--output", type=Path, help="Result directory (defaults to the task directory)")
+    parser.add_argument("--run-dir", type=Path, help="Run directory owning graphs/, results/, work/, reports/, figures/")
     parser.add_argument("--cache-dir", help="Spill parent directory")
     parser.add_argument("--no-auto-spill", action="store_true")
     args = parser.parse_args(argv)
     task_dir = args.task_dir.resolve()
     out_dir = args.output.resolve() if args.output else task_dir / "output"
+    run_dir = args.run_dir.resolve() if args.run_dir else out_dir.parent
+    run_paths = ensure_run_skeleton(run_dir)
+    if not args.check:
+        # The engine's own bridge scratch (``envbridge-*``) lives in the job
+        # temp directory, which is not the results run directory; allow the
+        # inherited temp roots so legitimate scratch writes are not refused.
+        scratch = tuple(os.environ.get(name) for name in ('TEMP', 'TMP', 'TMPDIR'))
+        install_write_guard(run_dir, allow=scratch)
+        for name, value in run_environment(run_dir).items():
+            os.environ.setdefault(name, value)
+        try:
+            os.chdir(run_paths["work_dir"])
+        except OSError:
+            pass
     if args.check:
         import json
         from src.task.manifest import load_manifest

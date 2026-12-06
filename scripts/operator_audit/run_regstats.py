@@ -7,7 +7,7 @@ for d in sorted(base.iterdir()):
     if not d.is_dir(): continue
     cmd=[sys.executable, str(repo/'scripts/run.py'), str(d)] + (['--check'] if mode=='check' else [])
     try:
-        p=subprocess.run(cmd,cwd=repo,env=env,capture_output=True,text=True,timeout=120)
+        p=subprocess.run(cmd,cwd=repo,env=env,capture_output=True,text=True,errors='replace',timeout=120)
         results.append((d.name,p.returncode,(p.stdout+p.stderr).strip().splitlines()[-1] if (p.stdout+p.stderr).strip() else ''))
     except subprocess.TimeoutExpired:
         results.append((d.name,124,'TIMEOUT'))

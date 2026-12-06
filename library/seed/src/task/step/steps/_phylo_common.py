@@ -202,11 +202,17 @@ def unifrac_matrix(
     length: np.ndarray,
     weighted: bool = False,
     totals: np.ndarray | None = None,
+    normalized: bool = True,
 ) -> np.ndarray:
     """Pairwise UniFrac distances between the rows of ``by_node``.
 
     ``by_node`` repeats every count at each ancestor, so weighted UniFrac
     must divide by the original per-sample totals, never by a row sum.
+
+    Weighted UniFrac is normalised exactly as Lozupone et al. (2007) define it,
+    ``sum L|p - q| / sum L(p + q)``, so every pairwise distance lies in [0, 1].
+    ``normalized=False`` returns the raw branch fraction ``sum L|p - q|``
+    (the legacy, unbounded definition) for explicit side-by-side comparison.
     """
     n = by_node.shape[0]
     if n == 0:
@@ -223,7 +229,12 @@ def unifrac_matrix(
         proportions[nonzero] = by_node[nonzero] / totals[nonzero, None]
         for i in range(n):
             for j in range(i + 1, n):
-                value = float(np.sum(length * np.abs(proportions[i] - proportions[j])))
+                numerator = float(np.sum(length * np.abs(proportions[i] - proportions[j])))
+                if normalized:
+                    denominator = float(np.sum(length * (proportions[i] + proportions[j])))
+                    value = 0.0 if denominator <= 0.0 else numerator / denominator
+                else:
+                    value = numerator
                 out[i, j] = out[j, i] = value
         return out
     present = by_node > 0

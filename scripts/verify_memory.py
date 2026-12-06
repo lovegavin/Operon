@@ -50,7 +50,7 @@ def main():
 
     def execute(mode):
         result = subprocess.run([sys.executable, str(ROOT / "scripts" / "run.py"), str(tasks[mode])],
-                                cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8")
+                                cwd=ROOT, env=env, capture_output=True, text=True, errors='replace', encoding="utf-8")
         log = tasks[mode] / "cli.log"
         log.write_text(result.stdout + result.stderr, encoding="utf-8")
         if result.returncode:

@@ -35,7 +35,28 @@
     },
     "output": {
       "type": "string",
-      "title": "Output name"
+      "title": "Output name",
+      "description": "Name of the normalised weighted UniFrac distance matrix (samples x samples)."
+    },
+    "normalization": {
+      "type": "string",
+      "enum": [
+        "total_branch",
+        "none"
+      ],
+      "default": "total_branch",
+      "title": "Normalisation",
+      "description": "total_branch: Lozupone et al. (2007) weighted UniFrac, sum_i L_i |p_i - q_i| / sum_i L_i (p_i + q_i), bounded by [0, 1]. none: legacy unnormalised branch-length distance sum_i L_i |p_i - q_i|, kept only for comparison with older results.",
+      "x-ui-group": "distance",
+      "x-ui-order": 20
+    },
+    "raw_output": {
+      "type": "string",
+      "default": "",
+      "title": "Unnormalised output name",
+      "description": "Optional extra output name. When set, the unnormalised matrix sum_i L_i |p_i - q_i| is written under this name so the normalised and legacy definitions can be compared side by side.",
+      "x-ui-group": "distance",
+      "x-ui-order": 21
     }
   },
   "required": [],

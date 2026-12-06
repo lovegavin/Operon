@@ -15,7 +15,7 @@ out = []
 for i, op in enumerate(ids):
     cmd = [py, "scripts/run.py", str(base / op)] + (["--check"] if mode == "check" else [])
     try:
-        p = subprocess.run(cmd, cwd=str(REPO), env=env, capture_output=True, text=True, timeout=180)
+        p = subprocess.run(cmd, cwd=str(REPO), env=env, capture_output=True, text=True, errors='replace', timeout=180)
         ok = p.returncode == 0
         err = ""
         if not ok:

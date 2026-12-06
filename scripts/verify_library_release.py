@@ -73,6 +73,8 @@ def probe(lock, work):
         assert helper.manifest_path().is_relative_to(profile), str(helper.manifest_path())
         assert {'rfam', 'amrfinder', 'antismash'} <= set(helper.load_resources())
     import pytest
+    import sys
+    sys.path.insert(0, str(work))
     fixtures = work / 'cases/fixtures'
     fixtures.mkdir(exist_ok=True)
     shutil.copyfile(Path(__file__).resolve().parents[1] / 'tests/fixtures/backbone_1bc8_c60_75.pdb',
@@ -179,6 +181,9 @@ def verify(source, bundle, work, forward_minimum=False):
         original = source / 'tests' / filename
         content = original.read_text(encoding='utf-8').replace('src.task.step.steps', namespace)
         (cases / original.name).write_text(content, encoding='utf-8')
+    helper = source / 'tests' / 'port_helpers.py'
+    if helper.is_file():
+        shutil.copyfile(helper, work / 'port_helpers.py')
     lock = work / 'lock.json'
     lock.write_text(json.dumps(state), encoding='utf-8')
     subprocess.run([sys.executable, '-I', str(Path(__file__).resolve()), '--probe', str(lock),

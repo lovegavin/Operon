@@ -30,7 +30,7 @@ class RouteLibrary:
         self.catalog_for = catalog_for or (lambda graph: self.catalog)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(self.directory / ".library.lock")
-        self.saved, self.registered = {}, {}
+        self.saved, self.registered, self.invalid = {}, {}, {}
         self.revision = None
         with self.lock:
             self._reload(force=True)
@@ -40,7 +40,7 @@ class RouteLibrary:
         stamp = revision.read_text(encoding="utf-8") if revision.exists() else ""
         if not force and stamp == self.revision:
             return
-        saved, registered = {}, {}
+        saved, registered, invalid = {}, {}, {}
         # Scan on startup or after a writer changes the revision; ordinary reads
         # check one tiny revision file, without rescanning operator modules.
         for path in self.directory.glob("route_*.json"):
@@ -54,15 +54,16 @@ class RouteLibrary:
                                                read_values(self.directory, item.parameters_file))
                 saved[item.id] = item
             except (ValueError, OSError) as error:
-                raise ValueError(f"无法读取保存的路线，原文件已保留：{path}") from error
+                # One unreadable snapshot must not take the whole service down.
+                invalid[path.name] = str(error)
         index = self.directory / "registry.json"
         if index.exists():
             try:
                 registered = {item.id: item for value in json.loads(index.read_text(encoding="utf-8"))
                               if (item := RouteDefinition.model_validate(value))}
             except (ValueError, OSError, TypeError) as error:
-                raise ValueError(f"路线注册表损坏，原文件已保留：{index}") from error
-        self.saved, self.registered, self.revision = saved, registered, stamp
+                invalid[index.name] = str(error)
+        self.saved, self.registered, self.invalid, self.revision = saved, registered, invalid, stamp
 
     def changed(self):
         atomic_json(self.directory / "revision.json", uuid.uuid4().hex)
@@ -96,6 +97,11 @@ class RouteLibrary:
         with self.lock:
             self._reload()
             return [item.model_dump(mode="json") for item in self.registered.values()]
+
+    def invalid_routes(self):
+        with self.lock:
+            self._reload()
+            return [{"file": name, "error": message} for name, message in sorted(self.invalid.items())]
 
     def get(self, key):
         with self.lock:

@@ -43,7 +43,7 @@ def describe(entry: dict) -> dict:
 def run_imports(python: str, imports: list[str]) -> tuple[int, str, str]:
     script = ";".join(f"import {name}" for name in imports) or "pass"
     command = [python, "-c", script]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+    result = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=300)
     return result.returncode, result.stdout, result.stderr
 
 

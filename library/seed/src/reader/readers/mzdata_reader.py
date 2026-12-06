@@ -6,7 +6,12 @@ from pathlib import Path
 
 from src.core import Form, ReaderError
 from src.reader.base import Reader
-from ._xml20_common import attributes, children, descendants, frame_form, numeric
+from ._xml20_common import attributes, descendants, frame_form, numeric
+
+
+def _norm(text) -> str:
+    """Lower-case and drop every non-alphanumeric character for cv matching."""
+    return "".join(ch for ch in str(text or "").lower() if ch.isalnum())
 
 
 class MzdataReader(Reader):
@@ -18,7 +23,7 @@ class MzdataReader(Reader):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'MzdataReader',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'reader',
      'title': 'MzdataReader',
      'category': 'Data',
@@ -56,7 +61,10 @@ class MzdataReader(Reader):
                 break
             attrs = attributes(spectrum)
             spectrum_id = attrs.get("id") or f"spectrum:{len(records)}"
-            instrument = next(iter(children(spectrum, "spectrumInstrument")), None)
+            # mzData 1.05 nests spectrumInstrument under spectrumDesc/spectrumSettings,
+            # so a direct-children lookup finds nothing and every instrument field
+            # silently degrades to NaN/0.
+            instrument = next(iter(descendants(spectrum, "spectrumInstrument")), None)
             iattrs = attributes(instrument) if instrument is not None else {}
             retention = float("nan")
             base_peak = float("nan")
@@ -65,22 +73,28 @@ class MzdataReader(Reader):
             polarity = ""
             for param in descendants(spectrum, "cvParam"):
                 pattrs = attributes(param)
-                name = str(pattrs.get("name", "")).lower()
+                # mzData 1.05 writes compact accession names ("TimeInSeconds",
+                # "Polarity") while other writers spell them with spaces, so
+                # normalise before matching keywords.
+                name = _norm(pattrs.get("name", ""))
                 value = pattrs.get("value")
-                if "time in minutes" in name:
+                accession = str(pattrs.get("accession", ""))
+                if "timeinminutes" in name:
                     retention = numeric(value) * 60.0
-                elif "time in seconds" in name or name == "time":
+                elif "timeinseconds" in name or name == "time":
                     retention = numeric(value)
-                elif "base peak intensity" in name:
+                elif "basepeakintensity" in name:
                     base_peak = numeric(value)
-                elif "total ion current" in name:
+                elif "totalioncurrent" in name:
                     total_ion = numeric(value)
-                elif "number of peaks" in name:
+                elif "numberofpeaks" in name or "noofpeaks" in name:
                     n_peaks = numeric(value)
-                elif "positive" in name:
-                    polarity = "positive"
-                elif "negative" in name:
-                    polarity = "negative"
+                elif "polarity" in name or accession in ("MS:1000465", "MS:1000130"):
+                    lowered = _norm(value)
+                    if "negative" in lowered:
+                        polarity = "negative"
+                    elif "positive" in lowered:
+                        polarity = "positive"
             precursor_mz = float("nan")
             precursor_charge = float("nan")
             ion = next(iter(descendants(spectrum, "ion")), None)

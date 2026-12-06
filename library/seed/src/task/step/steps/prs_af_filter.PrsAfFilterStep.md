@@ -46,3 +46,18 @@ guidance when extending this operator.
 ## Source
 
 Implementation: `src/task/step/steps/prs_af_filter.py` (`PrsAfFilterStep`).
+
+## Output columns
+
+The output Form keeps all variants that pass both filters (MAF and missing rate), with one
+row per retained variant and four statistic columns:
+
+- `weight` - the harmonised PRS weight (column name from `weight_label`);
+- `maf` - minor-allele frequency from the genotype dosages, `min(af, 1 - af)`;
+- `missing_rate` - fraction of samples whose dosage is missing (`1 - n_called / n_samples`);
+- `drop_reason` - numeric filter code, `0` = kept. The full per-input-variant audit
+  (including dropped variants and its string reasons) is carried in
+  `info['variants']`, and the code map is `info['drop_reason_codes']`.
+
+The retained variant set is unchanged: only variants that pass both thresholds appear as
+rows, so an independent MAF filter still reproduces the same set exactly.

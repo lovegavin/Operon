@@ -202,6 +202,13 @@ def compile_graph(graph: Graph, catalog: dict, root: Path, *, require_files=Fals
             from operon.reader_selection import candidates
             is_exchange = key in graph.runtime.get('exchange_inputs', [])
             readers = [] if is_exchange else candidates(catalog['readers'], path, source.get('reader'), check_siblings=require_files)
+            # A metadata-only file reader (e.g. FileReader) and a typed plugin
+            # reader can both claim the same suffix. Automatic routing must
+            # prefer the typed reader: otherwise every .npy/.h5 input that a
+            # plugin reader was installed for becomes "ambiguous" and cannot run.
+            if readers and not source.get('reader'):
+                from operon.reader_selection import prefer_typed
+                readers = prefer_typed(readers)
             if not is_exchange and source.get('reader') and not readers:
                 raise GraphError(f"Selected Reader {source['reader']} cannot read the file compression or required companions are missing", key)
             if require_files and not is_exchange and len(readers) != 1:

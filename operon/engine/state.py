@@ -832,11 +832,9 @@ class StateStore:
                      _json(ResourceRequest.from_json(unit.get('requirement')).to_json()),
                      unit.get('capability', 'legacy-sequential'), unit.get('group'),
                      initial, int(unit.get('retry_limit', 1)), stamp, stamp))
-            self.connection.execute(
-                'INSERT OR IGNORE INTO outbox(id, attempt_id, run_id, command, payload_json, state, created_at, updated_at) '
-                'VALUES(?,?,?,?,?,?,?,?)',
-                (f'dispatch:{run["id"]}', None, run['id'], 'dispatch',
-                 _json({'run_id': run['id']}), 'pending', stamp, stamp))
+            # A submission needs no outbox row: the run row is the durable record and the
+            # coordinator polls ready units directly.  Older builds enqueued a 'dispatch'
+            # command here that nothing drained, which left permanent retry churn.
             self._event('run_submitted', principal=principal, workspace_id=run['workspace_id'], run_id=run['id'],
                         revision=1, payload={'plan_key': run['plan_key'], 'operation': operation,
                                              'request_id': key})

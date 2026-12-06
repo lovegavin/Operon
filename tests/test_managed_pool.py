@@ -229,7 +229,7 @@ from src.web.models import Graph
 from src.web.service import Settings
 root=Path(sys.argv[1])
 app=Application(Settings(root,root/'.studio',root/'ui',code_root=Path(sys.argv[2])))
-job=app.service.launch(Graph.model_validate_json(Path(sys.argv[3]).read_text()),request_id='child')
+job=app.service.launch(Graph.model_validate_json(Path(sys.argv[3]).read_text(encoding='utf-8')),request_id='child')
 Path(sys.argv[4]).write_text(json.dumps({'id':job['id']}))
 os._exit(0)
 '''
@@ -334,7 +334,7 @@ from src.web.service import Settings
 sys.stdin.readline()
 root=Path(sys.argv[1])
 app=Application(Settings(root,root/'.studio',root/'ui',code_root=Path(sys.argv[2])))
-job=app.jobs.launch(Graph.model_validate_json(Path(sys.argv[3]).read_text()))
+job=app.jobs.launch(Graph.model_validate_json(Path(sys.argv[3]).read_text(encoding='utf-8')))
 Path(sys.argv[4]).write_text(json.dumps({'id':job['id'],'owner':app.service.pool_client.record['owner']}))
 time.sleep(120)
 '''

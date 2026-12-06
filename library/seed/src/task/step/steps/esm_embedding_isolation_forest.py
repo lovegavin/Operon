@@ -41,7 +41,7 @@ class EsmEmbeddingIsolationForestStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "esm_embedding_isolation_forest",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "Embedding isolation forest",
         "category": "Machine Learning",
@@ -65,14 +65,17 @@ class EsmEmbeddingIsolationForestStep(Step):
         if list(form.dims) != [sample_dim, feature_dim]:
             raise StepError(f"esm_embedding_isolation_forest: expected a [{sample_dim!r}, {feature_dim!r}] embedding form, got {list(form.dims)!r}")
         scores, flags = novelty_scores(np.asarray(form.data, dtype=np.float64), n_estimators=int(params.get("n_estimators", 100)), contamination=float(params.get("contamination", 0.1)), random_state=int(params.get("random_state", 0)))
-        data = np.column_stack([scores, flags.astype(np.float64)]).astype(np.float32)
+        # sklearn predict() returns +1 for inliers and -1 for outliers; expose an
+        # explicit 1 = outlier / 0 = inlier flag so downstream counts are unambiguous.
+        outlier = (flags == -1).astype(np.float64)
+        data = np.column_stack([scores, outlier]).astype(np.float32)
         ctx[params.get("output", "novelty")] = Form(
             data=data,
             dims=["sample", "statistic"],
             labels={"sample": dict(form.labels[sample_dim]), "statistic": {"decision_score": 0, "outlier": 1}},
-            info={"missing_code": np.nan, "n_outliers": int(flags.sum()), "n_samples": int(len(scores)), "contamination": float(params.get("contamination", 0.1)), "n_estimators": int(params.get("n_estimators", 100))},
+            info={"missing_code": np.nan, "n_outliers": int(outlier.sum()), "n_samples": int(len(scores)), "outlier_semantics": "1=outlier, 0=inlier", "contamination": float(params.get("contamination", 0.1)), "n_estimators": int(params.get("n_estimators", 100))},
         )
-        self._export_data = {"n_outliers": int(flags.sum()), "n_samples": int(len(scores))}
+        self._export_data = {"n_outliers": int(outlier.sum()), "n_samples": int(len(scores)), "outlier_semantics": "1=outlier, 0=inlier"}
 
     def export(self, ctx):
         return dict(getattr(self, "_export_data", {}))

@@ -142,31 +142,58 @@ class ChainIndex:
                 return prefixed
         return None
 
-    def map_base(self, chrom, position):
-        """Map one target base; returns (q_name, q_pos, q_strand, chain) or None."""
-        chrom = self.resolve(chrom)
-        items = self.by_chrom.get(chrom)
-        if not items:
-            return None
-        position = int(position)
-        starts = self._starts[chrom]
-        index = int(np.searchsorted(starts, position, side="right")) - 1
-        if index < 0:
-            return None
-        chain = items[index]
-        if position >= chain["t_end"]:
-            return None
+    @staticmethod
+    def _chain_base(chain, position):
+        """Map one base through one chain; None when the base falls in a gap."""
         block = int(np.searchsorted(chain["t_block_starts"], position, side="right")) - 1
         if block < 0:
             return None
         offset = position - int(chain["t_block_starts"][block])
         size = int(chain["sizes"][block])
-        if offset >= size:
+        if offset < 0 or offset >= size:
             return None
         q_position = int(chain["q_block_starts"][block]) + offset
         if chain["q_strand"] == "-":
             q_position = chain["q_size"] - 1 - q_position
         return chain["q_name"], q_position, chain["q_strand"], chain
+
+    def map_base(self, chrom, position):
+        """Map one target base; returns (q_name, q_pos, q_strand, chain) or None.
+
+        Standard UCSC chain semantics: every chain whose aligned blocks contain
+        the base is a candidate and the one with the highest chain score wins,
+        which is also pyliftover's behaviour. Only when no chain aligns the base
+        do we fall back to the older single-chain lookup (scanning back from the
+        last chain that starts before the position).
+        """
+        chrom = self.resolve(chrom)
+        items = self.by_chrom.get(chrom)
+        if not items:
+            return None
+        position = int(position)
+        candidates = []
+        for chain in items:
+            if chain["t_start"] <= position < chain["t_end"]:
+                mapped = self._chain_base(chain, position)
+                if mapped is not None:
+                    candidates.append(mapped)
+        if candidates:
+            return max(
+                candidates,
+                key=lambda item: (item[3]["score"], item[3]["t_start"]),
+            )
+        starts = self._starts[chrom]
+        index = int(np.searchsorted(starts, position, side="right")) - 1
+        while index >= 0:
+            chain = items[index]
+            if position >= chain["t_end"]:
+                index -= 1
+                continue
+            mapped = self._chain_base(chain, position)
+            if mapped is not None:
+                return mapped
+            index -= 1
+        return None
 
     def map_interval(self, chrom, start, end):
         """Map a half-open interval; returns (q_name, q_start, q_end, strand) or None."""
@@ -183,7 +210,7 @@ class ChainIndex:
         last = self.map_base(chrom, end - 1)
         if first is None or last is None:
             return None
-        if first[0] != last[0] or first[3] is not last[3]:
+        if first[0] != last[0] or first[2] != last[2]:
             return None
         low = min(first[1], last[1])
         high = max(first[1], last[1]) + 1

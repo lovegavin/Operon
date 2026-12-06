@@ -8,6 +8,7 @@ from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
+from ._protein_common import ensure_sequence_codes
 from ._sequence_common import decode_sequences
 from .antibody_cdr_kabat import _template_mapping, kabat_regions
 
@@ -151,6 +152,11 @@ _TEMPLATE_KABAT_CODES = (
 )
 
 _STATISTICS = ("kabat_number", "insertion_index", "region_index", "is_cdr")
+# Per-sequence summary used when the input holds more than one VH/VHH sequence.
+_SUMMARY_STATISTICS = ("cdr1_len", "cdr2_len", "cdr3_len", "n_numbered")
+# A complete VH/VHH domain is far longer than this; shorter inputs are
+# reported as partial fragments instead of being given invented CDR boundaries.
+_COMPLETE_DOMAIN_LENGTH = 80
 REGIONS = ("FR1", "CDR1", "FR2", "CDR2", "FR3", "CDR3", "FR4")
 
 
@@ -164,6 +170,52 @@ def _region_lookup(sequence: str) -> tuple[dict[int, int], dict[str, tuple[int, 
         for position in range(start, end + 1):
             lookup[position] = index
     return lookup, spans
+
+
+def _span_length(spans: dict[str, tuple[int, int]], name: str) -> int:
+    """Length in residues of one Kabat region span (inclusive bounds)."""
+    span = spans.get(name)
+    if not span:
+        return 0
+    return max(int(span[1]) - int(span[0]) + 1, 0)
+
+
+def _fragment_rows(sequence: str) -> tuple[list[dict], int]:
+    """Number whatever a short fragment aligns to; never invent CDR spans.
+
+    Residues without a template match keep ``kabat_number = -1`` and an empty
+    ``kabat_code``/``region`` so callers can tell them apart from real hits.
+    """
+
+    cleaned = str(sequence or "").strip().upper()
+    if not cleaned:
+        return [], 0
+    try:
+        numbered, _spans = numbering_rows(cleaned)
+    except StepError:
+        numbered = []
+    by_position = {int(row["position"]): row for row in numbered}
+    rows: list[dict] = []
+    mapped = 0
+    for position, residue in enumerate(cleaned, start=1):
+        row = by_position.get(position)
+        number = int(row["kabat_number"]) if row is not None else -1
+        if number > 0:
+            mapped += 1
+        rows.append(
+            {
+                "position": position,
+                "residue": residue,
+                "kabat_number": number,
+                "insertion_index": int(row["insertion_index"]) if row is not None else -1,
+                "kabat_code": str(row["kabat_code"]) if number > 0 else "",
+                "region_index": int(row["region_index"]) if number > 0 else -1,
+                "region": "",
+                "is_cdr": 0,
+            }
+        )
+    return rows, mapped
+
 
 
 def numbering_rows(
@@ -243,19 +295,11 @@ class AntibodyNumberingKabatStep(Step):
             "inputs": [
                 {
                     "version": 1,
-                    "numeric": True,
-                    "info": {
-                        "representation": {"type": "string", "const": "sequence_codes"},
-                        "alphabet_map": {"type": "object"},
-                        "unknown_code": {"type": "integer"},
-                    },
-                    "dims": [
-                        {"param": "sequence_dim", "default": "sequence"},
-                        {"param": "position_dim", "default": "position"},
-                    ],
+                    "numeric": False,
+                    "info": {},
+                    "dims": [],
                     "labels": [],
                     "parallel": [],
-                    "ndim": 2,
                 }
             ],
             "output": {
@@ -286,18 +330,22 @@ class AntibodyNumberingKabatStep(Step):
         position_dim = str(params.get("position_dim", "position")).strip() or "position"
         out_name = params.get("output", self.name)
 
-        sequences = decode_sequences(inputs[0], sequence_dim, position_dim)
+        form = ensure_sequence_codes(inputs[0], sequence_dim, position_dim)
+        sequences = decode_sequences(form, sequence_dim, position_dim)
         if not sequences:
             raise StepError("antibody_numbering_kabat: the input form has no sequences")
+        ordered = dict(sorted(form.labels[sequence_dim].items(), key=lambda item: item[1]))
+        sequence_names = [str(name) for name in ordered]
         if len(sequences) > 1:
-            raise StepError(
-                "antibody_numbering_kabat: expected exactly one VH/VHH sequence, "
-                f"got {len(sequences)}"
+            self._run_multi_sequence(
+                ctx, out_name, sequence_dim, sequence_names, sequences
             )
+            return
+        if len(sequences[0]) < _COMPLETE_DOMAIN_LENGTH:
+            self._run_fragment(ctx, out_name, sequences[0], sequence_names)
+            return
         rows, spans = numbering_rows(sequences[0])
-        sequence_label = list(
-            dict(sorted(inputs[0].labels[sequence_dim].items(), key=lambda item: item[1]))
-        )[0]
+        sequence_label = sequence_names[0] if sequence_names else "sequence"
         data = np.asarray(
             [
                 (
@@ -323,6 +371,9 @@ class AntibodyNumberingKabatStep(Step):
             info={
                 "sequence": sequences[0],
                 "n_residues": len(rows),
+                "n_numbered": len(rows),
+                "domain_complete": True,
+                "mode": "complete_domain",
                 "kabat_codes": [row["kabat_code"] for row in rows],
                 "residues": [row["residue"] for row in rows],
                 "regions": [row["region"] for row in rows],
@@ -332,12 +383,202 @@ class AntibodyNumberingKabatStep(Step):
         )
         ctx[out_name] = form_out
         self._export_data = {
+            "n_sequences": 1,
             "n_residues": len(rows),
+            "n_numbered": len(rows),
+            "domain_complete": True,
+            "mode": "complete_domain",
             "n_cdr": int(sum(row["is_cdr"] for row in rows)),
             "cdr1": list(spans.get("CDR1", (0, 0))),
             "cdr3": list(spans.get("CDR3", (0, 0))),
+            "cdr1_len": _span_length(spans, "CDR1"),
+            "cdr2_len": _span_length(spans, "CDR2"),
+            "cdr3_len": _span_length(spans, "CDR3"),
+            "output_mode": "per_residue",
         }
         print(f"[{self.name}] numbered {len(rows)} residue(s)")
+
+    def _run_fragment(
+        self,
+        ctx: Context,
+        out_name: str,
+        sequence: str,
+        sequence_names: list[str],
+    ) -> None:
+        """Publish an honest partial-fragment numbering for a short sequence.
+
+        A VH/VHH domain shorter than ``_COMPLETE_DOMAIN_LENGTH`` cannot carry the
+        seven Kabat regions, so no CDR boundary is reported: residues keep
+        whatever template mapping exists and everything else stays unmapped
+        instead of receiving an invented Kabat code.
+        """
+
+        label = sequence_names[0] if sequence_names else "sequence"
+        rows, mapped = _fragment_rows(sequence)
+        data = np.asarray(
+            [
+                (
+                    float(row["kabat_number"]),
+                    float(row["insertion_index"]),
+                    float(row["region_index"]),
+                    float(row["is_cdr"]),
+                )
+                for row in rows
+            ],
+            dtype=np.float32,
+        )
+        position_labels: dict[str, int] = {}
+        for index, row in enumerate(rows):
+            code = str(row["kabat_code"] or "")
+            key = f"{label}:{code}" if code else f"{label}:-{row['position']}"
+            if key in position_labels:
+                key = f"{key}#{index}"
+            position_labels[key] = index
+        form_out = Form(
+            data=data,
+            dims=["position", "statistic"],
+            labels={
+                "position": position_labels,
+                "statistic": {name: index for index, name in enumerate(_STATISTICS)},
+            },
+            info={
+                "sequence": sequence,
+                "n_residues": len(rows),
+                "n_numbered": mapped,
+                "domain_complete": False,
+                "mode": "partial_fragment",
+                "kabat_codes": [row["kabat_code"] for row in rows],
+                "residues": [row["residue"] for row in rows],
+                "regions": [row["region"] for row in rows],
+                "region_spans": {},
+                "cdr_lengths": {"CDR1": None, "CDR2": None, "CDR3": None},
+                "n_cdr": 0,
+            },
+        )
+        ctx[out_name] = form_out
+        self._export_data = {
+            "n_sequences": 1,
+            "n_residues": len(rows),
+            "n_numbered": mapped,
+            "n_cdr": 0,
+            "domain_complete": False,
+            "mode": "partial_fragment",
+            "sequence_length": len(sequence),
+            "cdr1": None,
+            "cdr3": None,
+            "cdr1_len": None,
+            "cdr2_len": None,
+            "cdr3_len": None,
+            "output_mode": "partial_fragment",
+        }
+        print(
+            f"[{self.name}] fragment of {len(sequence)} residue(s): "
+            f"{mapped} position(s) mapped, CDR lengths not reported"
+        )
+
+    def _run_multi_sequence(
+        self,
+        ctx: Context,
+        out_name: str,
+        sequence_dim: str,
+        sequence_names: list[str],
+        sequences: list[str],
+    ) -> None:
+        """Number every input sequence and publish one row of CDR statistics."""
+        rows: list[list[float]] = []
+        spans_per_sequence: dict[str, dict[str, list[int]]] = {}
+        numbered: list[int] = []
+        failed: list[dict] = []
+        fragments: list[str] = []
+        for name, sequence in zip(sequence_names, sequences):
+            if len(sequence) < _COMPLETE_DOMAIN_LENGTH:
+                # Honest degradation: keep the template mapping, never report
+                # CDR lengths for an incomplete domain.
+                residue_rows, mapped = _fragment_rows(sequence)
+                fragments.append(name)
+                spans_per_sequence[name] = {}
+                rows.append(
+                    [float("nan"), float("nan"), float("nan"), float(mapped)]
+                )
+                if mapped:
+                    numbered.append(mapped)
+                continue
+            try:
+                residue_rows, spans = numbering_rows(sequence)
+            except StepError as exc:
+                failed.append({"sequence": name, "reason": str(exc)})
+                spans_per_sequence[name] = {}
+                rows.append([float("nan"), float("nan"), float("nan"), 0.0])
+                continue
+            spans_per_sequence[name] = {
+                region: [int(span[0]), int(span[1])] for region, span in spans.items()
+            }
+            rows.append([
+                float(_span_length(spans, "CDR1")),
+                float(_span_length(spans, "CDR2")),
+                float(_span_length(spans, "CDR3")),
+                float(len(residue_rows)),
+            ])
+            numbered.append(len(residue_rows))
+        if not numbered and not fragments:
+            raise StepError(
+                "antibody_numbering_kabat: none of the "
+                f"{len(sequences)} input sequences align to the Kabat template"
+            )
+        data = np.asarray(rows, dtype=np.float32)
+        form_out = Form(
+            data=data,
+            dims=[sequence_dim, "statistic"],
+            labels={
+                sequence_dim: {
+                    name: index for index, name in enumerate(sequence_names)
+                },
+                "statistic": {
+                    name: index for index, name in enumerate(_SUMMARY_STATISTICS)
+                },
+            },
+            info={
+                "missing_code": np.nan,
+                "output_mode": "per_sequence_summary",
+                "n_sequences": len(sequence_names),
+                "n_numbered_sequences": len(numbered),
+                "region_spans": spans_per_sequence,
+                "failed_sequences": failed,
+                "domain_complete": not fragments,
+                "mode": (
+                    "partial_fragment" if fragments else "per_sequence_summary"
+                ),
+                "partial_sequences": fragments,
+            },
+        )
+        cdr_lengths = {
+            name: (
+                None
+                if name in fragments
+                else {
+                    statistic: rows[index][position]
+                    for position, statistic in enumerate(_SUMMARY_STATISTICS)
+                }
+            )
+            for index, name in enumerate(sequence_names)
+        }
+        ctx[out_name] = form_out
+        self._export_data = {
+            "n_sequences": len(sequence_names),
+            "n_numbered_sequences": len(numbered),
+            "statistics": list(_SUMMARY_STATISTICS),
+            "cdr_lengths": cdr_lengths,
+            "domain_complete": not fragments,
+            "mode": (
+                "partial_fragment" if fragments else "per_sequence_summary"
+            ),
+            "partial_sequences": fragments,
+            "failed_sequences": failed,
+            "output_mode": "per_sequence_summary",
+        }
+        print(
+            f"[{self.name}] numbered {len(numbered)} of {len(sequence_names)} sequence(s)"
+        )
 
     def export(self, ctx: Context) -> dict:
         return getattr(self, "_export_data", {})

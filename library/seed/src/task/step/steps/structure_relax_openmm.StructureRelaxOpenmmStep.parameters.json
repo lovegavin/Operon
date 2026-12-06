@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StructureRelaxOpenmm parameters",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "max_iterations": {"type": "integer", "default": 2000, "minimum": 10},
+    "platform": {"type": "string", "default": "CUDA"},
+    "device": {"type": "string", "default": "0"},
+    "forcefield": {"type": "string", "default": "amber14-all.xml"},
+    "python_executable": {"type": "string", "default": "/public/home/lihj/Operon/managed-v1/environments/alphafold2/bin/python"},
+    "timeout_seconds": {"type": "number", "default": 900},
+    "filename": {"type": "string", "default": "relaxed.pdb", "pattern": "^[A-Za-z0-9._-]+\\.pdb$"},
+    "atom_dim": {"type": "string", "default": "atom"},
+    "field_dim": {"type": "string", "default": "field"},
+    "output": {"type": "string", "default": "relaxed"}
+  },
+  "required": [],
+  "additionalProperties": false
+}

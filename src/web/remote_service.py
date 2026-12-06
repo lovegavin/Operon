@@ -1,9 +1,11 @@
 """Editor-side remote references and on-demand, bounded result transfers."""
 from copy import deepcopy
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -14,6 +16,12 @@ from .storage import atomic_json
 from .service import read_json
 from .source_paths import remote_profile
 from operon.remote.client import SSHConnection, HostKeyRequired, RemoteError
+
+# A connect or install worker that never finishes would otherwise answer every
+# later attempt with 422; older attempts are treated as stale and replaced.
+CONNECT_CEILING = 45 * 60
+# P0-1: automatic retries after the tunnel drops mid-install.
+INSTALL_RETRIES = 4
 
 
 class ConnectionProfile(StrictModel):
@@ -71,21 +79,69 @@ class RemoteManager:
         self.installing = {}
         self.pools = {}
         self.lock = threading.RLock()
+        self.syncing, self._sync_lock = set(), threading.RLock()
+        self._resumed = False
         self._build = None
+        self._build_stamp = None
 
     def invalidate_build(self):
         """Forget the cached identity after the operator library changes."""
         self._build = None
+        self._build_stamp = None
+
+    def _identity_stamp(self, root):
+        """Cheap fingerprint of the files that define the local build identity.
+
+        An upgrade replaces the running code and the operator library in place
+        while this service keeps running.  Caching the identity without a
+        fingerprint shipped the identity of the previous release to the next
+        remote install, which the server then rejected as "the local program
+        changed while preparing".
+        """
+        stamps = []
+        for name in ('operon/__init__.py', 'operon-install.json',
+                     'library/registry.json', 'library/release.json'):
+            try:
+                status = (Path(root)/name).stat()
+                stamps.append((name, status.st_mtime_ns, status.st_size))
+            except OSError:
+                stamps.append((name, 0, 0))
+        return tuple(stamps)
 
     def local_build(self):
         """Identity of the application and operator library this desktop ships."""
-        if self._build is None:
+        try:
+            from operon.build_identity import build_identity
+        except Exception:  # noqa: BLE001 - old checkouts and isolated tests
+            return deepcopy(self._build or {})
+        # The desktop runtime imports `operon` from
+        # runtime/python/Lib/site-packages, so settings.code_root can name that
+        # tree while the installer hashes the version directory.  Provisioning
+        # always uses `application_root()`; hashing the same tree here keeps the
+        # identity recorded at connect time equal to the one install verifies.
+        settings = getattr(self.service, 'settings', None)
+        root = (getattr(settings, 'code_root', None)
+                or getattr(self.service, 'root', None)
+                or getattr(self.service, 'directory', None))
+        if not (Path(root)/'operon'/'__init__.py').is_file():
+            # The desktop runtime imports `operon` from runtime/python/Lib/
+            # site-packages while the installer hashes the version directory,
+            # so fall back to the provisioning helper when the configured root
+            # is not an application tree.  A source checkout keeps its own root.
             try:
-                from operon.build_identity import build_identity
-                root = getattr(self.service.settings, 'code_root', None) or self.service.root
+                from operon.remote.provision import application_root
+                candidate = application_root()
+                if candidate and (Path(candidate)/'operon'/'__init__.py').is_file():
+                    root = candidate
+            except Exception:  # noqa: BLE001 - older deployments without the helper
+                pass
+        stamp = self._identity_stamp(root)
+        if self._build is None or self._build_stamp != stamp:
+            try:
                 self._build = build_identity(root)
-            except Exception:  # noqa: BLE001 - old checkouts and isolated tests
+            except Exception:  # noqa: BLE001 - unreadable or partial installs
                 self._build = {}
+            self._build_stamp = stamp
         return deepcopy(self._build)
 
     def build(self, key):
@@ -177,7 +233,10 @@ class RemoteManager:
     def save(self, value):
         with self.lock:
             profile = ConnectionProfile.model_validate(value).model_dump()
-            key = profile['id'] or uuid.uuid4().hex; profile['id'] = key
+            key = profile['id']
+            if key is None:
+                key = self._reuse_key(profile) or uuid.uuid4().hex
+            profile['id'] = key
             if key in self.connecting:
                 raise RemoteError('连接准备中，请先取消。')
             old = self.state['profiles'].get(key, {})
@@ -188,6 +247,34 @@ class RemoteManager:
                 (self.directory/(key+'.catalog.json')).unlink(missing_ok=True)
             self.state['profiles'][key] = profile; self.persist()
             return {k: v for k, v in profile.items() if k != 'host_key'}
+
+    def _reuse_key(self, profile):
+        """Return the id of a saved profile that describes the same server.
+
+        Saving the same host twice used to append a new profile (one test run
+        created seven records for one machine).  Reusing the identity keeps
+        host keys, connect state and the remote checkout attached to one
+        record instead of silently multiplying them.
+        """
+        signature = (profile['host'], profile['port'], profile['username'],
+                     profile['auth'], profile.get('key_path') or '')
+        for key, saved in self.state['profiles'].items():
+            candidate = (saved.get('host'), saved.get('port'), saved.get('username'),
+                         saved.get('auth'), saved.get('key_path') or '')
+            if candidate != signature:
+                continue
+            if (saved.get('environment') or 'existing') != profile.get('environment'):
+                continue
+            if profile.get('environment') == 'managed':
+                if (saved.get('managed_root') or '') != (profile.get('managed_root') or ''):
+                    continue
+            else:
+                current = (saved.get('app_dir') or '', saved.get('workspace') or '')
+                wanted = (profile.get('app_dir') or '', profile.get('workspace') or '')
+                if current != wanted:
+                    continue
+            return key
+        return None
 
     def trust(self, key, fingerprint):
         with self.lock:
@@ -202,9 +289,21 @@ class RemoteManager:
             raise RemoteError('强制升级只适用于安装 / 升级服务端。')
         with self.lock:
             pending = self.connecting.get(key)
+            if pending is not None and pending.is_set():
+                # 上一次连接已被取消（用户点了取消、界面中止或超时），
+                # 它的线程可能还在 SSH 里等待。残留的已取消事件不应把
+                # 后续每一次“连接”都挡成 422，直接丢掉并重开一次。
+                self.connecting.pop(key, None)
+                pending = None
+            started = float((self.progress.get(key) or {}).get('started') or 0.0)
             if pending is not None:
                 if not install:
-                    raise RemoteError('此服务器正在连接或准备环境。')
+                    # A worker that died between SSH setup and the finally
+                    # block would otherwise answer every later attempt with
+                    # 422 forever.  Treat an attempt older than the install
+                    # ceiling as stale and let this call take over.
+                    if started and time.time() - started < CONNECT_CEILING:
+                        raise RemoteError('此服务器正在连接或准备环境。')
                 # An install is the repair action: it must be able to take over
                 # from a connection that never finished, otherwise a stale
                 # event blocks every later attempt.
@@ -221,7 +320,8 @@ class RemoteManager:
             if stale is not None:
                 stale.set()
             cancel = self.connecting[key] = threading.Event()
-            self.progress[key] = {'running': True, 'lines': [], 'error': ''}
+            self.progress[key] = {'running': True, 'lines': [], 'error': '',
+                                  'started': time.time()}
         def report(message):
             with self.lock:
                 lines = self.progress[key]['lines']
@@ -336,7 +436,25 @@ class RemoteManager:
 
     def _install_worker(self, key, credentials, force):
         try:
-            self.connect(key, credentials, install=True, force=force)
+            # The installer detaches on the server (P0-1): a dropped channel no
+            # longer loses the work, but the first attempt still cannot finish
+            # its handshake.  Retry the same digest-bound install, which resumes
+            # from the marker, instead of leaving a stale server.json behind.
+            attempt = 0
+            while True:
+                try:
+                    self.connect(key, credentials, install=True, force=force)
+                    break
+                except RemoteError as exc:
+                    attempt += 1
+                    if exc.code != 'remote_disconnected' or attempt > INSTALL_RETRIES:
+                        raise
+                    with self.lock:
+                        state = self.progress.setdefault(key, {'lines': []})
+                        state['lines'].append(
+                            f'安装连接中断，服务端仍在继续；第 {attempt} 次自动重试（已完成的步骤会复用）')
+                        del state['lines'][:-60]
+                    time.sleep(min(10 * attempt, 30))
         except HostKeyRequired as exc:
             with self.lock:
                 state = self.progress.setdefault(key, {'lines': []})
@@ -387,6 +505,16 @@ class RemoteManager:
                        (('operator', 'operators'), ('reader', 'readers')) for d in catalog.get(field, [])]
             remote = {'revision': '', 'packages': [{'name': 'older-server', 'enabled': True, 'entries': entries}]}
         result = compare(local, remote, supported=supported)
+        def _entries(document):
+            table = {}
+            for package in document.get('packages') or []:
+                for entry in package.get('entries') or []:
+                    table[f"{entry.get('kind')}:{entry.get('id')}"] = {
+                        'code_sha': entry.get('code_sha'),
+                        'declaration_sha': entry.get('declaration_sha'),
+                    }
+            return table
+        result['inventory'] = {'local': _entries(local), 'remote': _entries(remote)}
         remote_build = remote.get('build') or connection.info.get('build') or {}
         local_build = self.local_build()
         local_library = local_build.get('library') or {}
@@ -402,6 +530,19 @@ class RemoteManager:
                            'remote': remote_build.get('build_id', ''),
                            'matches': same_library,
                            'library_matches': same_library}
+        # The handshake build block can carry a stale library version when the remote
+        # server was upgraded in place; an identical package revision inventory means the
+        # two libraries hold the same code, so do not force a reinstall for that reason.
+        revisions_match = bool(
+            result.get('local_revision') and result.get('remote_revision')
+            and result.get('local_revision') == result.get('remote_revision')
+            and not result.get('missing_count') and not result.get('changed_count'))
+        if revisions_match:
+            same_library = True
+            result['library_matches'] = True
+            result['build'] = {'local': result.get('build', {}).get('local'),
+                               'remote': result.get('build', {}).get('remote'),
+                               'matches': True, 'library_matches': True}
         result['replacement_required'] = bool(result.get('changed_count')) or (bool(remote_build) and not same_library)
         with self.lock:
             if self.connections.get(key) is not connection:
@@ -468,8 +609,30 @@ class RemoteManager:
             self.library_operations[key] = {'status': 'running', 'phase': 'checking', 'error': None}
             worker = threading.Thread(target=self._sync_library, args=(key, connection),
                                       name='operon-library-sync', daemon=True)
+            self._guard_library_operation(key, worker)
             worker.start()
             return deepcopy(self.library_operations[key])
+
+
+    def _guard_library_operation(self, key, worker, timeout=1800.0):
+        """Clear a stuck maintenance lock when the sync worker dies or overruns."""
+        def watch():
+            started = time.monotonic()
+            while worker.is_alive():
+                if time.monotonic() - started > timeout:
+                    with self.lock:
+                        state = self.library_operations.get(key) or {}
+                        if state.get('status') == 'running':
+                            state.update({'status': 'error', 'phase': state.get('phase'),
+                                          'error': '算子库同步超时，已在本地解除维护锁；请重试。'})
+                    return
+                time.sleep(1.0)
+            with self.lock:
+                state = self.library_operations.get(key) or {}
+                if state.get('status') == 'running':
+                    state.update({'status': 'error', 'phase': state.get('phase'),
+                                  'error': state.get('error') or '算子库同步线程意外结束（未写入完成状态）；请重试。'})
+        threading.Thread(target=watch, name='operon-library-guard', daemon=True).start()
 
     def _sync_library(self, key, connection):
         def progress(value):
@@ -727,9 +890,44 @@ class RemoteManager:
         if check.get('replacement_required'):
             raise RemoteError('服务端算子库与本地版本不一致，请先安装 / 升级服务端后再运行。',
                               code='library_replacement_required')
+        inventory = (check.get('inventory') or {}).get('remote') or {}
+        if inventory:
+            catalog_now = self.catalog(graph)
+            wanted = {}
+            for node in graph.nodes:
+                if node.kind == 'operator' and node.operator:
+                    wanted[('operator', node.operator)] = True
+                elif node.kind == 'source' and node.source and node.source.reader:
+                    wanted[('reader', node.source.reader)] = True
+            local_ids = {}
+            for kind, field in (('operator', 'operators'), ('reader', 'readers')):
+                for descriptor in catalog_now.get(field, []):
+                    impl = descriptor.get('implementation') or {}
+                    local_ids[(kind, descriptor['id'])] = {
+                        'code_sha': impl.get('code_sha'),
+                        'declaration_sha': impl.get('declaration_sha'),
+                    }
+            problems = []
+            for kind, name in sorted(wanted):
+                remote_entry = inventory.get(f'{kind}:{name}')
+                if remote_entry is None:
+                    problems.append(f'{kind} {name}: 服务端未安装')
+                    continue
+                local_entry = local_ids.get((kind, name)) or {}
+                for field in ('code_sha', 'declaration_sha'):
+                    expected = local_entry.get(field)
+                    actual = remote_entry.get(field)
+                    if expected and actual and expected != actual:
+                        problems.append(f"{kind} {name}: {field} {actual[:12]} != {expected[:12]}")
+            if problems:
+                detail = '；'.join(problems[:5])
+                more = f'（共 {len(problems)} 项）' if len(problems) > 5 else ''
+                raise RemoteError(f'服务端算子与本地身份不一致：{detail}{more}。请先同步算子库再运行。',
+                                  code='operator_identity_mismatch')
         graph = graph.model_copy(deep=True)
         from operon.pins import graphs
         for part in graphs(graph):
+            self._stage_exchange_inputs(part)
             used = {node.operator for node in part.nodes if node.kind == 'operator'}
             # Readers are keyed by file extension; the server resolves ambiguous
             # companion formats when validating the actual server files.
@@ -755,6 +953,53 @@ class RemoteManager:
                                  input_roots=self.service.settings.input_roots), catalog, self.service.root,
                                  input_roots=self.service.settings.input_roots)
 
+    def _stage_exchange_inputs(self, part):
+        """Upload an exchange input that still lives on this machine.
+
+        ``runtime.exchange_inputs`` marks a source whose file the server already
+        owns.  A client that points one at a local file expects the platform to
+        move it (P0-3), but the exchange area is only a name on the server, so
+        submission used to fail with ``input file unavailable``.  Copy the file
+        into the service directory and let the ordinary input transfer carry it:
+        the declaration is then unnecessary and is dropped.
+        """
+        from operon.planning.models import Source
+        import hashlib as _hashlib
+        import shutil as _shutil
+
+        declared = list(part.runtime.get('exchange_inputs') or [])
+        if not declared:
+            return
+        keep = []
+        for identifier in declared:
+            node = next((item for item in part.nodes if item.id == identifier), None)
+            if node is None or not node.source or not node.source.path:
+                keep.append(identifier)
+                continue
+            raw = str(node.source.path)
+            candidate = Path(raw)
+            if not candidate.is_absolute():
+                candidate = self.service.root / raw
+            if not candidate.is_file():
+                keep.append(identifier)
+                continue
+            digest = _hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]
+            folder = self.service.directory / 'exchange' / 'inputs' / digest
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / candidate.name
+            if not target.is_file() or target.stat().st_size != candidate.stat().st_size:
+                _shutil.copyfile(candidate, target)
+            relative = target.relative_to(self.service.root).as_posix()
+            node.source.path = relative
+            try:
+                node.source.location = {'kind': 'local'}
+            except Exception:  # noqa: BLE001
+                pass
+            contracts = part.runtime.get('exchange_contracts')
+            if isinstance(contracts, dict):
+                contracts.pop(identifier, None)
+        part.runtime['exchange_inputs'] = keep
+
     def wrap_job(self, key, job):
         job = deepcopy(job)
         remote_id = job['id']; local_id = 'ssh-'+key+'-'+remote_id
@@ -768,9 +1013,14 @@ class RemoteManager:
             # Preserve lineage learned from a previous detailed job response.
             job['execution_parent_id'] = parent
         job.update(id=local_id, remote=remote)
-        self.state['jobs'][local_id] = {'profile_id': key, 'job_id': remote_id,
+        entry = self.state['jobs'].get(local_id) or {}
+        entry.update({'profile_id': key, 'job_id': remote_id,
             'summary': {k:job[k] for k in ('id','name','status','created_at','finished_at','error','remote',
-                                          'execution_parent_id') if k in job}}
+                                          'execution_parent_id') if k in job}})
+        entry['checked'] = time.monotonic()
+        if entry.get('sync'):
+            job['sync'] = dict(entry['sync'])
+        self.state['jobs'][local_id] = entry
         return job
 
     def owns(self, key):
@@ -793,11 +1043,20 @@ class RemoteManager:
         with self.lock:
             result = self.wrap_job(key, job)
             self.state['pending'].pop(pending_key, None); self.persist()
+        # A submitted remote job mirrors its whole run directory back to the
+        # originating machine even when no client polls the job status: the
+        # worker waits for a terminal state and then copies the tree.
+        try:
+            self.request_sync(result['id'], watch=True)
+        except Exception:
+            pass
         return result
 
     def job(self, key):
         ref = self.reference(key)
         result = self.wrap_job(ref['profile_id'], self.call(ref['profile_id'], 'job', {'job_id': ref['job_id']}))
+        if str(result.get('status') or '') in self.TERMINAL_JOB_STATES:
+            self.request_sync(key)
         self.persist(); return result
 
     def fetch_output(self, profile, job_id, kind, **fields):
@@ -875,4 +1134,119 @@ class RemoteManager:
         self.persist(); return result
 
     def history(self):
-        return [item['summary'] for item in self.state['jobs'].values()]
+        self.resume_syncs()
+        values = []
+        for item in self.state['jobs'].values():
+            summary = dict(item.get('summary') or {})
+            if item.get('sync'):
+                summary['sync'] = dict(item['sync'])
+            values.append(summary)
+        return values
+
+    TERMINAL_JOB_STATES = frozenset({'complete', 'failed', 'cancelled', 'interrupted', 'recovery_required'})
+
+    def results_dir(self, key):
+        return self.service.directory / 'results' / key
+
+    def run_files(self, key):
+        """List every file of one remote run directory (whole tree)."""
+        ref = self.reference(key)
+        return self.call(ref['profile_id'], 'run_files', {'job_id': ref['job_id']})
+
+    def run_file(self, key, relative):
+        """Resolve one file inside a remote run directory for transfer."""
+        return self._output(key, 'run', path=relative)
+
+    def request_sync(self, key, force=False, watch=False):
+        """Mirror a finished remote job's results into the local workspace."""
+        with self._sync_lock:
+            entry = self.state['jobs'].get(key)
+            if entry is None or key in self.syncing:
+                return
+            if (entry.get('sync') or {}).get('status') == 'done' and not force:
+                return
+            self.syncing.add(key)
+        threading.Thread(target=self._sync_worker, args=(key, force, watch), daemon=True,
+                         name='operon-result-sync').start()
+
+    def resume_syncs(self):
+        with self._sync_lock:
+            if self._resumed:
+                return
+            self._resumed = True
+            entries = [(key, dict(value)) for key, value in self.state['jobs'].items()]
+        for key, entry in entries:
+            status = str((entry.get('summary') or {}).get('status') or '')
+            if status and status not in self.TERMINAL_JOB_STATES:
+                self.request_sync(key, watch=True)
+            elif not entry.get('sync'):
+                self.request_sync(key)
+
+    def _sync_worker(self, key, force, watch):
+        try:
+            deadline = time.monotonic() + (6 * 3600 if watch else 0)
+            while True:
+                entry = self.state['jobs'].get(key)
+                if not entry:
+                    return
+                job = self.wrap_job(entry['profile_id'],
+                                    self.call(entry['profile_id'], 'job', {'job_id': entry['job_id']}))
+                status = str(job.get('status') or '')
+                if status in self.TERMINAL_JOB_STATES:
+                    break
+                if time.monotonic() > deadline:
+                    return
+                time.sleep(10)
+            listing = self.result_files(key)
+            files = listing.get('files') or []
+            root = self.results_dir(key)
+            remote_root = str((listing or {}).get('root') or '')
+            remote_workspace = str((self.state['jobs'].get(key, {}).get('remote') or {}).get('workspace') or '')
+            if remote_root and remote_workspace:
+                try:
+                    relative_root = PurePosixPath(remote_root).relative_to(PurePosixPath(remote_workspace))
+                    root = self.service.root.joinpath(*relative_root.parts)
+                except ValueError:
+                    pass
+            # One run directory is mirrored as a whole: stale local files are
+            # removed first, every remote file is transferred, and sizes are
+            # compared so the local tree can be trusted byte for byte.
+            if root.is_dir():
+                shutil.rmtree(root)
+            root.mkdir(parents=True, exist_ok=True)
+            downloaded = transferred = 0
+            manifest = []
+            for item in files:
+                relative = str(item.get('path') or '')
+                parts = PurePosixPath(relative).parts
+                if not parts or PurePosixPath(relative).is_absolute() or '..' in parts:
+                    continue
+                target = root.joinpath(*parts)
+                size = int(item.get('bytes') or 0)
+                source = self.result_file(key, relative)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+                if target.stat().st_size != size:
+                    raise RemoteError('同步校验失败：%s 字节数不一致。' % relative, code='sync_mismatch')
+                downloaded += 1
+                transferred += size
+                manifest.append({'path': relative, 'bytes': size})
+            records = self.directory / 'sync'
+            records.mkdir(parents=True, exist_ok=True)
+            (records / (key + '.json')).write_text(json.dumps({
+                'job': key, 'root': str(root), 'files': manifest, 'bytes': transferred,
+                'at': datetime.now(timezone.utc).isoformat(timespec='seconds')},
+                ensure_ascii=False, indent=2), encoding='utf-8')
+            self.state['jobs'][key]['sync'] = {
+                'status': 'done', 'files': len(manifest), 'downloaded': downloaded, 'bytes': transferred,
+                'dir': str(root), 'verified': True,
+                'at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+        except Exception as error:  # noqa: BLE001 - a failed mirror must not hide the job
+            if key in self.state['jobs']:
+                self.state['jobs'][key]['sync'] = {
+                    'status': 'failed', 'error': str(error)[:500],
+                    'at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+        finally:
+            with self._sync_lock:
+                self.syncing.discard(key)
+            self.persist()

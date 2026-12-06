@@ -17,6 +17,11 @@ from src.task.runner import run
 from src.web.api import create_app
 from src.web.service import Settings
 
+from operon.environments import resolve
+
+requires_core_environment = pytest.mark.skipif(
+    resolve("core") is None, reason="core environment is not installed")
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/vhh_1mel.pdb"
 
@@ -95,6 +100,7 @@ def _run_interface(tmp_path, **extra):
     return ctx["iface"]
 
 
+@requires_core_environment
 def test_interface_core_is_polymer_only_by_default(tmp_path):
     form = _pdb_form()
     assert "HOH" in set(
@@ -107,6 +113,7 @@ def test_interface_core_is_polymer_only_by_default(tmp_path):
     assert interface.info["n_nonpolymer"] == 33
 
 
+@requires_core_environment
 def test_interface_core_can_include_nonpolymer(tmp_path):
     interface = _run_interface(tmp_path, include_nonpolymer=True)
     assert interface.info["n_interface"] == 99

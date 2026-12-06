@@ -25,8 +25,8 @@ _NUMBER = re.compile(
     r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$|^[+-]?(?:nan|inf)$",
     re.IGNORECASE,
 )
-_FIELDS = ("perplexity", "entropy_bits", "most_likely_prob")
-_STATISTICS = ("perplexity", "entropy_bits", "most_likely_prob")
+_FIELDS = ("perplexity", "positional_perplexity", "entropy_bits", "most_likely_prob")
+_STATISTICS = ("perplexity", "positional_perplexity", "entropy_bits", "most_likely_prob")
 
 
 def parse_native(path: Path) -> str:
@@ -106,6 +106,30 @@ def perplexity_rows(probabilities: np.ndarray) -> list[tuple[float, float, float
         (float(np.exp(value)), float(value / np.log(2.0)), float(row.max()))
         for row, value in zip(probabilities, entropy_nat)
     ]
+
+
+def native_nll(probabilities: np.ndarray, tokens) -> np.ndarray:
+    """Negative log likelihood of the native residue at every position.
+
+    The reported ``perplexity`` column is ``exp(NLL)`` per position and the
+    aggregate ``mean_perplexity`` is ``exp(mean(NLL))`` (the classic native
+    sequence perplexity), not the positional uncertainty ``2**H``.
+    """
+    indices = np.asarray(tokens, dtype=np.int64).reshape(-1)
+    if indices.shape[0] != probabilities.shape[0]:
+        raise StepError(
+            "proteinmpnn_perplexity: {} native tokens for {} positions".format(
+                indices.shape[0], probabilities.shape[0]
+            )
+        )
+    if np.any(indices < 0) or np.any(indices >= len(AA_ORDER)):
+        raise StepError(
+            "proteinmpnn_perplexity: the native sequence contains a non-standard residue token"
+        )
+    chosen = probabilities[np.arange(indices.shape[0]), indices]
+    if np.any(~np.isfinite(chosen)) or np.any(chosen <= 0.0):
+        raise StepError("proteinmpnn_perplexity: the native residue has zero probability")
+    return -np.log(chosen)
 
 
 def most_likely(probabilities: np.ndarray) -> str:
@@ -202,7 +226,8 @@ def run_designer(params: dict, structure: Path, weights: Path | None) -> tuple[s
         length = int(log_p.shape[1])
         native = native_from_tokens(payload, length)
         probabilities = probability_matrix(payload, length)
-        return native, probabilities
+        tokens = np.asarray(payload["S"]).reshape(-1)[:length]
+        return native, probabilities, tokens
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
 
@@ -224,9 +249,10 @@ class ProteinmpnnPerplexityStep(Step):
         "kind": "operator",
         "title": "ProteinMPNN Perplexity",
         "description": (
-            "Computes how uncertain ProteinMPNN is at every designed position. The operator "
-            "runs the official conditional-probability pass and reports the effective number of "
-            "amino-acid choices, the position entropy and the most likely probability."
+            "Scores the native sequence with ProteinMPNN. The operator runs the official "
+            "conditional-probability pass and reports exp(NLL) per position; the mean perplexity "
+            "is exp(mean NLL), the classic native-sequence perplexity. The positional uncertainty "
+            "2**H is kept as a separate column, next to the entropy and the most likely probability."
         ),
         "category": "Machine Learning",
         "icon": "ArrowsDownUp",
@@ -293,10 +319,17 @@ class ProteinmpnnPerplexityStep(Step):
                     "proteinmpnn_perplexity: weights_path '{}' does not exist".format(weights)
                 )
         position_dim = str(params.get("position_dim", "position"))
-        native, probabilities = run_designer(params, structure.resolve(), weights)
+        native, probabilities, tokens = run_designer(params, structure.resolve(), weights)
         rows = perplexity_rows(probabilities)
+        nll = native_nll(probabilities, tokens)
+        statistics = np.asarray(rows, dtype=np.float64)
+        native_perplexity = np.exp(nll)
+        data = np.column_stack(
+            [native_perplexity, statistics[:, 0], statistics[:, 1], statistics[:, 2]]
+        ).astype(np.float32)
+        mean_nll = float(nll.mean()) if len(nll) else 0.0
+        mean_perplexity = float(np.exp(mean_nll))
         labels = {str(index + 1): index for index in range(len(rows))}
-        data = np.asarray(rows, dtype=np.float32)
         output = Form(
             data=data,
             dims=[position_dim, "statistic"],
@@ -308,7 +341,9 @@ class ProteinmpnnPerplexityStep(Step):
                 "chains": str(params.get("chains", "") or ""),
                 "native_sequence": native,
                 "most_likely": most_likely(probabilities),
-                "mean_perplexity": float(data[:, 0].mean()) if len(data) else 0.0,
+                "mean_perplexity": mean_perplexity,
+                "mean_nll_per_residue": mean_nll,
+                "mean_positional_perplexity": float(statistics[:, 0].mean()) if len(rows) else 0.0,
                 "num_positions": len(rows),
                 "AA_ORDER": AA_ORDER,
             },
@@ -321,13 +356,16 @@ class ProteinmpnnPerplexityStep(Step):
             "structure_path": str(structure),
             "model_name": model,
             "num_positions": len(rows),
-            "mean_perplexity": float(data[:, 0].mean()) if len(data) else 0.0,
+            "mean_perplexity": mean_perplexity,
+            "mean_nll_per_residue": mean_nll,
+            "mean_positional_perplexity": float(statistics[:, 0].mean()) if len(rows) else 0.0,
             "native_sequence": native,
             "most_likely": output.info["most_likely"],
         }
         print(
-            "[proteinmpnn_perplexity] {} positions, mean perplexity {:.3f}".format(
-                len(rows), output.info["mean_perplexity"]
+            "[proteinmpnn_perplexity] {} positions, mean native perplexity {:.3f} "
+            "(positional {:.3f})".format(
+                len(rows), mean_perplexity, output.info["mean_positional_perplexity"]
             )
         )
 

@@ -68,7 +68,8 @@ def test_an_install_may_take_over_a_stale_connection() -> None:
     manager.pending_keys = {}
     manager.state = {'profiles': {'srv': {'host': 'h', 'port': 22, 'environment': 'managed'}}}
     manager.directory = __import__('pathlib').Path('.')
-    manager._local_build = lambda: {}
+    manager.local_build = lambda: {}
+    manager.progress = {}
     stale = manager.connecting['srv']
     try:
         manager.connect('srv', {}, install=True)
@@ -86,8 +87,15 @@ def test_a_state_read_survives_a_sharing_violation(monkeypatch, tmp_path) -> Non
 
     calls = {'n': 0}
 
+    import threading
+
     class Flaky:
         def read_text(self, *args, **kwargs):
+            # A result-sync worker started by an earlier test may still merge
+            # the shared state file in the background; only the reader under
+            # test (this thread) should drive the retry counter.
+            if threading.current_thread() is not threading.main_thread():
+                return '{"profiles": {}}'
             calls['n'] += 1
             if calls['n'] <= 2:
                 raise PermissionError(13, 'sharing violation')

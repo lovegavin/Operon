@@ -69,7 +69,7 @@ class StructureMdTicaStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_md_tica",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "kind": "operator",
         "title": "TICA 慢成分分析",
         "description": (

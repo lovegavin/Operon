@@ -102,6 +102,7 @@ class PdbReader(Reader):
                 "atom_name": line[12:16].strip() or "X",
                 "altloc": line[16:17].strip() or "_",
                 "insertion_code": line[26:27].strip() or "_",
+                "record": "HETATM" if is_hetero else "ATOM",
             })
             ids.append(f"atom:{serial}")
         if not rows:

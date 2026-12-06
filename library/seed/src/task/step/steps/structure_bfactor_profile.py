@@ -12,16 +12,32 @@ from src.task.step.steps._protein_common import decode_column, heavy_atom_mask, 
 
 _STATISTICS = ("mean_bfactor", "max_bfactor", "n_atoms")
 
+# The PDB reader publishes ``bfactor``; mmCIF atom_site publishes ``B_iso_or_equiv``.
+_COLUMN_ALIASES = {
+    "bfactor": ("bfactor", "b_iso_or_equiv", "b_factor", "temp_factor", "tempfactor"),
+}
+
 
 def column(form: Form, field_dim: str, name: str) -> np.ndarray:
-    """Return one numeric or decoded string column from a PDB-style form."""
+    """Return one numeric or decoded string column from a PDB-style form.
+
+    The lookup is case-insensitive and accepts the known field aliases: the PDB
+    reader publishes ``bfactor`` while the mmCIF reader keeps the native
+    ``_atom_site.B_iso_or_equiv`` spelling.
+    """
     fields = list(form.dims)
     if len(fields) != 2 or field_dim not in fields:
         raise StepError("structure_bfactor_profile: the structure form must have two dims")
     index = fields.index(field_dim)
-    if name not in form.labels.get(field_dim, {}):
+    labels = form.labels.get(field_dim, {})
+    lowered = {str(label).lower(): int(position) for label, position in labels.items()}
+    position = None
+    for alias in _COLUMN_ALIASES.get(name.lower(), (name.lower(),)):
+        if alias in lowered:
+            position = lowered[alias]
+            break
+    if position is None:
         raise StepError(f"structure_bfactor_profile: the structure form has no '{name}' column")
-    position = form.labels[field_dim][name]
     values = form.data.take(position, axis=index)
     return values
 

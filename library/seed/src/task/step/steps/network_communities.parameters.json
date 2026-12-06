@@ -21,12 +21,14 @@
     },
     "weight_field": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "description": "Optional edge-weight column. With a non-empty value the metrics use the edge weights: non-finite and non-positive weights cannot be traversed and are dropped (counted in the reported n_weights_skipped), self-loops are ignored, duplicate node pairs are summed. The greedy modularity (CNM) optimisation and the reported modularity Q are weighted."
     },
     "resolution": {
       "type": "number",
       "exclusiveMinimum": 0.0,
-      "default": 1.0
+      "default": 1.0,
+      "description": "Resolution parameter of the modularity objective (gamma). 1.0 is the classic Newman-Girvan definition; larger values favour more, smaller communities."
     },
     "node_dim": {
       "type": "string",
@@ -38,7 +40,8 @@
     },
     "output": {
       "type": "string",
-      "default": "communities"
+      "default": "communities",
+      "description": "Name of the node x community assignment table."
     }
   },
   "required": [

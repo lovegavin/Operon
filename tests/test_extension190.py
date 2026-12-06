@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 import json
+import math
 import sys
 
 import numpy as np
@@ -134,7 +135,11 @@ def test_step_output_and_command(tmp_path: Path) -> None:
     form = step._export_data
     assert form["num_positions"] == 2
     assert form["native_sequence"] == "AC"
-    assert form["mean_perplexity"] == pytest.approx(10.5, rel=1e-5)
+    # Main metric is exp(mean NLL) of the native tokens A and C: position 0 is
+    # uniform over 20 residues (NLL = log 20) and position 1 gives C ~ exp(-20)
+    # (NLL ~ 20).  The positional uncertainty 2**H is reported separately.
+    assert form["mean_perplexity"] == pytest.approx(math.exp((math.log(20.0) + 20.0) / 2.0), rel=1e-5)
+    assert form["mean_positional_perplexity"] == pytest.approx(10.5, rel=1e-5)
     captured = json.loads((tmp_path / "captured.json").read_text())
     assert "--conditional_probs_only" in captured["argv"]
     assert captured["cwd"] == str(repo)

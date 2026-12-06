@@ -1,0 +1,70 @@
+"""Start the packaged Operon-verify 5.12.23 backend and confirm readiness.
+
+The desktop server treats stdin EOF as a shutdown request, so the parent keeps a
+pipe open for the lifetime of the child (the harness job is the host).
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(r"D:/Operon Studio/Operon-verify")
+PORT = 49612
+CHILD = ROOT / "current"
+PY = ROOT / "current" / "runtime" / "python" / "python.exe"
+SERVER = ROOT / "current" / "scripts" / "desktop_server.py"
+LOG = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-backend-523.log")
+
+env = dict(os.environ)
+env["OPERON_MAMBA"] = r"D:/Operon Studio/Operon/workspace/tmp/bin/micromamba.exe"
+env["OPERON_CONDA_CHANNELS"] = "https://conda.anaconda.org/conda-forge,https://conda.anaconda.org/bioconda"
+env["PYTHONUTF8"] = "1"
+SCRATCH = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-scratch")
+SCRATCH.mkdir(parents=True, exist_ok=True)
+env["TEMP"] = env["TMP"] = env["TMPDIR"] = str(SCRATCH)
+CACHE = Path(r"D:/Operon Studio/Operon/workspace/tmp/verify-cache")
+CACHE.mkdir(parents=True, exist_ok=True)
+env["PIP_CACHE_DIR"] = str(CACHE / "pip")
+env["XDG_CACHE_HOME"] = str(CACHE)
+env["MPLCONFIGDIR"] = str(CACHE / "matplotlib")
+env["TORCH_HOME"] = str(CACHE / "torch")
+
+stream = open(LOG, "wb", buffering=0)
+proc = subprocess.Popen(
+    [str(PY), "-u", str(SERVER), "--port", str(PORT)],
+    cwd=str(CHILD),
+    stdin=subprocess.PIPE,
+    stdout=stream,
+    stderr=subprocess.STDOUT,
+    env=env,
+)
+print("child", proc.pid, flush=True)
+
+
+def probe():
+    try:
+        with socket.create_connection(("127.0.0.1", PORT), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+deadline = time.monotonic() + 240
+while time.monotonic() < deadline:
+    if proc.poll() is not None:
+        print("child exited", proc.returncode, flush=True)
+        break
+    if probe():
+        print("READY", PORT, flush=True)
+        break
+    time.sleep(2)
+else:
+    print("TIMEOUT waiting for", PORT, flush=True)
+
+print(LOG.read_text(encoding="utf-8", errors="replace")[-4000:], flush=True)
+while proc.poll() is None:
+    time.sleep(30)
+print("child exited", proc.returncode, flush=True)

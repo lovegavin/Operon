@@ -13,7 +13,7 @@ from src.core import FileArtifact, StepError
 from src.task.step.base import Step
 from src.task.step.steps import _port_inputs
 from src.task.step.steps._envpython import environment_python
-from src.task.step.steps._native_results import output_directory, remember_native, result_file
+from src.task.step.steps._native_results import output_directory, remember_native, result_file, step_output_directory
 
 PRESETS = ("monomer", "monomer_casp14", "monomer_ptm", "multimer")
 DEFAULT_PRESET = "monomer_ptm"
@@ -405,11 +405,7 @@ class Alphafold2PredictStep(Step):
         fasta = Path(fasta_value).expanduser()
         if not fasta.is_file():
             raise StepError(f"alphafold2_predict: fasta_path {fasta} is not a file")
-        output_value = str(params.get("output_dir") or "").strip()
-        if not output_value:
-            raise StepError("alphafold2_predict: output_dir is required")
-        output_dir = Path(output_value).expanduser()
-        output_dir.mkdir(parents=True, exist_ok=True)
+        output_dir = step_output_directory(ctx, params, "alphafold2")
         preset = str(params.get("model_preset") or DEFAULT_PRESET)
         if preset not in PRESETS:
             raise StepError(

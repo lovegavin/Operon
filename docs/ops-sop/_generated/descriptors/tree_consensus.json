@@ -1,0 +1,126 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ]
+    }
+   ]
+  },
+  "id": "tree_consensus",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.tree_consensus:TreeConsensusStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "4ddd186a061090bfbd6848c7deb276165f3e6722c3b257f151b2b0e02e21534a",
+  "title": "Tree split consensus",
+  "description": "Support of clades across a set of trees.",
+  "documentation": {
+   "path": "tree_consensus.TreeConsensusStep.md",
+   "sha256": "8271b90a3efd725e9696dee5f8eba0b734a6906c2d430d1dc5c5c6a9371662a6",
+   "summary": "Support of clades across a set of trees.",
+   "sections": [
+    "tree-split-consensus",
+    "purpose"
+   ],
+   "status": "authored",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Phylogenetics",
+  "icon": "tree",
+  "parameters_schema": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "output": {
+     "type": "string"
+    },
+    "row_dim": {
+     "type": "string",
+     "default": "row"
+    },
+    "field_dim": {
+     "type": "string",
+     "default": "field"
+    }
+   },
+   "required": [
+    "row_dim",
+    "field_dim"
+   ]
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "dims": [
+      "row",
+      "field"
+     ],
+     "schema": {
+      "type": "object",
+      "additionalProperties": true
+     }
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "4ddd186a061090bfbd6848c7deb276165f3e6722c3b257f151b2b0e02e21534a"
+  }
+ },
+ "documentation": {
+  "path": "tree_consensus.TreeConsensusStep.md",
+  "sha256": "8271b90a3efd725e9696dee5f8eba0b734a6906c2d430d1dc5c5c6a9371662a6",
+  "summary": "Support of clades across a set of trees.",
+  "sections": [
+   "tree-split-consensus",
+   "purpose",
+   "parameters",
+   "contracts"
+  ],
+  "status": "authored",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "tree-split-consensus": "# Tree split consensus",
+   "purpose": "## Purpose\n\nSupport of clades across a set of trees.\n\nSynthetic data only.",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| output | string | False | — |  |\n| row_dim | string | True | \"row\" |  |\n| field_dim | string | True | \"field\" |  |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"dims\": [\n        \"row\",\n        \"field\"\n      ],\n      \"schema\": {\n        \"type\": \"object\",\n        \"additionalProperties\": true\n      }\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"type\": \"object\",\n      \"additionalProperties\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

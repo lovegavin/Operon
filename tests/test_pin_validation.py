@@ -51,3 +51,38 @@ def test_pin_conflict_keeps_its_error_subclass(monkeypatch):
     assert isinstance(caught.value, CommandError)
     assert caught.value.code == 'pin_conflict'
     assert '未满足的插件版本' in str(caught.value)
+
+
+def test_released_replacement_compares_operator_version_not_package_version():
+    """A bundled package bumped past the operator version still migrates old pins."""
+    import json
+    from pathlib import Path
+
+    from operon import pins
+    from src.web.models import Graph
+
+    root = Path(__file__).resolve().parents[1]
+    history = json.loads((root / 'operon/bundled_history.json').read_text(encoding='utf-8'))
+    package = next(item for item in history['packages']
+                   if 'describe' in item['operators']
+                   and any(release['tag'] == 'v0.5.1' for release in item['releases']))
+    old = package['implementation']
+    current = {
+        'id': 'describe', 'version': '1.0.0', 'origin': 'bundled',
+        'distribution': 'operon-core',
+        'implementation': {**old, 'version': '1.0.4', 'code_sha': 'c' * 64},
+    }
+    graph = Graph.model_validate({
+        'schema_version': 2, 'name': 'pin-probe', 'base_dir': '.',
+        'nodes': [
+            {'id': 'input', 'kind': 'source', 'position': {'x': 0, 'y': 0},
+             'source': {'path': 'input.csv', 'dims': ['sample', 'feature'],
+                        'labels': {'sample': 'auto', 'feature': 'builtin'}}},
+            {'id': 'summary', 'kind': 'operator', 'position': {'x': 1, 'y': 0},
+             'operator': 'describe', 'params': {}},
+        ],
+        'edges': [{'id': 'e1', 'source': 'input', 'target': 'summary'}],
+        'plugin_lock': {'describe': old},
+    })
+    released = pins.released_replacements(graph, {'describe': current})
+    assert released[('describe', pins.identity(old))] == current['implementation']

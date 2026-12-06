@@ -46,6 +46,10 @@ def ca_atoms(form: Form, atom_dim: str, field_dim: str, *,
     return labels, np.asarray([seen[label] for label in labels], dtype=np.float64)
 
 
+STEP_TOLERANCE = 0.5
+SPAN_TOLERANCE = 0.5
+
+
 def helix_runs(
     ca: np.ndarray,
     chains: list[str] | None = None,
@@ -53,12 +57,24 @@ def helix_runs(
     span: float = 3.9,
     wide: float = 6.2,
     min_residues: int = 4,
+    step_tolerance: float = STEP_TOLERANCE,
+    span_tolerance: float = SPAN_TOLERANCE,
 ) -> list[list[int]]:
-    """Detect helical runs inside each chain segment of the CA trace."""
+    """Detect alpha-helical runs inside each chain segment of the CA trace.
+
+    ``span`` is the CA--CA step (3.8--3.9 A) and ``wide`` the CA(i)->CA(i+4)
+    distance (6.2 A), the registry of the C=O(i)...H-N(i+4) backbone hydrogen
+    bond.  A seed needs four consecutive good steps *and* a good i->i+4 span;
+    adjoining seeds are merged.  The former "two consecutive 3.9 A steps" test
+    accepted every trans peptide bond, i.e. extended strands, and produced the
+    bogus 6-run 1UBQ segmentation with negative rise.
+    """
     if chains is None:
         chains = ["A"] * len(ca)
     if len(chains) != len(ca):
         raise StepError("structure_helix_helix_angle: chain labels must match the CA count")
+    if span <= 0.0 or wide <= 0.0 or step_tolerance <= 0.0 or span_tolerance <= 0.0:
+        raise StepError("structure_helix_helix_angle: distance thresholds must be positive")
     segments: list[tuple[int, int]] = []
     start = 0
     for index in range(1, len(ca) + 1):
@@ -67,35 +83,43 @@ def helix_runs(
             start = index
     runs: list[list[int]] = []
     for seg_start, seg_end in segments:
-        run_start: int | None = None
-        for index in range(seg_start, seg_end - 1):
-            step = float(np.linalg.norm(ca[index + 1] - ca[index]))
-            if index + 3 < seg_end:
-                wide_step = float(np.linalg.norm(ca[index + 3] - ca[index]))
+        count = seg_end - seg_start
+        if count < 5:
+            continue
+        segment = ca[seg_start:seg_end]
+        steps = np.linalg.norm(np.diff(segment, axis=0), axis=1)
+        good_step = np.abs(steps - span) <= step_tolerance
+        spans = np.linalg.norm(segment[4:] - segment[:-4], axis=1)
+        merged: list[list[int]] = []
+        for index in range(count - 4):
+            if abs(float(spans[index]) - wide) > span_tolerance:
+                continue
+            if not bool(np.all(good_step[index : index + 4])):
+                continue
+            if merged and index <= merged[-1][1] + 1:
+                merged[-1][1] = max(merged[-1][1], index + 5)
             else:
-                # The i..i+3 test is undefined at the chain end; trust the local step.
-                wide_step = 0.0
-            helical = step < span and wide_step < wide
-            if helical and run_start is None:
-                run_start = index
-            if not helical and run_start is not None:
-                run = list(range(run_start, index + 1))
-                if len(run) >= min_residues:
-                    runs.append(run)
-                run_start = None
-        if run_start is not None:
-            run = list(range(run_start, seg_end))
-            if len(run) >= min_residues:
-                runs.append(run)
+                merged.append([index, index + 5])
+        for first, stop in merged:
+            if stop - first >= min_residues:
+                runs.append(list(range(seg_start + first, seg_start + stop)))
     return runs
 
 
 def helix_axis(points: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+    """Return the centre, the unit end-to-end CA axis and its length.
+
+    The first-to-last CA vector is the axis convention of this operator (and of
+    the audit reference): it needs no SVD and is stable for runs of four or
+    more residues.  PCA axes were the earlier choice and bias the direction of
+    short, bent runs.
+    """
     centre = points.mean(axis=0)
-    _, _, vt = np.linalg.svd(points - centre)
-    axis = vt[0] / np.linalg.norm(vt[0])
-    projected = (points - centre) @ axis
-    return centre, axis, float(projected.max() - projected.min())
+    direction = points[-1] - points[0]
+    length = float(np.linalg.norm(direction))
+    if length <= 1e-9:
+        raise StepError("structure_helix_helix_angle: a helix axis has zero length")
+    return centre, direction / length, length
 
 
 def line_distance(p0: np.ndarray, d0: np.ndarray, p1: np.ndarray, d1: np.ndarray) -> float:
@@ -119,6 +143,8 @@ def pair_rows(ca: np.ndarray, labels: list[str], runs: list[list[int]], *, cutof
             second = ca[runs[right]]
             c0, d0, len0 = helix_axis(first)
             c1, d1, len1 = helix_axis(second)
+            # Acute angle between the two end-to-end CA axes, 0--90 deg: an
+            # antiparallel pair reports the same value as the parallel one.
             angle = float(np.degrees(np.arccos(min(1.0, abs(float(np.dot(d0, d1)))))))
             distance = line_distance(c0, d0, c1, d1)
             spans = [float(np.linalg.norm(ca[a] - ca[b])) for a in runs[left] for b in runs[right]]
@@ -129,8 +155,8 @@ def pair_rows(ca: np.ndarray, labels: list[str], runs: list[list[int]], *, cutof
                     float(distance),
                     float(min(spans)) if spans else 0.0,
                     float(contacts),
-                    float(len0),
-                    float(len1),
+                    float(len(runs[left])),
+                    float(len(runs[right])),
                 ]
             )
     return rows
@@ -149,7 +175,7 @@ class StructureHelixHelixAngleStep(Step):
         "id": "structure_helix_helix_angle",
         "kind": "operator",
         "title": "Helix-helix angle and spacing",
-        "description": "Detect helical runs from CA geometry and report pairwise axis angles, axis distances and inter-helix contact counts.",
+        "description": "Detect alpha helices from the CA(i)->CA(i+4) ~ 6.2 A hydrogen-bond registry and report pairwise angles between the end-to-end CA axes (0-90 deg), axis distances and inter-helix contact counts.",
         "category": "Machine Learning",
         "icon": "ArrowsDownUp",
         "contracts": {

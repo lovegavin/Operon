@@ -11,7 +11,7 @@ from src.core.errors import StepError
 from src.core.forms import Form
 from src.task.step.base import Step
 from src.task.step.steps import _port_inputs
-from src.task.step.steps.structure_md_pca import ca_indices, covariance, kabsch, load_frames
+from src.task.step.steps.structure_md_pca import ca_entries, covariance, kabsch, load_frames
 
 EPS = 1e-3
 
@@ -79,7 +79,7 @@ class StructureMdCommunicationPathStep(Step):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         "protocol_version": 3,
         "id": "structure_md_communication_path",
-        "version": "1.0.0",
+        "version": "1.0.2",
         "kind": "operator",
         "title": "动态通讯路径",
         "description": (
@@ -110,14 +110,22 @@ class StructureMdCommunicationPathStep(Step):
         if len(inputs) > 1:
             params['topology_path'] = _port_inputs.file(inputs[1], params.get('topology_path'), self.name, roles=('topology',))
         frames = load_frames(str(params.get("trajectory_path", "")), "structure_md_communication_path")
-        indices = ca_indices(Path(str(params.get("topology_path", ""))), frames.shape[1], "structure_md_communication_path")
+        indices, residue_numbers, chains = ca_entries(Path(str(params.get("topology_path", ""))), frames.shape[1], "structure_md_communication_path")
         aligned = kabsch(frames[:, indices, :])
-        matrix = covariance(aligned)
+        # Residue-level covariance: one node per CA atom, not per Cartesian
+        # coordinate. Flattening the coordinates (the old covariance helper)
+        # built a 3N x 3N atom-coordinate graph while the nodes were then read
+        # as residue indices, so any path node above N-1 was reported as an
+        # atom index instead of a residue number (FIX-045).
+        deviations = aligned - aligned.mean(axis=0)
+        matrix = np.einsum("tia,tja->ij", deviations, deviations) / max(len(aligned) - 1, 1)
         correlation = dccm(matrix)
         weights = path_weights(correlation, float(params.get("min_correlation", 0.05)))
         source = int(params.get("source", 1)) - 1
         target = int(params.get("target", 2)) - 1
         count = len(indices)
+        if count < 2:
+            raise StepError("structure_md_communication_path: at least two CA atoms are required")
         if not 0 <= source < count or not 0 <= target < count:
             raise StepError(f"structure_md_communication_path: source and target must be between 1 and {count}")
         path, length = shortest_path(weights, source, target)
@@ -125,7 +133,8 @@ class StructureMdCommunicationPathStep(Step):
         rows = []
         labels = {}
         for step, node in enumerate(path):
-            rows.append([float(node + 1), float(weights[path[step - 1], node] if step else 0.0), float(sum(weights[path[k - 1], path[k]] for k in range(1, step + 1)))])
+            residue = residue_numbers[node]
+            rows.append([float(residue), float(weights[path[step - 1], node] if step else 0.0), float(sum(weights[path[k - 1], path[k]] for k in range(1, step + 1)))])
             labels[f"step{step + 1}"] = step
         out = str(params.get("output", "path"))
         ctx[out] = Form(
@@ -135,10 +144,11 @@ class StructureMdCommunicationPathStep(Step):
             info={
                 "n_steps": len(path),
                 "path_length": length,
-                "path_residues": [node + 1 for node in path],
+                "path_residues": [residue_numbers[node] for node in path],
                 "source": source + 1,
                 "target": target + 1,
-                "n_atoms": int(count),
+                "n_residues": int(count),
+                "n_atoms": int(frames.shape[1]),
                 "min_correlation": float(params.get("min_correlation", 0.05)),
                 "scipy_distance": float(scipy_distance),
             },
@@ -146,10 +156,11 @@ class StructureMdCommunicationPathStep(Step):
         self._export_data = {
             "n_steps": len(path),
             "path_length": length,
-            "path_residues": [node + 1 for node in path],
+            "path_residues": [residue_numbers[node] for node in path],
             "source": source + 1,
             "target": target + 1,
-            "n_atoms": int(count),
+            "n_residues": int(count),
+            "n_atoms": int(frames.shape[1]),
         }
 
     def export(self, ctx):

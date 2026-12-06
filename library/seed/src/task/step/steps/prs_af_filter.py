@@ -101,39 +101,69 @@ class PrsAfFilterStep(Step):
             # Drops duplicated labels (the typed reader would rename them instead).
             pass
 
+        extra_columns = ("maf", "missing_rate", "drop_reason")
+        if weight_label in extra_columns:
+            raise StepError(
+                "prs_af_filter: weight_label must not collide with the reserved output "
+                "columns 'maf', 'missing_rate' and 'drop_reason'"
+            )
+
         kept_names = []
-        kept_betas = []
+        kept_rows = []
+        audit_rows = []
         n_missing = 0
         n_rare = 0
         for name, beta in zip(names, betas):
             record = by_label.get(name)
             if record is None:
+                # No genotype record for this weight: the variant cannot be
+                # scored, so it is absent from the retained set.
                 n_missing += 1
+                audit_rows.append({"variant": name, "weight": float(beta), "maf": None,
+                                   "missing_rate": None,
+                                   "drop_reason": "dropped_no_genotype"})
                 continue
             values = prs_utils.dosages(record)
             finite = np.isfinite(values)
+            if finite.size:
+                missing_rate = 1.0 - float(finite.mean())
+            else:
+                missing_rate = 1.0
             if finite.size == 0 or finite.mean() < 1.0 - max_missing:
                 n_missing += 1
+                audit_rows.append({"variant": name, "weight": float(beta), "maf": None,
+                                   "missing_rate": missing_rate,
+                                   "drop_reason": "dropped_missing_rate"})
                 continue
             freq = float(values[finite].mean() / 2.0)
             maf = min(freq, 1.0 - freq)
             if maf < min_maf:
                 n_rare += 1
+                audit_rows.append({"variant": name, "weight": float(beta), "maf": maf,
+                                   "missing_rate": missing_rate,
+                                   "drop_reason": "dropped_maf"})
                 continue
             kept_names.append(name)
-            kept_betas.append(float(beta))
+            kept_rows.append([float(beta), float(maf), float(missing_rate), 0.0])
+            audit_rows.append({"variant": name, "weight": float(beta), "maf": maf,
+                               "missing_rate": missing_rate, "drop_reason": "kept"})
 
         if not kept_names:
             raise StepError("prs_af_filter: no weight passed the frequency/missingness filters")
-        data = np.asarray(kept_betas, dtype=float).reshape(-1, 1)
+        data = np.asarray(kept_rows, dtype=float)
+        stat_labels = [weight_label, "maf", "missing_rate", "drop_reason"]
         form = Form(
             data,
             dims=[variant_dim, stat_dim],
             labels={variant_dim: {name: index for index, name in enumerate(kept_names)},
-                    stat_dim: {weight_label: 0}},
+                    stat_dim: {label: index for index, label in enumerate(stat_labels)}},
             info={"n_input": len(names), "n_kept": len(kept_names),
                   "n_dropped_missing": n_missing, "n_dropped_rare": n_rare,
-                  "min_maf": min_maf, "max_missing_rate": max_missing},
+                  "min_maf": min_maf, "max_missing_rate": max_missing,
+                  "statistic_columns": stat_labels,
+                  "drop_reason_codes": {"0": "kept", "1": "dropped_missing_rate",
+                                        "2": "dropped_maf", "3": "dropped_no_genotype"},
+                  "variants": audit_rows},
         )
         form.validate()
         ctx[out_name] = form
@@ -144,6 +174,7 @@ class PrsAfFilterStep(Step):
             "n_dropped_rare": n_rare,
             "min_maf": min_maf,
             "max_missing_rate": max_missing,
+            "statistic_columns": stat_labels,
         }
 
     def export(self, ctx):

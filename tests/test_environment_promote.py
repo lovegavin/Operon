@@ -41,4 +41,5 @@ def test_activity_signature_tracks_new_files(tmp_path: Path) -> None:
 
 def test_pip_transfer_asks_for_line_progress() -> None:
     assert "--progress-bar" in environment_install.PIP_TRANSFER
-    assert "raw" in environment_install.PIP_TRANSFER
+    # Quiet output: the FIX-093 watchdog watches file growth instead of lines.
+    assert "off" in environment_install.PIP_TRANSFER

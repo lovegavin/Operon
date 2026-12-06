@@ -24,7 +24,7 @@ class EmblReader(Reader):
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
         'protocol_version': 3,
      'id': 'EmblReader',
-     'version': '1.0.0',
+     'version': '1.0.1',
      'kind': 'reader',
      'title': 'EMBL flat-file reader',
      'category': 'Data',
@@ -66,7 +66,11 @@ class EmblReader(Reader):
             elif line.startswith("OS   "):
                 cur["organism"] = (cur["organism"] + " " + line[5:].strip()).strip()
             elif line.startswith("FT   "):
-                cur["features"] += 1
+                # Only feature-key lines start a new feature; qualifier lines
+                # ("FT                   /note=...") and continuations leave
+                # the key column blank and must not be counted.
+                if line[5:21].strip():
+                    cur["features"] += 1
             elif line.startswith("SQ   "):
                 in_sequence = True
             elif line.startswith("//"):

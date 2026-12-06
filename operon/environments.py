@@ -187,8 +187,8 @@ def probe(name: str, imports=None, root=None) -> tuple[bool, str, str]:
     names = imports or entry.get('imports', [])
     script = ';'.join('import ' + module for module in names) or 'pass'
     env = _probe_environment_variables(python)
-    result = subprocess.run([str(python), '-X', 'utf8', '-c', script], capture_output=True, text=True,
-                            encoding='utf-8', errors='replace', timeout=300, env=env, cwd=_probe_cwd(python))
+    result = subprocess.run([str(python), '-X', 'utf8', '-c', script], capture_output=True, text=True, errors='replace',
+                            encoding='utf-8', timeout=300, env=env, cwd=_probe_cwd(python))
     if result.returncode:
         tail = (result.stderr or result.stdout).strip().splitlines()[-1:] or ['import failed']
         return False, str(python), tail[0]
@@ -253,8 +253,9 @@ def code_root() -> Path:
             continue
     candidates.extend(Path(sys.prefix).resolve().parent.glob("code-*"))
     for candidate in candidates:
-        if any(part in {"site-packages", "dist-packages"} for part in candidate.parts):
-            continue
+        # A wheel-only install ships ``operon`` and ``src`` side by side in
+        # site-packages; that layout is the bridge's source tree and must be
+        # accepted. Candidates without ``src/task`` are filtered below.
         if (candidate / "src/task").is_dir() and (candidate / "operon").is_dir():
             return candidate
     raise RuntimeError("cannot locate the Operon source tree for the environment bridge")
@@ -385,12 +386,12 @@ def _relocate_export(export, directory, outputs=None, artifacts_root=None):
 
 def run_step(descriptor: dict, inputs, params: dict, python: Path, *, timeout: int = 3600, paths=(),
              outputs=None, lock=None, tools=None, cancel=None, artifacts_root=None, out_dir=None,
-             exports=None):
+             exports=None, console=None):
     """Execute one step in ``python`` and return (form, export, console tail)."""
     with tempfile.TemporaryDirectory(prefix="envbridge-") as temporary:
         return _run_step(Path(temporary), descriptor, inputs, params, python, timeout=timeout, paths=paths,
                          outputs=outputs, lock=lock, tools=tools, cancel=cancel,
-                         artifacts_root=artifacts_root, out_dir=out_dir, exports=exports)
+                         artifacts_root=artifacts_root, out_dir=out_dir, exports=exports, console=console)
 
 
 def _execute(command, directory, python, paths, *, timeout, tools=None, cancel=None):
@@ -399,14 +400,20 @@ def _execute(command, directory, python, paths, *, timeout, tools=None, cancel=N
     from src.core.errors import StepError
     from .bytecode import executable_path
     env = worker_environment(python, paths, tools)
-    cwd = executable_path(directory)
+    # CreateProcess refuses a current directory beyond MAX_PATH (and also rejects
+    # the extended-length spelling), so a deep bridge scratch directory falls
+    # back to the interpreter's own short directory. The bridge receives the
+    # scratch directory as an absolute argument, so semantics do not change.
+    cwd = str(directory)
+    if os.name == 'nt' and len(cwd) >= 240:
+        cwd = str(Path(python).parent)
     executable = executable_path(python)
     if cancel is None:
-        return subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
-                              executable=executable, errors='replace', timeout=timeout,
+        return subprocess.run(command, capture_output=True, text=True, errors='replace', encoding='utf-8',
+                              executable=executable, timeout=timeout,
                               env=env, cwd=cwd)
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               text=True, encoding='utf-8', errors='replace',
+                               text=True, encoding='utf-8',
                                env=env, cwd=cwd, executable=executable)
     deadline = time.monotonic() + timeout
     while True:
@@ -486,9 +493,10 @@ def worker_environment(python: Path, paths=(), tools=None) -> dict[str, str]:
     return env
 
 
-def _run_step(directory, descriptor, inputs, params, python, *, timeout, paths=(), outputs=None, lock=None, tools=None, cancel=None, artifacts_root=None, out_dir=None, exports=None):
+def _run_step(directory, descriptor, inputs, params, python, *, timeout, paths=(), outputs=None, lock=None, tools=None, cancel=None, artifacts_root=None, out_dir=None, exports=None, console=None):
     from src.core.errors import StepError
-    request = {"entry_point": descriptor["entry_point"], "params": params, "inputs": []}
+    request = {"entry_point": descriptor["entry_point"], "params": params, "inputs": [],
+               "output_name": params.get("output") or descriptor.get("id")}
     if artifacts_root:
         # Files the step publishes must outlive this temporary directory: the pipeline reads
         # them again (export_results copies them out) after the bridge has returned.
@@ -511,6 +519,11 @@ def _run_step(directory, descriptor, inputs, params, python, *, timeout, paths=(
         (directory / "readers.json").write_text(json.dumps(lock), encoding="utf-8")
     command = [str(python), "-m", "operon.env_worker", str(directory)]
     completed = _execute(command, directory, python, paths, timeout=timeout, tools=tools, cancel=cancel)
+    if console is not None and completed.stdout:
+        # The bridge captures the operator's own console output; surface it in
+        # the job console exactly like an in-process step would.
+        console.write(completed.stdout)
+        console.flush()
     if completed.returncode:
         tail = (completed.stderr or completed.stdout).strip().splitlines()[-6:]
         raise StepError("environment bridge failed with exit code " + str(completed.returncode) + ": " + " | ".join(tail))
@@ -551,6 +564,33 @@ def _run_step(directory, descriptor, inputs, params, python, *, timeout, paths=(
     return form, _revive(message.get("export", {})), "\n".join((completed.stderr or "").strip().splitlines()[-4:])
 
 
+def _materialize_stream(chunks, stream):
+    """Join streamed chunks so the out-of-process bridge can serialize one form.
+
+    ``src.task.memory`` yields flat one-dimensional blocks; the stream carries
+    the shape and metadata, so the bridge input is rebuilt here rather than
+    silently ignoring the stream.  The bridge has no partial-serialization
+    protocol, so this materializes the whole form.
+    """
+    import numpy as np
+    from src.core.errors import StepError
+    from src.core.forms import Form
+
+    shape = tuple(stream.get("shape") or ())
+    blocks = [np.asarray(chunk).reshape(-1) for chunk in chunks]
+    data = np.concatenate(blocks) if blocks else np.empty(0, dtype=np.float64)
+    if shape and data.size != int(np.prod(shape)):
+        raise StepError(f"streamed input has {data.size} values but announced shape {shape}")
+    data = data.reshape(shape) if shape else data
+    metadata = stream.get("metadata") or {}
+    dims = [str(value) for value in metadata.get("dims") or []]
+    if not dims:
+        dims = [f"dim{index}" for index in range(len(shape))]
+    labels = {str(key): value for key, value in (metadata.get("labels") or {}).items()}
+    return Form(data=data, dims=dims, labels=labels,
+                info=metadata.get("info") or {}, axis_info=metadata.get("axis_info") or {})
+
+
 def proxy_step(descriptor: dict, paths=(), lock=None):
     """Build a Step-compatible proxy that executes in the environment interpreter."""
     from src.task.step.base import Step
@@ -559,6 +599,10 @@ def proxy_step(descriptor: dict, paths=(), lock=None):
     _paths = tuple(paths)
     _lock = lock
     _tools = {name: find_tool(name) for name in ((descriptor.get("resources") or {}).get("external_tools") or [])}
+    from copy import deepcopy as _deepcopy
+    from operon_sdk.protocol import Descriptor as _Descriptor
+    _declaration = {key: _deepcopy(value) for key, value in descriptor.items()
+                    if key in _Descriptor.model_fields}
 
     class EnvironmentStep(Step):
         name = descriptor["id"]
@@ -574,7 +618,15 @@ def proxy_step(descriptor: dict, paths=(), lock=None):
         icon = descriptor.get("icon")
         input_contracts = descriptor["contracts"]["inputs"]
         output_contract = descriptor["contracts"]["output"]
-        supports_streaming = False
+        # Mirror the SDK declaration: the class advertises streaming when the
+        # package declares a stream memory mode, even though the bridge cannot
+        # yet feed chunked input to an out-of-process step.
+        supports_streaming = "stream" in (
+            (descriptor.get("resources") or {}).get("memory_modes") or []
+        )
+        # The bridge validates streaming at run time; a subclass that rewrites
+        # input contracts must not fail plugin registration up front.
+        _bridge_proxy = True
         _environment = (descriptor.get("resources") or {}).get("environment")
 
         def __init__(self):
@@ -593,19 +645,37 @@ def proxy_step(descriptor: dict, paths=(), lock=None):
                     return marker.exists()
             out_dir = getattr(ctx, "out_dir", None)
             artifacts_root = Path(out_dir) / "artifacts" if out_dir is not None else None
-            form, export, tail = run_step(descriptor, inputs, dict(ctx.step_params), python,
+            # Older environment interpreters still ship the previous bridge that only
+            # serialized ``params["output"]``; hand the resolved name over explicitly so
+            # both sides agree on the key the runner expects.
+            if self.output_parameter:
+                params = {**ctx.step_params, "output": ctx.step_params.get("output") or self.name}
+            else:
+                params = dict(ctx.step_params)
+            form, export, tail = run_step(descriptor, inputs, params, python,
                                           timeout=int(ctx.step_params.get("timeout_seconds", 3600)) + 60,
                                           paths=_paths, lock=_lock, tools=_tools, cancel=cancel,
                                           artifacts_root=artifacts_root, out_dir=out_dir,
-                                          exports=getattr(ctx, "artifacts", {}).get("exports"))
-            name = ctx.step_params.get("output")
-            if name and form is not None:
+                                          exports=getattr(ctx, "artifacts", {}).get("exports"),
+                                          console=sys.stdout)
+            # The parameter names the output only when the workflow overrides
+            # it; otherwise the step's declared id is the output key, exactly
+            # like an in-process step. Registering nothing here made the runner
+            # report "declared output ... but did not register it" for every
+            # environment step that relied on the default name.
+            name = ctx.step_params.get("output") or self.name
+            if form is not None:
                 ctx[name] = form
             self._export_data = export
             if tail:
                 print(tail, file=sys.stderr)
 
+        def run_stream(self, ctx, stream):
+            chunks = list(stream.get("chunks") or [])
+            self.run(ctx, [_materialize_stream(chunks, stream)])
+
         def export(self, ctx):
             return self._export_data
 
+    EnvironmentStep._declaration = _declaration
     return EnvironmentStep

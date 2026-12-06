@@ -435,7 +435,8 @@ class PoolService:
         if not data_dir.is_relative_to(root):
             raise PoolError('Workspace data_dir must stay inside its workspace root')
         principal = principal or pool_owner()
-        settings = Settings(root, data_dir, root / 'frontend/dist', testing=False,
+        from src.web.profile import resolve_frontend
+        settings = Settings(root, data_dir, resolve_frontend(root), testing=False,
                             code_root=_resolve(code_root or self.code_root or self.root),
                             admission_dir=self.admission.directory, engine_mode='legacy',
                             manifest_only_registry=manifest_only_registry,

@@ -12,7 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TEXT_SUFFIXES = {".py", ".cs", ".json", ".yaml", ".yml", ".toml", ".md", ".txt",
                  ".ps1", ".cmd", ".bat", ".ini", ".cfg", ".ts", ".tsx", ".js", ".html", ".css", ".csproj"}
 # Do not match URL schemes, deliberate traversal fixtures, or computed paths.
-LOCAL_PATH = re.compile(r"(?<![A-Za-z0-9_])(?:[A-Za-z]:[\\/]|/(?:home|Users)/)[^\s\"'<>]+")
+# A single backslash followed by one JSON/Python escape letter is text content
+# (``"j:\n"`` inside an embedded snippet), not a filesystem root.
+_ESCAPE_TAIL = r"(?![ntrbfv0](?![A-Za-z0-9_]))"
+LOCAL_PATH = re.compile(rf"(?<![A-Za-z0-9_])(?:[A-Za-z]:[\\/]{_ESCAPE_TAIL}|/(?:home|Users)/)[^\s\"'<>]+")
 EXCLUDED = {"__pycache__", "node_modules", "bin", "obj", ".git", ".venv", "venv", ".local", ".tmp", ".verification"}
 
 # Release notes and verification evidence record past machine paths; they are

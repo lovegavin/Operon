@@ -325,7 +325,7 @@ def validate_extension(cls, kind):
         validate_output_rule(cls.output_contract)
         if cls.output_contract["mode"] not in {"report", "none", "unknown"} and not (cls.outputs or cls.output_parameter):
             raise ValueError("Form-producing operators must declare outputs or output_parameter")
-        if cls.supports_streaming:
+        if cls.supports_streaming and not getattr(cls, "_bridge_proxy", False):
             if (cls.stream_protocol != "flat-reduction-v1" or cls.inputs_arity != 1
                     or cls.output_contract.get("mode") not in {"report", "none"}
                     or cls.outputs or cls.output_parameter or cls.run_stream is Step.run_stream):

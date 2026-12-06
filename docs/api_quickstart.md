@@ -29,6 +29,11 @@ operon help api
 ```
 
 `service start` is optional with Python's `auto_start=True`. It starts/reuses an
+Before the first job, the bundled execution environment must be prepared: the
+application ships an isolated `core` environment and validation reports
+`environment_not_ready` until it is installed. Run `operon environment prepare core`
+(or prepare it from the desktop Settings → Environments panel) once per profile.
+
 authenticated loopback service on a dynamically selected port. There is no fixed
 port or developer-machine directory to copy. For an existing default Studio
 profile, omit workspace and use `data_directory()` so the integration sees its jobs.

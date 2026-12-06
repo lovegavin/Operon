@@ -5,8 +5,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "fasta_path",
-    "output_dir"
+    "fasta_path"
   ],
   "properties": {
     "sequence_dim": {
@@ -35,8 +34,8 @@
     "output_dir": {
       "type": "string",
       "default": "",
-      "title": "输出目录",
-      "description": "AlphaFold-2 原始输出目录；ranked_0.pdb 位于其下以 FASTA 名命名的子目录。",
+      "title": "子目录（可选）",
+      "description": "可选：本次运行目录内的相对子目录。留空则写入引擎管理的 results 目录；绝对路径与 .. 会被拒绝。",
       "x-ui-group": "basic",
       "x-ui-order": 20
     },

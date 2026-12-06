@@ -28,10 +28,11 @@ def resolve_profile(code_root, *, profile_dir=None, workspace=None, data_dir=Non
 
     # Setup-created installations own their profile. This marker contains only
     # a product name and random identity, never a developer path or migrated registry.
-    from operon.installation import isolated_root, profile_id, profile_namespace, workspace_root
+    from operon.installation import home_root, isolated_root, profile_id, profile_namespace, workspace_root
     installation = isolated_root(code_root)
     if installation is not None:
-        profile = home / profile_namespace(installation) / 'profiles' / profile_id(installation)
+        base = home_root(installation) or home
+        profile = base / profile_namespace(installation) / 'profiles' / profile_id(installation)
         owned_workspace = workspace_root(installation) or (profile / 'workspace')
         data = owned_workspace / '.studio'
         if ((workspace is not None and Path(workspace).resolve() != owned_workspace.resolve()) or
@@ -77,14 +78,35 @@ def upload_limit_from_env():
     return value * 1024**2 if value else None
 
 
-def make_settings(code_root, frontend, *, desktop=False, profile_dir=None,
+def resolve_frontend(code_root, frontend=None):
+    """The directory that actually serves the built studio.
+
+    A packaged install keeps the bundle in ``frontend/`` (the build copies
+    ``frontend/dist`` there); a development checkout keeps the Vite output in
+    ``frontend/dist`` next to the unbundled ``frontend/index.html``.  Accept a
+    directory only when it carries both the entry page and the hashed assets, so
+    an unbundled source tree is never mistaken for a servable bundle.
+    """
+    candidates = []
+    if frontend is not None:
+        candidates.append(Path(frontend))
+    candidates.append(Path(code_root) / 'frontend/dist')
+    candidates.append(Path(code_root) / 'frontend')
+    for candidate in candidates:
+        if (candidate / 'index.html').is_file() and (candidate / 'assets').is_dir():
+            return candidate.resolve()
+    if frontend is not None:
+        return Path(frontend).resolve()
+    return (Path(code_root) / 'frontend/dist').resolve()
+
+def make_settings(code_root, frontend=None, *, desktop=False, profile_dir=None,
                   workspace=None, data_dir=None):
     from .service import Settings
     profile = resolve_profile(code_root, profile_dir=profile_dir, workspace=workspace, data_dir=data_dir)
     profile.data_dir.mkdir(parents=True, exist_ok=True)
     os.environ["MPLCONFIGDIR"] = str(profile.data_dir / "matplotlib")
     from operon.installation import library_root as _library_root
-    return Settings(profile.workspace, profile.data_dir, Path(frontend).resolve(),
+    return Settings(profile.workspace, profile.data_dir, resolve_frontend(code_root, frontend),
                     library_root=_library_root(code_root),
                     max_upload=upload_limit_from_env(),
                     code_root=Path(code_root).resolve(), desktop=desktop, profile=profile.as_dict(),

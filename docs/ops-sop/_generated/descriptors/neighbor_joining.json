@@ -1,0 +1,187 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "neighbor_joining",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.neighbor_joining:NeighborJoiningStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "a2cd1a9fa520e3fe13fe80ad92dd0458487b27d4b36f708ff530a7f8e5d3df31",
+  "title": "Neighbor joining tree",
+  "description": "Neighbor-joining tree from a symmetric pairwise distance matrix.",
+  "documentation": {
+   "path": "neighbor_joining.NeighborJoiningStep.md",
+   "sha256": "823e84ff8b626b09cc8aec2cef5eae78188e90a8709d19a81d2555ee63fe5c71",
+   "summary": "Neighbor-joining tree from a pairwise distance matrix.  The topology and branch lengths follow the Saitou-Nei neighbor-joining algorithm: at each step the pair minimizing ``(m - 2) * d(i, j) - r(i) - r(j)`` is joined, with limb lengths ``d(i, j) / 2 + (r(i) - r(j)) / (2 * (m - 2))`` and ``d(i, j) - limb``. The final two clusters are attached to a synthetic root with half of their remaining distance.  The result is a ``node x field`` table in the same encoding used by the Newick reader (parent / ",
+   "sections": [
+    "overview",
+    "neighbor-joining-tree",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Omics",
+  "parameters_schema": {
+   "type": "object",
+   "properties": {
+    "taxon_dim": {
+     "type": "string",
+     "default": "taxon",
+     "title": "Taxon Dim",
+     "x-ui-group": "basic",
+     "x-ui-order": 0
+    },
+    "taxon_b_dim": {
+     "type": "string",
+     "default": "taxon_b",
+     "title": "Taxon Dim B",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "node_dim": {
+     "type": "string",
+     "default": "node",
+     "title": "Node Dim",
+     "x-ui-group": "advanced",
+     "x-ui-order": 20
+    },
+    "field_dim": {
+     "type": "string",
+     "default": "field",
+     "title": "Field Dim",
+     "x-ui-group": "advanced",
+     "x-ui-order": 30
+    },
+    "output": {
+     "type": "string",
+     "title": "输出名称",
+     "x-ui-group": "basic",
+     "x-ui-order": 40
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {},
+     "dims": [
+      {
+       "param": "taxon_dim",
+       "default": "taxon"
+      },
+      {
+       "param": "taxon_b_dim",
+       "default": "taxon_b"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "dependencies": [
+   "numpy>=1.26"
+  ],
+  "dependency_imports": [
+   "numpy"
+  ],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "a2cd1a9fa520e3fe13fe80ad92dd0458487b27d4b36f708ff530a7f8e5d3df31"
+  }
+ },
+ "documentation": {
+  "path": "neighbor_joining.NeighborJoiningStep.md",
+  "sha256": "823e84ff8b626b09cc8aec2cef5eae78188e90a8709d19a81d2555ee63fe5c71",
+  "summary": "Neighbor-joining tree from a pairwise distance matrix.  The topology and branch lengths follow the Saitou-Nei neighbor-joining algorithm: at each step the pair minimizing ``(m - 2) * d(i, j) - r(i) - r(j)`` is joined, with limb lengths ``d(i, j) / 2 + (r(i) - r(j)) / (2 * (m - 2))`` and ``d(i, j) - limb``. The final two clusters are attached to a synthetic root with half of their remaining distance.  The result is a ``node x field`` table in the same encoding used by the Newick reader (parent / ",
+  "sections": [
+   "overview",
+   "neighbor-joining-tree",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "neighbor-joining-tree": "# Neighbor joining tree",
+   "purpose": "## Purpose\n\n> Neighbor-joining tree from a pairwise distance matrix.\n>\n> The topology and branch lengths follow the Saitou-Nei neighbor-joining\n> algorithm: at each step the pair minimizing\n> ``(m - 2) * d(i, j) - r(i) - r(j)`` is joined, with limb lengths\n> ``d(i, j) / 2 + (r(i) - r(j)) / (2 * (m - 2))`` and ``d(i, j) - limb``.\n> The final two clusters are attached to a synthetic root with half of\n> their remaining distance.\n>\n> The result is a ``node x field`` table in the same encoding used by the\n> Newick reader (parent / branch_length / depth / is_leaf), so it can be\n> consumed by the tree operators such as patristic distance.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `neighbor_joining`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nDeclared Python requirements: `numpy>=1.26`. Prepare them explicitly in the selected execution environment; registration and application startup do not install them.\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/neighbor_joining.py` (`NeighborJoiningStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| taxon_dim | string | False | \"taxon\" | Taxon Dim |\n| taxon_b_dim | string | False | \"taxon_b\" | Taxon Dim B |\n| node_dim | string | False | \"node\" | Node Dim |\n| field_dim | string | False | \"field\" | Field Dim |\n| output | string | False | — | 输出名称 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {},\n      \"dims\": [\n        {\n          \"param\": \"taxon_dim\",\n          \"default\": \"taxon\"\n        },\n        {\n          \"param\": \"taxon_b_dim\",\n          \"default\": \"taxon_b\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

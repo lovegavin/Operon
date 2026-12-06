@@ -48,7 +48,7 @@ def main():
         serial += 1
         start = time.monotonic()
         result = subprocess.run([sys.executable, '-m', 'operon', '--workspace', '.', *parts],
-                                cwd=project, env=env, capture_output=True, text=True,
+                                cwd=project, env=env, capture_output=True, text=True, errors='replace',
                                 encoding='utf-8', timeout=timeout)
         prefix = work / f'{serial:02d}-{"-".join(parts[:2]).replace("/", "_")}'
         prefix.with_suffix('.stdout').write_text(result.stdout, encoding='utf-8')

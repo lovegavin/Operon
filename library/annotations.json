@@ -1,0 +1,35 @@
+{
+  "format": "operon-library-annotations/1",
+  "name": "main",
+  "display_name": "Operon Builtin Library",
+  "summary": "Structure prediction, sequence analysis, MSA, docking, chemistry and statistics operators maintained with Operon Studio.",
+  "description": "library/README.md",
+  "tags": [
+    "structure",
+    "sequence",
+    "msa",
+    "alignment",
+    "docking",
+    "chemistry",
+    "statistics",
+    "genomics",
+    "visualization"
+  ],
+  "categories": [
+    "protein",
+    "genomics",
+    "chemistry",
+    "statistics"
+  ],
+  "author": "Haojian Li",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/lovegavin/Operon",
+  "platforms": [
+    "windows",
+    "linux",
+    "darwin"
+  ],
+  "channels": [
+    "stable"
+  ]
+}

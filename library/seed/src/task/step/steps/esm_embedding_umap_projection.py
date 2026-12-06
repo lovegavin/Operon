@@ -1,4 +1,4 @@
-"""Spectral embedding of an ESM embedding Form (UMAP-style kNN graph)."""
+"""Spectral graph embedding of an ESM embedding Form (this operator is not UMAP)."""
 
 from __future__ import annotations
 
@@ -60,8 +60,8 @@ class EsmEmbeddingUmapProjectionStep(Step):
         "version": "1.0.0",
         "id": "esm_embedding_umap_projection",
         "kind": "operator",
-        "title": "Embedding spectral projection",
-        "description": "Project an embedding Form with a kNN graph and the eigenvectors of its normalised Laplacian, giving a deterministic UMAP-style two-dimensional layout.",
+        "title": "Embedding graph projection (spectral)",
+        "description": "Project an embedding Form with a k-nearest-neighbour graph and the eigenvectors of its normalised Laplacian (spectral graph embedding). This is NOT UMAP: no fuzzy-set neighbour graph and no stochastic gradient layout are computed. The historical operator name is kept so saved routes keep working; the truthful alias is esm_embedding_graph_embedding.",
         "category": "Machine Learning",
         "icon": "ChartScatter",
         "contracts": {
@@ -134,6 +134,10 @@ class EsmEmbeddingUmapProjectionStep(Step):
                 "n_neighbors": int(neighbours),
                 "n_components": int(components),
                 "method": "normalised-laplacian-spectral",
+                "algorithm": "spectral-graph-embedding",
+                "is_umap": False,
+                "operator_alias": "esm_embedding_graph_embedding",
+                "legacy_operator_id": "esm_embedding_umap_projection",
                 "component_labels": component_labels,
             },
         )
@@ -143,11 +147,14 @@ class EsmEmbeddingUmapProjectionStep(Step):
             "n_sequences": int(matrix.shape[0]),
             "embedding_dim": int(matrix.shape[1]),
             "n_components": int(components),
+            "algorithm": "spectral-graph-embedding",
+            "is_umap": False,
             "spread": [float(embedding[:, column].std()) for column in range(embedding.shape[1])],
         }
         print(
             f"[esm_embedding_umap_projection] {matrix.shape[0]} sequences, "
-            f"{components} components, k={neighbours}"
+            f"{components} components, k={neighbours} "
+            f"(spectral graph embedding, not UMAP; alias esm_embedding_graph_embedding)"
         )
 
     def export(self, ctx) -> dict:

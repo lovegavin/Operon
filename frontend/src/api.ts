@@ -423,6 +423,7 @@ export const api = {
     return {count: typeof record.count === 'number' ? record.count : names.length, names, failed};
   },
   routes: (timeoutMs?: number) => request<RouteDefinition[]>("/api/routes", undefined, timeoutMs ? {timeoutMs} : undefined),
+  invalidRoutes: (timeoutMs?: number) => request<{file: string; error: string}[]>("/api/routes/invalid", undefined, timeoutMs ? {timeoutMs} : undefined),
   libraryState: (timeoutMs?: number) => request<LibraryState>("/api/library/state", undefined, timeoutMs ? {timeoutMs} : undefined),
   manageLibrary: (key: string, action: LibraryAction) => request<{routes: RouteDefinition[]; state: LibraryState}>("/api/library/manage", {key, action}),
   registerRoutes: (workflow_ids: string[]) => request<RouteDefinition[]>("/api/routes/register", {workflow_ids}),

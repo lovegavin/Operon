@@ -475,6 +475,7 @@ export function Results({
           <div className="result-content">
             <div className="artifact-sidebar">
               {job.remote && <div className="result-location" title={`${job.remote.workspace}/.studio/jobs/${job.remote.job_id}`}>{job.remote.name}</div>}
+              {job.sync && <div className="result-location" title={job.sync.dir || job.sync.error}>{job.sync.status === "done" ? t("结果已同步到本地") : t("结果同步失败")}</div>}
               {savedFigures.length > 0 && <>
                 <div className="section-caption">{t("输出图表")} <span>{savedFigures.length}</span></div>
                 {savedFigures.map(item => <div className="saved-figure" key={`${item.index}:${item.id}`}>

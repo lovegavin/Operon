@@ -1,0 +1,173 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "phylo_neighbor_joining",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.phylo_neighbor_joining:PhyloNeighborJoiningStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "336d31f40dcf6679223d6d367e36db7a463ef0d75d3cbfdc25296b6e3e140074",
+  "title": "Neighbour-joining tree",
+  "description": "Build a neighbour-joining tree from a square distance matrix and emit a node/field tree table plus a Newick representation.",
+  "documentation": {
+   "path": "phylo_neighbor_joining.PhyloNeighborJoiningStep.md",
+   "sha256": "32dbcc19d9a5192a9a0d3a43e1b8c8be279af2007b945a9125b6e380b57496fe",
+   "summary": "Neighbour-joining tree construction from a distance matrix.",
+   "sections": [
+    "overview",
+    "neighbour-joining-tree",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Genome",
+  "icon": "TreeStructure",
+  "parameters_schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "title": "Neighbour-joining tree parameters",
+   "additionalProperties": false,
+   "properties": {
+    "taxon_dim": {
+     "type": "string",
+     "default": "taxon",
+     "description": "Name of the row taxon axis in the distance matrix."
+    },
+    "taxon_b_dim": {
+     "type": "string",
+     "default": "taxon_b",
+     "description": "Name of the column taxon axis in the distance matrix."
+    },
+    "node_dim": {
+     "type": "string",
+     "default": "node",
+     "description": "Name of the node axis in the output tree table."
+    },
+    "field_dim": {
+     "type": "string",
+     "default": "field",
+     "description": "Name of the field axis in the output tree table."
+    },
+    "output": {
+     "type": "string",
+     "default": "tree",
+     "description": "Name of the output form."
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "dims": [
+      {
+       "param": "taxon_dim",
+       "default": "taxon"
+      },
+      {
+       "param": "taxon_b_dim",
+       "default": "taxon_b"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "336d31f40dcf6679223d6d367e36db7a463ef0d75d3cbfdc25296b6e3e140074"
+  }
+ },
+ "documentation": {
+  "path": "phylo_neighbor_joining.PhyloNeighborJoiningStep.md",
+  "sha256": "32dbcc19d9a5192a9a0d3a43e1b8c8be279af2007b945a9125b6e380b57496fe",
+  "summary": "Neighbour-joining tree construction from a distance matrix.",
+  "sections": [
+   "overview",
+   "neighbour-joining-tree",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "neighbour-joining-tree": "# Neighbour-joining tree",
+   "purpose": "## Purpose\n\n> Neighbour-joining tree construction from a distance matrix.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `phylo_neighbor_joining`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/phylo_neighbor_joining.py` (`PhyloNeighborJoiningStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| taxon_dim | string | False | \"taxon\" | Name of the row taxon axis in the distance matrix. |\n| taxon_b_dim | string | False | \"taxon_b\" | Name of the column taxon axis in the distance matrix. |\n| node_dim | string | False | \"node\" | Name of the node axis in the output tree table. |\n| field_dim | string | False | \"field\" | Name of the field axis in the output tree table. |\n| output | string | False | \"tree\" | Name of the output form. |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"dims\": [\n        {\n          \"param\": \"taxon_dim\",\n          \"default\": \"taxon\"\n        },\n        {\n          \"param\": \"taxon_b_dim\",\n          \"default\": \"taxon_b\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

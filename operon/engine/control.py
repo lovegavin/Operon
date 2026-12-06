@@ -226,7 +226,15 @@ class ControlLoop:
                 self.normal_slots.release()
             _request_context.set({})
         try:
-            data = json.dumps(response, ensure_ascii=False, allow_nan=False).encode('utf-8')
+            try:
+                data = json.dumps(response, ensure_ascii=False, allow_nan=False).encode('utf-8')
+            except (TypeError, ValueError) as exc:
+                # A payload that cannot be encoded must still receive a framed
+                # error: dropping the connection surfaces as a transport
+                # failure and hides the real cause from the client.
+                data = json.dumps(self._error_response(
+                    ValueError(f'The response is not JSON serialisable: {exc}'),
+                    request_id), ensure_ascii=False, allow_nan=False).encode('utf-8')
             if len(data) > self.limits.max_response_bytes:
                 data = json.dumps(self._error_response(
                     PayloadTooLarge('The response exceeds the configured maximum'), request_id)).encode('utf-8')

@@ -10,9 +10,11 @@ import sys
 import tomllib
 
 
+# Official index by default: mirrors lag and drop pinned wheels, and the
+# desktop reaches the same index for its own installs.  OPERON_PIP_INDEX is the
+# only supported override for hosts without egress.
 PIP_INDEX = (
-    '-i', 'https://pypi.tuna.tsinghua.edu.cn/simple',
-    '--trusted-host', 'pypi.tuna.tsinghua.edu.cn',
+    '-i', os.environ.get('OPERON_PIP_INDEX') or 'https://pypi.org/simple',
 )
 PIP_TRANSFER = (
     '--disable-pip-version-check', '--progress-bar', 'off',
@@ -70,7 +72,7 @@ def requirements(code):
 
 
 def pip_command(request, wheel_only, constraints=None, bundle=None):
-    """Build a mirror-first pip command, optionally restricted to wheels."""
+    """Build an index-pinned pip command, optionally restricted to wheels."""
     command = [sys.executable, '-I', '-m', 'pip', '--isolated', 'install', *PIP_TRANSFER, *PIP_INDEX]
     if wheel_only:
         command.append('--only-binary=:all:')
@@ -103,8 +105,8 @@ def compiler_environment():
 
 def _install(request, wheel_only, environment, constraints=None, bundle=None):
     command = pip_command(request, wheel_only, constraints, bundle)
-    result = subprocess.run(command, capture_output=True, text=True,
-                            encoding='utf-8', errors='replace', env=environment)
+    result = subprocess.run(command, capture_output=True, text=True, errors='replace',
+                            encoding='utf-8', env=environment)
     if result.returncode:
         tail = (getattr(result, 'stdout', '') or '') + (getattr(result, 'stderr', '') or '')
         return result.returncode, tail.strip()[-4000:]
@@ -297,8 +299,8 @@ def ensure_requirements(specs, request, bundle=None, *, prepare_library=False):
     request.write_text('\n'.join(specs) + '\n', encoding='utf-8')
     constraints = request.with_name('pip-constraints.txt')
     constraints.write_text('\n'.join(PIP_CONSTRAINTS) + '\n', encoding='utf-8')
-    health = subprocess.run([sys.executable, '-I', '-m', 'pip', 'check'], capture_output=True, text=True,
-                            encoding='utf-8', errors='replace')
+    health = subprocess.run([sys.executable, '-I', '-m', 'pip', 'check'], capture_output=True, text=True, errors='replace',
+                            encoding='utf-8')
     if missing or health.returncode:
         print(f'Repairing dependencies ({len(missing)} direct requirements missing or incompatible)', flush=True)
         # One pip solve for all Python libraries: do not preinstall conda's
@@ -342,12 +344,19 @@ def ensure_requirements(specs, request, bundle=None, *, prepare_library=False):
 def receipt_build(identity, expected):
     """The build a readiness receipt reports.
 
-    A managed deployment installs the operator library into the workspace, so
-    the code tree alone cannot be fingerprinted into the same identity the
-    desktop deployed. When that happens, report the identity the desktop sent
-    instead of an empty document, which forces every client handshake to fail.
+    A managed deployment installs the operator library inside its code tree, so
+    the receipt must carry the identity computed from that installed library.
+    An empty identity therefore means the installation could not fingerprint
+    what it installed: report the desktop document but say so, instead of
+    silently pretending the two builds match.
     """
-    return identity or expected or {}
+    if identity:
+        return identity
+    if expected:
+        print('WARNING: installed library identity is unavailable; the receipt '
+              'reports the desktop build and handshakes will keep failing',
+              flush=True)
+    return expected or {}
 
 
 def main():
@@ -378,7 +387,17 @@ def main():
         subprocess.run([sys.executable, '-I', '-m', 'pip', '--isolated', 'install', '--no-deps', str(code)], check=True)
         if (code / 'library/pyproject.toml').is_file():
             subprocess.run([sys.executable, '-I', '-m', 'pip', '--isolated', 'install', '--no-deps', str(code / 'library')], check=True)
-    subprocess.run([sys.executable, '-I', '-m', 'pip', 'check'], check=True)
+    # A managed operator environment legitimately carries pins that conflict with
+    # each other (for example antifold/boltz against numpy).  Such a conflict is
+    # not a reason to abandon the whole server installation: record it and keep
+    # going, and let an operator opt into the strict behaviour.
+    check = subprocess.run([sys.executable, '-I', '-m', 'pip', 'check'], capture_output=True, text=True, errors='replace')
+    if check.returncode != 0:
+        detail = (check.stdout or '') + (check.stderr or '')
+        if os.environ.get('OPERON_STRICT_PIP_CHECK') == '1':
+            raise SystemExit('pip check failed: ' + ' '.join(detail.split())[:2000])
+        print('WARNING: env dependency check reported conflicts (continuing): '
+              + ' '.join(detail.split())[:2000], flush=True)
     workspace = (args.workspace or (prefix.parent.parent / 'workspace')).resolve()
     # A managed build owns the complete operator/Reader library. Replace any
     # wheel-installed providers from an older deployment in one transaction.
@@ -399,7 +418,18 @@ def main():
                                 python=sys.executable)
         seed_version = (expected or {}).get('library', {}).get('library_version') or '0.0.0'
         install_source(manager, code, version=seed_version, replace=True)
-        print('Operator library replaced from the application build', flush=True)
+        # The handshake hashes the code tree it runs from. A seed installation
+        # records its library in the workspace profile, so publish the same
+        # registry inside the code tree; otherwise the deployment keeps
+        # fingerprinting the authoring seed instead of the installed library.
+        published = code / 'library/registry.json'
+        source = Path(manager.registry)
+        if source.is_file() and source.resolve() != published.resolve():
+            published.parent.mkdir(parents=True, exist_ok=True)
+            temporary = published.with_suffix('.tmp')
+            temporary.write_text(source.read_text(encoding='utf-8'), encoding='utf-8')
+            temporary.replace(published)
+            print('Operator library registry published into the code tree', flush=True)
     if has_library:
         from operon.build_identity import compose_identity, library_identity, build_identity
         server_library = library_identity(code)

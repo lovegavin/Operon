@@ -90,8 +90,10 @@ def test_helpers_probabilities_and_sequence(tmp_path: Path):
     np.savez(path, log_p=log_p, S=np.array([0, 1, 2]), mask=np.ones(3), design_mask=np.ones(3))
     mean, native, mask, design = probabilities(path)
     assert mean.shape == (3, 20)
-    assert np.isclose(mean[0, 0], 1.0)
+    # Rows are renormalised over the 20 standard columns (the X class is excluded).
+    assert np.isclose(mean[0, 0], 1.0 / 1.95)
     assert np.isclose(mean[1, 5], 0.05)
+    assert np.allclose(mean.sum(axis=1), 1.0)
     assert native.tolist() == [0, 1, 2]
     assert mask.tolist() == [1.0, 1.0, 1.0]
     assert design.tolist() == [1.0, 1.0, 1.0]
@@ -126,9 +128,10 @@ def test_step_with_fake_runner(tmp_path: Path):
     assert out.data.shape == (3, 20)
     assert out.labels["position"] == {"1": 0, "2": 1, "3": 2}
     assert out.labels["amino_acid"]["A"] == 0
-    assert np.isclose(out.data[0, 0], 0.9)
-    assert np.isclose(out.data[1, 1], 0.9)
-    assert np.isclose(out.data[2, 2], 0.9)
+    assert np.isclose(out.data[0, 0], 0.9 / 1.85)
+    assert np.isclose(out.data[1, 1], 0.9 / 1.85)
+    assert np.allclose(np.asarray(out.data, dtype=np.float64).sum(axis=1), 1.0, atol=1e-12)
+    assert np.isclose(out.data[2, 2], 0.9 / 1.85)
     assert out.info["native_sequence"] == "ACDE"
     assert out.info["n_positions"] == 3
     assert out.info["design_mask"] == [1.0, 1.0, 0.0]

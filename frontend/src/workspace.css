@@ -482,3 +482,11 @@
 .runtime-summary-item.is-failed {--tone:var(--tone-failed);}
 .runtime-detail-footer .runtime-back {background:#111; border-color:#111; color:#fff;}
 .runtime-detail-footer .runtime-back:hover {background:#2a2a2a; border-color:#2a2a2a;}
+
+.runtime-card-head[role="button"] { cursor: pointer; }
+.runtime-card-caret { display: inline-block; width: 0.75rem; opacity: 0.65; font-size: 0.7rem; }
+.runtime-progress { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0 0.15rem; }
+.runtime-progress progress { flex: 1 1 auto; height: 0.45rem; accent-color: currentColor; }
+.runtime-progress span { font-size: 0.72rem; opacity: 0.8; white-space: nowrap; }
+.runtime-unit-detail { border-top: 1px dashed rgba(127, 127, 127, 0.35); margin-top: 0.4rem; padding-top: 0.35rem; }
+.runtime-unit-detail .runtime-note { margin: 0.15rem 0; }

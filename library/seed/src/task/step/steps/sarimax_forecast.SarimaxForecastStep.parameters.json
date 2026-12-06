@@ -49,6 +49,18 @@
       "type": "number",
       "default": 0.05,
       "title": "alpha"
+    },
+    "trend": {
+      "type": "string",
+      "enum": [
+        "n",
+        "c",
+        "t",
+        "ct"
+      ],
+      "default": "c",
+      "title": "trend",
+      "description": "Deterministic term forwarded to statsmodels SARIMAX: 'n' none, 'c' constant, 't' linear trend, 'ct' constant + linear."
     }
   },
   "required": [

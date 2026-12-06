@@ -76,7 +76,7 @@ def main():
     def cli(*arguments):
         value = subprocess.run([sys.executable, '-m', 'operon', '--workspace', str(workspace),
                                 '--data-dir', str(data), *map(str, arguments)], cwd=ROOT,
-                               capture_output=True, text=True, encoding='utf-8', timeout=240)
+                               capture_output=True, text=True, errors='replace', encoding='utf-8', timeout=240)
         if value.returncode:
             raise RuntimeError(f'CLI failed: {arguments}\n{value.stdout}\n{value.stderr}')
         return json.loads(value.stdout)
