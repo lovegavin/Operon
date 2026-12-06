@@ -609,3 +609,56 @@ def test_validate_rejects_patch_paths_outside_site_packages():
         environment_install._validate({'python': '3.11', 'patches': [{'path': '../escape.py', 'content': 'x\n'}]})
     with pytest.raises(ValueError):
         environment_install._validate({'python': '3.11', 'patches': [{'path': 'ok.py', 'mode': 'merge', 'content': 'x\n'}]})
+
+def _previous_tree(root: Path, name: str, source: Path) -> Path:
+    """Lay out the hidden directory a crash between the two commit renames leaves."""
+    entry = environments.load(source)[name]
+    previous = root / f'.previous-{name}-deadbeef'
+    python = previous / 'bin' / 'python'
+    python.parent.mkdir(parents=True)
+    python.write_text('#!/bin/sh\n', encoding='utf-8')
+    python.chmod(0o755)
+    (previous / 'receipt.json').write_text(
+        json.dumps({'spec_sha256': environment_install.spec_sha256(entry)}), encoding='utf-8')
+    return previous
+
+
+def test_state_restores_the_tree_an_interrupted_commit_left(tmp_path):
+    source = manifest(tmp_path / 'source', {'demo': {'python': '3.11', 'imports': []}})
+    root = tmp_path / 'external'
+    previous = _previous_tree(root, 'demo', source)
+
+    state = environment_install.state('demo', root, source)
+
+    assert state['status'] == 'ready'
+    assert state['interpreter'] == str(root / 'demo' / 'bin' / 'python')
+    assert (root / 'demo' / 'bin' / 'python').is_file()
+    assert not previous.exists()
+
+
+def test_state_does_not_touch_a_commit_that_is_still_running(tmp_path):
+    source = manifest(tmp_path / 'source', {'demo': {'python': '3.11', 'imports': []}})
+    root = tmp_path / 'external'
+    previous = _previous_tree(root, 'demo', source)
+    environment_install._write_progress(
+        'demo', root, {'name': 'demo', 'phase': 'committing',
+                       'updated_at': environment_install._now()})
+
+    environment_install.state('demo', root, source)
+
+    assert previous.is_dir()
+    assert not (root / 'demo').exists()
+
+
+def test_state_recovers_after_an_interrupted_preparation_went_stale(tmp_path):
+    source = manifest(tmp_path / 'source', {'demo': {'python': '3.11', 'imports': []}})
+    root = tmp_path / 'external'
+    previous = _previous_tree(root, 'demo', source)
+    environment_install._write_progress(
+        'demo', root, {'name': 'demo', 'phase': 'committing',
+                       'updated_at': '2020-01-01T00:00:00Z'})
+
+    environment_install.state('demo', root, source)
+
+    assert not previous.exists()
+    assert (root / 'demo' / 'bin' / 'python').is_file()

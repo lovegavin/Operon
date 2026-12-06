@@ -519,6 +519,9 @@ def state(name: str, root=None, source=None, *, alive=None) -> dict:
         return None
 
     python = interpreter()
+    if python is None and _restore_previous(name, root):
+        # An interrupted commit left the working tree in ``.previous-*``.
+        python = interpreter()
     if python is None and entry.get('venv_shared') and directory.is_dir():
         # A new server build replaces the interpreter this venv inherits from, so
         # its links dangle until they are pointed at the running interpreter.
@@ -1619,6 +1622,37 @@ def _commit(name: str, staging: Path, final: Path) -> None:
     _relocate(final, staging)
     if previous is not None:
         shutil.rmtree(previous, ignore_errors=True)
+
+
+def _restore_previous(name: str, root=None) -> bool:
+    """Restore the tree an interrupted commit left behind as ``.previous-*``.
+
+    ``_commit`` renames the working tree to ``.previous-<name>-<token>`` and then
+    renames the staged tree into place.  A crash between the two renames leaves
+    no environment at the expected path while a complete tree sits in the hidden
+    directory; the panel then reported the environment as ``failed`` with
+    "0 of N declared dependencies installed" although everything was there.
+    Reading the state repairs that, unless a preparation is still alive.
+    """
+    final = target(name, root)
+    if final.exists():
+        return False
+    progress = read_progress(name, root)
+    if str(progress.get('phase') or '') in _ACTIVE_PHASES and not progress_stale(progress):
+        return False
+    try:
+        candidates = sorted(
+            (path for path in base(root).glob(f'.previous-{name}-*') if path.is_dir()),
+            key=lambda path: path.stat().st_mtime, reverse=True)
+    except OSError:
+        return False
+    for candidate in candidates:
+        try:
+            candidate.rename(final)
+        except OSError:
+            continue
+        return True
+    return False
 
 
 TEXT_LIMIT = 8 * 1024 * 1024
