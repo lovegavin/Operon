@@ -1106,7 +1106,17 @@ def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, ope
         raise ValueError(f"download failed for {relative}: " + "; ".join(failures))
     written += offset
     digest = hasher.hexdigest()
-    if expected_bytes and not whole_archive and written != expected_bytes:
+    if (expected_bytes and not whole_archive and written > expected_bytes
+            and not expected_sha):
+        # A file that upstream refreshes in place (the PDB chemical component
+        # dictionary ships weekly) grows past the pinned size.  Without a
+        # checksum the size is only a hint, and refusing the longer body would
+        # make a resource that can never download: accept it and say so.
+        job["current"] = (
+            f"UPSTREAM GREW {relative}: received {written} bytes but the manifest "
+            f"declares {expected_bytes}; accepting because no sha256 is pinned")
+    if (expected_bytes and not whole_archive and written != expected_bytes
+            and not (written > expected_bytes and not expected_sha)):
         # Keep ``.part`` so the next start resumes with ``Range`` instead of
         # paying for the whole file again.  A server that closes the stream
         # early (proxy resets, idle timeouts) looks exactly like a normal end
@@ -1163,7 +1173,8 @@ def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, ope
                 f"extracted size mismatch for {relative}: got {extracted}, expected {expected_bytes}"
             )
         return {"path": relative, "status": "extracted", "bytes": extracted, "archive_bytes": written}
-    if expected_bytes and written != expected_bytes:
+    if (expected_bytes and written != expected_bytes
+            and not (written > expected_bytes and not expected_sha)):
         raise ValueError(
             f"download size mismatch for {relative}: got {written}, expected {expected_bytes}; "
             f"the partial file is kept, a retry resumes from {written}")

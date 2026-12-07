@@ -37,6 +37,27 @@ def test_download_accepts_http_and_ftp(tmp_path: Path) -> None:
         assert (tmp_path / f"{scheme}.bin").read_bytes() == b"payload"
 
 
+def test_a_grown_file_is_accepted_when_no_checksum_is_pinned(tmp_path: Path) -> None:
+    entry = {"url": "https://example.com/ccd.cif", "path": "ccd.cif", "bytes": 10}
+    job: dict = {}
+    result = resource_api._download(entry, tmp_path, overwrite=False,
+                                    event=threading.Event(), job=job,
+                                    opener=lambda url, token: _Response(b"x" * 12))
+    assert result["status"] == "downloaded"
+    assert result["bytes"] == 12
+    assert "UPSTREAM GREW" in job["current"]
+
+
+def test_a_grown_file_still_fails_when_a_checksum_is_pinned(tmp_path: Path) -> None:
+    import hashlib
+    entry = {"url": "https://example.com/ccd.cif", "path": "ccd.cif", "bytes": 10,
+             "sha256": hashlib.sha256(b"x" * 10).hexdigest()}
+    with pytest.raises(ValueError, match="incomplete download"):
+        resource_api._download(entry, tmp_path, overwrite=False,
+                               event=threading.Event(), job={},
+                               opener=lambda url, token: _Response(b"x" * 12))
+
+
 def test_download_rejects_an_unknown_scheme(tmp_path: Path) -> None:
     entry = {"url": "git://example.com/repo.git", "path": "repo"}
     with pytest.raises(ValueError, match="unsupported download scheme"):
