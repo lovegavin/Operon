@@ -65,6 +65,9 @@ Library and releases — [application_library_boundary.md](application_library_b
 [library_import_compatibility.md](library_import_compatibility.md),
 [backend_versioning.md](backend_versioning.md), [localization.md](localization.md).
 
+Product and release planning — [design/prd-5.12.73-full-toolkit.md](design/prd-5.12.73-full-toolkit.md),
+[design/backlog-5.12.73.json](design/backlog-5.12.73.json).
+
 Migration — [migration_v2.md](migration_v2.md),
 [format_migration_v37.md](format_migration_v37.md).
 

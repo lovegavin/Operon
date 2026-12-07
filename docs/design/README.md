@@ -21,6 +21,13 @@ Read these before changing backend or desktop code.
 | [engine_locking.md](engine_locking.md) | Engine lock and ownership order between adapters. |
 | [agent_working_notes.md](agent_working_notes.md) | Process rules for agents extending or debugging Operon. |
 
+## Product planning
+
+| Document | What it fixes |
+| --- | --- |
+| [prd-5.12.73-full-toolkit.md](prd-5.12.73-full-toolkit.md) | PRD toward a complete, GA-grade toolkit: baseline inventory, gap analysis, nine workstreams, acceptance model, test and documentation architecture, estimates. |
+| [backlog-5.12.73.json](backlog-5.12.73.json) | Machine-readable backlog backing the PRD (ids, priorities, intensity, person-week estimates, acceptance, dependencies). |
+
 ## Server engine build (K-series)
 
 The engine was rebuilt in numbered stages. The `backend_k*` notes are the work
