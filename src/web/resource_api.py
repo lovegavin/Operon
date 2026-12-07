@@ -1520,6 +1520,85 @@ def _rsync_fetch(spec: dict, target: Path, *, event: threading.Event,
     return {'status': 'fetched', 'bytes': 0}
 
 
+
+def _git_archive_url(url: str, ref: str) -> str:
+    """Return a tarball source for a GitHub repository, or an empty string.
+
+    Several upstreams (ProteinMPNN, RFdiffusion, OpenFold) publish sources only
+    through git.  A git checkout is unusable on a link that resets mid-transfer,
+    while the same tree is a single HTTPS download through codeload.github.com.
+    Non-GitHub remotes keep using the git client.
+    """
+    name = str(url or '').strip().rstrip('/')
+    for prefix in ('https://github.com/', 'http://github.com/', 'git@github.com:'):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+            break
+    else:
+        return ''
+    if name.endswith('.git'):
+        name = name[:-4]
+    parts = name.split('/')
+    if len(parts) != 2 or not all(parts):
+        return ''
+    return 'https://codeload.github.com/%s/%s/tar.gz/%s' % (
+        parts[0], parts[1], ref or 'HEAD')
+
+
+def _copy_tree(origin: Path, target: Path, *, event: threading.Event, emit) -> int:
+    """Copy regular files from one directory into the resource target."""
+    copied = 0
+    for item in origin.rglob('*'):
+        if event.is_set():
+            raise RuntimeError('cancelled')
+        if not item.is_file():
+            continue
+        relative = item.relative_to(origin)
+        if '.git' in relative.parts:
+            continue
+        destination = target / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists() and not os.access(destination, os.W_OK):
+            destination.chmod(0o644)
+        shutil.copyfile(item, destination)
+        os.chmod(destination, (item.stat().st_mode & 0o777) | 0o200)
+        copied += item.stat().st_size
+    return copied
+
+
+def _archive_fetch(archive_url: str, subdir: str, target: Path, *,
+                   event: threading.Event, job: dict, emit) -> dict:
+    """Download one repository tarball and lay out the same file tree."""
+    import tarfile
+    import tempfile
+    scratch = Path(tempfile.mkdtemp(prefix='operon-git-archive-'))
+    try:
+        emit('ARCHIVE GET ' + archive_url)
+        target.mkdir(parents=True, exist_ok=True)
+        with _open_remote(archive_url, 0) as response, open(scratch / 'repo.tar.gz', 'wb') as handle:
+            while True:
+                if event.is_set():
+                    raise RuntimeError('cancelled')
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                job['current'] = archive_url[:120]
+        with tarfile.open(scratch / 'repo.tar.gz', 'r:gz') as bundle:
+            bundle.extractall(scratch / 'checkout')
+        roots = [entry for entry in (scratch / 'checkout').iterdir() if entry.is_dir()]
+        if not roots:
+            raise RuntimeError('archive did not contain a repository directory')
+        origin = roots[0] / subdir if subdir else roots[0]
+        if not origin.is_dir():
+            raise RuntimeError('archive checkout is missing subdirectory %r' % subdir)
+        copied = _copy_tree(origin, target, event=event, emit=emit)
+        emit('ARCHIVE OK %s %d bytes' % (archive_url, copied))
+        return {'status': 'cloned', 'bytes': copied}
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def _git_fetch(spec: dict, target: Path, *, event: threading.Event,
                job: dict, emit) -> dict:
     """Clone one repository (or one subdirectory of it) into the target.
@@ -1536,13 +1615,17 @@ def _git_fetch(spec: dict, target: Path, *, event: threading.Event,
         url = url[4:]
     if not url:
         raise RuntimeError('git 源为空：清单里没有给出仓库地址')
+    ref = str(spec.get('ref') or spec.get('branch') or spec.get('tag') or '').strip()
+    subdir = str(spec.get('subdir') or '').strip().strip('/')
+    archive = _git_archive_url(url, ref)
     binary = os.environ.get('OPERON_GIT') or shutil.which('git')
     if not binary:
+        if archive:
+            emit('git is unavailable; downloading the repository archive instead')
+            return _archive_fetch(archive, subdir, target, event=event, job=job, emit=emit)
         raise RuntimeError(
             'git 不可用：这台机器没有找到 git 可执行文件。可以链接已有目录，'
             '或安装 git 后重试。')
-    ref = str(spec.get('ref') or spec.get('branch') or spec.get('tag') or '').strip()
-    subdir = str(spec.get('subdir') or '').strip().strip('/')
     target.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix='operon-git-'))
     checkout = scratch / 'checkout'
@@ -1572,6 +1655,9 @@ def _git_fetch(spec: dict, target: Path, *, event: threading.Event,
         raise RuntimeError('cancelled')
     if code != 0:
         shutil.rmtree(scratch, ignore_errors=True)
+        if archive:
+            emit('git failed (exit code %d); downloading the repository archive instead' % code)
+            return _archive_fetch(archive, subdir, target, event=event, job=job, emit=emit)
         raise RuntimeError(f'git 失败（退出码 {code}）：{url}')
     origin = checkout / subdir if subdir else checkout
     if not origin.is_dir():
@@ -1579,24 +1665,7 @@ def _git_fetch(spec: dict, target: Path, *, event: threading.Event,
         raise RuntimeError(f'git 检出后找不到子目录 {subdir!r}：{url}')
     copied = 0
     try:
-        for item in origin.rglob('*'):
-            if event.is_set():
-                raise RuntimeError('cancelled')
-            if not item.is_file():
-                continue
-            relative = item.relative_to(origin)
-            if '.git' in relative.parts:
-                # Repository metadata is not part of the resource, and git keeps
-                # its pack files read-only: copying them turned the next attempt
-                # into "Permission denied" instead of a plain refresh.
-                continue
-            destination = target / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            if destination.exists() and not os.access(destination, os.W_OK):
-                destination.chmod(0o644)
-            shutil.copyfile(item, destination)
-            os.chmod(destination, (item.stat().st_mode & 0o777) | 0o200)
-            copied += item.stat().st_size
+        copied = _copy_tree(origin, target, event=event, emit=emit)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     emit(f'GIT OK {url} {copied} bytes')
