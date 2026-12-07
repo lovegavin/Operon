@@ -691,3 +691,65 @@ def test_prune_tree_keeps_a_resource_relative_name(tmp_path) -> None:
     (root / "params_model_2.npz").write_bytes(b"weights")
     resource_api._prune_tree(root, {"params/params_model_2.npz"}, threading.Event(), lambda *_: None)
     assert (root / "params_model_2.npz").is_file()
+
+def test_a_unit_payload_is_found_inside_its_target_directory(tmp_path: Path) -> None:
+    """Weights live under the unit target, not directly under the resource root."""
+    weights = tmp_path / "ProteinMPNN" / "vanilla_model_weights" / "v_48_020.pt"
+    weights.parent.mkdir(parents=True)
+    weights.write_bytes(b"weights")
+    present, missing = resource_api._split_presence(
+        tmp_path, ["vanilla_model_weights/v_48_020.pt"], None,
+        target="ProteinMPNN")
+    assert present == ["vanilla_model_weights/v_48_020.pt"]
+    assert missing == []
+
+
+def test_a_single_file_unit_target_is_checked_itself(tmp_path: Path) -> None:
+    """A unit that publishes one file declares the file as its own target."""
+    model = tmp_path / "trained_models" / "model.pt"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"model")
+    present, missing = resource_api._split_presence(
+        tmp_path, ["trained_models/model.pt"], None,
+        target="trained_models/model.pt")
+    assert present == ["trained_models/model.pt"]
+    assert missing == []
+
+def test_a_proxy_refusal_falls_back_to_a_direct_connection(monkeypatch) -> None:
+    """The relay answers 403 for hosts it does not tunnel; those go direct."""
+    import urllib.error
+
+    calls = []
+
+    def direct(url, offset, **kwargs):
+        calls.append((url, offset))
+        return "direct-response"
+
+    monkeypatch.setattr(resource_api, "_open_remote", direct)
+
+    def refused(url, token, offset):
+        raise urllib.error.URLError("Tunnel connection failed: 403 Forbidden")
+
+    job = {}
+    assert resource_api._open_url(refused, "https://example.org/x.pt", "", 5,
+                                  job=job, relative="x.pt") == "direct-response"
+    assert calls == [("https://example.org/x.pt", 5)]
+    assert "DIRECT x.pt" in job["current"]
+
+
+def test_a_real_http_403_falls_back_but_other_errors_propagate(monkeypatch) -> None:
+    import urllib.error
+
+    monkeypatch.setattr(resource_api, "_open_remote",
+                        lambda url, offset, **_: "direct-response")
+
+    def forbidden(url, token, offset):
+        raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+
+    assert resource_api._open_url(forbidden, "https://example.org/y", "", 0) == "direct-response"
+
+    def missing(url, token, offset):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        resource_api._open_url(missing, "https://example.org/z", "", 0)

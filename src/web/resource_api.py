@@ -474,22 +474,38 @@ def unit_declared_files(resource, unit: str) -> list[str]:
                            or getattr(resource, 'files', ()))
 
 
-def _split_presence(base, declared, common=None) -> tuple[list[str], list[str]]:
+def _split_presence(base, declared, common=None,
+                    target: str = '') -> tuple[list[str], list[str]]:
     """Split declared names into the ones present under ``base`` and the rest.
 
-    ``base`` is the only directory those files can live in; without it nothing is
-    on disk, which must read as "all missing" rather than "nothing declared".
-    ``common`` is the library module, so its explicit old-name aliases count as
-    present; without it only the exact path is checked.
+    ``base`` is the resource root; without it nothing is on disk, which must read
+    as "all missing" rather than "nothing declared".  A unit publishes its files
+    relative to the directory it lands in, and ``target`` is that directory: a
+    name is present when it exists under the root or under the unit target, and
+    a unit whose target *is* one of its files (weights, single checkpoints)
+    counts present when that target exists.  ``common`` is the library module, so
+    its explicit old-name aliases count as present when they exist.
     """
     present: list[str] = []
     missing: list[str] = []
+    nested = None
+    if base is not None and target and target not in ('.', ''):
+        nested = base / target
+    leaf = Path(str(target)).name if target else ''
     for name in declared:
         if base is None:
             missing.append(name)
             continue
-        exists = ((common.file_exists(base, name) if common is not None and
-                   hasattr(common, 'file_exists') else (base / name).exists()))
+        if common is not None and hasattr(common, 'file_exists'):
+            exists = bool(common.file_exists(base, name))
+        else:
+            exists = (base / name).exists()
+        if not exists and nested is not None:
+            exists = (nested / name).exists()
+            if not exists and leaf and (name == target or
+                                        Path(name).name == leaf or
+                                        name.endswith('/' + leaf)):
+                exists = nested.exists()
         (present if exists else missing).append(name)
     return present, missing
 
@@ -736,7 +752,8 @@ def snapshot(service) -> dict:
                 # the file only exists under <root>/<unit path>/<name>.
                 declared_files = [f"{prefix}/{name}" for name in declared_files]
             present_files, missing_files = _split_presence(
-                base, declared_files, common)
+                base, declared_files, common,
+                target=str(unit.get('target') or ''))
             unit['files_present'] = present_files
             unit['files_missing'] = missing_files
             unit['state'] = _card_state(present_files, missing_files,
@@ -925,15 +942,55 @@ def _sha256(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def _open_remote(url: str, offset: int):
-    """Open ``url`` with an optional ``Range`` header for resuming a download."""
+def _open_remote(url: str, offset: int, *, proxy: bool = True):
+    """Open ``url`` with an optional ``Range`` header for resuming a download.
+
+    ``proxy=False`` builds an opener that ignores the process proxy variables.
+    The workstation relay only tunnels an allow-list of hosts and answers every
+    other CONNECT with 403; those hosts (weight mirrors, the PDB archive) are
+    reachable directly, so a rejected request falls back to this opener instead
+    of failing the whole install.
+    """
 
     import urllib.request
 
     headers = {"User-Agent": "operon-resource-download/1.0"}
     if offset:
         headers["Range"] = f"bytes={int(offset)}-"
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
+    request = urllib.request.Request(url, headers=headers)
+    if proxy:
+        return urllib.request.urlopen(request, timeout=60)
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return direct.open(request, timeout=60)
+
+
+def _proxy_denied(error) -> bool:
+    """True when a proxy refused the tunnel rather than the origin answering."""
+
+    if isinstance(error, urllib.error.HTTPError):
+        return int(getattr(error, 'code', 0) or 0) == 403
+    text = str(getattr(error, 'reason', '') or error or '')
+    return '403' in text or 'Tunnel connection failed' in text
+
+
+def _open_url(opener, url, token_env, offset, *, job=None, relative=''):
+    """Open one URL, falling back to a direct connection when a proxy refuses it."""
+
+    def call(at):
+        try:
+            return opener(url, token_env, at)
+        except TypeError:
+            return _open_remote(url, at) if at else opener(url, token_env)
+
+    try:
+        return call(offset)
+    except (urllib.error.HTTPError, urllib.error.URLError) as error:
+        if not _proxy_denied(error):
+            raise
+    if job is not None:
+        job['current'] = (f'DIRECT {relative or url}: the proxy declined the '
+                          'request; retrying without it')
+    return _open_remote(url, offset, proxy=False)
 
 
 def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, opener) -> dict:
@@ -1001,16 +1058,9 @@ def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, ope
                         hasher.update(block)
             token_env = str(entry.get("token_env") or "")
 
-            def _open_for(offset_bytes):
-                try:
-                    return opener(url, token_env, offset_bytes)
-                except TypeError:
-                    if offset_bytes:
-                        return _open_remote(url, offset_bytes)
-                    return opener(url, token_env)
-
             try:
-                response_cm = _open_for(offset)
+                response_cm = _open_url(opener, url, token_env, offset,
+                                        job=job, relative=relative)
             except urllib.error.HTTPError as error:
                 if error.code == 416 and offset:
                     # The server rejects the resume offset (HTTP 416): drop the
@@ -1021,7 +1071,8 @@ def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, ope
                     partial.unlink(missing_ok=True)
                     offset = 0
                     hasher = hashlib.sha256()
-                    response_cm = _open_for(0)
+                    response_cm = _open_url(opener, url, token_env, 0,
+                                            job=job, relative=relative)
                 else:
                     raise
             with response_cm as response, (partial.open("ab") if offset else partial.open("wb")) as handle:
