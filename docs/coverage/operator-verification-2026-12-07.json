@@ -1,0 +1,21 @@
+{
+  "schema": "operon-operator-verification/1",
+  "generated": "2026-12-07",
+  "build": {"application": "5.12.77", "library": "main-v2.6.22"},
+  "coverage": {"operators_declared": 1079, "readers_declared": 111, "runtime_verified": 8, "wildly_verified": 8},
+  "static_audit": {
+    "evidence": "verification/operator-audit-2.6.22/l0_static.json",
+    "scope": "L0 structural audit only: imports, declaration/sidecar presence, parameter JSON, docs; no numerical or behavioural check",
+    "result": {"records": 1190, "failures": 0}
+  },
+  "runtime_verification": [
+    {"operator": "CsvReader", "kind": "reader", "dataset": "rt/data/lung.csv (929 rows x 5 numeric columns)", "expected": "shape (929,5), numeric", "observed": "shape (929,5), dims [sample, feature]", "verdict": "ok", "evidence": "D:/OperonBuild/clean-580/workspace/results/req-a305e50d58a0fb72c6859541/runs/20261207T105159-e240a5256c4b/steps/01_describe.json"},
+    {"operator": "describe", "dataset": "rt/data/lung.csv", "expected": "numpy float64 over flattened data: min 0.0, max 3329.0, mean 293.380624, std 713.370837 (ddof=0), n_valid 4645, n_missing 0", "observed": "min 0.0, max 3329.0, mean 293.380615234375, std 713.3707885742188, n_valid 4645, n_missing 0", "tolerance": "rel <= 1e-6 (float32 pipeline)", "max_relative_difference": 6.8e-8, "verdict": "ok", "evidence": "D:/OperonBuild/clean-580/workspace/results/req-a305e50d58a0fb72c6859541/runs/20261207T105159-e240a5256c4b/steps/01_describe.json"},
+    {"operator": "zscore", "params": {"dim": "sample", "sample_dim": "sample", "feature_dim": "feature"}, "dataset": "rt/data/lung.csv", "expected": "numpy per-column (x - mean) / std(ddof=1)", "observed": "exported CSV matrix (929x5)", "max_absolute_difference": 1.0633498703782607e-7, "max_relative_difference": 5.7175646824695744e-8, "tolerance": "rel <= 1e-6", "verdict": "ok", "evidence": "D:/OperonBuild/clean-580/workspace/results/20261207T113156-bf0ffe52/artifacts/exports/5edc2c9bd10c482697658962aac9a906/zscore_out.csv"},
+    {"operator": "sequence_stats", "params": {"alphabet": "dna"}, "dataset": "rt/data/demo_dna.fasta (3 sequences, lengths 108/117/115)", "expected": "n_sequences 3, max_length 117, mean_gc = mean of per-sequence GC = 0.5028737768 (pooled GC 0.5029411765)", "observed": "n_sequences 3, max_length 117, mean_gc 0.5028737767868202", "max_absolute_difference": 0.0, "verdict": "ok", "evidence": "D:/OperonBuild/clean-580/workspace/results/req-4c2ed25a69cf805f3d5fbe34/runs/20261207T105052-e89e6c05ffc9/steps/01_sequence_stats.json"},
+    {"operator": "esm_embedding", "dataset": "rt/data/demo_protein.fasta (1 sequence)", "expected": "(n_sequences, 320) float32 embeddings for ESM-2 t6 8M", "observed": "n_sequences 1, embedding_dim 320, device cpu, complete", "verdict": "algorithm_limit", "note": "output matrix not retained by the run; only shape/dim verified, no value-level reference", "evidence": "D:/OperonBuild/clean-580/workspace/results/req-a573b0f473ff4523c036f785/runs/20261207T105116-33b4df977ff6/steps/01_esm_embedding.json"},
+    {"operator": "structure_dssp_segments", "dataset": "synthetic ideal alpha-helix PDB (12 residues, 48 atoms)", "expected": "runs without error and reports DSSP segments", "observed": "complete in 3.786 s on the remote Linux server", "verdict": "input_limited", "note": "synthetic structure has no annotated ground truth", "evidence": "D:/OperonBuild/e2e-rerun-1207j/s4-remote-dssp.json"},
+    {"operator": "export_results", "dataset": "zscore output form", "expected": "CSV file with header row + 929 data rows, 5 feature columns + label column", "observed": "zscore_out.csv: header sample,time,status,age,sex,rx; 930 rows total", "verdict": "ok", "evidence": "D:/OperonBuild/clean-580/workspace/results/20261207T113156-bf0ffe52/artifacts/exports/5edc2c9bd10c482697658962aac9a906/zscore_out.csv"},
+    {"operator": "antismash_bgc", "dataset": "rt/data/demo_dna.fasta", "expected": "antiSMASH run against a complete database root", "observed": "environment lacks nrps_pks/clusterblast databases; 5.12.77 now rejects with an actionable error instead of an opaque tool failure", "verdict": "input_limited", "note": "declared unit set does not include the antiSMASH runtime databases", "evidence": "D:/OperonBuild/e2e-rerun-1207j/s4-remote-antismash.json"}
+  ]
+}
