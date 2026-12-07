@@ -170,6 +170,45 @@ def test_a_truncated_archive_keeps_its_partial_file_for_resume(tmp_path: Path) -
     assert not (tmp_path / "Rfam.cm").exists()
     assert not (tmp_path / "Rfam.cm.extract").exists()
 
+def test_an_oversized_partial_is_discarded_before_the_resume(tmp_path: Path) -> None:
+    """A partial larger than the declared size must restart, never resume."""
+    payload = b"payload" * 10
+    (tmp_path / "w.bin.part").write_bytes(b"x" * (len(payload) + 16))
+    opens = []
+
+    def opener(url, token, offset=0):
+        opens.append(offset)
+        return _Response(payload)
+
+    entry = {"url": "https://example.com/w.bin", "path": "w.bin", "bytes": len(payload)}
+    result = resource_api._download(entry, tmp_path, overwrite=False,
+                                    event=threading.Event(), job={}, opener=opener)
+    assert result["status"] == "downloaded"
+    assert opens == [0]
+    assert (tmp_path / "w.bin").read_bytes() == payload
+
+
+def test_a_rejected_resume_range_restarts_from_zero(tmp_path: Path) -> None:
+    """HTTP 416 on a resume must drop the partial and retry from byte 0."""
+    import urllib.error
+    payload = b"payload" * 10
+    (tmp_path / "w.bin.part").write_bytes(b"x" * 5)
+    offsets = []
+
+    def opener(url, token, offset=0):
+        offsets.append(offset)
+        if offset:
+            raise urllib.error.HTTPError(url, 416, "Requested Range Not Satisfiable", None, None)
+        return _Response(payload)
+
+    entry = {"url": "https://example.com/w.bin", "path": "w.bin", "bytes": len(payload)}
+    result = resource_api._download(entry, tmp_path, overwrite=False,
+                                    event=threading.Event(), job={}, opener=opener)
+    assert result["status"] == "downloaded"
+    assert offsets == [5, 0]
+    assert (tmp_path / "w.bin").read_bytes() == payload
+
+
 def test_download_honours_cancellation(tmp_path: Path) -> None:
     event = threading.Event()
     event.set()

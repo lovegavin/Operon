@@ -2027,8 +2027,7 @@
       "requirements": [
         "numpy==1.23.5",
         "pydantic>=2.7",
-        "psutil>=5.9",
-        "vina==1.2.5"
+        "psutil>=5.9"
       ],
       "notes": "The official vina Python bindings are only published for Python 3.10 on conda-forge, so this environment pins the interpreter to 3.10 while the rest of the managed environments stay on 3.11.",
       "operators": [

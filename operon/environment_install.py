@@ -2108,6 +2108,25 @@ def _install_conda_packages(entry, staging, log, root, progress, control, mamba)
     return skipped
 
 
+def _pip_install_plan(entry: dict, wheels: list[str]):
+    """Return the pip groups in installation order.
+
+    Pinned wheels and requirements are installed before the unpinned
+    ``pip_pypi`` extras.  An extra such as ``fair-esm`` depends on numpy
+    without a version bound, so installing it first lets pip resolve the
+    newest numpy from the mirror and build it from source whenever the host
+    compiler predates the meson build requirement (observed: NumPy 2.x needs
+    GCC >= 9.3 while the CentOS 7 server ships 4.8.5).  With the pinned
+    ``numpy==1.26.4`` already installed the extra resolves against it and pip
+    keeps the wheel.
+    """
+    return [
+        ('requirements', list(entry.get('requirements') or []), (*PIP_TRANSFER, '--prefer-binary')),
+        ('wheels', list(wheels), (*PIP_TRANSFER, '--prefer-binary')),
+        ('pip_pypi', list(entry.get('pip_pypi') or []), (*PIP_TRANSFER, '--prefer-binary')),
+    ]
+
+
 def _install(entry: dict, staging: Path, log, root=None, progress=None, control=None):
     # A CUDA torch wheel plus its extracted copy is around 7 GB; refusing up
     # front beats a half-written environment and an errno 28 the user cannot
@@ -2119,7 +2138,6 @@ def _install(entry: dict, staging: Path, log, root=None, progress=None, control=
     # interpreter and DLL lookup paths native (the retained 5.1.9 loader fix).
     prefix = _pip_prefix(staging)
     install = [python, '-X', 'utf8', '-m', 'pip', 'install', *prefix]
-    direct = entry.get('pip_pypi') or []
     # Base build tooling must exist before any source build or `--no-build-isolation` install.
     # `pkg_resources` ships with setuptools below 81; some packages (pdbfixer) still import it.
     _pip_run(install, ['setuptools>=68,<81', 'wheel'], flags=(*PIP_TRANSFER, '--no-input'),
@@ -2136,22 +2154,14 @@ def _install(entry: dict, staging: Path, log, root=None, progress=None, control=
              env=_pip_env(python), startup=PIP_STARTUP_SECONDS, progress=progress, control=control)
     if entry.get('torch_cuda'):
         _install_torch(entry, install, _pip_env(python), log, progress=progress, control=control)
-    if direct:
-        _pip_run(install, direct, flags=tuple(PIP_TRANSFER), log=log,
-                 timeout=PIP_TRANSFER_SECONDS, progress=progress, control=control,
-                 stall=BUILD_STALL_SECONDS, env=_pip_env(python), startup=PIP_STARTUP_SECONDS,
+    for kind, specs, flags in _pip_install_plan(entry, _wheel_requirements(entry.get('pip_wheels') or [], log)):
+        if not specs:
+            continue
+        _pip_run(install, specs, flags=flags, log=log,
+                 timeout=TRANSFER_SECONDS if kind == 'requirements' else PIP_TRANSFER_SECONDS,
+                 progress=progress, control=control, stall=BUILD_STALL_SECONDS,
+                 env=_pip_env(python), startup=PIP_STARTUP_SECONDS,
                  watch=[base(root), staging])
-    wheels = _wheel_requirements(entry.get('pip_wheels') or [], log)
-    if wheels:
-        _pip_run(install, wheels, flags=(*PIP_TRANSFER, '--only-binary=:all:'), log=log,
-                 timeout=PIP_TRANSFER_SECONDS, progress=progress, control=control,
-                 stall=BUILD_STALL_SECONDS, env=_pip_env(python), startup=PIP_STARTUP_SECONDS,
-                 watch=[base(root), staging])
-    requirements = entry.get('requirements') or []
-    if requirements:
-        _pip_run(install, requirements, flags=(*PIP_TRANSFER, '--prefer-binary'), log=log,
-                 timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
-                 env=_pip_env(python), startup=PIP_STARTUP_SECONDS)
     best_effort = entry.get('best_effort') or []
     if best_effort:
         # Declared, attempted, and reported, but never fatal: these are the
@@ -2622,7 +2632,7 @@ def _install_dependency(name: str, kind: str, requirement: str, root=None, log=N
             flags = ['--no-build-isolation']
         extra = ['--prefer-binary'] if kind == 'requirements' else []
         if kind == 'pip_wheels':
-            extra = ['--only-binary=:all:']
+            extra = ['--prefer-binary']
         _pip_run([python, '-X', 'utf8', '-m', 'pip', 'install', *prefix], [requirement],
                  flags=(*PIP_TRANSFER, *(flags or []), *(extra or [])), log=note,
                  timeout=TRANSFER_SECONDS, progress=progress, control=control,

@@ -15,6 +15,7 @@ import re
 import gzip
 import collections
 import hashlib
+import json
 import importlib
 import os
 import pathlib
@@ -25,6 +26,7 @@ import sys
 import threading
 import time
 import uuid
+import urllib.error
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -305,6 +307,41 @@ def _declaring_environments() -> dict[str, list[str]]:
     return declaring
 
 
+def _current_platform() -> str:
+    """Normalized platform key used by ``platforms`` in a resource entry."""
+    key = sys.platform
+    if key.startswith('win'):
+        return 'windows'
+    if key == 'darwin':
+        return 'darwin'
+    if key.startswith('linux'):
+        return 'linux'
+    return key
+
+
+def _resource_platforms(service) -> dict:
+    """Return ``{resource_id: [platform, ...]}`` from the resource manifest.
+
+    A resource whose units only exist for some systems (the Linux Vina binary,
+    for example) declares ``platforms`` so the panel reports a terminal
+    ``unsupported`` state instead of a download that can never finish and an
+    environment that can never become ready.
+    """
+
+    try:
+        data = json.loads(_manifest(_code_root(service)).read_text(encoding='utf-8'))
+    except Exception:
+        return {}
+    result = {}
+    for entry in data.get('resources') or ():
+        if not isinstance(entry, dict) or not entry.get('id'):
+            continue
+        platforms = entry.get('platforms') or ()
+        if platforms:
+            result[str(entry['id'])] = [str(value) for value in platforms]
+    return result
+
+
 def _with_percent(job: dict) -> dict:
     """Copy one job and add the progress fields the panel renders.
 
@@ -476,6 +513,8 @@ def card_ready(card) -> bool:
     """
     if not isinstance(card, dict):
         return False
+    if str(card.get('state') or '') == 'unsupported':
+        return True
     if card.get('files_missing'):
         return False
     files = [entry for entry in card.get('files') or () if isinstance(entry, dict)]
@@ -606,6 +645,7 @@ def snapshot(service) -> dict:
     declaring = _declaring_environments()
     link_roots = _link_roots(common)
     items = []
+    platform_map = _resource_platforms(service)
     for resource in resources.values():
         item = common.check_resource(resource)
         names = _expected_files(common, resource)
@@ -711,6 +751,23 @@ def snapshot(service) -> dict:
                           getattr(resource, 'downloads', ()))
         item['missing'] = _merge_missing(item['units'], item.get('missing'),
                                          item['components'])
+        platforms = (platform_map or {}).get(str(item.get('id') or '')) or []
+        if platforms and _current_platform() not in platforms:
+            note = ('仅支持 %s，当前系统为 %s'
+                    % (', '.join(platforms), _current_platform()))
+            item['platforms'] = list(platforms)
+            item['platform_supported'] = False
+            item['platform_note'] = note
+            item['state'] = 'unsupported'
+            item['missing'] = []
+            for card in list(item.get('units') or ()) + list(item.get('components') or ()):
+                if not isinstance(card, dict):
+                    continue
+                card['state'] = 'unsupported'
+                card['files_present'] = []
+                card['files_missing'] = []
+                card['present'] = False
+                card['note'] = note
         item['rsync'] = getattr(resource, 'rsync', None)
         item['size_bytes'] = _size_bytes(item.get('root'), names)
         items.append(item)
@@ -926,6 +983,16 @@ def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, ope
             partial.touch(exist_ok=True)
             raise _Cancelled("cancelled")
         offset = partial.stat().st_size if partial.is_file() else 0
+        if expected_bytes and offset >= expected_bytes:
+            # An earlier attempt left at least as many bytes as the declared
+            # size (the upstream file changed, or a proxy answered past the
+            # end).  Resuming would request a range beyond EOF and fail with
+            # HTTP 416 forever, so discard the stale partial and start over.
+            job["current"] = (f"DISCARD {relative}: partial file holds {offset} "
+                              f"bytes but the declared size is {expected_bytes}; "
+                              "restarting from zero")
+            partial.unlink(missing_ok=True)
+            offset = 0
         stalled = [False]
         try:
             if offset:
@@ -933,13 +1000,30 @@ def _download(entry: dict, root: Path, *, overwrite: bool, event, job: dict, ope
                     for block in iter(lambda: prefix.read(8 * 1024 * 1024), b""):
                         hasher.update(block)
             token_env = str(entry.get("token_env") or "")
+
+            def _open_for(offset_bytes):
+                try:
+                    return opener(url, token_env, offset_bytes)
+                except TypeError:
+                    if offset_bytes:
+                        return _open_remote(url, offset_bytes)
+                    return opener(url, token_env)
+
             try:
-                response_cm = opener(url, token_env, offset)
-            except TypeError:
-                if offset:
-                    response_cm = _open_remote(url, offset)
+                response_cm = _open_for(offset)
+            except urllib.error.HTTPError as error:
+                if error.code == 416 and offset:
+                    # The server rejects the resume offset (HTTP 416): drop the
+                    # partial and fetch the file from the beginning.
+                    job["current"] = (f"DISCARD {relative}: the server rejected "
+                                      f"the resume range at {offset} bytes; "
+                                      "restarting from zero")
+                    partial.unlink(missing_ok=True)
+                    offset = 0
+                    hasher = hashlib.sha256()
+                    response_cm = _open_for(0)
                 else:
-                    response_cm = opener(url, token_env)
+                    raise
             with response_cm as response, (partial.open("ab") if offset else partial.open("wb")) as handle:
                 status = int(getattr(response, "status", 200) or 200)
                 if offset and status != 206:
