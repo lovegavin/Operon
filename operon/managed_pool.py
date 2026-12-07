@@ -59,6 +59,46 @@ def _alive(record):
     return bool(record and process_alive(record.get('owner') or {}))
 
 
+def _pid_alive(pid):
+    try:
+        import psutil
+        return psutil.Process(int(pid)).is_running()
+    except Exception:  # no such process / access denied / missing psutil
+        return False
+
+
+def _admission_state_path(admission):
+    return Path(admission) / 'resources.json'
+
+
+def _coordinator_owner(admission):
+    """The owner the admission ledger still counts as alive, if any.
+
+    A pool process can outlive its discovery record: an upgrade retires the
+    record while an older build's process keeps the admission domain.  Reading
+    the ledger is the only reliable answer to "is something still there".
+    """
+    state = _read(_admission_state_path(admission), {}) or {}
+    owner = ((state.get('coordinator') or {}).get('owner') or {})
+    return dict(owner) if owner.get('pid') and _alive({'owner': owner}) else None
+
+
+def _release_dead_coordinator(admission):
+    path = _admission_state_path(admission)
+    directory = Path(admission)
+    with FileLock(directory / 'resources.lock', timeout=10):
+        state = _read(path, None)
+        if not state:
+            return False
+        coordinator = state.get('coordinator') or {}
+        owner = coordinator.get('owner') or {}
+        if coordinator and not _alive({'owner': owner}):
+            state['coordinator'] = None
+            atomic_json(path, state)
+            return True
+    return False
+
+
 def _client(record, root, timeout=30):
     address = record.get('address') or []
     if len(address) != 2 or address[0] != '127.0.0.1':
@@ -358,9 +398,14 @@ def serve(root, admission, code_root):
 
 def inspect_pool(*, stop=False):
     """CLI observation never starts a daemon just to display its status."""
-    _, root = locations()
+    admission, root = locations()
     record = _read(root / 'instance.json')
     if not _alive(record):
+        stale = _coordinator_owner(admission)
+        if stale is not None:
+            return {'available': True, 'managed': True, 'mode': 'pool', 'running': True,
+                    'stale': True, 'owner': stale,
+                    'discovery_file': str(root / 'instance.json')}
         return {'available': False, 'managed': True, 'mode': 'pool', 'running': False}
     if record.get('closing'):
         return {'available': False, 'managed': True, 'mode': 'pool', 'stopping': True}
@@ -421,22 +466,54 @@ def clear_pool(root=None):
 
 
 def stop_pool(*, force=False):
-    """Stop the local shared pool; force discards any active work."""
-    _, root = locations()
+    """Stop the local shared pool; force discards any active work.
+
+    Discovery is not ownership.  A pool retired by an upgrade leaves no
+    ``instance.json``, yet its process can keep the admission domain; stopping
+    only the discovery owner used to report success while that process went on
+    refusing work with \"Another coordinator already owns this admission
+    domain\".  The admission ledger is therefore the second stop target.
+    """
+    admission, root = locations()
     record = _read(root / 'instance.json', None)
-    if not _alive(record):
+    stale = _coordinator_owner(admission)
+    if not _alive(record) and stale is None:
         if record or root.exists():
             clear_pool(root)
+        _release_dead_coordinator(admission)
         return {'available': False, 'running': False, 'stopped': True, 'forced': False}
-    try:
-        client = _client(record, root)
-        value = client.request('pool.retire')
-        return {**dict(value or {}), 'stopped': True, 'forced': False}
-    except PoolClientError:
-        if not force:
-            raise
+    retired = False
+    if _alive(record):
+        try:
+            _client(record, root).request('pool.retire')
+            retired = True
+        except PoolClientError:
+            if not force:
+                raise
+    if retired:
+        deadline = time.monotonic() + 20
+        while _alive(record) and time.monotonic() < deadline:
+            time.sleep(.1)
+    targets = []
+    if _alive(record):
+        targets.append(int(record['owner']['pid']))
+    stale = _coordinator_owner(admission)
+    if stale is not None and int(stale['pid']) not in targets:
+        targets.append(int(stale['pid']))
+    terminated = [pid for pid in targets if _terminate(pid)]
+    still = [pid for pid in targets if _pid_alive(pid)]
+    if still and not force:
+        raise PoolClientError(
+            'The shared pool did not stop; retry with force to discard its tasks',
+            code='pool_busy')
+    if force or still:
         cleared = clear_pool(root)
-        return {'stopped': True, 'forced': True, 'active_tasks_cancelled': True, **cleared}
+    else:
+        cleared = {'path': str(root)}
+    _release_dead_coordinator(admission)
+    return {'stopped': True, 'forced': bool(force or still),
+            'active_tasks_cancelled': bool(force or still), 'retired': retired,
+            'terminated': terminated, **cleared}
 
 
 def _windows_pool_flags():

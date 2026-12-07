@@ -119,3 +119,43 @@ def test_the_wheel_cache_is_shared_between_environments(tmp_path: Path, monkeypa
     assert any(str(tmp_path / 'cache') == str(path) for path in watched)
     assert str(scratch / 'cache') not in [str(path) for path in watched]
 
+def test_a_busy_solver_with_a_quiet_watch_tree_is_not_aborted(tmp_path):
+    """micromamba solves before it writes; CPU activity must keep it alive."""
+    watched = tmp_path / 'solver-cache'
+    watched.mkdir()
+    (watched / 'repodata.json').write_text('{}', encoding='utf-8')
+    script = textwrap.dedent(
+        """
+        import sys, time
+        print('resolving'); sys.stdout.flush()
+        end = time.time() + 6
+        total = 0
+        while time.time() < end:
+            total += sum(range(100000))
+        print('solved', total > 0)
+        """)
+    output = environment_install._run(
+        [sys.executable, '-c', script, 'micromamba'],
+        log=Log(), stall=2.0, startup=10.0, timeout=120, watch=[watched])
+    assert 'solved True' in output
+
+
+def test_a_hung_solver_still_aborts_and_says_why(tmp_path):
+    watched = tmp_path / 'solver-cache'
+    watched.mkdir()
+    with pytest.raises(RuntimeError) as error:
+        environment_install._run(
+            [sys.executable, '-c',
+             "import sys, time; print('resolving'); sys.stdout.flush(); time.sleep(10)",
+             'micromamba'],
+            log=Log(), stall=1.5, startup=10.0, timeout=0, watch=[watched])
+    message = str(error.value)
+    assert 'made no file progress or output' in message
+    assert 'aborted after' in message
+    assert '0s limit' not in message
+
+
+def test_solver_window_is_generous_and_independent_of_the_transfer_window() -> None:
+    assert environment_install.SOLVE_STALL_SECONDS >= 600
+    assert environment_install.SOLVE_STALL_SECONDS >= environment_install.BUILD_STALL_SECONDS
+

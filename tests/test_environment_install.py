@@ -662,3 +662,69 @@ def test_state_recovers_after_an_interrupted_preparation_went_stale(tmp_path):
 
     assert not previous.exists()
     assert (root / 'demo' / 'bin' / 'python').is_file()
+
+class _FlakyRename:
+    """A path whose rename fails a number of times, like a scanner holding it."""
+
+    def __init__(self, real, failures):
+        self.real = real
+        self.failures = failures
+
+    def rename(self, target):
+        if self.failures:
+            self.failures -= 1
+            raise PermissionError(13, 'Access is denied')
+        return self.real.rename(target)
+
+
+def test_rename_retries_a_transient_windows_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr(environment_install.time, 'sleep', lambda seconds: None)
+    real = tmp_path / 'env'
+    real.mkdir()
+    flaky = _FlakyRename(real, 2)
+    environment_install._rename_with_retry(flaky, tmp_path / '.previous-env', attempts=4)
+    assert (tmp_path / '.previous-env').is_dir()
+    assert not real.exists()
+
+
+def test_rename_gives_up_after_its_retries(tmp_path, monkeypatch):
+    monkeypatch.setattr(environment_install.time, 'sleep', lambda seconds: None)
+    real = tmp_path / 'env'
+    real.mkdir()
+    flaky = _FlakyRename(real, 99)
+    with pytest.raises(PermissionError):
+        environment_install._rename_with_retry(flaky, tmp_path / '.previous-env', attempts=3)
+    assert real.is_dir()
+
+
+def test_a_stale_previous_tree_is_swept_once_the_target_committed(tmp_path):
+    (tmp_path / 'esm3' / 'bin').mkdir(parents=True)
+    stale = tmp_path / '.previous-esm3-abc12345'
+    (stale / 'bin').mkdir(parents=True)
+    environment_install._sweep_previous('esm3', tmp_path)
+    assert (tmp_path / 'esm3').is_dir()
+    assert not stale.exists()
+
+
+def test_sweep_keeps_previous_tree_when_target_is_missing(tmp_path):
+    stale = tmp_path / '.previous-esm3-abc12345'
+    (stale / 'bin').mkdir(parents=True)
+    environment_install._sweep_previous('esm3', tmp_path)
+    assert stale.is_dir()
+
+
+def test_commit_reports_a_directory_that_stays_locked(tmp_path, monkeypatch):
+    final = tmp_path / 'env'
+    (final / 'bin').mkdir(parents=True)
+    staging = tmp_path / '.staging-env'
+    staging.mkdir()
+
+    def locked(source, target, *args, **kwargs):
+        raise PermissionError(13, 'Access is denied')
+
+    monkeypatch.setattr(environment_install, '_rename_with_retry', locked)
+    with pytest.raises(RuntimeError) as error:
+        environment_install._commit('env', staging, final)
+    assert 'still in use' in str(error.value)
+    assert final.is_dir()
+

@@ -250,6 +250,10 @@ BUILD_STALL_SECONDS = STALL_SECONDS
 # window that trips at three minutes restarts the download instead of
 # finishing it. Fifteen minutes tolerates the gap and still ends a real hang.
 TRANSFER_STALL_SECONDS = 900.0
+# A conda/mamba solver reads package metadata for minutes before it writes
+# anything into the watched trees. Give it its own, much wider margin so a slow
+# solve is never mistaken for a hang.
+SOLVE_STALL_SECONDS = 900.0
 # The first line can take a while: pip resolves a large dependency graph before it
 # prints anything, and micromamba unpacks its payload before the first progress bar.
 # Only the silence *after* the command started talking is limited by ``stall``.
@@ -797,7 +801,13 @@ def _mamba_cache(root) -> Path | None:
     return None
 
 def _process_io(pid):
-    """Return the byte counters this process has moved, when the kernel exposes them."""
+    """Return a strictly growing activity counter for one process.
+
+    Linux exposes byte counters in /proc; Windows has no equivalent, so the
+    process CPU time is used there.  Either way a solver that is busy reading
+    metadata looks different from a process that is hung, even when it has not
+    written a byte into the watched trees yet.
+    """
 
     try:
         with open(f'/proc/{pid}/io', 'rb') as handle:
@@ -808,6 +818,12 @@ def _process_io(pid):
                     total += int(value.strip())
             return total
     except (OSError, ValueError):
+        pass
+    try:
+        import psutil
+        times = psutil.Process(pid).cpu_times()
+        return int((times.user + times.system) * 1_000_000)
+    except Exception:  # psutil unavailable, or the process already exited
         return None
 
 
@@ -1025,6 +1041,15 @@ def _run(argv, *, log, env=None, timeout=3600, progress=None, control=None,
                 if current != activity:
                     activity = current
                     last_output[0] = time.monotonic()
+                else:
+                    # A solver spends minutes reading metadata before it writes
+                    # anything into the watched trees; the kernel counters
+                    # still show that the process is working.
+                    current_io = _process_io(process.pid)
+                    if current_io is not None:
+                        if io_mark[0] is not None and current_io > io_mark[0]:
+                            last_output[0] = time.monotonic()
+                        io_mark[0] = current_io
             if not watched and time.monotonic() - sampled_io[0] > 1.0:
                 sampled_io[0] = time.monotonic()
                 current_io = _process_io(process.pid)
@@ -1041,9 +1066,10 @@ def _run(argv, *, log, env=None, timeout=3600, progress=None, control=None,
                 limit, what = grace, f'printed nothing in {grace:.0f}s'
             if limit and waited > limit:
                 process.kill()
-                raise RuntimeError(
-                    f'{" ".join(command[:2])} {what}; '
-                    f'aborted instead of waiting for the {timeout}s limit')
+                detail = (f'aborted instead of waiting for the {timeout}s limit'
+                          if timeout else
+                          f'aborted after {waited:.0f}s without progress')
+                raise RuntimeError(f'{" ".join(command[:2])} {what}; {detail}')
             if deadline is not None and time.monotonic() > deadline:
                 process.kill()
                 raise RuntimeError(f'{" ".join(command[:3])} timed out after {timeout}s')
@@ -1591,6 +1617,48 @@ def rebind_venv(location) -> int:
     return changed
 
 
+def _rename_with_retry(source: Path, target: Path, attempts: int = 8,
+                       wait: float = 0.5, cap: float = 8.0) -> None:
+    """Rename a directory, waiting out the short lock an antivirus or probe holds.
+
+    Windows answers ``WinError 5`` (access denied) while any handle is open on a
+    file below the directory or a scanner is mid-scan.  A single attempt turned
+    that transient condition into a reported environment failure; retrying for a
+    few seconds resolves it and the caller still gets the error when it does not.
+    """
+    for attempt in range(attempts):
+        try:
+            source.rename(target)
+            return
+        except OSError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(min(cap, wait * (1.6 ** attempt)))
+
+
+def _sweep_previous(name: str, root=None) -> None:
+    """Remove hidden trees earlier replacements left behind.
+
+    Only called once the environment is committed again: while the target is
+    missing a ``.previous-*`` tree is the only complete copy and must stay.
+    """
+    final = target(name, root)
+    if not final.exists():
+        return
+    try:
+        candidates = list(base(root).glob(f'.previous-{name}-*'))
+    except OSError:
+        return
+    for candidate in candidates:
+        if not candidate.is_dir():
+            continue
+        for _ in range(3):
+            shutil.rmtree(candidate, ignore_errors=True)
+            if not candidate.exists():
+                break
+            time.sleep(0.3)
+
+
 def _commit(name: str, staging: Path, final: Path) -> None:
     """Swap a finished staging tree into place without losing the working copy.
 
@@ -1602,7 +1670,12 @@ def _commit(name: str, staging: Path, final: Path) -> None:
     previous = None
     if final.exists():
         previous = final.with_name(f'.previous-{name}-{uuid.uuid4().hex[:8]}')
-        final.rename(previous)
+        try:
+            _rename_with_retry(final, previous)
+        except OSError as error:
+            raise RuntimeError(
+                f'could not commit environment {name}: its directory is still in use '
+                f'by a running probe or task; stop the task and retry ({error})') from error
     try:
         for attempt in range(12):
             try:
@@ -1614,14 +1687,18 @@ def _commit(name: str, staging: Path, final: Path) -> None:
                 time.sleep(0.25)
     except OSError as error:
         if previous is not None and not final.exists():
-            previous.rename(final)
+            _rename_with_retry(previous, final)
         raise RuntimeError(
             f'could not commit environment {name}: its directory is still in use '
             f'by a running probe or task; stop the task and retry ({error})') from error
     _rewrite_shebangs(final, staging)
     _relocate(final, staging)
     if previous is not None:
-        shutil.rmtree(previous, ignore_errors=True)
+        for _ in range(3):
+            shutil.rmtree(previous, ignore_errors=True)
+            if not previous.exists():
+                break
+            time.sleep(0.5)
 
 
 def _restore_previous(name: str, root=None) -> bool:
@@ -1713,12 +1790,12 @@ def _create(entry: dict, staging: Path, log, root=None, progress=None, control=N
     env = _mamba_env(base(root))
     if entry.get('clone_shared'):
         _run([mamba, '--no-rc', 'create', '-y', '-p', staging, '--clone', sys.prefix], log=log, env=env,
-             timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
+             timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=SOLVE_STALL_SECONDS,
              startup=CONDA_STARTUP_SECONDS, watch=[base(root), staging, _mamba_cache(root)])
     else:
         _run([mamba, '--no-rc', 'create', '-y', '-p', staging, *_conda_flags(entry),
               '--strict-channel-priority', 'python=' + str(entry.get('python', '3.11')), 'pip'],
-             log=log, env=env, timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
+             log=log, env=env, timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=SOLVE_STALL_SECONDS,
              startup=CONDA_STARTUP_SECONDS, watch=[base(root), staging, _mamba_cache(root)])
 
 
@@ -2011,7 +2088,7 @@ def _install_conda_packages(entry, staging, log, root, progress, control, mamba)
         try:
             _run([mamba, '--no-rc', 'install', '-y', '-p', staging, *_conda_flags(entry),
                   '--strict-channel-priority', *remaining], log=log, env=_mamba_env(base(root)),
-                 timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=BUILD_STALL_SECONDS,
+                 timeout=TRANSFER_SECONDS, progress=progress, control=control, stall=SOLVE_STALL_SECONDS,
                  startup=CONDA_STARTUP_SECONDS, watch=[base(root), staging, _mamba_cache(root)])
             remaining = []
             break
@@ -2518,6 +2595,7 @@ def _install_dependency(name: str, kind: str, requirement: str, root=None, log=N
         try:
             _create(entry, staging, note, root, control=control)
             _commit(name, staging, final)
+            _sweep_previous(name)
         finally:
             if staging.exists():
                 _remove_tree(staging, attempts=2)
@@ -2534,7 +2612,7 @@ def _install_dependency(name: str, kind: str, requirement: str, root=None, log=N
              # A conda solve can stay silent for minutes while libmamba walks
              # the dependency graph; it writes no watched file in that time, so
              # the short transfer stall killed installs that were working.
-             stall=CONDA_STARTUP_SECONDS, startup=CONDA_STARTUP_SECONDS,
+             stall=SOLVE_STALL_SECONDS, startup=CONDA_STARTUP_SECONDS,
              watch=[base(root), final, _mamba_cache(root)])
     else:
         python = _python(final)
@@ -2642,6 +2720,7 @@ def prepare(name: str, root=None, source=None, log=None, control=None) -> dict:
         }, indent=2), encoding='utf-8')
         final = target(name, root)
         _commit(name, staging, final)
+        _sweep_previous(name)
         _error_path(name, root).unlink(missing_ok=True)
         progress.update(mark_ready(name, root, progress))
         note(f'environment {name} is ready')
