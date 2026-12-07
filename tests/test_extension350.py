@@ -121,3 +121,16 @@ def test_real_antismash_nisin(tmp_path):
     assert out.info["n_regions"] >= 1
     products = {product for region in out.info["regions"] for product in region["products"]}
     assert any("lanthipeptide" in product or product == "LAP" for product in products), products
+
+
+
+def test_missing_databases_reports_incomplete_root(tmp_path):
+    from src.task.step.steps.antismash_bgc import missing_databases
+
+    root = tmp_path / "db"
+    root.mkdir()
+    (root / "nrps_pks").mkdir()
+    assert missing_databases(str(root)) == ["clusterblast", "knownclusterblast", "pfam"]
+    for name in ("clusterblast", "knownclusterblast", "pfam"):
+        (root / name).mkdir()
+    assert missing_databases(str(root)) == []

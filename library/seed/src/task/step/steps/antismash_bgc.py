@@ -25,6 +25,24 @@ def _tool_env(binary: Path) -> dict:
     env["PATH"] = str(Path(binary).resolve().parent) + os.pathsep + env.get("PATH", "")
     return env
 
+
+_REQUIRED_DATABASES = ("clusterblast", "knownclusterblast", "pfam", "nrps_pks")
+
+
+def missing_databases(root: str) -> list[str]:
+    """Return the antiSMASH database groups that the directory lacks.
+
+    The shipped manifest only carries the small configuration subsets, while
+    the operator hands the whole resource root to ``--databases``.  antiSMASH
+    then fails inside its own database lookup with a terse
+    "No matching database in location ..." message.  Detecting the gap here
+    turns that into an instruction the user can follow.
+    """
+    base = Path(root)
+    missing = [name for name in _REQUIRED_DATABASES if not (base / name).is_dir()]
+    return missing
+
+
 _STATISTICS = ("start", "end", "length", "n_genes", "n_protoclusters")
 _TAXA = ("bacteria", "fungi")
 _LOCATION = re.compile(r"\[(\d+):(\d+)\]\(([+-])\)")
@@ -252,6 +270,15 @@ class AntismashBgcStep(Step):
             if check["status"] != "ok":
                 raise StepError(f"antismash_bgc: {remedy(check)}")
             database_dir = check["root"]
+            missing = missing_databases(database_dir)
+            if missing:
+                raise StepError(
+                    f"antismash_bgc: the antiSMASH databases under '{database_dir}' are incomplete "
+                    f"(missing {', '.join(missing)}); the shipped resource only contains the small "
+                    "configuration subsets. Install the full database set once with "
+                    f"`download-antismash-databases --database-dir {database_dir}` (or point "
+                    "OPERON_ANTISMASH_DB at a complete directory) and retry"
+                )
         binary = Path(str(params.get("antismash_path", "") or "antismash")).expanduser()
         payload = run_antismash(binary, sequences, database_dir=database_dir,
                                 taxon=str(params.get("taxon", "bacteria") or "bacteria"),
