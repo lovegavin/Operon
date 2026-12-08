@@ -91,25 +91,43 @@
 
 ## 未决/已知限制
 
-1. 9 个 linux-only 算子环境在 Windows 上不可能 ready（esmfold/openfold/rfdiffusion 的 CUDA 依赖、
-   vina310 的 `platforms: ['linux']`）：按 `unsupported` 终态记录，S4 只断“本轮可支撑环境”。
+1. 9 个 unsupported（`platforms` 不含 win32）：alphafold2/antismash/colabfold/dssp/genomics/hic/hmmer/rna/vina310；
+   esmfold/openfold/rfdiffusion 属 supported，未 ready 是 CUDA/pip 依赖问题，不是平台不支持。
 2. 网络抖动（Cloudflare/pypi 镜像段）是常态；只等待与重试，不改产品语义。
 3. 远端环境 daemon 静默失败（`operon/remote/server.py` worker 吞异常、`mark_failed` 再抛）为已知缺陷，
    已留证据，未修，远端冻结。
 
-### r14 — `--no-deps` + 两阶段依赖（FIX-091D），本地全绿（2026-12-08）
+### r14 — `--no-deps` + 两阶段依赖（FIX-091D），本地范围绿（2026-12-08）
 
 - payload `9f68f113d36d5fb2f4968f3642e1078cf13d300ee6a94044ab4de230c9268d57`，installer
   `4c44bd73deff5de60f1c76962838a8b6135aa6fd7008d3c7b3ead883c2a34e1c`；clean-r14
   profile `9de11480e9aa405ab20b82bc06ddfac1`，端口 53975。
-- fresh e2e（S1/S2/S3/S6/S8）21/21；环境安装：core ready 5087 MB；`torch 2.15.0+cpu`
-  （见 `e2e-r14-full.json` 的 `S4.torch_version`）、`numpy 2.4.6`。
-- env-ready e2e（S4/S5/S7）16/16：11 supported/9 unsupported；`prepare` 对 ready 环境
-  `skipped: true` 且 `started_at` 不变；20 资源 partial 均带命名缺口；vina `unsupported`
-  平台受限；S7 真实作业产物与 numpy 重算一致。
-- 同一安装 warm 全跑 38/38（`e2e-r14-full.json`）；`restart_resume.py` 重启后
-  库/算子/readers/jobs/envs 无差异（`restart-r14.json`）。
-- 镜像/超时事实：micromamba `micro.mamba.pm`→conda.anaconda.org 仅 ~78 KB/s，30 s 读超时
-  （重试成功）；aliyun PyPI 112 KB/s 会触发 pip 组 60 s 无进度看门狗，`files.pythonhosted.org`
-  3.85 MB/s 下 core 依赖一次装完。`--no-index --find-links` 会挡掉 torch 依赖，改为
-  `--no-deps` 两阶段（torch 来自 pin，依赖来自环境 pip 配置）。
+- fresh e2e（S1/S2/S3/S6/S8，`S1.jobs == 0`）21/21；环境安装：core ready 5087 MB；`S4.torch_version`
+  记录为 `2.15.0+cpu`（pin 目录当日最新；core/colabfold 未声明 `torch_version`，镜像更新后该值会变，
+  不用于断言），`numpy 2.4.6`。**该值来自当轮解释器探测；e2e 已改为 API-only（不再执行解释器），
+  后续轮次以 `/api/environments/{name}/log` 中 `Successfully installed torch-…` 为准，采集不到则记未验证。**
+- core-ready 实例上 S4/S5/S7 16/16：supported 11 / unsupported 9（平台终态，`platforms` 不含 win32：
+  alphafold2/antismash/colabfold/dssp/genomics/hic/hmmer/rna/vina310），其中仅 core ready；其余 10 个
+  supported 仍待资源与依赖（esmfold/openfold/rfdiffusion 等属 supported，因 CUDA/pip 依赖未 ready，
+  不是平台不支持）。`prepare` 对 ready 环境 `skipped: true` 且 `started_at` 不变。
+- 资源 20 条：16 missing、3 partial（colabfold/prodigal/ccd，均有命名缺口）、1 unsupported（vina）；
+  S5 只断言“有缺口的 partial 上报具体缺口”，不要求全部资源就绪。
+- S7 真实作业产物完整、console_stats 与 numpy 重算一致（1440 点 min/max/mean/std 相同）。
+- 同一安装 warm 全跑 38/38（`D:/OperonBuild/evidence-2642/e2e-r14-full.json`，改 e2e 前口径；S4 去掉解释器
+  探测后为 37 项，待重跑）；重启前/后状态快照由纯 API 的 `restart_resume.py` 采集，重启本身是
+  `bootstrap-r14.ps1` 的显式步骤（只停 `bootstrap.pid` 记录且校验过 CommandLine 的 PID），
+  证据 `restart-before.json`/`restart-after.json`。
+- 镜像/超时事实：micromamba `micro.mamba.pm`→conda.anaconda.org 仅 ~78 KB/s，30 s 读超时后重试成功；
+  aliyun PyPI 段出现 >60 s 零字节进展，命中 pip 组 60 s 无进度看门狗（不是 112 KB/s 稳定吞吐触发）；
+  `files.pythonhosted.org` 3.85 MB/s 下 core 依赖一次装完。`--no-index --find-links` 会挡掉 torch 依赖，
+  改为 `--no-deps` 两阶段（torch 来自 pin，依赖来自环境 pip 配置）。
+- 验证环境变量（不进 payload）：`MAMBA_CHANNEL_ALIAS`=TUNA、`PIP_INDEX_URL=https://pypi.org/simple`、
+  `OPERON_TORCH_CPU_INDEX=https://mirrors.aliyun.com/pytorch-wheels`。
+- 已知限制（未修）：远端环境 20 个中 19 个 ready（Windows supported 11 全部 ready），`colabfold` 为
+  `incomplete` 终态（`colabfold_msa` 属 ≥5GB 轻测范围，按策略不补）；快照见
+  `D:/OperonBuild/evidence-2642/remote-r14-envs.json`（`GET /api/remote/{key}/environments|resources`）；
+  S2 共享依赖中
+  `vina`/`pysam`/`pyBigWig` 构建失败（按设计跳过，不影响 1079 算子）；7.5 远端 daemon 缺陷冻结未修。
+- 范围：本轮只称**本地范围绿**；11 个 supported（core/antifold/boltz/esm2/esm3/esmfold/ligandmpnn/
+  openfold/openmm81/proteinmpnn/rfdiffusion）中仅 core ready，其余 10 个待按平台接口补装后重跑
+  S4/S5/S7；远端 19/20 ready，`colabfold` 为轻测策略下的终态，尚不可称“全绿/可交付”。
