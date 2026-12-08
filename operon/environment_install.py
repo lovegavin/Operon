@@ -1957,13 +1957,35 @@ def _probe_cuda(url: str, timeout: float = PIP_PROBE_SECONDS) -> float | None:
     return time.monotonic() - started
 
 
+def _declared_cuda_index(tag: str, log=None) -> str | None:
+    """Resolve ``OPERON_CUDA_INDEX`` to a CUDA wheel root that serves ``tag``.
+
+    The value is an operator pin, so it may be the tagged directory itself or a
+    root such as ``https://mirror/pytorch-wheels``; a root gains the tag here so
+    pip never receives a URL that 404s.  A directory that does not serve CUDA
+    wheels is ignored with a log line instead of breaking the install.
+    """
+    declared = (os.environ.get('OPERON_CUDA_INDEX') or '').strip().rstrip('/')
+    if not declared:
+        return None
+    tail = declared.rsplit('/', 1)[-1]
+    tagged = len(tail) > 2 and tail.startswith('cu') and tail[2:].isdigit()
+    resolved = declared if tagged else f'{declared}/{tag}'
+    if not _serves_cuda(resolved):
+        if log is not None:
+            log(f'OPERON_CUDA_INDEX={declared} does not serve CUDA wheels for {tag}; ignored')
+        return None
+    return resolved
+
+
 def _cuda_index_order(version: str, log=None) -> list[str]:
     """CUDA wheel roots for one tag, fastest measured mirror first.
 
     The official PyTorch index is authoritative and always last-resort; every
     mirror in ``CUDA_INDEX_CATALOG`` is probed for the exact tag, so a host that
     reaches only one of them still installs a CUDA build instead of silently
-    taking the CPU wheel from PyPI.
+    taking the CPU wheel from PyPI.  ``OPERON_CUDA_INDEX`` pins one root ahead
+    of the measured order without removing the others.
     """
     tag = _cuda_tag_for(version)
     if tag is None:
@@ -1984,10 +2006,179 @@ def _cuda_index_order(version: str, log=None) -> list[str]:
     official = f'{CUDA_INDEX_BASE}/{tag}'
     if official not in ordered:
         ordered.append(official)
+    declared = _declared_cuda_index(tag, log)
+    if declared:
+        if declared in ordered:
+            ordered.remove(declared)
+        ordered.insert(0, declared)
+        if log is not None:
+            log(f'CUDA index pinned by OPERON_CUDA_INDEX: {declared}')
     _CUDA_ORDERS[tag] = ordered
     if log is not None:
         _emit(log, f'CUDA wheel indexes by measured latency: ' + ', '.join(ordered))
     return ordered
+
+
+
+OFFICIAL_CPU_INDEX = 'https://download.pytorch.org/whl/cpu'
+
+
+def _resolve_cpu_index(url: str) -> str:
+    """Resolve a CPU torch wheel index from a mirror root or a full URL.
+
+    ``OPERON_TORCH_CPU_INDEX`` accepts either a mirror root (``/cpu`` is
+    appended) or a full ``.../whl/cpu`` URL.  A CUDA wheel index cannot serve
+    the CPU build, so it is rejected instead of silently installing CUDA
+    wheels into a CPU environment.
+    """
+    u = str(url or '').strip().rstrip('/')
+    if not u:
+        return ''
+    if re.search(r'/cu\d+', u):
+        raise ValueError(f'OPERON_TORCH_CPU_INDEX {url!r} is a CUDA index; a CUDA index cannot serve the CPU build')
+    if u.endswith('/cpu') or u.endswith('/whl'):
+        return u if u.endswith('/cpu') else u + '/cpu'
+    if '/whl/' in u:
+        return u
+    return u + '/cpu'
+
+
+def _cpu_index_order(log=None) -> list[str]:
+    """CPU torch wheel indexes: an explicit pin, otherwise the official index.
+
+    ``OPERON_TORCH_CPU_INDEX`` pins one source.  There is deliberately no
+    automatic mirror fallback: an unpinned install must come from the official
+    index, and a pinned install must fail rather than silently switch sources.
+    """
+    declared = _resolve_cpu_index(os.environ.get('OPERON_TORCH_CPU_INDEX') or '')
+    if declared:
+        if log is not None:
+            log(f'OPERON_TORCH_CPU_INDEX is pinned to {declared}')
+        return [declared]
+    return [OFFICIAL_CPU_INDEX]
+
+
+def _assert_flat_wheel_directory(url: str) -> None:
+    """Reject a pinned source that is not a flat wheel directory.
+
+    ``--find-links`` only follows links on the page it is given; a PEP 503
+    project page (``.../torch/``) lists project links, not wheels, and would
+    fail later as an unexplained "no matching distribution".
+    """
+    request = urllib.request.Request(url + '/', headers={'User-Agent': 'operon-installer'})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = response.read(4 * 1024 * 1024).decode('utf-8', 'replace')
+    except Exception as exc:  # noqa: BLE001 - report a pin that cannot be read
+        raise RuntimeError(f'pinned torch source {url} could not be read: {exc}') from exc
+    if not re.search(r'href\s*=\s*["\'][^"\']+\.whl["\']', body, re.IGNORECASE):
+        raise RuntimeError(
+            f'pinned torch source {url} is not a flat wheel directory: '
+            'OPERON_TORCH_CPU_INDEX must point at a directory that lists *.whl files '
+            'directly (not a PEP 503 project page)')
+
+
+def _installed_requires(python: str, distribution: str) -> list[str]:
+    """Return the requirements recorded by one installed distribution.
+
+    Extras are dropped: an environment asks for the base wheel, not for the
+    optional groups a pinned directory cannot satisfy.
+    """
+    code = (
+        "import re, sys\n"
+        "from importlib.metadata import requires\n"
+        "for line in requires(sys.argv[1]) or []:\n"
+        "    parts = line.split(';', 1)\n"
+        "    if len(parts) > 1 and re.search(r'\\bextra\\s*==', parts[1]):\n"
+        "        continue\n"
+        "    name = re.split(r'[\\s<>=!~;\\[]', line.strip(), maxsplit=1)[0].lower()\n"
+        "    if name == sys.argv[1].lower():\n"
+        "        continue\n"
+        "    print(line)\n"
+    )
+    result = subprocess.run(
+        [python, '-X', 'utf8', '-c', code, distribution],
+        capture_output=True, text=True, errors='replace', timeout=120)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f'could not read {distribution} requirements: {result.stderr.strip()[-300:]}')
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def _install_wheel_dependencies(python: str, install: list, target: str, log,
+                                *, progress=None, control=None) -> None:
+    """Resolve a dependency-free wheel's requirements from the default index."""
+    distribution = target.split('==', 1)[0].strip()
+    requirements = _installed_requires(python, distribution)
+    if not requirements:
+        return
+    if log is not None:
+        log(f'{distribution} wheel installed without dependencies; '
+            f'resolving {len(requirements)} requirement(s) from the default index')
+    handle = tempfile.NamedTemporaryFile(
+        'w', suffix='.txt', delete=False, encoding='utf-8', newline='\n')
+    try:
+        with handle:
+            handle.write('\n'.join(requirements) + '\n')
+        _run([*install, *PIP_TRANSFER, '-r', handle.name],
+             log=log, timeout=TRANSFER_SECONDS, env=_pip_env(python),
+             startup=PIP_STARTUP_SECONDS, progress=progress, control=control)
+    finally:
+        Path(handle.name).unlink(missing_ok=True)
+
+
+def _install_cpu_torch(entry: dict, install: list, python: str, log, *, progress=None, control=None) -> None:
+    """Install the CPU torch build from the pinned or the official index.
+
+    ``OPERON_TORCH_CPU_INDEX`` pins the source: a pinned source that fails is
+    an error, never a silent fallback to a different mirror.
+    """
+    version = str(entry.get('torch_version') or '').strip()
+    target = f'torch=={version}' if version else 'torch'
+    order = _cpu_index_order(log)
+    pinned = bool((os.environ.get('OPERON_TORCH_CPU_INDEX') or '').strip())
+    if pinned:
+        _assert_flat_wheel_directory(order[0])
+    last_error = None
+    for index_url in order:
+        if pinned:
+            # A pinned mirror is a flat directory (``.../pytorch-wheels/cpu``),
+            # not a PEP 503 project page, so ``--index-url`` cannot serve it:
+            # ``--no-index --find-links`` keeps the wheel source single and
+            # never falls back to a different mirror.  The directory carries
+            # torch wheels only, so the wheel is installed without dependencies
+            # and its recorded requirements are resolved afterwards from the
+            # default index (pip would otherwise reject torch's own deps under
+            # ``--no-index`` and backtrack through every wheel).
+            args = [*install, *PIP_TRANSFER, target, '--no-index',
+                    '--find-links', index_url, '--no-deps']
+        else:
+            args = [*install, *PIP_TRANSFER, target, '--index-url', index_url]
+        try:
+            _run(args,
+                 log=log, timeout=TRANSFER_SECONDS, env=_pip_env(python),
+                 startup=PIP_STARTUP_SECONDS, progress=progress, control=control)
+        except Exception as exc:  # noqa: BLE001 - a pinned source must fail loudly
+            last_error = exc
+            if log is not None:
+                log(f'CPU torch index {index_url} failed: {exc}')
+            continue
+        if pinned:
+            try:
+                _install_wheel_dependencies(python, install, target, log,
+                                            progress=progress, control=control)
+            except Exception as exc:  # noqa: BLE001 - a dependency failure is not a pin failure
+                raise RuntimeError(
+                    f'{target} was installed from {index_url}, but its dependencies '
+                    f'could not be resolved from the default pip index: {exc}') from exc
+        last_error = None
+        break
+    if last_error is not None:
+        if pinned:
+            raise RuntimeError(
+                f'OPERON_TORCH_CPU_INDEX {order[0]} failed: {last_error} '
+                '(unset it to use the default index)') from last_error
+        raise last_error
 
 
 def _install_torch(entry: dict, command: list, env: dict, log, *, progress=None, control=None) -> None:
@@ -2009,6 +2200,9 @@ def _install_torch(entry: dict, command: list, env: dict, log, *, progress=None,
             attempts.append(['--index-url', index])
         elif index and log is not None:
             log(f'torch index {index} does not carry CUDA builds; probing CUDA wheel mirrors')
+        declared = (os.environ.get('OPERON_CUDA_INDEX') or '').strip()
+        if declared and log is not None:
+            log(f'OPERON_CUDA_INDEX is pinned to {declared}')
         for url in _cuda_index_order(version, log):
             if all(url not in item for item in attempts):
                 attempts.append(['--index-url', url])
@@ -2149,9 +2343,7 @@ def _install(entry: dict, staging: Path, log, root=None, progress=None, control=
         _install_conda_packages(entry, staging, log, root, progress, control, mamba)
         repair_metadata_versions(staging, log)
     if entry.get('torch_cpu'):
-        _run([*install, *PIP_TRANSFER, 'torch',
-              '--index-url', 'https://download.pytorch.org/whl/cpu'], log=log, timeout=TRANSFER_SECONDS,
-             env=_pip_env(python), startup=PIP_STARTUP_SECONDS, progress=progress, control=control)
+        _install_cpu_torch(entry, install, python, log, progress=progress, control=control)
     if entry.get('torch_cuda'):
         _install_torch(entry, install, _pip_env(python), log, progress=progress, control=control)
     for kind, specs, flags in _pip_install_plan(entry, _wheel_requirements(entry.get('pip_wheels') or [], log)):
@@ -2645,8 +2837,13 @@ def _install_dependency(name: str, kind: str, requirement: str, root=None, log=N
     return {'environment': name, 'kind': kind, 'requirement': requirement, 'status': 'installed'}
 
 
-def prepare(name: str, root=None, source=None, log=None, control=None) -> dict:
-    """Create or refresh one declared environment; safe to call concurrently."""
+def prepare(name: str, root=None, source=None, log=None, control=None,
+            force: bool = False) -> dict:
+    """Create or refresh one declared environment; safe to call concurrently.
+
+    A ready environment is left alone unless ``force`` is set: the retry route
+    means "repair it", every other caller means "make sure it is installed".
+    """
     control = control or _Control()
     manifest = environments.manifest_path(source)
     if not manifest.is_file():
@@ -2654,6 +2851,14 @@ def prepare(name: str, root=None, source=None, log=None, control=None) -> dict:
             f"Operator library does not declare isolated environments: {manifest}")
     entry = environments.describe(name, source)
     _validate(entry)
+    if not force:
+        # A ready environment already satisfies this call; rebuilding it would
+        # drop the interpreter and start the whole install again.  Callers that
+        # mean "repair it anyway" (the retry route) pass ``force``.
+        current = state(name, root, source)
+        if current.get('status') == 'ready':
+            return {'name': name, 'status': 'ready', 'skipped': True,
+                    'location': current.get('location')}
     if not platform_supported(entry):
         message = unsupported_reason(entry)
         base(root).mkdir(parents=True, exist_ok=True)

@@ -468,10 +468,35 @@ def unit_declared_files(resource, unit: str) -> list[str]:
         if str(entry.get('name') or '') == unit:
             files = _declared_names(entry.get('files'))
             break
-    if files or len(units) > 1:
+    if files:
         return files
-    return _declared_names(getattr(resource, 'expected_files', ())
-                           or getattr(resource, 'files', ()))
+    declared = _declared_names(getattr(resource, 'expected_files', ())
+                               or getattr(resource, 'files', ()))
+    if len(units) <= 1:
+        # A code/git resource often declares no units at all and the payload is
+        # a short file list relative to its root; measure it instead of leaving
+        # every environment that depends on it permanently ``unknown``.
+        return declared
+    # Several units left ``files`` empty and the payload is declared once at
+    # resource level: give each unit the names that live under its path so the
+    # unit state is measured instead of being reported as unknown forever.
+    path = ''
+    for entry in units:
+        if str(entry.get('name') or '') == unit:
+            path = str(entry.get('path') or '').strip('/')
+            break
+    prefix = (path or str(unit or '')).strip('/')
+    if not prefix:
+        return []
+    own = []
+    for name in declared:
+        if name == prefix:
+            own.append(prefix)
+        elif name.startswith(prefix + '/'):
+            # The unit path is the directory the files land in, so the card
+            # wants the bare name it can join with its own prefix once.
+            own.append(name[len(prefix) + 1:])
+    return own
 
 
 def _split_presence(base, declared, common=None,
@@ -502,10 +527,15 @@ def _split_presence(base, declared, common=None,
             exists = (base / name).exists()
         if not exists and nested is not None:
             exists = (nested / name).exists()
-            if not exists and leaf and (name == target or
-                                        Path(name).name == leaf or
-                                        name.endswith('/' + leaf)):
-                exists = nested.exists()
+            if not exists and leaf and nested.is_file() and (
+                    name == target or Path(name).name == leaf
+                    or name.endswith('/' + leaf)):
+                # A unit whose target *is* the payload (a single checkpoint)
+                # publishes one name for a file that lands under that name, not
+                # under a directory of the same name.  Only a file target can
+                # satisfy a bare directory, otherwise a declared subdirectory
+                # that merely exists would report every missing file as present.
+                exists = True
         (present if exists else missing).append(name)
     return present, missing
 
@@ -539,12 +569,54 @@ def card_ready(card) -> bool:
     return str(card.get('state') or '') in {'present', 'linked', 'downloaded'}
 
 
+def _files_missing(files) -> list[str]:
+    """Expected files the payload itself marks absent, in declaration order."""
+
+    if not isinstance(files, dict):
+        return []
+    return [str(name) for name, entry in files.items()
+            if isinstance(entry, dict) and entry.get('present') is False]
+
+
+def _cards_present(*groups) -> set[str]:
+    """Every file name a unit/component card already reports as present."""
+
+    names: set[str] = set()
+    for cards in groups:
+        for card in cards or ():
+            if not isinstance(card, dict):
+                continue
+            for name in card.get('files_present') or ():
+                text = str(name)
+                if text:
+                    names.add(text)
+    return names
+
+
+def _reconcile_missing(missing, files, units, components=None) -> list[str]:
+    """Add files no card could key, without contradicting a card's presence.
+
+    ``files`` is measured against the library's resolved root, while a card can
+    be measured against the link target; a name the card already reports
+    present must therefore never be appended again.
+    """
+
+    present = _cards_present(units, components)
+    out = [str(name) for name in missing or () if str(name)]
+    for name in _files_missing(files):
+        if name in present or name in out:
+            continue
+        out.append(name)
+    return out
+
+
 def _merge_missing(units, current, components=None) -> list[str]:
     """Union of the per-card missing names, ignoring stale resource-level entries.
 
-    ``missing`` on the payload now has one source: the cards.  The library's
-    resource-level list can still disagree (it treats a directory as absent), so
-    it is only used when no card published a verdict at all.
+    The cards are the first source.  The library's resource-level list can still
+    disagree (it treats a directory as absent), so it is only used when no card
+    published a verdict at all.  ``snapshot`` then reconciles the payload's
+    per-file view into this list with :func:`_reconcile_missing`.
     """
     cards = [card for card in list(units or ()) + list(components or ())
              if isinstance(card, dict) and 'files_missing' in card]
@@ -670,6 +742,15 @@ def snapshot(service) -> dict:
         if resource.env:
             matched.update(used_by.get(resource.env, ()))
         item['downloads'] = [dict(entry) for entry in resource.downloads]
+        # A resource is downloadable when the manifest declares download files
+        # *or* an rsync mirror; ``link_only`` is the complement of that.  The
+        # earlier rule only looked at ``downloads`` and mislabelled rsync-only
+        # resources (for example a weights mirror without HTTP files).
+        units = tuple(getattr(resource, 'units', None) or ())
+        unit_download = any(u.get('downloads') or u.get('rsync') for u in units)
+        item['download_supported'] = bool(resource.downloads or getattr(resource, 'rsync', None) or unit_download)
+        item['link_only'] = (bool(getattr(resource, 'link_only', False))
+                             or not item['download_supported'])
         item['used_by'] = sorted(matched)
         # Section 14.9: the environment declares the resource, never the other
         # way around.  ``declaring`` is read from environments.json; the older
@@ -768,7 +849,15 @@ def snapshot(service) -> dict:
                           getattr(resource, 'downloads', ()))
         item['missing'] = _merge_missing(item['units'], item.get('missing'),
                                          item['components'])
+        # The payload also publishes one presence flag per expected file.  A
+        # unit that cannot key those names (bare name vs ``<unit>/<file>``)
+        # would otherwise drop a genuinely absent file from ``missing`` while
+        # ``files`` still marks it absent; keep the two views consistent without
+        # contradicting a card that measured the link target instead of the root.
+        item['missing'] = _reconcile_missing(item['missing'], item.get('files'),
+                                             item['units'], item['components'])
         platforms = (platform_map or {}).get(str(item.get('id') or '')) or []
+        item['platform_supported'] = not platforms or _current_platform() in platforms
         if platforms and _current_platform() not in platforms:
             note = ('仅支持 %s，当前系统为 %s'
                     % (', '.join(platforms), _current_platform()))
@@ -776,6 +865,8 @@ def snapshot(service) -> dict:
             item['platform_supported'] = False
             item['platform_note'] = note
             item['state'] = 'unsupported'
+            item['status'] = 'unsupported'
+            item['download_supported'] = False
             item['missing'] = []
             for card in list(item.get('units') or ()) + list(item.get('components') or ()):
                 if not isinstance(card, dict):
@@ -784,6 +875,7 @@ def snapshot(service) -> dict:
                 card['files_present'] = []
                 card['files_missing'] = []
                 card['present'] = False
+                card['download_supported'] = False
                 card['note'] = note
         item['rsync'] = getattr(resource, 'rsync', None)
         item['size_bytes'] = _size_bytes(item.get('root'), names)
@@ -1522,6 +1614,10 @@ def _planned_bytes(planned: list[dict], resource=None, unit: str | None = None) 
 
 def start(service, name: str, root: str | None = None, overwrite: bool = False,
           unit: str | None = None) -> dict:
+    platforms = _resource_platforms(service).get(name) or ()
+    if platforms and _current_platform() not in platforms:
+        raise ValueError('仅支持 %s，当前系统为 %s'
+                         % (', '.join(platforms), _current_platform()))
     _root_path, _common, fetch, _link_module, resource = _resource(service, name)
     downloads, allowed = unit_downloads(name, resource, unit)
     with _lock:

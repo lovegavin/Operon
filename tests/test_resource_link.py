@@ -71,6 +71,35 @@ def test_check_resource_reports_every_declared_file(tmp_path: Path) -> None:
     assert result['status'] == 'partial'
 
 
+@POSIX_ONLY
+def test_check_resource_accepts_a_declared_directory(tmp_path: Path) -> None:
+    resource = common.Resource(
+        id='alphafold2',
+        title='AlphaFold-2 parameters and databases',
+        kind='databases',
+        url='',
+        install='',
+        env='OPERON_ALPHAFOLD2',
+        roots=(str(tmp_path),),
+        files=(),
+        downloads=(),
+        link_roots=(),
+        expected_files=('pdb_mmcif/mmcif_files', 'params/params_model_1.npz'),
+    )
+    (tmp_path / 'pdb_mmcif' / 'mmcif_files').mkdir(parents=True)
+    (tmp_path / 'pdb_mmcif' / 'mmcif_files' / '1abc.cif').write_bytes(b'cif')
+    (tmp_path / 'params').mkdir()
+    (tmp_path / 'params' / 'params_model_1.npz').write_bytes(b'weights')
+
+    result = common.check_resource(resource)
+
+    assert result['files']['pdb_mmcif/mmcif_files']['present'] is True
+    assert result['files']['params/params_model_1.npz']['present'] is True
+    assert result['status'] == 'ok'
+    assert result['present'] is True
+
+
+@POSIX_ONLY
 def test_link_directory_records_receipt(tmp_path):
     source = _source(tmp_path)
     root = tmp_path / "resources" / "esm2"
@@ -511,6 +540,7 @@ def test_replace_refuses_when_the_source_cannot_fill_the_target(tmp_path):
     assert (root / "keep.txt").read_text(encoding="utf-8") == "user data"
 
 
+@POSIX_ONLY
 def test_replace_still_removes_a_managed_link(tmp_path):
     source = _source(tmp_path)
     root = tmp_path / "resources" / "esm2"

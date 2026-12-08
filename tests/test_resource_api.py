@@ -7,6 +7,7 @@ accounting and the operation registry.
 from __future__ import annotations
 
 import os
+import types
 import pathlib
 import subprocess
 import threading
@@ -393,10 +394,82 @@ def test_unit_declared_files_never_guesses_for_a_multi_unit_resource() -> None:
     assert resource_api.unit_declared_files(resource, 'right') == []
 
 
+def test_unit_declared_files_measures_a_multi_unit_payload_by_path() -> None:
+    """Empty unit lists with a resource-level payload stay measurable per unit."""
+    resource = _CardResource([_Unit('uniref30_2302', ()), _Unit('sprot', ())],
+                             files=('uniref30_2302/uniref30_2302_db',
+                                    'uniref30_2302/uniref30_2302_db.dbtype',
+                                    'sprot/sprot.fasta'))
+    assert resource_api.unit_declared_files(resource, 'uniref30_2302') == [
+        'uniref30_2302_db', 'uniref30_2302_db.dbtype']
+    assert resource_api.unit_declared_files(resource, 'sprot') == ['sprot.fasta']
+
+
+def test_unit_declared_files_returns_root_names_for_a_code_resource() -> None:
+    """A code resource without units is measured from its own file list."""
+    resource = _CardResource([], files=('run_alphafold.py', 'README.md'))
+    assert resource_api.unit_declared_files(resource, 'tree') == [
+        'run_alphafold.py', 'README.md']
+
+
+def test_a_directory_target_does_not_mark_missing_files_present(tmp_path: Path) -> None:
+    """An empty directory named like the unit is not the payload."""
+    (tmp_path / 'bfd').mkdir()
+    present, missing = resource_api._split_presence(
+        tmp_path, ['bfd/bfd_metaclust_clu_complete_id30_c90_final_seq.sorted_opt'],
+        None, target='bfd')
+    assert present == []
+    assert missing == ['bfd/bfd_metaclust_clu_complete_id30_c90_final_seq.sorted_opt']
+
+
+def test_resource_components_measures_a_shared_payload_by_path(tmp_path: Path) -> None:
+    from src.task.step.steps import _resources_common as common
+
+    root = tmp_path / 'msa'
+    (root / 'uniref30_2302').mkdir(parents=True)
+    (root / 'uniref30_2302' / 'uniref30_2302_db.dbtype').write_bytes(b'db')
+    resource = common.Resource.from_entry({
+        'id': 'demo', 'title': 'demo', 'kind': 'database', 'url': '', 'install': '',
+        'env': 'OPERON_DEMO_DB', 'roots': [str(root)],
+        'files': ['uniref30_2302/uniref30_2302_db',
+                  'uniref30_2302/uniref30_2302_db.dbtype'],
+        'units': [{'name': 'uniref30_2302', 'path': 'uniref30_2302'},
+                  {'name': 'other', 'path': 'other'}],
+    })
+    rows = {row['name']: row for row in common.resource_components(resource, root)}
+    assert rows['uniref30_2302']['state'] == 'partial'
+    assert rows['uniref30_2302']['missing'] == ['uniref30_2302/uniref30_2302_db']
+    assert rows['other']['state'] == 'unknown'
+
+
 def test_split_presence_reads_a_missing_root_as_everything_missing(tmp_path: Path) -> None:
     assert resource_api._split_presence(None, ['a.bin']) == ([], ['a.bin'])
     (tmp_path / 'a.bin').write_text('x', encoding='utf-8')
     assert resource_api._split_presence(tmp_path, ['a.bin', 'b.bin']) == (['a.bin'], ['b.bin'])
+
+
+def test_files_missing_keeps_a_file_the_cards_cannot_key() -> None:
+    files = {"protein_mpnn_run.py": {"present": True},
+             "vanilla_model_weights/v_48_020.pt": {"present": False}}
+    assert resource_api._files_missing(files) == ["vanilla_model_weights/v_48_020.pt"]
+    assert resource_api._reconcile_missing([], files, [], []) == [
+        "vanilla_model_weights/v_48_020.pt"]
+
+
+def test_a_card_present_file_is_not_reported_missing_again() -> None:
+    files = {"vanilla_model_weights/v_48_020.pt": {"present": False}}
+    units = [{"name": "tree", "files_present": ["vanilla_model_weights/v_48_020.pt"],
+              "files_missing": []}]
+    assert resource_api._reconcile_missing([], files, units, []) == []
+
+
+def test_reconcile_missing_keeps_one_entry_per_name() -> None:
+    files = {"a": {"present": False}}
+    assert resource_api._reconcile_missing(["a"], files, [], []) == ["a"]
+
+
+def test_files_missing_ignores_a_non_boolean_presence_flag() -> None:
+    assert resource_api._files_missing({"a": {}, "b": "present"}) == []
 
 
 def test_merge_missing_prefers_the_card_verdict() -> None:
@@ -495,7 +568,9 @@ def test_expected_files_follow_the_released_unit_layout() -> None:
     # are the only list that has to match the downloads.
     assert names
     assert set(names) == {
-        path
+        f"{str(unit.get('path') or '').strip('/')}/{path}"
+        if str(unit.get('path') or '').strip('/')
+        else path
         for unit in resource.components
         for path in (unit.get("files") or ())
     }
@@ -753,3 +828,59 @@ def test_a_real_http_403_falls_back_but_other_errors_propagate(monkeypatch) -> N
 
     with pytest.raises(urllib.error.HTTPError):
         resource_api._open_url(missing, "https://example.org/z", "", 0)
+
+
+def test_a_platform_limited_resource_reports_unsupported_not_a_partial_gap(monkeypatch) -> None:
+    """A Linux-only unit on Windows is terminal, never a partial with no gap."""
+
+    class Common:
+        @staticmethod
+        def load_resources(_manifest):
+            return {'vina': types.SimpleNamespace(
+                env=None, id='vina', downloads=[], units=None,
+                link_unit=None, rsync=None)}
+
+        @staticmethod
+        def check_resource(_resource):
+            return {'id': 'vina', 'name': 'vina', 'status': 'partial',
+                    'missing': [], 'files': [], 'units': [], 'components': []}
+
+    class Plugins:
+        directory = '.'
+        @staticmethod
+        def state():
+            return {'library_release': {'name': 'main', 'version': '2.6.24'},
+                    'code_paths': ['library/seed']}
+
+    class Service:
+        plugins = Plugins()
+
+    root = Path('.')
+    manifest = root / 'resources.json'
+    monkeypatch.setattr(resource_api, '_modules', lambda _service: (root, Common, None, None))
+    monkeypatch.setattr(resource_api, '_manifest', lambda _root: manifest)
+    monkeypatch.setattr(resource_api, '_used_by_map', lambda *_a, **_k: {})
+    monkeypatch.setattr(resource_api, '_environment_map', lambda _service: {})
+    monkeypatch.setattr(resource_api, '_declared_environments', lambda: {})
+    monkeypatch.setattr(resource_api, '_declaring_environments', lambda: set())
+    monkeypatch.setattr(resource_api, '_link_roots', lambda _common: [])
+    monkeypatch.setattr(resource_api, '_expected_files', lambda _common, _resource: [])
+
+    class BlankState(dict):
+        def __missing__(self, _key):
+            return None
+
+    monkeypatch.setattr(resource_api, '_link_state',
+                        lambda _common, _resource: BlankState())
+    monkeypatch.setattr(resource_api, '_size_bytes', lambda _root, _names: 0)
+    monkeypatch.setattr(resource_api, '_resource_platforms',
+                        lambda _service: {'vina': ['linux']})
+    monkeypatch.setattr(resource_api, '_current_platform', lambda: 'windows')
+
+    item = resource_api.snapshot(Service())['resources'][0]
+    assert item['state'] == 'unsupported'
+    assert item['status'] == 'unsupported'
+    assert item['missing'] == []
+    assert item['platform_supported'] is False
+    assert item['download_supported'] is False
+    assert 'linux' in item['platform_note']

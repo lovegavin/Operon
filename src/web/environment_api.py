@@ -643,7 +643,7 @@ def mount_environments(app, service):
                 return
         ensure_drainer()
 
-    def start(name):
+    def start(name, force=False):
         # A queued install must be acknowledged immediately; probing the whole
         # environment here would keep the request open for the duration of the
         # probe and, worse, delay the cancellation window of this very job.
@@ -652,6 +652,13 @@ def mount_environments(app, service):
         running = current.get(name)
         if running and jobs.get(running, {}).get('status') in {'running', 'queued'}:
             return jobs[running]
+        if not force:
+            # Preparing an environment that is already usable would throw away a
+            # working interpreter and redo minutes of downloads.  ``retry`` is the
+            # explicit path that passes ``force`` when a rebuild is intended.
+            row = plan().get(name) or {}
+            if row.get('status') == 'ready':
+                return {'id': None, 'name': name, 'status': 'ready', 'skipped': True}
         key = uuid.uuid4().hex
         job = {'id': key, 'name': name, 'status': 'queued', 'error': None,
                'started_at': _now(), 'finished_at': None}
@@ -808,7 +815,7 @@ def mount_environments(app, service):
         names = payload.get('names')
         if names is None and isinstance(payload.get('environments'), list):
             names = payload['environments']
-        extra = sorted(set(payload) - {'names', 'environments'})
+        extra = sorted(set(payload) - {'names', 'environments', 'force'})
         if extra:
             raise HTTPException(422, f"不认识的字段：{', '.join(extra)}。请用 names 指定要准备的环境。")
         entries = declared()
@@ -829,16 +836,18 @@ def mount_environments(app, service):
                 except ValueError as exc:
                     raise HTTPException(404, str(exc)) from exc
         prepared = []
+        force = bool(payload.get('force'))
         for name in names:
-            job = start(name)
-            prepared.append({'name': name, 'job': job['id'], 'status': job['status']})
+            job = start(name, force=force)
+            prepared.append({'name': name, 'job': job['id'], 'status': job['status'],
+                             'skipped': bool(job.get('skipped'))})
         return {'prepared': prepared, 'operations': operations_view()}
 
     @app.post('/api/environments/{name}/retry')
     @app.post('/api/v1/environments/{name}/retry')
     def retry(name: str):
         try:
-            job = start(name)
+            job = start(name, force=True)
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
         return {'job': job['id'], 'operations': operations_view()}

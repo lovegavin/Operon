@@ -50,6 +50,7 @@ class Resource:
     link_root: str = ""
     environments: tuple[str, ...] = ()
     components: tuple[dict[str, Any], ...] = ()
+    link_only: bool = False
 
     @classmethod
     def from_entry(cls, entry: dict[str, Any]) -> "Resource":
@@ -235,6 +236,7 @@ class Resource:
             link_root=link_root,
             environments=environments,
             components=tuple(components),
+            link_only=bool(entry.get("link_only") or False),
         )
 
 
@@ -497,6 +499,25 @@ def _file_entry(path: Path | None) -> dict[str, Any]:
     }
 
 
+def _declared_entry(path: Path | None) -> dict[str, Any]:
+    """Entry for one declared name; a non-empty directory satisfies the name.
+
+    Expected names are not always plain files: ``pdb_mmcif/mmcif_files`` is a
+    directory and some units are whole checkouts (``openfold``).  The unit
+    cards count such a name present through ``file_exists``, so the
+    resource-level verdict uses the same rule instead of staying ``partial``
+    forever on an otherwise complete resource.
+    """
+
+    entry = _file_entry(path)
+    if path is not None and not entry["present"] and path.is_dir():
+        try:
+            entry["present"] = any(path.iterdir())
+        except OSError:
+            entry["present"] = False
+    return entry
+
+
 def receipt_path(resource: Resource, root: str | Path | None = None) -> Path:
     """Location of the link receipt beside the resource root.
 
@@ -606,12 +627,21 @@ def resource_components(resource: Resource, resolved: str | Path | None = None) 
 
     root_path = Path(resolved) if resolved is not None else None
     rows: list[dict[str, Any]] = []
-    for unit in getattr(resource, "components", ()) or ():
+    units = list(getattr(resource, "components", ()) or ())
+    for unit in units:
         files = list(unit.get("files") or [])
         prefix = str(unit.get("path") or "").strip("/")
+        lookup = prefix
+        if not files and len(units) > 1 and prefix:
+            # Several units left ``files`` empty and the payload is declared
+            # once at resource level: measure the names that live under this
+            # unit instead of reporting it as unknown forever.
+            files = [name for name in expected_files(resource)
+                     if name == prefix or name.startswith(prefix + "/")]
+            lookup = ""
         entries = [
-            _file_entry(
-                resolved_path(root_path, f"{prefix}/{name}" if prefix else name)
+            _declared_entry(
+                resolved_path(root_path, f"{lookup}/{name}" if lookup else name)
                 if root_path is not None else None
             )
             for name in files
@@ -650,7 +680,7 @@ def check_resource(resource: Resource, root: str | Path | None = None) -> dict[s
     files: dict[str, dict[str, Any]] = {}
     for name in expected_files(resource):
         path = resolved_path(resolved, name) if resolved is not None else None
-        files[name] = _file_entry(path)
+        files[name] = _declared_entry(path)
         present = bool(files[name]["present"])
     missing = [name for name, info in files.items() if not info["present"]]
     if resolved is None:

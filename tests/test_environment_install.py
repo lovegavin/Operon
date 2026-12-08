@@ -552,7 +552,8 @@ def test_a_dead_torch_mirror_falls_back_to_the_interpreter_index(monkeypatch):
     assert "--index-url" in seen[1]
     assert "https://mirrors.example.invalid/pypi/simple" not in seen[1]
     assert seen[1][-1] == "torch==2.3.1"
-    assert messages and "mirrors.example.invalid" in messages[0]
+    # The failure message is present; index 0 is the pip-index latency log.
+    assert any("mirrors.example.invalid" in message for message in messages)
 
 
 def test_the_torch_fallback_stops_at_the_first_success(monkeypatch):

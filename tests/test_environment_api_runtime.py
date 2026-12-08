@@ -205,3 +205,89 @@ def test_cancel_stops_a_running_installation(tmp_path, monkeypatch):
     assert not operation['error']
     assert operation['finished_at']
     assert started['control'].stopped is True
+
+def _ready_plan(monkeypatch, name='openmm81'):
+    """Make one environment look ready without touching the disk."""
+    from operon import environment_install
+
+    original = environment_install.plan
+
+    def ready_plan(root=None, descriptors=None, source=None):
+        plan = original(root, descriptors, source)
+        plan.setdefault(name, {})
+        plan[name]['status'] = 'ready'
+        return plan
+
+    monkeypatch.setattr(environment_install, 'plan', ready_plan)
+
+
+def test_prepare_skips_a_ready_environment(tmp_path, monkeypatch):
+    """Re-preparing a ready environment must not queue a rebuild."""
+    from operon import environment_install
+
+    calls = []
+
+    def fake_prepare(*args, **kwargs):
+        calls.append(kwargs.get('force', False))
+        return {'name': 'openmm81', 'status': 'ready', 'error': ''}
+
+    monkeypatch.setattr(environment_install, 'prepare', fake_prepare)
+    _ready_plan(monkeypatch)
+    _, http = client(tmp_path)
+    body = http.post('/api/environments/prepare', json={'names': ['openmm81']}).json()
+    item = body['prepared'][0]
+    assert item['skipped'] is True
+    assert item['job'] is None
+    assert item['status'] == 'ready'
+    assert calls == []
+    assert http.get('/api/environments').json()['operations'] == []
+
+
+def test_prepare_force_still_rebuilds_a_ready_environment(tmp_path, monkeypatch):
+    from operon import environment_install
+
+    calls = []
+
+    def fake_prepare(name, root=None, source=None, log=None, control=None, **kwargs):
+        calls.append(name)
+        return {'name': name, 'status': 'ready', 'error': ''}
+
+    monkeypatch.setattr(environment_install, 'prepare', fake_prepare)
+    _ready_plan(monkeypatch)
+    _, http = client(tmp_path)
+    body = http.post('/api/environments/prepare',
+                     json={'names': ['openmm81'], 'force': True}).json()
+    item = body['prepared'][0]
+    assert item['skipped'] is False
+    assert item['job']
+    for _ in range(100):
+        operations = http.get('/api/environments').json()['operations']
+        row = next((entry for entry in operations if entry['id'] == item['job']), None)
+        if row and row['status'] == 'complete':
+            break
+        time.sleep(0.02)
+    assert calls == ['openmm81']
+
+
+def test_retry_forces_a_rebuild_of_a_ready_environment(tmp_path, monkeypatch):
+    from operon import environment_install
+
+    calls = []
+
+    def fake_prepare(name, root=None, source=None, log=None, control=None, **kwargs):
+        calls.append(name)
+        return {'name': name, 'status': 'ready', 'error': ''}
+
+    monkeypatch.setattr(environment_install, 'prepare', fake_prepare)
+    _ready_plan(monkeypatch)
+    _, http = client(tmp_path)
+    response = http.post('/api/environments/openmm81/retry')
+    assert response.status_code == 200, response.text
+    job = response.json()['job']
+    for _ in range(100):
+        operations = http.get('/api/environments').json()['operations']
+        row = next((entry for entry in operations if entry['id'] == job), None)
+        if row and row['status'] == 'complete':
+            break
+        time.sleep(0.02)
+    assert calls == ['openmm81']
