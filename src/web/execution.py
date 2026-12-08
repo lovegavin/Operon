@@ -1144,6 +1144,11 @@ class ExecutionService:
             if execution.get('kind') != 'ssh' or not execution.get('profile_id'):
                 return
             base = str(graph.base_dir or '').rstrip('/\\')
+            import re as _re
+            if not _re.match(r'^(?:[A-Za-z]:[\\/]|\\\\\\)', base):
+                self._event(key, 'results_mirrored', message=json.dumps(
+                    {'skipped': 'remote base_dir', 'base_dir': base}))
+                return
             name = PurePosixPath(base.replace('\\', '/')).name
             profile = self.service.remotes.profile(execution['profile_id'])
             workspace = str(profile.get('workspace') or '').rstrip('/')

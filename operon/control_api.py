@@ -382,11 +382,11 @@ def mount_control(app, application, bridge):
         return application.jobs.submit(payload.model_dump(exclude_none=True))
 
     @app.get('/api/v1/jobs')
-    def jobs(request: Request, limit: int = 0):
+    def jobs(request: Request, limit: int = 200):
         authorize(request)
         jobs_list = application.jobs.list()
-        if isinstance(jobs_list, list) and limit > 0:
-            return jobs_list[:limit]
+        if isinstance(jobs_list, list):
+            return jobs_list[:max(0, min(int(limit), 1000))]
         return jobs_list
 
     @app.get('/api/v1/jobs/{key}')

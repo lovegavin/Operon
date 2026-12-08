@@ -286,7 +286,10 @@ class DependencySession:
             return self.snapshot()
         repair_r = repair if repair_r is None else repair_r
         self.manager.state()
-        with self.manager.lock:
+        lock = self.manager.lock
+        lock.__enter__()
+        released = False
+        try:
             if self.cancel.is_set():
                 return self.snapshot()
             state = self.manager.state()
@@ -315,6 +318,12 @@ class DependencySession:
                     result = results[entry['id']]
                     status = 'checking' if entry.get('r') is not None and result['status'] == 'passed' else result['status']
                     self._update([entry['id']], status, '' if status == 'checking' else result.get('error', ''))
+                if repair and failed:
+                    # Never hold the runtime transaction lock while an
+                    # isolated environment is prepared: that path takes its
+                    # own per-environment lock and can wait for minutes.
+                    lock.__exit__(None, None, None)
+                    released = True
                 if repair:
                     from operon.install_targets import repair_entries
                     for entry in failed:
@@ -371,7 +380,10 @@ class DependencySession:
                 process_context.cancel = previous_cancel
                 with self.lock:
                     self.running = False
-            return self.snapshot()
+        finally:
+            if not released:
+                lock.__exit__(None, None, None)
+        return self.snapshot()
 
 
 if __name__ == '__main__':

@@ -24,7 +24,8 @@ class FileLock:
 
     def __enter__(self):
         state = self.state
-        state["mutex"].acquire()
+        if not state["mutex"].acquire(timeout=min(float(self.timeout or 30), 30.0)):
+            raise TimeoutError(f'{self.path} is locked by another thread in this process')
         try:
             if not state["depth"]:
                 native = io_path(self.path)
