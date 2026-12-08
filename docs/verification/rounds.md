@@ -96,3 +96,20 @@
 2. 网络抖动（Cloudflare/pypi 镜像段）是常态；只等待与重试，不改产品语义。
 3. 远端环境 daemon 静默失败（`operon/remote/server.py` worker 吞异常、`mark_failed` 再抛）为已知缺陷，
    已留证据，未修，远端冻结。
+
+### r14 — `--no-deps` + 两阶段依赖（FIX-091D），本地全绿（2026-12-08）
+
+- payload `9f68f113d36d5fb2f4968f3642e1078cf13d300ee6a94044ab4de230c9268d57`，installer
+  `4c44bd73deff5de60f1c76962838a8b6135aa6fd7008d3c7b3ead883c2a34e1c`；clean-r14
+  profile `9de11480e9aa405ab20b82bc06ddfac1`，端口 53975。
+- fresh e2e（S1/S2/S3/S6/S8）21/21；环境安装：core ready 5087 MB；`torch 2.15.0+cpu`
+  （见 `e2e-r14-full.json` 的 `S4.torch_version`）、`numpy 2.4.6`。
+- env-ready e2e（S4/S5/S7）16/16：11 supported/9 unsupported；`prepare` 对 ready 环境
+  `skipped: true` 且 `started_at` 不变；20 资源 partial 均带命名缺口；vina `unsupported`
+  平台受限；S7 真实作业产物与 numpy 重算一致。
+- 同一安装 warm 全跑 38/38（`e2e-r14-full.json`）；`restart_resume.py` 重启后
+  库/算子/readers/jobs/envs 无差异（`restart-r14.json`）。
+- 镜像/超时事实：micromamba `micro.mamba.pm`→conda.anaconda.org 仅 ~78 KB/s，30 s 读超时
+  （重试成功）；aliyun PyPI 112 KB/s 会触发 pip 组 60 s 无进度看门狗，`files.pythonhosted.org`
+  3.85 MB/s 下 core 依赖一次装完。`--no-index --find-links` 会挡掉 torch 依赖，改为
+  `--no-deps` 两阶段（torch 来自 pin，依赖来自环境 pip 配置）。
