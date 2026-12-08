@@ -29,7 +29,7 @@ def residue_sasa(
     frames: np.ndarray,
     *,
     probe_radius: float = 1.4,
-    n_sphere_points: int = 92,
+    n_sphere_points: int = 960,
 ) -> tuple[np.ndarray, list[str]]:
     """Return per-frame, per-residue SASA in square angstroms."""
 

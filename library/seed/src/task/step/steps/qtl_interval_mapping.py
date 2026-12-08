@@ -40,7 +40,7 @@ class QtlIntervalMappingStep(Step):
     def run(self, ctx, inputs):
         form = inputs[0]
         pheno_form = inputs[1]
-        y = column(pheno_form, "trait", ctx.step_params.get("phenotype_field", "phenotype"))
+        y = column(pheno_form, str(ctx.step_params.get("trait_dim", "trait")), ctx.step_params.get("phenotype_field", "phenotype"))
         genotype = np.asarray(form.data, dtype=float)
         if y.size != genotype.shape[0]:
             raise StepError("qtl_interval_mapping: genotype rows and phenotype length differ")

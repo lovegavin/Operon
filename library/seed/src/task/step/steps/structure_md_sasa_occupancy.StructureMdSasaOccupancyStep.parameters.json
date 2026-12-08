@@ -30,7 +30,7 @@
     "n_sphere_points": {
       "title": "球面采样点",
       "type": "integer",
-      "default": 92,
+      "default": 960,
       "minimum": 100,
       "maximum": 1024,
       "x-ui-group": "SASA",

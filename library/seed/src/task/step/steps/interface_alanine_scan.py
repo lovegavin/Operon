@@ -371,3 +371,6 @@ class InterfaceAlanineScanStep(Step):
             "labels": {name: dict(mapping) for name, mapping in output.labels.items()},
             "info": info,
         }
+
+    def export(self, ctx):
+        return getattr(self, "_export_summary", {})

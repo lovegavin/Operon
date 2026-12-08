@@ -46,7 +46,7 @@ class StoreyQvalueStep(Step):
     def run(self, ctx: Context, inputs) -> None:
         form = inputs[0]
         feature_dim = ctx.step_params.get("feature_dim", "feature")
-        value_dim = ctx.step_params.get("value_dim", "pvalue")
+        value_dim = ctx.step_params.get("value_dim", "statistic")
         if form.data.ndim != 2:
             raise StepError("storey_qvalue expects a 2D form")
         if feature_dim not in form.dims or value_dim not in form.dims:

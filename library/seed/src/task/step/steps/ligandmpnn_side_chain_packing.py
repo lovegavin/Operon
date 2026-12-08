@@ -240,6 +240,7 @@ class LigandmpnnSideChainPackingStep(Step):
             env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
             env["CUDA_VISIBLE_DEVICES"] = "" if device == "cpu" else "0"
             env["PYTHONPATH"] = str(repo)
+            env["TORCH_FORCE_WEIGHTS_ONLY"] = "0"
             try:
                 completed = subprocess.run(
                     command,

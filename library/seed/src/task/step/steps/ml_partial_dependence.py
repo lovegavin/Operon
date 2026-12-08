@@ -36,8 +36,10 @@ class MlPartialDependenceStep(Step):
             base[:, feat] = v
             pred = np.column_stack([np.ones(n), base]) @ coef
             rows.append([float(v), float(pred.mean())])
+        grid_dim = str(ctx.step_params.get("grid_dim", "grid"))
+        stat_dim = str(ctx.step_params.get("statistic", "statistic"))
         out = Form(np.asarray(rows, dtype=float),
-                   dims=["grid", "statistic"],
-                   labels={"grid": {"g%d" % i: i for i in range(n_grid)},
-                           "statistic": {"feature_value": 0, "mean_prediction": 1}})
+                   dims=[grid_dim, stat_dim],
+                   labels={grid_dim: {"g%d" % i: i for i in range(n_grid)},
+                           stat_dim: {"feature_value": 0, "mean_prediction": 1}})
         ctx[ctx.step_params["output"]] = out

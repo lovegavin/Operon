@@ -183,7 +183,7 @@ class StructurePocketDetectStep(Step):
                 continue
             x, y, z = (float(value) for value in form.data[row, :3])
             lines.append(
-                f"ATOM  {serial:5d} {str(names[row])[:4]:<4s} {str(resnames[row])[:3]:>3s} "
+                f"ATOM  {serial:5d} {str(names[row])[:4]:>4s} {str(resnames[row])[:3]:>3s} "
                 f"{str(chains[row])[:1]}{int(float(numbers[row])):4d}    {x:8.3f}{y:8.3f}{z:8.3f}  1.00  0.00          {str(elements[row])[:2]:>2s}"
             )
             serial += 1

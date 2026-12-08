@@ -92,7 +92,7 @@ def run_openmm(
     fixer.findMissingResidues()
     fixer.findNonstandardResidues()
     fixer.replaceNonstandardResidues()
-    fixer.removeHeterogens(True)
+    fixer.removeHeterogens(False)
     fixer.findMissingAtoms()
     missing_atoms = sum(len(atoms) for atoms in fixer.missingAtoms.values())
     missing_terminals = len(fixer.missingTerminals)
@@ -236,3 +236,6 @@ class StructureOpenmmEnergyStep(Step):
             "labels": {name: dict(mapping) for name, mapping in output.labels.items()},
             "info": info,
         }
+
+    def export(self, ctx):
+        return getattr(self, "_export_summary", {})

@@ -1,6 +1,5 @@
 """Masked marginal mutation effects from a local ESM checkpoint."""
 from __future__ import annotations
-from ._device_common import resolve_device
 
 import re
 from typing import Callable
@@ -10,8 +9,7 @@ import numpy as np
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
-
-from ._esm_common import load_esm
+from src.task.step.steps._esm_common import load_esm
 
 AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
 _MUTATION = re.compile(r"^([ACDEFGHIKLMNPQRSTVWY])(\d+)([ACDEFGHIKLMNPQRSTVWY])$")
@@ -170,7 +168,7 @@ class EsmMaskedMarginalStep(Step):
         mutations = str(ctx.step_params.get("mutations", ""))
         model_path = str(ctx.step_params.get("model_path", "")).strip()
         sequence_index = int(ctx.step_params.get("sequence_index", 0))
-        device = resolve_device(ctx.step_params.get("device"), "esm_masked_marginal")
+        device = str(ctx.step_params.get("device", "cpu")).strip().lower()
         out_name = ctx.step_params.get("output", self.name)
 
         if len(form.dims) != 2 or list(form.dims) != [sequence_dim, position_dim]:
@@ -192,17 +190,9 @@ class EsmMaskedMarginalStep(Step):
         sequence = sequences[sequence_index]
         _check_wild_types(sequence, parse_mutations(mutations, len(sequence)))
 
-        if device == "cuda":
-            import torch
-            if not torch.cuda.is_available():
-                raise StepError(
-                    "esm_masked_marginal: device 'cuda' requested but CUDA is "
-                    "not available"
-                )
         model, alphabet, torch, device = load_esm(
             model_path, device, "esm_masked_marginal"
         )
-        model = model.eval().to(device)
 
         batch_converter = alphabet.get_batch_converter()
         _, _, tokens = batch_converter([("protein", sequence)])
