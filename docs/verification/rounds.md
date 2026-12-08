@@ -131,3 +131,27 @@
 - 范围：本轮只称**本地范围绿**；11 个 supported（core/antifold/boltz/esm2/esm3/esmfold/ligandmpnn/
   openfold/openmm81/proteinmpnn/rfdiffusion）中仅 core ready，其余 10 个待按平台接口补装后重跑
   S4/S5/S7；远端 19/20 ready，`colabfold` 为轻测策略下的终态，尚不可称“全绿/可交付”。
+
+
+### 5.13.2 — MCP-only 1–4 + 重建远端 preflight（2026-12-09）
+
+- payload `7ca895076a2858aabe5198b333a677b06ec25fd55407b45a4f54f51710618926`，installer
+  `18b0920c01eb0bf65e99a374651913668ad530ab4e96ec1e87566d61c0a6a98d`；安装目录
+  `versions\5.13.2-7ca895076a28`。
+- 修复（4 处）：`src/web/storage.py` 锁 30s 超时；`operon/dependencies.py` repair 前释放锁；
+  `operon/control_api.py` `/api/v1/jobs` 默认 200；`src/web/execution.py` 对远端 base_dir 跳过
+  `_mirror_results`（否则阶段完成后 job 永不 complete）。
+- 本地 MCP-only：步骤 2 `exec-8d28b46e…`、步骤 3 `exec-abae0244…` 均 complete 并取到 artifact；
+  步骤 4 远端（profile 93d9ed）`exec-85a64fed…` complete 29s，产物 `stage_1-1958b44e…`，
+  `result_uri` 指向远端工作区。
+- 重建：profile `cfc2284a…`（`/public/home/lihj/Operon-5132`）安装 5.13.2，build
+  `d3468ba505d36e3566ddead455b32c4a7145e6343badf8dd4b45ae02eec48265`；`build.local == build.remote`。
+- 步骤 8：`exec-ec8c82b947e84ea28f864cc02b9e8754`（resource_preflight，ssh profile cfc2284a…）
+  1.02s complete；console 含 `{"skipped": "remote base_dir"}`，结果目录
+  `/public/home/lihj/Operon-5132/workspace/results/req-82ab9b73…`。
+- 缺陷（未修，5.13.3 候选）：MCP `operon_jobs` 无上限；`operon_remote_connect` 8.7MB、
+  `operon_environments` 55KB；`operon_environments(profile_id)` 返回本地环境；MCP 库/资源接口
+  返回 “invalid response”（服务端完成）；远端 workspace 无上传路由；MCP submit 的 ssh 图需手工
+  注入 `runtime.execution` 与节点 `location`；远端环境 receipt 与目录不一致。
+- 证据：`D:/OperonBuild/evidence-5132/steps1-4.json`、`steps6-8.json`、
+  `D:/OperonBuild/MCP-PARITY-AUDIT.md`。
