@@ -11,7 +11,7 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 # A complete environment is a few hundred megabytes to several gigabytes; the
 # panel polls every few seconds, so a short cache keeps /api/environments cheap.
@@ -65,6 +65,12 @@ def _declared_resources(library):
         pairs = [(key, value) for key, value in library.items() if key != 'schema_version']
     return [(str(name), entry) for name, entry in pairs
             if str(name or '') and isinstance(entry, dict)]
+
+
+def _v1_guard(app, request, capability='plugins'):
+    """v1 routes bypass the session-token middleware, so they authenticate here."""
+    if request.url.path.startswith('/api/v1/'):
+        app.state.bridge.actor(request, capability)
 
 
 def mount_environments(app, service):
@@ -309,6 +315,12 @@ def mount_environments(app, service):
         item['planned'] = bool(entry.get('planned'))
         item['size_bytes'] = int(size_bytes(item.get('location') or ''))
         item['python_version'] = python_version(item)
+        marker = environments.environment_marker(item.get('location') or '')
+        item['installed'] = bool(marker.get('installed')) if marker else bool(item['python_version'])
+        item['fingerprint'] = str(marker.get('fingerprint') or '')
+        item['migrated_from'] = str(marker.get('migrated_from') or '')
+        item['recorded_interpreter'] = str(marker.get('interpreter') or '')
+        item['recorded_at'] = str(marker.get('updated_at') or '')
         item['updated_at'] = updated_at(name, item)
         owned = list(used_by if used_by is not None else item.get('used_by') or [])
         item['used_by_count'] = len(owned)
@@ -797,7 +809,8 @@ def mount_environments(app, service):
 
     @app.post('/api/environments/{name}/dependencies/download')
     @app.post('/api/v1/environments/{name}/dependencies/download')
-    def download_dependency(name: str, payload: dict | None = None):
+    def download_dependency(request: Request, name: str, payload: dict | None = None):
+        _v1_guard(app, request)
         body = payload or {}
         try:
             job = start_dependency(
@@ -845,7 +858,8 @@ def mount_environments(app, service):
 
     @app.post('/api/environments/{name}/retry')
     @app.post('/api/v1/environments/{name}/retry')
-    def retry(name: str):
+    def retry(request: Request, name: str):
+        _v1_guard(app, request)
         try:
             job = start(name, force=True)
         except ValueError as exc:
@@ -853,7 +867,8 @@ def mount_environments(app, service):
         return {'job': job['id'], 'operations': operations_view()}
 
     @app.post('/api/environments/{name}/repair')
-    def repair_environment(name: str):
+    def repair_environment(request: Request, name: str):
+        _v1_guard(app, request)
         try:
             result = environment_install.repair(name)
         except ValueError as exc:
@@ -862,7 +877,8 @@ def mount_environments(app, service):
 
     @app.post('/api/environments/{name}/cancel')
     @app.post('/api/v1/environments/{name}/cancel')
-    def cancel(name: str):
+    def cancel(request: Request, name: str):
+        _v1_guard(app, request)
         # Cancellation must not wait for a full status probe: the manifest lookup
         # is enough to reject an unknown name, and probing here would delay the
         # stop signal until the very installation it is meant to stop finished.
@@ -946,7 +962,8 @@ def mount_environments(app, service):
 
     @app.get('/api/environments/{name}/log')
     @app.get('/api/v1/environments/{name}/log')
-    def read_log(name: str, limit: int = 200):
+    def read_log(request: Request, name: str, limit: int = 200):
+        _v1_guard(app, request, 'context')
         try:
             environments.describe(name, source_root())
         except ValueError as exc:

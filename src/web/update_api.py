@@ -61,7 +61,15 @@ def mount_updates(app, service):
             return _error(exc, 409, 'update_error')
 
     @app.get('/api/updates/state')
-    async def state_route():
+    async def state_route(request: Request):
+        # The receipt names the install root; unauthenticated local callers must
+        # not read it even though the rest of the state is harmless.
+        import hmac
+        token = getattr(app.state, 'token', '') or ''
+        if token and not hmac.compare_digest(
+                request.headers.get('x-studio-token', ''), token):
+            return JSONResponse(status_code=403,
+                                content={'detail': '本地会话已更新，请刷新页面。'})
         return await asyncio.to_thread(updates.status, identity=_identity(service))
 
     @app.post('/api/updates/apply')
