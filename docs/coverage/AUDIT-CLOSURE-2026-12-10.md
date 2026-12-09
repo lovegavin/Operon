@@ -133,7 +133,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
    truthful, not a defect to paper over.
 
 
-## 5. r3 / r4 reports (2026-12-10)
+## 10. r3 / r4 reports (2026-12-10)
 
 The r3 and r4 audits audited commits `044d4372c` and `f33d652a9` respectively; their findings are
 tracked here as of the final pre-commit tree.
