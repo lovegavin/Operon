@@ -77,11 +77,14 @@ server may finish independently: reconnect and check the library before retrying
 
 ## Installation and workspace ownership
 
-The default registry is `$HOME/.local/share/operon/server.json`, with HOME resolved
-on the server. A configured installation directory overrides that location.
+The default registry is `$HOME/.local/share/Operon/managed-v1/data/installation.json`,
+with HOME resolved on the server. A configured installation directory overrides
+that location; 5.x servers used `$HOME/.local/share/operon/server.json` and are
+still read until the next managed install migrates the root.
 This compact document contains schema version 1, a stable installation identity,
-absolute Linux application/Python paths, a default workspace and an audit version.
-It contains no SSH passwords or private keys. Publication is locked and atomic.
+absolute Linux application/Python paths, a default workspace, the stable data
+root (`stable_root`) and an audit version. It contains no SSH passwords or
+private keys. Publication is locked and atomic.
 
 Code and Python dependencies belong to the installation. Jobs, uploaded inputs,
 transfer receipts and runtime dependency generations belong to the selected

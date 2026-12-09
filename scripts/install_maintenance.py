@@ -31,7 +31,12 @@ def main():
             raise ValueError('Setup installation identity is missing.')
         if sys.version_info < (3, 11):
             raise RuntimeError('Operon requires Python 3.11 or later.')
-        if Path(sys.executable).resolve() != (PROJECT / 'runtime/python/python.exe').resolve():
+        runtime_python = Path(sys.executable).resolve()
+        expected = {
+            (PROJECT / 'runtime/python/python.exe').resolve(),
+            (ROOT / 'runtime/python/python.exe').resolve(),
+        }
+        if runtime_python not in expected:
             raise RuntimeError('Setup must use the runtime inside the new installation.')
         from operon.runtime import CORE_MODULES
         for module in CORE_MODULES:

@@ -40,20 +40,39 @@ The tool search path contains the bundled runtime and Windows system directories
 Optional dependencies use managed targets inside this installation's profile;
 conflicting requirements continue to use separate subprocesses.
 
-The new Operon profile is `%USERPROFILE%\.operon\profiles\<installation-id>`.
-The random ID is recorded in `operon-install.json` beside the installed EXE.
-New receipts include `product: "operon"`. Older Operon receipts without this
-marker retain their `.operon/profiles` behavior; the new installer does not
-rename or migrate those profiles.
+The Operon profile is `%USERPROFILE%\.operon\profiles\<installation-id>`.
+The random ID is recorded in `operon-install.json` at the application root,
+which is now a locator only: it holds the profile identity and points at the
+stable data root. The installation receipt lives in
+`%LOCALAPPDATA%\Operon Studio\data\installation.json`. New locators include
+`product: "Operon"`. Installations created by 5.x keep their `.operon/profiles`
+behavior; the new installer does not rename or migrate those profiles.
 No machine-specific path is embedded in the distributed installer. Moving the
 software folder on the same account retains its profile identity.
 
-**Reinstalling starts a new empty workspace.** Previous workflows, input files,
-results, credentials, dependency targets and custom providers are not copied into
-the new profile automatically. Old profiles remain on disk. Import saved workflows
-or workflow bundles explicitly, and install compatible v3 providers through the
-library manager. Unsupported v1 custom providers need conversion before import;
-they cannot prevent the new application from starting.
+## Application and data roots
+
+An installation root owns immutable versions under `versions\<version>-<id>` and
+the `current` junction. Mutable state lives in `data\`:
+
+- `data\library\` — the imported operator library and its registry.
+- `data\environments\` — isolated environments created from the Environments page.
+- `data\workspace\` — workflows, inputs, results and provider state.
+- `data\logs\` — logs when Operon runs as a managed server.
+- `data\installation.json` — the installation receipt used by updates and uninstall.
+
+Upgrades replace `versions\` and `current` only. The data root survives a failed
+upgrade, a reinstall and an uninstall; `OPERON_STABLE_ROOT` overrides it
+explicitly for both desktop and managed server installs.
+
+**A reinstall keeps the workspace unless it is removed explicitly.** The
+workspace and the imported library live in the stable data root, so Setup no
+longer attaches a new empty workspace to the new version. Previous workflows,
+inputs and results remain available and migrate with the data root. Old profiles
+remain on disk as before. Import saved workflows or workflow bundles explicitly,
+and install compatible v3 providers through the library manager. Unsupported v1
+custom providers need conversion before import; they cannot prevent the new
+application from starting.
 
 This is dependency and state isolation, not an operating-system security sandbox.
 Operators still run with the current user's permissions.
@@ -91,6 +110,13 @@ incomplete cleanup do not become part of the new runtime. Portable archives and
 manually copied directories without an ownership receipt are not deleted by
 guessing their names or scanning drives.
 
+Updating a 5.x installation keeps its version trees until the new version is
+verified and committed; the old release stays runnable if Setup fails and is
+removed only after the new `current` junction and receipt are in place. The first
+6.0 start migrates the old imported library, workspace and environments into
+`data\` once; a failed migration aborts before the switch and leaves the old
+version usable.
+
 On installation failure the previous receipt and shortcuts remain in place. The
 new staging directory is removed only after ownership verification. No profile
 migration or old registry rewrite is required for installation.
@@ -113,7 +139,9 @@ locks the daily log against writes, the host uses
 does not interrupt startup, backend output handling or shutdown.
 
 Use Windows **Installed apps > Operon Studio > Uninstall** to remove managed
-software. Uninstall preserves profiles, analysis data and unexpected files.
+software. Uninstall preserves `data\` (workspace, library, environments),
+profiles and unexpected files; `--purge-data` on the installer command line
+deletes the data root as well.
 
 ## Connectivity and scope
 
