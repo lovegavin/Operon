@@ -1,6 +1,9 @@
 """Versioned application API, mounted by both desktop and headless hosts."""
 import base64
 import binascii
+import logging
+import threading
+from dataclasses import replace
 from pathlib import Path
 
 import yaml
@@ -11,7 +14,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Literal
 
 from .documents import CommandError
+from .remote.client import RemoteError
 from .bytecode import io_path
+
+logger = logging.getLogger(__name__)
 
 
 class GraphRequest(BaseModel):
@@ -880,9 +886,9 @@ def mount_control(app, application, bridge):
         return {'removed': True}
 
     @app.post('/api/v1/remotes/{key}/source')
-    def remote_source(key: str, request: Request):
+    def remote_source(key: str, request: Request, payload: dict | None = None):
         authorize(request)
-        return application.service.remotes.call(key, 'source')
+        return application.service.remotes.call(key, 'source', payload or {})
 
     @app.post('/api/v1/remotes/{key}/library/check')
     def check_remote_library(key: str, request: Request):
@@ -893,6 +899,238 @@ def mount_control(app, application, bridge):
     def install_remote_library(key: str, request: Request, payload: dict | None = None):
         authorize(request, 'plugins')
         return application.service.remotes.start_library_install(key, payload or {})
+
+    @app.get('/api/v1/remotes/summary')
+    def remotes_summary(request: Request):
+        authorize(request)
+        return application.service.remotes.status(brief=True)
+
+    @app.post('/api/v1/remotes/{key}/ensure')
+    def ensure_remote(key: str, request: Request):
+        authorize(request, 'run')
+        return application.service.remotes.ensure(key)
+
+    @app.post('/api/v1/remotes/{key}/install')
+    def install_remote(key: str, request: Request, payload: dict | None = None):
+        # Installing software on another host is a plugin-scope operation, the
+        # same boundary the local environment installer uses.
+        authorize(request, 'plugins')
+        manager = application.service.remotes
+        body = payload or {}
+        status = manager.setup_status(key)
+        if status.get('running'):
+            return {'started': False, 'running': True}
+        secret = {name: str(body[name]) for name in ('password', 'passphrase') if body.get(name)}
+        force = bool(body.get('force'))
+
+        try:
+            return manager.start_install(key, secret, force=force)
+        except RemoteError as error:
+            raise CommandError(error.code or 'remote_error', str(error), 409) from error
+
+    @app.get('/api/v1/remotes/{key}/setup')
+    def remote_setup(key: str, request: Request):
+        authorize(request)
+        return application.service.remotes.setup_status(key)
+
+    @app.get('/api/v1/remotes/{key}/library/plan')
+    def remote_library_plan(key: str, request: Request):
+        authorize(request)
+        return application.service.remotes.library_plan(key)
+
+    @app.get('/api/v1/remotes/{key}/library/status')
+    def remote_library_status(key: str, request: Request):
+        authorize(request)
+        return application.service.remotes.library_status(key)
+
+    @app.post('/api/v1/remotes/{key}/library/sync')
+    def remote_library_sync(key: str, request: Request, payload: dict | None = None):
+        authorize(request, 'plugins')
+        return application.service.remotes.start_library_sync(key)
+
+    @app.get('/api/v1/remotes/{key}/pool')
+    def remote_pool(key: str, request: Request):
+        authorize(request)
+        return application.service.remotes.pool_info(key)
+
+    @app.post('/api/v1/remotes/{key}/pool/stop')
+    def remote_pool_stop(key: str, request: Request, payload: dict | None = None):
+        authorize(request, 'run')
+        return application.service.remotes.pool_stop(key, force=bool((payload or {}).get('force')))
+
+    @app.get('/api/v1/remotes/{key}/jobs')
+    def remote_jobs(key: str, request: Request):
+        authorize(request)
+        return {'items': application.service.remotes.call(key, 'history')}
+
+    @app.get('/api/v1/remotes/{key}/jobs/{job_id}')
+    def remote_job(key: str, job_id: str, request: Request):
+        authorize(request)
+        return application.service.remotes.call(key, 'job', {'job_id': job_id})
+
+    @app.post('/api/v1/remotes/{key}/jobs/{job_id}/cancel')
+    def remote_job_cancel(key: str, job_id: str, request: Request, payload: dict | None = None):
+        authorize(request, 'run')
+        return application.service.remotes.call(key, 'cancel', {'job_id': job_id})
+
+    @app.get('/api/v1/remotes/{key}/environments')
+    def remote_environments(key: str, request: Request):
+        authorize(request)
+        return application.service.remotes.environments(key)
+
+    @app.post('/api/v1/remotes/{key}/environments/prepare')
+    def remote_environments_prepare(key: str, request: Request, payload: dict | None = None):
+        authorize(request, 'plugins')
+        body = payload or {}
+        return application.service.remotes.prepare_environments(
+            key, names=body.get('names'), dependencies=bool(body.get('dependencies')))
+
+    @app.get('/api/v1/remotes/{key}/environments/{name}/log')
+    def remote_environment_log(key: str, name: str, request: Request, limit: int = 200):
+        authorize(request)
+        return application.service.remotes.environment_log(key, name, limit=limit)
+
+    @app.post('/api/v1/remotes/{key}/environments/{name}/retry')
+    def remote_environment_retry(key: str, name: str, request: Request, payload: dict | None = None):
+        authorize(request, 'plugins')
+        return application.service.remotes.environment_retry(key, name)
+
+    @app.post('/api/v1/remotes/{key}/environments/{name}/cancel')
+    def remote_environment_cancel(key: str, name: str, request: Request, payload: dict | None = None):
+        authorize(request, 'plugins')
+        return application.service.remotes.cancel_environment(key, name)
+
+    @app.post('/api/v1/remotes/{key}/environments/{name}/repair')
+    def remote_environment_repair(key: str, name: str, request: Request, payload: dict | None = None):
+        authorize(request, 'plugins')
+        return application.service.remotes.environment_repair(key, name)
+
+    @app.post('/api/v1/remotes/{key}/environments/{name}/dependencies/download')
+    def remote_environment_dependency(key: str, name: str, request: Request,
+                                      payload: dict | None = None):
+        authorize(request, 'plugins')
+        return application.service.remotes.install_dependency(key, name, payload or {})
+
+    @app.get('/api/v1/remotes/{key}/resources')
+    def remote_resources(key: str, request: Request):
+        authorize(request)
+        return application.service.remotes.call(key, 'resources')
+
+    @app.post('/api/v1/remotes/{key}/resources/{name}/link')
+    def remote_resources_link(key: str, name: str, request: Request, payload: dict | None = None):
+        authorize(request, 'plugins')
+        body = payload or {}
+        return application.service.remotes.call(key, 'resources_link',
+                                                {'name': name, 'source': str(body.get('source') or ''),
+                                                 'replace': bool(body.get('replace')),
+                                                 'unit': str(body.get('unit') or '')})
+
+    @app.delete('/api/v1/remotes/{key}/resources/{name}/link')
+    def remote_resources_unlink(key: str, name: str, request: Request, unit: str | None = None):
+        authorize(request, 'plugins')
+        return application.service.remotes.call(key, 'resources_unlink',
+                                                {'name': name, 'unit': unit or ''})
+
+    @app.post('/api/v1/remotes/{key}/resources/{name}/download')
+    def remote_resources_download(key: str, name: str, request: Request,
+                                  payload: dict | None = None):
+        authorize(request, 'plugins')
+        body = payload or {}
+        return application.service.remotes.call(key, 'resources_download',
+                                                {'name': name, 'unit': str(body.get('unit') or ''),
+                                                 'root': str(body.get('root') or ''),
+                                                 'overwrite': bool(body.get('overwrite'))})
+
+    @app.post('/api/v1/remotes/{key}/resources/{name}/cancel')
+    def remote_resources_cancel(key: str, name: str, request: Request, payload: dict | None = None):
+        authorize(request, 'run')
+        return application.service.remotes.call(key, 'resources_cancel', {'name': name})
+
+    @app.get('/api/v1/remotes/{key}/resources/{name}/log')
+    def remote_resources_log(key: str, name: str, request: Request, limit: int = 200):
+        authorize(request)
+        return application.service.remotes.call(key, 'resources_log', {'name': name, 'limit': limit})
+
+    @app.post('/api/v1/remotes/{key}/browse')
+    def remote_browse(key: str, request: Request, payload: dict | None = None):
+        authorize(request)
+        return application.service.remotes.call(key, 'browse', payload or {})
+
+    def _update_identity():
+        from operon import updates as update_service
+        value = update_service.identity()
+        workspace = Path(application.service.root)
+        return replace(value, workspace=workspace) if workspace != value.workspace else value
+
+    def _update_error(error, update_service):
+        raise CommandError(getattr(error, 'code', None) or 'update_error',
+                           str(error), 409) from error
+
+    @app.get('/api/v1/updates/check')
+    def updates_check(request: Request, channel: str = 'stable', refresh: bool = False):
+        authorize(request)
+        from operon import updates as update_service
+        try:
+            return update_service.check(identity=_update_identity(), channel=channel, refresh=refresh)
+        except update_service.UpdateError as error:
+            _update_error(error, update_service)
+
+    @app.post('/api/v1/updates/download')
+    def updates_download(request: Request):
+        authorize(request, 'run')
+        from operon import updates as update_service
+        try:
+            return update_service.prepare(identity=_update_identity())
+        except update_service.UpdateError as error:
+            _update_error(error, update_service)
+
+    @app.get('/api/v1/updates/state')
+    def updates_state(request: Request):
+        authorize(request)
+        from operon import updates as update_service
+        return update_service.status(identity=_update_identity())
+
+    @app.post('/api/v1/updates/apply')
+    def updates_apply(request: Request, payload: dict | None = None):
+        # Installing software is a plugin-scope operation: a workspace-writable
+        # installer would otherwise let edit+run execute host code.
+        authorize(request, 'plugins')
+        from operon import updates as update_service
+        body = payload or {}
+        installer = body.get('installer')
+        if installer is not None and not isinstance(installer, str):
+            raise CommandError('installer_not_trusted',
+                               'An explicit installer must be a path string', 400)
+        installer = (installer or '').strip() or None
+        if installer:
+            candidate = Path(installer).expanduser()
+            if not candidate.is_absolute():
+                raise CommandError('installer_not_trusted',
+                                   'An explicit installer must be an absolute path', 403)
+            root = Path(application.service.root).resolve()
+            resolved = candidate.resolve()
+            # Everything under the workspace is agent-writable, including the
+            # update manager's own download directory, so a path there is never a
+            # trusted installer: a downloaded payload is applied by omitting
+            # ``installer`` and letting the service use its recorded, verified
+            # download instead.
+            if resolved == root or root in resolved.parents:
+                raise CommandError('installer_not_trusted',
+                                   'An explicit installer must live outside the workspace', 403)
+        identity = _update_identity()
+        if body.get('close_jobs'):
+            for job in update_service.running_jobs(identity):
+                try:
+                    application.jobs.cancel(job)
+                except Exception as error:
+                    logger.warning('Could not stop job %s before the update: %s', job, error)
+        try:
+            return update_service.apply(identity=identity,
+                                        installer=installer,
+                                        version=body.get('version') or None,
+                                        close_jobs=bool(body.get('close_jobs')))
+        except update_service.UpdateError as error:
+            _update_error(error, update_service)
 
     @app.get('/api/v1/service')
     def status(request: Request):

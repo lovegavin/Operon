@@ -101,20 +101,12 @@ def test_state_is_never_empty(monkeypatch, client):
     assert body['message']
 
 
-def test_apply_forwards_the_installer_and_close_jobs(monkeypatch, client):
-    seen = {}
-
-    def fake_apply(**kwargs):
-        seen.update(kwargs)
-        return {'state': 'installing', 'message': 'The installer has been started.'}
-
-    monkeypatch.setattr(updates, 'apply', fake_apply)
-    body = client.post('/api/updates/apply', json={
+def test_apply_rejects_an_explicit_installer_on_the_desktop_route(client):
+    response = client.post('/api/updates/apply', json={
         'installer': 'C:/tmp/setup.exe', 'close_jobs': True,
-    }).json()
-    assert body['state'] == 'installing'
-    assert seen['installer'] == 'C:/tmp/setup.exe'
-    assert seen['close_jobs'] is True
+    })
+    assert response.status_code == 400
+    assert response.json()['error']['code'] == 'installer_not_trusted'
 
 
 def test_apply_explains_why_running_jobs_block_it(monkeypatch, client):
