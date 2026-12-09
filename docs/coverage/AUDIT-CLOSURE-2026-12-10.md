@@ -15,7 +15,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-3 CF catalogue | FIXED | design §17 CF-1…22; sandbox §7.6 rewritten to the same 22 rows |
 | P0-4 transfer arithmetic | FIXED | REMOTE §3 formula; design §3 |
 | P0-5 asset naming | FIXED | ASSET-MANIFEST-v1; `Operon-assets/`, `operon/assets/`, `needs_assets` |
-| P1-3 stale counts | FIXED | handover §5 states desktop 107 rows, sandbox 107 rows |
+| P1-3 stale counts | FIXED | handover §5 states desktop 114 rows, sandbox 107 rows |
 | P1-4 SBX-100…112 | FIXED | handover §5 enumerates the real IDs |
 | P1-6 snapshot identity | FIXED | handover §0 + `protocols/freeze.json`; file does not hash itself |
 | P1-14 desktop dangling refs | FIXED | CF → §17, §27 → §19, proxy → §16, restore → API-P0-7 |
@@ -35,7 +35,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-09 interpreter pool contradicts no-uv | PLANNED-M1 | §4.1 M1: pools from manifests |
 | P0-10 slots not packaged | PLANNED-M3 | §4.1 M3 slot builder |
 | P0-11 workspace unsafe | FIXED spec / RED-BY-DESIGN code | design §14; sibling resolver test red; M2.5 |
-| P0-12 F1–F6 unmapped | FIXED | §4.1 gates: F1/F2/F3/F5 (M2.5); F4=remote execution, F6=stock-5.12.67 upgrade (both 6.1.0) |
+| P0-12 F1–F6 unmapped | FIXED | authoritative table = desktop §3.3: F1 installer kill, F2 upgrade/rollback, F3 profile rebuild, F4 remote (6.1.0), F5 restore, F6 disk-full/operd (6.1.0); stock 5.12.67 = REL-F2b, M2.5 gate |
 | P0-13 scope overrun | FIXED | §1 D15 default `M0+M1+M2+M2.5` |
 
 ## 3. `audit-test-2026-12-10.md` (r1) — REJECT
@@ -133,31 +133,17 @@ implementation is an explicit milestone deliverable; the red result is the expec
    truthful, not a defect to paper over.
 
 
-## 10. 审计轮次台账（机械生成）
+## 10. 审计轮次台账（人工维护）
 
-由 `scripts/` 之外的本轮修复脚本从每份 `audit-*-r*.md` 首部自动摘取（commit/verdict/P0/P1 计数）；
-本表只做索引，详细证据以报告为准。行关闭条件：对应 P0/P1 在**最新一轮**报告中消失。
+`doc/plan/test/code` 四类独立审计的当前状态。历史轮次报告保留在 `docs/coverage/audit-*-r*.md` 作为证据，
+本表只记录**最新一轮**的结论与关闭门；任一行在最新报告里仍有 P0/P1 时保持 open，不得标 PASS。
 
-| 报告 | commit | 结论 | P0 | P1 | owner | 关闭门 | 证据 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `audit-code-r2-2026-12-10.md` | `?` | REJECT | 1 | 5 | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-code-r3-2026-12-10.md` | `?` | REJECT | 1 | ? | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-code-r4-2026-12-10.md` | `?` | REJECT | 3 | ? | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-code-r5-2026-12-10.md` | `ae5bcf161` | REJECT | ? | ? | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-code-r6-2026-12-10.md` | `1addbc5fc` | REJECT | 0 | 6 | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-doc-r2-2026-12-10.md` | `f33d652a9` | ? | ? | 2 | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-doc-r3-2026-12-10.md` | `6bf34dfd8` | ? | 3 | ? | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-doc-r4-2026-12-10.md` | `?` | ? | ? | 3 | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-doc-r5-2026-12-10.md` | `?` | ? | 4 | ? | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-doc-r6-2026-12-10.md` | `1addbc5fc` | ? | 2 | 14 | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-plan-r2-2026-12-10.md` | `f33d652a9` | REJECT | ? | ? | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-plan-r3-2026-12-10.md` | `6bf34dfd8` | REJECT | 2 | ? | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-plan-r4-2026-12-10.md` | `044d4372c` | ? | 3 | 3 | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-plan-r5-2026-12-10.md` | `ae5bcf161` | ? | ? | 4 | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-plan-r6-2026-12-10.md` | `1addbc5fc` | REJECT | 3 | 12 | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-test-r2-2026-12-10.md` | `f33d652a9` | REJECT | ? | ? | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-test-r3-2026-12-10.md` | `6bf34dfd8` | FAIL | 2 | ? | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-test-r4-2026-12-10.md` | `?` | FAIL | ? | 3 | lead | 对应里程碑出口门 | 报告正文 |
-| `audit-test-r5-2026-12-10.md` | `ae5bcf161` | REJECT | ? | ? | lead | 对应里程碑出口门 | 报告正文 |
+| 类型 | 最新轮次报告 | 基线 commit | 结论 | 开放 P0 | 开放 P1 | owner | 关闭门（milestone） | 验收 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| doc | `audit-doc-r7-2026-12-10.md` | `e227660b8` | 待 r7 回填 | - | - | lead | M1 开工前 | 同类 r8 报告 0 P0/P1 |
+| plan | `audit-plan-r7-2026-12-10.md` | `e227660b8` | 待 r7 回填 | - | - | lead | M1 出口 | 同类 r8 报告 0 P0/P1 |
+| test | `audit-test-r7-2026-12-10.md` | `e227660b8` | REJECT | 1 | 6 | lead | M2.5 出口 | 同类 r8 报告 0 P0/P1；F1–F6 唯一表 + T118 用例 |
+| code | `audit-code-r7-2026-12-10.md` | `e227660b8` | 待 r7 回填 | - | - | lead | M2.5 出口 | 同类 r8 报告 0 P0/P1 |
 
-后继复审：doc → plan → test → code，同一 commit 上四份 PASS 才关闭。
+后继复审顺序：doc → plan → test → code（同一 commit 上四份 PASS 才关闭；每轮修完以**一次**提交承载，
+随后四类各自对新 commit 重审，报告文件名递增加 `-r8`）。

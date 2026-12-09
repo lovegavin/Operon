@@ -4,8 +4,8 @@
   "decision": "approved",
   "approved_by": "owner",
   "approved_at": "2026-12-10",
-  "approval_ref": "Owner approval 2026-12-10 in-session (m05731/m06452/m06679): protocol 2.4 freeze and substantive doc-r6 contract edits (sealed segment plan wording, asset link/mode model, capsule id derivation, SDK field name).",
-  "design_sha256": "1cb851c644e02bb0d1fff04f0442d540d055245355f4dae9593aa406d60d0dc3",
+  "approval_ref": "Owner approval 2026-12-10 in-session (m05731/m06452/m06679/m07256): protocol 2.4 freeze, doc-r6 contract edits, and the 2026-12-10 architecture rules (upgrade-success deletes the replaced version tree; one running instance per host; multiple app roots at arbitrary paths; remote exempt; local app one-to-one with its remote peer).",
+  "design_sha256": "2df293a798f5ad651a6751564e787a253dd7f5e376e0ea1034b71decb6f03900",
   "protocols": {
     "CAPSULE-MANIFEST-v1.md": "831aecf99e56049527fb4b195e339e9d97c846d7f2cf5aacfaf1b715abb690a9",
     "RECEIPT-STATE-v1.md": "3759ad5244e97bbc88495928bc0a63a6a491948d290b93b0711456f6d5b056c8",
@@ -13,6 +13,6 @@
     "REMOTE-CAPSULE-v1.md": "2350512c035b7d75507a2c324d6df7b57c9cfbbc073ebe431e5bfd002cfc3be9",
     "ASSET-MANIFEST-v1.md": "d2d913b655654ce79825021cead16a18c3c5dd7152ca33348f3938cdc61ef032"
   },
-  "content_revision_note": "Substantive 2.4 revision: doc-r6 fixes re-applied to design 13/16/17 and REMOTE 3; revision is substantive, not editorial. Hash list regenerated mechanically by the gate after owner-approved edits.",
-  "recorded_at": "2026-12-10T05:20:00+08:00"
+  "content_revision_note": "Revision 2.4 remains substantive: r7 fixes add the architecture rules to section 14/19, make F1-F6 authoritative in the desktop spec, and align handover/product wording. Hash list regenerated mechanically by the gate after this owner record.",
+  "recorded_at": "2026-12-10T05:10:54+08:00"
 }

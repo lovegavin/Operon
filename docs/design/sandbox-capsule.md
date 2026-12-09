@@ -393,10 +393,20 @@ It does not need the operator library or a workspace.
 - Versions follow one rule everywhere: `versions/<APP_VERSION>-<sha12>`; the Python
   resolver in `operon/installation.py` is aligned in M2.5 (it currently accepts
   `versions/<version>`).
-- Install and upgrade write the new tree, validate it, then switch `current`; the previous
-  tree is retained for rollback and pinned while a slot runs from it. A receipt-less 5.x
-  tree is retained rather than deleted, so a failed upgrade leaves a runnable app
-  (`installer/InstallEngine.cs`, commits `0f763392e`, `adf1f9d30`).
+- Install and upgrade write the new tree, validate it, then switch `current`. A **failed**
+  upgrade rolls back and keeps the previous tree runnable (and pinned while a slot runs
+  from it). A **successful** upgrade deletes the replaced version tree after the
+  post-switch verification window; rollback is therefore possible only before success.
+  A receipt-less 5.x tree is retained until the new tree is verified, not deleted up front
+  (`installer/InstallEngine.cs`, commits `0f763392e`, `adf1f9d30`; M2.5 adds the
+  post-success deletion and the single-instance lease).
+- Installation topology (owner decision 2026-12-10): a physical host runs **at most one
+  Operon instance at a time**; a second start from any app root must be refused or wait on
+  the lease. Multiple app roots may coexist at arbitrary paths, each with its own
+  `versions/`, `data/`, launcher and receipt; the installer must not assume a shared parent.
+  Remote hosts are exempt: they may run multiple sandboxes and trees. A locally launched
+  app maps **one-to-one** to its remote peer; attaching two peers to one local app is an
+  error. These rules are enforced by M2.5 (TC-DSK-075/076) and recorded in the handover.
 - The workspace migration (`data/workspace` → sibling of `APP_ROOT`) is versioned:
   pre-migration backup, migration marker, retry-safe move, and rollback on failure; it is
   covered by TC-DSK-072 and is a 6.0.0 gate. The resolver change is part of M2.5: the installer
@@ -497,7 +507,9 @@ the no-partial-tree invariant; the row's milestone is the first that must pass i
 The fixture root is `tests/fixtures/protocols/<CF-id>/`, with `capsules/`, `keys/`,
 `archives/`, `environments/` and `hosts/` as subdirectories; the directory name is the CF id
 the fixture exercises, and each fixture is authored by the first milestone whose exit gate
-names that CF. A CF without a fixture is `not_run`, never `pass`.
+names that CF. A CF without a fixture is `not_run`, never `pass`. The fixture tree is an M1 deliverable
+and lands with the M1 implementation commit, not with the frozen-docs commit; until it is
+committed the corresponding gate rows stay `not_run`.
 
 The M1 gate runs the CF subset listed by the milestone table using the fixture in
 `tests/fixtures/protocols/`; each CF test asserts its exact error code, and asserts no
@@ -548,7 +560,9 @@ round is exactly what the gate prevents.
    operator slicing, input migration with sha256, platform declarations in the manifest
    schema, safe archive and extractor, identity record and `sbx1_` id. Gate: CF-1, CF-4
    (local), CF-13.
-3. **M2.5 desktop shell integration and installer.** `POST /api/v1/libraries/restore`
+3. **M2.5 desktop shell integration and installer.** "Upgrade success deletes the old
+   version tree" (TC-DSK-023), single-instance lease and multi-root topology (TC-DSK-073/075),
+   `POST /api/v1/libraries/restore`
    (F5), `versions/<ver>-<sha12>` resolver alignment for the desktop shell, workspace sibling migration with
    rollback, stock 5.12.67 non-destructive upgrade, `--keep-data` semantics, capability
    registry entries for assets and restore. Gate: TC-DSK-072, F1/F2/F3/F5 green; F2b on

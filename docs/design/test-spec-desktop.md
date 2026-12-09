@@ -1,6 +1,6 @@
 # Desktop, Installation and Platform-Surface Test Specification — Operon 6.0.0
 
-Status: **specification only**; case status is exactly `pass | fail | blocked | not_run`. No case in this document has been executed; nothing here is
+Status: **specification only**; case status is exactly `passed | failed | blocked | not_run`. No case in this document has been executed; nothing here is
 evidence of a passing build. Results, once produced, belong in a separate run report.
 
 Baseline under specification: `release/candidate` at `629cc29d9d7c6410987d0b6513d71175f726d083`
@@ -137,7 +137,7 @@ capability today; a surface absent from the code is marked `—`.
 
 Column meanings: **layer** per §1.3; **automation** is `path` when the test exists, `new` plus a
 path when it must be written. Steps are numbered inside the cell and each names its observable.
-Case status is one of `pass`, `failed`, `blocked`, `not_run`; `blocked` is never green and
+Case status is one of `passed`, `failed`, `blocked`, `not_run` (`skipped` is not used; use `not_run`); `blocked` is never green and
 `expected fail` must be recorded as `failed` (audit-test 2026-12-10).
 
 ### 3.1 C-DSK-01 fresh install
@@ -155,9 +155,9 @@ Case status is one of `pass`, `failed`, `blocked`, `not_run`; `blocked` is never
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-020 | C-DSK-02 | L3 | E-WIN11 with 5.13.5 installed and receipt present | 1) hash `<STABLE_ROOT>/{library,environments,workspace}`; 2) run 6.0.0 Setup `--quiet`; 3) read `current`; 4) `GET /api/bootstrap` | new `versions/6.0.0-<sha12>`; `current` switched; bootstrap reports 6.0.0 with `current` on the new tree; stable-root hashes unchanged | before/after hash manifests, bootstrap JSON, setup log | H§7.1.2–7.1.4 | new |
-| TC-DSK-021 | C-DSK-02 | L3 | 6.0.0 installed | 1) rerun the same Setup; 2) compare `current`, receipt, tree list | either no-op or a new tree with the old one retained; receipt rewritten atomically; no duplicate stable data | tree listing, receipt, log | `installer/InstallEngine.cs:380-655`, `InstallFiles.PromoteStage :179-215` | new |
+| TC-DSK-021 | C-DSK-02 | L3 | 6.0.0 installed | 1) rerun the same Setup; 2) compare `current`, receipt, tree list | either no-op or an atomic replacement that leaves exactly one version tree; receipt rewritten atomically; no duplicate stable data | tree listing, receipt, log | `installer/InstallEngine.cs:380-655`, `InstallFiles.PromoteStage :179-215` | new |
 | TC-DSK-022 | C-DSK-02 | L3 | stock 5.12.67 install (`library/{seed,release.json}`, no `registry.json`) | 1) run 6.0.0 Setup; 2) read exit code and log | after M2.5: exit 0, new tree installed, the stock 5.12.67 tree and stable data stay intact; before M2.5 the upgrade is destructive/refused — record that exact red evidence (REL-P0-2, code-audit P1-6) | exit code, log excerpt, tree state | REL-P0-2, `installer/InstallEngine.cs:1035-1039` | new |
-| TC-DSK-023 | C-DSK-02 | L3 | after 020 | 1) list `versions/`; 2) start the old version from its launcher; 3) rerun the new version | old tree present and startable; both launch without touching stable data | `versions/` listing, old `--version` output | H§5.4 rollback, H§7.1.4 | new |
+| TC-DSK-023 | C-DSK-02 | L3 | after a successful upgrade | 1) list `versions/`; 2) try the old launcher; 3) compare data roots | exactly one version tree remains (the new one); the old launcher reports not-installed; stable data untouched. During the verification window (before success) both trees are present; an aborted upgrade is F2/TC-DSK-030-032 | `versions/` listing, launcher exit/message, before/after hashes | design §14 upgrade-success deletion | new |
 | TC-DSK-024 | C-DSK-02 | L2 | stage promoted, `current` about to switch | 1) inspect `current` (junction vs symlink); 2) resolve target mid-switch; 3) sample repeatedly | switch is one rename/repoint; `current` never dangles; readers see old or new, never neither | `fsutil reparsepoint query`, resolution samples | `installer/InstallFiles.cs:179-215` | new |
 
 ### 3.3 C-DSK-03 failure containment; F1–F6
@@ -386,11 +386,23 @@ Added from `docs/coverage/audit-test-2026-12-10.md` and `audit-test-r3-2026-12-1
 | TC-DSK-125 | C-DSK-12 | L3 | canvas open, empty graph | 1) add six operators; 2) connect and remove edges; 3) save one revision; 4) reload; 5) compile a run plan | one revision saved; reload identical; the plan compiles with no hand-edited JSON | revision file; reload diff; plan JSON | audit-test #12 | new |
 | TC-DSK-145 | C-DSK-14 | L3 | remote `licai-srv`, quota available | 1) prepare a pinned interpreter + dependency set remotely; 2) read the receipt | both under the remote stable root; status ready; measured versions recorded | receipt; remote listing | audit-test #8 | new `scripts/remote_e2e.py` |
 | TC-DSK-146 | C-DSK-14 | L3 | as 145 | 1) download a resource remotely; 2) link a host path; 3) verify sha256 and mode | sha256 matches; link mode leaves the host file unchanged; physical mode copies | resource JSON; hashes | audit-test #8 | new |
-| TC-DSK-224 | C-DSK-22 | L4 | 6.0.0 installed; manual proxy; GitHub reachable | 1) check/apply the same-version update end to end through the proxy; 2) read tree, receipts, workspace hash | asset resolves from GitHub through the proxy; version stays 6.0.0; old tree retained; stable roots and asset store intact | update log; receipts; before/after hashes | audit-test #3; TC-DSK-210/220 merged | new |
+| TC-DSK-224 | C-DSK-22 | L4 | 6.0.0 installed; manual proxy; GitHub reachable | 1) check/apply the same-version update end to end through the proxy; 2) read tree, receipts, workspace hash | asset resolves from GitHub through the proxy; version stays 6.0.0; exactly one tree after success (replaced atomically); stable roots and asset store intact | update log; receipts; before/after hashes | audit-test #3; TC-DSK-210/220 merged | new |
 | TC-DSK-225 | C-DSK-14 | L3 | remote on a 5.x or 6.0.0 tree | 1) accept a 6.0.0 payload remotely; 2) read version/build; 3) force a failure; 4) inspect | reports new version/build; old tree and stable data retained; failure leaves no partial tree | remote receipt; listings | audit-test #7 | new `scripts/remote_e2e.py` |
 
 Environment counts: SBX-110 is authoritative (11 local / 20 remote, 31 ready). Any desktop case that
 states a different remote count is wrong; the owner matrix of 2026-12-10 supersedes earlier prose.
+
+## 3.23 Owner-required architecture and E2E cases (2026-12-10)
+
+| ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
+|---|---|---|---|---|---|---|---|---|
+| TC-DSK-075 | C-DSK-07 | L2 | 6.0.0 installed at root A; a second app root B at another path | 1) start A's launcher; 2) while A runs, start B's launcher; 3) read B's exit/lease | B refuses to start (or waits) with explicit text naming the running instance; A unaffected; after A exits B starts cleanly | process list, lease file, exit codes/log | design §14 single-instance rule; owner 2026-12-10 | new `tests/native_setup/InstanceTests.cs` |
+| TC-DSK-076 | C-DSK-07 | L2 | two independent app roots under different parents (e.g. `C:\Apps\Operon`, `D:\Operon2`) | 1) install 6.0.0 into both; 2) start each alone; 3) inspect receipts | both installs succeed with separate `versions/`, `data/`, launchers, receipts; no shared-parent assumption; each can run alone | tree listings, receipts, launch logs | design §14 multi-root topology | new |
+| TC-DSK-195 | C-DSK-11 | L4 | 6.0.0 payload; T118 six-operator graph fixture | 1) rebuild the six-operator graph through the platform API; 2) run to completion; 3) read results | six operators return; interface_bsa `[58,2]` / 2175.2 Å²; CDR 5/17/24; graft 220→233 aa; humanization identity 0.8; redesign 1 sequence | run receipt, result JSON, interface residue list | H§7.2 (T118 six-operator replay) | new `scripts/remote_e2e.py --case H7.2` |
+| TC-DSK-196 | C-DSK-14 | L4 | remote reachable; 1–2 operator graph | 1) submit the small graph through the platform API; 2) read receipt/results | runs on the remote, one capsule, receipt anchored; local shows `blocked` only if remote unreachable | receipt, result, events.log excerpt | H§7.3 remote 1–2 operator run | `scripts/remote_e2e.py --case H7.3-small` |
+| TC-DSK-197 | C-DSK-14 | L4 | remote SSH unreachable | 1) submit; 2) read the raw failure text | the raw SSH error text is surfaced (no traceback, no silent retry), local records `blocked` with the text | raw text, receipt status | H§7.3 raw SSH failure text | new |
+| TC-DSK-198 | C-DSK-14 | L4 | remote with core + openmm81 environment capability | 1) run a real core/openmm81 task; 2) read results | task completes with real libraries; no missing dependency; results match the expected fixture | receipt, result, `pip check` output | H§7.2/7.3 real task | new |
+| TC-DSK-199 | C-DSK-14 | L3 | any completed remote run | 1) run `pip check` in the slot environment; 2) read output | `pip check` reports no broken requirements (partial check is not enough) | command output | H§7.3 pip check full | new |
 
 ## 4. Cross-cutting matrices
 
@@ -503,8 +515,8 @@ a tracking issue automatically; it does not block merges.
    deferred with the owner's signature in the release report.
 5. `python scripts/verify_published_assets.py` against the published release.
 
-Scope notes (audit-closure 2026-12-10): F4 is remote execution and F6 is the stock-5.12.67
-upgrade path; both are 6.1.0 gates and MUST be recorded red for 6.0.0, never skipped (D15).
+Scope notes (audit-closure 2026-12-10): F4 is remote execution and F6 is disk-full/concurrent-`operd`;
+both are 6.1.0 gates and must be recorded red for 6.0.0, never skipped (D15). The stock-5.12.67 upgrade path is **REL-F2b**, a 6.0.0/M2.5 gate that must be green before tagging.
 TC-DSK-040 exercises force-reinstall semantics and is not F4. F5 requires
 `POST /api/v1/libraries/restore` in M2.5; until it exists TC-DSK-082 stays `blocked` and 6.0.0
 cannot be tagged.
@@ -517,7 +529,7 @@ cannot be tagged.
 artifacts/<run-id>/            # run-id = <utc-date>T<time>-<commit12>
   run.json                     # commit, host, OS build, cases, statuses
   <TC-ID>/
-    case.json                  # id, layer, status, started/finished, exit codes
+    case.json                  # id, layer, status, command, expected, started/finished, exit codes
     stdout.log, stderr.log
     files/                     # receipts, listings, JSON responses, hashes
     screenshots/               # UI cases only, PNG, <step>-<state>.png

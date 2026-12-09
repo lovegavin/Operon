@@ -1,7 +1,7 @@
 # Operon 6.0.0 产品技术报告（供 owner 审计）
 
 - 日期：2026-12-10
-- 仓库快照：以 `git log -1` 为准（完整 40 位 sha 与 `docs/coverage/HANDOVER-2026-12-10.md` §0 一致）
+- 仓库快照：审计基线 commit `e227660b8`（完整 40 位 sha 记录在 `docs/coverage/HANDOVER-2026-12-10.md` §0）
 - 状态：架构与计划已冻结为 2.4，五份协议已冻结；实现从 M1 开始
 - 关联文档：`docs/coverage/HANDOVER-2026-12-10.md`、`docs/design/sandbox-capsule.md`、
   `docs/design/protocols/`、`docs/design/test-spec-desktop.md`、`docs/design/test-spec-sandbox.md`、
@@ -66,7 +66,7 @@ MCP（operon mcp，能力受控）───────────────�
 
 ```
 <install parent>/Operon/            APP_ROOT
-├── versions/<ver>-<sha12>/         每代程序，升级保留旧树
+├── versions/<ver>-<sha12>/         每代程序；升级成功并验证后删除被替换的旧树
 ├── slots/<slot_abi>/<slot_version>/  槽（M3 起打包）
 ├── current                         指向当前版本的 junction/switch
 └── data/
@@ -85,7 +85,7 @@ workspace/                         workspace（APP_ROOT 的兄弟）
 - 升级：读旧回执（新路径 → legacy 路径）→ 复制备份到 `data/.installation.previous.json` →
   断开 agent → 准备旧树（**5.x 无回执的 owned 树也保留**，不再先删后装）→ 迁移 library/workspace/
   environments（每个迁移要么完成要么可回滚）→ 冻结新版本 → 失败时恢复回执/locator/current 并
-  删除自建暂存；成功后才清理旧版本树（保留 `versions` 中最新两代）。
+  删除自建暂存；成功后删除被替换的旧版本树（只保留当前版本；失败时才保留旧树回滚）。
 - 卸载：默认保留 `data/library`、`data/environments`、workspace 与资产仓库，只删程序；`--purge-data`
   才清数据。迁移环境必须在 `CleanVersion` 之前完成（`InstallEngine.cs:818` vs `:796`），失败即中止，
   不出现"程序已删、数据迁移报错"的顺序错误。
@@ -95,7 +95,7 @@ workspace/                         workspace（APP_ROOT 的兄弟）
 - workspace 兄弟化还没有落到 `installer/InstallEngine.cs:456-469` 与 `operon/installation.py:299-325`；
   今天的解析器仍拒绝 app root 之外的 workspace（红测试：`test_sibling_workspace_resolves`）。
 - workspace 迁移的备份/标记/重试/回滚在 M2.5 完成；现在只有"计划中"的契约描述。
-- stock 5.12.67 升级目前是破坏性的（F2b 红证据），M2.5 修复为保留旧树。
+- stock 5.12.67 升级目前是破坏性的（F2b 红证据），M2.5 修复为非破坏升级，成功后删除旧树。
 
 ---
 
@@ -181,7 +181,7 @@ CF 的唯一定义、里程碑归属与夹具要求见 `docs/design/sandbox-caps
 
 ## 10. 测试与质量
 
-- 规格：`test-spec-desktop.md` 107 行用例（安装/升级/库/恢复/更新/代理/同版本升级等）；
+- 规格：`test-spec-desktop.md` 114 行用例（安装/升级/库/恢复/更新/代理/同版本升级等）；
   `test-spec-sandbox.md` 107 行（90 个基础用例 + 17 行攻击矩阵；胶囊、身份、路径、编码、输入迁移、算子/SDK 切片、回执、
   恢复、取消、槽、远端、20/11 矩阵），另含 17 行攻击矩阵。
 - 纪律：先红后绿；`tests/test_archive_extraction.py` 的 5 个用例今天必须失败（实现仍是旧语义），
@@ -204,7 +204,7 @@ CF 的唯一定义、里程碑归属与夹具要求见 `docs/design/sandbox-caps
 | 6.0.1 M4 本地壳 | 沙箱 UI/API、能力注册表、parity | 12–16 | capability parity；CF-20；F4/F6 不在 6.0.x 门禁（6.1.0 前必须记录 red） |
 | 6.1.0 M5 远端 | 远端胶囊、令牌/分段、executor parity、20/11 矩阵 | 15–20 | CF-3/17；远端 E2E |
 
-- F1 资源/依赖安装、F2 升级/回滚、F3 算子安装、F5 恢复是 6.0.0 门禁；F4 远端执行与 F6 是 6.1.0
+- F1 安装器中断、F2 升级/回滚、F3 operator 安装、F5 恢复是 6.0.0 门禁；F4 远端执行与 F6 磁盘满/并发 operd 是 6.1.0
   门禁，6.0.0 期间必须记录为红，而不是"跳过"。
 - 发布标签：旧 `v6.0.0`（7488644）不移动，作为失败线的历史；新 release 由 owner 指定标签（D18）。
 
@@ -214,9 +214,9 @@ CF 的唯一定义、里程碑归属与夹具要求见 `docs/design/sandbox-caps
 
 1. **协议/设计已冻结为 2.4；实现未开始**。`installer/` 与 `operon/` 自 `f33d652` 起未改（除测试/文档），
    所有代码行为仍是 5.13.x 线；本报告的架构章节描述的是 6.0.0 契约，不是今天的可执行能力。
-2. **工作区兄弟化、卸载顺序、非破坏升级**是 M2.5 交付；今天的对应行是 red/planned，已在规格与
+2. **工作区兄弟化、卸载顺序、非破坏升级、升级成功删旧树、单实例租约与多棵树拓扑**是 M2.5 交付；今天的对应行是 red/planned，已在规格与
    handover 中如实标注。
-3. **五审计闭环**：r1–r6 报告都在 `docs/coverage/`，逐条状态见 `AUDIT-CLOSURE` §10；最新 r6 的 P0/P1 已按本提交修复，待 r7 复审。
+3. **审计闭环**：doc/plan/code 已到 r6、test 到 r5（r7 复审同一基线 e227660b8）；历史报告都在 `docs/coverage/`，逐条状态见 `AUDIT-CLOSURE` §10；r7 的 P0/P1 已按本提交修复，待 r8 复审。
 4. **旧线产物作废**：D:\release-assets\6.0.0 与 OperonBuild\rel600 的 payload/installer 不再使用；
    README 只保留"6.0.0 架构版"事实。
 5. **环境矩阵**：20 远端 / 11 本地类是规格定义；没有任何一类被实际执行（specification-only），

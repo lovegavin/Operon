@@ -112,7 +112,7 @@ mechanisms, and any protocol not listed in 0.1.
 Fixtures are immutable and content-addressed. No case reads the real user
 workspace, the real asset store or the public network. Time, transfer rate,
 free space and process death are injected through seams, never by sleeping on a
-real clock. A case that cannot run on a platform is reported as `skipped` with
+real clock. A case that cannot run on a platform is reported as `not_run` with
 the platform token and is not counted as green.
 
 ## 2. Capability inventory
@@ -569,7 +569,7 @@ when the case fails, because a red case with no artifact cannot be diagnosed.
 ```
 
 Required fields: case, commit, os, layer, status, expected, command, artifacts,
-assertions. `status` is one of `passed`, `failed`, `blocked`, `skipped`.
+assertions. `status` is one of `passed`, `failed`, `blocked`, `not_run` (`skipped` is not used).
 A `blocked` case names the missing seam, protocol decision or fixture; it is not
 green.
 
@@ -614,13 +614,13 @@ rules above hold, the security subset has zero skips, the performance subset is
 within threshold in the release tier, and the evidence index is complete. A
 tier is not green because a suite exited zero with missing cases.
 
-### 7.5 Red, blocked and skipped
+### 7.5 Red, blocked and not_run
 
 | Status | Meaning | Effect on gate |
 | --- | --- | --- |
 | failed | an assertion did not hold | red |
 | blocked | a seam, fixture, protocol decision or dependency is missing | red for release; reported separately in PR |
-| skipped | the case cannot run on this platform and a platform token is recorded | not counted as green |
+| not_run | the case cannot run on this platform and a platform token is recorded | not counted as green |
 | passed | section 7.3 satisfied | green |
 
 This document defines green. It does not assert that any case is green today.
