@@ -206,5 +206,16 @@ Check(identityTargets[0].Workspace == identityProfile + Path.DirectorySeparatorC
 File.WriteAllText(Path.Combine(identityVersion, ".operon-install.json"),
     "{\"owner\":\"" + InstallFiles.Owner + "\",\"profile_id\":\"not-a-guid\"}");
 Reject(() => InstallUpgrade.Targets(identityRoot, identityReceipt), "accepted malformed marker identity");
+var poolCheck = Path.Combine(root, "pool-check");
+Directory.CreateDirectory(Path.Combine(poolCheck, "remote"));
+File.WriteAllText(Path.Combine(poolCheck, "remote", "profiles.json"),
+    "{\"pending\":{},\"jobs\":{\"a\":{\"summary\":{\"status\":\"interrupted\"}}," +
+    "\"b\":{\"summary\":{\"status\":\"recovery_required\"}}}}");
+InstallUpgrade.CheckDataTasks(poolCheck);
+File.WriteAllText(Path.Combine(poolCheck, "remote", "profiles.json"),
+    "{\"pending\":{},\"jobs\":{\"a\":{\"summary\":{\"status\":\"running\"}}}}");
+var runningBlocked = false;
+try { InstallUpgrade.CheckDataTasks(poolCheck); } catch (InvalidOperationException) { runningBlocked = true; }
+Check(runningBlocked, "running remote job did not block replacement");
 await PromotionTests.Run(root, Check);
 Console.WriteLine($"PASS: {checks} native installer checks");

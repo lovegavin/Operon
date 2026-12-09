@@ -222,9 +222,23 @@ internal sealed class InstallUpgrade : IDisposable
             using var document = JsonDocument.Parse(File.ReadAllText(remote));
             var state = document.RootElement;
             var pending = state.TryGetProperty("pending", out var requests) && requests.EnumerateObject().Any();
-            var active = state.TryGetProperty("jobs", out var jobs) && jobs.EnumerateObject().Any(job =>
-                !job.Value.TryGetProperty("summary", out var summary) || !summary.TryGetProperty("status", out var status) ||
-                status.GetString() is not ("complete" or "failed" or "cancelled"));
+            // A server that went away leaves its jobs marked interrupted or
+            // recovery_required. Nothing is running for them any more, so they
+            // must not block replacement forever. A job whose last sync failed is
+            // unreachable too: the desktop could not confirm it, and it is already
+            // surfaced as a failed sync in the UI.
+            static bool Unfinished(JsonElement job)
+            {
+                if (!job.TryGetProperty("summary", out var summary) ||
+                    !summary.TryGetProperty("status", out var status)) return true;
+                if (status.GetString() is "complete" or "failed" or "cancelled" or "interrupted" or "recovery_required")
+                    return false;
+                if (job.TryGetProperty("sync", out var sync) &&
+                    sync.TryGetProperty("status", out var syncStatus) &&
+                    syncStatus.GetString() == "failed") return false;
+                return true;
+            }
+            var active = state.TryGetProperty("jobs", out var jobs) && jobs.EnumerateObject().Any(job => Unfinished(job.Value));
             if (pending || active) throw new InvalidOperationException("旧版本仍有未结束或待确认的服务器任务。请先在旧窗口核对任务状态，再点击重新安装。");
         }
     }
