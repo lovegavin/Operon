@@ -590,8 +590,11 @@ def state(name: str, root=None, source=None, *, alive=None) -> dict:
             result['error'] = (f'{installed} of {total} declared dependencies are installed; '
                                f'missing: {detail}')
         else:
+            # A ready environment must not inherit the message from an older,
+            # interrupted attempt: the error file survives a later successful
+            # prepare and used to make healthy environments look broken.
             result['status'] = 'ready'
-            result['error'] = error.get('message') or ''
+            result['error'] = ''
     result['used_by'] = []
     reap_stale(name, root, alive=alive)
     progress = read_progress(name, root)

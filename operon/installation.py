@@ -26,13 +26,12 @@ def _native_library_directory(directory):
     return directory
 
 
-def library_root(code_root=None):
-    """Return the library directory that belongs to the running application.
+def installed_root(code_root=None):
+    """Return the desktop install root that owns ``versions`` or ``None``.
 
-    Installed desktop versions use ``<install>/versions/<version>/library`` and
-    managed remote installs use ``<install>/code-<id>/library``.  A source
-    checkout has no registry beside ``library/`` and keeps its isolated state
-    under the data directory.
+    A desktop installation keeps only immutable application versions under
+    ``<install>/versions``; everything that must survive an upgrade lives in
+    the per-user stable root returned by :func:`stable_root`.
     """
     candidates = []
     if code_root is not None:
@@ -45,7 +44,96 @@ def library_root(code_root=None):
     for start in candidates:
         for parent in (start, *start.parents):
             if parent.parent.name == 'versions':
-                return _native_library_directory(parent / 'library')
+                return parent.parent.parent
+    return None
+
+
+def stable_root(code_root=None):
+    """Return the per-user directory whose contents must outlive upgrades.
+
+    The stable root owns imported libraries, isolated interpreters, resources
+    and the workspace.  Version directories are replaced on upgrade, so they
+    must never store state that the next version still needs.
+    """
+    override = os.environ.get('OPERON_STABLE_ROOT')
+    if override:
+        return Path(override).expanduser().resolve()
+    if installed_root(code_root) is None:
+        return None
+    if os.name == 'nt':
+        base = os.environ.get('LOCALAPPDATA') or str(Path.home() / 'AppData' / 'Local')
+        return Path(base) / 'Operon Studio' / 'data'
+    base = os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local' / 'share')
+    return Path(base) / 'operon-studio'
+
+
+def _library_has_code(root):
+    libraries = Path(root) / 'libraries'
+    try:
+        return libraries.is_dir() and any(libraries.iterdir())
+    except OSError:
+        return False
+
+
+def _migrate_library(legacy, stable):
+    """Copy an imported library out of a legacy version directory once."""
+    import shutil
+    legacy, stable = Path(legacy), Path(stable)
+    marker = stable / '.migrated-from'
+    if marker.is_file() or _library_has_code(stable):
+        return
+    stable.mkdir(parents=True, exist_ok=True)
+    for name in ('registry.json', 'libraries', 'resources', 'environments.json',
+                 'route-collections'):
+        source = legacy / name
+        if not source.exists():
+            continue
+        target = stable / name
+        if source.is_dir():
+            shutil.copytree(source, target, dirs_exist_ok=True)
+        else:
+            shutil.copy2(source, target)
+    marker.write_text(str(legacy), encoding='utf-8')
+
+
+def library_root(code_root=None):
+    """Return the directory that stores the imported operator library.
+
+    Desktop installs keep code, runtime and the bundled seed inside
+    ``<install>/versions/<version>`` but the imported registry, code roots and
+    resource manifests belong to the stable root, so replacing a version can
+    never discard them.  Managed server installs and source checkouts keep
+    their existing layout.
+    """
+    install = installed_root(code_root)
+    if install is not None:
+        stable = stable_root(code_root)
+        stable_library = stable / 'library'
+        legacy = None
+        versions = install / 'versions'
+        try:
+            candidates = sorted((p for p in versions.iterdir() if p.is_dir()),
+                                key=lambda item: item.name, reverse=True)
+        except OSError:
+            candidates = []
+        for version in candidates:
+            candidate = version / 'library'
+            if _library_has_code(candidate):
+                legacy = candidate
+                break
+        if legacy is not None and not _library_has_code(stable_library):
+            _migrate_library(legacy, stable_library)
+        return _native_library_directory(stable_library)
+    candidates = []
+    if code_root is not None:
+        candidates.append(Path(code_root).resolve())
+    try:
+        import operon
+        candidates.append(Path(operon.__file__).resolve())
+    except Exception:  # pragma: no cover - import always succeeds in the app
+        pass
+    for start in candidates:
+        for parent in (start, *start.parents):
             candidate = parent / 'library'
             if (candidate / 'registry.json').is_file() or (candidate / 'libraries').is_dir():
                 return _native_library_directory(candidate)

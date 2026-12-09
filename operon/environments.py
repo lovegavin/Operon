@@ -111,14 +111,114 @@ def root() -> Path:
     parent = prefix.parent
     if parent.name == 'managed-v1' and prefix.name.startswith('env-'):
         return parent / 'environments'
+    install = _install_root(prefix)
+    if install is not None:
+        # A desktop install replaces its version directory on upgrade.  The
+        # stable root beside installation.json survives the switch; an
+        # upgrade from a build that kept interpreters inside the version
+        # directory leaves the stable root empty, so read the old tree until
+        # the interpreters are migrated instead of reporting them missing.
+        stable = install / 'environments'
+        if _has_interpreters(stable) and not _legacy_environments_missing(install, stable):
+            return stable
+        # Builds before 5.13.3 kept interpreters inside each version tree, and
+        # the installer replaces that tree on upgrade.  Look through every
+        # version (newest first) so the upgrade can still see and migrate them;
+        # asking ``library_root()`` alone only ever returns the *running* (that
+        # is, on upgrade, the new empty) version.
+        for legacy in _legacy_version_roots(install, stable):
+            if _has_interpreters(legacy):
+                return legacy
+        return stable
     from operon.installation import library_root as _version_library
     version_library = _version_library()
     if version_library is not None:
         return version_library / 'environments'
-    install = _install_root(prefix)
-    if install is not None:
-        return install / 'environments'
     return prefix / 'external'
+
+
+
+def _legacy_environments_missing(install: Path, stable: Path) -> bool:
+    """True when a version tree still holds an environment the stable root lacks."""
+    for legacy in _legacy_version_roots(install, stable):
+        try:
+            items = [item for item in legacy.iterdir() if item.is_dir()]
+        except OSError:
+            continue
+        for item in items:
+            if not _has_interpreters(item):
+                continue
+            # A directory with the same name is not a migrated environment: a
+            # half-migrated tree can leave an empty (or broken) copy in the
+            # stable root while the only working interpreter is still in the
+            # version tree.  Keep reading the legacy root until the copy there
+            # is actually runnable.
+            if not _has_interpreters(stable / item.name):
+                return True
+    return False
+
+
+def _legacy_version_roots(install: Path, stable: Path):
+    """Yield ``library/environments`` of every installed version, newest first."""
+    versions = install / 'versions'
+    try:
+        entries = [item for item in versions.iterdir() if item.is_dir()]
+    except OSError:
+        entries = []
+    def weight(item):
+        try:
+            count = sum(1 for child in (item / 'library' / 'environments').iterdir()
+                        if child.is_dir() and _has_interpreters(child))
+        except OSError:
+            count = 0
+        try:
+            stamp = item.stat().st_mtime
+        except OSError:
+            stamp = 0.0
+        return (count, stamp)
+
+    # Newest first is not enough: the freshly installed version usually has an
+    # empty (or seed-only) environment directory, while the version being
+    # upgraded holds all user environments.  Prefer the tree with the most
+    # usable interpreters, then the newest one.
+    try:
+        entries.sort(key=weight, reverse=True)
+    except OSError:
+        pass
+    seen = set()
+    for entry in entries:
+        candidate = entry / 'library' / 'environments'
+        if candidate == stable or candidate in seen:
+            continue
+        seen.add(candidate)
+        yield candidate
+    from operon.installation import library_root as _version_library
+    try:
+        running = _version_library()
+    except Exception:
+        running = None
+    if running is not None:
+        candidate = running / 'environments'
+        if candidate != stable and candidate not in seen:
+            yield candidate
+
+
+def _has_interpreters(candidate: Path) -> bool:
+    """Return True when candidate holds at least one installed environment."""
+    try:
+        children = list(candidate.iterdir())
+    except OSError:
+        return False
+    for child in children:
+        if not child.is_dir():
+            continue
+        for layout in ('bin/python', 'Scripts/python.exe', 'python.exe'):
+            try:
+                if (child / layout).is_file():
+                    return True
+            except OSError:
+                continue
+    return False
 
 
 def describe(name: str, root=None) -> dict:
