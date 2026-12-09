@@ -128,8 +128,11 @@ def install_root():
     if explicit:
         return Path(explicit).expanduser().resolve()
     package = Path(__file__).resolve()
+    # 6.0 keeps the receipt in the stable data root; 5.x kept it next to the
+    # application code.  Both name the installation root that owns this package.
     for parent in package.parents:
-        if (parent / 'installation.json').is_file():
+        if ((parent / 'installation.json').is_file()
+                or (parent / 'data' / 'installation.json').is_file()):
             return parent
     return None
 
@@ -137,9 +140,11 @@ def install_root():
 def _default_workspace(root):
     if root is None:
         return None
-    candidate = Path(root) / 'workspace'
-    if candidate.is_dir():
-        return candidate
+    # 6.0 moved the workspace into the stable data root; the old location is
+    # still honoured so a 5.x installation can stage its own update.
+    for candidate in (Path(root) / 'data' / 'workspace', Path(root) / 'workspace'):
+        if candidate.is_dir():
+            return candidate
     return None
 
 
@@ -418,6 +423,20 @@ def _stage_verified(identity, source: Path, digest: str, suffix: str) -> Path:
     raise UpdateError(f'The staged update payload is unavailable: {target}. Retry the update.')
 
 
+def _manifest_path(root) -> Path:
+    """Return the receipt that names the installed version.
+
+    6.0 writes ``<root>/data/installation.json``; 5.x wrote it next to the
+    application code.  Prefer the stable receipt so an upgrade is verified
+    against what the new install engine actually committed.
+    """
+    root = Path(root)
+    for candidate in (root / 'data' / 'installation.json', root / 'installation.json'):
+        if candidate.is_file():
+            return candidate
+    return root / 'data' / 'installation.json'
+
+
 def _manifest_version(manifest: Path) -> str:
     """Return the version installation.json declares, or '' when unreadable."""
     if not manifest.is_file():
@@ -546,7 +565,7 @@ def apply(*, identity=None, installer=None, version=None, result_path=None, clos
         if suffix.lower() not in ('.exe', '.sh'):
             raise UpdateError(
                 f'The downloaded update is not a runnable setup payload: {source.name}.')
-    manifest = Path(identity.install_root) / 'installation.json'
+    manifest = _manifest_path(identity.install_root)
     installed_before = _manifest_version(manifest)
     if installed_before and installed_before == expected:
         message = (f'installation.json already points at {installed_before}; applying '
@@ -616,7 +635,7 @@ def apply(*, identity=None, installer=None, version=None, result_path=None, clos
         except (OSError, ValueError):
             record = {}
     installed_after = ''
-    manifest = Path(identity.install_root) / 'installation.json'
+    manifest = _manifest_path(identity.install_root)
     if manifest.is_file():
         try:
             installed_after = str(json.loads(manifest.read_text(encoding='utf-8')).get('version') or '')
@@ -659,7 +678,7 @@ def apply(*, identity=None, installer=None, version=None, result_path=None, clos
 def _reconcile_install(payload, identity):
     """Resolve an 'installing' state left by a backend the installer killed."""
     before = str(payload.get('installed_version_before') or '')
-    manifest = Path(identity.install_root) / 'installation.json'
+    manifest = _manifest_path(identity.install_root)
     after = ''
     if manifest.is_file():
         try:

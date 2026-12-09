@@ -12,6 +12,11 @@ import time
 
 CODE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CODE_ROOT))
+from operon.installation import isolated_root as _isolated_root
+
+# The profile belongs to the installation (6.0 locator at the application root),
+# while this backend keeps running from a version tree.
+INSTALLATION_ROOT = _isolated_root(CODE_ROOT) or CODE_ROOT
 
 
 def host_commands():
@@ -190,7 +195,7 @@ def main():
     from src.web.profile import make_settings, resolve_frontend, resolve_profile
     options = dict(profile_dir=args.profile_dir, workspace=args.workspace)
     try:
-        profile = resolve_profile(CODE_ROOT, **options)
+        profile = resolve_profile(INSTALLATION_ROOT, **options)
     except ValueError as error:
         parser.error(str(error))
     if args.resolve_profile:

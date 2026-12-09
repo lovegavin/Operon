@@ -22,7 +22,22 @@ internal sealed class RuntimeNotFoundException(string message, bool automatic) :
 
 internal static class RuntimeLocator
 {
-    public static bool IsIsolated(string install) => File.Exists(Path.Combine(install, "operon-install.json"));
+    // 6.0 keeps the locator at the application root while the executable lives
+    // in versions/<version>. Resolve the owning installation before deciding
+    // whether a child must be isolated; the code root stays the runtime owner.
+    public static string? InstallationRoot(string install)
+    {
+        var directory = new DirectoryInfo(Path.GetFullPath(install).TrimEnd(Path.DirectorySeparatorChar));
+        if (File.Exists(Path.Combine(directory.FullName, "operon-install.json"))) return directory.FullName;
+        // Only the documented layout may climb: <root>/versions/<version>. An
+        // arbitrary ancestor must never own the child's identity.
+        if (directory.Parent is { Name: "versions" } versions &&
+            File.Exists(Path.Combine(versions.Parent!.FullName, "operon-install.json")))
+            return versions.Parent.FullName;
+        return null;
+    }
+
+    public static bool IsIsolated(string install) => InstallationRoot(install) is not null;
 
     public static void IsolateChild(ProcessStartInfo start, string install)
     {

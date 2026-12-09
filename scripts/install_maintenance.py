@@ -7,8 +7,13 @@ import json
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+PROJECT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT))
+from operon.installation import isolated_root
+
+# 6.0 writes the locator at the application root while this script ships inside
+# a version tree; resolve both layouts so the same check runs during an upgrade.
+ROOT = isolated_root(PROJECT) or PROJECT
 
 
 def main():
@@ -26,7 +31,7 @@ def main():
             raise ValueError('Setup installation identity is missing.')
         if sys.version_info < (3, 11):
             raise RuntimeError('Operon requires Python 3.11 or later.')
-        if Path(sys.executable).resolve() != (ROOT / 'runtime/python/python.exe').resolve():
+        if Path(sys.executable).resolve() != (PROJECT / 'runtime/python/python.exe').resolve():
             raise RuntimeError('Setup must use the runtime inside the new installation.')
         from operon.runtime import CORE_MODULES
         for module in CORE_MODULES:

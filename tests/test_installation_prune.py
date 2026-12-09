@@ -41,6 +41,14 @@ def test_locked_release_is_kept_without_an_error(tmp_path):
     assert locked.is_dir()
 
 
+def test_stable_data_root_record_is_recognised(tmp_path):
+    root = _installation(tmp_path)
+    (root / 'data').mkdir()
+    (root / 'installation.json').rename(root / 'data' / 'installation.json')
+    assert installation_root(root / 'versions' / '5.12.2-abc') == root
+    assert prune_versions(root) == ['5.12.1-old']
+
+
 def test_missing_record_is_not_an_installation(tmp_path):
     (tmp_path / 'versions' / '5.12.1-old').mkdir(parents=True)
     assert prune_versions(tmp_path) == []

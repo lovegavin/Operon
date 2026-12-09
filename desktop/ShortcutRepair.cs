@@ -13,11 +13,8 @@ internal static class ShortcutRepair
         var executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable)) return;
         var install = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
-        if (!File.Exists(Path.Combine(install, "operon-install.json"))) return;
-        var parent = Directory.GetParent(install);
-        var root = parent?.Name == "versions" && parent.Parent is not null
-            ? parent.Parent.FullName.TrimEnd(Path.DirectorySeparatorChar)
-            : install;
+        var root = RuntimeLocator.InstallationRoot(install)?.TrimEnd(Path.DirectorySeparatorChar);
+        if (root is null) return;
         var pinned = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
         var links = new[]

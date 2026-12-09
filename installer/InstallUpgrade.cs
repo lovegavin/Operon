@@ -21,8 +21,8 @@ internal sealed class InstallUpgrade : IDisposable
             var identities = new HashSet<string>();
             foreach (var target in targets)
             {
-                var marker = Path.Combine(target.Directory, "operon-install.json");
-                if (!File.Exists(marker)) continue;
+                var marker = VersionMarker(target.Directory);
+                if (marker is null) continue;
                 InstallFiles.NoLinks(marker);
                 using var identity = JsonDocument.Parse(File.ReadAllText(marker));
                 var id = identity.RootElement.GetProperty("profile_id").GetString();
@@ -44,8 +44,8 @@ internal sealed class InstallUpgrade : IDisposable
         {
             var directory = InstallFiles.Inside(root, relative);
             if (!Directory.Exists(directory)) continue;
-            var marker = Path.Combine(directory, "operon-install.json");
-            if (!File.Exists(marker)) continue; // Already cleaned; unknown files are retained.
+            var marker = VersionMarker(directory);
+            if (marker is null) continue; // Already cleaned; unknown files are retained.
             using var document = JsonDocument.Parse(File.ReadAllText(marker));
             var id = document.RootElement.GetProperty("profile_id").GetString();
             if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidDataException("旧版本的档案标识无效，原文件已保留。");
@@ -57,6 +57,17 @@ internal sealed class InstallUpgrade : IDisposable
             targets.Add(new(directory, profile, workspace));
         }
         return targets;
+    }
+
+    // 6.0 trees carry the stage marker; 5.x trees carry the locator.
+    private static string? VersionMarker(string directory)
+    {
+        foreach (var name in new[] { "operon-install.json", ".operon-install.json" })
+        {
+            var path = Path.Combine(directory, name);
+            if (File.Exists(path)) return path;
+        }
+        return null;
     }
 
     private sealed record OwnedProcess(int Id, DateTime Started, string Executable);

@@ -78,6 +78,9 @@ def installation_root(base=None):
         if (candidate / 'installation.json').is_file():
             return candidate
     for candidate in candidates:
+        if (candidate / 'data' / 'installation.json').is_file():
+            return candidate
+    for candidate in candidates:
         if (candidate / 'operon-install.json').is_file():
             return candidate
     return start
@@ -129,7 +132,9 @@ def prune_versions(root=None):
     import shutil
     base = Path(root) if root is not None else installation_root()
     versions = base / 'versions'
-    marker = base / 'installation.json'
+    marker = base / 'data' / 'installation.json'
+    if not marker.is_file():
+        marker = base / 'installation.json'
     if not versions.is_dir() or not marker.is_file():
         return []
     try:

@@ -19,13 +19,15 @@ internal static class Program
                 Operon Setup
                 Operon_Setup.exe [--install] [--install-dir DIRECTORY]
                 Operon_Setup.exe --quiet --install-dir DIRECTORY [--result FILE.json] [--no-register]
-                Operon_Uninstall.exe [--uninstall] [--install-dir ACTUAL_DIRECTORY]
+                Operon_Uninstall.exe [--uninstall] [--install-dir ACTUAL_DIRECTORY] [--keep-data|--purge-data]
                 Operon_Setup.exe --uninstall --quiet --install-dir ACTUAL_DIRECTORY [--result FILE.json]
 
                 --cli             Alias for --quiet; no windows or application launch.
                 --result FILE     Save the same JSON result printed to stdout.
                 --no-register     Do not create shortcuts or Windows uninstall registration.
                 --force           Reinstall by terminating the old version and preserving its workspace.
+                --keep-data       Uninstall keeps the stable data root (default).
+                --purge-data      Uninstall also deletes the stable data root and workspace.
                 --payload ZIP     Use a local payload matching this installer's embedded checksum.
                 --help, -h        Show this help without installing.
 
@@ -42,7 +44,7 @@ internal static class Program
             var values = new Dictionary<string, string>(); var flags = new HashSet<string>();
             for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] is "--quiet" or "--cli" or "--install" or "--uninstall" or "--no-register" or "--uninstall-worker" or "--force") flags.Add(args[i]);
+                if (args[i] is "--quiet" or "--cli" or "--install" or "--uninstall" or "--no-register" or "--uninstall-worker" or "--force" or "--keep-data" or "--purge-data") flags.Add(args[i]);
                 else if (args[i] is "--install-dir" or "--payload" or "--result")
                 {
                     var key = args[i];
@@ -61,7 +63,8 @@ internal static class Program
                 ? Path.GetDirectoryName(Environment.ProcessPath)!
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Operon Studio");
             var options = new InstallOptions(values.GetValueOrDefault("--install-dir") ?? defaultInstallDir,
-                values.GetValueOrDefault("--payload"), !flags.Contains("--no-register"), flags.Contains("--force"));
+                values.GetValueOrDefault("--payload"), !flags.Contains("--no-register"), flags.Contains("--force"),
+                flags.Contains("--purge-data"));
             // A running executable cannot remove itself. The helper lives in
             // %TEMP%, so the install root (including this uninstaller) can be
             // deleted even for an unattended invocation. Interactive mode hands
@@ -110,7 +113,7 @@ internal static class Program
                             engine.Note($"提示：{requested} 已有其他内容，本次安装到 {resolved}。");
                         options = options with { InstallDir = resolved };
                     }
-                    var result = uninstall ? engine.Uninstall(options.InstallDir) : engine.Install(options, cancellation.Token).GetAwaiter().GetResult();
+                    var result = uninstall ? engine.Uninstall(options.InstallDir, options.PurgeData) : engine.Install(options, cancellation.Token).GetAwaiter().GetResult();
                     return SetupConsole.Result(result, resultFile) ? 0 : 1;
                 }
                 catch (Exception error)

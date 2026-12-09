@@ -30,13 +30,16 @@ def _version_directory() -> str:
 
 
 def _installation_record() -> dict:
+    # 6.0 keeps the receipt in the stable data root (``<app>/data/installation.json``);
+    # 5.x kept it next to the application code.  Both are read so an application
+    # started from an old tree still reports its build.
     for parent in Path(__file__).resolve().parents:
-        record = parent / 'installation.json'
-        if record.is_file():
-            try:
-                return json.loads(record.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                return {}
+        for record in (parent / 'installation.json', parent / 'data' / 'installation.json'):
+            if record.is_file():
+                try:
+                    return json.loads(record.read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    return {}
     return {}
 
 
