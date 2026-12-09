@@ -118,43 +118,53 @@ sandbox requires an environment that is not ready, the application prepares it
 before submission; the receipt then records `environment: ready` and the executor
 starts with the frozen snapshot. Restoring a capsule asks the application to
 rebuild the environment from `environment.json` first, then resumes the sandbox.
-### How an executor obtains an environment
+### Plugin lock and the provisioning recipe
 
-An executor never installs and never fetches from the open internet at task
-start. The application resolves and pre-installs the environment, then submits
-an environment handle with the task:
+`plugin_lock` (graph and task metadata) pins each operator's implementation
+identity, `{operator: pin}`, so the executor resolves the same plugin code that
+produced the graph. It is not a description of environments, dependencies or
+resources, and it must not point at machine-local paths.
+
+A capsule that may run on another machine therefore records one self-contained
+provisioning recipe, `environment.json`, produced from what the application
+actually did when it prepared the environment:
 
 ```json
 {
-  "schema": "operon.sandbox.environment-handle.v1",
+  "schema": "operon.sandbox.environment.v1",
   "name": "proteinmpnn",
   "platform": "win32-x64",
-  "lock_sha256": "...",
-  "root": "<stable-root>/data/environments/<name>",
-  "python": "<root>/python.exe",
-  "environment": {"OPERON_ENV": "<name>", "PATH_PREPEND": "<root>"},
-  "resources": [{"name": "proteinmpnn", "sha256": "...", "path": "..."}],
-  "verified_at": "..."
+  "plugin": {"operator": "antibody_cdr_redesign", "pin": "sha256:..."},
+  "runtime": {"python": "3.11", "installers": [{"manager": "pip", "url": "...", "sha256": "..."}]},
+  "dependencies": [
+    {"manager": "pip", "requirement": "torch==2.3.1", "urls": ["https://...", "https://mirror/..."], "sha256": "..."}
+  ],
+  "resources": [
+    {"name": "v_48_020.pt", "urls": ["https://..."], "sha256": "...", "dest": "vanilla_model_weights/"}
+  ],
+  "activate": {"env": {"OPERON_ENV": "proteinmpnn"}, "path_prepend": ["<env>"]},
+  "checks": [{"command": ["python", "-c", "import torch"], "expect_exit": 0}],
+  "provenance": {"app_version": "6.0.0", "library_code": "d3468ba5...", "environment_config": "..."}
 }
 ```
 
-- Local: the executor receives the path into the stable-root environment store,
-  checks `lock_sha256` and the environment manifest, and activates it in a child
-  process (cleaned environment, PATH prepend, no global site-packages).
-- Remote: the same store layout exists on the remote host. The application
-  provisions the remote store through the platform remote API (install, prepare,
-  check), then submits the same handle shape; the executor resolves it locally,
-  so the task run needs no network.
-- Store entries are content-addressed by `lock_sha256`, so several sandboxes
-  share one prepared environment and a capsule restore resolves to the same
-  entry instead of reinstalling.
-- If the handle does not verify, the executor fails the receipt with
-  `environment_unavailable`; it never installs on its own or falls back to
-  another environment. The application retries through its normal install and
-  check paths.
+Every artifact carries at least one concrete URL and a sha256, plus mirror URLs
+in priority order; the order in which the application tried them is recorded.
+There is no abstract "link" object: a resource is copied into the capsule,
+downloaded from a recorded URL into the sandbox, or exposed as a read-only
+external path or URL, and the recipe says which.
 
-This keeps installation, checking and repair in the application, where retries,
-logging and approvals live, and keeps the executor small, auditable and offline.
+### The independent sandbox runner
+
+Capsules are executed by a separate runner, `operon-sandbox-runner`, that
+implements the stable `operon.sandbox.v1` protocol: unpack the capsule, provision
+the environment from `environment.json`, run the frozen graph, write receipts,
+expose resources, and stop on request. The runner is versioned on its own. The
+application, operator library and environment configuration may keep moving, and
+a capsule from 6.0.0 still runs because the protocol and recipe are frozen in
+the capsule. The runner installs dependencies and resources inside its sandbox
+root, so nothing leaks into the host; plugins read those files through the
+exposed paths or links rather than through the application.
 
 ## Environment snapshot
 
