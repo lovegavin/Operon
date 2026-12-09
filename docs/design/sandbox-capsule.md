@@ -59,6 +59,22 @@ the capsule is the portable, self-contained form of a finished sandbox.
 `resources`, `outputs.retain` (default `true`), `outputs.migrate_to` (optional),
 `limits` (timeout, memory hint), `platform`.
 
+## Workspace and sandbox
+
+The workspace (`<stable-root>/data/workspace`) is the project area users see:
+their files, notebooks and results, plus the job and execution ledger under
+`.studio/`. A sandbox is not a directory below the workspace; it is a sibling
+under `<stable-root>/data/sandboxes/<task-id>/` that freezes one graph, its
+inputs, parameters, operators and environment recipe.
+
+The application (or the scheduling service) launches the runner on the host with
+the sandbox path, for example `operon-sandbox-runner run <sandbox-root>`. The
+sandbox never launches the runner: the runner is the host process that reads the
+sandbox, provisions its environment, runs the frozen graph, writes receipts and
+stops on request. When the run ends, retained outputs and the receipt are merged
+back into the workspace ledger, which is how a sandbox still participates in the
+user's project.
+
 ## Receipt protocol
 
 - Written by the executor, never by the application.
