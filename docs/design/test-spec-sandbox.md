@@ -20,7 +20,7 @@ protocol section or to a concrete code path in this checkout.
 
 | Shorthand | Source | Status in this checkout |
 | --- | --- | --- |
-| `design` | `docs/design/sandbox-capsule.md` | Draft, being edited concurrently; read only here |
+| `design` | `docs/design/sandbox-capsule.md` | Revision 2.4, frozen as M0; read it there, do not edit here |
 | `CAPSULE` | `docs/design/protocols/CAPSULE-MANIFEST-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
 | `RECEIPT` | `docs/design/protocols/RECEIPT-STATE-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
 | `SLOT` | `docs/design/protocols/SLOT-ABI-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |

@@ -234,7 +234,7 @@ one epoch is active at a time.
 Resume from the longest consistently verified prefix (contiguous, hash-chained,
 epoch-valid, `seq <= anchor.head_seq`); steps after it are marked `unverified` and re-run,
 never deleted, so a validated step is never repeated because a later one broke. A step with
-`effects:"external"` interrupted between `effect.begin` and `effect.committed` requires an
+`effects:"external"` interrupted between `effect_begin` and `effect.committed` requires an
 explicit `retry_unsafe` decision (`resume_unsafe_effect`); it is never auto-replayed.
 Cancellation: only the lease holder writes `cancelled`; a local cancel writes
 `cancel_requested` and never `cancelled` when the holder is unreachable, and reconciles on
@@ -371,9 +371,9 @@ It does not need the operator library or a workspace.
    or probe rate < 4 MiB/s or RTT > 300 ms; otherwise
    `segments = clamp(ceil(size / 64 MiB), 2, 8)` and `chunk = ceil(size / segments)`.
    Every segment is sha256-verified; the assembly is verified by `archive_sha256`; only a
-   failing segment is re-fetched. One adaptation rule: sample each open segment every 2 s,
-   restart the plan when measured throughput deviates by more than 30% or a segment stalls,
-   resume verified ranges with HTTP `Range`/offset and requeue only the unverified tail;
+   failing segment is re-fetched. One adaptation rule: sample each open segment every 2 s; when measured throughput
+   deviates by more than 30% or a segment stalls, resume verified ranges with HTTP
+   `Range`/offset and requeue only the unverified tail;
    the segment plan (including `segments`) is sealed in the accept token: re-queuing ranges never changes it, and a plan that no longer matches fails `transfer_plan_invalid`.
    A whole-archive single JSON message is forbidden (128 MiB limit applies to JSON control
    messages only).
@@ -429,8 +429,8 @@ same change; editing the installer alone is a no-op (audit-code 2026-12-10, P0).
 
 ## 16. Capability parity
 
-One capability registry is the single source of truth. M4 adds
-`operon/capabilities/index.json` (required keys: `id`, `title`, `scope`, `args`, `errors`,
+One capability registry is the single source of truth. M4 adds the settings capability
+(`network.proxy`) for the desktop shell and `operon/capabilities/index.json` (required keys: `id`, `title`, `scope`, `args`, `errors`,
 `http`, `cli`, `mcp`, `ui`, `idempotent`) with a JSON schema at
 `capabilities/index.schema.json`; a capability without all four adapter bindings fails
 the parity test. The registry is the single source of truth:
@@ -490,7 +490,9 @@ test-spec-*.md` must map to these ids (no second numbering, no invented cases).
 | CF-21 | Install from locked constraints; tampered manifest rejected | M1 |
 | CF-22 | Any runtime path that invokes `uv` or network installs | M1 |
 
-Each CF row's fixture asserts its exact error code and the no-partial-tree invariant; the code is the one defined in the protocol, and the row's milestone is the first that must pass it.
+Each CF row's fixture asserts its **expected outcome** — a protocol error code
+(`protocol:<code>`) or an OS errno (`os:<errno>`, for example `os:ENOSPC`) — together with
+the no-partial-tree invariant; the row's milestone is the first that must pass it.
 
 The fixture root is `tests/fixtures/protocols/<CF-id>/`, with `capsules/`, `keys/`,
 `archives/`, `environments/` and `hosts/` as subdirectories; the directory name is the CF id

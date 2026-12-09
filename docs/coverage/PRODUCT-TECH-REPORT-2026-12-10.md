@@ -1,8 +1,8 @@
 # Operon 6.0.0 产品技术报告（供 owner 审计）
 
 - 日期：2026-12-10
-- 仓库快照：`6bf34dfd8`（"Freeze five protocols and close r2 audit findings"）
-- 状态：架构与计划已冻结为草案 2.4，五份协议进入 2.4 冻结；实现从 M1 开始
+- 仓库快照：以 `git log -1` 为准（完整 40 位 sha 与 `docs/coverage/HANDOVER-2026-12-10.md` §0 一致）
+- 状态：架构与计划已冻结为 2.4，五份协议已冻结；实现从 M1 开始
 - 关联文档：`docs/coverage/HANDOVER-2026-12-10.md`、`docs/design/sandbox-capsule.md`、
   `docs/design/protocols/`、`docs/design/test-spec-desktop.md`、`docs/design/test-spec-sandbox.md`、
   `docs/coverage/AUDIT-CLOSURE-2026-12-10.md`
@@ -30,7 +30,7 @@ Operon 是一个面向科研工作流的桌面 + 远端执行平台：用户在�
 | 概念 | 定义 | 不变量 |
 | --- | --- | --- |
 | 环境（environment） | 一组依赖的可复现解析结果，落盘为 `environment.lock.json`；EnvironmentStore 有 generation 与 lease | 环境是"锁"而不是 venv；同 generation 的锁文件逐字节一致 |
-| 资产池（asset store） | 应用外部的 `Operon-assets/`：解释器池、wheel/sdist、模型与数据资源，带签名清单与配额/GC | 池内容只能由签名清单进入；`uv` 与网络安装被禁止 |
+| 资产仓库（asset store） | 应用外部的 `Operon-assets/`：解释器池、wheel/sdist、模型与数据资源，带签名清单与配额/GC | 池内容只能由签名清单进入；`uv` 与网络安装被禁止 |
 | 沙箱胶囊（capsule） | 一张图的冻结执行单元：`manifest.json` + `graph.json` + `inputs/` + `operators/` + `environment.lock.json` | 身份由五摘要派生（`sbx1_…`），胶囊不包含自身哈希；执行前逐项校验 |
 | 槽（slot） | `slots/<slot_abi>/<slot_version>/`：执行器代码 + 只读 SDK 切片 + shims + manifest | SDK 归槽所有；缺失或哈希不符即 `needs_slot`，不回退到应用源码 |
 | 回执（receipt） | `.operon/receipt/events.log`：单写者 append-only 事件链 + `anchor.json` epoch CAS | 任何写入都要与 anchor 的 `(epoch, head_seq)` 比较；进度只由执行器写 |
@@ -73,7 +73,7 @@ MCP（operon mcp，能力受控）───────────────�
     ├── installation.json           安装回执（locator）
     ├── library/                    稳定库（含 environments/）
     └── environments/               环境锁与解包结果
-Operon-assets/                     资产池（APP_ROOT 之外）
+Operon-assets/                     资产仓库（APP_ROOT 之外）
 workspace/                         workspace（APP_ROOT 的兄弟）
 ```
 
@@ -86,7 +86,7 @@ workspace/                         workspace（APP_ROOT 的兄弟）
   断开 agent → 准备旧树（**5.x 无回执的 owned 树也保留**，不再先删后装）→ 迁移 library/workspace/
   environments（每个迁移要么完成要么可回滚）→ 冻结新版本 → 失败时恢复回执/locator/current 并
   删除自建暂存；成功后才清理旧版本树（保留 `versions` 中最新两代）。
-- 卸载：默认保留 `data/library`、`data/environments`、workspace 与资产池，只删程序；`--purge-data`
+- 卸载：默认保留 `data/library`、`data/environments`、workspace 与资产仓库，只删程序；`--purge-data`
   才清数据。迁移环境必须在 `CleanVersion` 之前完成（`InstallEngine.cs:818` vs `:796`），失败即中止，
   不出现"程序已删、数据迁移报错"的顺序错误。
 
@@ -104,7 +104,7 @@ workspace/                         workspace（APP_ROOT 的兄弟）
 - 算子库使用 v3 协议：字面量代码 + 独立参数 JSON + 邻接 Markdown；模板路由与 sidecar 在
   `library/seed/` 内，应用代码在 `library/seed/` 之外。
 - 库的发布是独立版本线（`library-v<version>`），6.0.0 记录精确库源码；库清单带 Ed25519 签名，
-  资产池只接受签名清单内的条目（密钥轮换/吊销/floor 在 M1）。
+  资产仓库只接受签名清单内的条目（密钥轮换/吊销/floor 在 M1）。
 - 解释器不再用 `uv`/网络安装：`operon/assets/interpreter.py` 从签名清单解析解压到
   `Operon-assets/interpreters/`，环境由 `environment.lock.json` 绑定到解释器与 wheel 集合。
 - 算子切片：按 `manifest.operators` 抽源码 + 参数 + 文档进胶囊 `operators/`，导入审计阻止
@@ -118,9 +118,10 @@ workspace/                         workspace（APP_ROOT 的兄弟）
 
 - 单一 plan 树：`manifest.json`（身份、摘要、平台、算子文件清单、输入清单）+ `graph.json`
   （图与参数）；**没有** `sandbox.json`，**没有** `.sha/` 目录（D17）。
-- 五个摘要：`plan_sha256`、`content_sha256`、`archive_sha256`、`tree_sha256`、`step_sha256`、
-  `sdk_sha256`；胶囊 id 由 `plan_sha256`（不变量部分）派生为 `sbx1_<24hex>`；
-  `content_sha256`（实际字节）只记录、不参与身份，避免自指。
+- 五个摘要：`plan_sha256`、`content_sha256`、`archive_sha256`、`tree_sha256`、`step_sha256`；
+  胶囊 id 由 `plan_sha256`（不变量部分）派生为 `sbx1_` + 完整 64 位十六进制；
+  `content_sha256`（实际字节）只记录、不参与身份，避免自指；`sdk_sha256` 是槽/资产摘要，
+  不属于胶囊摘要集。
 - 导入校验：摘要逐项比对；未在 `manifest.inputs` 中的文件拒绝（`input_undeclared`）；
   路径必须落在 plan 根内（`capsule_path_rejected`）；归档拒绝重复成员、绝对路径、`..`、链接
   与解压炸弹（CAPSULE §5）。
@@ -129,15 +130,17 @@ workspace/                         workspace（APP_ROOT 的兄弟）
 
 ### 6.2 回执与恢复
 
-- 行格式：`{seq, epoch, step_id, event, at, digest, prev_sha256, …}`；事件集固定为
-  `run_started|run_completed|run_failed|run_cancelled|run_superseded`，step 级状态
+- 行格式：`{v, seq, ts, epoch, executed_by, holder, step_id, attempt, state, input_sha256,
+  output_sha256, tree_sha256, effect, prev_sha256, sha256}`；step 状态
   `dispatched|started|effect_begin|effect_committed|succeeded|failed|cancelled|interrupted|
-  recovery_required|superseded`；run 级事件 `step_id:null`。
-- `anchor.json` 保存 `{epoch, head_seq, head_sha256}`；写者以 `(epoch, head_seq)` CAS 推进；
-  旧 epoch 写入被拒（`receipt_stale_epoch`）。单写者：本地应用、远端 executor。
+  recovery_required|superseded`；run 事件 `run_started|run_completed|run_failed|run_cancelled|
+  run_superseded`（`step_id:null`）。
+- `anchor.json` 保存 `{capsule_id, epoch, head_seq, head_sha256, holder, updated_at}`；写者以
+  `(epoch, head_seq)` CAS 推进；旧 epoch 写入被拒（`receipt_stale_epoch`）。只有当前 holder 写
+  事件；本地应用不写步骤事件，仅在接管/取消时写 `run_superseded`。
 - 恢复：取"最长一致前缀"；`effect_begin` 未 `effect_committed` 的步骤标 `recovery_required`，
-  由策略重跑或人工处理；`cancel_requested` 在步骤边界生效，取消后仍未写 `effect_committed` 的
-  步骤标记 `cancelled`。
+  恢复需显式 `resume_unsafe_effect` 决定（绝不自动重放）；`cancel_requested` 在步骤边界生效，
+  取消后仍未写 `effect_committed` 的步骤标记 `cancelled`。
 
 ---
 
@@ -147,19 +150,18 @@ workspace/                         workspace（APP_ROOT 的兄弟）
   sdk/shims}`；manifest 含 `slot_abi`、`slot_version`、`sdk_version`、`sdk_tree_sha256`、
   `shim_roots`（以及执行要求）。
 - 胶囊 `manifest.json` 声明 `sdk.required_sdk_sha256`；执行前比对槽 SDK 的 `sdk_tree_sha256`，
-  不一致返回 `needs_slot`（错误码 `slot_sdk_mismatch`），**绝不**静默回退到应用内 `src/`。
+  不一致返回 `needs_slot`（协议错误码为 `needs_slot` 或 `sdk_slice_incomplete`），**绝不**静默回退到应用内 `src/`。
 - 兼容层：`sdk/shims/` 提供 `src.*`/`operon.*` 旧导入的最小映射；库 CI 用 SDK 切片对全部算子做
-  import 冒烟（M5 门禁）。可选 `sandbox export --embed-sdk` 只用于长期归档，默认关闭（D14 的
-  简化版：默认不携带 SDK）。
+  import 冒烟（M5 门禁）。D14 已删除 `--embed-sdk` 变体，胶囊不携带 SDK。
 
 ---
 
 ## 8. 远端执行（REMOTE-CAPSULE-v1）
 
-- 胶囊传输：`HEAD` 拿大小 → 计划分段（`size ≤ 32 MiB`、链路 ≥4 MiB/s 且 RTT ≤300 ms 走单流；
+- 胶囊传输：`HEAD` 拿大小 → 计划分段（`size < 32 MiB` 或链路速率 < 4 MiB/s 或 RTT > 300 ms 走单流；
   否则 `segments = clamp(ceil(size / 64 MiB), 2, 8)`，`chunk = ceil(size / segments)`）→
   `PUT ?offset&final` 每段重试/校验，超时重排队；失败细分 `transfer_plan_invalid`、
-  `transfer_segment_mismatch`、`transfer_digest_mismatch`。
+  `transfer_segment_mismatch`。
 - 执行：远端 executor 以槽执行，写自己的回执；返回胶囊时带 `content_sha256` 与回执链；
   应用校验后标记 `returned`，不信任远端自报的进度。
 - 能力与矩阵：远端 `sandbox_version`、`slot_abi` 列表必须匹配；环境矩阵覆盖 20 类远端 /
@@ -170,24 +172,17 @@ workspace/                         workspace（APP_ROOT 的兄弟）
 
 ## 9. 安全与完整性门禁（CF-1…CF-22）
 
-| 类别 | 门禁 | 对应测试 |
-| --- | --- | --- |
-| 胶囊篡改/路径 | CF-1、CF-4、CF-11 | `tests/fixtures/protocols/` V1–V5；归档红测试转绿（M2） |
-| 资产签名/吊销 | CF-2、CF-10、CF-21、CF-22 | `tests/test_asset_store.py`（M1） |
-| 回执/租约 | CF-6、CF-7、CF-14、CF-15、CF-16 | 回执测试（M3） |
-| 槽 SDK | CF-12、CF-19 | `tests/test_slot_sdk.py`（M3） |
-| 远端 | CF-3、CF-17 | 令牌/分段测试（M5） |
-| 工作区/桌面 | CF-5、CF-8、CF-9、CF-18、CF-20 | 安装/工作区/能力一致性（M2.5/M4） |
-
-门禁的判据是"错误码 + 状态"，不是"没有崩溃"；`scripts/check_protocol_status.py` 只守协议哈希，
-安全行为由 CF 测试守。
+CF 的唯一定义、里程碑归属与夹具要求见 `docs/design/sandbox-capsule.md` §17 与
+`HANDOVER-2026-12-10.md` §2；本报告不复制表格，避免出现第二份事实。判据是
+「期望结果（协议错误码或 OS errno）+ 无部分树」，不是「没有崩溃」。
+`scripts/check_protocol_status.py` 只守协议哈希，安全行为由 CF 测试守。
 
 ---
 
 ## 10. 测试与质量
 
 - 规格：`test-spec-desktop.md` 107 行用例（安装/升级/库/恢复/更新/代理/同版本升级等）；
-  `test-spec-sandbox.md` 104 行（胶囊、身份、路径、编码、输入迁移、算子/SDK 切片、回执、
+  `test-spec-sandbox.md` 107 行（90 个基础用例 + 17 行攻击矩阵；胶囊、身份、路径、编码、输入迁移、算子/SDK 切片、回执、
   恢复、取消、槽、远端、20/11 矩阵），另含 17 行攻击矩阵。
 - 纪律：先红后绿；`tests/test_archive_extraction.py` 的 5 个用例今天必须失败（实现仍是旧语义），
   M2 转绿；`test_stable_roots.py` 的 sibling 用例今天失败，M2.5 转绿。禁止 xfail 掩盖。
@@ -202,11 +197,11 @@ workspace/                         workspace（APP_ROOT 的兄弟）
 
 | 里程碑 | 内容 | 估算 | 出口门 |
 | --- | --- | --- | --- |
-| M1 资产与锁 | 资产池、签名/吊销/配额、无 uv 解释器池、environment.lock 生成、`versions/<ver>-<sha12>` 解析 | 10–14 dev-days | CF-2/8/9/10/11/12/18/21/22 绿；M1-0 冻结门 PASS |
+| M1 资产与锁 | 资产仓库、签名/吊销/配额、无 uv 解释器池、environment.lock 生成、`versions/<ver>-<sha12>` 解析 | 10–14 dev-days | CF-2/5/8/9/10/11/12/18/19(资产半)/21/22 绿；M1-0 冻结门 PASS |
 | M2 胶囊构建 | manifest+graph、五摘要、JCS、`.sha/` 移除、归档安全、输入迁移 | 8–12 | CF-1/4/13；归档测试转绿 |
 | M2.5 桌面壳+安装器 | workspace 兄弟迁移、stock 5.12.67 非破坏升级、恢复接口、卸载顺序、能力注册 | 10–14 | TC-DSK-072 + sibling 红测试转绿；F1/F2/F3/F5 绿 |
-| 6.0.1 M3 槽/回执 | 槽构建、SDK 切片、回执链/锚、fencing、恢复、效果窗 | 10–14 | CF-6/7/14/15/16/19 |
-| 6.0.1 M4 本地壳 | 沙箱 UI/API、能力注册表、parity、F4/F6 | 12–16 | capability parity；CF-20 |
+| 6.0.1 M3 槽/回执 | 槽构建、SDK 切片、回执链/锚、fencing、恢复、效果窗 | 10–14 | CF-6/7/14/15/16/19(步骤半) |
+| 6.0.1 M4 本地壳 | 沙箱 UI/API、能力注册表、parity | 12–16 | capability parity；CF-20；F4/F6 不在 6.0.x 门禁（6.1.0 前必须记录 red） |
 | 6.1.0 M5 远端 | 远端胶囊、令牌/分段、executor parity、20/11 矩阵 | 15–20 | CF-3/17；远端 E2E |
 
 - F1 资源/依赖安装、F2 升级/回滚、F3 算子安装、F5 恢复是 6.0.0 门禁；F4 远端执行与 F6 是 6.1.0
@@ -221,8 +216,7 @@ workspace/                         workspace（APP_ROOT 的兄弟）
    所有代码行为仍是 5.13.x 线；本报告的架构章节描述的是 6.0.0 契约，不是今天的可执行能力。
 2. **工作区兄弟化、卸载顺序、非破坏升级**是 M2.5 交付；今天的对应行是 red/planned，已在规格与
    handover 中如实标注。
-3. **五审计闭环**：r3 审计进行中；`AUDIT-CLOSURE` 只把有 tree 证据的条目标 FIXED，其余为
-   `PLANNED-Mx`/`OWNER`/`N/A`。
+3. **五审计闭环**：r1–r6 报告都在 `docs/coverage/`，逐条状态见 `AUDIT-CLOSURE` §10；最新 r6 的 P0/P1 已按本提交修复，待 r7 复审。
 4. **旧线产物作废**：D:\release-assets\6.0.0 与 OperonBuild\rel600 的 payload/installer 不再使用；
    README 只保留"6.0.0 架构版"事实。
 5. **环境矩阵**：20 远端 / 11 本地类是规格定义；没有任何一类被实际执行（specification-only），
@@ -245,14 +239,9 @@ workspace/                         workspace（APP_ROOT 的兄弟）
 
 ## 14. 附录
 
-### 14.1 决策表 D1–D18（摘要）
+### 14.1 决策表 D1–D18
 
-D1 两池（依赖池/资源池）；D2 环境=锁；D3 沙箱=冻结执行单元；D4 执行器单写者；D5 资产配额/GC；
-D6 五协议冻结；D7 胶囊不携带 SDK（槽所属）；D8 单一 plan 树；D9 升级不改槽 ABI 轴；D10 单一
-`current` 开关；D11 SDK 归槽；D12 运行期路径优先级（槽 SDK → shims → 绝不用 app src）；
-D13 ABI 单一事实源（`operon/version.py`，M1 加入）；D14 胶囊携带 SDK 变体删除；D15 6.0.0 范围；
-D16 workspace 迁移可回滚；D17 归档测试先红后绿；D18 标签只增不移。
-（完整表述见 design §22 与 handover §2。）
+D1–D18 的唯一定义见 `docs/design/sandbox-capsule.md` §22；本报告不复制表，避免编号错位。
 
 ### 14.2 术语
 

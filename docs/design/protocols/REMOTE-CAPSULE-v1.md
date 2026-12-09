@@ -42,7 +42,7 @@ estimate in its quota ledger (persisted, swept by expiry). Over-quota ->
 1. Probe: `transfer_probe` returns a 1 MiB sample and the receiver's measured rate.
 2. Plan: single stream when `size < 32 MiB`, measured rate < 4 MiB/s or RTT > 300 ms.
    Otherwise `segments = clamp(ceil(size / 64 MiB), 2, 8)` and
-   `chunk = ceil(size / segments)`. The plan is sealed in the accept token: the receiver
+   `chunk = ceil(size / segments)`. The segment plan (including `segments`) is sealed in the accept token: the receiver
    allocates at most `max_segments` lanes and exactly `size` bytes. A plan that cannot
    satisfy both constraints is rejected before the first segment (`transfer_plan_invalid`),
    never by silently exceeding the frame limit.

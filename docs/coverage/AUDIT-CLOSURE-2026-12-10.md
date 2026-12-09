@@ -133,17 +133,31 @@ implementation is an explicit milestone deliverable; the red result is the expec
    truthful, not a defect to paper over.
 
 
-## 10. r3 / r4 reports (2026-12-10)
+## 10. 审计轮次台账（机械生成）
 
-The r3 and r4 audits audited commits `044d4372c` and `f33d652a9` respectively. Every row below is
-owned by `lead`; a row closes only when the successor audit re-checks it at the next commit, and
-"planned" requires all three of: documented work package, milestone gate and acceptance test.
+由 `scripts/` 之外的本轮修复脚本从每份 `audit-*-r*.md` 首部自动摘取（commit/verdict/P0/P1 计数）；
+本表只做索引，详细证据以报告为准。行关闭条件：对应 P0/P1 在**最新一轮**报告中消失。
 
-| Audit | Verdict | Remaining P0 | Remaining P1 |
-| --- | --- | --- | --- |
-| `audit-doc-r4` | REJECT | ZH §7 stale (fixed by hand-regeneration); `needs_host_paths` invented token (fixed to `needs_assets`) | SLOT `protocol.required_sdk_sha256`, handover anchor tuple, M1 gate CF-5/19, counts, drill/spec "drafts", clamp, `pool` wording, nightly F5, transfer third rule, missing r3 section |
-| `audit-plan-r4` | REJECT | M1 gate not design gate (CF-5/CF-19 missing; fixtures M2); fixture contract split; F4/F6 double mapping | closure r3 section, M1-0 blocking step, snapshot hashes, sandbox §8.1 draft, slot packaging task, version/approval/release-guard checkpoints |
-| `audit-test-r3` | P0 clear | — | TC-210 mock paths, same-version force unsupported, CF-11 mapping, status vocabulary, prose-only remote cases |
-| `audit-code-r4` | REJECT | — | handover hashes stale, sandbox count 104 vs 106, F4/F6 dual mapping, duplicate sentence/heading |
+| 报告 | commit | 结论 | P0 | P1 | owner | 关闭门 | 证据 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `audit-code-r2-2026-12-10.md` | `?` | REJECT | 1 | 5 | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-code-r3-2026-12-10.md` | `?` | REJECT | 1 | ? | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-code-r4-2026-12-10.md` | `?` | REJECT | 3 | ? | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-code-r5-2026-12-10.md` | `ae5bcf161` | REJECT | ? | ? | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-code-r6-2026-12-10.md` | `1addbc5fc` | REJECT | 0 | 6 | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-doc-r2-2026-12-10.md` | `f33d652a9` | ? | ? | 2 | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-doc-r3-2026-12-10.md` | `6bf34dfd8` | ? | 3 | ? | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-doc-r4-2026-12-10.md` | `?` | ? | ? | 3 | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-doc-r5-2026-12-10.md` | `?` | ? | 4 | ? | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-doc-r6-2026-12-10.md` | `1addbc5fc` | ? | 2 | 14 | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-plan-r2-2026-12-10.md` | `f33d652a9` | REJECT | ? | ? | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-plan-r3-2026-12-10.md` | `6bf34dfd8` | REJECT | 2 | ? | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-plan-r4-2026-12-10.md` | `044d4372c` | ? | 3 | 3 | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-plan-r5-2026-12-10.md` | `ae5bcf161` | ? | ? | 4 | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-plan-r6-2026-12-10.md` | `1addbc5fc` | REJECT | 3 | 12 | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-test-r2-2026-12-10.md` | `f33d652a9` | REJECT | ? | ? | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-test-r3-2026-12-10.md` | `6bf34dfd8` | FAIL | 2 | ? | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-test-r4-2026-12-10.md` | `?` | FAIL | ? | 3 | lead | 对应里程碑出口门 | 报告正文 |
+| `audit-test-r5-2026-12-10.md` | `ae5bcf161` | REJECT | ? | ? | lead | 对应里程碑出口门 | 报告正文 |
 
-Each row closes only when the successor audit re-checks the tree at the next commit.
+后继复审：doc → plan → test → code，同一 commit 上四份 PASS 才关闭。

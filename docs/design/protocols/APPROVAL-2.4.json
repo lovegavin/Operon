@@ -1,19 +1,18 @@
 {
-  "schema": "protocol-approval/1",
+  "schema": "operon.protocol-approval/1",
   "revision": "2.4",
   "decision": "approved",
   "approved_by": "owner",
   "approved_at": "2026-12-10",
-  "approval_ref": "owner instruction in this session (m05731: fix audit findings until they fully pass; D6 corrections required by audit r3)",
-  "design_sha256": "f073c31c4eb8e577de5935d17e7abdd1813ac46110e64dec1cec202ce6db9d1d",
+  "approval_ref": "Owner approval 2026-12-10 in-session (m05731/m06452/m06679): protocol 2.4 freeze and substantive doc-r6 contract edits (sealed segment plan wording, asset link/mode model, capsule id derivation, SDK field name).",
+  "design_sha256": "1cb851c644e02bb0d1fff04f0442d540d055245355f4dae9593aa406d60d0dc3",
   "protocols": {
     "CAPSULE-MANIFEST-v1.md": "831aecf99e56049527fb4b195e339e9d97c846d7f2cf5aacfaf1b715abb690a9",
     "RECEIPT-STATE-v1.md": "3759ad5244e97bbc88495928bc0a63a6a491948d290b93b0711456f6d5b056c8",
     "SLOT-ABI-v1.md": "06007d45c0a4159b65ef82f3ded883ead002817eb720e35490ca712fda14af85",
-    "REMOTE-CAPSULE-v1.md": "95803df0b189ff223ba5641cceb14e04d8f9a10cdb4c6145121974c56e8ac03a",
+    "REMOTE-CAPSULE-v1.md": "2350512c035b7d75507a2c324d6df7b57c9cfbbc073ebe431e5bfd002cfc3be9",
     "ASSET-MANIFEST-v1.md": "d2d913b655654ce79825021cead16a18c3c5dd7152ca33348f3938cdc61ef032"
   },
-  "editorial_revision": false,
-  "content_revision_note": "r3/r4 closure: capsule_id derived as sbx1_+plan_sha256; asset link/mode model added (ASSET 3); segment formula aligned to REMOTE 3 (2..8); SLOT sdk field renamed to sdk.required_sdk_sha256; wording-only edits confined to design 17/19/22; design 7/13 aligned normatively to RECEIPT/REMOTE. Owner approved in-session (m05731, m06452); no consumer-side semantics removed.",
-  "recorded_at": "2026-12-10T05:14:00+08:00"
+  "content_revision_note": "Substantive 2.4 revision: doc-r6 fixes re-applied to design 13/16/17 and REMOTE 3; revision is substantive, not editorial. Hash list regenerated mechanically by the gate after owner-approved edits.",
+  "recorded_at": "2026-12-10T05:20:00+08:00"
 }
