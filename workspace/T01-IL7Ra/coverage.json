@@ -36,7 +36,8 @@
   "design geometry: binder-target min distance, Rg, end-to-end",
   "sequence complexity vs MPNN score",
   "pLDDT profile with interface annotation",
-  "MD RMSD/Rg trajectory"
+  "MD RMSD/Rg trajectory",
+  "complex fold pLDDT (per chain) + s5b interface contact/distance"
  ],
  "tables": [
   "candidate table: design/seq, min distance, Rg, pLDDT, interface, GRAVY, instability",
@@ -227,7 +228,12 @@
   "exec-00bce67270874891bc3dfc3578ef1139",
   "exec-806ada371f8343a1aeaa807ba1120a3e",
   "exec-e4cd9f6ab15947deaae0d80895f86e89",
-  "exec-2cc9d1a1cdd84e98b1c91cf88ecfbac5"
+  "exec-2cc9d1a1cdd84e98b1c91cf88ecfbac5",
+  "exec-f51eef9c4c684da9b9f350b28e3938f3",
+  "exec-5ba66922c12348b7832f9d325d279b39",
+  "exec-09531cb6eb1444088bd8721bac3aa9ba",
+  "exec-4c2e08b7bb3f40dd8feec11b2469a658",
+  "exec-17ed4ac37b5f4c82a528e83a5da8659c"
  ],
  "actual_operators": [
   "FastaReader",
@@ -270,118 +276,265 @@
  "route_sha256": "4a323d1d28d0e9adff211821ae7db86f83dfaf780c20701af62784b5cf3ba393",
  "executed": [
   {
+   "step": "s1",
    "operator": "MmcifReader",
    "job_id": "exec-27980eb31c28448f809b024a9a86971b",
    "status": "ok",
-   "purpose": "read 3DI3.cif complex (route s1)"
+   "purpose": "读取 3DI3.cif 复合物（atom×field）；s1 产物本身完整，作业后续在 s7 失败"
   },
   {
+   "step": "s2",
    "operator": "structure_extract_chain",
    "job_id": "exec-27980eb31c28448f809b024a9a86971b",
    "status": "ok",
-   "purpose": "extract chain B target, 193 res (route s2)"
+   "purpose": "提取 B 链靶标 193 残基 / 772 原子，target_B.pdb 121348 B"
   },
   {
+   "step": "s3",
    "operator": "rfdiffusion_design",
    "job_id": "exec-27980eb31c28448f809b024a9a86971b",
    "status": "ok",
-   "purpose": "4 binder backbones, contigs B21-213/0 58 (route s3)"
+   "purpose": "contigs B21-213/0 58，num_designs=4，design_0..3.pdb 各 67268 B"
   },
   {
+   "step": "s4",
    "operator": "proteinmpnn_design",
    "job_id": "exec-27980eb31c28448f809b024a9a86971b",
    "status": "ok",
-   "purpose": "2 sequences for design 1 (route s4)"
+   "purpose": "对 design 1 出 2 条序列（num_seq_per_target=2, T=0.1）"
   },
   {
+   "step": "s4",
    "operator": "proteinmpnn_design",
    "job_id": "exec-806ada371f8343a1aeaa807ba1120a3e",
    "status": "ok",
-   "purpose": "8 sequences across 4 designs (seeds 7/14/21/28)"
+   "purpose": "4 个设计各 2 条序列（seeds 7/14/21/28），共 8 条，scores.csv 落盘"
   },
   {
+   "step": "s5",
    "operator": "colabfold_predict",
    "job_id": "exec-27980eb31c28448f809b024a9a86971b",
    "status": "ok",
-   "purpose": "single_sequence fold of 58 aa binder (route s5)"
+   "purpose": "单序列折叠 58 aa binder（旧路线）；route 要求的复合物 multimer_v3 折叠见 blocked.s5"
   },
   {
+   "step": "s6",
    "operator": "minibinder_interface",
    "job_id": "exec-00bce67270874891bc3dfc3578ef1139",
    "status": "ok",
-   "purpose": "binder A / target B interface contacts (route s6)"
+   "purpose": "天然复合物上 binder A / target B 界面接触（本地复合物几何）"
   },
   {
+   "step": "s6",
    "operator": "minibinder_interface",
    "job_id": "exec-e4cd9f6ab15947deaae0d80895f86e89",
    "status": "ok",
-   "purpose": "per-design interface residues/contacts"
+   "purpose": "4 个设计复合物各自的界面残基数与原子接触数（单输入执行）"
   },
   {
+   "step": "s7",
    "operator": "protein_instability",
    "job_id": "exec-00bce67270874891bc3dfc3578ef1139",
    "status": "ok",
-   "purpose": "instability on 3 sequences (route s7)"
+   "purpose": "3 条序列的 instability_index（含 stable 标记）"
   },
   {
+   "step": "s7",
    "operator": "protein_instability",
    "job_id": "exec-e4cd9f6ab15947deaae0d80895f86e89",
    "status": "ok",
-   "purpose": "instability on 8 designed sequences"
+   "purpose": "8 条设计序列的 instability_index → exports/151e08cc.../t01_instability8.csv"
   },
   {
-   "operator": "protein_composition",
-   "job_id": "exec-00bce67270874891bc3dfc3578ef1139",
+   "step": "s7",
+   "operator": "protein_instability",
+   "job_id": "exec-a84c5ce4362d4f6b96493da065291fe3",
    "status": "ok",
-   "purpose": "composition of binder sequences"
+   "purpose": "FastaReader(input/t01_designs8.fa) 桥接后对 8 条序列重算 instability → t01_instability_route_s7.csv（与 J_IF 结果逐行一致：52.81/42.02/68.58/60.96/48.93/55.10/33.12/51.55）"
   },
   {
+   "step": "props",
+   "operator": "protein_properties",
+   "job_id": "exec-a84c5ce4362d4f6b96493da065291fe3",
+   "status": "ok",
+   "purpose": "8 条序列的 GRAVY / 等电点 / 分子量 / 芳香性 → t01_properties_route_props.csv"
+  },
+  {
+   "step": "s8",
    "operator": "export_results",
    "job_id": "exec-27980eb31c28448f809b024a9a86971b",
    "status": "ok",
-   "purpose": "design PDB / sequences FASTA / fold PDB (route s8)"
+   "purpose": "导出 4 个设计 PDB、序列 FASTA、折叠 PDB"
   },
   {
+   "step": "s8",
    "operator": "export_results",
    "job_id": "exec-e4cd9f6ab15947deaae0d80895f86e89",
    "status": "ok",
-   "purpose": "instability + interface CSV"
+   "purpose": "导出 instability CSV 与 interface CSV"
   },
   {
+   "step": "s8",
+   "operator": "export_results",
+   "job_id": "exec-a84c5ce4362d4f6b96493da065291fe3",
+   "status": "ok",
+   "purpose": "导出 s7 instability CSV 与 props 性质 CSV（route 一步拆三次导出，仅导出动作分解，未改变产物）"
+  },
+  {
+   "step": "extra",
    "operator": "PdbReader",
    "job_id": "exec-806ada371f8343a1aeaa807ba1120a3e",
    "status": "ok",
-   "purpose": "read design PDBs for per-design MPNN"
+   "purpose": "读回 4 个设计 PDB 供逐设计 MPNN"
   },
   {
+   "step": "extra",
    "operator": "FastaReader",
    "job_id": "exec-e4cd9f6ab15947deaae0d80895f86e89",
    "status": "ok",
-   "purpose": "re-encode designed sequences for instability"
+   "purpose": "把 MPNN 序列重编码为 protein 序列表（旧桥接）"
   },
   {
-   "operator": "structure_openmm_md_stability",
-   "job_id": "exec-2cc9d1a1cdd84e98b1c91cf88ecfbac5",
+   "step": "extra",
+   "operator": "FastaReader",
+   "job_id": "exec-a84c5ce4362d4f6b96493da065291fe3",
    "status": "ok",
-   "purpose": "20000-step implicit-solvent MD of design 0"
+   "purpose": "input/t01_designs8.fa（688 B）作为 route s7/props 的合法序列来源"
   },
   {
-   "operator": "sequence_stats",
-   "job_id": "exec-92f1d0aa6db04c919a77b95be0b84c9f",
-   "status": "failed",
-   "purpose": "attempt to compute GC/entropy (protein rejected)"
+   "step": "extra",
+   "operator": "protein_composition",
+   "job_id": "exec-00bce67270874891bc3dfc3578ef1139",
+   "status": "ok",
+   "purpose": "binder 序列组成统计（合计 174 残基，均长 58）"
   },
   {
-   "operator": "structure_openmm_md_stability",
-   "job_id": "exec-53a49f95897042148803842d741f53fd",
-   "status": "failed",
-   "purpose": "CUDA platform unavailable"
-  },
-  {
+   "step": "extra",
    "operator": "protein_instability",
    "job_id": "exec-27980eb31c28448f809b024a9a86971b",
    "status": "failed",
-   "purpose": "MPNN form contract mismatch (route s7)"
+   "purpose": "MPNN 输出 [design,statistic] 直接接 instability 导致契约失败（route s7 首次尝试）"
+  },
+  {
+   "step": "extra",
+   "operator": "sequence_stats",
+   "job_id": "exec-92f1d0aa6db04c919a77b95be0b84c9f",
+   "status": "failed",
+   "purpose": "protein 序列请求 GC 含量被拒"
+  },
+  {
+   "step": "extra",
+   "operator": "structure_openmm_md_stability",
+   "job_id": "exec-53a49f95897042148803842d741f53fd",
+   "status": "failed",
+   "purpose": "MD supplementary evidence (not a route step): CUDA platform unavailable"
+  },
+  {
+   "step": "extra",
+   "operator": "structure_openmm_md_stability",
+   "job_id": "exec-2cc9d1a1cdd84e98b1c91cf88ecfbac5",
+   "status": "cancelled",
+   "purpose": "MD supplementary evidence (not a route step): OpenCL platform, 0% after 12 min, cancelled"
+  },
+  {
+   "step": "extra",
+   "operator": "structure_openmm_md_stability",
+   "job_id": "exec-292fb2663b584601886f9084294b729b",
+   "status": "cancelled",
+   "purpose": "MD supplementary evidence (not a route step): CPU 4 threads, 25000 steps; cancelled at 2026-11-27T10:12:43Z with 0% progress and no artifacts (lease reclaim; not cancelled by t01-worker)"
+  },
+  {
+   "step": "s5",
+   "operator": "colabfold_predict",
+   "job_id": "exec-f51eef9c4c684da9b9f350b28e3938f3",
+   "status": "ok",
+   "purpose": "complex fold binder(58aa):IL7Ra(459aa), alphafold2_multimer_v3, mmseqs2_uniref_env, partner_fasta remote absolute path; plddt(517) median 52.50, ptm 0.44, iptm 0.43"
+  },
+  {
+   "step": "s5b",
+   "operator": "minibinder_interface",
+   "job_id": "exec-f51eef9c4c684da9b9f350b28e3938f3",
+   "status": "ok",
+   "purpose": "single-input interface on folds (binder A / target B, cutoff 5A); 24 interface residues, 57 atom contacts, min distance 0.4559 A"
+  },
+  {
+   "step": "s5",
+   "operator": "export_results",
+   "job_id": "exec-f51eef9c4c684da9b9f350b28e3938f3",
+   "status": "ok",
+   "purpose": "export folds as pdb (t01_complex_fold_s5.pdb, 332343 B)"
+  },
+  {
+   "step": "s6",
+   "operator": "minibinder_interface",
+   "job_id": "exec-5ba66922c12348b7832f9d325d279b39",
+   "status": "ok",
+   "purpose": "route s6 as specified: two inputs (in-0=complex_cif, in-1=designs stack [design,atom,field]), binder_chains B / target resolved A, cutoff 5A; complex_interface_min_distance_angstrom=2.7906255430556675, 4 designs, 44 atom contacts, 19 interface residues"
+  },
+  {
+   "step": "s8",
+   "operator": "export_results",
+   "job_id": "exec-09531cb6eb1444088bd8721bac3aa9ba",
+   "status": "ok",
+   "purpose": "route s8 as specified: one export_results node with three inputs (folds, prediction.pdb+scores.json; sequences, structure.fa; designs, design_0..3.pdb), input_count=3, format auto; exports/9f25e8be.../ holds all 7 files"
+  },
+  {
+   "step": "extra",
+   "operator": "structure_openmm_md_stability",
+   "job_id": "exec-4c2e08b7bb3f40dd8feec11b2469a658",
+   "status": "cancelled",
+   "purpose": "MD supplementary evidence (not a route step): full-atom complex fold prediction.pdb, CPU 4 threads, 5000 steps, sample_every 100; cancelled by supervisor at 2026-11-27T14:26:48Z with 0% progress and no artifacts (worker exit -9, StepError: Run cancelled by user)"
+  },
+  {
+   "step": "extra",
+   "operator": "structure_openmm_md_stability",
+   "job_id": "exec-17ed4ac37b5f4c82a528e83a5da8659c",
+   "status": "failed",
+   "purpose": "MD supplementary evidence (not a route step): full-atom complex fold prediction.pdb, CPU 16 threads pinned to node80, 5000 steps, sample_every 100. Failed after 61 min: 'environment bridge timed out after 3660s' (srun: error: node80: task 0: Exited with exit code 1; launcher worker exit code 1, status=failed). No artifacts. Root cause: shared-node contention plus the fixed 3600 s environment bridge limit; the operator exposes no timeout_seconds and prints no progress (defect D16)."
+  }
+ ],
+ "blocked": [
+  {
+   "step": "s6",
+   "operator": "minibinder_interface",
+   "status": "blocked",
+   "error": "这个输入端口已有连线。",
+   "detail": "route 给 s6 两个输入（complex_cif, designs），而 minibinder_interface 声明 inputs_arity=1；另 route 参数 binder_chain 实际名为 binder_chains。已在单输入图上分别执行（见 executed s6 两条）。",
+   "job_id": null,
+   "note": "two-input run exec-ce7a40fd... failed with binder_chains resolving to integer chain codes; decoder patched by maintainers; re-run submitted as T01-12b",
+   "rerun_request_id": "T01-12b",
+   "rerun_job_id": "exec-5ba66922c12348b7832f9d325d279b39",
+   "resolved": true,
+   "result": {
+    "complex_interface_min_distance_angstrom": 2.7906255430556675,
+    "n_designs": 4,
+    "n_atom_contacts": 44,
+    "n_interface_residues": 19
+   }
+  },
+  {
+   "step": "s8",
+   "operator": "export_results",
+   "status": "blocked",
+   "error": "这个输入端口已有连线。",
+   "detail": "route 给 s8 三个输入（folds, sequences, designs），而 export_results 声明 inputs_arity=1；已按产物形态拆成三次导出（exec-27980eb3 / exec-e4cd9f6 / exec-a84c5ce4），仅分解导出动作，未改变产物。",
+   "job_id": null,
+   "resolved": true,
+   "rerun_request_id": "T01-13",
+   "rerun_job_id": "exec-09531cb6eb1444088bd8721bac3aa9ba",
+   "result": "three-input export executed successfully (artifact stage_1-fa6c61388e9a433dbb81a5a3705354b6, 2410963 B)"
+  },
+  {
+   "step": "s2",
+   "operator": "structure_extract_chain",
+   "status": "schema_mismatch",
+   "error": "params: Additional properties are not allowed ('chain' was unexpected)",
+   "detail": "route 写 chain，实现读 params['chains']；按值不变改为 chains:'B' 执行。",
+   "job_id": null,
+   "resolved": true,
+   "rerun_request_id": "T01-15",
+   "rerun_job_id": "exec-f51eef9c4c684da9b9f350b28e3938f3",
+   "result": "route key chain:\"B\" was executed as canonical chains:\"B\" (same value); structure_extract_chain now accepts chains with default \"\" and extracted chain B (1536 atoms in complex_cif), rfdiffusion contigs B21-213 succeeded"
   }
  ]
 }

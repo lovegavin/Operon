@@ -8,6 +8,7 @@ on:
       - 'library/**'
       - 'scripts/*library*.py'
       - 'tests/test_library_release.py'
+      - 'tests/test_library_index.py'
       - '.github/workflows/library-release.yml'
 permissions:
   contents: read
@@ -33,7 +34,7 @@ jobs:
           python -m pip install "https://github.com/lovegavin/Operon/releases/download/v${version}/operon_studio-${version}-py3-none-any.whl" pytest pandas h5py scikit-learn biopython rdkit
           python -m pip install "torch>=2.0" --index-url https://download.pytorch.org/whl/cpu
       - name: Validate release rules
-        run: python -I -m pytest tests/test_library_release.py -q --import-mode=importlib
+        run: python -I -m pytest tests/test_library_release.py tests/test_library_index.py -q --import-mode=importlib
       - name: Build independent library
         shell: bash
         env:
@@ -62,6 +63,24 @@ jobs:
         run: |
           mkdir -p frontend/dist
           python scripts/package_routes.py --output build/library
+
+      - name: Build and verify the catalogue index
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          tag=$(python -c 'import json; print("library-v" + json.load(open("library/release.json"))["version"])')
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then tag="$GITHUB_REF_NAME"; fi
+          python -I scripts/build_library_index.py \
+            --bundle-dir build/library \
+            --annotations library/annotations.json \
+            --repository "$GITHUB_REPOSITORY" \
+            --tag "$tag" \
+            --output build/library/library-index.json
+          python -I scripts/verify_library_index.py build/library/library-index.json \
+            --bundle-dir build/library \
+            --annotations library/annotations.json \
+            --release library/release.json \
+            --repository "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@v4
         with:
           name: library-${{ matrix.os }}
@@ -72,6 +91,12 @@ jobs:
             build/library/verification-*.json
             build/library/Operon-Routes-*.zip
             build/library/Operon-Operator-Audit-*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: library-index
+          path: build/library/library-index.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
@@ -103,9 +128,25 @@ jobs:
           : > artifacts/SHA256SUMS.txt
           ( cd artifacts && sha256sum *.operon-library.zip *.whl Operon-Routes-*.zip Operon-Quickstart-*.zip Operon-Operator-Audit-*.zip ) >> artifacts/SHA256SUMS.txt
           ( cd artifacts && sha256sum verification-*.json ) >> artifacts/SHA256SUMS.txt
+          ( cd artifacts && sha256sum library-index.json ) >> artifacts/SHA256SUMS.txt
           sha256sum QUICKSTART.md QUICKSTART.zh.md install_dependencies.py install-dependencies.sh install-dependencies.ps1 >> artifacts/SHA256SUMS.txt
           gh release delete "$GITHUB_REF_NAME" --yes >/dev/null 2>&1 || true
           gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
             --title "Operon Operator Library v${GITHUB_REF_NAME#library-v}" \
             --notes-file "docs/releases/${GITHUB_REF_NAME}.md" \
-            artifacts/*.operon-library.zip artifacts/*.whl artifacts/Operon-Routes-*.zip artifacts/Operon-Operator-Audit-*.zip artifacts/*Quickstart*.zip QUICKSTART.md QUICKSTART.zh.md install_dependencies.py install-dependencies.sh install-dependencies.ps1 artifacts/SHA256SUMS.txt artifacts/verification-*.json
+            artifacts/*.operon-library.zip artifacts/*.whl artifacts/Operon-Routes-*.zip artifacts/Operon-Operator-Audit-*.zip artifacts/*Quickstart*.zip QUICKSTART.md QUICKSTART.zh.md install_dependencies.py install-dependencies.sh install-dependencies.ps1 artifacts/SHA256SUMS.txt artifacts/verification-*.json artifacts/library-index.json
+
+      - name: Publish the rolling catalogue index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view library-index >/dev/null 2>&1; then
+            gh release upload library-index artifacts/library-index.json --clobber
+          else
+            gh release create library-index --latest=false \
+              --title "Operon library catalogue index" \
+              --notes "Rolling machine-readable index of the published operator libraries; replaced on every library release."
+            gh release upload library-index artifacts/library-index.json --clobber
+          fi

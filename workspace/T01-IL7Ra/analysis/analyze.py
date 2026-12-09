@@ -256,6 +256,14 @@ def main():
         w.writerow(["route_step", "route_as_written", "actual_execution", "note"])
         w.writerows(rv)
 
+    # mean instability per design (for ranking figure)
+    for k in designs:
+        vals = [float(c["instability"]) for c in cand if str(c["seq_id"]).startswith(k + "_")]
+        if vals:
+            designs[k]["instability_design"] = sum(vals) / len(vals)
+        else:
+            designs[k]["instability_design"] = float("nan")
+
     # ---------- figures ----------
     plt.rcParams.update({"font.size": 9})
 
@@ -297,8 +305,9 @@ def main():
     fig.savefig(os.path.join(FIG, "fig2_sequence_complexity.png"), dpi=160)
     plt.close(fig)
 
-    # fig3 pLDDT profile with interface residues
-    fig, ax = plt.subplots(figsize=(7, 3.2))
+    # fig3 pLDDT profile + candidate ranking scatter (instability x interface)
+    fig, axs = plt.subplots(1, 2, figsize=(10, 3.4))
+    ax = axs[0]
     pl = fold.get("plddt_pdb") or fold.get("plddt") or []
     if pl:
         ax.plot(range(1, len(pl) + 1), pl, lw=1.2, color="#4C72B0", label="per-residue pLDDT")
@@ -308,6 +317,19 @@ def main():
         ax.set_ylabel("pLDDT")
         ax.legend(fontsize=7)
         ax.set_title(f"ColabFold pLDDT (mean {np.mean(pl):.1f}, pTM {fold['ptm']})")
+    ax2 = axs[1]
+    xs, ys, labels = [], [], []
+    for k, d in designs.items():
+        xs.append(d.get("instability_design", float("nan")))
+        ys.append(d.get("n_iface_binder", 0))
+        labels.append(k)
+    ax2.scatter(xs, ys, s=60, c="#C44E52", zorder=3)
+    for x, y, lab in zip(xs, ys, labels):
+        ax2.annotate(lab, (x, y), textcoords="offset points", xytext=(4, 4), fontsize=7)
+    ax2.axvline(45, color="r", ls="--", lw=1)
+    ax2.set_xlabel("instability index (per design, mean of 2 seqs)")
+    ax2.set_ylabel("interface residues (binder, 5 A)")
+    ax2.set_title(f"candidate ranking (folded pLDDT {np.mean(pl) if pl else float('nan'):.1f})")
     fig.tight_layout()
     fig.savefig(os.path.join(FIG, "fig3_plddt_interface.png"), dpi=160)
     plt.close(fig)

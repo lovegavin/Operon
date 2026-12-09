@@ -15,7 +15,8 @@
    "n_atoms_binder": 232,
    "n_atoms_target": 772,
    "n_res_binder": 58,
-   "n_res_target": 193
+   "n_res_target": 193,
+   "instability_design": 47.41379356384277
   },
   "d1": {
    "min_distance": 2.7233626273414266,
@@ -39,7 +40,8 @@
    "n_atoms_binder": 232,
    "n_atoms_target": 772,
    "n_res_binder": 58,
-   "n_res_target": 193
+   "n_res_target": 193,
+   "instability_design": 64.77155113220215
   },
   "d2": {
    "min_distance": 4.314146613178554,
@@ -56,7 +58,8 @@
    "n_atoms_binder": 232,
    "n_atoms_target": 772,
    "n_res_binder": 58,
-   "n_res_target": 193
+   "n_res_target": 193,
+   "instability_design": 52.01810264587402
   },
   "d3": {
    "min_distance": 4.155264853171215,
@@ -71,7 +74,8 @@
    "n_atoms_binder": 232,
    "n_atoms_target": 772,
    "n_res_binder": 58,
-   "n_res_target": 193
+   "n_res_target": 193,
+   "instability_design": 42.33103370666504
   }
  },
  "fold": {
