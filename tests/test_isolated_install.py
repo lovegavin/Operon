@@ -27,8 +27,9 @@ def test_product_marker_owns_its_profile_without_adopting_other_product_state(tm
     before = {path: path.read_bytes() for path in home.rglob('*') if path.is_file()}
     expected = home / namespace / 'profiles' / ('a' * 32)
     result = resolve_profile(install, home=home, environ={'OPERON_STUDIO_HOME': str(legacy.parent)})
-    assert result.profile_dir == expected and result.workspace == expected / 'workspace'
-    assert result.data_dir == expected / 'workspace/.studio'
+    assert result.profile_dir == expected
+    assert result.workspace == install / 'data' / 'workspace'
+    assert result.data_dir == install / 'data' / 'workspace/.studio'
     assert not expected.exists() and all(path.read_bytes() == value for path, value in before.items())
     # A direct bundled CLI start resolves through the interpreter's installation marker.
     python = install / 'runtime/python/python.exe'
