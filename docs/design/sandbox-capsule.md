@@ -99,6 +99,26 @@ only those packages from the installed library into `operators/`, plus their
 sidecars and plugin metadata, recording every file's sha256 in `plugin.lock.json`.
 The library release stays authoritative; the sandbox pins a slice of it.
 
+## Environment management stays in the application
+
+The application owns the environment lifecycle; the sandbox only consumes a
+frozen snapshot of it. Concretely the application:
+
+- maintains the environment catalog and the declared platform limits;
+- installs and prepares environments (`prepare`), including dependency wheels and
+  managed resources, and reports per-item readiness;
+- checks environments (`check`/`verify`) before a task is submitted, and repairs
+  or re-preps them when the check fails;
+- records the resulting environment state in its registry and exposes it through
+  the platform API/MCP surface;
+- hands the resolved environment path (or remote equivalent) to the executor.
+
+An executor never installs environments and never edits the catalog. If a
+sandbox requires an environment that is not ready, the application prepares it
+before submission; the receipt then records `environment: ready` and the executor
+starts with the frozen snapshot. Restoring a capsule asks the application to
+rebuild the environment from `environment.json` first, then resumes the sandbox.
+
 ## Environment snapshot
 
 `environment.json` is a snapshot, not a name:
