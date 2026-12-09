@@ -88,3 +88,15 @@ library/seed/src/web/builtin_routes.json
 tmp/
 library/*.zip
 library/*.whl
+
+# Generated library artifacts (rebuilt by tests/builds; never commit)
+library/registry.json
+library/documentation/
+library/environments/
+library/.install.lock
+library/release.json
+
+# Local task/workspace state and runtime snapshots
+/workspace/
+library/snapshots/
+library/seed/.registry-state.json
