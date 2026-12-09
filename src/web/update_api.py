@@ -81,7 +81,7 @@ def mount_updates(app, service):
             except ValueError as exc:
                 raise HTTPException(400, '请求不是有效的 JSON。') from exc
         installer = payload.get('installer') if isinstance(payload, dict) else None
-        if installer:
+        if isinstance(payload, dict) and 'installer' in payload:
             return _error(updates.UpdateError(
                 '安装器只能通过 MCP / Agent API 的受控路径传入。'), 400, 'installer_not_trusted')
         version = payload.get('version') if isinstance(payload, dict) else None

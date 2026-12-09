@@ -121,6 +121,12 @@ def test_apply_explains_why_running_jobs_block_it(monkeypatch, client):
     assert 'ab12' in error['message']
 
 
+def test_apply_rejects_an_empty_installer_field(client):
+    response = client.post('/api/updates/apply', json={'installer': ''})
+    assert response.status_code == 400
+    assert response.json()['error']['code'] == 'installer_not_trusted'
+
+
 def test_apply_explains_a_missing_installer(monkeypatch, client):
     def refuse(**kwargs):
         raise updates.InstallerMissing('No installer was found; searched: a, b')

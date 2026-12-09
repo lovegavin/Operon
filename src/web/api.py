@@ -155,7 +155,20 @@ def create_app(settings=None):
         from .preferences import load as load_preferences
         catalog = service.catalog
         agent_args = ["-m", "operon", "--workspace", str(service.root), "--data-dir", str(service.directory), "mcp", "--allow-run"]
+        from operon.installation import installed_root, stable_root
+        layout = installed_root(Path(service.settings.code_root or service.root))
+        stable = stable_root(Path(service.settings.code_root or service.root)) if layout else None
+        current = None
+        if stable is not None:
+            try:
+                receipt = json.loads((Path(stable) / 'installation.json').read_text(encoding='utf-8'))
+                current = receipt.get('current') if isinstance(receipt, dict) else None
+            except (OSError, ValueError):
+                current = None
         return {"token": token, "studio": build_info.info(), "catalog": catalog, "demo": service.demo,
+                "current": current,
+                "installation_root": str(layout) if layout else None,
+                "stable_root": str(stable) if stable else None,
                 "system": platform.system().lower().replace('darwin', 'macos'),
                 "automatic_memory_fraction": AUTO_BUDGET_FRACTION,
                 "automatic_memory_budget_bytes": automatic_memory_budget,

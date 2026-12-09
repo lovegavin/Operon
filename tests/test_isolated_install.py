@@ -39,7 +39,7 @@ def test_product_marker_owns_its_profile_without_adopting_other_product_state(tm
         resolve_profile(install, home=home, profile_dir=home / '.operon/studio')
 
 
-@pytest.mark.parametrize('product', ['unknown', '../operon', '.operon', 'Operon', '', None, [], {}])
+@pytest.mark.parametrize('product', ['unknown', '../operon', '.operon', 'OperonX', '', None, [], {}])
 def test_unknown_product_fails_before_profile_creation_or_environment_mutation(tmp_path, monkeypatch, product):
     from operon.installation import configure_environment
     import os
