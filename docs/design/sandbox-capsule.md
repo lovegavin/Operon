@@ -1,7 +1,8 @@
 # Sandbox capsules: reproducible execution units
 
-Status: design baseline for the post-6.0 line (target 6.1). It extends the 6.0
-stable-data layout; it does not replace the installer or workspace formats.
+Status: design baseline for the 6.0.0 line (implementation lands in 6.0.x patches).
+It extends the 6.0 stable-data layout; it does not replace the installer or
+workspace formats.
 
 The application is a shell: it builds a sandbox, submits a run, polls a receipt
 and shows results. The sandbox is the unit of execution and reproducibility;
@@ -39,7 +40,7 @@ the capsule is the portable, self-contained form of a finished sandbox.
 ## Layout
 
 ```
-<workspace>/sandboxes/<task-id>/
+<stable-root>/data/sandboxes/<task-id>/
   task.yaml              # graph id/version, params ref, input refs, output policy
   graph.json             # frozen graph snapshot
   params.json            # frozen parameter values (defaults materialised)
@@ -124,15 +125,15 @@ otherwise the restore path downloads them through the platform resource API.
 ```
 <task-id>.capsule.manifest.json
 <task-id>.capsule/
-  inputs.tar.zst
-  operators.tar.zst
+  inputs.tar.gz
+  operators.tar.gz
   environment.json
-  outputs.tar.zst        # only when retained
+  outputs.tar.gz        # only when retained
 ```
 
 The manifest lists the schema version, platform, entry hashes and the original
-receipt digest. Compression defaults to zstd; the manifest records the codec so a
-future codec stays readable. Capsule creation compresses `inputs/` and
+receipt digest. Compression is tar.gz, the universal format; the manifest records the codec so
+future formats stay readable. Capsule granularity is one graph run. Capsule creation compresses `inputs/` and
 `operators/` in place as specified; the sandbox tree may be deleted afterwards.
 
 ## Output policy
@@ -201,10 +202,10 @@ scratch, never `data/`.
 - T7: repeated polling never starts a second execution.
 - T8: sandbox paths with spaces and non-ASCII characters work end to end.
 
-## Open decisions
+## Decisions recorded
 
-- Sandbox root: `data/workspace/sandboxes/` (proposed) versus a separate
-  `data/sandboxes/`.
-- Capsule codec: tar.zst (proposed) versus tar.gz for dependency-free reading.
-- Granularity: one sandbox per task (proposed) versus per task group.
-- Release train: 6.1 major line (proposed) versus 6.0.x patch series.
+- Sandbox root: `<stable root>/data/sandboxes/<task-id>/` (user decision, 2026-12-10).
+- Capsule codec: tar.gz, one universal format for local and remote (user decision).
+- Granularity: one sandbox per graph run (user decision).
+- Release train: the 6.0.0 line; no separate 6.1 branch. Implementation ships in
+  6.0.x patches on top of this baseline.
