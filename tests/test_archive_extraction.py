@@ -1,4 +1,4 @@
-"""A repacked archive may list the same member twice. Conflict cases are red until M2 (D17)."""
+"""Conflict cases must be refused, not resolved (CAPSULE-MANIFEST-v1 5). Red until M2 (D17)."""
 
 import io
 import tarfile
@@ -25,73 +25,57 @@ def write_tar(path, entries):
             archive.addfile(info, io.BytesIO(data))
 
 
-def test_an_identical_zip_member_may_repeat(tmp_path):
+def write_zip_symlink(path):
+    info = zipfile.ZipInfo('pkg/link')
+    info.external_attr = 0o120777 << 16
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('pkg/real.txt', 'real')
+        archive.writestr(info, 'pkg/real.txt')
+
+
+def write_tar_symlink(path):
+    with tarfile.open(path, 'w') as archive:
+        info = tarfile.TarInfo('pkg/real.txt')
+        data = b'real'
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo('pkg/link')
+        link.type = tarfile.SYMTYPE
+        link.linkname = 'pkg/real.txt'
+        archive.addfile(link)
+
+
+def assert_rejected(archive, destination, fmt):
+    with pytest.raises(ContractError) as excinfo:
+        builders.extract_locked(archive, destination, format=fmt, maximum=1024)
+    assert excinfo.value.code == 'capsule_path_rejected', excinfo.value.code
+
+
+def test_an_identical_zip_member_cannot_repeat(tmp_path):
     archive = tmp_path / 'vendor.zip'
     write_zip(archive, [('pkg/data.txt', 'one'), ('pkg/data.txt', 'one')])
-
-    destination = tmp_path / 'out'
-    builders.extract_locked(archive, destination, format='zip', maximum=1024)
-
-    assert (destination / 'pkg/data.txt').read_text() == 'one'
+    assert_rejected(archive, tmp_path / 'out', 'zip')
 
 
-@pytest.mark.xfail(strict=True, reason="CAPSULE-MANIFEST-v1 5 forbids overwrite of a normalized duplicate; red until M2 (D17).")
-def test_a_conflicting_zip_member_overwrites_the_earlier_one(tmp_path):
+def test_a_conflicting_zip_member_cannot_overwrite(tmp_path):
     archive = tmp_path / 'conflict.zip'
-    with zipfile.ZipFile(archive, 'w') as handle:
-        handle.writestr('tool/config.json', '{"first": true}')
-        handle.writestr('tool/config.json', '{"second": true}')
-    destination = tmp_path / 'tree'
-    builders.extract_locked(archive, destination, format='zip', maximum=1 << 20)
-    assert (destination / 'tool' / 'config.json').read_text() == '{"second": true}'
+    write_zip(archive, [('pkg/data.txt', 'first'), ('pkg/data.txt', 'second')])
+    assert_rejected(archive, tmp_path / 'out', 'zip')
 
 
-def test_an_identical_tar_member_may_repeat(tmp_path):
+def test_a_repeated_tar_member_is_rejected(tmp_path):
     archive = tmp_path / 'vendor.tar'
     write_tar(archive, [('pkg/data.txt', 'one'), ('pkg/data.txt', 'one')])
-
-    destination = tmp_path / 'out'
-    builders.extract_locked(archive, destination, format='tar', maximum=1024)
-
-    assert (destination / 'pkg/data.txt').read_text() == 'one'
+    assert_rejected(archive, tmp_path / 'out', 'tar')
 
 
-@pytest.mark.xfail(strict=True, reason="CAPSULE-MANIFEST-v1 5 rejects link members; red until M2 (D17).")
-def test_a_tar_link_replaces_a_regular_member_with_the_same_name(tmp_path):
-    """Conda packs ``libpython3.11.so`` both as a file and as a link."""
-    archive = tmp_path / 'closure.tar'
-    with tarfile.open(archive, 'w') as handle:
-        payload = b'first'
-        info = tarfile.TarInfo('lib/libpython3.11.so')
-        info.size = len(payload)
-        handle.addfile(info, io.BytesIO(payload))
-        link = tarfile.TarInfo('lib/libpython3.11.so')
-        link.type = tarfile.SYMTYPE
-        link.linkname = 'libpython3.11.so.1.0'
-        handle.addfile(link)
-
-    destination = tmp_path / 'tree'
-    builders.extract_locked(archive, destination, format='tar', maximum=1 << 20)
-
-    assert (destination / 'lib' / 'libpython3.11.so').is_symlink()
-    assert (destination / 'lib' / 'libpython3.11.so').readlink().as_posix() == 'libpython3.11.so.1.0'
+def test_a_zip_symlink_is_not_materialized(tmp_path):
+    archive = tmp_path / 'links.zip'
+    write_zip_symlink(archive)
+    assert_rejected(archive, tmp_path / 'out', 'zip')
 
 
-@pytest.mark.xfail(strict=True, reason="CAPSULE-MANIFEST-v1 5 rejects link members; red until M2 (D17).")
-def test_a_tar_file_replaces_a_link_with_the_same_name(tmp_path):
-    archive = tmp_path / 'closure2.tar'
-    with tarfile.open(archive, 'w') as handle:
-        link = tarfile.TarInfo('lib/libpython3.11.so')
-        link.type = tarfile.SYMTYPE
-        link.linkname = 'libpython3.11.so.1.0'
-        handle.addfile(link)
-        payload = b'owned'
-        info = tarfile.TarInfo('lib/libpython3.11.so')
-        info.size = len(payload)
-        handle.addfile(info, io.BytesIO(payload))
-
-    destination = tmp_path / 'tree'
-    builders.extract_locked(archive, destination, format='tar', maximum=1 << 20)
-
-    assert not (destination / 'lib' / 'libpython3.11.so').is_symlink()
-    assert (destination / 'lib' / 'libpython3.11.so').read_bytes() == b'owned'
+def test_a_tar_link_is_not_materialized(tmp_path):
+    archive = tmp_path / 'links.tar'
+    write_tar_symlink(archive)
+    assert_rejected(archive, tmp_path / 'out', 'tar')

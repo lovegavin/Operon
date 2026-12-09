@@ -1,5 +1,6 @@
 """6.0 stable-root guarantees: library, workspace and one-time migration."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -79,17 +80,50 @@ def test_explicit_stable_root_override(tmp_path, monkeypatch):
     assert installation.library_root(version) == stable.resolve() / "library"
 
 
-def test_workspace_lives_in_the_stable_root(tmp_path, monkeypatch):
+def test_workspace_defaults_to_the_sibling_of_the_app_root(tmp_path, monkeypatch):
     monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
     version = tmp_path / "app" / "versions" / "6.0.0-abc"
     version.mkdir(parents=True)
+    sibling = tmp_path / "workspace"
+    sibling.mkdir()
 
-    workspace = installation.workspace_root(version)
-    assert workspace == tmp_path / "app" / "data" / "workspace"
-    workspace.mkdir(parents=True)
-    assert workspace.is_dir()
+    # D-1: the workspace is a sibling of APP_ROOT (design section 14).
+    assert installation.workspace_root(version) == sibling
+    assert sibling.is_dir()
 
 
+def test_sibling_workspace_resolves(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
+    app = tmp_path / "Operon Studio"
+    version = app / "versions" / "6.0.0-abc"
+    version.mkdir(parents=True)
+    (app / "data").mkdir()
+    sibling = tmp_path / "workspace"
+    sibling.mkdir()
+    (app / "data" / "installation.json").write_text(
+        json.dumps({"workspace": str(sibling)}), encoding="utf-8"
+    )
+
+    # Red until M2.5: installation.py still rejects paths outside the app root.
+    assert installation.workspace_root(version) == sibling
+
+
+def test_workspace_outside_the_installation_parent_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
+    app = tmp_path / "app"
+    version = app / "versions" / "6.0.0-abc"
+    version.mkdir(parents=True)
+    (app / "data").mkdir()
+    outside = (tmp_path.parent / "outside-workspace").resolve()
+    (app / "data" / "installation.json").write_text(
+        json.dumps({"workspace": str(outside)}), encoding="utf-8"
+    )
+
+    with pytest.raises((ValueError, OSError)):
+        installation.workspace_root(version)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions required to force a migration failure")
 def test_failed_library_migration_keeps_both_trees(tmp_path, monkeypatch):
     monkeypatch.delenv("OPERON_STABLE_ROOT", raising=False)
     app = tmp_path / "Operon Studio"
@@ -97,8 +131,6 @@ def test_failed_library_migration_keeps_both_trees(tmp_path, monkeypatch):
     legacy = _legacy_library(version)
     stable = app / "data" / "library"
     stable.mkdir(parents=True)
-    if not hasattr(stable, "chmod"):  # Windows has no POSIX mode
-        pytest.skip("POSIX permissions required to force a migration failure")
     stable.chmod(0o555)
     try:
         with pytest.raises(OSError):

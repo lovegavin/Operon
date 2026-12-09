@@ -1,6 +1,6 @@
 # Desktop, Installation and Platform-Surface Test Specification — Operon 6.0.0
 
-Status: **specification only**. No case in this document has been executed; nothing here is
+Status: **specification only**; case status is exactly `pass | fail | blocked | not_run`. No case in this document has been executed; nothing here is
 evidence of a passing build. Results, once produced, belong in a separate run report.
 
 Baseline under specification: `release/candidate` at `629cc29d9d7c6410987d0b6513d71175f726d083`
@@ -11,6 +11,8 @@ Every case below derives from code or documentation that was actually read. Wher
 tree cannot satisfy a case, the case is written against the *required* behaviour and carries the
 guard finding or handover clause that demands it — the case then fails, and that failure is the
 finding, not a defect in the specification.
+
+**Testing rule: platform interfaces only.** Cases create, run and read state through the desktop platform API/MCP; hand-editing production state is a fault-injection only.
 
 ## 0. Reading conventions and unresolved conflicts
 
@@ -154,7 +156,7 @@ Case status is one of `passed`, `failed`, `blocked`, `not-run`; `blocked` is nev
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-020 | C-DSK-02 | L3 | E-WIN11 with 5.13.5 installed and receipt present | 1) hash `<STABLE_ROOT>/{library,environments,workspace}`; 2) run 6.0.0 Setup `--quiet`; 3) read `current`; 4) `GET /api/bootstrap` | new `versions/6.0.0-<sha12>`; `current` switched; bootstrap reports 6.0.0 with `current` on the new tree; stable-root hashes unchanged | before/after hash manifests, bootstrap JSON, setup log | H§7.1.2–7.1.4 | new |
 | TC-DSK-021 | C-DSK-02 | L3 | 6.0.0 installed | 1) rerun the same Setup; 2) compare `current`, receipt, tree list | either no-op or a new tree with the old one retained; receipt rewritten atomically; no duplicate stable data | tree listing, receipt, log | `installer/InstallEngine.cs:380-655`, `InstallFiles.PromoteStage :179-215` | new |
-| TC-DSK-022 | C-DSK-02 | L3 | stock 5.12.67 install (`library/{seed,release.json}`, no `registry.json`) | 1) run 6.0.0 Setup; 2) read exit code and log | **currently expected to fail**: exit 1, `稳定库迁移失败，旧版本保持完整可用。详情见安装日志。`, log lines `Legacy library without registry.json` and `No legacy library has a readable registry.json` | exit code, log excerpt, tree state | REL-P0-2, `installer/InstallEngine.cs:1035-1039` | new |
+| TC-DSK-022 | C-DSK-02 | L3 | stock 5.12.67 install (`library/{seed,release.json}`, no `registry.json`) | 1) run 6.0.0 Setup; 2) read exit code and log | after M2.5: exit 0, new tree installed, the stock 5.12.67 tree and stable data stay intact; before M2.5 the upgrade is destructive/refused — record that exact red evidence (REL-P0-2, code-audit P1-6) | exit code, log excerpt, tree state | REL-P0-2, `installer/InstallEngine.cs:1035-1039` | new |
 | TC-DSK-023 | C-DSK-02 | L3 | after 020 | 1) list `versions/`; 2) start the old version from its launcher; 3) rerun the new version | old tree present and startable; both launch without touching stable data | `versions/` listing, old `--version` output | H§5.4 rollback, H§7.1.4 | new |
 | TC-DSK-024 | C-DSK-02 | L2 | stage promoted, `current` about to switch | 1) inspect `current` (junction vs symlink); 2) resolve target mid-switch; 3) sample repeatedly | switch is one rename/repoint; `current` never dangles; readers see old or new, never neither | `fsutil reparsepoint query`, resolution samples | `installer/InstallFiles.cs:179-215` | new |
 
@@ -216,8 +218,9 @@ quoted where the installer emits them.
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-070 | C-DSK-07 | L2 | install 010 | 1) walk the tree; 2) assert each documented path | `versions/<ver>-<sha12>/`, `current`, launcher, `<STABLE_ROOT>/{library,environments,workspace,logs,installation.json}` present; no `library` under a version tree after migration | `dir /s` or `find` listing | H§5.1–5.3 | new |
 | TC-DSK-071 | C-DSK-07 | L1 | temp dirs | 1) set `OPERON_STABLE_ROOT`; 2) resolve library, workspace, environments roots | all three honour the override; nothing written inside the code tree (`operon/installation.py:71-96,146-178`) | resolved paths | H§5.4.2 | `tests/test_installation_visibility.py` + new |
-| TC-DSK-072 | C-DSK-07 | L1 | receipt with `workspace` outside APP_ROOT | 1) resolve `workspace_root()`; 2) capture the exception | `ValueError("Installation workspace must be inside the installation root; rerun Operon Setup.")` (`operon/installation.py:299-325`); sibling layout lands in M2.5 (receipt carries `workspace`, resolver reads it and drops the `inside the app root` rejection at `operon/installation.py:317-318`; installer-only edits are a no-op per audit-code P0) | exception text | D-1, H§5.3 | new `tests/test_stable_roots.py` |
-| TC-DSK-073 | C-DSK-07 | L2 | migrated install | 1) search every `versions/<ver>` for `environments`/`workspace`; 2) list stable root | zero environments/workspace dirs under version trees; all under `<STABLE_ROOT>` | directory audit output | H§5.3, H§7.4.1 | new |
+| TC-DSK-072 | C-DSK-07 | L1 | receipt with `workspace` outside APP_ROOT | 1) resolve `workspace_root()`; 2) capture the exception | pass once M2.5 lands: resolver reads the recorded sibling `workspace` and returns it, no exception; before M2.5 the resolver raises `ValueError("Installation workspace must be inside the installation root; rerun Operon Setup.")` (`operon/installation.py:299-325`) — that red result is the gate evidence (audit-code r2 P0-1) | exception text | D-1, H§5.3 | new `tests/test_stable_roots.py` |
+| TC-DSK-073 | C-DSK-07 | L2 | migrated install | 1) search every `versions/<ver>` for `environments`/`workspace`; 2) list stable root | zero environments/workspace dirs under version trees; all under `<STABLE_ROOT>` and `<install-parent>/workspace` | directory audit output | H§5.3, H§7.4.1 | new |
+| TC-DSK-074 | C-DSK-07 | L1 | receipt with `workspace` outside `<install-parent>` | 1) resolve `workspace_root()`; 2) capture the exception | explicit error naming the path; nothing outside the install parent is accepted | exception text | D-1 | `tests/test_stable_roots.py` |
 
 ### 3.8 C-DSK-08 base library seed
 
@@ -286,7 +289,7 @@ quoted where the installer emits them.
 | TC-DSK-140 | C-DSK-14 | L2 | app running, bridge token with `plugins` | 1) `GET /api/v1/libraries`; 2) repeat without bearer | 200 with token; 403 with guidance text without it | responses | `operon/control_api.py:265`, `operon/bridge.py:51-65` | `tests/test_control_api_updates.py` + new |
 | TC-DSK-141 | C-DSK-14 | L2 | token with `plugins` | 1) `GET /api/v1/updates/check`; 2) `POST /api/v1/updates/apply` | check 200; apply is the only automated upgrade entry and must not accept an `installer` field | responses | H§7, `operon/control_api.py:1069-1093` | new |
 | TC-DSK-142 | C-DSK-14 | L2 | bridge token without scope | 1) call a `plugins` route; 2) call a `run` route | 403 naming the missing capability; no state change | responses | `operon/bridge.py:51-65` | new |
-| TC-DSK-143 | C-DSK-14 | L3 | remote `licai-srv` | 1) connect/register; 2) `ensure`; 3) read fields | 200 with `server_id`, `version`, `build`, `workspace_root`, `library_root` as real paths (no `{managed}` placeholder); 11 environments; base plus ≥1 package | response JSON, remote `find` | H§7.3 | new `scripts/remote_e2e.py` |
+| TC-DSK-143 | C-DSK-14 | L3 | remote `licai-srv` | 1) connect/register; 2) `ensure`; 3) read fields | 200 with `server_id`, `version`, `build`, `workspace_root`, `library_root` as real paths (no `{managed}` placeholder); 20 remote environments and 11 local environment classes; base plus ≥1 package | response JSON, remote `find` | H§7.3 | new `scripts/remote_e2e.py` |
 | TC-DSK-144 | C-DSK-14 | L2 | app running | 1) `GET /api/agent/identity` without `x-operon-bridge`; 2) with it | 403 without the secret; 200 with | responses | `operon/bridge.py:67-73` | new |
 
 ### 3.15 C-DSK-15 MCP
@@ -361,7 +364,7 @@ milestone lands.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-220 | C-DSK-22 | L3 | installed 6.0.0; proxy configured per 210; GitHub reachable | 1) `POST /api/v1/update/check`; 2) force the same-version update; 3) wait for the installer; 4) read version, receipt, workspace hash | check offers 6.0.0 for a 6.0.0 install when the published digest differs or `force` is explicit; download uses the proxy; installer exits 0; version stays 6.0.0; workspace and pool survive; receipt `InstallVersion` is 6.0.0 | check/download logs; installer log; receipt; workspace hash before/after | `src/web/update_api.py:63-86`; `installer/Program.cs` `--force` | new |
+| TC-DSK-220 | C-DSK-22 | L3 | installed 6.0.0; proxy configured per 210; GitHub reachable | 1) `GET /api/v1/updates/check`; 2) force the same-version update; 3) wait for the installer; 4) read version, receipt, workspace hash | check offers 6.0.0 for a 6.0.0 install when the published digest differs or `force` is explicit; download uses the proxy; installer exits 0; version stays 6.0.0; workspace and pool survive; receipt `InstallVersion` is 6.0.0 | check/download logs; installer log; receipt; workspace hash before/after | `src/web/update_api.py:63-86`; `installer/Program.cs` `--force` | new |
 | TC-DSK-221 | C-DSK-22 | L2 | as 220 | 1) tamper one byte of the downloaded payload; 2) apply | apply refuses; error names both digests; installed tree and version unchanged | error body; tree hash before/after | update verify path | new |
 | TC-DSK-222 | C-DSK-22 | L2 | as 220 | 1) complete the same-version update; 2) list version trees; 3) resolve `current` | the replaced tree is still listed until GC; `current` resolves to the new tree; old tree remains runnable | `versions/` listing; `current` target | install/upgrade rules (design §14) | new |
 | TC-DSK-223 | C-DSK-22 | L2 | no proxy; GitHub unreachable | 1) run update check; 2) inspect partial state | check returns a network error; no partial payload or temp tree is left behind | error body; temp dir listing | design §14 | new |
@@ -486,7 +489,7 @@ a tracking issue automatically; it does not block merges.
 
 1. `release-gate.yml` on `windows-latest`: `python scripts/release_gate.py` plus one clean install
    (`H§8.4–8.5`).
-2. Full F1–F6 on E-WIN11 with snapshot evidence.
+2. F1–F3 and F5 on E-WIN11 with snapshot evidence; F4/F6 are 6.0.1 gates and must be recorded red, never skipped.
 3. `H§7.1`, `H§7.2`, `H§7.4` executed through the platform API only; `H§7.3` passed or recorded
    unreachable with raw SSH text.
 4. Both guards PASS on the tagged commit; `REL-*` and `API-*` findings closed or explicitly

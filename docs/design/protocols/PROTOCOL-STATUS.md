@@ -18,8 +18,8 @@ starts. It checks:
 3. this file pins the 2.4 row;
 4. every sha256 equals `docs/design/protocols/freeze.json`.
 
-`--write` refreshes `freeze.json` after a signed edit; a refresh without a new owner signature
-is a drift, not a fix.
+`--write` only recomputes `freeze.json` hashes. Signatures are a human step: a refresh without a
+new owner sign-off recorded here is drift, and the gate cannot detect it (audit-code r2 P1-4).
 
 ## Change log
 

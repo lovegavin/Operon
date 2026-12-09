@@ -25,8 +25,8 @@ protocol section or to a concrete code path in this checkout.
 | `RECEIPT` | `docs/design/protocols/RECEIPT-STATE-v1.md` | Normative draft, not yet frozen |
 | `SLOT` | `docs/design/protocols/SLOT-ABI-v1.md` | Normative draft, not yet frozen |
 | `REMOTE` | `docs/design/protocols/REMOTE-CAPSULE-v1.md` | Normative draft, not yet frozen |
-| `POOL` | `docs/design/protocols/ASSET-MANIFEST-v1.md` | Normative draft, not yet frozen |
-| `CF-n` | `design` section 17 and the v21 reviews | CF-1..CF-12 named only; CF-13..CF-20 defined in the adversary review |
+| `ASSET` | `docs/design/protocols/ASSET-MANIFEST-v1.md` | Normative draft, not yet frozen |
+| `CF-n` | `design` section 17 | CF-1..CF-22, one catalogue, no review-only criteria |
 
 A section reference such as `CAPSULE 5` means section 5 of that protocol
 document. A reference such as `operon/remote/transfers.py:197-263` means the
@@ -341,7 +341,7 @@ SBX-090 | C-SBX-23 | security | capsule copy with a writer that tries to append 
 
 ### 3.21 Owner-required matrices added 2026-12-10
 
-SBX-091..094 cover the >=5GB resource link path; SBX-100..114 cover from-scratch deployment and
+SBX-091..094 cover the >=5GB resource link path; SBX-100/101 and SBX-110..114 cover from-scratch deployment and
 the 20-remote / 11-local environment matrix. All are red until M1-M4 land.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target |
@@ -357,6 +357,14 @@ the 20-remote / 11-local environment matrix. All are red until M1-M4 land.
 | SBX-112 | C-SBX-26 | integration | 20 remote environments from SBX-110 | run the same smoke over the remote lane | every environment runs; remote pool serialization never corrupts a prefix | remote receipts; pool digest | REMOTE 2; design §10 | new |
 | SBX-113 | C-SBX-27 | system | installed 6.0.0 app; one slot available | 1) init a sandbox for a selected slot through the platform API; 2) read the record; 3) retry the same init | returns `capsule_id` and `plan_sha256`; executes zero steps; retry is idempotent and returns the same identity | init record; receipt empty; identity digest | design §5.2; CAPSULE 3 | new |
 | SBX-114 | C-SBX-27 | integration | remote holder with the capsule from SBX-113 | 1) run a two-step capsule remotely; 2) kill and resume once; 3) return outputs and receipt | outputs and receipt chain verify end to end; step/effect events and digests match; no local rerun of a committed step | remote receipt; returned digest; verification report | design §13; REMOTE 5-6 | new |
+
+### 3.22 Audit matrix rows added 2026-12-10 (r2 closure)
+
+| ID | capability | layer | preconditions | steps | expected result | evidence | traceability | automation target |
+|---|---|---|---|---|---|---|---|---|
+| SBX-120 | C-SBX-14 | security | capsule from SBX-001; a recorded accept token | replay the token against a second capsule | second run is refused with `capsule_rejected`; the receipt of the first run is unchanged | error; both receipts | CAPSULE 7; RECEIPT 3 | new |
+| SBX-121 | C-SBX-19 | security | signed manifest from a revoked key | import it | import refused with `asset_rejected`; no store mutation | error; store listing | ASSET 4 | new |
+| SBX-122 | C-SBX-19 | component | repo checkout | run `python scripts/check_version_consistency.py --strict` | exit 0 and every protocol/slot value equals the source of truth; drift exits non-zero | output | design section 18 | existing script |
 
 ## 4. Security test matrix
 
@@ -617,15 +625,15 @@ section. CF-21/CF-22 are asset-store guards whose executable cases arrive with M
 | --- | --- | --- | --- |
 | CF-1 | tampered capsule | SBX-004, SBX-005, SBX-006, SBX-064 | mapped |
 | CF-2 | untrusted signature | SBX-029, SBX-030, SBX-031 | mapped |
-| CF-3 | token replay | SBX-054, SBX-055, SBX-056 | mapped |
+| CF-3 | token replay | SBX-120 (planned) | planned, not green |
 | CF-4 | extraction attack | SBX-007..012, SBX-064..067 | mapped |
 | CF-5 | disk full | SBX-085, SBX-086, SBX-087 | mapped |
 | CF-6 | crash resume | SBX-045..050 | mapped |
 | CF-7 | split-brain writer | SBX-041, SBX-042, SBX-043 | mapped |
 | CF-8 | asset pollution | SBX-026..031 | mapped |
 | CF-9 | downgrade | SBX-078 | mapped |
-| CF-10 | revoked artifact | SBX-031 | mapped |
-| CF-11 | link escape | SBX-011, SBX-013, SBX-064 | mapped |
+| CF-10 | revoked artifact | SBX-121 (planned) | planned, not green |
+| CF-11 | link escape | SBX-010, SBX-013, SBX-064 | mapped |
 | CF-12 | quota exhaustion | SBX-085, SBX-086 | mapped |
 | CF-13 | forged identity | SBX-004, SBX-005, SBX-006, SBX-069 | mapped |
 | CF-14 | forged or replayed receipt | SBX-044, SBX-048, SBX-089 | mapped |
@@ -640,6 +648,8 @@ section. CF-21/CF-22 are asset-store guards whose executable cases arrive with M
 
 Host-path escape is SBX-094; returned-capsule escape is covered by the CF-13 and CF-17
 fixtures in M2/M5 (both use the same CAPSULE 5 path grammar).
+
+Rows CF-3/CF-10 point at planned cases SBX-120/SBX-121; planned cases are red by definition, not coverage.
 
 ## 8. Known gaps and traceability notes
 

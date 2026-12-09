@@ -216,16 +216,14 @@ digest formula are RECEIPT-STATE-v1 §2; step states are RECEIPT-STATE-v1 §3
 (`dispatched`, `started`, `effect_begin`, `effect_committed`, `succeeded`, `failed`,
 `cancelled`, `interrupted`, `recovery_required`, `superseded`).
 
-Run-level events use the same line format with `step_id:""`: `capsule.initialized`,
-`run.queued`, `run.started`, `run.interrupted`, `run.resumed`, `run.cancelling`,
-`run.cancelled`, `run.failed`, `run.completed`, `capsule.returned`,
-`capsule.quarantined`, `capsule.repaired`, `capsule.pruned`. `run.started` records
-`executed_by {app_version, slot_abi, slot_version, sdk_sha256}` (field defined in
-RECEIPT-STATE-v1 §2). The application advances `anchor.json` after acknowledging a line;
+Run-level events are exactly RECEIPT-STATE-v1 §3: `run_started`, `run_completed`,
+`run_failed`, `run_cancelled`, `run_superseded`, with `step_id:null` in the common line format.
+`run_started` records `executed_by {app_version, slot_abi, slot_version, sdk_sha256}` (field
+defined in RECEIPT-STATE-v1 §2). The application advances `anchor.json` after acknowledging a line;
 the anchor is the only truncation detector.
 
 Lease and fencing: the application issues leases, never the holder;
-`anchor.json` advances `epoch` with a `(state, epoch, head_seq, head_sha256)` compare-and-set,
+`anchor.json` advances `epoch` with an `(epoch, head_seq)` compare-and-set (it retains `head_sha256` for chain verification),
 so a stale epoch cannot commit. Every line carries the epoch; readers reject a line whose
 epoch is lower than the anchor's epoch (`receipt_stale_epoch`). A live holder heartbeats;
 takeover freezes the old epoch, verifies the chain and marks the run `interrupted`. At most
@@ -406,10 +404,11 @@ writes `workspace` into the receipt, `operon/installation.py` reads it, and the 
 same change; editing the installer alone is a no-op (audit-code 2026-12-10, P0).
 - A capsule whose `SANDBOX_SCHEMA` is newer than the shell is refused with an explicit
   error; the shell never silently downgrades.
-- Uninstall removes `APP_ROOT` and its receipt by default and keeps `workspace/` and
-  `Operon-assets/`. Environments are migrated out before any version tree is cleaned
-  (`installer/InstallEngine.cs:818` must run before `:796`, audit-code 2026-12-10 P1-6). Library, environments, asset contents and capsules are removed only by
-  explicit purge flags. Capsule receipts live inside the capsule, so uninstalling cannot
+- Uninstall removes `APP_ROOT` (launchers, `current`, `versions/`, and migration skeletons)
+  by default. It keeps `<install-parent>/workspace/`, `APP_ROOT/data/library/`,
+  `APP_ROOT/data/environments/` and `Operon-assets/` unless an explicit purge flag is passed;
+  environments are migrated out before any version tree is cleaned
+  (`installer/InstallEngine.cs:818` must run before `:796`, audit-code 2026-12-10 P1-6). Capsule receipts live inside the capsule, so uninstalling cannot
   strand recovery metadata. F5 restore (`POST /api/v1/libraries/restore`) is a 6.0.0
   requirement. Contract (M2.5): body `{library_id?, version?}`; 200
   `{restored: true, library_id, version, base_zip_sha256}`; `library_not_found` 404,
@@ -532,7 +531,7 @@ round is exactly what the gate prevents.
    (asset store outside `APP_ROOT`, `versions/<ver>-<sha12>` resolver), keyring/first-run
    packaging. Gate: CF-2, CF-5, CF-8, CF-9, CF-10, CF-11, CF-12, CF-18, CF-19 (asset
    half), CF-21, CF-22; `tests/test_version_consistency.py` covers five protocol values;
-   `scripts/build_sdk_slice.py` and slot packaging land here.
+   `scripts/build_sdk_slice.py` lands here (capsules consume the slice read-only); slot packaging (`slot_main.py`, `operon_slot/`, `slots/<abi>/<ver>/`) is M3.
 2. **M2 capsule builder.** `manifest.json` + `graph.json` + `environment.lock.json`,
    operator slicing, input migration with sha256, platform declarations in the manifest
    schema, safe archive and extractor, identity record and `sbx1_` id. Gate: CF-1, CF-4
@@ -624,6 +623,7 @@ must be red, not silently skipped, at 6.0.0.
 - D17 Archive tests (decided 2.4): `tests/test_archive_extraction.py:38-45,:58-75` assert
   the opposite of CAPSULE-MANIFEST-v1 §5; they must be rewritten as CF-4 fixtures (red
   until M2), not left green.
-- D18 Tag policy (decided 2.4): `v6.0.0` was moved three times before this revision. A
-  final move is allowed only once at publish, recorded in the release notes; after that,
+- D18 Tag policy (decided 2.4, owner-owned): tags are immutable from now on; the failed
+  `v6.0.0` (7488644) is legacy and is never moved; the 6.0.0 release takes a new tag chosen by
+  the owner, recorded in the release notes; after that,
   tags are immutable.
