@@ -505,7 +505,35 @@ internal sealed class InstallEngine
             // inventing a new identity per install (local/remote build mismatches).
             var relative = "versions/" + spec.Version + "-" + spec.Sha256[..12].ToLowerInvariant();
             installed = InstallFiles.Inside(root, relative);
-            await InstallFiles.PromoteStage(stage, installed, token, Log); stage = null;
+            var sameBuild = old is not null && Directory.Exists(installed)
+                && string.Equals(old.Current.Replace('\\', '/'), relative, StringComparison.OrdinalIgnoreCase);
+            if (sameBuild)
+            {
+                // Re-running the same payload used to fail with "安装目标已存在":
+                // a completed install has to stay usable, and the upgrade resume
+                // path relies on the retry being a no-op instead of an error.
+                Log("相同版本已安装，复用现有版本目录。");
+                try { InstallFiles.DeleteOwnedStage(Path.Combine(root, "versions"), stage); stage = null; }
+                catch (Exception error) { Log("Stage retained: " + error.Message); }
+            }
+            else
+            {
+                if (Directory.Exists(installed))
+                {
+                    // A previous attempt promoted this tree but died before the
+                    // receipt was written; nothing records it as installed, so it
+                    // is not a runnable version. Replace it with the verified stage.
+                    Log("清理上次未完成的版本目录: " + relative);
+                    try { TerminateAgents(installed); } catch (Exception error) { Log("Stop staged agents: " + error.Message); }
+                    try { TerminateManagedProcesses(installed, strict: false); } catch (Exception error) { Log("Stop staged processes: " + error.Message); }
+                    for (var attempt = 0; ; attempt++)
+                    {
+                        try { ClearReadOnly(installed); Directory.Delete(installed, true); break; }
+                        catch (Exception error) when (attempt < 5) { Log("Unfinished version retained: " + error.Message); Thread.Sleep(1000); }
+                    }
+                }
+                await InstallFiles.PromoteStage(stage, installed, token, Log); stage = null;
+            }
             PointCurrent(root, relative);
             WriteLaunchers(root, relative);
             var shortcuts = new Dictionary<string, string>();
