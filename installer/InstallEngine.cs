@@ -90,6 +90,35 @@ internal sealed class InstallEngine
     internal void Note(string message) => Report(message, 1);
     private static string ReceiptPath(string root) => Path.Combine(root, "installation.json");
 
+    // A replacement deletes installation.json before the new version is
+    // promoted.  Keep the previous receipt in the workspace (the only part of
+    // the root that survives) so a failed upgrade can still reuse the profile
+    // and report what was installed before.
+    private static string ReceiptBackupPath(string root) =>
+        Path.Combine(root, "workspace", ".operon-installation.previous.json");
+
+    private static void BackupReceipt(string root)
+    {
+        var receipt = ReceiptPath(root);
+        if (!File.Exists(receipt)) return;
+        var backup = ReceiptBackupPath(root);
+        Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+        File.Copy(receipt, backup, true);
+    }
+
+    private static void DropReceiptBackup(string root)
+    {
+        var backup = ReceiptBackupPath(root);
+        try { if (File.Exists(backup)) File.Delete(backup); } catch (Exception) { }
+    }
+
+    private static void RestoreReceipt(string root)
+    {
+        var backup = ReceiptBackupPath(root);
+        if (!File.Exists(backup) || File.Exists(ReceiptPath(root))) return;
+        try { File.Copy(backup, ReceiptPath(root)); } catch (Exception) { }
+    }
+
     // Resolve without modifying anything. Both UI and unattended installation
     // use this policy; ownership validation is repeated under the install lease.
     internal static string ResolveDestination(string selected)
@@ -131,6 +160,11 @@ internal sealed class InstallEngine
     {
         if (File.Exists(root)) return false;
         if (!Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root).Any()) return true;
+        // A tree that already looks like an Operon installation is upgraded in
+        // place; only an unrelated, non-empty directory is pushed into a child
+        // folder (which used to create <root>/Operon/Operon during recovery).
+        foreach (var operonMarker in new[] { "versions", "runtime", "workspace", "environments" })
+            if (Directory.Exists(Path.Combine(root, operonMarker)) && OwnedReceipt(root)) return true;
         bool Owned(string path)
         {
             if (!File.Exists(path)) return false;
@@ -285,7 +319,7 @@ internal sealed class InstallEngine
     // the shared pool is emptied, and the previous install is deleted first.
     private void PrepareReplacement(string root, InstallReceipt? old, bool force, Action<string> report)
     {
-        MigrateEnvironments(root);
+        BackupReceipt(root);
         report("正在断开旧版本的全部连接…");
         if (old is not null) DisconnectAgents(old.Profile);
         else DisconnectAgents(null, everything: true);
@@ -306,11 +340,10 @@ internal sealed class InstallEngine
             report("正在清空共享池…");
             InstallUpgrade.ClearPool(report);
         }
-        if (old is not null)
-        {
-            RemovePreviousInstallation(root, old);
-            return;
-        }
+        // An in-place upgrade keeps the previous version tree until the new one
+        // has been staged, verified and committed; destroying it first would make
+        // every later failure unrecoverable.
+        if (old is not null) return;
         if (!HasManagedArtifacts(root) && !LooksLikeOperonRoot(root)) return;
         TerminateManagedProcesses(root);
         RemoveRootExceptWorkspace(root);
@@ -333,7 +366,15 @@ internal sealed class InstallEngine
         using var installLease = new InstallLease("Local\\OperonSetup-" + InstallLease.Identity(root));
         InstallFiles.NoLinks(root);
         var old = ReadReceipt(root);
+        if (old is null)
+        {
+            var backup = ReceiptBackupPath(root);
+            if (File.Exists(backup))
+                try { old = JsonSerializer.Deserialize<InstallReceipt>(File.ReadAllText(backup)); }
+                catch (Exception error) { Log("Receipt backup ignored: " + error.Message); }
+        }
         var previousProfile = old?.Profile;
+        var previousRelative = old?.Current;
         using var restartGuard = InstallUpgrade.FreezeStarts(old is null ? [] : InstallUpgrade.Targets(root, old));
         string? stage = null, installed = null, resolvedProfile = null;
         InstallLease? profileLease = null;
@@ -345,7 +386,8 @@ internal sealed class InstallEngine
         var committed = false;
         try
         {
-            if (old is not null || LooksLikeOperonRoot(root) || HasManagedArtifacts(root))
+            var hadPrevious = old is not null || LooksLikeOperonRoot(root) || HasManagedArtifacts(root);
+            if (hadPrevious)
             {
                 Report("正在准备完整更新：断开连接、清空共享池并删除旧版本…", 1);
                 PrepareReplacement(root, old, options.ForceReinstall, ReportText);
@@ -395,7 +437,21 @@ internal sealed class InstallEngine
             // A fresh profile is never populated from an old registry or target; an
             // update legitimately reuses the profile the previous version owned.
             if (Directory.Exists(resolvedProfile) && !reuseProfile)
-                throw new IOException("新档案目录已存在，请重新运行安装程序。");
+            {
+                // A previous attempt may have created this exact profile before it
+                // failed; adopting it keeps the workspace, jobs and settings that
+                // already point at it instead of refusing every retry.
+                // The directory is the app-owned profile for this machine. A failed
+                // attempt may have left state, cache or logs in it; adopting keeps the
+                // workspace, jobs and settings that already point at it.
+                Log("Adopting the existing profile: " + resolvedProfile);
+            }
+            // Migrate interpreters only after the new tree is staged, extracted and
+            // verified: a failure here must leave the previous installation fully
+            // usable, and MergeTree journals every move so a partial migration is
+            // rolled back before this method throws.
+            if (hadPrevious && !MigrateEnvironments(root))
+                throw new InvalidDataException("环境迁移失败，已回滚本次迁移，旧版本保持完整可用。详情见安装日志。");
             Report("正在启用独立安装…", 90);
             // The directory suffix is the build identity: deriving it from the payload
             // checksum keeps the same binary reproducible on every machine instead of
@@ -448,7 +504,7 @@ internal sealed class InstallEngine
             var allVersions = old?.Versions.ToList() ?? [];
             allVersions.Add(relative);
             var receipt = new InstallReceipt(InstallFiles.Owner, spec.Version, relative, resolvedProfile, allVersions, shortcuts, registrationKey, root);
-            InstallFiles.AtomicJson(ReceiptPath(root), receipt); committed = true;
+            InstallFiles.AtomicJson(ReceiptPath(root), receipt); committed = true; DropReceiptBackup(root);
             // A version whose files were still mapped by a respawning agent may
             // survive the pre-extraction sweep; now that the new version is
             // current nothing should start it again, so sweep once more.
@@ -460,6 +516,19 @@ internal sealed class InstallEngine
         catch (Exception error)
         {
             Log(error.ToString());
+            RestoreReceipt(root);
+            // If current already points at the uncommitted tree, put it back on
+            // the previous version before the cleanup below deletes that tree.
+            if (!committed && installed is not null && previousRelative is not null)
+            {
+                try
+                {
+                    var linkTarget = new DirectoryInfo(Path.Combine(root, "current")).ResolveLinkTarget(true)?.FullName;
+                    if (string.Equals(linkTarget?.TrimEnd('\\'), installed.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                        PointCurrent(root, previousRelative);
+                }
+                catch (Exception e) { Log("Current restore: " + e.Message); }
+            }
             if (!committed)
             {
                 foreach (var (path, content) in priorLinks)
@@ -517,21 +586,24 @@ internal sealed class InstallEngine
     {
         var link = Path.Combine(root, "current");
         var target = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
-        if (!Directory.Exists(target)) return;
+        if (!Directory.Exists(target))
+            throw new DirectoryNotFoundException("新版本目录不存在，无法切换 current：" + target);
         RemoveLink(link);
-        try
+        var start = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"")
         {
-            var start = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"")
-            {
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            using var process = Process.Start(start);
-            process?.WaitForExit(15000);
-        }
-        catch { }
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("无法启动 mklink 来切换 current。");
+        process.WaitForExit(15000);
+        if (process.ExitCode != 0)
+            throw new IOException("切换 current 失败：" + process.StandardError.ReadToEnd().Trim());
+        var actual = new DirectoryInfo(link).ResolveLinkTarget(true)?.FullName;
+        if (!string.Equals(actual?.TrimEnd('\\'), target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("current 没有指向新版本：" + (actual ?? "<missing>"));
     }
 
     private static void WriteLaunchers(string root, string relative)
@@ -631,6 +703,8 @@ internal sealed class InstallEngine
                 catch (UnauthorizedAccessException) { Thread.Sleep(250); }
             }
         }
+        if (!MigrateEnvironments(root))
+            throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
         RemoveRootExceptWorkspace(root);
         Log("Uninstall root cleaned; workspace preserved.");
         Report("已卸载 Operon；用户档案、路线、数据和任务记录均已保留。",100);
@@ -650,6 +724,8 @@ internal sealed class InstallEngine
             RemoveRegistrationsUnder(root);
             RemoveShortcutsUnder(root);
             RemoveAutostart();
+            if (!MigrateEnvironments(root))
+                throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
             RemoveRootExceptWorkspace(root);
         }
         else
@@ -732,24 +808,90 @@ internal sealed class InstallEngine
         }
     }
 
-    private void MigrateEnvironments(string root)
+    private bool MigrateEnvironments(string root)
     {
+        // Interpreters used to live inside each version tree
+        // (``versions/<v>/library/environments``) and, before that, under
+        // ``runtime/python/external``.  The version tree is deleted after an
+        // upgrade, so every source must be merged into the stable root before
+        // RemoveVersionTrees runs; returning early because the stable root
+        // already exists (it holds mamba/packages metadata) would delete the
+        // only copy of the 11 environments.
         var target = Path.Combine(root, "environments");
-        if (Directory.Exists(target)) return;
         var versions = Path.Combine(root, "versions");
-        if (!Directory.Exists(versions)) return;
+        if (!Directory.Exists(versions)) return true;
+        var journal = new List<(string From, string To)>();
+        var complete = true;
         foreach (var version in Directory.EnumerateDirectories(versions).OrderByDescending(Path.GetFileName))
         {
-            var external = Path.Combine(version, "runtime", "python", "external");
-            if (!Directory.Exists(external)) continue;
+            complete &= MergeTree(Path.Combine(version, "library", "environments"), target, "isolated environments", journal);
+            complete &= MergeTree(Path.Combine(version, "runtime", "python", "external"), target, "external environments", journal);
+        }
+        if (complete) return true;
+        Log("Rolling back " + journal.Count + " environment move(s) after an incomplete migration.");
+        for (var index = journal.Count - 1; index >= 0; index--)
+        {
+            var (from, to) = journal[index];
             try
             {
-                Directory.Move(external, target);
-                Log("Migrated isolated environments to " + target);
-                return;
+                if (!Directory.Exists(to) && !File.Exists(to)) continue;
+                if (Directory.Exists(to)) Directory.Move(to, from);
+                else File.Move(to, from);
+                Log("Rolled back migration: " + to + " -> " + from);
             }
-            catch (Exception error) { Log("Environment migration failed: " + error.Message); }
+            catch (Exception error) { Log("Rollback failed for " + to + ": " + error.Message); }
         }
+        return false;
+    }
+
+    private bool MergeTree(string source, string target, string label, List<(string From, string To)> journal)
+    {
+        if (!Directory.Exists(source)) return true;
+        var complete = true;
+        try { Directory.CreateDirectory(target); }
+        catch (Exception error)
+        {
+            Log("Environment root unavailable: " + error.Message);
+            return false;
+        }
+        foreach (var entry in Directory.EnumerateFileSystemEntries(source))
+        {
+            var destination = Path.Combine(target, Path.GetFileName(entry));
+            if (Directory.Exists(destination) || File.Exists(destination))
+            {
+                // Two copies of one environment is a decision the installer is not
+                // allowed to make silently: keep the existing one aside, migrate the
+                // source over it, and report the preserved copy.
+                var aside = destination + ".conflict-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+                try
+                {
+                    if (Directory.Exists(destination)) Directory.Move(destination, aside);
+                    else File.Move(destination, aside);
+                    journal.Add((destination, aside));
+                    Log("Conflicting environment moved aside: " + aside);
+                }
+                catch (Exception error)
+                {
+                    complete = false;
+                    Log("Environment conflict could not be moved aside: " + destination + " (" + error.Message + ")");
+                    continue;
+                }
+            }
+            try
+            {
+                if (Directory.Exists(entry)) Directory.Move(entry, destination);
+                else File.Move(entry, destination);
+                journal.Add((entry, destination));
+                Log("Migrated " + label + ": " + Path.GetFileName(entry) + " -> " + destination);
+            }
+            catch (Exception error)
+            {
+                complete = false;
+                Log("Environment migration failed: " + entry + " (" + error.Message + ")");
+            }
+        }
+        if (!complete) Log("Environment migration incomplete under " + target + "; the update must not delete the version trees.");
+        return complete;
     }
 
     private static bool IsUnderOrEqual(string path, string root)
@@ -808,6 +950,8 @@ internal sealed class InstallEngine
             TerminateOrphanAgents();
             var foreignStopped = TerminateManagedProcesses(root);
             if (foreignStopped > 0) Log($"Stopped {foreignStopped} owned process(es).");
+            if (!MigrateEnvironments(root))
+                throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止更新以保留原始数据。详情见安装日志。");
             RemoveManagedVersions(root);
             RemoveVersionTrees(root);
             RemoveAutostart();
@@ -845,6 +989,8 @@ internal sealed class InstallEngine
         }
         RemoveAutostart();
         RemovePinnedShortcut(root);
+        if (!MigrateEnvironments(root))
+            throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止更新以保留原始数据。详情见安装日志。");
         RemoveVersionTrees(root);
         if (receipt.UninstallKey is not null)
             try { Registry.CurrentUser.DeleteSubKeyTree(receipt.UninstallKey, false); }

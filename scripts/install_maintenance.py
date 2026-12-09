@@ -34,9 +34,10 @@ def main():
             with redirect_stdout(sys.stderr):
                 importlib.import_module(module)
         profile = resolve_profile(ROOT)
-        if profile.profile_dir.exists():
-            raise ValueError('The new installation profile already exists; rerun Setup.')
+        # A retried install adopts the app-owned profile left behind by the failed
+        # attempt; refusing here is what made every rerun fail with "profile exists".
         report['profile'] = profile.as_dict()
+        report['profile_adopted'] = profile.profile_dir.exists()
     except Exception as error:
         report.update(status='blocked', issues=[{'type': type(error).__name__, 'message': str(error)}])
     finally:

@@ -115,6 +115,7 @@ internal static class Program
                 }
                 catch (Exception error)
                 {
+                    try { File.AppendAllText(engine.LogPath, "EXCEPTION " + error + Environment.NewLine); } catch { }
                     var result = new InstallResult("failed", options.InstallDir, null, null, engine.LogPath, error.Message);
                     SetupConsole.Result(result, resultFile);
                     return 1;
@@ -127,6 +128,7 @@ internal static class Program
         }
         catch (Exception error)
         {
+            try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "operon-setup-early.log"), "EXCEPTION " + error + Environment.NewLine + Environment.NewLine); } catch { }
             if (unattended) SetupConsole.Result(new { status = "failed", message = error.Message }, resultFile);
             else MessageBox.Show(error.Message, "Operon Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return error is ArgumentException ? 2 : 1;
