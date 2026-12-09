@@ -1,294 +1,629 @@
-# Sandbox capsules: reproducible execution units
+# Sandbox Capsules and the Execution Protocol (Operon 6.0.0 design)
 
-Status: design baseline for the 6.0.0 line (implementation lands in 6.0.x patches).
-It extends the 6.0 stable-data layout; it does not replace the installer or
-workspace formats.
+Status: revision 2.4 (2026-12-10). Normative protocol companions live in
+`docs/design/protocols/`; the five specs are frozen as M0. Implementation of M1/M2/M2.5
+may start after sign-off in section 22. The document is normative for behaviour; where it
+and a protocol disagree, the protocol wins until this document is revised.
 
-The application is a shell: it builds a sandbox, submits a run, polls a receipt
-and shows results. The sandbox is the unit of execution and reproducibility;
-the capsule is the portable, self-contained form of a finished sandbox.
+What changed in 2.4 (addresses audit-doc P0-1…P0-5 and audit-plan P0-01…P0-13): one plan
+format (`manifest.json` + `graph.json`, `sandbox.json` is retired); one digest taxonomy
+(five digests, section 7); asset store naming (`Operon-assets/`, `needs_assets`); one CF
+set (CF-1…CF-22, section 17); transfer arithmetic restated with one adaptation rule
+(section 13); capsule-carried SDK removed (D14 deleted); release scope split into 6.0.0
+and 6.0.1 (D15); workspace relocation is an installer migration with rollback (D16).
 
-## Goals
+Related: `docs/coverage/HANDOVER-2026-12-10.md` (sections 1, 6), `docs/design/test-spec-desktop.md`,
+`docs/design/test-spec-sandbox.md`, `docs/design/agent_working_notes.md`.
 
-- A sandbox contains everything needed to run a task: graph, parameters,
-  environment snapshot, operator sources and input data.
-- The sandbox runs without the application: a local or remote executor can start
-  it from its directory alone, and a capsule can recreate it elsewhere.
-- The application tracks progress only through an atomic receipt file.
-- Input data and operator sources used by the task are copied into the sandbox
-  (not referenced), so deleting the workspace does not break the sandbox.
-- Large resources may stay external when their sha256 matches, so capsules stay
-  small without losing reproducibility.
-- Local and remote execution use the same layout, receipt and capsule format.
+## 0. Scope
 
-## Non-goals
+The application ("shell") ships the UI, HTTP, CLI and MCP entries, the library and asset
+management, the sandbox receipt and the run slot. The operator library is a separate
+product with its own releases. A capsule is pure data; a run slot executes it locally or
+remotely and does not need the operator library installed.
 
-- Container-grade isolation in the first milestone (see Isolation levels).
-- Replacing the operator library release process or the environment catalog.
-- Keeping every run forever: retention remains an explicit policy.
+Compatibility between any two parties is decided by three protocol majors only
+(`SLOT_ABI`, `SANDBOX_SCHEMA`, `REMOTE_PROTOCOL`). Application version and operator-library
+version never gate execution.
 
-## Terms
+## 0.1 Normative protocol companions
+
+Five protocol specifications are normative and signed together with this document:
+
+- `protocols/CAPSULE-MANIFEST-v1.md` — capsule identity, path grammar, canonical encoding, plan tree (sections 5–7).
+- `protocols/RECEIPT-STATE-v1.md` — receipt line schema, states, lease, fencing, resume (sections 11–12).
+- `protocols/SLOT-ABI-v1.md` — slot runtime, slot-owned SDK slice, step I/O (section 11).
+- `protocols/REMOTE-CAPSULE-v1.md` — accept, reservation, adaptive transfer, return (section 13).
+- `protocols/ASSET-MANIFEST-v1.md` — signed asset store (formerly called the pool), interpreters, dependency sets, resources (section 10).
+
+## 1. Terms
 
 | Term | Meaning |
 | --- | --- |
-| Task | One submitted graph run and its declared inputs/outputs. |
-| Sandbox | Directory tree holding one task's frozen inputs, code, environment and outputs. |
-| Executor | Supervisor process that runs one sandbox and owns its receipt. |
-| Receipt | `receipt.json`, the only progress and status channel. |
-| Capsule | Compressed, checksummed form of a finished sandbox that can be restored. |
+| Shell | This code: API entries, asset store, receipts, run slots. |
+| Run slot | Trusted host component shipped inside an application version tree; materializes environments and executes steps. |
+| Operator library | Independently released operator packages, sidecars and declarations. |
+| Sandbox / capsule | Directory tree holding one graph's frozen inputs, parameters, operator sources, environment lock and outputs; a capsule is its portable archive. |
+| Plan tree | Immutable capsule content: `manifest.json`, `graph.json`, `inputs/**`, `operators/**`, `environment.lock.json`, `params/**`. |
+| Receipt | `.operon/receipt/events.log`: the only progress channel. |
+| Environment lock | The exact interpreter, dependencies and resources for one step. |
+| Asset store | Content-addressed store of interpreters, dependency sets and resources shared by capsules. |
+| Trust domain | The set of parties allowed to exchange sandboxes. Default: one operator; multi-tenant requires L2 isolation (section 17). |
 
-## Layout
+## 2. Version vectors
+
+| Vector | Plain meaning | Declared by | On mismatch |
+| --- | --- | --- | --- |
+| `APP_VERSION` | Version of the shell | Installer | Warning only |
+| `SLOT_ABI` (major) | Plug shape: how operators are called, the `operon_sdk` symbol table, form/memory transfer, artifacts, errors, logging | Slot declares; capsule requires | Refuse: `needs_slot` |
+| `SANDBOX_SCHEMA` (major) | Container format: `manifest.json`, `graph.json`, `environment.lock.json`, receipt `events.log` | Capsule writes; slot reads | Refuse: `schema_mismatch` |
+| `REMOTE_PROTOCOL` (major) | Handshake, reservation, transfer, polling, cancel | Both ends | Refuse: `incompatible` |
+| `SDK_VERSION` | Minor API version of `operon_sdk` | Slot-owned SDK slice | Diagnostic; its major is folded into `SLOT_ABI` |
+
+**Slots are part of the application, never of the asset store.** One version tree may carry
+several slot ABIs so old capsules keep running after an upgrade:
 
 ```
-<stable-root>/data/sandboxes/<task-id>/
-  task.yaml              # graph id/version, params ref, input refs, output policy
-  graph.json             # frozen graph snapshot
-  params.json            # frozen parameter values (defaults materialised)
-  environment.json       # environment snapshot, see below
-  inputs/                # copies of every input file or directory
-  inputs/inputs.lock.json# origin path, size, sha256, mtime per entry
-  operators/             # source copies of the operator packages used by the graph
-  operators/plugin.lock.json # package name, version, source path, sha256 per file
-  resources/             # resource descriptors (external links or local copies)
-  run/                   # process state, stdio and scratch space
-  outputs/               # produced artifacts, subject to the retention policy
-  receipt.json           # atomic status document, written by the executor
+<APP_ROOT>/versions/<APP_VERSION>-<sha12>/slots/<slot_abi>/<slot_version>/
 ```
 
-`task.yaml` fields: `schema`, `task_id`, `graph`, `params`, `inputs`,
-`resources`, `outputs.retain` (default `true`), `outputs.migrate_to` (optional),
-`limits` (timeout, memory hint), `platform`.
+An installation bundles every ABI major it still supports, with the highest minor per
+major. Within one major, slot changes are additive only; a capsule may pin a preferred
+minor for reproducibility, and a missing pinned minor is an error.
 
-## Workspace and sandbox
+All five protocol values live in one source (`operon/version.py`, planned for M1 and not present in this checkout, exposed through
+`operon_version`). `scripts/check_version_consistency.py` covers five application places
+today; it gains the five protocol values, the slot set and the N/N-1 compatibility matrix in
+M1 (audit P1-07). `scripts/check_protocol_status.py` is the M1-0 gate for the freeze itself.
 
-The workspace (`<stable-root>/data/workspace`) is the project area users see:
-their files, notebooks and results, plus the job and execution ledger under
-`.studio/`. A sandbox is not a directory below the workspace; it is a sibling
-under `<stable-root>/data/sandboxes/<task-id>/` that freezes one graph, its
-inputs, parameters, operators and environment recipe.
+## 3. Goals, non-goals, trust model
 
-The application (or the scheduling service) launches the runner on the host with
-the sandbox path, for example `operon-sandbox-runner run <sandbox-root>`. The
-sandbox never launches the runner: the runner is the host process that reads the
-sandbox, provisions its environment, runs the frozen graph, writes receipts and
-stops on request. When the run ends, retained outputs and the receipt are merged
-back into the workspace ledger, which is how a sandbox still participates in the
-user's project.
+Goals: capsules are self-contained; any compatible slot can run them; the shell observes
+progress only through receipts; local and remote share layout, receipt format and
+transport; slots, libraries and the asset store version independently of the shell.
 
-## Receipt protocol
+Non-goals: container-grade isolation in 6.0.0; replacing the operator-library release
+process; retaining every run (retention is explicit and capped, section 10).
 
-- Written by the executor, never by the application.
-- Atomic update: write `receipt.json.tmp`, fsync, rename over `receipt.json`.
-- The application polls the file (mtime/hash) and never infers state from stdout
-  or process liveness.
-- Terminal states: `succeeded`, `failed`, `cancelled`. A killed executor leaves a
-  non-terminal receipt; the application may recover it from `run/` and resume or
-  fail it explicitly.
+Trust model:
+
+| ID | Asset | Trust | Threat | Primary control | Gate |
+| --- | --- | --- | --- | --- | --- |
+| T1 | Capsule contents | Untrusted | Malicious `operators/` executes host code | Pre-execution digest verification, import audit, slot runs capsule code only in the operator subprocess; L2 before untrusted tenants | M2/M5 |
+| T2 | Asset artifacts and manifest | Semi-trusted | Proxy/mirror substitutes artifact or hash | Ed25519-signed manifest, embedded keyring, TLS, host allowlist, downgrade floor, revocation | M1 |
+| T3 | Remote accept token | Secret | Leak/replay | 32-byte random token, TTL ≤ 10 min, single use, bound to capsule sha and byte length, constant-time compare, never logged | M5 |
+| T4 | Archive extraction | Hostile bytes | Path traversal, symlink, device, bomb | Safe extractor, absolute-path and `..` rejection, no links, compressed and expanded limits | M2/M5 |
+| T5 | Receipt | Integrity | Forged progress, split brain | Lease with fencing token and heartbeat, epoch CAS anchor, `prev_sha256` chain, optional signed header and local anchor | M3 |
+| T6 | Disk/CPU | Shared | Exhaustion | Per-workspace and global quotas, low-water GC, ENOSPC precheck, bounded concurrency | M1 |
+| T7 | Versions | Deployed state | Silent downgrade | Newer schema than shell refused, pinned trees never pruned | M2.5 |
+
+## 4. Local layout
+
+```
+<install parent>/
+  Operon/                         APP_ROOT (removable)
+    versions/<APP_VERSION>-<sha12>/
+      slots/<slot_abi>/<slot_version>/   operon_slot/ + sdk/ + manifest.json
+    current -> versions/<APP_VERSION>-<sha12>
+    data/installation.json
+    data/library/
+    data/environments/<name>/environment.lock.json
+    data/logs/
+  Operon-assets/                  asset store (survives uninstall by default)
+    interpreters/<id>/
+    dependency-sets/<ecosystem>/<name>/<version>/<sha256>/
+    resources/<name>/<sha256>/
+    index/ assets/floor.json assets/keys.json
+  workspace/                      user data (never touched by install/upgrade/uninstall)
+    sandboxes/<sandbox_id>/
+    .studio/
+```
+
+The asset store sits outside `APP_ROOT` because capsules and running slots depend on it;
+deleting the application must not strand them. The installer default target is
+`%LOCALAPPDATA%\Programs\Operon Studio`; `--install-dir` may move `APP_ROOT`, and the asset
+store follows the same parent. `workspace/` is a sibling of `APP_ROOT`, never inside
+`data/`; moving an existing installation from `data/workspace` to the sibling location is
+an explicit installer migration with rollback (D16, M2.5).
+
+An upgrade switches `current` only. The previous version tree is retained (default one) for
+rollback; a tree referenced by a running slot is pinned and never pruned. The workspace
+migration runs during M2.5 and never inside the plan tree.
+
+## 5. Workspace and sandbox
+
+The workspace is the user-visible working area and the home of `.studio/` (jobs,
+submissions, workflows, configuration). A sandbox is not a hidden job directory: it is
+`workspace/sandboxes/<sandbox_id>/`, freezing one graph's inputs, parameters, operator
+slice and environment locks. The slot runs it; the capsule starts nothing. Deleting or
+upgrading the application leaves existing sandboxes runnable.
+
+## 6. Capsule directory and plan format
+
+```
+sandboxes/<sandbox_id>/
+  manifest.json          steps, digests, slot requirements, sdk requirement, lock digest
+  graph.json             graph structure (nodes, edges, ports)
+  environment.lock.json  interpreter + dependencies + resources for every step lock used
+  operators/<pkg>/       operator sources and sidecars, one copy, platform-neutral
+  params/<step>/
+  inputs/<node>/         Reader inputs copied at build time + inputs.json
+  runs/<NN>-<op>/        outputs/, result.json, memory.json
+  tmp/
+  .operon/receipt/       events.log (append-only; the only progress truth)
+  .operon/control.json   cancel_requested, epoch (written by the application only)
+```
+
+`manifest.json` is the only plan identity document (schema in CAPSULE-MANIFEST-v1 §7):
+
+```
+{schema:"capsule-manifest/1", capsule:{created_by, created_at, tool_version},
+ graph_sha256:..., steps:[{step_id, operator, operator_sha256, params_sha256,
+ inputs_sha256, effects:"pure"|"idempotent"|"external"}],
+ slots:[{slot_abi, min_slot_version, platform}], sdk:{required_sdk_sha256},
+ environment_lock_sha256}
+```
+
+`environment.lock.json` is the EnvironmentStore generation lock
+materialized for every lock referenced by a step: `{lock_id, interpreter:{id, sha256,
+python}, dependencies:[{name, version, wheel_sha256}], resources:[{id, sha256}],
+platforms}`. There is no `sandbox.json` in 6.0.0; any document that still uses it is stale.
+
+A capsule never stores an expected hash of itself. The identity record (`identity.json`),
+`anchor.json`, `lease.json` and the local receipt shard live in
+`<workspace>/.studio/capsules/<capsule_id>/` (CAPSULE-MANIFEST-v1 §3,
+RECEIPT-STATE-v1 §1). The SDK is not capsule content: it ships inside the slot, and the
+capsule declares the exact SDK build it requires (sections 7 and 11).
+
+## 7. Identity, receipt, lease and resume
+
+Normative: `protocols/CAPSULE-MANIFEST-v1.md` (identity, five digests) and
+`protocols/RECEIPT-STATE-v1.md` (line schema, states, lease, resume).
+
+### 7.1 Identity and the five digests
+
+| Digest | Computed over | Stored where | Authority |
+| --- | --- | --- | --- |
+| `plan_sha256` | plan tree (section 6) with CAPSULE-PATH-v1 ordering | `identity.json` (outside capsule) | identity |
+| `content_sha256` | plan tree, recomputed at observation time | `identity.json` | observation |
+| `archive_sha256` | tar.gz bytes on disk | `identity.json`, transfer | transport only |
+| `tree_sha256` | plan tree + run tree at checkpoints | receipt/anchor | progress |
+| `step_sha256` | one step's declared outputs | receipt field `output_sha256` | resume |
+
+`capsule_id` is `sbx1_` followed by `plan_sha256`. Identity is derived, never
+self-declared; `manifest.json` contains no digest of itself. `identity.json`:
+`{schema:"capsule-identity/1", capsule_id, plan_sha256, archive_sha256, size, created_at,
+created_by, trust:"built-local"|"imported"|"returned", slot_abi}`; `trust` never becomes
+`built-local` after import or return. The receipt's resume digest for a step is
+`output_sha256 = step_sha256` of that step's declared outputs; there is no separate
+per-step tree hash in 6.0.0.
+
+Verification points (fail closed): before opening a capsule for execution; before every
+step (recompute the plan digest of `operators/<pkg>`, `params/<step>/`, `inputs/<step>`,
+including `environment.lock.json` content); after `import_capsule`/`capsule.return`.
+Mismatch -> `capsule_identity_mismatch`; a returned capsule whose plan digest differs from
+the sender's recorded value -> `capsule_content_violation`, quarantined untrusted. The
+slot's `sdk/` tree hash must equal `manifest.sdk.required_sdk_sha256`; otherwise
+`needs_slot` (never a silent fallback).
+
+### 7.2 Receipt, states, lease, fencing
+
+Receipt: `.operon/receipt/events.log`, append-only, one event per line, chained by
+`prev_sha256`; `control.json` carries `cancel_requested` and the current `epoch`. Locally the
+application is the sole writer and a slot only asks it to append; on the remote lane the remote
+holder (executor) is the writer, with the same line schema and chain. Line schema and
+digest formula are RECEIPT-STATE-v1 §2; step states are RECEIPT-STATE-v1 §3
+(`dispatched`, `started`, `effect_begin`, `effect_committed`, `succeeded`, `failed`,
+`cancelled`, `interrupted`, `recovery_required`, `superseded`).
+
+Run-level events use the same line format with `step_id:""`: `capsule.initialized`,
+`run.queued`, `run.started`, `run.interrupted`, `run.resumed`, `run.cancelling`,
+`run.cancelled`, `run.failed`, `run.completed`, `capsule.returned`,
+`capsule.quarantined`, `capsule.repaired`, `capsule.pruned`. `run.started` records
+`executed_by {app_version, slot_abi, slot_version, sdk_sha256}` (field defined in
+RECEIPT-STATE-v1 §2). The application advances `anchor.json` after acknowledging a line;
+the anchor is the only truncation detector.
+
+Lease and fencing: the application issues leases, never the holder;
+`anchor.json` advances `epoch` with a `(state, epoch, head_seq, head_sha256)` compare-and-set,
+so a stale epoch cannot commit. Every line carries the epoch; readers reject a line whose
+epoch is lower than the anchor's epoch (`receipt_stale_epoch`). A live holder heartbeats;
+takeover freezes the old epoch, verifies the chain and marks the run `interrupted`. At most
+one epoch is active at a time.
+
+### 7.3 Resume and cancel
+
+Resume from the longest consistently verified prefix (contiguous, hash-chained,
+epoch-valid, `seq <= anchor.head_seq`); steps after it are marked `unverified` and re-run,
+never deleted, so a validated step is never repeated because a later one broke. A step with
+`effects:"external"` interrupted between `effect.begin` and `effect.committed` requires an
+explicit `retry_unsafe` decision (`resume_unsafe_effect`); it is never auto-replayed.
+Cancellation: only the lease holder writes `cancelled`; a local cancel writes
+`cancel_requested` and never `cancelled` when the holder is unreachable, and reconciles on
+next contact. If the holder is gone, the application writes `superseded` instead.
+
+## 8. Input migration
+
+For every Reader input in the frozen graph, the shell resolves the path against the input
+root chosen once by the user and copies the referenced file or directory into
+`inputs/<node>/`. Symlinks are resolved by content. The copy computes sha256 (the existing
+`storage/inputs.py` check compares only mtime and size and must not be used) and writes
+`inputs.json` with origin, size and sha256. Upstream artifacts are not copied; they are
+produced inside the sandbox. Paths outside the input root are rejected rather than silently
+copied. Legacy inputs use the same resolution during migration, so there is no separate
+"provenance" heuristic.
+
+## 9. Operator slicing and platforms
+
+The frozen graph determines the operator packages needed. The builder copies only those
+packages and sidecars into `operators/` and records each file's sha256 in the plan digest.
+Operator sources are platform-neutral and stored once.
+
+Platform rules appear in three places: `operators/<pkg>/platforms.json`,
+`environment.lock.json` `platforms`, and `manifest.json` `slots[].platform`.
+Platform-specific binaries, native dependencies and data live in the asset store addressed
+by tag and sha256. A slot that cannot serve a step fails with `unsupported_platform`; it
+never silently skips the step. Linux-only operator releases run on a Linux remote; the
+Windows shell reports the limitation and offers the remote path.
+
+Adding `platforms` changes the task manifest schema, the catalog and `require_files`
+validation; that work belongs to M2 and must ship with migration for existing manifests.
+
+## 10. Asset store, signed manifests, locks, quotas
+
+Normative: `protocols/ASSET-MANIFEST-v1.md`.
+
+The store is `Operon-assets/` next to `APP_ROOT`; HTTP/MCP names are `assets` and
+`operon_assets_*`. The name "pool" is reserved for the compute scheduler (`/api/pool`).
+
+Every downloadable artifact shares one manifest entry schema:
 
 ```json
-{
-  "schema": "operon.sandbox.receipt.v1",
-  "task_id": "...",
-  "sandbox_id": "...",
-  "state": "queued|running|succeeded|failed|cancelled",
-  "progress": {"completed": 5, "total": 6, "current": "antibody_cdr_redesign"},
-  "steps": [{"id": "...", "state": "succeeded", "started_at": "...",
-             "finished_at": "...", "outputs": ["outputs/..."]}],
-  "outputs": ["outputs/report.json"],
-  "error": null,
-  "updated_at": "..."
-}
+{"kind": "interpreter|dependency-set|resource", "id": "...", "version": "...",
+ "platform": "win-x64|linux-x64|any", "size": 0, "sha256": "...",
+ "urls": [{"url": "...", "sha256": "...", "size": 0}], "unpack": "zip|tar.gz|none"}
 ```
 
-## Input migration
+Manifest integrity: the manifest is Ed25519-signed by a key in the application keyring;
+canonical JCS is verified before any URL is used; duplicate keys, unknown/revoked keys,
+expired manifests and `seq` below the signed floor are rejected. `urls` are
+host-allowlisted, TLS enforced, HTTPS proxies only through the application proxy. Mirrors
+may change host but never bytes or signature. Downloads stage into `.part`, resume, verify
+sha256 before use and never mark a partial entry valid.
 
-When the application builds a sandbox it resolves each declared input through the
-workspace, copies it into `inputs/` and records origin plus sha256 in
-`inputs.lock.json`. Because resolution already knows the workspace root, the same
-code migrates legacy inputs; no separate "where did this come from" heuristic is
-needed. Symlinks are resolved before copying; linked files are copied by content.
+Environment model: exactly one definition of a healthy environment — the EnvironmentStore
+generation lock (`operon/environment_store/service.py`), surfaced as
+`environment.lock.json`. The existing `data/environments/<name>` venv plus `receipt.json`
+becomes a compatibility adapter, not a second model. A capsule may reference several locks;
+each step names its own. A lock records interpreter id and build sha256, python tag, the
+full dependency fingerprint (name, version, wheel sha256) and resource shas; a lock that
+only names a python tag is rejected at execution time.
 
-## Operator slicing
+Interpreters come from the signed manifest and are unpacked read-only; `uv` is never used
+on a runtime code path (development-only tooling is out of scope). Reusing
+`environment_store/acquisition.py` for lock generation is allowed, but the actual install
+must verify the signed entry and sha256; a manifest-less `uv` install path is a CF-22
+failure. The asset store is read-only after materialisation (POSIX `chmod -R a-w`; Windows
+read-only attribute plus ACL deny-write); `.pth`, `sitecustomize.py`, `usercustomize.py`
+outside declared `exec_bits` are fatal (`asset_untrusted_content`).
 
-The frozen graph determines which operator packages are needed. The builder copies
-only those packages from the installed library into `operators/`, plus their
-sidecars and plugin metadata, recording every file's sha256 in `plugin.lock.json`.
-The library release stays authoritative; the sandbox pins a slice of it.
+Quotas and retention: defaults are a per-workspace byte and inode cap, a global asset-store
+cap, a low-water mark that triggers GC, and a hard precheck before any build or install.
+Running and pinned sandboxes are never collected; completed capsules default to "keep
+pinned plus the last N (N=20)" and are configurable. ENOSPC fails a build with an
+actionable error, never a partial capsule.
 
-## Environment management stays in the application
+## 11. Single-step execution
 
-The application owns the environment lifecycle; the sandbox only consumes a
-frozen snapshot of it. Concretely the application:
+Normative: `protocols/SLOT-ABI-v1.md`.
 
-- maintains the environment catalog and the declared platform limits;
-- installs and prepares environments (`prepare`), including dependency wheels and
-  managed resources, and reports per-item readiness;
-- checks environments (`check`/`verify`) before a task is submitted, and repairs
-  or re-preps them when the check fails;
-- records the resulting environment state in its registry and exposes it through
-  the platform API/MCP surface;
-- hands the resolved environment path (or remote equivalent) to the executor.
+The slot never lives inside the capsule and never injects application code into it.
 
-An executor never installs environments and never edits the catalog. If a
-sandbox requires an environment that is not ready, the application prepares it
-before submission; the receipt then records `environment: ready` and the executor
-starts with the frozen snapshot. Restoring a capsule asks the application to
-rebuild the environment from `environment.json` first, then resumes the sandbox.
-### Plugin lock and the provisioning recipe
+1. Read `manifest.json` and `graph.json`, resolve the step's operator, lock and platform.
+2. Verify the capsule (section 7), then materialize the environment from the asset store;
+   missing entries fail fast with `needs_assets`.
+3. The step entry point is a standalone `slot_main.py` that imports only the standard
+   library, `operon_slot` and the slot's `sdk/` (`operon_sdk` plus its `src.*`/`operon.*`
+   shims); the slot refuses a step unless its `sdk/` tree hash equals
+   `manifest.sdk.required_sdk_sha256`, and must pass its ABI test in a clean environment
+   with no application `src/` on `sys.path`.
+4. Extract the operator sources to a temporary work directory; provide `params/<step>/`
+   and inputs (Reader inputs and upstream outputs).
+5. Execute in the slot's isolated interpreter; import audit applies (SLOT-ABI-v1 §2).
+6. Write outputs, `result.json`, `memory.json`; compute `step_sha256` over the declared
+   outputs and append a receipt line with `output_sha256 = step_sha256`, `tree_sha256`
+   checkpoint and the advanced cursor.
+7. A failed step records `failed` and stops the run.
 
-`plugin_lock` (graph and task metadata) pins each operator's implementation
-identity, `{operator: pin}`, so the executor resolves the same plugin code that
-produced the graph. It is not a description of environments, dependencies or
-resources, and it must not point at machine-local paths.
+Progress is written at step start and step end, atomically. The slot's `sdk/` is loaded
+read-only inside the operator subprocess only; the application supervisor never imports
+capsule content, and a capsule never supplies SDK code.
 
-A capsule that may run on another machine therefore records one self-contained
-provisioning recipe, `environment.json`, produced from what the application
-actually did when it prepared the environment:
+## 12. Resume and cancel
+
+- On startup a `running` receipt becomes `interrupted`. Verify the anchor head
+  (`tree_sha256`, `head_seq`) before resuming.
+- Resume from the longest consistently verified prefix; only `unverified` steps re-run.
+  A step whose `output_sha256` still matches a recomputation of its declared outputs is
+  skipped; a mismatch is a `capsule_content_violation`, not a silent rerun.
+- Before re-running, rebuild step memory from `params/` and `memory.json`. Runtime caches
+  and artifacts are not in `memory.json`, so a resumed capsule replays from a step
+  boundary, never mid-step; operators with non-idempotent external effects must declare
+  them.
+- Cancellation: only the lease holder writes `cancelled`. A local cancel asks the remote
+  holder to cancel; if the remote is unreachable, local writes `cancel_requested` (never
+  `cancelled`) and reconciles on the next contact.
+
+## 13. Remote execution
+
+Normative: `protocols/REMOTE-CAPSULE-v1.md`.
+
+The remote needs the same slot implementation, writable asset storage and capsule storage.
+It does not need the operator library or a workspace.
+
+1. Handshake: `{protocol_major, capsule_schema, slot_abi, required_sdk_sha256,
+   app_version, capsule_id, plan_sha256, archive_sha256, size, entries,
+   required_assets[], expires_at}`; the remote answers `ready`, `needs_assets`,
+   `needs_slot` or `incompatible`. It never imports SDK code from the capsule.
+2. Reservation: `{token_id, capsule_id, plan_sha256, archive_sha256, size, max_segments,
+   chunk_plan, expires_at, session_binding}`, single-use, TTL ≤ 10 min, bound to the capsule
+   sha and byte length, compared in constant time and never logged; staging paths stay
+   server-side.
+3. Transfer (ADAPTIVE-TRANSFER-v1): probe a 1 MiB sample; single stream if `size < 8 MiB`
+   or probe rate < 4 MiB/s or RTT > 200 ms; otherwise
+   `segments = clamp(ceil(size / 64 MiB), 2, 8)` and `chunk = ceil(size / segments)`.
+   Every segment is sha256-verified; the assembly is verified by `archive_sha256`; only a
+   failing segment is re-fetched. One adaptation rule: sample each open segment every 2 s,
+   restart the plan when measured throughput deviates by more than 30% or a segment stalls,
+   resume verified ranges with HTTP `Range`/offset and requeue only the unverified tail.
+   A whole-archive single JSON message is forbidden (128 MiB limit applies to JSON control
+   messages only).
+4. Safe extraction: reject absolute paths, `..`, symlinks, hard links, device nodes, setuid
+   bits and PAX overrides; enforce compressed and expanded limits before writing; extract
+   into `tmp/<token_id>/` and rename atomically.
+5. Execution: the remote executor holds the lease and is the single writer of the receipt.
+   Every line carries the epoch; the local side only reads during execution. A local cancel
+   is a request to the holder, never a write.
+6. Return: completed or cancelled capsules return through the same reservation flow and
+   replace the local copy atomically; the sender verifies the returned plan digest.
+7. Asset sync: the sender pushes missing entries by sha256, or the remote resolves them
+   from its own signed manifest; a capsule never supplies a URL for an asset.
+
+## 14. Install, upgrade, uninstall
+
+- Versions follow one rule everywhere: `versions/<APP_VERSION>-<sha12>`; the Python
+  resolver in `operon/installation.py` is aligned in M2.5 (it currently accepts
+  `versions/<version>`).
+- Install and upgrade write the new tree, validate it, then switch `current`; the previous
+  tree is retained for rollback and pinned while a slot runs from it. A receipt-less 5.x
+  tree is retained rather than deleted, so a failed upgrade leaves a runnable app
+  (`installer/InstallEngine.cs`, commits `0f763392e`, `adf1f9d30`).
+- The workspace migration (`data/workspace` → sibling of `APP_ROOT`) is versioned:
+  pre-migration backup, migration marker, retry-safe move, and rollback on failure; it is
+  covered by TC-DSK-072 and is a 6.0.0 gate. The resolver change is part of M2.5: the installer
+writes `workspace` into the receipt, `operon/installation.py` reads it, and the current
+"must be inside the app root" rejection (`operon/installation.py:317-318`) is removed in the
+same change; editing the installer alone is a no-op (audit-code 2026-12-10, P0).
+- A capsule whose `SANDBOX_SCHEMA` is newer than the shell is refused with an explicit
+  error; the shell never silently downgrades.
+- Uninstall removes `APP_ROOT` and its receipt by default and keeps `workspace/` and
+  `Operon-assets/`. Environments are migrated out before any version tree is cleaned
+  (`installer/InstallEngine.cs:818` must run before `:796`, audit-code 2026-12-10 P1-6). Library, environments, asset contents and capsules are removed only by
+  explicit purge flags. Capsule receipts live inside the capsule, so uninstalling cannot
+  strand recovery metadata. F5 restore (`POST /api/v1/libraries/restore`) is a 6.0.0
+  requirement. Contract (M2.5): body `{library_id?, version?}`; 200
+  `{restored: true, library_id, version, base_zip_sha256}`; `library_not_found` 404,
+  `base_zip_missing` 409, `restore_failed` 500; the swap is atomic and never touches
+  environments; TC-DSK-082 turns green only through this route.
+- Library release policy is decision D2 (section 22).
+
+## 15. Operator library distribution
+
+- A release is a sha256-pinned archive published on its own cadence, declaring
+  `requires: {slot_abi, sandbox_schema, platforms, python_tags, sdk_generation}`.
+- The shell lists available releases through the app proxy and mirrors, filters by host
+  platform tag, verifies sha256 and installs the chosen release into `data/library`,
+  recording provenance. Switching the active library never touches capsules.
+- Whether the installer payload embeds a base library is decision D2; the current 6.0
+  payload does embed one.
+
+## 16. Capability parity
+
+One capability registry is the single source of truth. It ships as
+`capabilities/index.json` (required keys: `id`, `title`, `scope`, `args`, `errors`,
+`http`, `cli`, `mcp`, `ui`, `idempotent`) with a JSON schema at
+`capabilities/index.schema.json`; a capability without all four adapter bindings fails
+the parity test. The registry is the single source of truth:
 
 ```json
-{
-  "schema": "operon.sandbox.environment.v1",
-  "name": "proteinmpnn",
-  "platform": "win32-x64",
-  "plugin": {"operator": "antibody_cdr_redesign", "pin": "sha256:..."},
-  "runtime": {"python": "3.11", "installers": [{"manager": "pip", "url": "...", "sha256": "..."}]},
-  "dependencies": [
-    {"manager": "pip", "requirement": "torch==2.3.1", "urls": ["https://...", "https://mirror/..."], "sha256": "..."}
-  ],
-  "resources": [
-    {"name": "v_48_020.pt", "urls": ["https://..."], "sha256": "...", "dest": "vanilla_model_weights/"}
-  ],
-  "activate": {"env": {"OPERON_ENV": "proteinmpnn"}, "path_prepend": ["<env>"]},
-  "checks": [{"command": ["python", "-c", "import torch"], "expect_exit": 0}],
-  "provenance": {"app_version": "6.0.0", "library_code": "d3468ba5...", "environment_config": "..."}
-}
+{"id": "sandbox.create", "args": ["graph", "input_root"],
+ "scope": "workspace", "errors": ["invalid_graph", "input_outside_root"],
+ "idempotency": "none", "versions": {"min_shell": "6.0.0"},
+ "http": {"method": "POST", "path": "/api/v1/sandboxes"},
+ "cli": ["sandbox", "create"], "mcp": "operon_sandbox_create", "ui": "workspace/sandbox"}
 ```
 
-Every artifact carries at least one concrete URL and a sha256, plus mirror URLs
-in priority order; the order in which the application tried them is recorded.
-There is no abstract "link" object: a resource is copied into the capsule,
-downloaded from a recorded URL into the sandbox, or exposed as a read-only
-external path or URL, and the recipe says which.
+Business logic lives in the service layer; HTTP, CLI, MCP and UI are thin adapters for the
+same ids. The registry includes assets (`/api/v1/assets/*`, `operon_assets_*`) and keeps
+the compute scheduler under `/api/pool`. `tests/test_capability_parity.py` is an M4
+deliverable: it asserts every capability exists with identical arguments on every
+applicable entry, runs a smoke call per entry and includes unauthorized negative cases.
+Missing entries are recorded in the registry rather than discovered by users.
 
-### The independent sandbox runner
+## 17. Isolation and the CF guard set
 
-Capsules are executed by a separate runner, `operon-sandbox-runner`, that
-implements the stable `operon.sandbox.v1` protocol: unpack the capsule, provision
-the environment from `environment.json`, run the frozen graph, write receipts,
-expose resources, and stop on request. The runner is versioned on its own. The
-application, operator library and environment configuration may keep moving, and
-a capsule from 6.0.0 still runs because the protocol and recipe are frozen in
-the capsule. The runner installs dependencies and resources inside its sandbox
-root, so nothing leaks into the host; plugins read those files through the
-exposed paths or links rather than through the application.
+- L1 (6.0.0): isolated interpreter, sanitized environment variables, sandbox working
+  directory, no inherited application state. **L1 is not a security boundary against
+  untrusted capsules.**
+- L2 (required before multi-tenant remotes, M5 gate): OS sandbox (Windows AppContainer /
+  job object, Linux namespaces) with deny-by-default filesystem and network permissions,
+  or a dedicated low-privilege account.
+- L3 (later): containers or dedicated remote executors behind the same capsule contract.
+- Remote hosts are single-tenant trusted infrastructure unless L2 is deployed; this must be
+  stated in the remote configuration and the UI.
 
-## Environment snapshot
+One CF set is normative for this document and for both test specs; `docs/design/
+test-spec-*.md` must map to these ids (no second numbering, no invented cases).
 
-`environment.json` is a snapshot, not a name:
-
-```json
-{
-  "schema": "operon.sandbox.environment.v1",
-  "name": "proteinmpnn",
-  "platform": "win32-x64",
-  "python": {"version": "3.11", "source": "managed", "path": "..."},
-  "dependencies": [{"requirement": "torch==2.4.1", "channel": "..."}],
-  "resources": [{"name": "proteinmpnn", "mode": "external",
-                 "path": "D:/...", "sha256": "..."}],
-  "created_at": "..."
-}
-```
-
-Resources are either `copy` (payload inside the capsule) or `external` (a path or
-URL plus sha256). External entries are reused only when the checksum matches;
-otherwise the restore path downloads them through the platform resource API.
-
-## Capsule
-
-```
-<task-id>.capsule.manifest.json
-<task-id>.capsule/
-  inputs.tar.gz
-  operators.tar.gz
-  environment.json
-  outputs.tar.gz        # only when retained
-```
-
-The manifest lists the schema version, platform, entry hashes and the original
-receipt digest. Compression is tar.gz, the universal format; the manifest records the codec so
-future formats stay readable. Capsule granularity is one graph run. Capsule creation compresses `inputs/` and
-`operators/` in place as specified; the sandbox tree may be deleted afterwards.
-
-## Output policy
-
-- Default: `outputs.retain: true`, outputs stay in the sandbox and are compressed
-  into the capsule.
-- `retain: false`: outputs are migrated to `outputs.migrate_to` before archiving,
-  and the capsule records that outputs were intentionally not retained.
-
-## Restore plugin
-
-A new application plugin consumes a capsule:
-
-1. verify the manifest schema and every entry hash;
-2. extract inputs and operators (optionally into a target workspace root);
-3. rebuild the environment from `environment.json` through the environment API,
-   reusing external resources whose sha256 matches and downloading the rest;
-4. regenerate `task.yaml`, `graph.json` and `params.json`;
-5. submit to a local or remote executor, then compare the new receipt's step
-   outputs with the capsule's manifest for reproducibility checks.
-
-Failure modes are explicit: hash mismatch, missing external resource, unknown
-schema version, unsupported platform. None of them silently degrade to "run
-anyway".
-
-## Local and remote parity
-
-The executor is the same component in both cases. Remote adds two operations:
-upload the sandbox (tar/rsync) and transport back `receipt.json` plus retained
-outputs. Remote cleanup removes only its own `code-*` trees and finished sandbox
-scratch, never `data/`.
-
-## Isolation levels
-
-| Level | Scope | When |
+| CF | Attack / failure | Gate |
 | --- | --- | --- |
-| L1 | Fixed sandbox root, cleaned child environment, receipt-only writes by contract | first milestone |
-| L2 | Windows AppContainer / Linux bwrap restricting writes to the sandbox root | follow-up |
-| L3 | Container or remote executor running the same capsule | later |
+| CF-1 | Tampered capsule (manifest/graph/operators/params/inputs changed) | M2 |
+| CF-2 | Unsigned or wrongly signed asset manifest | M1 |
+| CF-3 | Accept-token replay / second use | M5 |
+| CF-4 | Extraction attack (traversal, link, device, bomb) | M2/M5 |
+| CF-5 | Disk full / ENOSPC during download or materialization | M1 |
+| CF-6 | Crash and resume from a verified prefix | M3 |
+| CF-7 | Split-brain write by a stale epoch | M3 |
+| CF-8 | Asset pollution (`.pth`, `sitecustomize`, undeclared exec bits) | M1 |
+| CF-9 | Silent downgrade of a schema or an asset | M1 |
+| CF-10 | Revoked key or revoked artifact | M1 |
+| CF-11 | `link` resource escaping its approved root | M1 |
+| CF-12 | Quota exhaustion (workspace, asset store, inodes) | M1 |
+| CF-13 | Forged identity record or capsule plan swap | M2 |
+| CF-14 | Forged receipt / cross-domain resume without anchor | M3 |
+| CF-15 | Kill between `effect_begin` and `effect_committed` | M3 |
+| CF-16 | Two writers with the same token, one restored copy | M3 |
+| CF-17 | Remote extraction matrix (100k entries, 10 GiB decoded from 10 MiB) | M5 |
+| CF-18 | Manifest replay, expired manifest, unknown key, duplicate-key JSON | M1 |
+| CF-19 | `sitecustomize.py`/`.pth` written by step 1 mutating step 2 | M1/M3 |
+| CF-20 | Uninstall/purge with a running slot and a pinned sandbox | M4 |
+| CF-21 | Install from locked constraints; tampered manifest rejected | M1 |
+| CF-22 | Any runtime path that invokes `uv` or network installs | M1 |
 
-## Compatibility
+Each CF test runs from a fixture in `tests/fixtures/protocols/`, asserts its exact error
+code, and asserts no partial tree remains. A milestone passes only when its CF subset is
+green; the subset mapping is repeated in section 19.
 
-- 6.0 installations keep `data/{library,environments,workspace,logs}`; sandboxes
-  live under `data/workspace/sandboxes/` by default.
-- Existing jobs remain readable; the new layout is additive.
-- Capsule schema is versioned independently of the application version.
+## 18. Compatibility matrix
 
-## Milestones
+| Local | Remote / capsule | Result |
+| --- | --- | --- |
+| slot_abi 1, schema 1, remote 1 | same three majors, assets ready | Accept |
+| same majors | assets missing | `needs_assets`; sync or remote fetch |
+| same majors | no slot for the required SDK/ABI | `needs_slot`; the tree is too old |
+| any major differs | — | Refuse and name which side must upgrade |
+| app version differs | three majors equal | Accept; warn; record `executed_by` |
+| app build differs, three majors equal, strict deployment | — | Reject unless `require_exact_build` is off |
+| capsule schema newer than shell | — | Refuse; no silent downgrade |
+| asset manifest `seq` below floor | — | `manifest_stale`; refresh the manifest |
 
-1. M1: sandbox builder (inputs, operator slice, environment snapshot) and receipt
-   protocol; application reads receipts for new runs.
-2. M2: output policy and capsule creation, manifest and hashes.
-3. M3: restore plugin (verify, extract, environment rebuild, resubmit).
-4. M4: remote transport and remote executor parity.
-5. M5: L2 isolation and retention quotas.
+## 19. Milestones
 
-## Acceptance tests
+**M0 freeze (no code).** Sign this document at revision 2.4 and the five protocols:
+CAPSULE-MANIFEST-v1, RECEIPT-STATE-v1, SLOT-ABI-v1, REMOTE-CAPSULE-v1,
+ASSET-MANIFEST-v1. Gate: all five signed; this file and the protocols agree (the audit
+checks the digests table, the plan format, the naming and the CF table); the release
+branch has no pending schema change.
 
-- T1: delete the source workspace after building; the sandbox still runs.
-- T2: kill the executor mid-run; the application recovers state from the receipt.
-- T3: capsule restored on a clean machine produces identical output hashes.
-- T4: external resource with matching sha256 is reused; a mismatched one is refused
-  and re-downloaded through the platform.
-- T5: `retain:false` migrates outputs out and the capsule records it.
-- T6: remote round trip yields the same receipt states as local.
-- T7: repeated polling never starts a second execution.
-- T8: sandbox paths with spaces and non-ASCII characters work end to end.
+**M1-0 gate (added 2.4).** `python scripts/check_protocol_status.py` must print PASS: the
+five protocol files, `docs/design/protocols/freeze.json` and `PROTOCOL-STATUS.md` agree on
+version 2.4 and on one sha256 per file. Any drift stops M1; the 2.2/2.4 mismatch in this
+round is exactly what the gate prevents.
 
-## Decisions recorded
+**6.0.0 = M0 + M1 + M2 + M2.5.**
 
-- Sandbox root: `<stable root>/data/sandboxes/<task-id>/` (user decision, 2026-12-10).
-- Capsule codec: tar.gz, one universal format for local and remote (user decision).
-- Granularity: one sandbox per graph run (user decision).
-- Release train: the 6.0.0 line; no separate 6.1 branch. Implementation ships in
-  6.0.x patches on top of this baseline.
+1. **M1 assets and locks.** The existing locks stay as they are until M1 converges them:
+   `environment_store/service.py:40,122` and `packages.py:79` hold store/prepare/package
+   locks, interpreters still use `operon/environments.py`, and the remote lane uses
+   `flock .../environment.lock` (`provision.py:695`). "Single model" means the
+   `environment.lock.json` contract, not that one mutex exists today. `operon/assets/{manifest,index,download,interpreter,lock,
+   materialize}.py`, signed manifest and keyring, floor/revocation, quotas/GC, interpreter
+   from the signed manifest (no `uv`), environment lock as the single model, layout move
+   (asset store outside `APP_ROOT`, `versions/<ver>-<sha12>` resolver), keyring/first-run
+   packaging. Gate: CF-2, CF-5, CF-8, CF-9, CF-10, CF-11, CF-12, CF-18, CF-19 (asset
+   half), CF-21, CF-22; `tests/test_version_consistency.py` covers five protocol values;
+   `scripts/build_sdk_slice.py` and slot packaging land here.
+2. **M2 capsule builder.** `manifest.json` + `graph.json` + `environment.lock.json`,
+   operator slicing, input migration with sha256, platform declarations in the manifest
+   schema, safe archive and extractor, identity record and `sbx1_` id. Gate: CF-1, CF-4
+   (local), CF-13.
+3. **M2.5 desktop shell integration and installer.** `POST /api/v1/libraries/restore`
+   (F5), `versions/<ver>-<sha12>` resolver alignment, workspace sibling migration with
+   rollback, stock 5.12.67 non-destructive upgrade, `--keep-data` semantics, capability
+   registry entries for assets and restore. Gate: TC-DSK-072, F1/F2/F3/F5 green; F2b on
+   stock 5.12.67 no longer destroys the old tree; release-guard re-run.
+
+Milestone M2.5 is the 6.0.0 release gate: F1 resource/dependency install, F2 upgrade and
+rollback, F3 operator install, F5 restore. F4 remote execution and F6 are 6.0.1 gates and
+must be red, not silently skipped, at 6.0.0.
+
+**6.0.1 = M3 + M4 + M5 deltas.**
+
+4. **M3 slot and receipt.** `slot_main.py`, `operon_slot/`, slot manifest
+   (`slot_abi`, `slot_version`, `sdk_version`, `sdk_tree_sha256`, `shim_roots`), SDK slice
+   consumed read-only, pre-execution verification, import audit, lease/fencing,
+   `events.log` chain and anchor CAS, resume longest prefix, cancel. Gate: CF-6, CF-7,
+   CF-14, CF-15, CF-16, CF-19 (step half).
+5. **M4 local shell and remote prep.** Capability registry plus parity test, UI entries,
+   uninstall rules and pinned sandbox protection, F5 integration test. Gate: CF-20, F5
+   end-to-end, capability parity.
+6. **M5 remote execution.** Handshake, reservation, adaptive transfer, safe extraction,
+   asset sync, L2 isolation, receipt anchoring, F4. Gate: CF-3, CF-17, all remaining CF.
+
+## 20. Acceptance tests
+
+- A capsule built on machine A runs on machine B with no operator library installed.
+- Killing the slot mid-step and restarting resumes from the last verified digest; a
+  tampered step is detected and marked, never silently rerun.
+- Cancelling a remote run returns the capsule and leaves a resumable receipt.
+- Missing asset entries fail fast with `needs_assets`; sync then succeeds.
+- A platform-limited step fails with `unsupported_platform` on Windows and runs on a Linux
+  remote.
+- Capability parity passes for every registered capability.
+- CF-1…CF-22 pass per milestone gate (section 19), with `tests/fixtures/protocols/`.
+- The 6.0.0 release gate (F1/F2/F3/F5) is green before the release branch is cut.
+
+## 21. Deferred
+
+- OS-level isolation for local runs (L2/L3).
+- Multi-host scheduling and slot federation.
+- Parallel lanes beyond the adaptive transfer plan; multiplexing several capsules over one
+  connection.
+- Signed receipt headers/anchors beyond the M3/M5 minimum.
+- `sandbox export --embed-sdk` (deleted in 2.4; the slot owns the SDK).
+
+## 22. Decisions
+
+- D1 Asset store location (resolved 2.4): `Operon-assets/` next to `APP_ROOT`; survives
+  uninstall; name "pool" reserved for the compute scheduler.
+- D2 Library bundling: keep a base library inside the 6.0 payload (current behaviour) or
+  ship the shell only and install the library from a signed release on first run.
+- D3 Slot set: which ABI majors an installation must bundle at 6.0.0 (proposed: latest
+  minor of every supported major, at least ABI 1).
+- D4 Remote trust: accept single-tenant trusted remotes without L2 for 6.0.0, with L2 as
+  the M5 gate for enabling untrusted tenants.
+- D5 Default quotas: per-workspace 50 GB soft / 60 GB hard, global 200 GB, keep pinned plus
+  last 20 completed capsules.
+- D6 Protocol freeze (resolved 2.4): five protocols — CAPSULE-MANIFEST-v1,
+  RECEIPT-STATE-v1, SLOT-ABI-v1, REMOTE-CAPSULE-v1, ASSET-MANIFEST-v1 — are the first M1
+  deliverable (M0). Recommendation: approve at revision 2.4; capsule/asset code waits.
+- D7 SDK slice (superseded by D11).
+- D8 Asset store naming (resolved 2.4): store `Operon-assets/`, HTTP `assets`, MCP
+  `operon_assets_*`; compute scheduler keeps `/api/pool` and `operon_pool_*`.
+- D9 Signing dependency (resolved): `cryptography` enters runtime dependencies and
+  constraints files; version-consistency and release-guard cover keyring and floor.
+- D10 Transfer (resolved): adaptive segmented transfer per REMOTE-CAPSULE-v1 §3; segment
+  count formula in section 13; no whole-archive JSON message.
+- D11 SDK ownership (decided): slot-owned. `slots/<slot_abi>/<slot_version>/sdk/` holds a
+  frozen `operon_sdk/` plus compatibility shims for `src.core`, `src.core.forms`,
+  `src.task.step.base`, `src.task.context`, `operon.*`; `sdk/manifest.json` carries
+  `slot_abi`, `slot_version`, `sdk_version`, `sdk_tree_sha256`, `shim_roots`,
+  `files[{path, sha256}]`. Capsules never carry the SDK; `manifest.json` declares
+  `sdk.required_sdk_sha256`.
+- D12 Path precedence (decided): inside a step process `<slot>/sdk` precedes every
+  application path on `sys.path`; the application supervisor never imports capsule content.
+- D13 ABI source of truth (resolved 2.4): `manifest.json.slots[]` is normative; `steps[]`
+  reference `operator`, never an ABI literal; `graph.json` is the only graph structure.
+- D14 Capsule-carried SDK (deleted 2.4): no `--embed-sdk` variant; long-term replay uses
+  the archived slot and its own `sdk/` from the asset store.
+- D15 Release scope (decided 2.4, needs the owner's signature): 6.0.0 = M0+M1+M2+M2.5
+  (F1/F2/F3/F5); 6.0.1 = M3+M4 (+F4/F6); M5 = remote execution.
+- D16 Workspace relocation (decided 2.4): workspace is a sibling of `APP_ROOT`; existing
+  `data/workspace` is moved by the installer with backup, marker, retry and rollback
+  (TC-DSK-072), never silently.
+- D17 Archive tests (decided 2.4): `tests/test_archive_extraction.py:38-45,:58-75` assert
+  the opposite of CAPSULE-MANIFEST-v1 §5; they must be rewritten as CF-4 fixtures (red
+  until M2), not left green.
+- D18 Tag policy (decided 2.4): `v6.0.0` was moved three times before this revision. A
+  final move is allowed only once at publish, recorded in the release notes; after that,
+  tags are immutable.

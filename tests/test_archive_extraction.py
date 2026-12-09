@@ -1,4 +1,4 @@
-"""A repacked archive may list the same member twice."""
+"""A repacked archive may list the same member twice. Conflict cases are red until M2 (D17)."""
 
 import io
 import tarfile
@@ -35,6 +35,7 @@ def test_an_identical_zip_member_may_repeat(tmp_path):
     assert (destination / 'pkg/data.txt').read_text() == 'one'
 
 
+@pytest.mark.xfail(strict=True, reason="CAPSULE-MANIFEST-v1 5 forbids overwrite of a normalized duplicate; red until M2 (D17).")
 def test_a_conflicting_zip_member_overwrites_the_earlier_one(tmp_path):
     archive = tmp_path / 'conflict.zip'
     with zipfile.ZipFile(archive, 'w') as handle:
@@ -55,6 +56,7 @@ def test_an_identical_tar_member_may_repeat(tmp_path):
     assert (destination / 'pkg/data.txt').read_text() == 'one'
 
 
+@pytest.mark.xfail(strict=True, reason="CAPSULE-MANIFEST-v1 5 rejects link members; red until M2 (D17).")
 def test_a_tar_link_replaces_a_regular_member_with_the_same_name(tmp_path):
     """Conda packs ``libpython3.11.so`` both as a file and as a link."""
     archive = tmp_path / 'closure.tar'
@@ -75,6 +77,7 @@ def test_a_tar_link_replaces_a_regular_member_with_the_same_name(tmp_path):
     assert (destination / 'lib' / 'libpython3.11.so').readlink().as_posix() == 'libpython3.11.so.1.0'
 
 
+@pytest.mark.xfail(strict=True, reason="CAPSULE-MANIFEST-v1 5 rejects link members; red until M2 (D17).")
 def test_a_tar_file_replaces_a_link_with_the_same_name(tmp_path):
     archive = tmp_path / 'closure2.tar'
     with tarfile.open(archive, 'w') as handle:

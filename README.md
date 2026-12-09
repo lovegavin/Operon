@@ -7,7 +7,7 @@ language; an agent composes it from validated operators, Operon checks it before
 anything runs, and the same engine records what produced each result. Context
 goes to the steps in play, not to the catalogue.
 
-Operon Studio 5.11.2 · Operator Library 2.1.3 · Apache-2.0
+Operon Studio 6.0.0 · Operator Library 2.1.3 · Apache-2.0
 
 [中文说明](README.zh.md) · [中文快速开始](QUICKSTART.zh.md) · [Quick start](QUICKSTART.md) · [Documentation](docs/README.md) · [Releases](https://github.com/lovegavin/Operon/releases) · [License](LICENSE)
 
@@ -81,7 +81,7 @@ operators in play.
 Verify any installation:
 
 ```text
-operon --version        # Operon 5.11.2
+operon --version        # Operon 6.0.0
 operon capabilities     # API version, protocol version and capability list
 operon registry check   # operator, Reader, package and route counts for this library
 ```
