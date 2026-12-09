@@ -1,0 +1,6 @@
+{
+  "id": "CF-8",
+  "scenario": "pth-file-in-archive",
+  "expected_error": "asset_untrusted_content",
+  "milestone": "M1"
+}

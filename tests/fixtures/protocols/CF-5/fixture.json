@@ -1,0 +1,6 @@
+{
+  "id": "CF-5",
+  "scenario": "disk-full-during-extraction",
+  "expected_error": "asset_quota_exceeded",
+  "milestone": "M1"
+}

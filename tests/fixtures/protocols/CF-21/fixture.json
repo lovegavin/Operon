@@ -1,0 +1,6 @@
+{
+  "id": "CF-21",
+  "scenario": "tampered-asset-manifest",
+  "expected_error": "manifest_signature_invalid",
+  "milestone": "M1"
+}

@@ -43,6 +43,26 @@ def read_manifest_version(path: Path) -> str:
     return str(version)
 
 
+def read_protocol_status(root: Path) -> tuple[str, list[str]]:
+    protocols = root / "docs" / "design" / "protocols"
+    status = (protocols / "PROTOCOL-STATUS.md").read_text(encoding="utf-8")
+    match = re.search(r"Freeze version: \*\*([^*]+)\*\*", status)
+    if not match:
+        raise SystemExit("PROTOCOL-STATUS.md does not declare a freeze version")
+    version = match.group(1)
+    problems: list[str] = []
+    files = sorted(protocols.glob("*-v1.md"))
+    if len(files) != 5:
+        problems.append(f"expected five frozen protocols, found {len(files)}")
+    for path in files:
+        if f"Status: frozen at {version}" not in path.read_text(encoding="utf-8")[:400]:
+            problems.append(f"{path.name} is not frozen at {version}")
+    design = root / "docs" / "design" / "sandbox-capsule.md"
+    if f"Status: revision {version}" not in design.read_text(encoding="utf-8")[:600]:
+        problems.append("sandbox-capsule.md is not at the frozen revision")
+    return version, problems
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', default=Path(__file__).resolve().parent.parent)
@@ -64,6 +84,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f'version mismatch: pyproject.toml={declared} ' + ' '.join(mismatched))
         return 1
     print(f'version consistent: {declared} ({", ".join(name for name, _ in sources)})')
+    protocol_version, problems = read_protocol_status(root)
+    if problems:
+        print('protocol mismatch: ' + '; '.join(problems))
+        return 1
+    print(f'protocols consistent: {protocol_version} (5 frozen)')
     return 0
 
 

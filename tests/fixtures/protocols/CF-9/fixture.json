@@ -1,0 +1,6 @@
+{
+  "id": "CF-9",
+  "scenario": "stale-manifest-floor",
+  "expected_error": "manifest_stale",
+  "milestone": "M1"
+}

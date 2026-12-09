@@ -1,0 +1,6 @@
+{
+  "id": "CF-22",
+  "scenario": "uv-interpreter-request",
+  "expected_error": "asset_uv_forbidden",
+  "milestone": "M1"
+}

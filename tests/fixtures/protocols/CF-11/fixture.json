@@ -1,0 +1,6 @@
+{
+  "id": "CF-11",
+  "scenario": "asset-link-escape",
+  "expected_error": "asset_link_escape",
+  "milestone": "M1"
+}

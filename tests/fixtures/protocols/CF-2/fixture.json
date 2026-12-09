@@ -1,0 +1,6 @@
+{
+  "id": "CF-2",
+  "scenario": "unsigned-or-wrong-signature-manifest",
+  "expected_error": "manifest_signature_invalid",
+  "milestone": "M1"
+}

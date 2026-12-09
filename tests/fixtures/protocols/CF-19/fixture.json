@@ -1,0 +1,6 @@
+{
+  "id": "CF-19",
+  "scenario": "sitecustomize-in-archive",
+  "expected_error": "asset_untrusted_content",
+  "milestone": "M1"
+}

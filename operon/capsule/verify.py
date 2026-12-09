@@ -1,0 +1,64 @@
+"""Capsule verification (CAPSULE-MANIFEST-v1 section 4)."""
+
+import hashlib
+import json
+
+from operon.assets.canonical import canonical_bytes
+
+from .digest import plan_digest
+from .encoding import check_plan_encoding
+from .errors import (
+    CAPSULE_CONTENT_VIOLATION,
+    CAPSULE_IDENTITY_MISMATCH,
+    CAPSULE_MANIFEST_INVALID,
+    MANIFEST_DUPLICATE_KEY,
+    NEEDS_SLOT,
+    CapsuleError,
+)
+
+_FORBIDDEN_MANIFEST_KEYS = {
+    "capsule_id", "plan_sha256", "content_sha256", "archive_sha256", "tree_sha256",
+}
+
+
+def _strict_load(path: str) -> dict:
+    def _pairs(pairs):
+        seen = set()
+        for key, _ in pairs:
+            if key in seen:
+                raise CapsuleError(MANIFEST_DUPLICATE_KEY, f"duplicate key {key!r}")
+            seen.add(key)
+        return dict(pairs)
+
+    with open(path, "rb") as handle:
+        return json.load(handle, object_pairs_hook=_pairs)
+
+
+def verify_capsule(root: str, *, expected_plan_sha256: str | None = None,
+                   sdk_sha256: str | None = None,
+                   slot_sdk_sha256: str | None = None,
+                   trust: str = "built-local") -> dict:
+    """Recompute identity and enforce the manifest contract; fail closed."""
+    manifest_path = f"{root}/manifest.json"
+    manifest = _strict_load(manifest_path)
+    if manifest.get("schema") != "capsule-manifest/1":
+        raise CapsuleError(CAPSULE_MANIFEST_INVALID, "unsupported manifest schema")
+    for key in _FORBIDDEN_MANIFEST_KEYS:
+        if key in manifest:
+            raise CapsuleError(CAPSULE_MANIFEST_INVALID, f"manifest must not carry {key}")
+    check_plan_encoding(root)
+    recomputed = plan_digest(root)
+    if expected_plan_sha256 is not None and recomputed != expected_plan_sha256:
+        code = CAPSULE_CONTENT_VIOLATION if trust == "returned" else CAPSULE_IDENTITY_MISMATCH
+        raise CapsuleError(code, f"plan digest {recomputed} != {expected_plan_sha256}")
+    required_sdk = manifest.get("sdk", {}).get("required_sdk_sha256")
+    if sdk_sha256 and required_sdk and sdk_sha256 != required_sdk:
+        raise CapsuleError(NEEDS_SLOT, "slot SDK build does not match the capsule")
+    if slot_sdk_sha256 and required_sdk and slot_sdk_sha256 != required_sdk:
+        raise CapsuleError(NEEDS_SLOT, "slot presents a different SDK build")
+    return {
+        "capsule_id": f"sbx1_{recomputed}",
+        "plan_sha256": recomputed,
+        "manifest": manifest,
+        "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
+    }

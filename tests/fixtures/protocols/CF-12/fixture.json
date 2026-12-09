@@ -1,0 +1,6 @@
+{
+  "id": "CF-12",
+  "scenario": "quota-exceeded",
+  "expected_error": "asset_quota_exceeded",
+  "milestone": "M1"
+}

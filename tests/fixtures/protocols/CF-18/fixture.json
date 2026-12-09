@@ -1,0 +1,6 @@
+{
+  "id": "CF-18",
+  "scenario": "duplicate-json-key",
+  "expected_error": "asset_schema_invalid",
+  "milestone": "M1"
+}
