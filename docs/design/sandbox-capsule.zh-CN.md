@@ -6,6 +6,8 @@
 
 关联：docs/coverage/HANDOVER-2026-12-09.md（第 5、7 节）、docs/design/agent_working_notes.md。
 
+> 本文件是 `sandbox-capsule.md`（EN）的译本；2.4 之后先在 EN 落笔再同步 ZH，冲突以 EN 为准。
+
 ## 0. 范围
 
 应用（“壳”）包含 UI、HTTP、CLI、MCP 入口，算子库与池管理，沙箱回执与运行槽。算子库是独立产品、独立发版。胶囊是纯数据；运行槽在本地或远端执行它，不需要安装算子库。
@@ -119,25 +121,23 @@ sandboxes/<sandbox_id>/
   .operon/control.json   cancel_requested、epoch（只由应用写）
 ```
 
-`manifest.json` 字段：`schema`、`graph`、`steps[]`（`id`、`operator`、`slot_id`、`environment`、`platforms`、`params`）、`slot_refs`、`environments{lock_id: {name, python_tag, dependencies[], resources[], platforms}}`、`operator_release{name, version, sha256}`、`protocol{sandbox_schema, required_slot_abis[], required_sdk_sha256, remote_protocol, asset_manifest_seq}`、`assets{name: sha256}`、`created_at`。它不含自身哈希，也不含回执。SDK 不属于胶囊内容：随槽提供，胶囊只声明所需构建（第 7、11 节）。
+`manifest.json` 字段：`schema`、`graph`、`steps[]`（`id`、`operator`、`slot_id`、`environment`、`platforms`、`params`）、`slot_refs`、`environments{lock_id: {name, python_tag, dependencies[], resources[], platforms}}`、`operator_release{name, version, sha256}`、`protocol{sandbox_schema, remote_protocol, asset_manifest_seq}、`slots[{slot_abi, min_slot_version, platform}]`、`sdk{required_sdk_sha256, sdk_version}``、`assets{name: sha256}`、`created_at`。它不含自身哈希，也不含回执。SDK 不属于胶囊内容：随槽提供，胶囊只声明所需构建（第 7、11 节）。
 
 ## 7. 身份、回执、租约与恢复
 
-规范：`protocols/CAPSULE-MANIFEST-v1.md`（身份）与 `protocols/RECEIPT-STATE-v1.md`（事件、租约 epoch、恢复）。
+规范：`protocols/CAPSULE-MANIFEST-v1.md`（身份、五个摘要）与 `protocols/RECEIPT-STATE-v1.md`（事件、epoch、恢复）。
 
-身份在胶囊之外。应用按固定顺序对 `manifest.json`、`operators/`、`params/`、`inputs/` 计算 `plan_sha256`（排除 `runs/`、`tmp/`、`.operon/`，见 CAPSULE-PATH-v1）；`capsule_id = "sbx1_" + plan_sha256`。胶囊不存自己的期望哈希，自指死结消失。回传胶囊记录观测到的 `content_sha256`：仍等于 `plan_sha256` 时所有已记录哈希继续有效，否则以 `capsule_content_violation` 隔离，绝不静默改写身份。身份与信任记录（`local-built`/`imported`/`returned`/`repaired`）、`anchor.json`、`lease.json` 与本地回执分片位于 `<workspace>/.studio/capsules/<capsule_id>/`。
+身份在胶囊之外。应用按固定顺序对计划树计算 `plan_sha256`：`manifest.json` → `graph.json` → `environment.lock.json` → `params/` → `inputs/` → `operators/`（排除 `runs/`、`tmp/`、`.operon/`，见 CAPSULE-PATH-v1）；`capsule_id = "sbx1_" + plan_sha256`。胶囊不自带期望哈希，自指死结消失。回传胶囊记录观测到的 `content_sha256`：仍等于 `plan_sha256` 时既有哈希继续有效，否则以 `capsule_content_violation` 隔离，绝不静默改写身份。身份与信任记录（`trust` ∈ `built-local|imported|returned`）、`anchor.json`、`lease.json` 与本地回执分片位于 `<workspace>/.studio/capsules/<capsule_id>/`。
 
-校验发生在执行前：执行器在每一步前重算 `operators/`、`params/<step>/`、`inputs/<step>` 的计划摘要，不一致以 `capsule_identity_mismatch` 拒绝；同时校验槽的 `sdk/` 树哈希必须等于 `protocol.required_sdk_sha256`，否则 `needs_slot`。6.0.0 没有“每步树哈希”；进度与完成都是回执事件，唯一的执行哈希是 `result_sha256`（规范 `result.json` 载荷的 sha256，见 RECEIPT-STATE-v1）。2.1 版的 `HASH-COVERAGE-v1` 撤回。
+校验：执行器每一步前检查 `manifest.json`、`graph.json`、`environment.lock.json` 的 sha256 等于清单记录；`operators/` 与 `params/` 由逐文件摘要覆盖。缺失、摘要不符或出现清单未列出的文件 → `capsule_identity_mismatch`，失败，绝不运行未校验内容。路径安全（绝对路径、`..`、空字节）→ `capsule_path_rejected`，`locate` 返回 `null` 且不创建目录。拒绝符号链接（`input_link_rejected`）。槽的 `sdk/` 树哈希必须等于 `sdk.required_sdk_sha256`，否则 `needs_slot`。摘要不符 → `capsule_identity_mismatch`，绝不静默重写。`output_sha256` 是单个声明产物的 sha256；`output_sha256 = step_sha256` 是该步声明输出的 sha256；6.0.0 没有独立的每步树哈希。2.1 版 `HASH-COVERAGE-v1` 撤回。
 
-回执：`.operon/receipt/events.log`，追加式，每行一个事件，用 `prev_sha256` 串联；`control.json` 保存 `cancel_requested` 与当前 `epoch`。应用是唯一写者，槽通过执行器请求追加。事件：`capsule.initialized`、`run.queued`、`run.started|interrupted|resumed`、`step.started`、`step.finished|failed|skipped`、`run.cancelling|cancelled|failed|completed`、`capsule.returned`、`capsule.quarantined`、`capsule.repaired`、`capsule.pruned`，以及声明外部副作用时的 `effect.begin|committed`。
+回执：`.operon/receipt/events.log`，追加式，每行一个事件，用 `prev_sha256` 串联；`control.json` 保存 `cancel_requested` 与当前 `epoch`。应用是唯一写者，槽通过执行器请求追加。运行前事件 `run.queued|started` 带 `executed_by {app_version, slot_abi, slot_version, sdk_sha256}` 与 `run_id`；无法识别执行方 → `execution_identity_required`。阶段二运行事件 `run.completed|failed|cancelled|superseded`，`step_id: null`。步骤外部副作用用 `effect.begin|committed` 括起。
 
-租约与 fencing：每个 epoch 单写者。`anchor.json` 以 `(state, epoch, events_sha256)` 比较并推进 `epoch`，过期 epoch 不能再提交。持有者心跳；接管是显式迁移：冻结旧 epoch、校验链、把运行转为 `interrupted`。同一时刻最多一个活跃 epoch。
+租约与 fencing：每个 epoch 单写者。`anchor.json` 以 `(state, epoch, events_sha256, head_seq)` 比较并推进 `epoch`；`head_seq` 只接受 `prev_sha256` 指向已提交链头的事件。过期 epoch 不能再提交。持有者心跳；接管是显式迁移：冻结旧 epoch、校验链、把运行转为 `interrupted`。同一时刻最多一个活跃 epoch。
 
 状态：`initialized`、`queued`、`running`、`interrupted`、`waiting`、`cancelling`、`cancelled`、`failed`、`completed`、`quarantined`。
 
-恢复：从最长一致前缀继续；其后步骤标 `unverified` 并重跑，不删除，已验证步骤绝不因后面断裂而重跑。声明了外部副作用的步骤若停在 `effect.begin` 与 `effect.committed` 之间，绝不自动重放，必须显式 `resume_unsafe_effect`。取消：活跃 epoch 的执行器追加 `run.cancelling` 并保证其后不再出现 `step.finished`；本地取消向远端持有者发请求，远端不可达时应用只写 `cancel_requested`，绝不写 `cancelled`。
-
-`run.started` 记录 `executed_by {app_version, slot_abi, slot_version, sdk_sha256}`，审计可回答“谁跑了什么”。该链只证明内部一致性；外部锚点是 M5。
+恢复：从最长一致前缀继续；其后步骤标 `unverified` 并重跑，不删除；已验证步骤绝不因后面断裂而重跑。声明了外部副作用的步骤若停在 `effect.begin` 与 `effect.committed` 之间，绝不自动重放，必须显式 `resume_unsafe_effect`。取消：活跃 epoch 的执行器追加 `run.cancelling` 并保证其后不再出现 `step.finished`；本地取消向远端持有者发请求，远端不可达时应用只写 `cancel_requested`，绝不写 `cancelled`。
 
 ## 8. 输入迁移
 
@@ -180,7 +180,7 @@ sandboxes/<sandbox_id>/
 槽永远不在胶囊内，也不向胶囊注入应用代码。
 
 1. 读 `manifest.json`，解析该步的算子、锁与平台。
-2. 校验胶囊（第 7 节），再从资产仓库物化环境；缺条目立即失败。步骤入口是独立的 `slot_main.py`，只依赖标准库、`operon_slot` 与槽自带的 `sdk/`（`operon_sdk` 及其 `src.*`/`operon.*` shim）；槽在自身 `sdk/` 树哈希等于 `protocol.required_sdk_sha256` 前拒绝执行，且必须通过“干净环境、`sys.path` 无应用 `src/`”的 ABI 测试。
+2. 校验胶囊（第 7 节），再从资产仓库物化环境；缺条目立即失败。步骤入口是独立的 `slot_main.py`，只依赖标准库、`operon_slot` 与槽自带的 `sdk/`（`operon_sdk` 及其 `src.*`/`operon.*` shim）；槽在自身 `sdk/` 树哈希等于 `sdk.required_sdk_sha256` 前拒绝执行，且必须通过“干净环境、`sys.path` 无应用 `src/`”的 ABI 测试。
 3. 把算子源码解到临时工作目录。
 4. 提供 `params/<step>/` 与输入（Reader 输入及上游输出）。
 5. 在槽的隔离解释器中执行算子。
@@ -297,28 +297,21 @@ sandboxes/<sandbox_id>/
 
 ## 22. 待决事项
 
-- D1 池位置：`Operon-assets/` 与 `APP_ROOT` 同级（推荐），或 `%LOCALAPPDATA%\Operon\pool`；两者都需在卸载后保留。
-- D2 库内置：6.0 payload 继续内置 base library（现状），还是只发行壳、首次运行从签名发行版安装。
-- D3 槽集合：6.0.0 安装包必须携带哪些 ABI major（现提案：仍支持每个 major 的最高 minor，至少 ABI 1）。
-- D4 远端信任：6.0.0 是否接受未部署 L2 的单租户可信远端，把 L2 作为开放不可信租户的 M5 门禁。
-- D5 默认配额（提案）：保留 pin + 最近 20，单工作区软 50 GB / 硬 60 GB，全局 200 GB。
-- D6 M1 前冻结协议：把 CAPSULE-MANIFEST-v1、RECEIPT-STATE-v1、SLOT-ABI-v1、REMOTE-CAPSULE-v1 与 ASSET-MANIFEST-v1 作为 M1 第一交付物，并连同主文档第 2.4 版一起冻结（建议：是；触碰胶囊布局的代码等它们定稿）。
-
-### 已定事项（按版本）
-
-- D7 SDK 切片（被 D11 取代）：SDK 随槽发布，不随胶囊；“胶囊携带 sdk/”的原决定撤回，P0-01 由槽自带切片与 `src.*` shim 解决。
-- D8 资产仓库命名（已定）：离线资产仓库目录为 `Operon-assets/`，HTTP/MCP 命名空间为 `assets` 与 `operon_assets_*`；`/api/pool` 只保留给计算调度。
-- D9 签名依赖（已定）：`cryptography` 加入运行依赖与 constraints；版本一致性与发布 guard 覆盖 keyring 与 floor 文件。
-- D10 传输（已定）：按 REMOTE-CAPSULE-v1 第 3 节，在现有帧式 RPC 与 TransferStore 上做自适应分段传输；禁止整包单消息传输。
-- D11 SDK 归属（已定）：SDK 归槽。`slots/<slot_abi>/<slot_version>/sdk/` 放冻结的 `operon_sdk/` 与历史导入根的兼容 shim（`src.core`、`src.core.forms`、`src.task.step.base`、`src.task.context`、`operon.*`），`manifest.json` 记录 `slot_abi`、`slot_version`、`sdk_version`、`sdk_tree_sha256` 与 shim 根。胶囊绝不携带 SDK，只在 `manifest.json.protocol.required_sdk_sha256` 声明所需构建。库发行声明 `requires.sdk_generation`，其 CI 必须在无应用 `src/` 的 `sys.path` 下用该切片 import 全部算子。
-- D12 路径优先级（已定）：步骤进程内槽的 `sdk/shims` 优先于任何应用路径；应用监督进程绝不 import 胶囊内容。
-- D13 ABI 事实源（拟）：以 `manifest.json.protocol.required_slot_abis[]` 为准；`steps[]` 只引用 `slot_id`，不重复写 ABI 版本。
-- D15 发布范围（拟，待 owner 签署）：6.0.0 = M0+M1+M2+M2.5（F1/F2/F3/F5）；6.0.1 = M3+M4（含 F4/F6）；M5 = 远端执行。
-- D16 workspace 迁移（已定）：workspace 为 `APP_ROOT` 兄弟；现有 `data/workspace` 由安装器带备份、标记、重试与回滚迁移（TC-DSK-072），绝不静默。
-- D17 archive 测试（已定）：`tests/test_archive_extraction.py:38-45,:58-75` 断言与 CAPSULE-MANIFEST-v1 §5 相反，必须改写为 CF-4 夹具并在 M2 前保持 red（xfail），不得留绿。
-- D18 标签策略（已定）：本修订之前 `v6.0.0` 已被移动三次；发布时允许最后移动一次并记入 release notes，此后标签不可变。
-
-- D15 6.0.0 范围（已定）：M0–M4 = 6.0.0；远端胶囊执行（M5）在 6.0.1。
-- D16 workspace 迁移（已定）：`data/workspace` 迁到 `APP_ROOT` 兄弟目录，属于 M2.5，先探测、带回滚，不冻结进行中运行。
-- D17 工作流纳入门禁（已定）：`workflows_wrap`/`workflows_validate`/工具 `build` 不计入 6.0.0 门禁；T118 单步发布用于验收，工作流属 M7（6.1）。
-- D18 标签策略（已定）：6.0.0 与 library-v9.2.0 分别打 `v6.0.0`、`library-v9.2.0` 的 annotated 标签；已发布 tag 不移动，新提交只追加新 tag。
+- D1 资产仓库位置（2.4 已定）：`Operon-assets/` 与 `APP_ROOT` 同级，卸载后保留；“pool”只留给计算调度。
+- D2 库内置：6.0 payload 继续内置 base library（现状），或只发行壳、首次运行从签名发行版安装。
+- D3 槽集合：6.0.0 安装包必须携带哪些 ABI major（提案：每个受支持 major 的最高 minor，至少 ABI 1）。
+- D4 远端信任：6.0.0 接受未部署 L2 的单租户可信远端，L2 作为开放不可信租户的 M5 门禁。
+- D5 默认配额：单工作区软 50 GB / 硬 60 GB，全局 200 GB，保留 pinned + 最近 20 个已完成胶囊。
+- D6 协议冻结（2.4 已定）：五协议 CAPSULE-MANIFEST-v1、RECEIPT-STATE-v1、SLOT-ABI-v1、REMOTE-CAPSULE-v1、ASSET-MANIFEST-v1 是 M1 第一交付物（M0）；owner 对 2.4 的批准记录在 `protocols/APPROVAL-2.4.json`，内容一变即失效。
+- D7 SDK 切片（被 D11 取代）。
+- D8 资产仓库命名（2.4 已定）：目录 `Operon-assets/`，HTTP `assets`，MCP `operon_assets_*`；计算调度保留 `/api/pool` 与 `operon_pool_*`。
+- D9 签名依赖（已定）：`cryptography` 进运行依赖与 constraints；版本一致性与发布 guard 覆盖 keyring 与 floor。
+- D10 传输（已定）：按 REMOTE-CAPSULE-v1 §3 自适应分段，第 13 节分段公式，禁止整包单消息。
+- D11 SDK 归属（已定）：SDK 归槽。`slots/<slot_abi>/<slot_version>/sdk/` 放冻结 `operon_sdk/` 与 `src.*`/`operon.*` shim；`sdk/manifest.json` 记 `slot_abi`、`slot_version`、`sdk_version`、`sdk_tree_sha256`、`shim_roots`、`files[]`；胶囊只在 `sdk.required_sdk_sha256` 声明。
+- D12 路径优先级（已定）：步骤进程内 `<slot>/sdk` 先于应用路径；监督进程绝不 import 胶囊内容。
+- D13 ABI 事实源（2.4 已定）：`manifest.json.slots[]` 为准；`steps[]` 只引用 `operator`，不重复 ABI；`graph.json` 是唯一图结构。
+- D14 胶囊携带 SDK（2.4 删除）：无 `--embed-sdk`；长期重放用归档槽及其 `sdk/`。
+- D15 发布范围（2.4 已定，待 owner 签署）：6.0.0 = M0+M1+M2+M2.5（F1/F2/F3/F5）；6.0.1 = M3+M4（含 F4/F6）；M5 = 6.1.0 远端执行。
+- D16 workspace 迁移（2.4 已定）：workspace 为 `APP_ROOT` 兄弟；现有 `data/workspace` 由安装器带备份、标记、重试、回滚迁移（TC-DSK-072），绝不静默。
+- D17 archive 测试（2.4 已定）：`tests/test_archive_extraction.py:38-45,:58-75` 与 CAPSULE-MANIFEST-v1 §5 相反，须改写为 CF-4 夹具（M2 前保持红），不得留绿。
+- D18 标签策略（2.4 已定，owner 所有）：标签自即日起不可变；失败的 `v6.0.0`（7488644）是遗留，永不移动；6.0.0 发布用 owner 新定的标签并记入 release notes。

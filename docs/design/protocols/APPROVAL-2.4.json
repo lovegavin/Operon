@@ -1,0 +1,19 @@
+{
+  "approval_ref": "session message m05680 (owner approved D4 and D6)",
+  "approved_at": "2026-12-10",
+  "approved_by": "owner",
+  "decision": "approved",
+  "design_sha256": "57903ed608234ff9d9f1ea3a39bdf11b16a2c790abcdf1ec38b2bcb57f1072a5",
+  "protocols": {
+    "ASSET-MANIFEST-v1.md": "3ed218988f1902ee85c0cc2ccbd28c5d5bbddd463cfecdf09e75ae32a94fbcad",
+    "CAPSULE-MANIFEST-v1.md": "261cf19d94135b8e3c98b72d279b70ec97ca7715a430f3dce8b1a3786de05cc8",
+    "RECEIPT-STATE-v1.md": "3759ad5244e97bbc88495928bc0a63a6a491948d290b93b0711456f6d5b056c8",
+    "REMOTE-CAPSULE-v1.md": "95803df0b189ff223ba5641cceb14e04d8f9a10cdb4c6145121974c56e8ac03a",
+    "SLOT-ABI-v1.md": "9846b0870e2d316a5ccd51bc5fb05ed872445293dd03d8f59d9fb815de0aa00d"
+  },
+  "revision": "2.4",
+  "schema": "protocol-approval/1",
+  "editorial_revision": true,
+  "editorial_note": "Post-approval editorial fixes only: legacy identifiers `graph_sha256`, `required_slot_abis[]`, `sandbox.json` removed; no contract semantics changed.",
+  "recorded_at": "2026-12-09T20:06:01+00:00"
+}

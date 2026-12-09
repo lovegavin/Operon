@@ -353,9 +353,11 @@ milestone lands.
 
 ### 3.21.1 Network proxy (C-DSK-21)
 
+驱动：`scripts/drive_desktop_case.py --case <ID>`（M2.5 起，全部经平台接口；外部代理用固定测试端点 + 日志关键字）。
+
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-210 | C-DSK-21 | L2 | fresh install; no system proxy | 1) `PUT /api/v1/settings/network` `{proxy:{mode:"manual",http:"http://127.0.0.1:3128"}}`; 2) GET the same route; 3) start a platform download | PUT returns 200 with a config fingerprint; GET returns the manual endpoint; the download log names the proxy endpoint and no direct connection is made | response bodies; proxy log lines; download record | design §16 settings capability (`network.proxy`); `operon/rpc/network.py:158-243` | new `tests/test_network_proxy.py` |
+| TC-DSK-210 | C-DSK-21 | L2 | fresh install; no system proxy | 1) `PUT /api/v1/settings/network` `{proxy:{mode:"manual",http:"http://127.0.0.1:3128"}}`; 2) GET the same route; 3) start a platform download | PUT returns 200 with a config fingerprint; GET returns the manual endpoint; the download log names the proxy endpoint and no direct connection is made | response bodies; proxy log lines; download record | design §16 settings capability（`network.proxy` 尚未注册，M4 起；按 §2.4 记 planned）；`operon/rpc/network.py:158-243` | new `tests/test_network_proxy.py` |
 | TC-DSK-211 | C-DSK-21 | L2 | as 210 | 1) set a proxy with a wrong port; 2) trigger a download; 3) restart | the operation fails with a network error naming the endpoint; the app remains usable; the previous proxy is restored on restart | error body; restart config diff | `operon/rpc/network.py:121-147` | new |
 | TC-DSK-212 | C-DSK-21 | L2 | proxy set to manual | 1) switch to `system`; 2) inspect effective config | effective config is the system proxy; the manual fingerprint is cleared | GET body; environment of a download process | design §16 settings capability | new |
 | TC-DSK-213 | C-DSK-21 | L2 | proxy set | 1) restart the app; 2) inspect proxy state | settings persist and are applied before any network call | startup log; GET body | design §16 settings capability | new |

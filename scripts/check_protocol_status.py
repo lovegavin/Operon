@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""M1-0 gate: the five protocols, the design and PROTOCOL-STATUS.md agree on one freeze.
+"""M1-0 gate: five protocols, design and an owner approval agree on one freeze.
 
 Usage:
   python scripts/check_protocol_status.py          # verify (exit 1 on drift)
-  python scripts/check_protocol_status.py --write  # refresh freeze.json after a signed edit
+  python scripts/check_protocol_status.py --write  # refresh freeze.json (approval must match)
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ NAMES = [
     "ASSET-MANIFEST-v1.md",
 ]
 VERSION = "2.4"
+APPROVAL = PROTOCOLS / f"APPROVAL-{VERSION}.json"
 
 
 def digest(path: Path) -> str:
@@ -50,14 +51,41 @@ def main(argv: list[str]) -> int:
         if f"frozen at {VERSION}" not in text:
             problems.append(f"{name}: status is not 'frozen at {VERSION}'")
         observed[name] = digest(path)
-    if not STATUS.read_text(encoding="utf-8").count(f"| {VERSION} |"):
+    if f"| {VERSION} |" not in STATUS.read_text(encoding="utf-8"):
         problems.append(f"PROTOCOL-STATUS.md: no row pinning {VERSION}")
+
+    approval = None
+    if APPROVAL.exists():
+        approval = json.loads(APPROVAL.read_text(encoding="utf-8"))
+    if approval is None:
+        print(f"BLOCKED: {APPROVAL.name} missing; the owner has not signed the freeze")
+        return 1
+    for field in ("schema", "revision", "decision", "approved_by", "approved_at",
+                  "approval_ref", "design_sha256", "protocols"):
+        if not approval.get(field):
+            problems.append(f"{APPROVAL.name}: missing '{field}'")
+    if approval.get("decision") != "approved":
+        print(f"BLOCKED: {APPROVAL.name} decision is not 'approved'")
+        return 1
+    if approval.get("revision") != VERSION:
+        problems.append(f"{APPROVAL.name}: signed revision differs from {VERSION}")
+    if approval.get("design_sha256") != observed["design"]:
+        problems.append("design changed since approval; the owner must re-approve this revision")
+    for name in NAMES:
+        if approval.get("protocols", {}).get(name) != observed[name]:
+            problems.append(f"{name}: content changed since approval; owner must re-approve")
+
     if "--write" in argv:
+        if problems:
+            for problem in problems:
+                print(f"FAIL: {problem}")
+            print("FAIL: refusing --write because the approval does not match this tree")
+            return 1
         FREEZE.write_text(json.dumps(observed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(f"wrote {FREEZE.relative_to(ROOT)}")
     expected = json.loads(FREEZE.read_text(encoding="utf-8")) if FREEZE.exists() else {}
     if not expected:
-        problems.append("freeze.json: missing (run --write once, then commit)")
+        problems.append("freeze.json: missing")
     else:
         for key, value in observed.items():
             if expected.get(key) != value:
@@ -68,7 +96,7 @@ def main(argv: list[str]) -> int:
         return 1
     for key in ["design"] + NAMES:
         print(f"ok {key} {observed[key][:12]}")
-    print(f"PASS protocol status {VERSION}")
+    print(f"PASS protocol status {VERSION} (approved {approval['approved_at']} by {approval['approved_by']})")
     return 0
 
 

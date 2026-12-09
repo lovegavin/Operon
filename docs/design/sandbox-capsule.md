@@ -158,7 +158,7 @@ sandboxes/<sandbox_id>/
 
 ```
 {schema:"capsule-manifest/1", capsule:{created_by, created_at, tool_version},
- graph_sha256:..., steps:[{step_id, operator, operator_sha256, params_sha256,
+ plan_sha256:..., steps:[{step_id, operator, operator_sha256, params_sha256,
  inputs_sha256, effects:"pure"|"idempotent"|"external"}],
  slots:[{slot_abi, min_slot_version, platform}], sdk:{required_sdk_sha256},
  environment_lock_sha256}
@@ -367,9 +367,9 @@ It does not need the operator library or a workspace.
    chunk_plan, expires_at, session_binding}`, single-use, TTL ≤ 10 min, bound to the capsule
    sha and byte length, compared in constant time and never logged; staging paths stay
    server-side.
-3. Transfer (ADAPTIVE-TRANSFER-v1): probe a 1 MiB sample; single stream if `size < 8 MiB`
-   or probe rate < 4 MiB/s or RTT > 200 ms; otherwise
-   `segments = clamp(ceil(size / 64 MiB), 2, 8)` and `chunk = ceil(size / segments)`.
+3. Transfer (ADAPTIVE-TRANSFER-v1): probe a 1 MiB sample; single stream if `size < 32 MiB`
+   or probe rate < 4 MiB/s or RTT > 300 ms; otherwise
+   `segments = clamp(ceil(size / 64 MiB), 2, 16)` and `chunk = ceil(size / segments)`.
    Every segment is sha256-verified; the assembly is verified by `archive_sha256`; only a
    failing segment is re-fetched. One adaptation rule: sample each open segment every 2 s,
    restart the plan when measured throughput deviates by more than 30% or a segment stalls,
@@ -428,8 +428,8 @@ same change; editing the installer alone is a no-op (audit-code 2026-12-10, P0).
 
 ## 16. Capability parity
 
-One capability registry is the single source of truth. It ships as
-`capabilities/index.json` (required keys: `id`, `title`, `scope`, `args`, `errors`,
+One capability registry is the single source of truth. M4 adds
+`operon/capabilities/index.json` (required keys: `id`, `title`, `scope`, `args`, `errors`,
 `http`, `cli`, `mcp`, `ui`, `idempotent`) with a JSON schema at
 `capabilities/index.schema.json`; a capability without all four adapter bindings fails
 the parity test. The registry is the single source of truth:
@@ -489,7 +489,9 @@ test-spec-*.md` must map to these ids (no second numbering, no invented cases).
 | CF-21 | Install from locked constraints; tampered manifest rejected | M1 |
 | CF-22 | Any runtime path that invokes `uv` or network installs | M1 |
 
-Each CF test runs from a fixture in `tests/fixtures/protocols/`, asserts its exact error
+Each CF row names its error code and the no-partial-tree invariant. The M1 gate runs the
+CF subset listed by the milestone table using the fixture in `tests/fixtures/protocols/`; a
+row without a fixture yet is `not_run`, never `pass`. Each CF test asserts its exact error
 code, and asserts no partial tree remains. A milestone passes only when its CF subset is
 green; the subset mapping is repeated in section 19.
 
@@ -530,7 +532,8 @@ round is exactly what the gate prevents.
    from the signed manifest (no `uv`), environment lock as the single model, layout move
    (asset store outside `APP_ROOT`, `versions/<ver>-<sha12>` resolver), keyring/first-run
    packaging. Gate: CF-2, CF-5, CF-8, CF-9, CF-10, CF-11, CF-12, CF-18, CF-19 (asset
-   half), CF-21, CF-22; `tests/test_version_consistency.py` covers five protocol values;
+   half), CF-21, CF-22; `scripts/check_version_consistency.py` validates the five
+   protocol values (an M1-added `tests/test_version_consistency.py` extends it to the shell);
    `scripts/build_sdk_slice.py` lands here (capsules consume the slice read-only); slot packaging (`slot_main.py`, `operon_slot/`, `slots/<abi>/<ver>/`) is M3.
 2. **M2 capsule builder.** `manifest.json` + `graph.json` + `environment.lock.json`,
    operator slicing, input migration with sha256, platform declarations in the manifest
@@ -543,10 +546,10 @@ round is exactly what the gate prevents.
    stock 5.12.67 no longer destroys the old tree; release-guard re-run.
 
 Milestone M2.5 is the 6.0.0 release gate: F1 resource/dependency install, F2 upgrade and
-rollback, F3 operator install, F5 restore. F4 remote execution and F6 are 6.0.1 gates and
+rollback, F3 operator install, F5 restore. F4 remote execution and F6 are 6.1.0 gates and
 must be red, not silently skipped, at 6.0.0.
 
-**6.0.1 = M3 + M4 + M5 deltas.**
+**6.0.1 = M3 + M4.** M5 ships as 6.1.0.
 
 4. **M3 slot and receipt.** `slot_main.py`, `operon_slot/`, slot manifest
    (`slot_abi`, `slot_version`, `sdk_version`, `sdk_tree_sha256`, `shim_roots`), SDK slice
@@ -595,7 +598,8 @@ must be red, not silently skipped, at 6.0.0.
   last 20 completed capsules.
 - D6 Protocol freeze (resolved 2.4): five protocols — CAPSULE-MANIFEST-v1,
   RECEIPT-STATE-v1, SLOT-ABI-v1, REMOTE-CAPSULE-v1, ASSET-MANIFEST-v1 — are the first M1
-  deliverable (M0). Recommendation: approve at revision 2.4; capsule/asset code waits.
+  deliverable (M0). Owner approval for revision 2.4 is recorded in
+  `protocols/APPROVAL-2.4.json`; any content change invalidates it.
 - D7 SDK slice (superseded by D11).
 - D8 Asset store naming (resolved 2.4): store `Operon-assets/`, HTTP `assets`, MCP
   `operon_assets_*`; compute scheduler keeps `/api/pool` and `operon_pool_*`.
@@ -616,7 +620,7 @@ must be red, not silently skipped, at 6.0.0.
 - D14 Capsule-carried SDK (deleted 2.4): no `--embed-sdk` variant; long-term replay uses
   the archived slot and its own `sdk/` from the asset store.
 - D15 Release scope (decided 2.4, needs the owner's signature): 6.0.0 = M0+M1+M2+M2.5
-  (F1/F2/F3/F5); 6.0.1 = M3+M4 (+F4/F6); M5 = remote execution.
+  (F1/F2/F3/F5); 6.0.1 = M3+M4 (+F4/F6); M5 = remote execution in 6.1.0.
 - D16 Workspace relocation (decided 2.4): workspace is a sibling of `APP_ROOT`; existing
   `data/workspace` is moved by the installer with backup, marker, retry and rollback
   (TC-DSK-072), never silently.

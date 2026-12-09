@@ -123,13 +123,13 @@ protocol draft; the seam column proves what the implementation must grow.
 
 | ID | Capability | Invariant | Normative source | Implementation seam | Cases |
 | --- | --- | --- | --- | --- | --- |
-| C-SBX-01 | Capsule build and plan tree | I1 | CAPSULE 1, 7; design 6 | no builder module; nearest archive writer `operon/remote/provision.py:96-104` | SBX-001..003 |
-| C-SBX-02 | Identity record and five digests | I1 | CAPSULE 2, 3, 4 | no identity writer; `operon/library_pins.py:11` is library-only | SBX-004..006 |
+| C-SBX-01 | Capsule build and plan tree | I1 | CAPSULE 1, 7; design 6 | **planned M2**; nearest current code `operon/remote/provision.py:96-104` (archive writer, not a capsule builder) | SBX-001..003 |
+| C-SBX-02 | Identity record and five digests | I1 | CAPSULE 2, 3, 4 | **planned M2**; `operon/library_pins.py:11` is library-only | SBX-004..006 |
 | C-SBX-03 | CAPSULE-PATH-v1 reject matrix | I1, I2 | CAPSULE 5; design 7 | `operon/environment_store/builders.py:50-160`, `verification.py:17-28,86-133` | SBX-007..012 |
 | C-SBX-04 | Canonical encoding and digest determinism | I1 | CAPSULE 6, 8 | no JCS or manifest digest code | SBX-013..015 |
 | C-SBX-05 | Input migration | I1, I4 | design 8 | `operon/storage/inputs.py:130-149` | SBX-016..019 |
 | C-SBX-06 | Operator slicing and platform declarations | I4, I5 | design 9; SLOT 6 | `library/seed/src/task/step/steps/acf.py:6-8`; no `platforms.json` in tree | SBX-020..022 |
-| C-SBX-07 | SDK slice closure (slot-owned) | I2, I5 | SLOT 5; design 11 | no `scripts/build_sdk_slice.py`; `operon/runtime_bootstrap.py:3,22-23` | SBX-023..025 |
+| C-SBX-07 | SDK slice closure (slot-owned) | I2, I5 | SLOT 5; design 11 | **planned M2** (`scripts/build_sdk_slice.py` absent); `operon/runtime_bootstrap.py:3,22-23` | SBX-023..025 |
 | C-SBX-08 | Environment lock and interpreter pinning | I4, I5 | design 10 | `operon/environment_store/service.py:88-186`, `verification.py:86-133` | SBX-026..028 |
 | C-SBX-09 | Asset manifest, signature, rotation, revocation, read-only, `.pth` | I1, I2 | ASSET 2, 3, 4, 5 | no Ed25519 store; `src/web/api.py:410-426` is unsigned upload | SBX-029..033 |
 | C-SBX-10 | Local step execution and STEP-IO-v1 | I2, I4 | SLOT 1, 2, 3, 4 | `operon/environments.py:628-700`, `operon/isolation.py:17-43`, `operon/env_worker.py`, `operon/isolated_worker.py` | SBX-034..039 |
@@ -274,7 +274,7 @@ SBX-058 | C-SBX-14 | unit | reservation request above the remaining receive quot
 ### C-SBX-15 Adaptive transfer (SBX-059..063)
 
 ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target (path::test or "new")
-SBX-059 | C-SBX-15 | performance | fake peer with shaped 1 MiB probe and RTT | plan four transfers: 1 GiB at 100 Mbps 20 ms; 100 MiB at 2 Mbps 20 ms; 4 MiB at 100 Mbps 20 ms; 1 GiB at 100 Mbps 300 ms | case 1 uses 2 to 8 segments with chunk clamped to 4..64 MiB; cases 2 and 3 and 4 use one stream; every plan value equals the REMOTE 3 formula | plan record per case; probe sample | REMOTE 3 | new
+SBX-059 | C-SBX-15 | performance | fake peer with shaped 1 MiB probe and RTT | plan four transfers: 1 GiB at 100 Mbps 20 ms; 100 MiB at 2 Mbps 20 ms; 4 MiB at 100 Mbps 20 ms; 1 GiB at 100 Mbps 300 ms | case 1 uses 2 to 16 segments; cases 2 to 4 use one stream; every plan value equals the REMOTE 3 formula | plan record per case; probe sample | REMOTE 3 | new
 SBX-060 | C-SBX-15 | performance | four lanes; one lane drops below 50 percent of the median for two samples | transfer 1 GiB | the unread tail is requeued by range to the fastest idle lane; no byte is counted twice; lanes close when the tail is under 4 MiB | lane trace; per-lane byte totals; archive digest | REMOTE 3 | new
 SBX-061 | C-SBX-15 | fault-injection | disconnect during a segment | restart the transfer | the segment map is persisted; only missing ranges are requested; the whole archive is not resent | segment map; request ranges; bytes on the wire | REMOTE 3; operon/remote/transfers.py:197-263 | new
 SBX-062 | C-SBX-15 | security | one segment corrupted on the wire | complete the transfer | `transfer_segment_mismatch`; only the failing segment is refetched; the assembled archive matches archive_sha256 | error; refetch ranges; archive digest | REMOTE 3 | new
