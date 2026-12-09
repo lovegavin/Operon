@@ -101,7 +101,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-1 tag policy unresolved | FIXED spec / OWNER | design D18 and handover §2 now say tags are immutable; legacy `v6.0.0` (7488644) stays, the new release tag is the owner's pick |
 | P0-2 receipt contract contradicted RECEIPT-STATE-v1 | FIXED | design §7.2 uses exactly `run_started|run_completed|run_failed|run_cancelled|run_superseded` with `step_id:null`; CAS is `(epoch, head_seq)` |
 | P0-3 M2.5 gate tests asserted old behavior | FIXED | TC-DSK-072 states one sibling contract; TC-DSK-022 expects post-M2.5 success and records today's destructive result as red evidence |
-| P0-4 F1–F6 mapping conflict | FIXED | desktop §5.3: 6.0.0 needs F1–F3 + F5; F4/F6 are 6.0.1 and recorded red |
+| P0-4 F1–F6 mapping conflict | FIXED | desktop §5.3: 6.0.0 needs F1–F3 + F5; F4/F6 are 6.1.0 gates and recorded red |
 | P0-5 slot packaging order conflict | FIXED | design §4.1 M1 keeps only the SDK-slice builder; slot packaging is M3; handover M1/M3 rows match |
 
 ## 7. Standing v21 architecture reviews
@@ -135,8 +135,9 @@ implementation is an explicit milestone deliverable; the red result is the expec
 
 ## 10. r3 / r4 reports (2026-12-10)
 
-The r3 and r4 audits audited commits `044d4372c` and `f33d652a9` respectively; their findings are
-tracked here as of the final pre-commit tree.
+The r3 and r4 audits audited commits `044d4372c` and `f33d652a9` respectively. Every row below is
+owned by `lead`; a row closes only when the successor audit re-checks it at the next commit, and
+"planned" requires all three of: documented work package, milestone gate and acceptance test.
 
 | Audit | Verdict | Remaining P0 | Remaining P1 |
 | --- | --- | --- | --- |

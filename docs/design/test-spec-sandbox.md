@@ -280,7 +280,7 @@ SBX-058 | C-SBX-14 | unit | reservation request above the remaining receive quot
 
 ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target (path::test or "new")
 SBX-059 | C-SBX-15 | performance | fake peer with shaped 1 MiB probe and RTT | plan four transfers: 1 GiB at 100 Mbps 20 ms; 100 MiB at 2 Mbps 20 ms; 4 MiB at 100 Mbps 20 ms; 1 GiB at 100 Mbps 300 ms | case 1 uses 8 segments (chunk = ceil(size/8); no per-chunk cap); cases 2 to 4 use one stream; every plan value equals the REMOTE 3 formula | plan record per case; probe sample | REMOTE 3 | new
-SBX-060 | C-SBX-15 | performance | four lanes; one lane drops below 50 percent of the median for two samples | transfer 1 GiB | the unread tail is requeued by range to the fastest idle lane; no byte is counted twice; lanes close when the tail is under 4 MiB | lane trace; per-lane byte totals; archive digest | REMOTE 3 | new
+SBX-060 | C-SBX-15 | performance | four lanes; one lane drops below 70 percent of the median (a 30% deviation) for two samples | transfer 1 GiB | the unread tail is requeued by range to the fastest idle lane; no byte is counted twice; lanes close when the tail is under 4 MiB | lane trace; per-lane byte totals; archive digest | REMOTE 3 | new
 SBX-061 | C-SBX-15 | fault-injection | disconnect during a segment | restart the transfer | the segment map is persisted; only missing ranges are requested; the whole archive is not resent | segment map; request ranges; bytes on the wire | REMOTE 3; operon/remote/transfers.py:197-263 | new
 SBX-062 | C-SBX-15 | security | one segment corrupted on the wire | complete the transfer | `transfer_segment_mismatch`; only the failing segment is refetched; the assembled archive matches archive_sha256 | error; refetch ranges; archive digest | REMOTE 3 | new
 SBX-063 | C-SBX-15 | integration | capsules of 8 GiB and 8 GiB plus one byte | transfer each | the 8 GiB capsule may use a single-stream PUT; the larger one must use the chunk plan; no control message exceeds 128 MiB | plan; frame sizes; store receipt | REMOTE 1, 3; operon/remote/protocol.py:10 | new
@@ -520,17 +520,19 @@ reused; no case may rely on a developer environment variable.
 
 | Fixture | Contents | Used by | Status |
 | --- | --- | --- | --- |
-| `tests/fixtures/protocols/` | vectors V1..V5 and golden digests, plus a checked sha256 manifest | SBX-003, SBX-008, SBX-014, SBX-015 | absent; required by CAPSULE 8 |
-| `tests/fixtures/capsules/` | golden capsule, operator-tampered capsule, returned-modified capsule, receipt-only mutation | SBX-004..006, SBX-069..071 | new |
-| `tests/fixtures/keys/` | two Ed25519 test key pairs, `keys.json`, `floor.json`, revoked-key manifest | SBX-029..031 | new |
-| `tests/fixtures/archives/` | traversal, absolute path, link, device, PAX, duplicate, bomb and casefold corpus | SBX-007, SBX-011, SBX-012, SBX-064..067 | partially present in `tests/test_archive_extraction.py:38-45,:58-75`; the five red rejection tests fail until M2 (D17) and must turn green |
-| `tests/fixtures/environments/` | complete lock, missing-sha lock, interpreter-mismatch lock, writable-prefix probe | SBX-026..028 | new |
-| `tests/fixtures/hosts/` | synthetic host records for the eight compatibility rows | SBX-074..078 | new |
+| `tests/fixtures/protocols/V1..V5` | CAPSULE §8 consistency vectors and golden digests, plus a checked sha256 manifest | SBX-003, SBX-008, SBX-014, SBX-015 | absent; required by CAPSULE 8 |
+| `tests/fixtures/protocols/<CF-id>/capsules/` | golden capsule, operator-tampered capsule, returned-modified capsule, receipt-only mutation | SBX-004..006, SBX-069..071 | new |
+| `tests/fixtures/protocols/<CF-id>/keys/` | two Ed25519 test key pairs, `keys.json`, `floor.json`, revoked-key manifest | SBX-029..031, CF-9/CF-10 | new |
+| `tests/fixtures/protocols/<CF-id>/archives/` | traversal, absolute path, link, device, PAX, duplicate, bomb and casefold corpus | SBX-007, SBX-011, SBX-012, SBX-064..067, CF-1/CF-4/CF-13 | partially present in `tests/test_archive_extraction.py:38-45,:58-75`; the five red rejection tests fail until M2 (D17) and must turn green |
+| `tests/fixtures/protocols/<CF-id>/environments/` | complete lock, missing-sha lock, interpreter-mismatch lock, writable-prefix probe | SBX-026..028, CF-8/CF-12/CF-18/CF-21/CF-22 | new |
+| `tests/fixtures/protocols/<CF-id>/hosts/` | synthetic host records for the eight compatibility rows | SBX-074..078 | new |
 | `tests/support/fake_remote.py` | framed control RPC over memory, `TransferStore`, shaped probe, request counters | SBX-055..063 | new |
 | `tests/support/shaper.py` | token bucket for 1, 10 and 100 Mbps and RTT injection | SBX-059..063, section 5 | new |
 | `tests/support/killpoint.py` | named kill points in builder, step, receipt, transfer and extraction | all fault cases | new |
 | `tests/support/clock.py` | monotonic clock seam and wall-clock seam for lease and token expiry | SBX-041, SBX-057 | new |
 
+Fixture layout follows design section 17: every CF corpus lives under
+`tests/fixtures/protocols/<CF-id>/`, and the directory name is the CF id it exercises.
 Fixture rules: fixtures are content-addressed and immutable; a changed fixture
 changes its sha256 and therefore every dependent digest. Generated artifacts go
 under the test temporary root, never under the repository. No case reaches the

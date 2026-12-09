@@ -135,9 +135,9 @@ sandboxes/<sandbox_id>/
 
 租约与 fencing：每个 epoch 单写者。`anchor.json` 的 CAS 元组是 `(epoch, head_seq)`（见 RECEIPT §3；`state`、`events_sha256` 不是 CAS 字段），推进 `epoch`；`head_seq` 只接受 `prev_sha256` 指向已提交链头的事件。过期 epoch 不能再提交。持有者心跳；接管是显式迁移：冻结旧 epoch、校验链、把运行转为 `interrupted`。同一时刻最多一个活跃 epoch。
 
-状态：`initialized`、`queued`、`running`、`interrupted`、`waiting`、`cancelling`、`cancelled`、`failed`、`completed`、`quarantined`。
+回执只记录步骤状态（RECEIPT-STATE-v1 §3）与五个运行级事件（§3.1：`run_started`、`run_completed`、`run_failed`、`run_cancelled`、`run_superseded`）；不引入 `cancelling`、`step.finished` 等运行事件。
 
-恢复：从最长一致前缀继续；其后步骤标 `unverified` 并重跑，不删除；已验证步骤绝不因后面断裂而重跑。声明了外部副作用的步骤若停在 `effect.begin` 与 `effect.committed` 之间，绝不自动重放，必须显式 `resume_unsafe_effect`。取消：活跃 epoch 的执行器追加 `run.cancelling` 并保证其后不再出现 `step.finished`；本地取消向远端持有者发请求，远端不可达时应用只写 `cancel_requested`，绝不写 `cancelled`。
+恢复：从最长一致前缀继续；其后步骤标 `unverified` 并重跑，不删除；已验证步骤绝不因后面断裂而重跑。声明了外部副作用的步骤若停在 `effect.begin` 与 `effect.committed` 之间，绝不自动重放，必须显式 `resume_unsafe_effect`。取消：只有租约持有者写 `cancelled`；远端持有者不可达时本地只写 `cancel_requested`，绝不写 `cancelled`，恢复联系时对账；持有者已消失时应用写 `superseded`。
 
 ## 8. 输入迁移
 
