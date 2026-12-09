@@ -100,6 +100,8 @@ class Client:
         try:
             value = response.json()
         except ValueError:
+            if response.is_success and not bytes(getattr(response, "content", b"") or b"").strip():
+                return {}
             raise ClientError("Operon returned an invalid response")
         if not response.is_success:
             message = value.get("message") or str(value.get("detail", response.status_code))

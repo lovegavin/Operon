@@ -378,3 +378,26 @@ def test_long_profile_paths_keep_docs_cache_and_source_snapshots_usable(tmp_path
     assert record(extracted_sources, 'v1.0.0', commit, history) == 2
     with pytest.raises(ValueError, match='provenance'):
         record(extracted_sources, 'v1.0.0', 'b' * 40, history)
+
+
+def test_cache_state_aggregates_skipped_documents(tmp_path, caplog, monkeypatch):
+    """A library-wide drift must be one startup warning, not one per operator."""
+    import operon.operator_docs as docs
+
+    class Manager:
+        directory = tmp_path / 'profile'
+
+    state = {'descriptors': [
+        {'id': f'lab.operator{i}', 'documentation': {'sha256': '0' * 64}}
+        for i in range(3)]}
+
+    def missing(*args):
+        raise ValueError('Documentation for this exact implementation is unavailable')
+
+    monkeypatch.setattr(docs, 'document_bytes', missing)
+    with caplog.at_level('WARNING'):
+        docs.cache_state(Manager(), state)
+    messages = [record.message for record in caplog.records
+                if 'Documentation cache skipped' in record.message]
+    assert len(messages) == 1
+    assert '3 descriptor(s)' in messages[0]

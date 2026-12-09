@@ -5,6 +5,7 @@ CLI, MCP and the desktop consume the same versioned descriptions.
 """
 from copy import deepcopy
 import json
+import logging
 from pathlib import Path
 import re
 
@@ -67,10 +68,28 @@ def cache_document(manager, metadata, content):
             temporary.unlink(missing_ok=True)
 
 
+_log = logging.getLogger(__name__)
+
+
 def cache_state(manager, state):
+    failures = []
     for descriptor in state['descriptors']:
-        if descriptor.get('documentation'):
-            cache_document(manager, descriptor['documentation'], document_bytes(manager, state, descriptor))
+        if not descriptor.get('documentation'):
+            continue
+        try:
+            cache_document(manager, descriptor['documentation'],
+                           document_bytes(manager, state, descriptor))
+        except (ValueError, OSError) as error:
+            # One drifted or unreadable documentation sidecar must not stop the
+            # application from starting: the operator itself is still usable,
+            # only its documentation is unavailable until the library is
+            # refreshed.
+            failures.append((descriptor.get('id'), str(error)))
+    if failures:
+        sample = '; '.join(f'{name}: {message}' for name, message in failures[:5])
+        _log.warning('Documentation cache skipped for %d descriptor(s): %s%s',
+                     len(failures), sample,
+                     ' ...' if len(failures) > 5 else '')
 
 
 def cache_sources(manager, records, root):
