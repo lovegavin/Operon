@@ -889,10 +889,22 @@ def snapshot(service) -> dict:
 
 
 def _is_link(path: Path) -> bool:
+    """True when ``path`` itself is a symlink or a junction.
+
+    ``os.path.isjunction`` only exists on Python 3.12+, so fall back to the
+    reparse-point attribute that Windows sets for both kinds of link.
+    """
+
     if os.path.islink(path):
         return True
     isjunction = getattr(os.path, "isjunction", None)
-    return bool(isjunction and isjunction(path))
+    if isjunction is not None and isjunction(path):
+        return True
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return bool(getattr(status, "st_file_attributes", 0) & 0x400)
 
 
 def _ensure_directory(path: Path) -> Path:
@@ -911,6 +923,21 @@ def _ensure_directory(path: Path) -> Path:
     if os.path.lexists(str(path)):
         if not _is_link(path):
             raise FileExistsError(f"{path} exists and is not a directory")
+        # The link target often lives on another volume that is still writable;
+        # recreate it so a relocated data root keeps working instead of
+        # silently falling back to the system volume.
+        try:
+            target = os.readlink(path)
+        except OSError:
+            target = ""
+        if target:
+            try:
+                Path(target).mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+            else:
+                if path.is_dir():
+                    return path
         try:
             os.rmdir(path)
         except OSError:

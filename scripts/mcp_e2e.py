@@ -115,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--log', help='capture the server stderr into this file')
     options = parser.parse_args(argv)
 
-    command = [options.exe, 'mcp', '--allow-run']
+    command = [options.exe, 'mcp', '--allow-run', '--allow-plugins']
     if command[0].lower().endswith(('.cmd', '.bat')):
         command = ['cmd.exe', '/c'] + command
     if options.profile:
