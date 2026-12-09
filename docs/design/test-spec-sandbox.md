@@ -5,7 +5,7 @@
 | Status | Draft for design review; specification only, no results |
 | Target | Operon 6.0.0 sandbox, capsule, asset store and remote handoff |
 | Date | 2026-12-10 |
-| Design input | `docs/design/sandbox-capsule.md` (revision 2.4, 633 lines; re-read section numbers before sign-off) |
+| Design input | `docs/design/sandbox-capsule.md` (revision 2.4, frozen; cite section titles, line counts drift) |
 | Protocol inputs | `docs/design/protocols/CAPSULE-MANIFEST-v1.md`, `RECEIPT-STATE-v1.md`, `SLOT-ABI-v1.md`, `REMOTE-CAPSULE-v1.md`, `ASSET-MANIFEST-v1.md` |
 | Review inputs | `docs/coverage/arch-review-{adversary,impl,protocol}-v21-2026-12-10.md` |
 
@@ -146,6 +146,11 @@ protocol draft; the seam column proves what the implementation must grow.
 | C-SBX-21 | Capability registry parity | I5 | design 16 | no registry; `operon/cli.py:179-216`, `operon/mcp_server.py`, `src/web/*_api.py` | SBX-082..084 |
 | C-SBX-22 | Quota and ENOSPC | I3 | design 10, 17; ASSET 5 | `transfers.py:162-195`, `environment_install.py:910,1109` | SBX-085..087 |
 | C-SBX-23 | Receipt anchoring and truncation detection | I1, I3 | RECEIPT 3, 4, 6 | no anchor writer | SBX-088..090 |
+| C-SBX-24 | Resource link/mode and >=5GB assets | I4, I5 | ASSET 3; design 9 | `operon/environment_install.py:267-283` (environment gate only, no link model) | SBX-091..094, SBX-125 |
+| C-SBX-25 | Deploy from scratch and layout | I1, I5 | design 4-5, 19 | `operon/installation.py:38-94` (layout roots only) | SBX-100..101 |
+| C-SBX-26 | 20-remote / 11-local environment matrix | I3, I4 | design 10; REMOTE 2 | `operon/resources.py:34-84`, `environment_install.py:910,1109` | SBX-110..114 |
+| C-SBX-27 | Sandbox init through the platform API | I1, I5 | design 5.2; CAPSULE 3 | no sandbox init route; `operon/control_api.py:265-291` | SBX-113..114 |
+| C-SBX-28 | Asset store security: signed manifest, tamper, uv ban | I1, I2 | ASSET 2, 4; CF-21, CF-22 | no Ed25519 store; `src/web/api.py:410-426` | SBX-123..124 |
 
 
 ## 3. Test cases
@@ -349,7 +354,7 @@ the 20-remote / 11-local environment matrix. All are red until M1-M4 land.
 | SBX-091 | C-SBX-24 | integration | 5GiB sparse fixture resource; platform API available | create the resource with `link` mode and its sha256; run a light test (exists + first/last 1MiB sha256) | resource record shows `size=5GiB`, `mode=link`; light test passes; no copy is made | resource JSON; light-test log; filesystem size delta | ASSET 3; design §9 resources | new |
 | SBX-092 | C-SBX-24 | integration | resource from 091 | link an existing host path through the platform API; read the resource; run a capsule that reads it | link record names the host path and digest; run succeeds locally; the physical file is unchanged | resource JSON; run receipt; sha256 before/after | ASSET 3; design §9 | new |
 | SBX-093 | C-SBX-24 | integration | resource from 092 | unlink the resource; list resources; inspect the host file | reference removed; physical file untouched; a second unlink is a no-op or a declared error | resource JSON; host file hash | ASSET 3 | new |
-| SBX-094 | C-SBX-24 | integration | remote licai-srv; capsule requires a host file | plan the remote run before linking; then link and run | first plan answers `needs_host_paths` naming the path; after linking, the run proceeds and the digest matches | plan response; run receipt | REMOTE 4; SLOT 6 | new |
+| SBX-094 | C-SBX-24 | integration | remote licai-srv; capsule requires a host file | plan the remote run before linking; then link and run | first plan answers `needs_assets` naming the link requirement (ASSET §3); the platform links the host path; then the run proceeds and the digest matches | plan response; run receipt | REMOTE 4; SLOT 6 | new |
 | SBX-100 | C-SBX-25 | L3 | empty VM; no app, no asset store | install 6.0.0; initialize the asset store through `/api/v1/assets/init`; read layout | app tree, asset roots outside APP_ROOT, workspace sibling all exist; asset verify passes | layout listing; asset manifest; receipts | design §4-5 | new |
 | SBX-101 | C-SBX-25 | integration | as 100 | install an interpreter from the asset store; materialize one environment; run one operator step | interpreter and environment report ready; the step runs through the slot with no application path on sys.path | asset log; environment receipt; step receipt | design §10 | new |
 | SBX-110 | C-SBX-26 | L3 | local host and licai-srv reachable; quota available | create 11 local and 20 remote environments through the platform; poll until ready | all 31 reach ready within the declared wall-clock budget; each has a receipt; concurrency never exceeds the configured limit | environment list; receipts; timing log | design §10; CF-8 | new |
@@ -359,6 +364,7 @@ the 20-remote / 11-local environment matrix. All are red until M1-M4 land.
 | SBX-114 | C-SBX-27 | integration | remote holder with the capsule from SBX-113 | 1) run a two-step capsule remotely; 2) kill and resume once; 3) return outputs and receipt | outputs and receipt chain verify end to end; step/effect events and digests match; no local rerun of a committed step | remote receipt; returned digest; verification report | design §13; REMOTE 5-6 | new |
 | SBX-123 | C-SBX-28 | security | locked install tree + signed manifest; one manifest entry hash corrupted | run the install precheck; attempt to start | `manifest_signature_invalid` or `manifest_tampered`; no file is materialized; no process starts | error; tree listing; process list | ASSET 2; CF-21 | new |
 | SBX-124 | C-SBX-28 | security | environment with an installed interpreter; a step imports `uv` or calls a network installer | run the step | `network_install_forbidden`; no subprocess reaches the network; receipt records the refusal | error; process tree; receipt | design §10; CF-22 | new |
+| SBX-125 | C-SBX-24 | security | asset store with a link entry whose target realpaths outside the asset root | verify the manifest; install; list | rejected with `asset_link_escape`; no file outside the asset root is read or written | asset log; error body; listing | ASSET §3; design §17 CF-11 | new `tests/test_asset_links.py` |
 
 ### 3.22 Audit matrix rows added 2026-12-10 (r2 closure)
 
@@ -436,7 +442,7 @@ from code.
 
 | Link | Capsule size | Expected plan | Proposed gate |
 | --- | --- | --- | --- |
-| 100 Mbps, RTT 20 ms | 1 GiB | 2 to 8 segments, chunk 4..64 MiB | at least 85 percent link utilisation; at least two lanes active |
+| 100 Mbps, RTT 20 ms | 1 GiB | 2 to 8 segments, chunk = ceil(size / segments) | at least 85 percent link utilisation; at least two lanes active |
 | 10 Mbps, RTT 20 ms | 1 GiB | one stream, because rate is below 4 MiB/s | at least 85 percent utilisation; zero re-segmentation events |
 | 1 Mbps, RTT 50 ms | 512 MiB | one stream | at least 75 percent utilisation; after one disconnect, extra bytes are at most 5 percent of the capsule |
 | any, tail under 4 MiB | any | lanes close, tail finishes on the last lane | no idle lane remains open for more than 1 s |
@@ -617,11 +623,14 @@ tier is not green because a suite exited zero with missing cases.
 
 This document defines green. It does not assert that any case is green today.
 
-### 7.6 Design guard map (CF-1..CF-22)
+#Remote cases: every §3.21 case that targets remote execution is executed only after M5; until then record `blocked` — they are retained as committed coverage, not as passing evidence.
+
+## 7.6 Design guard map (CF-1..CF-22)
 
 `design` §17 names the guards; the normative assertion for each is the cited case and its protocol
-section. CF-21/CF-22 are asset-store guards whose executable cases arrive with M1; they are marked
-"planned" and are not green today; a guard without a fixture is `not_run`, never PASS.
+section. CF-21/CF-22 are asset-store guards; their executable cases SBX-123 (hosts file planted
+under an asset `site-packages`) and SBX-124 (`.pth`/`sitecustomize.py` executed by the interpreter)
+arrive with M1 and are red until then; a guard without a fixture is `not_run`, never PASS.
 
 | Guard | `design` §17 name | Representative cases | State |
 | --- | --- | --- | --- |
@@ -635,7 +644,7 @@ section. CF-21/CF-22 are asset-store guards whose executable cases arrive with M
 | CF-8 | asset pollution | SBX-026..031 | mapped |
 | CF-9 | downgrade | SBX-078 | mapped |
 | CF-10 | revoked artifact | SBX-121 (planned) | planned, not green |
-| CF-11 | link escape | SBX-010, SBX-013, SBX-064 | mapped |
+| CF-11 | link escape | SBX-010, SBX-013, SBX-064, SBX-125 | mapped |
 | CF-12 | quota exhaustion | SBX-085, SBX-086 | mapped |
 | CF-13 | forged identity | SBX-004, SBX-005, SBX-006, SBX-069 | mapped |
 | CF-14 | forged or replayed receipt | SBX-044, SBX-048, SBX-089 | mapped |
@@ -663,7 +672,7 @@ why a case can be correct while the seam is absent.
 | Gap | Evidence | Effect on this specification |
 | --- | --- | --- |
 | No sandbox or capsule module | no `sandbox` module in `operon/` or `src/`; nearest archive writer is `operon/remote/provision.py:96-104` | every capsule case targets new code |
-| Protocol drafts are not frozen | all five carry draft status and are listed for sign-off | section numbers may move; each case cites the section title as well |
+| Protocols frozen at 2.4 (owner sign-off 2026-12-10) | five protocols frozen; section numbers are stable | each case cites section title and number |
 | No version single source | `operon/version.py` is absent; slot paths cannot resolve | SBX-076 and slot selection are blocked until M1 |
 | Design section 7 lists states but not transitions | `design` 7 enumerates states; RECEIPT 3 supplies predecessor and terminal rules | receipt cases cite RECEIPT 3, not the state list |
 | Registry example is illustrative | `design` 16 shows one JSON object, not a normative argument schema | SBX-082 asserts parity across adapters, not one argument list |

@@ -15,7 +15,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-3 CF catalogue | FIXED | design §17 CF-1…22; sandbox §7.6 rewritten to the same 22 rows |
 | P0-4 transfer arithmetic | FIXED | REMOTE §3 formula; design §3 |
 | P0-5 asset naming | FIXED | ASSET-MANIFEST-v1; `Operon-assets/`, `operon/assets/`, `needs_assets` |
-| P1-3 stale counts | FIXED | handover §5 now states desktop 107 rows, sandbox 104 rows |
+| P1-3 stale counts | FIXED | handover §5 states desktop 107 rows, sandbox 107 rows |
 | P1-4 SBX-100…112 | FIXED | handover §5 enumerates the real IDs |
 | P1-6 snapshot identity | FIXED | handover §0 + `protocols/freeze.json`; file does not hash itself |
 | P1-14 desktop dangling refs | FIXED | CF → §17, §27 → §19, proxy → §16, restore → API-P0-7 |
@@ -35,7 +35,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-09 interpreter pool contradicts no-uv | PLANNED-M1 | §4.1 M1: pools from manifests |
 | P0-10 slots not packaged | PLANNED-M3 | §4.1 M3 slot builder |
 | P0-11 workspace unsafe | FIXED spec / RED-BY-DESIGN code | design §14; sibling resolver test red; M2.5 |
-| P0-12 F1–F6 unmapped | FIXED | §4.1 gates list F1/F2/F3/F5 (M2.5), F4/F6 (6.0.1) |
+| P0-12 F1–F6 unmapped | FIXED | §4.1 gates: F1/F2/F3/F5 (M2.5); F4=remote execution, F6=stock-5.12.67 upgrade (both 6.1.0) |
 | P0-13 scope overrun | FIXED | §1 D15 default `M0+M1+M2+M2.5` |
 
 ## 3. `audit-test-2026-12-10.md` (r1) — REJECT
@@ -61,7 +61,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-2 update route | FIXED | TC-DSK-220/224 now `GET /api/v1/updates/check` (`control_api.py:1069`) |
 | P1 CF map rows | FIXED | CF-3 → SBX-120 (planned), CF-10 → SBX-121 (planned), CF-11 → SBX-010/013/064 |
 | P1 §18 strict-build row | FIXED | SBX-122 added |
-| P1 sandbox counts/IDs | FIXED | 101 rows; IDs `SBX-100/101, SBX-110…114` in handover §5 and §3.21 text |
+| P1 sandbox counts/IDs | FIXED | 107 rows; IDs `SBX-100/101, SBX-110…114, SBX-120…125` in handover §5 and §3.21 text |
 | P1 F4 softening | FIXED | D-4 note: remote-unavailable = `blocked`, never `pass` |
 | P2 HANDOVER counts | FIXED | handover §5 rewritten |
 | P2 CF section ref | FIXED | desktop `CF-n` footer points at §17 |
@@ -87,7 +87,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | --- | --- | --- |
 | P0-1 M2.5 gate self-proving | RED-BY-DESIGN | TC-DSK-072 now expects the sibling contract; `tests/test_stable_roots.py::test_sibling_workspace_resolves` fails today, so the gate cannot pass before M2.5 |
 | P1-1 "three expected XFAIL" | FIXED | five red rejection tests, no xfail; handover §0 corrected |
-| P1-2 sandbox 90 vs 101 | FIXED | sandbox §5/handover §5: 101 rows |
+| P1-2 sandbox 90 vs 106 | FIXED | sandbox §5/handover §5: 107 rows |
 | P1-3 SBX ID ranges | FIXED | handover §5 + sandbox §3.21 text |
 | P1-4 freeze cannot verify signature | FIXED wording | PROTOCOL-STATUS + handover §0 say the gate compares hashes; signature is a human step |
 | P1-5 uninstall APP_ROOT vs environments | FIXED spec | design §14: keeps `data/library`, `data/environments`, workspace sibling, assets |
@@ -131,3 +131,18 @@ implementation is an explicit milestone deliverable; the red result is the expec
 3. Guard scripts (`scripts/guard_api.py`, `scripts/guard_release.py`) still encode r1 expectations
    and cannot PASS until their target behaviors land (M2.5 for F5/stock-5.12.67); their FAIL is
    truthful, not a defect to paper over.
+
+
+## 5. r3 / r4 reports (2026-12-10)
+
+The r3 and r4 audits audited commits `044d4372c` and `f33d652a9` respectively; their findings are
+tracked here as of the final pre-commit tree.
+
+| Audit | Verdict | Remaining P0 | Remaining P1 |
+| --- | --- | --- | --- |
+| `audit-doc-r4` | REJECT | ZH §7 stale (fixed by hand-regeneration); `needs_host_paths` invented token (fixed to `needs_assets`) | SLOT `protocol.required_sdk_sha256`, handover anchor tuple, M1 gate CF-5/19, counts, drill/spec "drafts", clamp, `pool` wording, nightly F5, transfer third rule, missing r3 section |
+| `audit-plan-r4` | REJECT | M1 gate not design gate (CF-5/CF-19 missing; fixtures M2); fixture contract split; F4/F6 double mapping | closure r3 section, M1-0 blocking step, snapshot hashes, sandbox §8.1 draft, slot packaging task, version/approval/release-guard checkpoints |
+| `audit-test-r3` | P0 clear | — | TC-210 mock paths, same-version force unsupported, CF-11 mapping, status vocabulary, prose-only remote cases |
+| `audit-code-r4` | REJECT | — | handover hashes stale, sandbox count 104 vs 106, F4/F6 dual mapping, duplicate sentence/heading |
+
+Each row closes only when the successor audit re-checks the tree at the next commit.

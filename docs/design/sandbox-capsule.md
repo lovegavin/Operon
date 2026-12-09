@@ -373,7 +373,8 @@ It does not need the operator library or a workspace.
    Every segment is sha256-verified; the assembly is verified by `archive_sha256`; only a
    failing segment is re-fetched. One adaptation rule: sample each open segment every 2 s,
    restart the plan when measured throughput deviates by more than 30% or a segment stalls,
-   resume verified ranges with HTTP `Range`/offset and requeue only the unverified tail.
+   resume verified ranges with HTTP `Range`/offset and requeue only the unverified tail;
+   `segments` is recomputed at most once per session before `transfer_plan_invalid`.
    A whole-archive single JSON message is forbidden (128 MiB limit applies to JSON control
    messages only).
 4. Safe extraction: reject absolute paths, `..`, symlinks, hard links, device nodes, setuid
@@ -490,6 +491,10 @@ test-spec-*.md` must map to these ids (no second numbering, no invented cases).
 | CF-22 | Any runtime path that invokes `uv` or network installs | M1 |
 
 Each CF row names its error code and the no-partial-tree invariant. The M1 gate runs the
+
+The fixture root is `tests/fixtures/protocols/<CF-id>/`, with `capsules/`, `keys/`,
+`archives/`, `environments/` and `hosts/` as subdirectories; each fixture is authored by the
+first milestone whose exit gate names that CF, and a CF without a fixture is `not_run`.
 CF subset listed by the milestone table using the fixture in `tests/fixtures/protocols/`; a
 row without a fixture yet is `not_run`, never `pass`. Each CF test asserts its exact error
 code, and asserts no partial tree remains. A milestone passes only when its CF subset is
@@ -620,7 +625,8 @@ must be red, not silently skipped, at 6.0.0.
 - D14 Capsule-carried SDK (deleted 2.4): no `--embed-sdk` variant; long-term replay uses
   the archived slot and its own `sdk/` from the asset store.
 - D15 Release scope (decided 2.4, needs the owner's signature): 6.0.0 = M0+M1+M2+M2.5
-  (F1/F2/F3/F5); 6.0.1 = M3+M4 (+F4/F6); M5 = remote execution in 6.1.0.
+  (F1/F2/F3/F5); 6.0.1 = M3+M4; M5 = remote execution in 6.1.0;
+  F4/F6 are 6.1.0 gates and are recorded red for 6.0.0.
 - D16 Workspace relocation (decided 2.4): workspace is a sibling of `APP_ROOT`; existing
   `data/workspace` is moved by the installer with backup, marker, retry and rollback
   (TC-DSK-072), never silently.

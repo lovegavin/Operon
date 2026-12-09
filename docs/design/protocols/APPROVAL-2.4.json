@@ -5,15 +5,15 @@
   "approved_by": "owner",
   "approved_at": "2026-12-10",
   "approval_ref": "owner instruction in this session (m05731: fix audit findings until they fully pass; D6 corrections required by audit r3)",
-  "design_sha256": "149ee74dc3d691eb6d904fef52bd76c50ea1a0ed9009ecd3c779019e40d888f5",
+  "design_sha256": "51c7aac02ad6d5fcd09cf5df4b6190fffe22d4e0ab8d50f4234a2c87dbc4c710",
   "protocols": {
     "CAPSULE-MANIFEST-v1.md": "831aecf99e56049527fb4b195e339e9d97c846d7f2cf5aacfaf1b715abb690a9",
     "RECEIPT-STATE-v1.md": "3759ad5244e97bbc88495928bc0a63a6a491948d290b93b0711456f6d5b056c8",
-    "SLOT-ABI-v1.md": "9846b0870e2d316a5ccd51bc5fb05ed872445293dd03d8f59d9fb815de0aa00d",
+    "SLOT-ABI-v1.md": "06007d45c0a4159b65ef82f3ded883ead002817eb720e35490ca712fda14af85",
     "REMOTE-CAPSULE-v1.md": "95803df0b189ff223ba5641cceb14e04d8f9a10cdb4c6145121974c56e8ac03a",
     "ASSET-MANIFEST-v1.md": "d2d913b655654ce79825021cead16a18c3c5dd7152ca33348f3938cdc61ef032"
   },
   "editorial_revision": false,
-  "content_revision_note": "r3 closure: capsule_id derived as sbx1_+plan_sha256 (CAPSULE \u00a72); asset link/mode model added (ASSET \u00a73); transfer segment formula aligned to REMOTE \u00a73 (2..8); design \u00a719/\u00a722 wording aligned. Owner approved in-session; no consumer-side semantics removed.",
-  "recorded_at": "2026-12-10T04:20:00+08:00"
+  "content_revision_note": "r3/r4 closure: capsule_id derived as sbx1_+plan_sha256; asset link/mode model added (ASSET 3); segment formula aligned to REMOTE 3 (2..8); SLOT sdk field renamed to sdk.required_sdk_sha256; editorial wording only in design 17/19/22. Owner approved in-session (m05731, m06452); no consumer-side semantics removed.",
+  "recorded_at": "2026-12-10T05:05:00+08:00"
 }

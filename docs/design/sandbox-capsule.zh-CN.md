@@ -131,9 +131,9 @@ sandboxes/<sandbox_id>/
 
 校验：执行器每一步前检查 `manifest.json`、`graph.json`、`environment.lock.json` 的 sha256 等于清单记录；`operators/` 与 `params/` 由逐文件摘要覆盖。缺失、摘要不符或出现清单未列出的文件 → `capsule_identity_mismatch`，失败，绝不运行未校验内容。路径安全（绝对路径、`..`、空字节）→ `capsule_path_rejected`，`locate` 返回 `null` 且不创建目录。拒绝符号链接（`input_link_rejected`）。槽的 `sdk/` 树哈希必须等于 `sdk.required_sdk_sha256`，否则 `needs_slot`。摘要不符 → `capsule_identity_mismatch`，绝不静默重写。`output_sha256` 是单个声明产物的 sha256；`output_sha256 = step_sha256` 是该步声明输出的 sha256；6.0.0 没有独立的每步树哈希。2.1 版 `HASH-COVERAGE-v1` 撤回。
 
-回执：`.operon/receipt/events.log`，追加式，每行一个事件，用 `prev_sha256` 串联；`control.json` 保存 `cancel_requested` 与当前 `epoch`。应用是唯一写者，槽通过执行器请求追加。运行前事件 `run.queued|started` 带 `executed_by {app_version, slot_abi, slot_version, sdk_sha256}` 与 `run_id`；无法识别执行方 → `execution_identity_required`。阶段二运行事件 `run.completed|failed|cancelled|superseded`，`step_id: null`。步骤外部副作用用 `effect.begin|committed` 括起。
+回执：`.operon/receipt/events.log`，追加式，每行一个事件，用 `prev_sha256` 串联；`control.json` 保存 `cancel_requested` 与当前 `epoch`。应用是唯一写者，槽通过执行器请求追加。运行事件 `run_started`（`step_id: null`）带 `executed_by {app_version, slot_abi, slot_version, sdk_sha256}` 与 `run_id`；无法识别执行方 → `execution_identity_required`。终局运行事件 `run_completed|run_failed|run_cancelled|run_superseded`（`step_id: null`）。步骤外部副作用用 `effect_begin` 与 `effect_committed` 括起。
 
-租约与 fencing：每个 epoch 单写者。`anchor.json` 以 `(state, epoch, events_sha256, head_seq)` 比较并推进 `epoch`；`head_seq` 只接受 `prev_sha256` 指向已提交链头的事件。过期 epoch 不能再提交。持有者心跳；接管是显式迁移：冻结旧 epoch、校验链、把运行转为 `interrupted`。同一时刻最多一个活跃 epoch。
+租约与 fencing：每个 epoch 单写者。`anchor.json` 的 CAS 元组是 `(epoch, head_seq)`（见 RECEIPT §3；`state`、`events_sha256` 不是 CAS 字段），推进 `epoch`；`head_seq` 只接受 `prev_sha256` 指向已提交链头的事件。过期 epoch 不能再提交。持有者心跳；接管是显式迁移：冻结旧 epoch、校验链、把运行转为 `interrupted`。同一时刻最多一个活跃 epoch。
 
 状态：`initialized`、`queued`、`running`、`interrupted`、`waiting`、`cancelling`、`cancelled`、`failed`、`completed`、`quarantined`。
 

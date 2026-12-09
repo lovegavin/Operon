@@ -13,7 +13,7 @@ Status: frozen at 2.4 (owner sign-off 2026-12-10, D6). Companion to CAPSULE-MANI
   compatibility shims for the legacy import roots operators use (`src.core`,
   `src.core.forms`, `src.task.step.base`, `src.task.context`, `operon.*`). It ships with
   the slot and is trusted application code; capsules only declare
-  `protocol.required_sdk_sha256` (see section 5).
+  `sdk.required_sdk_sha256` (see section 5).
 
 The slot host process (`slot_main`) imports only `stdlib` + `operon_slot`. It spawns one
 fresh interpreter per step (`step_worker`) whose `sys.path` is, in order:
@@ -59,7 +59,7 @@ the static closure of `library/seed/operators/**` and writes
 `slots/<slot_abi>/<slot_version>/sdk/` plus `sdk/manifest.json`
 (`{slot_abi, slot_version, sdk_version, sdk_tree_sha256, shim_roots, files{path,sha256}}`).
 The slice ships inside the slot, never inside a capsule. A capsule records
-`protocol.required_sdk_sha256`; the slot computes the tree hash of its own `sdk/` and refuses
+`sdk.required_sdk_sha256`; the slot computes the tree hash of its own `sdk/` and refuses
 a step with `needs_slot` unless it equals that value. Absent or unmatched requirements fail
 with `needs_slot`, never with a silent fallback. The slice MUST pass
 `python -I -c "import sdk_closure_check"` against a clean interpreter with no application
