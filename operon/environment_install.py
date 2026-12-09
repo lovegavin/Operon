@@ -2936,6 +2936,8 @@ def prepare(name: str, root=None, source=None, log=None, control=None,
             'bootstrap': 'setuptools>=68,<81 wheel', 'installer': 'environment_install/2',
             'created_at': now(),
         }, indent=2), encoding='utf-8')
+        environments.mark_environment(
+            staging, spec_sha256=spec_sha256(entry))
         final = target(name, root)
         _commit(name, staging, final)
         _sweep_previous(name)

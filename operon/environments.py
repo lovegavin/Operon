@@ -1,11 +1,13 @@
 """Dedicated interpreter environments for operators with conflicting pins."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -69,22 +71,12 @@ def load(root=None) -> dict:
     return document['environments']
 
 
-def _install_root(prefix: Path) -> Path | None:
-    """Return the managed install root for a bundled runtime, when present."""
-    candidate = prefix
-    for _ in range(5):
-        candidate = candidate.parent
-        if (candidate / 'installation.json').is_file() and (candidate / 'versions').is_dir():
-            return candidate
-    return None
-
-
 def _native_path(value) -> Path:
     """Strip Windows' extended-length prefix before spawning a child process.
 
-    ``Path.resolve()`` can return an extended-length ``\\\\?\\`` path for an install root that was
-    opened through a junction or a long path.  A child started from that form
-    reports ``sys.prefix`` with the same prefix, and the OpenMM extension then
+    ``Path.resolve()`` can return an extended-length ``\\\\?\\`` path for an install root
+    that was opened through a junction or a long path.  A child started from that
+    form reports ``sys.prefix`` with the same prefix, and the OpenMM extension then
     fails to find its dependent DLLs.  Native paths behave correctly.
     """
     if os.name != 'nt':
@@ -97,128 +89,199 @@ def _native_path(value) -> Path:
     return Path(text)
 
 
+MARKER = 'operon-environment.json'
+_MIGRATION_PENDING = '.migration-pending'
+_ADOPTED: set[tuple[str, str]] = set()
+_ADOPT_LOCK = threading.Lock()
+# Cache directories that live next to environments but are not environments.
+_ENVIRONMENT_CACHE_NAMES = frozenset({'packages', 'logs', 'progress', 'errors', 'external', 'mamba'})
+
+
+def _interpreter(directory) -> Path | None:
+    """Return one environment's interpreter, when the directory holds one."""
+    directory = Path(directory)
+    for layout in ('bin/python', 'Scripts/python.exe', 'python.exe'):
+        candidate = directory / layout
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _installation_roots():
+    """Return ``(layout, stable)`` for the running installation, when any."""
+    from operon.installation import installed_root as _layout, stable_root as _stable
+    try:
+        layout = _layout()
+    except Exception:  # pragma: no cover - a broken record must not hide the fallback
+        layout = None
+    try:
+        stable = _stable()
+    except Exception:  # pragma: no cover
+        stable = None
+    return layout, stable
+
+
 def root() -> Path:
     """Return the stable directory that keeps isolated interpreters.
 
-    Environments must survive application upgrades, so they never live inside a
-    version directory: managed servers keep them next to ``env-*`` under
-    ``managed-v1/environments`` and desktop installs under ``<root>/environments``.
+    Environments must survive application upgrades, so they always live in the
+    stable root (``data/environments`` on desktop and managed layouts alike) and
+    never inside the replaceable ``versions/<ver>`` or ``code-<id>`` tree.
+    Directories an older build left in those trees are copied in once; the old
+    tree is never deleted, so a failed copy leaves the source readable.
     """
     value = os.environ.get('OPERON_ENVIRONMENTS_ROOT')
     if value:
         return _native_path(Path(value).expanduser())
-    prefix = _native_path(Path(sys.prefix).resolve())
-    parent = prefix.parent
-    if parent.name == 'managed-v1' and prefix.name.startswith('env-'):
-        return parent / 'environments'
-    install = _install_root(prefix)
-    if install is not None:
-        # A desktop install replaces its version directory on upgrade.  The
-        # stable root beside installation.json survives the switch; an
-        # upgrade from a build that kept interpreters inside the version
-        # directory leaves the stable root empty, so read the old tree until
-        # the interpreters are migrated instead of reporting them missing.
-        stable = install / 'environments'
-        if _has_interpreters(stable) and not _legacy_environments_missing(install, stable):
-            return stable
-        # Builds before 5.13.3 kept interpreters inside each version tree, and
-        # the installer replaces that tree on upgrade.  Look through every
-        # version (newest first) so the upgrade can still see and migrate them;
-        # asking ``library_root()`` alone only ever returns the *running* (that
-        # is, on upgrade, the new empty) version.
-        for legacy in _legacy_version_roots(install, stable):
-            if _has_interpreters(legacy):
-                return legacy
-        return stable
+    layout, stable = _installation_roots()
+    if stable is not None:
+        target = _native_path(stable / 'environments')
+        if layout is not None:
+            _adopt_legacy_environments(target, layout)
+        return target
+    # Source checkouts and unbundled runtimes have no installation layout.
     from operon.installation import library_root as _version_library
-    version_library = _version_library()
+    try:
+        version_library = _version_library()
+    except Exception:  # pragma: no cover
+        version_library = None
     if version_library is not None:
         return version_library / 'environments'
-    return prefix / 'external'
+    return _native_path(Path(sys.prefix).resolve().parent / 'external')
 
 
-
-def _legacy_environments_missing(install: Path, stable: Path) -> bool:
-    """True when a version tree still holds an environment the stable root lacks."""
-    for legacy in _legacy_version_roots(install, stable):
+def _environment_sources(layout: Path):
+    """Yield every legacy directory that may still hold isolated environments."""
+    layout = Path(layout)
+    candidates = []
+    if layout.name == 'managed-v1':
+        candidates.append(layout / 'environments')
+        for code in sorted(layout.glob('code-*'), reverse=True):
+            candidates.append(code / 'library' / 'environments')
+            candidates.extend(sorted(code.glob('external/*')))
+    else:
+        candidates.append(layout / 'environments')
+        candidates.append(layout / 'external')
         try:
-            items = [item for item in legacy.iterdir() if item.is_dir()]
+            versions = sorted((layout / 'versions').iterdir(), reverse=True)
         except OSError:
-            continue
-        for item in items:
-            if not _has_interpreters(item):
-                continue
-            # A directory with the same name is not a migrated environment: a
-            # half-migrated tree can leave an empty (or broken) copy in the
-            # stable root while the only working interpreter is still in the
-            # version tree.  Keep reading the legacy root until the copy there
-            # is actually runnable.
-            if not _has_interpreters(stable / item.name):
-                return True
-    return False
-
-
-def _legacy_version_roots(install: Path, stable: Path):
-    """Yield ``library/environments`` of every installed version, newest first."""
-    versions = install / 'versions'
-    try:
-        entries = [item for item in versions.iterdir() if item.is_dir()]
-    except OSError:
-        entries = []
-    def weight(item):
-        try:
-            count = sum(1 for child in (item / 'library' / 'environments').iterdir()
-                        if child.is_dir() and _has_interpreters(child))
-        except OSError:
-            count = 0
-        try:
-            stamp = item.stat().st_mtime
-        except OSError:
-            stamp = 0.0
-        return (count, stamp)
-
-    # Newest first is not enough: the freshly installed version usually has an
-    # empty (or seed-only) environment directory, while the version being
-    # upgraded holds all user environments.  Prefer the tree with the most
-    # usable interpreters, then the newest one.
-    try:
-        entries.sort(key=weight, reverse=True)
-    except OSError:
-        pass
+            versions = []
+        for version in versions:
+            if version.is_dir():
+                candidates.append(version / 'library' / 'environments')
     seen = set()
-    for entry in entries:
-        candidate = entry / 'library' / 'environments'
-        if candidate == stable or candidate in seen:
+    for candidate in candidates:
+        try:
+            key = candidate.resolve()
+        except OSError:
             continue
-        seen.add(candidate)
+        if key in seen or not candidate.is_dir():
+            continue
+        seen.add(key)
         yield candidate
-    from operon.installation import library_root as _version_library
-    try:
-        running = _version_library()
-    except Exception:
-        running = None
-    if running is not None:
-        candidate = running / 'environments'
-        if candidate != stable and candidate not in seen:
-            yield candidate
 
 
-def _has_interpreters(candidate: Path) -> bool:
-    """Return True when candidate holds at least one installed environment."""
+def _adopt_legacy_environments(target: Path, layout: Path) -> None:
+    """Copy environments out of a replaceable code tree into the stable root once.
+
+    The source is never removed: a failed copy leaves it readable and is listed
+    in ``.migration-pending`` so the next start retries.  Nothing is reported as
+    installed unless the stable root actually holds a working interpreter.
+    """
+    key = (str(target), str(layout))
+    with _ADOPT_LOCK:
+        if key in _ADOPTED:
+            return
+        _ADOPTED.add(key)
     try:
-        children = list(candidate.iterdir())
-    except OSError:
-        return False
-    for child in children:
-        if not child.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError:  # pragma: no cover - an unwritable stable root must not crash startup
+        return
+    failed = []
+    for source in _environment_sources(layout):
+        if source == target:
             continue
-        for layout in ('bin/python', 'Scripts/python.exe', 'python.exe'):
+        try:
+            children = sorted(source.iterdir())
+        except OSError:
+            continue
+        for child in children:
             try:
-                if (child / layout).is_file():
-                    return True
+                if not child.is_dir() or child.name in _ENVIRONMENT_CACHE_NAMES:
+                    continue
+                if _interpreter(child) is None:
+                    continue
+                destination = target / child.name
+                if _interpreter(destination) is not None:
+                    continue
+                shutil.copytree(child, destination, dirs_exist_ok=True)
+                mark_environment(destination, migrated_from=str(child))
             except OSError:
+                failed.append(child.name)
                 continue
-    return False
+    pending = target / _MIGRATION_PENDING
+    try:
+        if failed:
+            pending.write_text(json.dumps(sorted(set(failed)), indent=2) + '\n', encoding='utf-8')
+        else:
+            pending.unlink(missing_ok=True)
+    except OSError:  # pragma: no cover
+        pass
+
+
+def _marker(directory) -> dict:
+    try:
+        value = json.loads((Path(directory) / MARKER).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _fingerprint(directory: Path, python: Path | None) -> str:
+    """Hash the interpreter identity plus its ``pyvenv.cfg`` links."""
+    payload = {'interpreter': '', 'size': 0, 'mtime': 0, 'pyvenv': ''}
+    if python is not None:
+        try:
+            payload['interpreter'] = python.relative_to(directory).as_posix()
+            payload['size'] = python.stat().st_size
+            payload['mtime'] = python.stat().st_mtime_ns
+        except (OSError, ValueError):
+            pass
+    config = directory / 'pyvenv.cfg'
+    try:
+        if config.is_file():
+            payload['pyvenv'] = hashlib.sha256(config.read_bytes()).hexdigest()
+    except OSError:  # pragma: no cover
+        pass
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode('utf-8')).hexdigest()
+
+
+def mark_environment(directory, *, migrated_from=None, **extra) -> dict:
+    """Write the per-environment state file that must survive an upgrade."""
+    directory = Path(directory)
+    python = _interpreter(directory)
+    value = {
+        'schema': 1,
+        'installed': python is not None,
+        'interpreter': python.relative_to(directory).as_posix() if python else '',
+        'fingerprint': _fingerprint(directory, python),
+        'migrated_from': str(migrated_from or ''),
+        'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+    }
+    value.update({key: item for key, item in extra.items() if item not in (None, '')})
+    try:
+        (directory / MARKER).write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    except OSError:  # pragma: no cover - the marker is advisory
+        pass
+    return value
+
+
+def environment_marker(directory) -> dict:
+    """Return the recorded state for one environment directory."""
+    return _marker(directory)
 
 
 def describe(name: str, root=None) -> dict:
@@ -231,16 +294,18 @@ def describe(name: str, root=None) -> dict:
 def resolve(name: str) -> Path | None:
     """Return the interpreter of a declared environment, when it exists."""
     env_var = 'OPERON_ENV_' + name.upper()
+    layouts = ('bin/python', 'Scripts/python.exe', 'python.exe')
     candidates = []
     if os.environ.get(env_var):
         candidates.append(Path(os.environ[env_var]).expanduser())
     base = root() / name
-    layouts = ('bin/python', 'Scripts/python.exe', 'python.exe')
     candidates.extend(base / layout for layout in layouts)
-    managed = Path(sys.prefix).resolve().parent
-    for layout in layouts:
-        candidates.extend(sorted(managed.glob(f'env-*/external/{name}/{layout}')))
-        candidates.append(managed / 'external' / name / layout)
+    layout, _ = _installation_roots()
+    if layout is not None:
+        # A failed migration keeps the old tree readable: look there too so the
+        # environment still works until the copy succeeds on a later start.
+        for source in _environment_sources(layout):
+            candidates.extend(source / name / layout for layout in layouts)
     for path in candidates:
         if path.is_file() and os.access(path, os.X_OK):
             return _native_path(path)
