@@ -118,6 +118,43 @@ sandbox requires an environment that is not ready, the application prepares it
 before submission; the receipt then records `environment: ready` and the executor
 starts with the frozen snapshot. Restoring a capsule asks the application to
 rebuild the environment from `environment.json` first, then resumes the sandbox.
+### How an executor obtains an environment
+
+An executor never installs and never fetches from the open internet at task
+start. The application resolves and pre-installs the environment, then submits
+an environment handle with the task:
+
+```json
+{
+  "schema": "operon.sandbox.environment-handle.v1",
+  "name": "proteinmpnn",
+  "platform": "win32-x64",
+  "lock_sha256": "...",
+  "root": "<stable-root>/data/environments/<name>",
+  "python": "<root>/python.exe",
+  "environment": {"OPERON_ENV": "<name>", "PATH_PREPEND": "<root>"},
+  "resources": [{"name": "proteinmpnn", "sha256": "...", "path": "..."}],
+  "verified_at": "..."
+}
+```
+
+- Local: the executor receives the path into the stable-root environment store,
+  checks `lock_sha256` and the environment manifest, and activates it in a child
+  process (cleaned environment, PATH prepend, no global site-packages).
+- Remote: the same store layout exists on the remote host. The application
+  provisions the remote store through the platform remote API (install, prepare,
+  check), then submits the same handle shape; the executor resolves it locally,
+  so the task run needs no network.
+- Store entries are content-addressed by `lock_sha256`, so several sandboxes
+  share one prepared environment and a capsule restore resolves to the same
+  entry instead of reinstalling.
+- If the handle does not verify, the executor fails the receipt with
+  `environment_unavailable`; it never installs on its own or falls back to
+  another environment. The application retries through its normal install and
+  check paths.
+
+This keeps installation, checking and repair in the application, where retries,
+logging and approvals live, and keeps the executor small, auditable and offline.
 
 ## Environment snapshot
 
