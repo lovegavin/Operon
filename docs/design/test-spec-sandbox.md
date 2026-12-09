@@ -36,7 +36,7 @@ to prove that the seam does not exist yet.
 ### 0.2 Keywords and field tokens
 
 `MUST`, `MUST NOT`, `SHOULD` are used as in RFC 2119 and are copied from the
-normative protocol drafts, not invented here. `Layer` is exactly one of
+normative frozen protocol (2.4)s, not invented here. `Layer` is exactly one of
 `unit`, `component`, `integration`, `system`, `fault`, `security`, `perf`,
 `cross-platform`. `fault` means deliberate process death, disconnect, disk
 exhaustion or clock movement; `security` means an adversary controls bytes,
@@ -50,9 +50,9 @@ real file.
 
 ### 0.3 What this specification is not
 
-It does not define a second protocol. Where the design draft and a protocol
-draft disagree, the protocol draft is the traceability source and the case
-expects the protocol draft; the disagreement itself is recorded in section 8 so
+It does not define a second protocol. Where the frozen design (2.4) and a frozen protocol
+(2.4) disagree, the protocol is the traceability source and the case
+expects the protocol; the disagreement itself is recorded in section 8 so
 the reviewer can resolve it rather than have the test encode a guess.
 
 ## 1. Scope, layers and invariants
@@ -119,7 +119,7 @@ the platform token and is not counted as green.
 
 Capability IDs are stable. Adding a case to an existing capability does not
 renumber it. A capability whose seam is absent is still testable from its
-protocol draft; the seam column proves what the implementation must grow.
+frozen protocol (2.4); the seam column proves what the implementation must grow.
 
 | ID | Capability | Invariant | Normative source | Implementation seam | Cases |
 | --- | --- | --- | --- | --- | --- |
@@ -157,7 +157,7 @@ protocol draft; the seam column proves what the implementation must grow.
 
 The case grammar is fixed by section 0.2. Each block below repeats the header
 and then one row per case. An expected result names a protocol error code in
-backticks only where a protocol draft enumerates that code; otherwise the
+backticks only where a frozen protocol (2.4) enumerates that code; otherwise the
 expectation is the observable refusal plus the field or file that must be
 named. The evidence column names artifacts a run must keep, not artifacts this
 document claims exist.
@@ -664,7 +664,7 @@ Rows CF-3/CF-10 point at planned cases SBX-120/SBX-121; planned cases are red by
 
 ## 8. Known gaps and traceability notes
 
-### 8.1 Gaps between the design draft and this checkout
+### 8.1 Gaps between the frozen design (2.4) and this checkout
 
 These gaps do not weaken the cases; they explain why many targets are `new` and
 why a case can be correct while the seam is absent.
@@ -676,13 +676,13 @@ why a case can be correct while the seam is absent.
 | No version single source | `operon/version.py` is absent; slot paths cannot resolve | SBX-076 and slot selection are blocked until M1 |
 | Design section 7 lists states but not transitions | `design` 7 enumerates states; RECEIPT 3 supplies predecessor and terminal rules | receipt cases cite RECEIPT 3, not the state list |
 | Registry example is illustrative | `design` 16 shows one JSON object, not a normative argument schema | SBX-082 asserts parity across adapters, not one argument list |
-| CF-1..CF-12 have names only | `design` 17 names them; no fixture or pass condition | this specification traces to CF-13..CF-20 where defined and to protocol sections elsewhere |
+| CF-1..CF-12 have names only | `design` 17 names them; no fixture or pass condition exists yet | this specification traces them by name to protocol sections; only M1 gate CFs (5/19 etc.) are required before code |
 | Application root is on the worker path | `operon/environments.py:628-640` prepends `code_root()` to `PYTHONPATH` | SBX-039 records the target and must change with SLOT 1 |
 | Extraction test expects overwrite | `tests/test_archive_extraction.py:38-46` accepts a duplicate entry and expects the later one to win | SBX-012 and SBX-067 replace that expectation |
 | Remote client requires exact protocol and build | `operon/remote/client.py:126-141` raises `handshake_incompatible` on protocol/capability mismatch and `stale_build` on build mismatch | SBX-074 and SBX-075 replace it with the compatibility matrix |
 | No protocol fixtures | `tests/fixtures/protocols/` is absent | SBX-014 is blocked until the CAPSULE 8 vectors exist |
 | No signature verification dependency | no Ed25519 verifier in the tree; `signature` at `operon/remote/transfers.py:76` is a stat signature | all ASSET manifest cases are blocked until the dependency and key fixture exist |
-| Design document is being edited | `design` was 633 lines at revision 2.4 | re-read sections before sign-off; section numbers are stable for 2.4 |
+| Design frozen at 2.4 | `design` is 633 lines; approval 2026-12-10 | re-read sections before sign-off; section numbers are stable |
 
 ### 8.2 Traceability rule
 
@@ -691,7 +691,7 @@ seam or its absence, and third to a review finding. When neither a protocol
 section nor a code path exists, the case is recorded as blocked with the open
 question and is not invented into a requirement. Review findings CF-13..CF-20
 are used as written in the adversary review; CF-1..CF-12 are used by name only
-because the design draft does not define their fixtures or pass conditions.
+because design §17 does not define their fixtures or pass conditions.
 
 ### 8.3 Prerequisites before execution
 
