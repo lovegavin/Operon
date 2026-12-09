@@ -622,6 +622,24 @@ def _annotate_libraries(state: dict) -> None:
             descriptor["library"] = label
 
 
+def restore_library(plugins):
+    """Rebuild a missing library registry from the bundled state (F5).
+
+    ``PluginManager.state`` publishes a fresh registry from the bundled catalog
+    when ``registry.json`` is absent; this entry point makes that recovery an
+    explicit, auditable platform action instead of a startup side effect.
+    """
+    registry = Path(plugins.registry)
+    existed = registry.exists()
+    state = plugins.state()
+    return {
+        "restored": not existed,
+        "registry": str(registry),
+        "registry_exists": registry.exists(),
+        "packages": len(state.get("packages", [])),
+    }
+
+
 def libraries_view(manager) -> dict:
     state = manager.state()
     libraries = _libraries(state)

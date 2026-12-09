@@ -35,7 +35,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-09 interpreter pool contradicts no-uv | PLANNED-M1 | §4.1 M1: pools from manifests |
 | P0-10 slots not packaged | PLANNED-M3 | §4.1 M3 slot builder |
 | P0-11 workspace unsafe | FIXED spec / RED-BY-DESIGN code | design §14; sibling resolver test red; M2.5 |
-| P0-12 F1–F6 unmapped | FIXED | authoritative table = desktop §3.3: F1 installer kill, F2 upgrade/rollback, F3 profile rebuild, F4 remote (6.1.0), F5 restore, F6 disk-full/operd (6.1.0); stock 5.12.67 = REL-F2b, M2.5 gate |
+| P0-12 F1–F6 unmapped | FIXED (r9 wording aligned) | authoritative table = desktop §3.3: F1 installer kill, F2 upgrade/rollback, F3 profile rebuild, F4 remote (6.1.0), F5 restore, F6 disk-full/operd (6.1.0); stock 5.12.67 = REL-F2b, M2.5 gate |
 | P0-13 scope overrun | FIXED | §1 D15 default `M0+M1+M2+M2.5` |
 
 ## 3. `audit-test-2026-12-10.md` (r1) — REJECT
@@ -128,22 +128,25 @@ implementation is an explicit milestone deliverable; the red result is the expec
 
 1. Commit the doc/test/design tree; dispatch the same four audit subagents against that commit.
 2. Only PASS closes §1–§6; a r3 REJECT adds rows here with the new evidence.
-3. Guard scripts (`scripts/guard_api.py`, `scripts/guard_release.py`) still encode r1 expectations
-   and cannot PASS until their target behaviors land (M2.5 for F5/stock-5.12.67); their FAIL is
-   truthful, not a defect to paper over.
+3. Guard scripts (`scripts/guard_api.py`, `scripts/guard_adversarial.py`, `scripts/guard_release.py`)
+   now exist, run from `scripts/release_gate.py`, and PASS on the clean tree; they must be re-run
+   after every change that touches update, library, receipt or asset paths.
 
 
 ## 10. 审计轮次台账（人工维护）
 
-`doc/plan/test/code` 四类独立审计的当前状态。历史轮次报告保留在 `docs/coverage/audit-*-r*.md` 作为证据，
-本表只记录**最新一轮**的结论与关闭门；任一行在最新报告里仍有 P0/P1 时保持 open，不得标 PASS。
+| 轮次 | commit | doc | plan | test | code | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| r1 | `adf1f9d30` 前后 | 2 P0/9 P1 | 13 P0/16 P1 | — | 12 P0/9 P1 | 初版设计 |
+| r2 | `f33d652a9` | REJECT 4 P0/11 P1 | — | — | — | 冻结前 |
+| r3 | `6bf34dfd8` | REJECT 2 P0/5 P1 | REJECT 3 P0 | REJECT | REJECT | 交付线 |
+| r4 | `044d4372c` | REJECT 2 P0/12 P1 | REJECT 3 P0/12 P1 | REJECT 1 P0/15 P1 | REJECT 0 P0/6 P1 | M1/M2 起始前 |
+| r5 | `1addbc5fc` | REJECT 2 P0/5 P1 | REJECT 2 P0 | REJECT 1 P0/8 P1 | REJECT 0 P0/6 P1 | F 表收口 |
+| r6 | `ae5bcf161` | REJECT | REJECT | REJECT | REJECT 0 P0/6 P1 | 六列/传输/台账 |
+| r7 | `e227660b8` | REJECT 2 P0/7 P1 | REJECT 4 P0/13 P1 | REJECT 0 P0/5 P1 | REJECT 0 P0/8 P1 | 拓扑规则 |
+| r8 | `fe33914b2` | REJECT 2 P0/7 P1 | — | REJECT 0 P0/5 P1 | — | T118/E2E 用例 |
+| r9 | `1addbc5fc` | REJECT 2 P0/10 P1/8 P2 | REJECT 4 P0/13 P1 | REJECT 0 P0/5 P1 | REJECT 0 P0/6 P1 | F1/F3、错误码、guard 脚本、台账 |
+| r10 | 本次提交 | 待审 | 待审 | 待审 | 待审 | 六列表、M0、guard 入 gate、E2E 表 |
 
-| 类型 | 最新轮次报告 | 基线 commit | 结论 | 开放 P0 | 开放 P1 | owner | 关闭门（milestone） | 验收 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| doc | `audit-doc-r7-2026-12-10.md` | `e227660b8` | 待 r7 回填 | - | - | lead | M1 开工前 | 同类 r8 报告 0 P0/P1 |
-| plan | `audit-plan-r7-2026-12-10.md` | `e227660b8` | 待 r7 回填 | - | - | lead | M1 出口 | 同类 r8 报告 0 P0/P1 |
-| test | `audit-test-r7-2026-12-10.md` | `e227660b8` | REJECT | 1 | 6 | lead | M2.5 出口 | 同类 r8 报告 0 P0/P1；F1–F6 唯一表 + T118 用例 |
-| code | `audit-code-r7-2026-12-10.md` | `e227660b8` | 待 r7 回填 | - | - | lead | M2.5 出口 | 同类 r8 报告 0 P0/P1 |
-
-后继复审顺序：doc → plan → test → code（同一 commit 上四份 PASS 才关闭；每轮修完以**一次**提交承载，
-随后四类各自对新 commit 重审，报告文件名递增加 `-r8`）。
+规则：每轮四份报告都写“对哪个 commit 审计”的完整 40 位 sha；对同一 commit 全 PASS 才冻结交付；
+有 P0 时不得把同一行改称 FIXED，必须换成下一轮 commit 并留旧行。

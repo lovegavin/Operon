@@ -51,7 +51,7 @@ MCP（operon mcp，能力受控）───────────────�
 本地执行：每个运行 = 一个沙箱进程（slot_main）       远端执行：远端 executor 持同一份胶囊协议
 ```
 
-- **能力注册表**（`operon/capabilities/index.json` + 四个适配器）保证同一能力在 UI / HTTP / CLI / MCP
+- **能力注册表**（`operon/capabilities/index.json` + 四个适配器，M4 交付；本 checkout 尚无该目录）保证同一能力在 UI / HTTP / CLI / MCP
   的可见性与错误码一致；四端不一致由一个 parity 测试拦截。
 - **单一版本轴**：`slot_abi`、`sandbox_schema`、`remote_protocol` 三个 major 协议版本，任何破坏性
   变更必须升 major；冻结文件 `docs/design/protocols/freeze.json` 记录五份协议的 sha256。
@@ -70,7 +70,7 @@ MCP（operon mcp，能力受控）───────────────�
 ├── slots/<slot_abi>/<slot_version>/  槽（M3 起打包）
 ├── current                         指向当前版本的 junction/switch
 └── data/
-    ├── installation.json           安装回执（locator）
+    ├── installation.json           安装回执（receipt；locator 是 APP_ROOT/.operon-install.json）
     ├── library/                    稳定库（含 environments/）
     └── environments/               环境锁与解包结果
 Operon-assets/                     资产仓库（APP_ROOT 之外）
@@ -199,12 +199,12 @@ CF 的唯一定义、里程碑归属与夹具要求见 `docs/design/sandbox-caps
 | --- | --- | --- | --- |
 | M1 资产与锁 | 资产仓库、签名/吊销/配额、无 uv 解释器池、environment.lock 生成、`versions/<ver>-<sha12>` 解析 | 10–14 dev-days | CF-2/5/8/9/10/11/12/18/19(资产半)/21/22 绿；M1-0 冻结门 PASS |
 | M2 胶囊构建 | manifest+graph、五摘要、JCS、`.sha/` 移除、归档安全、输入迁移 | 8–12 | CF-1/4/13；归档测试转绿 |
-| M2.5 桌面壳+安装器 | workspace 兄弟迁移、stock 5.12.67 非破坏升级、恢复接口、卸载顺序、能力注册 | 10–14 | TC-DSK-072 + sibling 红测试转绿；F1/F2/F3/F5 绿 |
+| M2.5 桌面壳+安装器 | workspace 兄弟迁移、stock 5.12.67 非破坏升级、恢复接口、卸载顺序、能力注册 | 10–14 | TC-DSK-072 + sibling 红测试转绿；F1/F2/F3/F5/REL-F2b 绿 |
 | 6.0.1 M3 槽/回执 | 槽构建、SDK 切片、回执链/锚、fencing、恢复、效果窗 | 10–14 | CF-6/7/14/15/16/19(步骤半) |
 | 6.0.1 M4 本地壳 | 沙箱 UI/API、能力注册表、parity | 12–16 | capability parity；CF-20；F4/F6 不在 6.0.x 门禁（6.1.0 前必须记录 red） |
 | 6.1.0 M5 远端 | 远端胶囊、令牌/分段、executor parity、20/11 矩阵 | 15–20 | CF-3/17；远端 E2E |
 
-- F1 安装器中断、F2 升级/回滚、F3 operator 安装、F5 恢复是 6.0.0 门禁；F4 远端执行与 F6 磁盘满/并发 operd 是 6.1.0
+- F1 安装器中断、F2 升级/回滚、F3 profile 重建、F5 恢复以及 REL-F2b（stock 5.12.67 非破坏升级）是 6.0.0 门禁；F4 远端执行与 F6 磁盘满/并发 operd 是 6.1.0
   门禁，6.0.0 期间必须记录为红，而不是"跳过"。
 - 发布标签：旧 `v6.0.0`（7488644）不移动，作为失败线的历史；新 release 由 owner 指定标签（D18）。
 
@@ -212,11 +212,10 @@ CF 的唯一定义、里程碑归属与夹具要求见 `docs/design/sandbox-caps
 
 ## 12. 当前状态与风险（诚实清单）
 
-1. **协议/设计已冻结为 2.4；实现未开始**。`installer/` 与 `operon/` 自 `f33d652` 起未改（除测试/文档），
-   所有代码行为仍是 5.13.x 线；本报告的架构章节描述的是 6.0.0 契约，不是今天的可执行能力。
+1. **协议/设计已冻结为 2.4；M1 资产与 M2 胶囊模块已落盘并有测试，桌面/安装器线仍是 5.13.x 骨架**。`operon/assets/`、`operon/capsule/` 与对应测试见 `tests/test_assets_*.py`、`tests/test_capsule_*.py`；`installer/` 仅有 6.0 布局/迁移/回执骨架（`f33d652` 起），槽、回执、远端仍是契约。
 2. **工作区兄弟化、卸载顺序、非破坏升级、升级成功删旧树、单实例租约与多棵树拓扑**是 M2.5 交付；今天的对应行是 red/planned，已在规格与
    handover 中如实标注。
-3. **审计闭环**：doc/plan/code 已到 r6、test 到 r5（r7 复审同一基线 e227660b8）；历史报告都在 `docs/coverage/`，逐条状态见 `AUDIT-CLOSURE` §10；r7 的 P0/P1 已按本提交修复，待 r8 复审。
+3. **审计闭环**：最新一轮为 doc/plan/test/code 对 `1addbc5fc` 的 r9（全部 REJECT）与当前提交的 r10（待审）；历史报告都在 `docs/coverage/`，逐条状态见 `AUDIT-CLOSURE` §10；r7 的 P0/P1 已按本提交修复，待 r8 复审。
 4. **旧线产物作废**：D:\release-assets\6.0.0 与 OperonBuild\rel600 的 payload/installer 不再使用；
    README 只保留"6.0.0 架构版"事实。
 5. **环境矩阵**：20 远端 / 11 本地类是规格定义；没有任何一类被实际执行（specification-only），

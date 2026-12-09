@@ -88,4 +88,4 @@ pre-download free-space check; ENOSPC mid-download leaves a resumable partial, n
 
 `manifest_signature_invalid`, `manifest_stale`, `manifest_expired`, `manifest_key_unknown`,
 `asset_sha_mismatch`, `asset_untrusted_content`, `asset_readonly`, `asset_in_use`,
-`asset_quota_exceeded`.
+`asset_quota_exceeded`, `asset_uv_forbidden`.

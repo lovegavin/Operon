@@ -279,8 +279,8 @@ SBX-058 | C-SBX-14 | unit | reservation request above the remaining receive quot
 ### C-SBX-15 Adaptive transfer (SBX-059..063)
 
 ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target (path::test or "new")
-SBX-059 | C-SBX-15 | performance | fake peer with shaped 1 MiB probe and RTT | plan four transfers: 1 GiB at 100 Mbps 20 ms; 100 MiB at 2 Mbps 20 ms; 4 MiB at 100 Mbps 20 ms; 1 GiB at 100 Mbps 300 ms | case 1 uses 8 segments (chunk = ceil(size/8); no per-chunk cap); cases 2 to 4 use one stream; every plan value equals the REMOTE 3 formula | plan record per case; probe sample | REMOTE 3 | new
-SBX-060 | C-SBX-15 | performance | four lanes; one lane drops below 70 percent of the median (a 30% deviation) for two samples | transfer 1 GiB | the unread tail is requeued by range to the fastest idle lane; no byte is counted twice; lanes close when the tail is under 4 MiB | lane trace; per-lane byte totals; archive digest | REMOTE 3 | new
+SBX-059 | C-SBX-15 | performance | fake peer with shaped 1 MiB probe and RTT | plan four transfers: 1 GiB at 100 Mbps 20 ms; 100 MiB at 2 Mbps 20 ms; 4 MiB at 100 Mbps 20 ms; 1 GiB at 100 Mbps 301 ms | case 1 uses 8 segments (chunk = ceil(size/8); no per-chunk cap); cases 2 to 4 use one stream; every plan value equals the REMOTE 3 formula | plan record per case; probe sample | REMOTE 3 | new
+SBX-060 | C-SBX-15 | performance | four lanes; one lane falls below 30 percent of the median for two consecutive samples, or stalls for 10 s | transfer 1 GiB | the unread tail is requeued by range to the fastest idle lane; no byte is counted twice; lanes with a remaining tail under 4 MiB close | lane trace; per-lane byte totals; archive digest | REMOTE 3 | new
 SBX-061 | C-SBX-15 | fault-injection | disconnect during a segment | restart the transfer | the segment map is persisted; only missing ranges are requested; the whole archive is not resent | segment map; request ranges; bytes on the wire | REMOTE 3; operon/remote/transfers.py:197-263 | new
 SBX-062 | C-SBX-15 | security | one segment corrupted on the wire | complete the transfer | `transfer_segment_mismatch`; only the failing segment is refetched; the assembled archive matches archive_sha256 | error; refetch ranges; archive digest | REMOTE 3 | new
 SBX-063 | C-SBX-15 | integration | capsules of 8 GiB and 8 GiB plus one byte | transfer each | the 8 GiB capsule may use a single-stream PUT; the larger one must use the chunk plan; no control message exceeds 128 MiB | plan; frame sizes; store receipt | REMOTE 1, 3; operon/remote/protocol.py:10 | new
@@ -363,15 +363,15 @@ the 20-remote / 11-local environment matrix. All are red until M1-M4 land.
 | SBX-113 | C-SBX-27 | system | installed 6.0.0 app; one slot available | 1) init a sandbox for a selected slot through the platform API; 2) read the record; 3) retry the same init | returns `capsule_id` and `plan_sha256`; executes zero steps; retry is idempotent and returns the same identity | init record; receipt empty; identity digest | design §5.2; CAPSULE 3 | new |
 | SBX-114 | C-SBX-27 | integration | remote holder with the capsule from SBX-113 | 1) run a two-step capsule remotely; 2) kill and resume once; 3) return outputs and receipt | outputs and receipt chain verify end to end; step/effect events and digests match; no local rerun of a committed step | remote receipt; returned digest; verification report | design §13; REMOTE 5-6 | new |
 | SBX-123 | C-SBX-28 | security | locked install tree + signed manifest; one manifest entry hash corrupted | run the install precheck; attempt to start | `manifest_signature_invalid` or `manifest_tampered`; no file is materialized; no process starts | error; tree listing; process list | ASSET 2; CF-21 | new |
-| SBX-124 | C-SBX-28 | security | environment with an installed interpreter; a step imports `uv` or calls a network installer | run the step | `network_install_forbidden`; no subprocess reaches the network; receipt records the refusal | error; process tree; receipt | design §10; CF-22 | new |
+| SBX-124 | C-SBX-28 | security | environment with an installed interpreter; a step imports `uv` or calls a network installer | run the step | `asset_uv_forbidden`; no subprocess reaches the network; receipt records the refusal | error; process tree; receipt | design §10; CF-22 | new |
 | SBX-125 | C-SBX-24 | security | asset store with a link entry whose target realpaths outside the asset root | verify the manifest; install; list | rejected with `asset_link_escape`; no file outside the asset root is read or written | asset log; error body; listing | ASSET §3; design §17 CF-11 | new `tests/test_asset_links.py` |
 
 ### 3.22 Audit matrix rows added 2026-12-10 (r2 closure)
 
 | ID | capability | layer | preconditions | steps | expected result | evidence | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| SBX-120 | C-SBX-14 | security | capsule from SBX-001; a recorded accept token | replay the token against a second capsule | second run is refused with `capsule_rejected`; the receipt of the first run is unchanged | error; both receipts | CAPSULE 7; RECEIPT 3 | new |
-| SBX-121 | C-SBX-19 | security | signed manifest from a revoked key | import it | import refused with `asset_rejected`; no store mutation | error; store listing | ASSET 4 | new |
+| SBX-120 | C-SBX-14 | security | capsule from SBX-001; a recorded accept token | replay the token against a second capsule | second run is refused with `accept_token_invalid`; the receipt of the first run is unchanged | error; both receipts | CAPSULE 7; RECEIPT 3 | new |
+| SBX-121 | C-SBX-19 | security | signed manifest from a revoked key | import it | import refused with `manifest_key_unknown`; no store mutation | error; store listing | ASSET 4 | new |
 | SBX-122 | C-SBX-19 | component | repo checkout | run `python scripts/check_version_consistency.py --strict` | exit 0 and every protocol/slot value equals the source of truth; drift exits non-zero | output | design section 18 | existing script |
 
 ## 4. Security test matrix
@@ -646,7 +646,7 @@ arrive with M1 and are red until then; a guard without a fixture is `not_run`, n
 | CF-8 | asset pollution | SBX-026..031 | mapped |
 | CF-9 | downgrade | SBX-078 | mapped |
 | CF-10 | revoked artifact | SBX-121 (planned) | planned, not green |
-| CF-11 | link escape | SBX-010, SBX-013, SBX-064, SBX-125 | mapped |
+| CF-11 | link escape | SBX-010, SBX-013, SBX-064, SBX-094, SBX-125 | mapped |
 | CF-12 | quota exhaustion | SBX-085, SBX-086 | mapped |
 | CF-13 | forged identity | SBX-004, SBX-005, SBX-006, SBX-069 | mapped |
 | CF-14 | forged or replayed receipt | SBX-044, SBX-048, SBX-089 | mapped |
@@ -673,18 +673,18 @@ why a case can be correct while the seam is absent.
 
 | Gap | Evidence | Effect on this specification |
 | --- | --- | --- |
-| No sandbox or capsule module | no `sandbox` module in `operon/` or `src/`; nearest archive writer is `operon/remote/provision.py:96-104` | every capsule case targets new code |
+| Capsule module exists since M2 | `operon/capsule/` (`paths`, `digest`, `identity`, `encoding`, `inputs`) with `tests/test_capsule_*.py`; archive extraction is still `operon/remote/provision.py` | capsule cases now name concrete targets; archive cases stay blocked until M2 lands the extractor |
 | Protocols frozen at 2.4 (owner sign-off 2026-12-10) | five protocols frozen; section numbers are stable | each case cites section title and number |
-| No version single source | `operon/version.py` is absent; slot paths cannot resolve | SBX-076 and slot selection are blocked until M1 |
+| Version single source exists | `operon/version.py` (M1); `scripts/check_version_consistency.py --strict` guards it | SBX-076 and slot selection are unblocked for M1/M3 |
 | Design section 7 lists states but not transitions | `design` 7 enumerates states; RECEIPT 3 supplies predecessor and terminal rules | receipt cases cite RECEIPT 3, not the state list |
 | Registry example is illustrative | `design` 16 shows one JSON object, not a normative argument schema | SBX-082 asserts parity across adapters, not one argument list |
-| CF-1..CF-12 have names only | `design` 17 names them; no fixture or pass condition exists yet | this specification traces them by name to protocol sections; only M1 gate CFs (5/19 etc.) are required before code |
+| CF fixtures exist for the M1 gate | `tests/test_assets_cf.py` parametrizes CF-2/5/8/9/10/11/12/18/19/21/22; `tests/fixtures/protocols/` carries the vectors | 11 of 22 CFs are executable; CF-1/4/13 land in M2, CF-3/6/7/14/15/16/17/20 by M3–M5 |
 | Application root is on the worker path | `operon/environments.py:628-640` prepends `code_root()` to `PYTHONPATH` | SBX-039 records the target and must change with SLOT 1 |
-| Extraction test expects overwrite | `tests/test_archive_extraction.py:38-46` accepts a duplicate entry and expects the later one to win | SBX-012 and SBX-067 replace that expectation |
+| Extraction tests expect rejection | `tests/test_archive_extraction.py` has five green rejection tests (traversal, duplicates, symlinks, hooks, partial tree) | SBX-012 and SBX-067 now match the suite rather than replacing it |
 | Remote client requires exact protocol and build | `operon/remote/client.py:126-141` raises `handshake_incompatible` on protocol/capability mismatch and `stale_build` on build mismatch | SBX-074 and SBX-075 replace it with the compatibility matrix |
-| No protocol fixtures | `tests/fixtures/protocols/` is absent | SBX-014 is blocked until the CAPSULE 8 vectors exist |
-| No signature verification dependency | no Ed25519 verifier in the tree; `signature` at `operon/remote/transfers.py:76` is a stat signature | all ASSET manifest cases are blocked until the dependency and key fixture exist |
-| Design frozen at 2.4 | `design` is 633 lines; approval 2026-12-10 | re-read sections before sign-off; section numbers are stable |
+| Protocol fixtures exist for M1 | `tests/fixtures/protocols/` (11 CF dirs + V1–V5 vectors) | SBX-014 has vectors; remaining CFs land with their milestones |
+| Signature verification exists | `operon/assets/manifest.py` (Ed25519 via `cryptography`) and `tests/test_assets_manifest.py` key fixtures | ASSET manifest cases are executable at M1 |
+| Design frozen at 2.4 | `design` is 663 lines; approval 2026-12-10 | re-read sections before sign-off; section numbers are stable |
 
 ### 8.2 Traceability rule
 

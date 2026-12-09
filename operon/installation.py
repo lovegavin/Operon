@@ -299,24 +299,32 @@ def _application_root(root):
 def workspace_root(root):
     """Return the workspace that belongs to the installation, or ``None``.
 
-    New layouts keep it in the stable root (``<stable>/workspace``).  A legacy
-    marker may still name a workspace relative to the application root; that
-    path stays supported during migration but can never leave the install.
+    The workspace is a sibling of the application root: moving it inside
+    ``data/`` would tie user data to the removable application tree (D16).
+    A legacy marker may still name a workspace inside the application root;
+    that path stays supported during migration.  Anything outside the sibling
+    location and outside the application root is rejected.
     """
     root = Path(root).resolve()
     value = _record(root)
     raw = value.get('workspace')
+    base = _application_root(root)
+    sibling = (base.parent / 'workspace') if base is not None else None
     if raw is not None:
         if not isinstance(raw, str) or not raw.strip():
             raise ValueError('Invalid installation workspace; rerun Operon Setup.')
-        base = _application_root(root) or root
+        base = base or root
         candidate = Path(os.path.expandvars(raw))
         if not candidate.is_absolute():
             candidate = base / candidate
         candidate = candidate.resolve()
-        if candidate == base or not candidate.is_relative_to(base):
-            raise ValueError('Installation workspace must be inside the installation root; rerun Operon Setup.')
+        allowed = candidate == sibling or candidate.is_relative_to(base)
+        if not allowed:
+            raise ValueError('Installation workspace must be the sibling of the application root '
+                             'or inside the installation root; rerun Operon Setup.')
         return candidate
+    if base is not None:
+        return sibling
     stable = stable_root(root)
     if stable is None:
         return None

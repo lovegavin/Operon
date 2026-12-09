@@ -109,7 +109,21 @@ def _pin_scratch(workdir: Path) -> None:
         os.environ[name] = str(target)
 
 
+def run_protocol_guards(root: Path) -> None:
+    """Run the two protocol guards before touching published artifacts."""
+    for name in ("guard_api.py", "guard_release.py"):
+        script = root / "scripts" / name
+        result = subprocess.run([sys.executable, str(script)], cwd=root,
+                                capture_output=True, text=True, timeout=1800)
+        print(f"[release-gate] {name}: exit {result.returncode}")
+        if result.returncode != 0:
+            print(result.stdout)
+            print(result.stderr, file=sys.stderr)
+            raise SystemExit(f"{name} failed; refusing to gate artifacts")
+
+
 def main() -> int:
+    run_protocol_guards(ROOT)
     parser = argparse.ArgumentParser()
     parser.add_argument("--version")
     parser.add_argument("--setup", type=Path)

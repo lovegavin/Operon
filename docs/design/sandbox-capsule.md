@@ -126,8 +126,9 @@ store follows the same parent. `workspace/` is a sibling of `APP_ROOT`, never in
 `data/`; moving an existing installation from `data/workspace` to the sibling location is
 an explicit installer migration with rollback (D16, M2.5).
 
-An upgrade switches `current` only. The previous version tree is retained (default one) for
-rollback; a tree referenced by a running slot is pinned and never pruned. The workspace
+An upgrade switches `current` and deletes the replaced version tree once the new version
+verifies and commits; an aborted upgrade keeps it. A tree referenced by a running slot is
+pinned and never pruned. The workspace
 migration runs during M2.5 and never inside the plan tree.
 
 ## 5. Workspace and sandbox
@@ -371,9 +372,10 @@ It does not need the operator library or a workspace.
    or probe rate < 4 MiB/s or RTT > 300 ms; otherwise
    `segments = clamp(ceil(size / 64 MiB), 2, 8)` and `chunk = ceil(size / segments)`.
    Every segment is sha256-verified; the assembly is verified by `archive_sha256`; only a
-   failing segment is re-fetched. One adaptation rule: sample each open segment every 2 s; when measured throughput
-   deviates by more than 30% or a segment stalls, resume verified ranges with HTTP
-   `Range`/offset and requeue only the unverified tail;
+   failing segment is re-fetched. One adaptation rule (REMOTE-CAPSULE-v1 §3): sample each open lane every 2 s; when a
+   lane is below 30% of the median for two consecutive samples, or makes no progress for 10 s,
+   resume verified ranges with HTTP `Range`/offset and requeue only the unverified tail; lanes whose
+   remaining tail is under 4 MiB close;
    the segment plan (including `segments`) is sealed in the accept token: re-queuing ranges never changes it, and a plan that no longer matches fails `transfer_plan_invalid`.
    A whole-archive single JSON message is forbidden (128 MiB limit applies to JSON control
    messages only).
@@ -559,17 +561,20 @@ round is exactly what the gate prevents.
 2. **M2 capsule builder.** `manifest.json` + `graph.json` + `environment.lock.json`,
    operator slicing, input migration with sha256, platform declarations in the manifest
    schema, safe archive and extractor, identity record and `sbx1_` id. Gate: CF-1, CF-4
-   (local), CF-13.
+   (local), CF-13; executable nodes `tests/test_capsule_identity.py`, `tests/test_capsule_paths.py`,
+   `tests/test_capsule_encoding.py`, `tests/test_capsule_inputs.py`, `tests/test_capsule_build.py`
+   and `tests/test_archive_extraction.py` (green).
 3. **M2.5 desktop shell integration and installer.** "Upgrade success deletes the old
-   version tree" (TC-DSK-023), single-instance lease and multi-root topology (TC-DSK-073/075),
+   version tree" (TC-DSK-023), single-instance lease and multi-root topology (TC-DSK-075/076),
    `POST /api/v1/libraries/restore`
    (F5), `versions/<ver>-<sha12>` resolver alignment for the desktop shell, workspace sibling migration with
    rollback, stock 5.12.67 non-destructive upgrade, `--keep-data` semantics, capability
    registry entries for assets and restore. Gate: TC-DSK-072, F1/F2/F3/F5 green; F2b on
    stock 5.12.67 no longer destroys the old tree; release-guard re-run.
 
-Milestone M2.5 is the 6.0.0 release gate: F1 resource/dependency install, F2 upgrade and
-rollback, F3 operator install, F5 restore. F4 remote execution and F6 are 6.1.0 gates and
+Milestone M2.5 is the 6.0.0 release gate: F1 installer killed mid-upgrade, F2 upgrade and
+rollback, F3 profile rebuild, F5 restore, and REL-F2b (stock 5.12.67 upgrade stays
+non-destructive). F4 remote execution and F6 are 6.1.0 gates and
 must be red, not silently skipped, at 6.0.0.
 
 **6.0.1 = M3 + M4.** M5 ships as 6.1.0.

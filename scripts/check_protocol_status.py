@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -75,6 +76,41 @@ def main(argv: list[str]) -> int:
         if approval.get("protocols", {}).get(name) != observed[name]:
             problems.append(f"{name}: content changed since approval; owner must re-approve")
 
+    def last_commit(path: Path) -> str:
+        try:
+            result = subprocess.run(
+                ["git", "log", "-1", "--format=%H", "--", str(path.relative_to(ROOT))],
+                cwd=ROOT, capture_output=True, text=True, check=True,
+            )
+            return result.stdout.strip()
+        except Exception:
+            return ""
+
+    def dirty(path: Path) -> bool:
+        try:
+            result = subprocess.run(
+                ["git", "status", "--porcelain", "--", str(path.relative_to(ROOT))],
+                cwd=ROOT, capture_output=True, text=True, check=True,
+            )
+            return bool(result.stdout.strip())
+        except Exception:
+            return True
+
+    design_commit = ""
+    approval_commit = ""
+    if "--write" not in argv:
+        if dirty(DESIGN) or dirty(APPROVAL):
+            problems.append("provenance: approval and design must be committed before the gate can judge them")
+        else:
+            design_commit = last_commit(DESIGN)
+            approval_commit = last_commit(APPROVAL)
+            if not design_commit or not approval_commit:
+                problems.append("provenance: approval and design must both be committed")
+            elif design_commit == approval_commit:
+                problems.append(
+                    "provenance: approval is committed together with the design it approves"
+                )
+
     if "--write" in argv:
         if problems:
             for problem in problems:
@@ -96,7 +132,11 @@ def main(argv: list[str]) -> int:
         return 1
     for key in ["design"] + NAMES:
         print(f"ok {key} {observed[key][:12]}")
-    print(f"PASS protocol status {VERSION} (approved {approval['approved_at']} by {approval['approved_by']})")
+    print(
+        f"PASS protocol status {VERSION} (approved {approval['approved_at']} by "
+        f"{approval['approved_by']}; approval commit {approval_commit[:12]}, "
+        f"design commit {design_commit[:12]})"
+    )
     return 0
 
 

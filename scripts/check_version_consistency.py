@@ -63,11 +63,48 @@ def read_protocol_status(root: Path) -> tuple[str, list[str]]:
     return version, problems
 
 
+def read_freeze(root: Path) -> tuple[str, list[str]]:
+    """Strict checks: freeze.json hashes, slot ABI vocabulary and the N/N-1 claim."""
+    import hashlib
+
+    problems: list[str] = []
+    protocols = root / "docs" / "design" / "protocols"
+    freeze = protocols / "freeze.json"
+    if not freeze.is_file():
+        return "", ["freeze.json is missing"]
+    payload = json.loads(freeze.read_text(encoding="utf-8"))
+    files = {path.name for path in protocols.glob("*-v1.md")}
+    listed = {name: digest for name, digest in payload.items() if name != "design"}
+    if set(listed) != files:
+        problems.append(f"freeze.json lists {sorted(listed)}, tree has {sorted(files)}")
+    for name, digest in listed.items():
+        path = protocols / name
+        if not path.is_file():
+            problems.append(f"freeze.json names missing {name}")
+            continue
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            problems.append(f"freeze.json hash for {name} is stale")
+    design_path = root / "docs" / "design" / "sandbox-capsule.md"
+    design = design_path.read_text(encoding="utf-8")
+    if payload.get("design") and hashlib.sha256(design_path.read_bytes()).hexdigest() != payload["design"]:
+        problems.append("freeze.json design hash is stale")
+    if "N/N-1" not in design:
+        problems.append("design does not state the N/N-1 compatibility matrix")
+    slot = (protocols / "SLOT-ABI-v1.md").read_text(encoding="utf-8")
+    for token in ("slot_abi", "slot_version", "sdk/"):
+        if token not in slot:
+            problems.append(f"SLOT-ABI-v1.md lacks {token}")
+    if "slots/<slot_abi>/<slot_version>" not in design:
+        problems.append("design does not declare the slot set layout")
+    return payload.get("version", ""), problems
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', default=Path(__file__).resolve().parent.parent)
     parser.add_argument('--manifest', type=Path,
                         help='package-manifest.json written by the packaging step')
+    parser.add_argument('--strict', action='store_true',
+                        help='also verify freeze.json hashes, slot set and N/N-1')
     args = parser.parse_args(argv)
     root = Path(args.root)
     declared = read_pyproject_version(root)
@@ -85,10 +122,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f'version consistent: {declared} ({", ".join(name for name, _ in sources)})')
     protocol_version, problems = read_protocol_status(root)
+    if args.strict:
+        _, strict_problems = read_freeze(root)
+        problems.extend(strict_problems)
     if problems:
         print('protocol mismatch: ' + '; '.join(problems))
         return 1
-    print(f'protocols consistent: {protocol_version} (5 frozen)')
+    suffix = ' (strict: five hashes + slot set + N/N-1)' if args.strict else ''
+    print(f'protocols consistent: {protocol_version} (5 frozen){suffix}')
     return 0
 
 

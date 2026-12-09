@@ -3,7 +3,7 @@
 Status: **specification only**; case status is exactly `passed | failed | blocked | not_run`. No case in this document has been executed; nothing here is
 evidence of a passing build. Results, once produced, belong in a separate run report.
 
-Baseline under specification: `release/candidate` at `629cc29d9d7c6410987d0b6513d71175f726d083`
+Baseline under specification: `fe33914b2` (doc/test r8 audits); M1/M2 code landed in `b46012301`; the working tree is the run target once committed.
 (the commit both guards reviewed on 2026-12-10). `main` was 123 commits behind at that time
 (`7ed990b6e266cffdeda7904da394fc7de1e8c2dc`); the delivery branch is what this spec pins.
 
@@ -101,7 +101,8 @@ with `code-<digest>/`, `current`, `data/`.
 ### 1.5 Evidence discipline
 
 Every L2+ case produces `artifacts/<run-id>/<TC-ID>/` plus `case.json` with `{id, started_at,
-host, commit, result, exit_code, artifacts[]}`. A case without its artifacts is `not_run`, never
+host, commit, status, command, expected, assertions, exit_code, artifacts[]}`; `status` uses the
+same enum as this document. A case without its artifacts is `not_run`, never
 `pass`. Guard runs additionally record `git rev-parse HEAD`, `git status --porcelain`, and per-file
 diff sha256 (`H§6.3`).
 
@@ -369,9 +370,9 @@ milestone lands.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-220 | C-DSK-22 | L3 | installed 6.0.0; proxy configured per 210; GitHub reachable | 1) `GET /api/v1/updates/check`; 2) force the same-version update; 3) wait for the installer; 4) read version, receipt, workspace hash | check offers 6.0.0 for a 6.0.0 install when the published digest differs or `force` is explicit; download uses the proxy; installer exits 0; version stays 6.0.0; workspace and asset store survive; receipt `InstallVersion` is 6.0.0 | check/download logs; installer log; receipt; workspace hash before/after | `src/web/update_api.py:63-86`; `installer/Program.cs` `--force` | new |
+| TC-DSK-220 | C-DSK-22 | L3 | installed 6.0.0; proxy configured per 210; GitHub reachable | 1) `GET /api/v1/updates/check`; 2) force the same-version update; 3) wait for the installer; 4) read version, receipt, workspace hash | check offers 6.0.0 for a 6.0.0 install when the published digest differs or `force` is explicit; download uses the proxy; installer exits 0; version stays 6.0.0; workspace and asset store survive; receipt `InstallVersion` is 6.0.0 | check/download logs; installer log; receipt; workspace hash before/after | `operon/control_api.py:1069`; `installer/Program.cs` `--force` | new |
 | TC-DSK-221 | C-DSK-22 | L2 | as 220 | 1) tamper one byte of the downloaded payload; 2) apply | apply refuses; error names both digests; installed tree and version unchanged | error body; tree hash before/after | update verify path | new |
-| TC-DSK-222 | C-DSK-22 | L2 | as 220 | 1) complete the same-version update; 2) list version trees; 3) resolve `current` | the replaced tree is still listed until GC; `current` resolves to the new tree; old tree remains runnable | `versions/` listing; `current` target | install/upgrade rules (design §14) | new |
+| TC-DSK-222 | C-DSK-22 | L2 | as 220 | 1) complete the same-version update; 2) list version trees; 3) resolve `current` | the replaced tree is removed after success (TC-DSK-023); `current` resolves to the new tree; a failed upgrade still keeps both trees | `versions/` listing; `current` target | install/upgrade rules (design §14) | new |
 | TC-DSK-223 | C-DSK-22 | L2 | no proxy; GitHub unreachable | 1) run update check; 2) inspect partial state | check returns a network error; no partial payload or temp tree is left behind | error body; temp dir listing | design §14 | new |
 
 **Blocked until M4:** no proxy settings API exists today — `PUT /api/v1/settings/network` is not a route and `operon/rpc/network.py` does not exist. Owner requires proxy configuration through the platform; M4 adds the route, then these four cases run.
@@ -398,11 +399,29 @@ states a different remote count is wrong; the owner matrix of 2026-12-10 superse
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-075 | C-DSK-07 | L2 | 6.0.0 installed at root A; a second app root B at another path | 1) start A's launcher; 2) while A runs, start B's launcher; 3) read B's exit/lease | B refuses to start (or waits) with explicit text naming the running instance; A unaffected; after A exits B starts cleanly | process list, lease file, exit codes/log | design §14 single-instance rule; owner 2026-12-10 | new `tests/native_setup/InstanceTests.cs` |
 | TC-DSK-076 | C-DSK-07 | L2 | two independent app roots under different parents (e.g. `C:\Apps\Operon`, `D:\Operon2`) | 1) install 6.0.0 into both; 2) start each alone; 3) inspect receipts | both installs succeed with separate `versions/`, `data/`, launchers, receipts; no shared-parent assumption; each can run alone | tree listings, receipts, launch logs | design §14 multi-root topology | new |
-| TC-DSK-195 | C-DSK-11 | L4 | 6.0.0 payload; T118 six-operator graph fixture | 1) rebuild the six-operator graph through the platform API; 2) run to completion; 3) read results | six operators return; interface_bsa `[58,2]` / 2175.2 Å²; CDR 5/17/24; graft 220→233 aa; humanization identity 0.8; redesign 1 sequence | run receipt, result JSON, interface residue list | H§7.2 (T118 six-operator replay) | new `scripts/remote_e2e.py --case H7.2` |
-| TC-DSK-196 | C-DSK-14 | L4 | remote reachable; 1–2 operator graph | 1) submit the small graph through the platform API; 2) read receipt/results | runs on the remote, one capsule, receipt anchored; local shows `blocked` only if remote unreachable | receipt, result, events.log excerpt | H§7.3 remote 1–2 operator run | `scripts/remote_e2e.py --case H7.3-small` |
-| TC-DSK-197 | C-DSK-14 | L4 | remote SSH unreachable | 1) submit; 2) read the raw failure text | the raw SSH error text is surfaced (no traceback, no silent retry), local records `blocked` with the text | raw text, receipt status | H§7.3 raw SSH failure text | new |
-| TC-DSK-198 | C-DSK-14 | L4 | remote with core + openmm81 environment capability | 1) run a real core/openmm81 task; 2) read results | task completes with real libraries; no missing dependency; results match the expected fixture | receipt, result, `pip check` output | H§7.2/7.3 real task | new |
+| TC-DSK-195 | C-DSK-11 | L4 | 6.0.0 payload; T118 six-operator graph fixture | 1) rebuild the six-operator graph through the platform API; 2) run to completion; 3) read results | six operators return; interface_bsa `[58,2]` / 2175.2 Å² (H§7.2, `correctness_matrix.md`); CDR 5/17/24; graft 220→233 aa (`input_limited`, correctness_matrix:92); humanization identity 0.83333; redesign 1 sequence (`input_limited`) | run receipt, result JSON, interface residue list | H§7.2 (T118 six-operator replay) | new `scripts/remote_e2e.py --case H7.2` |
+| TC-DSK-196 | C-DSK-14 | L4 | remote reachable; 1–2 operator graph | 1) submit the small graph through the platform API (`POST /api/v1/compute/nodes` then remote submit); 2) read receipt/results | runs on the remote, one capsule, receipt anchored; local shows `blocked` only if remote unreachable | receipt, result, events.log excerpt | H§7.3 remote 1–2 operator run | `scripts/remote_e2e.py --case H7.3-small` |
+| TC-DSK-197 | C-DSK-14 | L4 | remote SSH unreachable | 1) submit through the platform API; 2) read the raw failure text | the raw SSH error text is surfaced (no traceback, no silent retry), local records `blocked` with the text | raw text, receipt status | H§7.3 raw SSH failure text | `scripts/remote_e2e.py --case H7.3-raw` |
+| TC-DSK-198 | C-DSK-14 | L4 | remote with core + openmm81 environment capability; fixture `tests/fixtures/t118/h7.2-six-op.json` | 1) run the T118 real task through the platform API; 2) read results | task completes with real libraries; no missing dependency; results match the fixture | receipt, result, `pip check` output | H§7.2/7.3 real task | `scripts/remote_e2e.py --case H7.2` |
 | TC-DSK-199 | C-DSK-14 | L3 | any completed remote run | 1) run `pip check` in the slot environment; 2) read output | `pip check` reports no broken requirements (partial check is not enough) | command output | H§7.3 pip check full | new |
+
+### 3.24 C-DSK-24 end-to-end 6.0.0 (platform interfaces only)
+
+Every case runs through platform interfaces only (`/api/v1/*` HTTP, MCP, the installer CLI);
+manual edits of installed state are forbidden (HANDOVER §5.2). Each case writes its receipt
+under `%LOCALAPPDATA%\Programs\Operon Studio\data\logs\e2e\<case>.json`.
+
+| ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-DSK-330 | C-DSK-24 | L4 | 5.13.x installed; 6.0.0 release asset published | update via `GET /api/v1/updates/check` + `POST /api/v1/updates/apply`; compare `current` | update reaches 6.0.0, replaced tree removed, stable data intact | version + tree listing | E2E 更新 | new |
+| TC-DSK-331 | C-DSK-24 | L4 | 6.0.0 installed | set proxy via `PUT /api/v1/settings/network`, read back, restart and read again | proxy persists across restart; traffic uses it | settings JSON, log | 配置代理 | new |
+| TC-DSK-332 | C-DSK-24 | L4 | proxy reachable | install one operator library from the asset manifest through `POST /api/v1/libraries/install`; run a 1-operator workflow | library installs from signed manifest, workflow runs | receipt, run result | 安装算子库 | new |
+| TC-DSK-333 | C-DSK-24 | L4 | app running with token | connect one MCP client with `mcp --allow-run --allow-plugins`, call one tool | tool returns without capability error | client transcript | 链接 MCP | new |
+| TC-DSK-334 | C-DSK-24 | L4 | licai-srv reachable | `POST /api/v1/compute/nodes` with credentials; list nodes | server connected and listed | node JSON | 链接服务器 | new |
+| TC-DSK-335 | C-DSK-24 | L4 | 11 local + 20 remote environments defined | prepare each through the platform API; compare counts | 31 environments ready (11 local / 20 remote) | prepare receipts | 双端环境备齐 | new |
+| TC-DSK-336 | C-DSK-24 | L4 | ≥5GB file available | link-mode import, sha256 first/last 1 MiB, then run | no silent copy; digest matches; run reads the link | link receipt, digests | ≥5GB 轻测后 link | new |
+| TC-DSK-337 | C-DSK-24 | L4 | both ends ready | run one real graph locally and the same graph remotely; collect results | both complete with equal outputs | run receipts | 双端真实任务 | new |
+| TC-DSK-338 | C-DSK-24 | L4 | release candidate | run `scripts/release_gate.py` against published artifacts | gate PASS incl. both guards | gate log | 发布门 | new |
 
 ## 4. Cross-cutting matrices
 
@@ -569,9 +588,9 @@ evidence.
 
 | Gap | Why it cannot be automated yet | Replacement evidence |
 |---|---|---|
-| F5 library restore | no restore route (`POST /api/v1/libraries/restore` → 405); base library is seeded only at bootstrap (`src/web/service.py` `_bootstrap_base_library`) | none; the case stays red until the route lands (API-P0-7) |
-| F4 desktop half | F4 text is written in remote terms; the desktop `--force` path exists but stable-root survival was never asserted end-to-end | manual run on E-WIN11 with a hash manifest, recorded as `manual` |
-| Installer GUI pages | no UI automation dependency in the repo (FlaUI/WinAppDriver absent) | manual screenshots plus an `Inspect.exe` control-tree dump in `case.json` |
+| F5 library restore | route exists since the 6.0.0 installer work (`POST /api/v1/libraries/restore`); the case is `not_run` until a platform run proves DELETE → restore | platform run artifacts (API-P0-7 fixed) |
+| F4 desktop half | F4 text is written in remote terms; the desktop `--force` path exists but stable-root survival was never asserted end-to-end | `blocked` until automation; a hash-manifest run may be attached as evidence but the case stays `blocked` |
+| Installer GUI pages | no UI automation dependency in the repo (FlaUI/WinAppDriver absent) | `blocked`; screenshots plus an `Inspect.exe` control-tree dump may be attached, status stays `blocked` |
 | Sandbox capsule, slot ABI, asset store | `operon/assets/` does not exist; `sandbox-capsule.md` §19 M1 not started | spec-level only; CF-1/CF-8/CF-9 cannot be claimed |
 | `environment.lock.json` generation lock | documented (`sandbox-capsule.md:175`) but not implemented; the implemented model is `.operon-install.lock` plus `operon-environment.json` | TC-102 asserts the implemented model; gap recorded for the M1 gate |
 | macOS | no build pipeline in `installer/` | out of scope, stated in §1.2 |

@@ -56,8 +56,12 @@ def extract_locked(archive, destination, *, format, maximum, cancel=None):
         nonlocal total
         path = confined(destination, name.rstrip('/'))
         normalized = os.path.normcase(str(path))
-        duplicate = normalized in seen
+        if normalized in seen:
+            # CAPSULE-MANIFEST-v1 5: a repeated member is a conflict, never a
+            # last-writer-wins resolution; refusing keeps both sides reproducible.
+            raise ContractError('Repeated archive member: ' + name, code='capsule_path_rejected')
         seen.add(normalized)
+        duplicate = False
         if not duplicate:
             if size < 0 or maximum < total + size:
                 raise ContractError('Archive exceeds its declared build allowance', code='invalid_environment')
@@ -106,7 +110,7 @@ def extract_locked(archive, destination, *, format, maximum, cancel=None):
                             continue
                 mode = entry.external_attr >> 16
                 if mode & 0o170000 == 0o120000:
-                    raise ContractError('ZIP symlinks require a target tar recipe', code='invalid_environment')
+                    raise ContractError('Archive links are never materialised', code='capsule_path_rejected')
                 if entry.is_dir():
                     path.mkdir(parents=True, exist_ok=True)
                 else:
@@ -118,8 +122,6 @@ def extract_locked(archive, destination, *, format, maximum, cancel=None):
     elif format in ('tar', 'tar.gz', 'tar.xz'):
         # No tar.extractall, devices, FIFOs or link traversal. Links are created
         # after regular files so a later member cannot write through a link.
-        links = []
-        written = {}
         position = 0
         with tarfile.open(archive, 'r:*') as source:
             for entry in source:
@@ -140,29 +142,14 @@ def extract_locked(archive, destination, *, format, maximum, cancel=None):
                     path.mkdir(parents=True, exist_ok=True)
                 elif entry.isfile():
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    with source.extractfile(entry) as inp, path.open('wb' if duplicate else 'xb') as out:
+                    with source.extractfile(entry) as inp, path.open('xb') as out:
                         shutil.copyfileobj(inp, out, 1024 * 1024)
                     path.chmod(entry.mode & 0o777)
-                    written[path] = position
-                elif entry.issym():
-                    if Path(entry.linkname).is_absolute() or not (path.parent / entry.linkname).resolve().is_relative_to(destination.resolve()):
-                        raise ContractError('Archive link escapes root', code='path_escape')
-                    links.append((path, entry.linkname, position))
                 else:
-                    raise ContractError('Archive contains unsupported special member', code='invalid_environment')
+                    # Links, devices, FIFOs and sockets are refused per CAPSULE 5:
+                    # a capsule input tree contains regular files only.
+                    raise ContractError('Archive links are never materialised', code='capsule_path_rejected')
                 position += 1
-        # Tar semantics: the last member wins even when a regular file and a
-        # symlink share a name (Conda packs libpython3.11.so both ways). Links
-        # are still created after the regular files so no write can travel
-        # through one, but a link only lands when nothing later replaced it.
-        pending = sorted(links, key=lambda item: item[2])
-        for path, target, index in pending:
-            if written.get(path, -1) > index:
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if path.exists() or path.is_symlink():
-                path.unlink()
-            path.symlink_to(target)
     else:
         raise ContractError('Unknown archive format', code='invalid_environment')
 

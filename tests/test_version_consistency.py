@@ -71,3 +71,17 @@ def test_version_script_also_guards_the_protocol_vector():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "protocols consistent: 2.4 (5 frozen)" in result.stdout
+
+
+def test_strict_mode_verifies_freeze_hashes():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, str(root / "scripts" / "check_version_consistency.py"), "--strict"],
+        cwd=root, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "strict" in result.stdout

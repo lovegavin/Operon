@@ -145,6 +145,22 @@ def mount_control(app, application, bridge):
                 'guides_href': '/api/v1/guides', 'openapi_href': '/api/v1/openapi.json',
                 'permission_scopes': ['context', 'edit', 'run', 'plugins']}
 
+    @app.get('/api/v1/settings/network')
+    def network_settings(request: Request):
+        authorize(request)
+        from . import network_settings as _network
+        return {'network': _network.load(application.service.settings.root)}
+
+    @app.put('/api/v1/settings/network')
+    def set_network_settings(request: Request, payload: dict):
+        authorize(request, 'edit')
+        from . import network_settings as _network
+        try:
+            saved = _network.save(application.service.settings.root, payload)
+        except ValueError as error:
+            return JSONResponse({'code': 'invalid_request', 'message': str(error)}, status_code=422)
+        return {'saved': True, 'network': saved}
+
     @app.post('/api/v1/workflows/prepare-environment')
     def prepare_environment(request: Request, payload: GraphRequest):
         authorize(request, 'plugins')
@@ -276,6 +292,17 @@ def mount_control(app, application, bridge):
             result = install(application.service.plugins, payload.path, name=payload.name, version=payload.version)
         except ValueError as error:
             raise CommandError('library_install_failed', str(error)) from error
+        application.service.refresh_catalog()
+        return result
+
+    @app.post('/api/v1/libraries/restore')
+    def restore_library(request: Request):
+        authorize(request, 'plugins')
+        from .library_install import restore_library as restore
+        try:
+            result = restore(application.service.plugins)
+        except (OSError, ValueError) as error:
+            raise CommandError('library_restore_failed', str(error)) from error
         application.service.refresh_catalog()
         return result
 

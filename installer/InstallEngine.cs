@@ -94,6 +94,15 @@ internal sealed class InstallEngine
     // replacement, so the receipt that describes them belongs there too. The
     // application root keeps only the locator and the replaceable versions.
     private static string DataRoot(string root) => Path.Combine(root, "data");
+
+    /// <summary>Workspace is a sibling of the application root (design section 14).</summary>
+    private static string WorkspaceRoot(string root)
+    {
+        var trimmed = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var parent = Path.GetDirectoryName(trimmed);
+        return string.IsNullOrEmpty(parent) ? Path.Combine(DataRoot(root), "workspace")
+                                            : Path.Combine(parent, "workspace");
+    }
     private static string ReceiptPath(string root) => Path.Combine(DataRoot(root), "installation.json");
     private static string LegacyReceiptPath(string root) => Path.Combine(root, "installation.json");
     private static string LocatorPath(string root) => Path.Combine(root, "operon-install.json");
@@ -409,6 +418,7 @@ internal sealed class InstallEngine
         byte[]? previousLocator = File.Exists(LocatorPath(root)) ? File.ReadAllBytes(LocatorPath(root)) : null;
         var committed = false;
         var workspaceMoved = false;
+        string? workspaceOrigin = null;
         try
         {
             var hadPrevious = old is not null || LooksLikeOperonRoot(root) || HasManagedArtifacts(root);
@@ -438,8 +448,9 @@ internal sealed class InstallEngine
             // Stable data lives outside the replaceable version trees. Create the
             // empty roots before any migration so the first version starts with a
             // complete layout even when there is nothing to migrate.
-            foreach (var name in new[] { "data", "data/library", "data/environments", "data/workspace" })
+            foreach (var name in new[] { "data", "data/library", "data/environments" })
                 Directory.CreateDirectory(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar)));
+            Directory.CreateDirectory(WorkspaceRoot(root));
             var versions = Path.Combine(root, "versions"); Directory.CreateDirectory(versions);
             stage = Path.Combine(versions, ".install-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(stage);
             InstallFiles.AtomicJson(Path.Combine(stage, ".operon-install.json"), new { owner = InstallFiles.Owner, version = spec.Version });
@@ -459,13 +470,14 @@ internal sealed class InstallEngine
             var locator = LocatorPath(root);
             InstallFiles.AtomicJson(locator,
                 new { schema_version = 1, isolated = true, profile_id = profileId, product = "Operon",
+                      workspace = WorkspaceRoot(root),
                       home = string.IsNullOrWhiteSpace(home) ? null : home });
             // The installed version marker must stay self-describing: maintenance
             // leases and uninstall resolve the profile identity from it whenever the
             // receipt is stale. Extraction only knew the owner and version.
             InstallFiles.AtomicJson(Path.Combine(stage, ".operon-install.json"),
                 new { owner = InstallFiles.Owner, version = spec.Version, profile_id = profileId,
-                      workspace = "data/workspace", home = string.IsNullOrWhiteSpace(home) ? null : home });
+                      workspace = WorkspaceRoot(root), home = string.IsNullOrWhiteSpace(home) ? null : home });
             Report("正在验证独立运行环境…", 82);
             var inspection = await Inspect(stage, token);
             resolvedProfile = inspection.GetProperty("profile").GetProperty("profile_dir").GetString()
@@ -494,7 +506,7 @@ internal sealed class InstallEngine
             {
                 if (!MigrateLibrary(root))
                     throw new InvalidDataException("稳定库迁移失败，旧版本保持完整可用。详情见安装日志。");
-                if (!MigrateWorkspace(root, out workspaceMoved))
+            if (!MigrateWorkspace(root, out workspaceMoved, ref workspaceOrigin))
                     throw new InvalidDataException("工作区迁移失败，旧版本保持完整可用。详情见安装日志。");
                 if (!MigrateEnvironments(root))
                     throw new InvalidDataException("环境迁移失败，已回滚本次迁移，旧版本保持完整可用。详情见安装日志。");
@@ -585,8 +597,11 @@ internal sealed class InstallEngine
             // version. Keep the new receipt only.
             try { if (File.Exists(LegacyReceiptPath(root))) File.Delete(LegacyReceiptPath(root)); }
             catch (Exception error) { Log("Legacy receipt retained: " + error.Message); }
-            // §5.5 keeps the previous version tree until the new version proves it can
-            // start; uninstall removes leftover trees, an upgrade never does.
+            // A successful upgrade keeps exactly the current tree: the replaced
+            // version is unreachable and must not accumulate (owner rule, M2.5).
+            // A failed install never reaches this point and leaves the old tree.
+            try { RemoveVersionTrees(root, Path.GetFileName(installed)); }
+            catch (Exception error) { Log("Superseded version cleanup: " + error.Message); }
             if (old is null)
                 try { RemoveLegacyApplicationFiles(root); }
                 catch (Exception error) { Log("Legacy layout cleanup: " + error.Message); }
@@ -626,8 +641,8 @@ internal sealed class InstallEngine
                 {
                     try
                     {
-                        var moved = Path.Combine(DataRoot(root), "workspace");
-                        var original = Path.Combine(root, "workspace");
+                        var moved = WorkspaceRoot(root);
+                        var original = workspaceOrigin ?? Path.Combine(root, "workspace");
                         if (Directory.Exists(moved) && !Directory.Exists(original)) Directory.Move(moved, original);
                     }
                     catch (Exception e) { Log("Workspace restore: " + e.Message); }
@@ -793,6 +808,13 @@ internal sealed class InstallEngine
         foreach (var relative in receipt.Versions)
             try { PreflightVersion(root, relative); }
             catch (Exception error) { Log("Preflight delayed: " + error.Message); }
+        // Preserve user data before any version tree or launcher disappears:
+        // library and environments migrate into the stable root first, and a
+        // migration failure aborts the uninstall with the original tree intact.
+        if (!MigrateLibrary(root))
+            throw new InvalidDataException("库迁移失败：旧版本库尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
+        if (!MigrateEnvironments(root))
+            throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
         foreach (var relative in receipt.Versions) CleanVersion(root, relative, Path.GetDirectoryName(receipt.Profile)!,
             targets.FirstOrDefault(t => t.Directory == InstallFiles.Inside(root, relative))?.Profile, receipt.Profile);
         RemoveAutostart();
@@ -815,8 +837,6 @@ internal sealed class InstallEngine
                 catch (UnauthorizedAccessException) { Thread.Sleep(250); }
             }
         }
-        if (!MigrateEnvironments(root))
-            throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
         RemoveRootExceptWorkspace(root);
         try { File.Delete(LocatorPath(root)); } catch (Exception error) { Log("Locator retained: " + error.Message); }
         // The stable root is kept by default; clearing it requires the explicit
@@ -1119,30 +1139,35 @@ internal sealed class InstallEngine
     // ``workspace`` moved from the application root into the stable data root.
     // Move it whole when the destination is empty; otherwise merge without
     // overwriting, so a half-migrated retry never loses either copy.
-    private bool MigrateWorkspace(string root, out bool movedWhole)
+    private bool MigrateWorkspace(string root, out bool movedWhole, ref string? origin)
     {
         movedWhole = false;
-        var source = Path.Combine(root, "workspace");
-        var target = Path.Combine(DataRoot(root), "workspace");
-        if (!Directory.Exists(source)) { Directory.CreateDirectory(target); return true; }
-        if (!Directory.Exists(target) || !Directory.EnumerateFileSystemEntries(target).Any())
+        var target = WorkspaceRoot(root);
+        var sources = new[] { Path.Combine(root, "workspace"), Path.Combine(DataRoot(root), "workspace") }
+            .Where(Directory.Exists).ToArray();
+        if (sources.Length == 0) { Directory.CreateDirectory(target); return true; }
+        foreach (var source in sources)
         {
+            if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
+            {
+                if (!MergeDirectoryNoOverwrite(source, target)) return false;
+                Log("Workspace merged into the sibling root: " + target);
+                continue;
+            }
             try
             {
                 if (Directory.Exists(target)) Directory.Delete(target);
                 Directory.Move(source, target);
-                movedWhole = true;
-                Log("Workspace moved to the stable root: " + target);
-                return true;
+                if (!movedWhole) { origin = source; movedWhole = true; }
+                Log("Workspace moved to the sibling root: " + target);
             }
             catch (Exception error)
             {
                 Log("Workspace move failed, falling back to merge: " + error.Message);
+                if (!MergeDirectoryNoOverwrite(source, target)) return false;
             }
         }
-        var complete = MergeDirectoryNoOverwrite(source, target);
-        if (complete) Log("Workspace merged into the stable root: " + target);
-        return complete;
+        return true;
     }
 
     private bool MergeDirectoryNoOverwrite(string source, string target)
