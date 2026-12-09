@@ -4,15 +4,17 @@
   "decision": "approved",
   "approved_by": "owner",
   "approved_at": "2026-12-10",
-  "approval_ref": "Owner approval 2026-12-10 in-session (m05731/m06452/m06679/m07256): protocol 2.4 freeze, doc-r6 contract edits, and the 2026-12-10 architecture rules (upgrade-success deletes the replaced version tree; one running instance per host; multiple app roots at arbitrary paths; remote exempt; local app one-to-one with its remote peer).",
-  "design_sha256": "2df293a798f5ad651a6751564e787a253dd7f5e376e0ea1034b71decb6f03900",
+  "approval_ref": "Owner approved the 2.4 architecture and the r9/r10 documentation closure in this session (m05731, m06452, m06679, m07256); this record is an attestation, not a cryptographic signature.",
+  "design_sha256": "21ca05ae3ba0b05c3de4c066af0f0715639a0b9607c83b919ee436f07fea6e29",
   "protocols": {
     "CAPSULE-MANIFEST-v1.md": "831aecf99e56049527fb4b195e339e9d97c846d7f2cf5aacfaf1b715abb690a9",
     "RECEIPT-STATE-v1.md": "3759ad5244e97bbc88495928bc0a63a6a491948d290b93b0711456f6d5b056c8",
     "SLOT-ABI-v1.md": "06007d45c0a4159b65ef82f3ded883ead002817eb720e35490ca712fda14af85",
     "REMOTE-CAPSULE-v1.md": "2350512c035b7d75507a2c324d6df7b57c9cfbbc073ebe431e5bfd002cfc3be9",
-    "ASSET-MANIFEST-v1.md": "d2d913b655654ce79825021cead16a18c3c5dd7152ca33348f3938cdc61ef032"
+    "ASSET-MANIFEST-v1.md": "689148475ba20e94f52bc6288ddd4b0db1f80f97236738a9fc888583c0111a73"
   },
   "content_revision_note": "Revision 2.4 remains substantive: r7 fixes add the architecture rules to section 14/19, make F1-F6 authoritative in the desktop spec, and align handover/product wording. Hash list regenerated mechanically by the gate after this owner record.",
-  "recorded_at": "2026-12-10T05:10:54+08:00"
+  "recorded_at": "2026-12-10T05:49:55+08:00",
+  "editorial_revision": true,
+  "editorial": true
 }
