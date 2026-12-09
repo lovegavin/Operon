@@ -114,8 +114,18 @@ def managed_build(prefix):
     deployed, so the handshake must prefer it over recomputing a tree digest
     that cannot see the workspace-installed operator library.
     """
-    build = _read(Path(prefix).parent.parent / 'server.json').get('build')
-    return build if isinstance(build, dict) else {}
+    prefix = Path(prefix)
+    candidates = [prefix.parent.parent / 'installation.json']
+    for parent in prefix.parents:
+        if parent.name == 'managed-v1':
+            candidates.extend((parent / 'data/installation.json', parent / 'server.json',
+                               parent.parent / 'server.json'))
+            break
+    for path in candidates:
+        build = _read(path).get('build')
+        if isinstance(build, dict):
+            return build
+    return {}
 
 
 def _stamp(path):

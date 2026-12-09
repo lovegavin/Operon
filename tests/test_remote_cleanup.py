@@ -9,13 +9,15 @@ from operon.remote import provision
 def test_cleanup_removes_previous_installations(tmp_path):
     managed = tmp_path / 'managed-v1'
     managed.mkdir()
-    keep = ['code-current', 'env-current', 'setup-current.log']
+    keep = ['code-current', 'setup-current.log', 'current']
     stale_files = ['source-old.tar.gz', 'install-old.sh', 'retire-old.py', 'setup-old.log']
     stale_dirs = ['code-old', 'env-old']
-    untouched = ['mamba-cache', 'tools', 'environment.lock', 'publish.lock']
+    untouched = ['mamba-cache', 'tools', 'environment.lock', 'publish.lock', 'data']
     for name in keep:
         if name.endswith('.log'):
             (managed / name).write_text('log')
+        elif name == 'current':
+            (managed / name).symlink_to('code-current')
         else:
             (managed / name).mkdir()
     for name in stale_dirs:
@@ -33,8 +35,7 @@ def test_cleanup_removes_previous_installations(tmp_path):
     script.write_text(provision.CLEANUP_SCRIPT)
     result = subprocess.run(
         [sys.executable, '-I', str(script), str(managed),
-         str(managed / 'code-current'), str(managed / 'env-current'),
-         str(managed / 'setup-current.log')],
+         str(managed / 'code-current'), str(managed / 'setup-current.log')],
         capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     assert 'BP_CLEANUP_OK' in result.stdout

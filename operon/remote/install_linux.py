@@ -205,9 +205,11 @@ def _ensure_isolated_extras():
 def _ensure_isolated_environments(prefix, *, failures=None):
     """Create one interpreter per declared operator environment (AntiFold, ...)."""
     from operon.environments import load, resolve
+    data = prefix.parent.parent
     mamba = Path(os.environ.get('OPERON_MAMBA') or
-                 prefix.parent / 'tools/micromamba-2.10.0/bin/micromamba')
-    root = prefix / 'external'
+                 data.parent / 'tools/micromamba-2.10.0/bin/micromamba')
+    root = prefix.parent
+    root.mkdir(parents=True, exist_ok=True)
     failures = {} if failures is None else failures
     ok = True
     for name, entry in load().items():
@@ -219,7 +221,7 @@ def _ensure_isolated_environments(prefix, *, failures=None):
             failures[name] = 'managed environment manager is unavailable'
             ok = False
             continue
-        env = dict(conda_environment(), MAMBA_ROOT_PREFIX=str(prefix.parent / 'mamba-cache'))
+        env = dict(conda_environment(), MAMBA_ROOT_PREFIX=str(prefix.parent.parent.parent / 'mamba-cache'))
         prepared = True
         if entry.get('venv_shared'):
             create = [str(Path(sys.executable)), '-m', 'venv', '--system-site-packages', str(target)]
@@ -344,7 +346,7 @@ def ensure_requirements(specs, request, bundle=None, *, prepare_library=False):
 def receipt_build(identity, expected):
     """The build a readiness receipt reports.
 
-    A managed deployment installs the operator library inside its code tree, so
+    A managed deployment installs the operator library in the stable data root, so
     the receipt must carry the identity computed from that installed library.
     An empty identity therefore means the installation could not fingerprint
     what it installed: report the desktop document but say so, instead of
@@ -364,13 +366,17 @@ def main():
     parser.add_argument('--code', type=Path, required=True)
     parser.add_argument('--digest', required=True)
     parser.add_argument('--workspace', type=Path)
+    parser.add_argument('--data', type=Path)
     parser.add_argument('--build', default='')
     args = parser.parse_args()
     code = args.code.resolve()
     sys.path.insert(0, str(code))
     prefix = Path(sys.prefix).resolve()
-    if sys.platform != 'linux' or not prefix.name.startswith('env-') or prefix.parent.name != 'managed-v1':
+    if (sys.platform != 'linux' or prefix.name != 'managed' or prefix.parent.name != 'environments'
+            or prefix.parent.parent.name != 'data' or prefix.parent.parent.parent.name != 'managed-v1'):
         raise ValueError('Installer only writes to a Operon managed Linux environment')
+    if args.data is not None and args.data.resolve() != prefix.parent.parent:
+        raise ValueError('--data must be the stable data root of the running environment')
     from operon.build_identity import build_identity
     expected = json.loads(args.build) if args.build else None
     # A source archive always carries the library. A bare application tree
@@ -398,11 +404,13 @@ def main():
             raise SystemExit('pip check failed: ' + ' '.join(detail.split())[:2000])
         print('WARNING: env dependency check reported conflicts (continuing): '
               + ' '.join(detail.split())[:2000], flush=True)
-    workspace = (args.workspace or (prefix.parent.parent / 'workspace')).resolve()
-    # A managed build owns the complete operator/Reader library. Replace any
-    # wheel-installed providers from an older deployment in one transaction.
-    install_root = code
-    library_root = code / 'library'
+    data = prefix.parent.parent
+    workspace = (args.workspace or (data / 'workspace')).resolve()
+    # A managed build owns the complete operator/Reader library in the stable
+    # data root. Replace any wheel-installed providers from an older deployment
+    # in one transaction; replacing the code tree never touches it.
+    library_root = data / 'library'
+    library_root.mkdir(parents=True, exist_ok=True)
     if bundles:
         from operon.library_install import install_library
         from operon.plugins import PluginManager
@@ -415,21 +423,9 @@ def main():
         from operon.library_bundle import install_source
         from operon.plugins import PluginManager
         manager = PluginManager(workspace / '.studio', manifest_only=True,
-                                python=sys.executable)
+                                python=sys.executable, library_root=library_root)
         seed_version = (expected or {}).get('library', {}).get('library_version') or '0.0.0'
         install_source(manager, code, version=seed_version, replace=True)
-        # The handshake hashes the code tree it runs from. A seed installation
-        # records its library in the workspace profile, so publish the same
-        # registry inside the code tree; otherwise the deployment keeps
-        # fingerprinting the authoring seed instead of the installed library.
-        published = code / 'library/registry.json'
-        source = Path(manager.registry)
-        if source.is_file() and source.resolve() != published.resolve():
-            published.parent.mkdir(parents=True, exist_ok=True)
-            temporary = published.with_suffix('.tmp')
-            temporary.write_text(source.read_text(encoding='utf-8'), encoding='utf-8')
-            temporary.replace(published)
-            print('Operator library registry published into the code tree', flush=True)
     if has_library:
         from operon.build_identity import compose_identity, library_identity, build_identity
         server_library = library_identity(code)

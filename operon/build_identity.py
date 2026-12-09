@@ -44,23 +44,49 @@ def source_digest(root):
     return archive_digest(source_archive(Path(root), include_library=False))
 
 
-def _installed_library_document(root):
-    """Read the installed library registry used by 5.x app trees.
+def _registry_candidates(root):
+    """Installed registry in the stable root first, then the legacy code copy."""
+    root = Path(root)
+    seen = set()
+    candidates = []
+    try:
+        from operon.installation import stable_root
+        stable = stable_root(root)
+        if stable is not None:
+            candidates.append(Path(stable) / "library/registry.json")
+    except (ImportError, OSError):  # source checkouts and partial trees keep working
+        pass
+    candidates.append(root / "library/registry.json")
+    for path in candidates:
+        if str(path) in seen:
+            continue
+        seen.add(str(path))
+        yield path
 
-    A 5.x installation no longer ships ``operon/builtin_packages.json``; its
-    library lives under ``<root>/library`` and is described by
-    ``registry.json`` (or by ``libraries/*/version.json`` before the registry is
-    published).  Return the same package/descriptor view as the legacy seed so
-    managed-server installation can still compute a transport-stable identity.
+
+def _read_registry(path):
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _installed_library_document(root):
+    """Read the installed library registry.
+
+    A 5.x installation keeps its library under ``<root>/library``; a 6.0.0
+    installation keeps it in the stable ``data/library`` root.  Both describe
+    the same package/descriptor view as the legacy seed, so a managed server
+    can still compute a transport-stable identity.
     """
     root = Path(root)
-    registry = root / "library/registry.json"
     state = {}
-    if registry.is_file():
-        try:
-            state = json.loads(registry.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            state = {}
+    for registry in _registry_candidates(root):
+        candidate = _read_registry(registry)
+        if candidate.get("descriptors") or candidate.get("packages") or candidate.get("libraries"):
+            state = candidate
+            break
     descriptors = [item for item in state.get("descriptors", []) if isinstance(item, dict)]
     packages = [item for item in state.get("packages", []) if isinstance(item, dict)]
     if state.get("libraries") and not packages:

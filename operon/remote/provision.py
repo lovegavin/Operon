@@ -170,6 +170,37 @@ class Shell:
                  ' | sha256sum -c - && rm -- ' + shlex.quote(staging) + '/* && rmdir -- ' + shlex.quote(staging))
 
 
+def deployment_root(profile, home):
+    """Deployment root that owns ``managed-v1``; explicit roots are never guessed.
+
+    A 6.0.0 default root is ``<home>/.local/share/Operon``; 5.x deployments used
+    the lowercase spelling.  An explicitly configured root is used as is.
+    """
+    configured = str(profile.get('managed_root') or '').strip().rstrip('/')
+    if configured:
+        return configured
+    return str(home).rstrip('/') + '/.local/share/Operon'
+
+
+def _stable_workspace(profile, user_home, base, data_root, recorded=None):
+    """Workspace that belongs to the stable data root, not to a moved tree.
+
+    5.x kept a default workspace next to the application directory and the
+    desktop remembered that path verbatim. A derived default is not a user
+    choice: serving it after an upgrade would start on an empty directory
+    instead of the workspace already migrated under the stable data root.
+    """
+    configured = str(profile.get('workspace') or recorded or '').strip().rstrip('/')
+    if not configured:
+        return data_root + '/workspace'
+    derived = {base + '/workspace', data_root + '/workspace',
+               user_home + '/.local/share/operon/workspace'}
+    if configured in derived:
+        return data_root + '/workspace'
+    return configured
+
+
+
 def locate(connection, profile, progress, cancel, expected=None):
     """Read one server-owned receipt; never build/upload code or repair packages."""
     from .client import RemoteError
@@ -177,17 +208,27 @@ def locate(connection, profile, progress, cancel, expected=None):
     shell = Shell(connection, progress, cancel)
     progress('读取服务端安装登记')
     base = profile.get('managed_root')
+    found = None
     if not base:
         home = shell.run('printf "\\nBP_HOME=%s\\n" "$HOME"')
         found = re.search(r'BP_HOME=(/[^\r\n]*)', home)
         if not found:
             raise RemoteError('无法确定服务器用户目录。', code='server_not_installed')
-        base = found[1].rstrip('/') + '/.local/share/operon'
-    receipt = base + '/server.json'
+        base = deployment_root(profile, found[1])
+    base = str(base).rstrip('/')
+    managed = base + '/managed-v1'
+    # 6.0.0 registers in the stable data root; the two older spellings keep a
+    # 5.x server readable until the next installation upgrades it.
+    receipts = [managed + '/data/installation.json', managed + '/server.json',
+                base + '/server.json']
+    if not profile.get('managed_root'):
+        # A 5.x default deployment registered next to the lowercase root.
+        receipts.append(found[1].rstrip('/') + '/.local/share/operon/server.json')
     q = shlex.quote
-    output = shell.run('if test -f ' + q(receipt) + '; then printf "\\nBP_SERVER_DOCUMENT\\n"; head -c '
-                       + str(MAX_RECEIPT_BYTES + 1) + ' -- ' + q(receipt)
-                       + '; printf "\\nBP_SERVER_END\\n"; fi')
+    output = shell.run('for bp_receipt in ' + ' '.join(q(path) for path in receipts)
+                       + '; do if test -f "$bp_receipt"; then printf "\\nBP_SERVER_DOCUMENT\\n"; head -c '
+                       + str(MAX_RECEIPT_BYTES + 1) + ' -- "$bp_receipt"'
+                       + '; printf "\\nBP_SERVER_END\\n"; break; fi; done')
     if 'BP_SERVER_DOCUMENT\n' not in output:
         raise RemoteError('未找到服务端安装登记。请先选择“安装 / 升级服务端”，或登记已有安装后重连。', code='server_not_installed')
     document = output.split('BP_SERVER_DOCUMENT\n', 1)[1].rsplit('\nBP_SERVER_END', 1)[0]
@@ -205,7 +246,9 @@ def locate(connection, profile, progress, cancel, expected=None):
                               code='stale_build')
     progress('复用已安装的服务端；不上传程序、不安装依赖')
     return {**profile, 'app_dir': value['app_dir'], 'python': value['python'],
-            'workspace': profile.get('workspace') or value['workspace'], 'managed_root': base,
+            'workspace': _stable_workspace(profile, found[1].rstrip('/') if found else '',
+                                           base, managed + '/data', value.get('workspace')),
+            'managed_root': base,
             'installation_id': value['server_id'], 'build': build}
 
 
@@ -412,11 +455,11 @@ print("BP_RETIRE_RESULT " + json.dumps({"retired": retired, "forced": forced, "b
 """
 
 
-def _retire_old_servers(shell, home, managed, progress, force=False):
+def _retire_old_servers(shell, home, progress, force=False):
     """Stop idle daemons before immutable replacement; active work blocks the upgrade."""
     from .client import RemoteError
     q = shlex.quote
-    path = managed + '/retire-' + uuid.uuid4().hex + '.py'
+    path = home + '/.operon-retire-' + uuid.uuid4().hex + '.py'
     shell.upload(path, RETIRE_SCRIPT.encode())
     try:
         output = shell.run(
@@ -468,24 +511,28 @@ def _retire_old_servers(shell, home, managed, progress, force=False):
 
 
 CLEANUP_SCRIPT = r"""
-import glob, os, shutil, sys
+import os, shutil, sys
 
-managed, code, env, log = sys.argv[1:5]
-keep = {os.path.basename(code), os.path.basename(env), os.path.basename(log)}
+managed, code, log = sys.argv[1:4]
+keep = {os.path.basename(code), os.path.basename(log), "current"} | set(sys.argv[4:])
+failed = []
 for name in os.listdir(managed):
-    if name in keep:
+    if name in keep or name == "data":
         continue
     if not name.startswith(("code-", "env-", "source-", "install-", "retire-", "setup-")):
         continue
     target = os.path.join(managed, name)
     try:
         if os.path.isdir(target) and not os.path.islink(target):
-            shutil.rmtree(target, ignore_errors=True)
+            shutil.rmtree(target)
         else:
             os.unlink(target)
-    except OSError:
-        pass
-print("BP_CLEANUP_OK")
+    except OSError as exc:
+        failed.append(name + ":" + str(exc)[:160])
+if failed:
+    print("BP_CLEANUP_PARTIAL " + " | ".join(failed))
+else:
+    print("BP_CLEANUP_OK")
 """
 
 
@@ -523,13 +570,50 @@ def provision(connection, profile, progress, cancel, root=None, expected=None, f
     home = re.search(r'BP_HOME=(/[^\r\n]*)', probe)
     if not home:
         raise RemoteError('无法确定服务器用户目录。')
-    base = profile.get('managed_root') or home[1].rstrip('/') + '/.local/share/operon'
+    user_home = home[1].rstrip('/')
+    base = deployment_root(profile, user_home)
     q = shlex.quote
-    shell.run('umask 077; mkdir -p -- ' + q(base) + '; test -w ' + q(base))
-    # Own only a dedicated namespace, never an existing arbitrary installation.
     managed = base + '/managed-v1'
-    shell.run('umask 077; mkdir -p -- ' + q(managed))
-    _retire_old_servers(shell, home[1].rstrip('/'), managed, progress, force=force)
+    data_root = managed + '/data'
+    legacy_base = user_home + '/.local/share/operon'
+    legacy_managed = legacy_base + '/managed-v1'
+    # Release old daemons before touching the layout: an upgrade blocked by
+    # active work must leave the previous deployment exactly as it was.
+    _retire_old_servers(shell, user_home, progress, force=force)
+    shell.run('umask 077; mkdir -p -- ' + q(base) + '; test -w ' + q(base))
+    if not profile.get('managed_root'):
+        # Adopt the owned 5.x namespace in place: the downloaded environments
+        # and tool caches keep working instead of being copied or deleted.
+        shell.run('umask 077; if test -d ' + q(legacy_managed) + ' && test ! -e '
+                  + q(managed) + '; then mv -- ' + q(legacy_managed) + ' ' + q(base) + '/; fi')
+    # Own only a dedicated namespace, never an existing arbitrary installation.
+    shell.run('umask 077; mkdir -p -- ' + q(managed) + ' ' + q(data_root) + ' '
+              + q(data_root + '/library') + ' ' + q(data_root + '/environments') + ' '
+              + q(data_root + '/logs'))
+    # Adopt the workspace before new code is published. Merge into a stable
+    # workspace that already exists instead of dropping a source tree.
+    workspace = _stable_workspace(profile, user_home, base, data_root)
+    stable_workspace = q(data_root + '/workspace')
+    for source in (base + '/workspace', legacy_base + '/workspace'):
+        if source == data_root + '/workspace':
+            continue
+        if source == legacy_base + '/workspace' and profile.get('managed_root'):
+            continue
+        shell.run('umask 077; if test -d ' + q(source) + '; then '
+                  + 'if test -z "$(ls -A ' + stable_workspace + ' 2>/dev/null)"; then '
+                  + 'rmdir -- ' + stable_workspace + ' 2>/dev/null || true; '
+                  + 'mv -- ' + q(source) + ' ' + q(data_root + '/') + '; else '
+                  + 'cp -a -n -- ' + q(source) + '/. ' + stable_workspace + '/; fi; fi')
+    shell.run('umask 077; mkdir -p -- ' + stable_workspace)
+    # 5.x isolated operator environments lived inside the replaceable runtime
+    # tree; move them into the stable root before cleanup deletes that tree.
+    adopt = 'umask 077; for bp_source in '
+    adopt += ' '.join(q(root) + '/env-*/external/*' for root in (
+        [legacy_managed] if not profile.get('managed_root') else []) + [managed])
+    adopt += '; do test -d "$bp_source" || continue; bp_name=${bp_source##*/}; '
+    adopt += 'if test -e ' + q(data_root + '/environments/') + '"$bp_name"; then continue; fi; '
+    adopt += 'mv -- "$bp_source" ' + q(data_root + '/environments/') + ' || true; done'
+    shell.run(adopt)
     data = source_archive(root or application_root())
     digest = archive_digest(data)
     from operon.build_identity import build_identity, source_digest
@@ -556,9 +640,9 @@ def provision(connection, profile, progress, cancel, root=None, expected=None, f
             'set -eu; mkdir -p -- ' + q(code) + '; tar -xzf ' + q(archive) + ' -C ' + q(code) +
             '; printf %s ' + q(digest) + ' > ' + q(code + '/.source-sha')))
         shell.run('bash -o pipefail -c ' + q(extract + ' 2>&1 | tee -a ' + q(log)))
-    env = managed + '/env-' + digest[:20]
+    env = data_root + '/environments/managed'
     python = env + '/bin/python'
-    workspace = profile.get('workspace') or base + '/workspace'
+    workspace = _stable_workspace(profile, user_home, base, data_root)
     installer = code + '/operon/remote/install_linux.py'
     # micromamba is static: the server does not need Python, Conda, sudo or a compiler.
     # Some package post-link hooks require the executable basename `micromamba`.
@@ -596,7 +680,7 @@ export PATH={q(env + '/bin')}:"$PATH"
 export PYTHONNOUSERSITE=1
 unset PYTHONPATH PYTHONHOME
 export OPERON_MAMBA={q(mamba)}
-{q(python)} -I {q(installer)} --code {q(code)} --digest {q(digest)} --workspace {q(workspace)} --build {q(json.dumps(identity, separators=(',', ':')))}
+{q(python)} -I {q(installer)} --code {q(code)} --digest {q(digest)} --workspace {q(workspace)} --data {q(data_root)} --build {q(json.dumps(identity, separators=(",", ":")))}
 '''
     # Redirect noisy resolver output on the server, but show bounded live lines.
     # The lock prevents two desktops from mutating the same target environment.
@@ -646,21 +730,33 @@ export OPERON_MAMBA={q(mamba)}
         raise RemoteError('服务器环境准备失败：\n' + detail + '\n完整安装日志：' + log, code='remote_setup_failed')
     # Publish a stable, server-owned entry point only after successful setup.
     # Other desktop versions read this document without uploading their code.
-    shell.run(q(python) + ' -I -m operon.remote.installation register --base ' + q(base)
+    previous_target = ''
+    try:
+        previous_target = shell.run('readlink -- ' + q(managed + '/current')
+                                    + ' 2>/dev/null || true').strip()
+    except RemoteError:
+        previous_target = ''
+    shell.run(q(python) + ' -I -m operon.remote.installation register --base ' + q(data_root)
               + ' --app-dir ' + q(code) + ' --workspace ' + q(workspace)
               + ' --source-sha256 ' + q(digest)
               + ' --build ' + q(json.dumps(identity, separators=(',', ':'))))
+    # Point the stable entry at the new immutable tree only after its receipt
+    # exists; the previous target keeps running until this atomic rename.
+    shell.run('ln -sfn -- ' + q('code-' + digest[:20]) + ' ' + q(managed + '/current.new')
+              + ' && mv -Tf -- ' + q(managed + '/current.new') + ' ' + q(managed + '/current'))
+
     progress('清理旧的程序与运行环境')
     cleanup = managed + '/cleanup-' + uuid.uuid4().hex + '.py'
     shell.upload(cleanup, CLEANUP_SCRIPT.encode())
     try:
-        shell.run(q(python) + ' -I ' + q(cleanup) + ' ' + q(managed) + ' ' + q(code) + ' ' + q(env) + ' ' + q(log),
-                  timeout=None)
+        keep = previous_target.rsplit('/', 1)[-1]
+        shell.run(q(python) + ' -I ' + q(cleanup) + ' ' + q(managed) + ' ' + q(code) + ' ' + q(log)
+                  + ((' ' + q(keep)) if keep.startswith('code-') else ''), timeout=None)
     finally:
         try:
             shell.run('rm -f -- ' + q(cleanup))
         except RemoteError:
             pass
     progress('环境就绪，正在连接运行服务')
-    return {**profile, 'python': python, 'app_dir': code, 'workspace': workspace,
+    return {**profile, 'python': python, 'app_dir': code, 'workspace': workspace, 'data_root': data_root,
             'setup_log': log, 'managed_root': base, 'build': identity}

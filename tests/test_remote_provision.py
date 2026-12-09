@@ -162,7 +162,7 @@ def test_native_bootstrap_does_not_mix_conda_and_pip_scientific_abis(monkeypatch
     class ScriptShell:
         def __init__(self, *args): pass
         def run(self, command, **kwargs):
-            if '/retire-' in command: return 'BP_RETIRE_RESULT {"retired":[],"blocked":[],"skipped":[]}'
+            if '.operon-retire' in command: return 'BP_RETIRE_RESULT {"retired":[],"blocked":[],"skipped":[]}'
             if 'BP_SYSTEM' in command: return 'BP_SYSTEM=Linux\nBP_ARCH=x86_64\nBP_HOME=/home/test'
             if 'BP_DONE' in command: return 'BP_DONE=0'
             return ''
@@ -182,7 +182,7 @@ def test_native_bootstrap_does_not_mix_conda_and_pip_scientific_abis(monkeypatch
     assert f"printf '%s' '{module.CONDA_SPECS}'" in script
     assert '/bin/micromamba' in script
     assert 'unset CONDA_PREFIX' in script
-    assert result['workspace'] == '/home/test/.local/share/operon/workspace'
+    assert result['workspace'] == '/home/test/.local/share/Operon/managed-v1/data/workspace'
 
 
 def test_setup_log_is_created_before_upload_and_reported_on_failure(monkeypatch):
@@ -191,7 +191,7 @@ def test_setup_log_is_created_before_upload_and_reported_on_failure(monkeypatch)
     class ScriptShell:
         def __init__(self, *args): pass
         def run(self, command, **kwargs):
-            if '/retire-' in command: return 'BP_RETIRE_RESULT {"retired":[],"blocked":[],"skipped":[]}'
+            if '.operon-retire' in command: return 'BP_RETIRE_RESULT {"retired":[],"blocked":[],"skipped":[]}'
             commands.append(command)
             if 'BP_SYSTEM' in command:
                 return 'BP_SYSTEM=Linux\nBP_ARCH=x86_64\nBP_HOME=/home/test'

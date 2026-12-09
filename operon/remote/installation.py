@@ -1,5 +1,10 @@
 """Stable server installation document, independent of any desktop revision.
 
+The document lives in the stable ``managed-v1/data`` root so replacing code
+never moves the registration.  Desktop installs keep the same document at
+``<app>/data/installation.json``; ``operon-install.json`` stays a locator.
+
+
 Only explicit registration/installation writes this document. Routine connection
 reads this one file and starts the registered bridge over authenticated SSH.
 """
@@ -39,8 +44,8 @@ def register(base, *, app_dir, python, workspace, source_sha256=None, build=None
     from operon import __version__
     base = Path(base).expanduser().resolve()
     base.mkdir(parents=True, exist_ok=True)
-    destination = base / 'server.json'
-    with FileLock(base / '.server-registration.lock'):
+    destination = base / 'installation.json'
+    with FileLock(base / '.installation-registration.lock'):
         previous = {}
         if destination.exists():
             if destination.stat().st_size > MAX_RECEIPT_BYTES:
@@ -63,7 +68,8 @@ def register(base, *, app_dir, python, workspace, source_sha256=None, build=None
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['register'])
-    parser.add_argument('--base', type=Path, default=Path.home()/'.local/share/operon')
+    parser.add_argument('--base', type=Path,
+                        default=Path.home()/'.local/share/Operon/managed-v1/data')
     parser.add_argument('--app-dir', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--python', default=sys.executable)
     parser.add_argument('--workspace', type=Path, required=True)
