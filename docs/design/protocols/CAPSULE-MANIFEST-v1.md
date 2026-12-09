@@ -27,6 +27,8 @@ A capsule has exactly two trees.
 | `tree_sha256` | plan + run tree (checkpoints) | receipt/anchor | progress |
 | `step_sha256` | one step's declared outputs | receipt | resume |
 
+`capsule_id` MUST be the string `sbx1_` followed by `plan_sha256` (lowercase hex); it is derived, never stored.
+
 `manifest.json` MUST NOT contain `capsule_id`, `plan_sha256`, `content_sha256`,
 `archive_sha256` or any digest of itself. Identity is derived, never self-declared; the
 identity record (section 3), owned by the creating application, holds the expected values.

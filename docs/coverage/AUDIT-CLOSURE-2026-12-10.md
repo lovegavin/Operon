@@ -15,7 +15,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-3 CF catalogue | FIXED | design §17 CF-1…22; sandbox §7.6 rewritten to the same 22 rows |
 | P0-4 transfer arithmetic | FIXED | REMOTE §3 formula; design §3 |
 | P0-5 asset naming | FIXED | ASSET-MANIFEST-v1; `Operon-assets/`, `operon/assets/`, `needs_assets` |
-| P1-3 stale counts | FIXED | handover §5 now states desktop 108 rows, sandbox 101 rows |
+| P1-3 stale counts | FIXED | handover §5 now states desktop 107 rows, sandbox 104 rows |
 | P1-4 SBX-100…112 | FIXED | handover §5 enumerates the real IDs |
 | P1-6 snapshot identity | FIXED | handover §0 + `protocols/freeze.json`; file does not hash itself |
 | P1-14 desktop dangling refs | FIXED | CF → §17, §27 → §19, proxy → §16, restore → API-P0-7 |
@@ -29,7 +29,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-03 receipt inconsistent | FIXED | RECEIPT 2.4; design §7.2/7.3 |
 | P0-04 asset-store naming | FIXED | ASSET-MANIFEST-v1 + rename in design/specs |
 | P0-05 freeze incomplete | FIXED | five protocols frozen; PROTOCOL-STATUS; M1-0 gate |
-| P0-06 M1 CF gate cannot run | PLANNED-M1 | fixtures V1–V5 in §4.1 M1 exit gate |
+| P0-06 M1 CF gate cannot run | PLANNED-M1 | CAPSULE §8 V1–V5 vectors + per-CF fixtures CF-2/5/8/9/10/11/12/18/21/22 in the M1 exit gate |
 | P0-07 CF contradictory | FIXED | design §17 + sandbox §7.6 |
 | P0-08 tag already used | OWNER | D18: no more moves; old v6.0.0 assets void; owner picks the release tag |
 | P0-09 interpreter pool contradicts no-uv | PLANNED-M1 | §4.1 M1: pools from manifests |

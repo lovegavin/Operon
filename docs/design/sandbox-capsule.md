@@ -369,7 +369,7 @@ It does not need the operator library or a workspace.
    server-side.
 3. Transfer (ADAPTIVE-TRANSFER-v1): probe a 1 MiB sample; single stream if `size < 32 MiB`
    or probe rate < 4 MiB/s or RTT > 300 ms; otherwise
-   `segments = clamp(ceil(size / 64 MiB), 2, 16)` and `chunk = ceil(size / segments)`.
+   `segments = clamp(ceil(size / 64 MiB), 2, 8)` and `chunk = ceil(size / segments)`.
    Every segment is sha256-verified; the assembly is verified by `archive_sha256`; only a
    failing segment is re-fetched. One adaptation rule: sample each open segment every 2 s,
    restart the plan when measured throughput deviates by more than 30% or a segment stalls,
@@ -530,7 +530,7 @@ round is exactly what the gate prevents.
    `environment.lock.json` contract, not that one mutex exists today. `operon/assets/{manifest,index,download,interpreter,lock,
    materialize}.py`, signed manifest and keyring, floor/revocation, quotas/GC, interpreter
    from the signed manifest (no `uv`), environment lock as the single model, layout move
-   (asset store outside `APP_ROOT`, `versions/<ver>-<sha12>` resolver), keyring/first-run
+   (asset store outside `APP_ROOT`), keyring/first-run
    packaging. Gate: CF-2, CF-5, CF-8, CF-9, CF-10, CF-11, CF-12, CF-18, CF-19 (asset
    half), CF-21, CF-22; `scripts/check_version_consistency.py` validates the five
    protocol values (an M1-added `tests/test_version_consistency.py` extends it to the shell);
@@ -540,7 +540,7 @@ round is exactly what the gate prevents.
    schema, safe archive and extractor, identity record and `sbx1_` id. Gate: CF-1, CF-4
    (local), CF-13.
 3. **M2.5 desktop shell integration and installer.** `POST /api/v1/libraries/restore`
-   (F5), `versions/<ver>-<sha12>` resolver alignment, workspace sibling migration with
+   (F5), `versions/<ver>-<sha12>` resolver alignment for the desktop shell, workspace sibling migration with
    rollback, stock 5.12.67 non-destructive upgrade, `--keep-data` semantics, capability
    registry entries for assets and restore. Gate: TC-DSK-072, F1/F2/F3/F5 green; F2b on
    stock 5.12.67 no longer destroys the old tree; release-guard re-run.

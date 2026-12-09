@@ -37,6 +37,25 @@ Anti-rollback: the installer keeps `assets/floor.json {seq,key_id}`; a manifest 
 `manifest_key_unknown`. Mirror origins are allow-listed and pinned; a mirror may change host
 but never bytes or signature.
 
+## 3. Link and mode model (normative)
+
+A resource entry may be materialized as a link instead of a copy:
+
+```
+links = [{path, target_sha256, mode:"symlink"|"copy"}]
+```
+
+- `mode` defaults to `copy`; `link` is only valid for `kind:"resource"` and only when the
+  manifest declares it.
+- A `symlink` target MUST resolve (after realpath) inside the asset store root for the
+  platform. Escape, relative `..`, or a target outside the root is `asset_link_escape`.
+- At materialization every link is verified: target exists, `sha256(target) ==
+  target_sha256`, and the resolved path is under the root; failure is
+  `asset_link_invalid` and no partial tree is published.
+- Unlinking removes only the store reference; the host file is never deleted.
+- CF-11 covers link escape; `tests/fixtures/protocols/CF-11/` carries the escaping and
+  valid cases.
+
 ## 3. Entries
 
 - **interpreter**: pinned standalone CPython build, `sha256` of the archive, no `uv` at

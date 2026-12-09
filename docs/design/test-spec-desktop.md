@@ -29,7 +29,7 @@ finding, not a defect in the specification.
 **D-1 workspace location (owner decided 2026-12-10).** The workspace is a sibling of APP_ROOT
 (`<install-parent>/workspace`), survives uninstall, and is shared with the pool root. The current
 installer still records `data/workspace` (`installer/InstallEngine.cs:468`) and
-`operon/installation.py:299-325` rejects a workspace outside the root; both are M1 changes with a
+`operon/installation.py:299-325` rejects a workspace outside the root; both are M2.5 changes with a
 one-time migration. TC-072 asserts the decided contract and stays red until the migration lands.
 
 **D-2 receipt location and name.** `H§5.1` names the locator `operon-install.json` in APP_ROOT
@@ -498,8 +498,9 @@ a tracking issue automatically; it does not block merges.
    deferred with the owner's signature in the release report.
 5. `python scripts/verify_published_assets.py` against the published release.
 
-Scope notes (audit-closure 2026-12-10): for 6.0.0, F4 is the desktop force-reinstall defined by
-D-4; the remote force-reinstall assertion moves to 6.0.1 (D15). F5 requires
+Scope notes (audit-closure 2026-12-10): F4 is remote execution and F6 is the stock-5.12.67
+upgrade path; both are 6.1.0 gates and MUST be recorded red for 6.0.0, never skipped (D15).
+TC-DSK-040 exercises force-reinstall semantics and is not F4. F5 requires
 `POST /api/v1/libraries/restore` in M2.5; until it exists TC-DSK-082 stays `blocked` and 6.0.0
 cannot be tagged.
 

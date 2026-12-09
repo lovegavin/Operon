@@ -2,9 +2,9 @@
 
 状态：第 2.4 版（2026-12-10）。SDK 归槽（D11）。规范配套文件在 `docs/design/protocols/`；签署前实现保持暂停。
 
-2.1 的改动：新增哈希覆盖规范（第 7.1 节）；槽入口独立（`slot_main.py`，`sys.path` 不含应用源码）；回执带 fencing 写者与 `cancel_requested` 路径；恢复改为“最长一致前缀”，已验证步骤绝不重跑；传输有大小与停滞限制；`link` 资源不可移植；环境锁记录解释器与依赖指纹；兼容矩阵新增 build 严格性与池版本行；M1 以五份协议 2.4 版冻结开始（D6）。
+2.4 的改动（在 2.1 基础上）：新增哈希覆盖规范（第 7.1 节）；槽入口独立（`slot_main.py`，`sys.path` 不含应用源码）；回执带 fencing 写者与 `cancel_requested` 路径；恢复改为“最长一致前缀”，已验证步骤绝不重跑；传输有大小与停滞限制；`link` 资源不可移植；环境锁记录解释器与依赖指纹；兼容矩阵新增 build 严格性与池版本行；M1 以五份协议 2.4 版冻结开始（D6）。
 
-关联：docs/coverage/HANDOVER-2026-12-09.md（第 5、7 节）、docs/design/agent_working_notes.md。
+关联：docs/coverage/HANDOVER-2026-12-10.md（第 5、7 节）、docs/design/agent_working_notes.md。
 
 > 本文件是 `sandbox-capsule.md`（EN）的译本；2.4 之后先在 EN 落笔再同步 ZH，冲突以 EN 为准。
 
@@ -293,9 +293,9 @@ sandboxes/<sandbox_id>/
 - CF-1..CF-22 固定编号（替换旧 CF-1..CF-16），门禁值：CF-10 一致，CF-21/CF-22 单列。
 - 资产仓库统一命名 `Operon-assets/`、`operon/assets/`、`/api/v1/assets`、`operon_assets_*`；协议改名为 ASSET-MANIFEST-v1。
 - D14（胶囊携带 SDK）删除；D15（6.0.0 范围）、D16（workspace 迁移 = M2.5）、D17（工作流纳入门禁）、D18（标签策略）新增。
-- 里程碑：M0 设计冻结、M1 资产与锁、M2 胶囊、M2.5 插件封装、M3 槽与回执、M4 本地壳 = 6.0.0；M5 远端 = 6.0.1。
+- 里程碑：M0 设计冻结 → M1 资产与锁 → M2 胶囊 → M2.5 桌面壳与安装器 = 6.0.0；M3 槽与回执、M4 本地壳 = 6.0.1；M5 远端 = 6.1.0。
 
-## 22. 待决事项
+## 22. 决定（D1–D18）
 
 - D1 资产仓库位置（2.4 已定）：`Operon-assets/` 与 `APP_ROOT` 同级，卸载后保留；“pool”只留给计算调度。
 - D2 库内置：6.0 payload 继续内置 base library（现状），或只发行壳、首次运行从签名发行版安装。

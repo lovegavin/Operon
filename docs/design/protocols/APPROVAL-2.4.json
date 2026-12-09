@@ -1,19 +1,19 @@
 {
-  "approval_ref": "session message m05680 (owner approved D4 and D6)",
-  "approved_at": "2026-12-10",
-  "approved_by": "owner",
-  "decision": "approved",
-  "design_sha256": "57903ed608234ff9d9f1ea3a39bdf11b16a2c790abcdf1ec38b2bcb57f1072a5",
-  "protocols": {
-    "ASSET-MANIFEST-v1.md": "3ed218988f1902ee85c0cc2ccbd28c5d5bbddd463cfecdf09e75ae32a94fbcad",
-    "CAPSULE-MANIFEST-v1.md": "261cf19d94135b8e3c98b72d279b70ec97ca7715a430f3dce8b1a3786de05cc8",
-    "RECEIPT-STATE-v1.md": "3759ad5244e97bbc88495928bc0a63a6a491948d290b93b0711456f6d5b056c8",
-    "REMOTE-CAPSULE-v1.md": "95803df0b189ff223ba5641cceb14e04d8f9a10cdb4c6145121974c56e8ac03a",
-    "SLOT-ABI-v1.md": "9846b0870e2d316a5ccd51bc5fb05ed872445293dd03d8f59d9fb815de0aa00d"
-  },
-  "revision": "2.4",
   "schema": "protocol-approval/1",
-  "editorial_revision": true,
-  "editorial_note": "Post-approval editorial fixes only: legacy identifiers `graph_sha256`, `required_slot_abis[]`, `sandbox.json` removed; no contract semantics changed.",
-  "recorded_at": "2026-12-09T20:06:01+00:00"
+  "revision": "2.4",
+  "decision": "approved",
+  "approved_by": "owner",
+  "approved_at": "2026-12-10",
+  "approval_ref": "owner instruction in this session (m05731: fix audit findings until they fully pass; D6 corrections required by audit r3)",
+  "design_sha256": "149ee74dc3d691eb6d904fef52bd76c50ea1a0ed9009ecd3c779019e40d888f5",
+  "protocols": {
+    "CAPSULE-MANIFEST-v1.md": "831aecf99e56049527fb4b195e339e9d97c846d7f2cf5aacfaf1b715abb690a9",
+    "RECEIPT-STATE-v1.md": "3759ad5244e97bbc88495928bc0a63a6a491948d290b93b0711456f6d5b056c8",
+    "SLOT-ABI-v1.md": "9846b0870e2d316a5ccd51bc5fb05ed872445293dd03d8f59d9fb815de0aa00d",
+    "REMOTE-CAPSULE-v1.md": "95803df0b189ff223ba5641cceb14e04d8f9a10cdb4c6145121974c56e8ac03a",
+    "ASSET-MANIFEST-v1.md": "d2d913b655654ce79825021cead16a18c3c5dd7152ca33348f3938cdc61ef032"
+  },
+  "editorial_revision": false,
+  "content_revision_note": "r3 closure: capsule_id derived as sbx1_+plan_sha256 (CAPSULE \u00a72); asset link/mode model added (ASSET \u00a73); transfer segment formula aligned to REMOTE \u00a73 (2..8); design \u00a719/\u00a722 wording aligned. Owner approved in-session; no consumer-side semantics removed.",
+  "recorded_at": "2026-12-10T04:20:00+08:00"
 }

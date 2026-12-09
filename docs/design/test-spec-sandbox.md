@@ -5,7 +5,7 @@
 | Status | Draft for design review; specification only, no results |
 | Target | Operon 6.0.0 sandbox, capsule, asset store and remote handoff |
 | Date | 2026-12-10 |
-| Design input | `docs/design/sandbox-capsule.md` (read at 308 lines, section numbers as of this date) |
+| Design input | `docs/design/sandbox-capsule.md` (revision 2.4, 633 lines; re-read section numbers before sign-off) |
 | Protocol inputs | `docs/design/protocols/CAPSULE-MANIFEST-v1.md`, `RECEIPT-STATE-v1.md`, `SLOT-ABI-v1.md`, `REMOTE-CAPSULE-v1.md`, `ASSET-MANIFEST-v1.md` |
 | Review inputs | `docs/coverage/arch-review-{adversary,impl,protocol}-v21-2026-12-10.md` |
 
@@ -21,11 +21,11 @@ protocol section or to a concrete code path in this checkout.
 | Shorthand | Source | Status in this checkout |
 | --- | --- | --- |
 | `design` | `docs/design/sandbox-capsule.md` | Draft, being edited concurrently; read only here |
-| `CAPSULE` | `docs/design/protocols/CAPSULE-MANIFEST-v1.md` | Normative draft, not yet frozen |
-| `RECEIPT` | `docs/design/protocols/RECEIPT-STATE-v1.md` | Normative draft, not yet frozen |
-| `SLOT` | `docs/design/protocols/SLOT-ABI-v1.md` | Normative draft, not yet frozen |
-| `REMOTE` | `docs/design/protocols/REMOTE-CAPSULE-v1.md` | Normative draft, not yet frozen |
-| `ASSET` | `docs/design/protocols/ASSET-MANIFEST-v1.md` | Normative draft, not yet frozen |
+| `CAPSULE` | `docs/design/protocols/CAPSULE-MANIFEST-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
+| `RECEIPT` | `docs/design/protocols/RECEIPT-STATE-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
+| `SLOT` | `docs/design/protocols/SLOT-ABI-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
+| `REMOTE` | `docs/design/protocols/REMOTE-CAPSULE-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
+| `ASSET` | `docs/design/protocols/ASSET-MANIFEST-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
 | `CF-n` | `design` section 17 | CF-1..CF-22, one catalogue, no review-only criteria |
 
 A section reference such as `CAPSULE 5` means section 5 of that protocol
@@ -169,7 +169,7 @@ SBX-003 | C-SBX-01 | cross-platform | same graph and bytes built on Windows 11 a
 ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target (path::test or "new")
 SBX-004 | C-SBX-02 | component | capsule from SBX-001 opened in a workspace | locate the identity record; search the capsule tree for identity or expected digests | identity.json is at <workspace>/.studio/capsules/<capsule_id>/identity.json and carries schema, capsule_id, plan_sha256, archive_sha256, size and trust; the capsule itself contains no identity.json and no expected digest file | identity.json; find output over the capsule | CAPSULE 3; design 7 | new
 SBX-005 | C-SBX-02 | unit | built capsule copy | append one receipt line and one control.json entry; recompute all digests | plan_sha256 is unchanged; control-tree mutation is visible in content_sha256 or tree_sha256 but does not invalidate identity | before and after digest values; events.log append | CAPSULE 2, 3 | new
-SBX-006 | C-SBX-02 | security | capsule from SBX-001; one operator source and its .sha file modified together | start a local run | pre-execution verification fails with `capsule_identity_mismatch`; no step process starts; no succeeded line is written | receipt events.log; process list; error record | CAPSULE 4; CF-13; design 7 | new
+SBX-006 | C-SBX-02 | security | capsule from SBX-001; one operator source and its manifest-declared sha256 modified together | start a local run | pre-execution verification fails with `capsule_identity_mismatch`; no step process starts; no succeeded line is written | receipt events.log; process list; error record | CAPSULE 4; CF-13; design 7 | new
 
 ### C-SBX-03 CAPSULE-PATH-v1 reject matrix (SBX-007..012)
 
@@ -274,7 +274,7 @@ SBX-058 | C-SBX-14 | unit | reservation request above the remaining receive quot
 ### C-SBX-15 Adaptive transfer (SBX-059..063)
 
 ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target (path::test or "new")
-SBX-059 | C-SBX-15 | performance | fake peer with shaped 1 MiB probe and RTT | plan four transfers: 1 GiB at 100 Mbps 20 ms; 100 MiB at 2 Mbps 20 ms; 4 MiB at 100 Mbps 20 ms; 1 GiB at 100 Mbps 300 ms | case 1 uses 2 to 16 segments; cases 2 to 4 use one stream; every plan value equals the REMOTE 3 formula | plan record per case; probe sample | REMOTE 3 | new
+SBX-059 | C-SBX-15 | performance | fake peer with shaped 1 MiB probe and RTT | plan four transfers: 1 GiB at 100 Mbps 20 ms; 100 MiB at 2 Mbps 20 ms; 4 MiB at 100 Mbps 20 ms; 1 GiB at 100 Mbps 300 ms | case 1 uses 8 segments (chunk = ceil(size/8); no per-chunk cap); cases 2 to 4 use one stream; every plan value equals the REMOTE 3 formula | plan record per case; probe sample | REMOTE 3 | new
 SBX-060 | C-SBX-15 | performance | four lanes; one lane drops below 50 percent of the median for two samples | transfer 1 GiB | the unread tail is requeued by range to the fastest idle lane; no byte is counted twice; lanes close when the tail is under 4 MiB | lane trace; per-lane byte totals; archive digest | REMOTE 3 | new
 SBX-061 | C-SBX-15 | fault-injection | disconnect during a segment | restart the transfer | the segment map is persisted; only missing ranges are requested; the whole archive is not resent | segment map; request ranges; bytes on the wire | REMOTE 3; operon/remote/transfers.py:197-263 | new
 SBX-062 | C-SBX-15 | security | one segment corrupted on the wire | complete the transfer | `transfer_segment_mismatch`; only the failing segment is refetched; the assembled archive matches archive_sha256 | error; refetch ranges; archive digest | REMOTE 3 | new
@@ -308,7 +308,7 @@ ID | capability | layer | preconditions | steps | expected result | evidence | t
 SBX-074 | C-SBX-19 | system | sender and receiver share all three majors; a second pair differs only in slot_abi; a third only in sandbox_schema; a fourth only in remote_protocol | accept each capsule | shared majors accept; differing slot_abi gives `needs_slot`; differing sandbox_schema gives `schema_mismatch`; differing remote_protocol gives `incompatible` | four accept records; error codes | design 18; REMOTE 8 | new
 SBX-075 | C-SBX-19 | system | app versions differ, all majors equal | accept the capsule | accepted with a warning; executed_by records both app versions; the current stale_build rejection at operon/remote/client.py:140-145 is replaced by the matrix rule | warning line; executed_by; receipt | design 18 | new
 SBX-076 | C-SBX-19 | unit | capsule asking for slot ABI with no installed slot | accept the capsule | `needs_slot`; no extraction and no execution; the error names the ABI and the versions present | error; slot listing | design 2, 18 | new
-SBX-077 | C-SBX-19 | system | remote pool manifest older than the required asset set | accept the capsule | `needs_assets`; no transfer begins; the error names the missing entries | error; pool listing | design 18 | new
+SBX-077 | C-SBX-19 | system | remote asset manifest older than the required asset set | accept the capsule | `needs_assets`; no transfer begins; the error names the missing entries | error; asset listing | design 18 | new
 SBX-078 | C-SBX-19 | security | capsule written with a sandbox_schema newer than the receiver | accept the capsule | refused explicitly; no downgrade path is attempted; the capsule is not modified | error; identity digest unchanged | design 2, 18 | new
 
 ### C-SBX-20 Install, upgrade, uninstall and GC with a live lease (SBX-079..081)
@@ -350,13 +350,15 @@ the 20-remote / 11-local environment matrix. All are red until M1-M4 land.
 | SBX-092 | C-SBX-24 | integration | resource from 091 | link an existing host path through the platform API; read the resource; run a capsule that reads it | link record names the host path and digest; run succeeds locally; the physical file is unchanged | resource JSON; run receipt; sha256 before/after | ASSET 3; design §9 | new |
 | SBX-093 | C-SBX-24 | integration | resource from 092 | unlink the resource; list resources; inspect the host file | reference removed; physical file untouched; a second unlink is a no-op or a declared error | resource JSON; host file hash | ASSET 3 | new |
 | SBX-094 | C-SBX-24 | integration | remote licai-srv; capsule requires a host file | plan the remote run before linking; then link and run | first plan answers `needs_host_paths` naming the path; after linking, the run proceeds and the digest matches | plan response; run receipt | REMOTE 4; SLOT 6 | new |
-| SBX-100 | C-SBX-25 | L3 | empty VM; no app, no asset store | install 6.0.0; initialize the asset store through `/api/v1/assets/init`; read layout | app tree, pool roots outside APP_ROOT, workspace sibling all exist; pool verify passes | layout listing; pool manifest; receipts | design §4-5 | new |
-| SBX-101 | C-SBX-25 | integration | as 100 | install an interpreter from the pool; materialize one environment; run one operator step | interpreter and environment report ready; the step runs through the slot with no application path on sys.path | pool log; environment receipt; step receipt | design §10 | new |
+| SBX-100 | C-SBX-25 | L3 | empty VM; no app, no asset store | install 6.0.0; initialize the asset store through `/api/v1/assets/init`; read layout | app tree, asset roots outside APP_ROOT, workspace sibling all exist; asset verify passes | layout listing; asset manifest; receipts | design §4-5 | new |
+| SBX-101 | C-SBX-25 | integration | as 100 | install an interpreter from the asset store; materialize one environment; run one operator step | interpreter and environment report ready; the step runs through the slot with no application path on sys.path | asset log; environment receipt; step receipt | design §10 | new |
 | SBX-110 | C-SBX-26 | L3 | local host and licai-srv reachable; quota available | create 11 local and 20 remote environments through the platform; poll until ready | all 31 reach ready within the declared wall-clock budget; each has a receipt; concurrency never exceeds the configured limit | environment list; receipts; timing log | design §10; CF-8 | new |
 | SBX-111 | C-SBX-26 | integration | 11 local environments from SBX-110 | run the capability smoke in each | every environment runs a trivial step; failures name the exact dependency | per-environment receipt | design §10 | new |
-| SBX-112 | C-SBX-26 | integration | 20 remote environments from SBX-110 | run the same smoke over the remote lane | every environment runs; remote pool serialization never corrupts a prefix | remote receipts; pool digest | REMOTE 2; design §10 | new |
+| SBX-112 | C-SBX-26 | integration | 20 remote environments from SBX-110 | run the same smoke over the remote lane | every environment runs; remote asset serialization never corrupts a prefix | remote receipts; asset digest | REMOTE 2; design §10 | new |
 | SBX-113 | C-SBX-27 | system | installed 6.0.0 app; one slot available | 1) init a sandbox for a selected slot through the platform API; 2) read the record; 3) retry the same init | returns `capsule_id` and `plan_sha256`; executes zero steps; retry is idempotent and returns the same identity | init record; receipt empty; identity digest | design §5.2; CAPSULE 3 | new |
 | SBX-114 | C-SBX-27 | integration | remote holder with the capsule from SBX-113 | 1) run a two-step capsule remotely; 2) kill and resume once; 3) return outputs and receipt | outputs and receipt chain verify end to end; step/effect events and digests match; no local rerun of a committed step | remote receipt; returned digest; verification report | design §13; REMOTE 5-6 | new |
+| SBX-123 | C-SBX-28 | security | locked install tree + signed manifest; one manifest entry hash corrupted | run the install precheck; attempt to start | `manifest_signature_invalid` or `manifest_tampered`; no file is materialized; no process starts | error; tree listing; process list | ASSET 2; CF-21 | new |
+| SBX-124 | C-SBX-28 | security | environment with an installed interpreter; a step imports `uv` or calls a network installer | run the step | `network_install_forbidden`; no subprocess reaches the network; receipt records the refusal | error; process tree; receipt | design §10; CF-22 | new |
 
 ### 3.22 Audit matrix rows added 2026-12-10 (r2 closure)
 
@@ -515,7 +517,7 @@ reused; no case may rely on a developer environment variable.
 | `tests/fixtures/protocols/` | vectors V1..V5 and golden digests, plus a checked sha256 manifest | SBX-003, SBX-008, SBX-014, SBX-015 | absent; required by CAPSULE 8 |
 | `tests/fixtures/capsules/` | golden capsule, operator-tampered capsule, returned-modified capsule, receipt-only mutation | SBX-004..006, SBX-069..071 | new |
 | `tests/fixtures/keys/` | two Ed25519 test key pairs, `keys.json`, `floor.json`, revoked-key manifest | SBX-029..031 | new |
-| `tests/fixtures/archives/` | traversal, absolute path, link, device, PAX, duplicate, bomb and casefold corpus | SBX-007, SBX-011, SBX-012, SBX-064..067 | partially present in `tests/test_archive_extraction.py:38-45,:58-75`; the three conflicting tests are xfail red until M2 (D17) and must be replaced |
+| `tests/fixtures/archives/` | traversal, absolute path, link, device, PAX, duplicate, bomb and casefold corpus | SBX-007, SBX-011, SBX-012, SBX-064..067 | partially present in `tests/test_archive_extraction.py:38-45,:58-75`; the five red rejection tests fail until M2 (D17) and must turn green |
 | `tests/fixtures/environments/` | complete lock, missing-sha lock, interpreter-mismatch lock, writable-prefix probe | SBX-026..028 | new |
 | `tests/fixtures/hosts/` | synthetic host records for the eight compatibility rows | SBX-074..078 | new |
 | `tests/support/fake_remote.py` | framed control RPC over memory, `TransferStore`, shaped probe, request counters | SBX-055..063 | new |
@@ -619,7 +621,7 @@ This document defines green. It does not assert that any case is green today.
 
 `design` §17 names the guards; the normative assertion for each is the cited case and its protocol
 section. CF-21/CF-22 are asset-store guards whose executable cases arrive with M1; they are marked
-"planned" and are not green today.
+"planned" and are not green today; a guard without a fixture is `not_run`, never PASS.
 
 | Guard | `design` §17 name | Representative cases | State |
 | --- | --- | --- | --- |
@@ -643,8 +645,8 @@ section. CF-21/CF-22 are asset-store guards whose executable cases arrive with M
 | CF-18 | manifest replay | SBX-029, SBX-030, SBX-031 | mapped |
 | CF-19 | `.pth` cross-step pollution | SBX-037, SBX-038, SBX-039 | mapped |
 | CF-20 | uninstall/GC with a live lease | SBX-079, SBX-080, SBX-081 | mapped |
-| CF-21 | locked installation | SBX-100, SBX-101 | planned (M1) |
-| CF-22 | uv or network install during a run | SBX-023, SBX-101 | planned (M1) |
+| CF-21 | locked installation / tampered manifest | SBX-100, SBX-101, SBX-123 | planned (M1) |
+| CF-22 | uv or network install during a run | SBX-023, SBX-101, SBX-124 | planned (M1) |
 
 Host-path escape is SBX-094; returned-capsule escape is covered by the CF-13 and CF-17
 fixtures in M2/M5 (both use the same CAPSULE 5 path grammar).
@@ -671,7 +673,7 @@ why a case can be correct while the seam is absent.
 | Remote client requires exact protocol and build | `operon/remote/client.py:126-141` raises `handshake_incompatible` on protocol/capability mismatch and `stale_build` on build mismatch | SBX-074 and SBX-075 replace it with the compatibility matrix |
 | No protocol fixtures | `tests/fixtures/protocols/` is absent | SBX-014 is blocked until the CAPSULE 8 vectors exist |
 | No signature verification dependency | no Ed25519 verifier in the tree; `signature` at `operon/remote/transfers.py:76` is a stat signature | all ASSET manifest cases are blocked until the dependency and key fixture exist |
-| Design document is being edited | `design` was 308 lines at the time of writing | re-read sections before sign-off; do not treat a section number as frozen |
+| Design document is being edited | `design` was 633 lines at revision 2.4 | re-read sections before sign-off; section numbers are stable for 2.4 |
 
 ### 8.2 Traceability rule
 
