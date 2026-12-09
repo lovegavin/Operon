@@ -460,6 +460,12 @@ internal sealed class InstallEngine
             InstallFiles.AtomicJson(locator,
                 new { schema_version = 1, isolated = true, profile_id = profileId, product = "Operon",
                       home = string.IsNullOrWhiteSpace(home) ? null : home });
+            // The installed version marker must stay self-describing: maintenance
+            // leases and uninstall resolve the profile identity from it whenever the
+            // receipt is stale. Extraction only knew the owner and version.
+            InstallFiles.AtomicJson(Path.Combine(stage, ".operon-install.json"),
+                new { owner = InstallFiles.Owner, version = spec.Version, profile_id = profileId,
+                      workspace = "data/workspace", home = string.IsNullOrWhiteSpace(home) ? null : home });
             Report("正在验证独立运行环境…", 82);
             var inspection = await Inspect(stage, token);
             resolvedProfile = inspection.GetProperty("profile").GetProperty("profile_dir").GetString()
@@ -763,7 +769,7 @@ internal sealed class InstallEngine
             try { PreflightVersion(root, relative); }
             catch (Exception error) { Log("Preflight delayed: " + error.Message); }
         foreach (var relative in receipt.Versions) CleanVersion(root, relative, Path.GetDirectoryName(receipt.Profile)!,
-            targets.FirstOrDefault(t => t.Directory == InstallFiles.Inside(root, relative))?.Profile);
+            targets.FirstOrDefault(t => t.Directory == InstallFiles.Inside(root, relative))?.Profile, receipt.Profile);
         RemoveAutostart();
         foreach (var (path, hash) in receipt.Shortcuts)
             if (File.Exists(path) && (InstallFiles.Hash(path) == hash || ShortcutIsStale(path, root))) File.Delete(path);
@@ -957,7 +963,8 @@ internal sealed class InstallEngine
         var complete = Path.Combine(target, ".migration-complete");
         var versions = Path.Combine(root, "versions");
         Directory.CreateDirectory(target);
-        if (File.Exists(complete)) return true;
+        if (File.Exists(complete))
+            return RepairLibraryLayout(target, versions);
         if (!Directory.Exists(versions))
         {
             File.WriteAllText(complete, DateTimeOffset.UtcNow.ToString("O"));
@@ -965,18 +972,45 @@ internal sealed class InstallEngine
         }
         var copied = true;
         string? first = null;
+        var legacyLibraries = 0;
         foreach (var version in Directory.EnumerateDirectories(versions).OrderByDescending(Path.GetFileName))
         {
             if (Path.GetFileName(version).StartsWith(".install-", StringComparison.Ordinal)) continue;
             var source = Path.Combine(version, "library");
-            if (!Directory.Exists(source) || !File.Exists(Path.Combine(source, "registry.json"))) continue;
+            if (!Directory.Exists(source)) continue;
+            legacyLibraries++;
+            if (!File.Exists(Path.Combine(source, "registry.json")))
+            {
+                Log("Legacy library without registry.json: " + source);
+                continue;
+            }
             first ??= version;
             foreach (var entry in Directory.EnumerateFileSystemEntries(source))
             {
                 var label = Path.GetFileName(entry);
-                if (label is "base" or "environments") continue;
-                copied &= MergeDirectoryNoOverwrite(entry, Path.Combine(target, label));
+                // ``environments`` holds the isolated interpreter that serves the
+                // imported library; it is code, not a user import, and must move
+                // with the library or resource helpers disappear after upgrade.
+                if (label is "base") continue;
+                var destination = Path.Combine(target, label);
+                if (Directory.Exists(entry))
+                {
+                    copied &= MergeDirectoryNoOverwrite(entry, destination);
+                    continue;
+                }
+                if (!File.Exists(entry) || File.Exists(destination)) continue;
+                try { File.Copy(entry, destination, false); }
+                catch (Exception error)
+                {
+                    copied = false;
+                    Log("Stable migration failed: " + entry + " -> " + destination + " (" + error.Message + ")");
+                }
             }
+        }
+        if (first is null && legacyLibraries > 0)
+        {
+            Log("No legacy library has a readable registry.json; refusing to continue without a stable library.");
+            return false;
         }
         if (!copied)
         {
@@ -990,6 +1024,71 @@ internal sealed class InstallEngine
         }
         catch (Exception error) { Log("Migration marker: " + error.Message); return false; }
         return true;
+    }
+
+    // A library copied out of a version tree still names that tree as its runtime
+    // root and may reference ``environments/<id>/code`` below the new location.
+    // Repair both before the old tree is deleted, otherwise resource helpers and
+    // imported code fail to import after the upgrade.
+    private bool RepairLibraryLayout(string library, string versions)
+    {
+        var registry = Path.Combine(library, "registry.json");
+        if (!File.Exists(registry)) return true;
+        var needsEnvironments = false;
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(registry));
+            needsEnvironments = document.RootElement.TryGetProperty("code_paths", out var paths) &&
+                paths.ValueKind == JsonValueKind.Array &&
+                paths.EnumerateArray().Any(entry => entry.GetString()?.StartsWith("environments", StringComparison.OrdinalIgnoreCase) == true);
+        }
+        catch (Exception error) { Log("Library registry unreadable: " + error.Message); }
+        var environments = Path.Combine(library, "environments");
+        if (needsEnvironments && !Directory.Exists(environments))
+        {
+            try
+            {
+                var source = Directory.EnumerateDirectories(versions)
+                    .Where(version => !Path.GetFileName(version).StartsWith(".install-", StringComparison.Ordinal))
+                    .Select(version => Path.Combine(version, "library", "environments"))
+                    .Where(Directory.Exists)
+                    .OrderByDescending(path => path)
+                    .FirstOrDefault();
+                if (source is null)
+                {
+                    Log("Library environments referenced by the registry were not found in any version tree.");
+                    return false;
+                }
+                if (!MergeDirectoryNoOverwrite(source, environments))
+                {
+                    Log("Library environments could not be recovered from " + source + ".");
+                    return false;
+                }
+                Log("Library environments recovered from " + source);
+            }
+            catch (Exception error) { Log("Library environments recovery failed: " + error.Message); return false; }
+        }
+        return RewriteRuntimeRoot(library);
+    }
+
+    private bool RewriteRuntimeRoot(string library)
+    {
+        var registry = Path.Combine(library, "registry.json");
+        try
+        {
+            var text = File.ReadAllText(registry);
+            using var document = JsonDocument.Parse(text);
+            var current = document.RootElement.TryGetProperty("_runtime_root", out var value) ? value.GetString() : null;
+            if (string.Equals(current, library, StringComparison.OrdinalIgnoreCase)) return true;
+            var node = System.Text.Json.Nodes.JsonNode.Parse(text)!;
+            node["_runtime_root"] = library;
+            var temporary = registry + ".temporary";
+            File.WriteAllText(temporary, node.ToJsonString());
+            File.Move(temporary, registry, true);
+            Log("Library runtime root repaired: " + library);
+            return true;
+        }
+        catch (Exception error) { Log("Library runtime root repair failed: " + error.Message); return false; }
     }
 
     // ``workspace`` moved from the application root into the stable data root.
@@ -1023,6 +1122,16 @@ internal sealed class InstallEngine
 
     private bool MergeDirectoryNoOverwrite(string source, string target)
     {
+        if (File.Exists(source))
+        {
+            if (File.Exists(target)) return true;
+            try { File.Copy(source, target, false); return true; }
+            catch (Exception error)
+            {
+                Log("Stable migration failed: " + source + " -> " + target + " (" + error.Message + ")");
+                return false;
+            }
+        }
         var complete = true;
         try { Directory.CreateDirectory(target); }
         catch (Exception error)
@@ -1539,7 +1648,8 @@ internal sealed class InstallEngine
         catch (Exception) { }
     }
 
-    internal static void CleanVersion(string root, string relative, string profiles, string? heldProfile = null)
+    internal static void CleanVersion(string root, string relative, string profiles, string? heldProfile = null,
+        string? fallbackProfile = null)
         {
             var version = InstallFiles.Inside(root, relative);
             if (!Directory.Exists(version) || !File.Exists(Path.Combine(version, "package-manifest.json"))) return;
@@ -1547,7 +1657,9 @@ internal sealed class InstallEngine
             var identityName = File.Exists(Path.Combine(version, "operon-install.json"))
                 ? "operon-install.json" : ".operon-install.json";
             using var identity = JsonDocument.Parse(File.ReadAllText(InstallFiles.Inside(version, identityName)));
-            var id = identity.RootElement.GetProperty("profile_id").GetString();
+            var id = identity.RootElement.TryGetProperty("profile_id", out var owned) &&
+                owned.ValueKind == JsonValueKind.String ? owned.GetString() : null;
+            id ??= fallbackProfile is null ? null : Path.GetFileName(fallbackProfile.TrimEnd(Path.DirectorySeparatorChar));
             if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidDataException("旧安装档案标识无效，原文件已保留。");
             var profile = Path.Combine(profiles, id!);
             using var versionLease = string.Equals(profile, heldProfile, StringComparison.OrdinalIgnoreCase)

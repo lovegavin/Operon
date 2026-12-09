@@ -189,5 +189,22 @@ Check(operonLauncher.All(ch => ch < 128), "launcher contains non-ASCII character
 Check(!operonLauncher.Contains(launcherRoot), "launcher embeds an absolute install path");
 Check(File.ReadAllText(Path.Combine(launcherRoot, "bin", "operon-studio.cmd")).Contains("Operon Studio.exe"), "studio launcher is missing");
 Check(File.ReadAllText(Path.Combine(launcherRoot, "bin", "python.cmd")).Contains("-I -m operon") == false, "python launcher runs the CLI");
+var identityRoot = Path.Combine(root, "identity-root");
+var identityId = Guid.NewGuid().ToString("N");
+var identityVersion = Path.Combine(identityRoot, "versions", "6.0.0-early");
+Directory.CreateDirectory(identityVersion);
+File.WriteAllText(Path.Combine(identityVersion, ".operon-install.json"),
+    "{\"owner\":\"" + InstallFiles.Owner + "\",\"version\":\"6.0.0\"}");
+var identityProfile = Path.Combine(profiles, identityId);
+var identityReceipt = new InstallReceipt(InstallFiles.Owner, "6.0.0", "versions/6.0.0-early", identityProfile,
+    new List<string> { "versions/6.0.0-early" }, new Dictionary<string, string>(), null, identityRoot);
+var identityTargets = InstallUpgrade.Targets(identityRoot, identityReceipt);
+Check(identityTargets.Count == 1 && identityTargets[0].Profile == identityProfile,
+    "early 6.0 marker without profile_id broke uninstall");
+Check(identityTargets[0].Workspace == identityProfile + Path.DirectorySeparatorChar + "workspace",
+    "uninstall workspace drifted from the recorded receipt");
+File.WriteAllText(Path.Combine(identityVersion, ".operon-install.json"),
+    "{\"owner\":\"" + InstallFiles.Owner + "\",\"profile_id\":\"not-a-guid\"}");
+Reject(() => InstallUpgrade.Targets(identityRoot, identityReceipt), "accepted malformed marker identity");
 await PromotionTests.Run(root, Check);
 Console.WriteLine($"PASS: {checks} native installer checks");

@@ -25,7 +25,11 @@ internal sealed class InstallUpgrade : IDisposable
                 if (marker is null) continue;
                 InstallFiles.NoLinks(marker);
                 using var identity = JsonDocument.Parse(File.ReadAllText(marker));
-                var id = identity.RootElement.GetProperty("profile_id").GetString();
+                // Early 6.0 version markers only carried owner/version; without an
+                // identity there is no maintenance gate to hold for that tree.
+                var id = identity.RootElement.TryGetProperty("profile_id", out var owned) &&
+                    owned.ValueKind == JsonValueKind.String ? owned.GetString() : null;
+                if (id is null) continue;
                 if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidDataException("安装标识无效，原文件已保留。");
                 if (!identities.Add(id!)) continue;
                 session.leases.Add(new InstallLease("Local\\OperonMaintenance-" + id));
@@ -47,7 +51,11 @@ internal sealed class InstallUpgrade : IDisposable
             var marker = VersionMarker(directory);
             if (marker is null) continue; // Already cleaned; unknown files are retained.
             using var document = JsonDocument.Parse(File.ReadAllText(marker));
-            var id = document.RootElement.GetProperty("profile_id").GetString();
+            // 5.x markers carry the locator identity. Early 6.0 markers only had
+            // owner/version, so fall back to the receipt's profile directory.
+            var id = document.RootElement.TryGetProperty("profile_id", out var identityOwner) &&
+                identityOwner.ValueKind == JsonValueKind.String ? identityOwner.GetString() : null;
+            id ??= Path.GetFileName(receipt.Profile.TrimEnd(Path.DirectorySeparatorChar));
             if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidDataException("旧版本的档案标识无效，原文件已保留。");
             var profile = Path.Combine(Path.GetDirectoryName(receipt.Profile)!, id!);
             var workspace = profile + Path.DirectorySeparatorChar + "workspace";

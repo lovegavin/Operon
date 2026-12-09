@@ -54,6 +54,12 @@ def test_unknown_product_fails_before_profile_creation_or_environment_mutation(t
     assert dict(os.environ) == original and not (tmp_path / 'home').exists()
 
 
+def test_capitalised_product_is_accepted(tmp_path):
+    identity(tmp_path, product='Operon')
+    result = resolve_profile(tmp_path, home=tmp_path / 'home', environ={})
+    assert result.profile_id == 'a' * 32
+
+
 def test_install_owned_workspace_is_relative_to_installation_root(tmp_path):
     install = tmp_path / 'install'
     version = install / 'versions' / '4.0.1-test'
