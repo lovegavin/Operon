@@ -90,13 +90,26 @@ class Client:
             self.stderr.close()
 
 
+def _utf8_stdio() -> None:
+    """Keep tool payloads printable on Windows consoles using a legacy codepage."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding='utf-8')
+            except (OSError, ValueError):
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exe', required=True, help='installed bin/operon.cmd or python launcher')
     parser.add_argument('--profile', help='profile directory passed to `operon mcp`')
     parser.add_argument('--workspace', help='workspace override passed to the CLI')
     parser.add_argument('--tool', help='tool name to call')
     parser.add_argument('--args', default='{}', help='JSON object with the tool arguments')
+    parser.add_argument('--args-file', help='read the tool arguments from this UTF-8 JSON file')
     parser.add_argument('--list', action='store_true', help='print tool names and schemas')
     parser.add_argument('--raw', action='store_true', help='print the raw tools/call result')
     parser.add_argument('--log', help='capture the server stderr into this file')
@@ -124,9 +137,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not options.tool:
             parser.error('--tool or --list is required')
+        if options.args_file:
+            with open(options.args_file, encoding='utf-8') as stream:
+                arguments = json.load(stream)
+        else:
+            arguments = json.loads(options.args)
         result = client.request('tools/call', {
             'name': options.tool,
-            'arguments': json.loads(options.args),
+            'arguments': arguments,
         })
         if options.raw:
             print(json.dumps(result, ensure_ascii=False, indent=1))

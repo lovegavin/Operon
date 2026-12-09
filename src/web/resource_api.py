@@ -888,6 +888,46 @@ def snapshot(service) -> dict:
     }
 
 
+def _is_link(path: Path) -> bool:
+    if os.path.islink(path):
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    return bool(isjunction and isjunction(path))
+
+
+def _ensure_directory(path: Path) -> Path:
+    """Create ``path`` and its parents, replacing a dangling link or junction.
+
+    An interrupted download (or moving a data root) can leave a reparse point
+    whose target is gone.  ``Path.mkdir(parents=True)`` then raises
+    ``FileExistsError`` even though nothing can be written there, so remove a
+    link that resolves nowhere before creating the directory again.  A regular
+    file in the way is never deleted: it is reported precisely instead.
+    """
+
+    path = Path(path)
+    if path.is_dir():
+        return path
+    if os.path.lexists(str(path)):
+        if not _is_link(path):
+            raise FileExistsError(f"{path} exists and is not a directory")
+        try:
+            os.rmdir(path)
+        except OSError:
+            try:
+                os.unlink(path)
+            except OSError:
+                raise FileExistsError(f"{path} exists and is not a directory")
+    else:
+        parent = path.parent
+        if parent != path and not parent.is_dir():
+            _ensure_directory(parent)
+    path.mkdir(exist_ok=True)
+    if not path.is_dir():
+        raise FileExistsError(f"{path} exists and is not a directory")
+    return path
+
+
 def _writable_root(fetch, resource, root, emit) -> Path:
     """Pick a target the current user can write into.
 
@@ -898,17 +938,17 @@ def _writable_root(fetch, resource, root, emit) -> Path:
 
     declared = _target_root(fetch, resource, root)
     try:
-        declared.mkdir(parents=True, exist_ok=True)
+        declared = _ensure_directory(declared)
         if os.access(str(declared), os.W_OK):
             return declared
     except PermissionError:
         pass
     except OSError:
         pass
-    fallback = (Path.home() / '.local' / 'share' / 'operon' / 'resources'
-                / str(getattr(resource, 'id', 'resource')))
-    fallback.mkdir(parents=True, exist_ok=True)
-    emit(f'ROOT {declared} is not writable; downloading into {fallback}')
+    fallback = (Path.home() / ".local" / "share" / "operon" / "resources"
+                / str(getattr(resource, "id", "resource")))
+    fallback = _ensure_directory(fallback)
+    emit(f"ROOT {declared} is not writable; downloading into {fallback}")
     return fallback
 
 

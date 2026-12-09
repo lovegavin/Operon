@@ -557,11 +557,8 @@ internal sealed class InstallEngine
             // version. Keep the new receipt only.
             try { if (File.Exists(LegacyReceiptPath(root))) File.Delete(LegacyReceiptPath(root)); }
             catch (Exception error) { Log("Legacy receipt retained: " + error.Message); }
-            // A version whose files were still mapped by a respawning agent may
-            // survive the pre-extraction sweep; now that the new version is
-            // current nothing should start it again, so sweep once more.
-            try { RemoveVersionTrees(root, relative); }
-            catch (Exception error) { Log("Post-install cleanup: " + error.Message); }
+            // §5.5 keeps the previous version tree until the new version proves it can
+            // start; uninstall removes leftover trees, an upgrade never does.
             if (old is null)
                 try { RemoveLegacyApplicationFiles(root); }
                 catch (Exception error) { Log("Legacy layout cleanup: " + error.Message); }
