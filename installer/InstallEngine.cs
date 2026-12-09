@@ -686,19 +686,20 @@ internal sealed class InstallEngine
             throw new IOException("current 没有指向新版本：" + (actual ?? "<missing>"));
     }
 
-    private static void WriteLaunchers(string root, string relative)
+    internal static void WriteLaunchers(string root, string relative)
     {
         var bin = Path.Combine(root, "bin");
         Directory.CreateDirectory(bin);
-        var version = Path.Combine(root, relative.Replace('/', '\\'));
-        var python = Path.Combine(version, "runtime", "python", "python.exe");
-        var studio = Path.Combine(version, "Operon Studio.exe");
+        // Keep the batch files ASCII-only and resolve the version tree relative to
+        // the launcher.  An absolute path breaks when the user profile contains
+        // non-ASCII characters and cmd.exe decodes the file with a legacy codepage.
+        var version = relative.Replace('/', '\\');
         File.WriteAllText(Path.Combine(bin, "python.cmd"),
-            "@echo off\r\n\"" + python + "\" %*\r\n");
+            "@echo off\r\n\"%~dp0..\\" + version + "\\runtime\\python\\python.exe\" %*\r\n");
         File.WriteAllText(Path.Combine(bin, "operon.cmd"),
-            "@echo off\r\n\"" + python + "\" -I -m operon %*\r\n");
+            "@echo off\r\n\"%~dp0..\\" + version + "\\runtime\\python\\python.exe\" -I -m operon %*\r\n");
         File.WriteAllText(Path.Combine(bin, "operon-studio.cmd"),
-            "@echo off\r\nstart \"\" \"" + studio + "\"\r\n");
+            "@echo off\r\nstart \"\" \"%~dp0..\\" + version + "\\Operon Studio.exe\"\r\n");
     }
 
     private static void CreateShortcut(string path, string executable, string profile)

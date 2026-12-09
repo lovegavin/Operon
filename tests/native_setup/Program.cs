@@ -177,5 +177,17 @@ using (await InstallUpgrade.Prepare([new UpgradeTarget(gated, Path.Combine(profi
 using (var mutex = new Mutex(false, "Local\\OperonMaintenance-" + gateId))
 { Check(mutex.WaitOne(0), "completed maintenance blocked future starts"); mutex.ReleaseMutex(); }
 await UpgradeTests.Run(root, Check);
+var launcherRoot = Path.Combine(root, "launcher-root");
+var launcherVersion = "versions" + Path.DirectorySeparatorChar + "6.0.0-abcdef123456";
+Directory.CreateDirectory(Path.Combine(launcherRoot, launcherVersion, "runtime", "python"));
+File.WriteAllText(Path.Combine(launcherRoot, launcherVersion, "runtime", "python", "python.exe"), "");
+File.WriteAllText(Path.Combine(launcherRoot, launcherVersion, "Operon Studio.exe"), "");
+InstallEngine.WriteLaunchers(launcherRoot, launcherVersion.Replace('\\', '/'));
+var operonLauncher = File.ReadAllText(Path.Combine(launcherRoot, "bin", "operon.cmd"));
+Check(operonLauncher.Contains("%~dp0..\\" + launcherVersion + "\\runtime\\python\\python.exe"), "launcher is not relative to its own directory");
+Check(operonLauncher.All(ch => ch < 128), "launcher contains non-ASCII characters");
+Check(!operonLauncher.Contains(launcherRoot), "launcher embeds an absolute install path");
+Check(File.ReadAllText(Path.Combine(launcherRoot, "bin", "operon-studio.cmd")).Contains("Operon Studio.exe"), "studio launcher is missing");
+Check(File.ReadAllText(Path.Combine(launcherRoot, "bin", "python.cmd")).Contains("-I -m operon") == false, "python launcher runs the CLI");
 await PromotionTests.Run(root, Check);
 Console.WriteLine($"PASS: {checks} native installer checks");
