@@ -263,7 +263,7 @@ def profile_namespace(root):
     profile_id(root)
     value = _record(root)
     product = value.get('product', 'operon')
-    if not isinstance(product, str) or product not in {'operon', 'operon'}:
+    if not isinstance(product, str) or product.strip().lower() != 'operon':
         raise ValueError('Unknown installation product; rerun Operon Setup.')
     return '.operon'
 
