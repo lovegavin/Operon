@@ -22,7 +22,7 @@ SERVER_SOURCE = ROOT / 'operon' / 'mcp_server.py'
 
 # api.ts exported the surface as one object literal; keep this pinned so a silent parser
 # drift cannot shrink the audit.
-EXPECTED_API_METHODS = 110
+EXPECTED_API_METHODS = 111
 
 # method -> (MCP tool, route tokens the tool must still call)
 PARITY: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -44,15 +44,15 @@ PARITY: dict[str, tuple[str, tuple[str, ...]]] = {
     'version': ('operon_version', ('/v1/version',)),
     'pool': ('operon_pool_status', ('/pool',)),
     'stopPool': ('operon_pool_stop', ('/pool/stop',)),
-    'remotePoolStop': ('operon_remote_pool_stop', ('/remote/', '/pool/stop')),
-    'remoteEnvironments': ('operon_environments', ('/remote/', '/environments')),
+    'remotePoolStop': ('operon_remote_pool_stop', ('/v1/remotes/', '/pool/stop')),
+    'remoteEnvironments': ('operon_environments', ('/v1/remotes/', '/environments')),
     'remotePrepareEnvironments': ('operon_environments_prepare',
-                                  ('/remote/', '/environments/prepare')),
+                                  ('/v1/remotes/', '/environments/prepare')),
     'remoteEnvironmentDependencyDownload': ('operon_environment_dependency_install',
                                             ('/environments/', '/dependencies/download')),
     'remoteCancelEnvironment': ('operon_environments_cancel', ('/environments/', '/cancel')),
     'remoteEnvironmentLog': ('operon_environment_log', ('/environments/', '/log')),
-    'remoteResources': ('operon_resources', ('/remote/', '/resources')),
+    'remoteResources': ('operon_resources', ('/v1/remotes/', '/resources')),
     'remoteLinkResource': ('operon_resource_link', ('/resources/', '/link')),
     'remoteUnlinkResource': ('operon_resource_unlink', ('/resources/', '/link')),
     'savePreferences': ('operon_preferences_save', ('/v1/preferences',)),
@@ -65,33 +65,33 @@ PARITY: dict[str, tuple[str, tuple[str, ...]]] = {
     'executionPlan': ('operon_execution_plan', ('/v1/execution/plan',)),
     'executionResources': ('operon_execution_resources', ('/v1/execution/resources',)),
     'nodes': ('operon_nodes', ('/v1/nodes',)),
-    'remoteStatus': ('operon_remote_status', ('/remote/summary',)),
+    'remoteStatus': ('operon_remote_status', ('/v1/remotes/summary',)),
     'saveRemote': ('operon_remote_save', ('/v1/remotes',)),
     'connectRemote': ('operon_remote_connect', ('/v1/remotes/', '/connect')),
-    'installRemote': ('operon_remote_install', ('/remote/', '/install')),
+    'installRemote': ('operon_remote_install', ('/v1/remotes/', '/install')),
     'refreshRemote': ('operon_remote_refresh', ('/v1/remotes/', '/refresh')),
     'checkRemoteLibrary': ('operon_remote_library_check', ('/v1/remotes/', '/library/check')),
     'installRemoteLibrary': ('operon_remote_library_install',
                              ('/v1/remotes/', '/library/install')),
-    'remoteLibraryStatus': ('operon_remote_library_status', ('/remote/', '/library/status')),
-    'remoteLibraryPlan': ('operon_remote_library_plan', ('/remote/', '/library/plan')),
-    'syncRemoteLibrary': ('operon_remote_library_sync', ('/remote/', '/library/sync')),
-    'remoteSetup': ('operon_remote_install_status', ('/remote/', '/setup')),
+    'remoteLibraryStatus': ('operon_remote_library_status', ('/v1/remotes/', '/library/status')),
+    'remoteLibraryPlan': ('operon_remote_library_plan', ('/v1/remotes/', '/library/plan')),
+    'syncRemoteLibrary': ('operon_remote_library_sync', ('/v1/remotes/', '/library/sync')),
+    'remoteSetup': ('operon_remote_install_status', ('/v1/remotes/', '/setup')),
     'trustRemote': ('operon_remote_trust', ('/v1/remotes/', '/trust')),
     'disconnectRemote': ('operon_remote_disconnect', ('/v1/remotes/', '/disconnect')),
     'removeRemote': ('operon_remote_remove', ('/v1/remotes/', '/remove')),
     'browsePath': ('operon_browse', ('/browse',)),
-    'browseRemote': ('operon_browse', ('/remote/', '/browse')),
+    'browseRemote': ('operon_browse', ('/v1/remotes/', '/browse')),
     'sourceRemote': ('operon_remote_source', ('/v1/remotes/', '/source')),
     'largeResources': ('operon_resources', ('/v1/large-resources',)),
     'largeResourceLink': ('operon_resource_link', ('/large-resources/', '/link')),
     'largeResourceUnlink': ('operon_resource_unlink', ('/large-resources/', '/link')),
     'largeResourceDownload': ('operon_resource_download', ('/large-resources/', '/download')),
     'remoteResourceDownload': ('operon_resource_download',
-                               ('/remote/', '/resources/', '/download')),
+                               ('/v1/remotes/', '/resources/', '/download')),
     'largeResourceCancel': ('operon_resource_cancel', ('/large-resources/', '/cancel')),
     'remoteResourceCancel': ('operon_resource_cancel',
-                             ('/remote/', '/resources/', '/cancel')),
+                             ('/v1/remotes/', '/resources/', '/cancel')),
     'preferences': ('operon_preferences_save', ('/v1/preferences',)),
     'environmentDependencyDownload': ('operon_environment_dependency_install',
                                       ('/environments/', '/dependencies/download')),
@@ -147,6 +147,7 @@ ALLOWLIST: dict[str, str] = {
     # reason: bootstrap hands the browser a studio token and remembers it in module state;
     # MCP authenticates with the bridge token from /api/agent/connect and has no SPA session.
     'bootstrap': 'SPA session bootstrap that stores X-Studio-Token; MCP connects via the bridge.',
+    'invalidRoutes': 'Desktop registry diagnostics; agents validate their own generated graphs.',
     # reason: the helper only joins the configured base URL with a path and sends nothing.
     'url': 'Pure base+path string helper; it performs no HTTP request.',
     # reason: these three upload browser File objects (multipart, blob chunks, per-batch
@@ -297,7 +298,7 @@ def test_remote_tools_take_a_profile_id() -> None:
     for method, (tool, tokens) in sorted(PARITY.items()):
         if tool in PROFILE_FREE_TOOLS:
             continue
-        if not any(token.startswith(('/remote/', '/v1/remotes')) for token in tokens):
+        if not any(token.startswith(('/v1/remotes/', '/v1/remotes')) for token in tokens):
             continue
         params = tools[tool]['params']
         if 'profile_id' not in params:  # type: ignore[operator]

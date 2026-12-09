@@ -431,13 +431,25 @@ def _retire_old_servers(shell, home, managed, progress, force=False):
             shell.run('rm -f -- ' + q(path))
         except RemoteError:
             pass
-    match = re.search(r'BP_RETIRE_RESULT (\{.*\})', output, re.S)
-    if not match:
+    marker = 'BP_RETIRE_RESULT '
+    start = output.rfind(marker)
+    if start < 0:
         raise RemoteError('旧版服务端状态无法确认；升级已停止，未修改任何文件。', code='remote_upgrade_blocked')
+    tail = output[start + len(marker):].lstrip()
     try:
-        result = json.loads(match.group(1))
-    except ValueError as exc:
-        raise RemoteError('旧版服务端状态无效；升级已停止，未修改任何文件。', code='remote_upgrade_blocked') from exc
+        # The JSON may span several lines when the shell wrapper relays it, so
+        # decode it as a stream instead of matching up to the first newline.
+        result, _end = json.JSONDecoder().raw_decode(tail)
+    except ValueError:
+        # The shell wrapper can drop the JSON quotes while it relays the marker;
+        # the payload is still unambiguous, so quote bare keys and parse again.
+        repaired = re.sub(r'([{,])\s*([A-Za-z_][A-Za-z0-9_]*)\s*:', r'\1"\2":', tail, count=64)
+        try:
+            result, _end = json.JSONDecoder().raw_decode(repaired)
+        except ValueError as exc:
+            raise RemoteError('旧版服务端状态无效；升级已停止，未修改任何文件。', code='remote_upgrade_blocked') from exc
+    if not isinstance(result, dict):
+        raise RemoteError('旧版服务端状态无效；升级已停止，未修改任何文件。', code='remote_upgrade_blocked')
     blocked = result.get('blocked') or []
     if blocked:
         detail = '; '.join(f"PID {item.get('pid')}: {item.get('reason')}" for item in blocked[:4])

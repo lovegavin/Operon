@@ -28,6 +28,23 @@ def require_installation(root: Path | None = None) -> Path:
     return value
 
 
+def _remote_graph(graph):
+    """Fill ssh locations from runtime.execution so a remote graph stays remote."""
+    import copy
+    value = copy.deepcopy(graph or {})
+    execution = ((value.get("runtime") or {}).get("execution") or {})
+    if execution.get("kind") != "ssh":
+        return value
+    profile = execution.get("profile_id")
+    if not profile:
+        return value
+    for node in value.get("nodes") or []:
+        source = node.get("source") if isinstance(node, dict) else None
+        if isinstance(source, dict) and not source.get("location"):
+            source["location"] = {"kind": "ssh", "profile_id": profile}
+    return value
+
+
 def create_server(client):
     from mcp.server.fastmcp import FastMCP
     from .guidance import guide, instructions
@@ -117,7 +134,13 @@ def create_server(client):
         view=schema gives executable schemas, docs gives only identity/document sections, full gives all metadata.
         Use generation from artifact provenance or the full job to read pinned documentation.
         """
-        return client.request('/v1/operators/describe', {'ids': ids, 'sections': sections, 'generation': generation, 'view': view})
+        named = [one for one in (sections or []) if one != 'schema']
+        value = client.request('/v1/operators/describe',
+                               {'ids': ids, 'sections': named or None, 'generation': generation,
+                                'view': view})
+        if sections and not named:
+            value['sections_ignored'] = 'schema is selected with view=schema (contracts stays a valid section)'
+        return value
 
     @server.tool()
     def operon_workflows(workflow_id: str | None = None, view: str = 'brief') -> dict:
@@ -220,8 +243,13 @@ def create_server(client):
 
         Returns the prepared graph and readiness. Inspect blocked entries before submission;
         environment repair requires the separate, explicitly authorized prepare_environment tool.
+        ssh routes are not file-checked in prepare/validate; submit reports missing inputs.
         """
+        graph = _remote_graph(graph)
+        if ((graph.get('runtime') or {}).get('execution') or {}).get('kind') == 'ssh':
+            require_files = False
         prepared = client.request('/v1/workflows/prepare', {'graph': graph})
+        prepared = _remote_graph(prepared)
         checked = client.request('/v1/workflows/validate', {'graph': prepared, 'require_files': require_files})
         return {**checked, 'graph': prepared}
 
@@ -245,16 +273,19 @@ def create_server(client):
         return client.request('/v1/workflows/prepare-environment', {'graph': graph})
 
     @server.tool()
-    def operon_environments(profile_id: str | None = None) -> dict:
+    def operon_environments(profile_id: str | None = None, brief: bool = True) -> dict:
         """List isolated operator environments declared by the active library and their status.
 
         Read-only. status is missing, stale, ready or failed; used_by lists the operators that
         need the environment. Pass profile_id to inspect one configured remote server instead of
-        this host; a remote read never installs anything.
+        this host; a remote read never installs anything. brief=True (default) returns name, status, phase, supported, error, platform_note and operation;
+        used_by and docs are not in the brief view (pass brief=False for the complete document).
         """
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/environments')
-        return client.request('/v1/environments')
+            value = client.request('/v1/remotes/' + quote(profile_id, safe='') + '/environments')
+        else:
+            value = client.request('/v1/environments')
+        return _brief_environments(value) if brief else value
 
     @server.tool()
     def operon_environments_prepare(names: list[str] | None = None, profile_id: str | None = None,
@@ -271,7 +302,7 @@ def create_server(client):
         several minutes.
         """
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/environments/prepare',
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/environments/prepare',
                                   {'names': names, 'dependencies': dependencies})
         return client.request('/v1/environments/prepare',
                               {'names': names, 'dependencies': bool(dependencies)})
@@ -284,7 +315,7 @@ def create_server(client):
         """
         suffix = '/environments/' + quote(name, safe='') + '/cancel'
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + suffix, {})
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + suffix, {})
         return client.request('/v1' + suffix, {})
 
     @server.tool()
@@ -292,7 +323,7 @@ def create_server(client):
         """Cancel a stale preparation and start it again; mirrors the UI repair button."""
         suffix = '/environments/' + quote(name, safe='') + '/retry'
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + suffix, {})
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + suffix, {})
         return client.request('/v1' + suffix, {})
 
     @server.tool()
@@ -303,7 +334,7 @@ def create_server(client):
         """
         suffix = '/environments/' + quote(name, safe='') + '/repair'
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + suffix, {})
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + suffix, {})
         return client.request('/v1' + suffix, {})
 
     @server.tool()
@@ -316,7 +347,7 @@ def create_server(client):
         suffix = ('/environments/' + quote(name, safe='') + '/log?limit=' +
                   str(max(1, min(int(limit), 2000))))
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + suffix)
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + suffix)
         return client.request('/v1' + suffix)
 
     @server.tool()
@@ -331,7 +362,7 @@ def create_server(client):
         payload = {'kind': str(kind or ''), 'name': str(requirement or '')}
         suffix = '/environments/' + quote(name, safe='') + '/dependencies/download'
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + suffix, payload)
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + suffix, payload)
         return client.request('/v1' + suffix, payload)
 
     @server.tool()
@@ -348,7 +379,7 @@ def create_server(client):
         payload = {'path': path, 'show_files': bool(show_files)}
         if profile_id:
             remote = dict(payload, offset=max(0, int(offset)), hidden=bool(hidden))
-            return client.request('/remote/' + quote(profile_id, safe='') + '/browse', remote)
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/browse', remote)
         return client.request('/browse', payload)
 
     def _with_parallel(graph, max_parallel_tasks):
@@ -378,7 +409,7 @@ def create_server(client):
         """
         payload = {'request_id': request_id, 'expected_version': expected_version}
         if graph is not None:
-            payload['graph'] = _with_parallel(graph, max_parallel_tasks)
+            payload['graph'] = _remote_graph(_with_parallel(graph, max_parallel_tasks))
         if workflow_id:
             payload['workflow_id'] = workflow_id
         from .agent_views import job_view
@@ -441,14 +472,19 @@ def create_server(client):
             return {'items': list(pool.map(one, ids))}
 
     @server.tool()
-    def operon_jobs(profile_id: str | None = None) -> dict:
+    def operon_jobs(profile_id: str | None = None, limit: int = 200) -> dict:
         """List durable task status independently of open windows.
 
         Pass profile_id to list the jobs known to that configured remote server.
+        limit caps the reply (1-1000); total is the number of items in this reply, not the full history.
         """
+        limit = max(1, min(int(limit), 1000))
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/jobs')
-        return {'items': client.request('/v1/jobs')}
+            value = client.request('/v1/remotes/' + quote(profile_id, safe='') + '/jobs')
+            items = value.get('items') if isinstance(value, dict) else value
+            return {'items': list(items or [])[:limit], 'total': len(items or [])}
+        items = client.request('/v1/jobs?limit=' + str(limit))
+        return {'items': list(items or [])[:limit], 'total': len(items or [])}
 
     @server.tool()
     def operon_logs(job_id: str, offset: int = 0, limit: int = 4096, encoding: str = 'text') -> dict:
@@ -607,18 +643,70 @@ def create_server(client):
                                + urlencode(query), target)
 
     @server.tool()
+    def operon_updates_check(channel: str = 'stable', refresh: bool = False) -> dict:
+        """Check the GitHub release feed for a newer application version.
+
+        Read-only. Returns the available release, whether it is newer than this build,
+        the download size and the release page; a network failure is reported as an
+        offline state with the underlying reason instead of raising.
+        channel='beta' asks the releases list instead of /releases/latest.
+        """
+        return client.request('/v1/updates/check?' +
+                              urlencode({'channel': channel, 'refresh': str(bool(refresh)).lower()}))
+
+    @server.tool()
+    def operon_updates_download() -> dict:
+        """Download the release that operon_updates_check selected, without installing it.
+
+        The payload is verified against the release digest and kept under the profile's
+        downloads directory; returns the installer/payload path and bytes. A second call
+        reuses an already downloaded archive.
+        """
+        return client.request('/v1/updates/download', {})
+
+    @server.tool()
+    def operon_updates_state() -> dict:
+        """Read the pending update state: selected release, downloaded files, checksum.
+
+        Read-only. Use it after download to confirm the archive is present before apply.
+        """
+        return client.request('/v1/updates/state')
+
+    @server.tool()
+    def operon_updates_apply(installer: str | None = None, close_jobs: bool = False,
+                             version: str | None = None) -> dict:
+        """Apply a downloaded update by running its verified setup executable.
+
+        This stops the running server and jobs, then returns the installer receipt once
+        the new version is visible in installation.json; it does not restart the desktop
+        itself, so re-read operon_status and operon_environments afterwards. installer
+        selects an explicit .exe (Windows) or .sh (POSIX) setup file outside the workspace;
+        omit it to use the executable recorded by operon_updates_download. version names
+        the build an explicit installer contains (for example 5.13.3) and must agree with
+        the version in the file name. close_jobs=True terminates running jobs first
+        (they are resumable only when their engine state allows it); False refuses when a
+        job is active.
+        """
+        payload = {'close_jobs': bool(close_jobs)}
+        if installer:
+            payload['installer'] = installer
+        if version:
+            payload['version'] = version
+        return client.request('/v1/updates/apply', payload)
+
+    @server.tool()
     def operon_remote_status(brief: bool = True) -> dict:
         """List SSH execution profiles with their connected state.
 
         brief=True returns the compact summary the desktop list uses; brief=False returns the
         full per-profile status, including the routes and libraries each server advertises.
         """
-        return client.request('/remote/summary' if brief else '/remote')
+        return client.request('/v1/remotes/summary' if brief else '/v1/remotes')
 
     @server.tool()
     def operon_remote_ensure(profile_id: str) -> dict:
         """Idempotently reconnect a key/agent SSH profile before validate/prepare/run."""
-        return client.request('/remote/' + quote(profile_id, safe='') + '/ensure', {})
+        return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/ensure')
 
     @server.tool()
     def operon_remote_install(profile_id: str, force: bool = False,
@@ -633,13 +721,13 @@ def create_server(client):
         """
         secret = {name: value for name, value in
                   (('password', password), ('passphrase', passphrase)) if value}
-        return client.request('/remote/' + quote(profile_id, safe='') + '/install',
+        return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/install',
                               dict(secret, force=force))
 
     @server.tool()
     def operon_remote_install_status(profile_id: str) -> dict:
         """Read the background server installation/upgrade progress for a profile."""
-        return client.request('/remote/' + quote(profile_id, safe='') + '/setup')
+        return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/setup')
 
     @server.tool()
     def operon_remote_library_plan(profile_id: str) -> dict:
@@ -649,7 +737,7 @@ def create_server(client):
         packages it would remove because the initiating machine does not have
         them, and the packages it cannot reconcile.
         """
-        return client.request('/remote/' + quote(profile_id, safe='') + '/library/plan')
+        return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/library/plan')
 
     @server.tool()
     def operon_remote_library_sync(profile_id: str) -> dict:
@@ -658,12 +746,12 @@ def create_server(client):
         Installs missing or differing packages and removes packages that only
         exist on the remote side. Poll operon_remote_library_status.
         """
-        return client.request('/remote/' + quote(profile_id, safe='') + '/library/sync', {})
+        return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/library/sync', {})
 
     @server.tool()
     def operon_remote_library_status(profile_id: str) -> dict:
         """Read the background operator-library synchronisation status."""
-        return client.request('/remote/' + quote(profile_id, safe='') + '/library/status')
+        return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/library/status')
 
     @server.tool()
     def operon_pool_status(profile_id: str | None = None) -> dict:
@@ -672,7 +760,7 @@ def create_server(client):
         Pass profile_id to read that configured remote server's pool.
         """
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/pool')
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/pool')
         return client.request('/pool')
 
     @server.tool()
@@ -683,7 +771,7 @@ def create_server(client):
     @server.tool()
     def operon_remote_pool_stop(profile_id: str, force: bool = False) -> dict:
         """Stop one remote server's shared pool. force=True discards its active tasks."""
-        return client.request('/remote/' + quote(profile_id, safe='') + '/pool/stop',
+        return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/pool/stop',
                               {'force': force})
 
     @server.tool()
@@ -692,7 +780,12 @@ def create_server(client):
 
         Missing node positions are automatically laid out.
         """
-        return client.request("/validate", {"graph": graph})
+        value = _remote_graph(graph)
+        execution = ((value.get("runtime") or {}).get("execution") or {})
+        payload = {"graph": value}
+        if execution.get("kind") == "ssh":
+            payload["require_files"] = False
+        return client.request("/validate", payload)
 
     @server.tool()
     def operon_graph(session_id: str) -> dict:
@@ -792,7 +885,7 @@ def create_server(client):
         if profile_id:
             import time
             from .agent_views import ACTIVE
-            path = ('/remote/' + quote(profile_id, safe='') + '/jobs/' +
+            path = ('/v1/remotes/' + quote(profile_id, safe='') + '/jobs/' +
                     quote(job_id, safe=''))
             job = client.request(path)
             if wait_seconds:
@@ -824,7 +917,7 @@ def create_server(client):
         Requires --allow-run. Pass profile_id to cancel a job on that remote server.
         """
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/jobs/'
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/jobs/'
                                   + quote(job_id, safe='') + '/cancel', {})
         return client.request('/v1/jobs/' + quote(job_id, safe='') + '/cancel', {})
 
@@ -859,7 +952,7 @@ def create_server(client):
         Pass profile_id to inspect a configured remote server instead of this host.
         """
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/resources')
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/resources')
         return client.request('/v1/large-resources')
 
     @server.tool()
@@ -880,7 +973,7 @@ def create_server(client):
         if unit:
             payload['unit'] = unit
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/resources/' +
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/resources/' +
                                   quote(name, safe='') + '/download', payload)
         return client.request('/v1/large-resources/' + quote(name, safe='') + '/download', payload)
 
@@ -900,7 +993,7 @@ def create_server(client):
         if unit:
             payload['unit'] = unit
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/resources/' +
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/resources/' +
                                   quote(name, safe='') + '/link', payload)
         return client.request('/v1/large-resources/' + quote(name, safe='') + '/link', payload)
 
@@ -915,7 +1008,7 @@ def create_server(client):
         """
         suffix = '' if not unit else '?unit=' + quote(unit, safe='')
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/resources/' +
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/resources/' +
                                   quote(name, safe='') + '/link' + suffix, method='DELETE')
         return client.request('/v1/large-resources/' + quote(name, safe='') + '/link' + suffix,
                               method='DELETE')
@@ -927,7 +1020,7 @@ def create_server(client):
         Pass profile_id to cancel a download on that configured remote server.
         """
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + '/resources/' +
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/resources/' +
                                   quote(name, safe='') + '/cancel', {})
         return client.request('/v1/large-resources/' + quote(name, safe='') + '/cancel', {})
 
@@ -940,7 +1033,7 @@ def create_server(client):
         suffix = ('/resources/' + quote(name, safe='') + '/log?limit=' +
                   str(max(1, min(int(limit), 2000))))
         if profile_id:
-            return client.request('/remote/' + quote(profile_id, safe='') + suffix)
+            return client.request('/v1/remotes/' + quote(profile_id, safe='') + suffix)
         return client.request('/v1/large-resources/' + quote(name, safe='') + '/log?limit=' +
                               str(max(1, min(int(limit), 2000))))
 
@@ -1099,7 +1192,8 @@ def create_server(client):
         """Connect to a configured server; secrets are forwarded for this call, never stored."""
         payload = {name: value for name, value in
                    (('password', password), ('passphrase', passphrase)) if value}
-        return client.request('/v1/remotes/' + quote(profile_id, safe='') + '/connect', payload)
+        value = client.request('/v1/remotes/' + quote(profile_id, safe='') + '/connect', payload)
+        return _compact_remote(value)
 
     @server.tool()
     def operon_remote_trust(profile_id: str, fingerprint: str | None = None) -> dict:
@@ -1371,3 +1465,45 @@ def serve(args):
         create_server(client).run(transport="stdio")
     finally:
         client.close()
+
+
+def _brief_environments(value):
+    """Project an environment document down to what an agent actually needs."""
+    if not isinstance(value, dict):
+        return {"environments": value}
+    envs = value.get("environments")
+    items = list(envs.values()) if isinstance(envs, dict) else list(envs or [])
+    result = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        progress = item.get("progress") if isinstance(item.get("progress"), dict) else {}
+        result.append({"name": item.get("name"), "status": item.get("status"),
+                       "phase": progress.get("phase"), "bytes": progress.get("bytes"),
+                       "detail": str(progress.get("detail") or item.get("detail") or "")[:200],
+                       "supported": item.get("supported"),
+                       "error": str(item.get("error") or "")[:200],
+                       "platform_note": str(item.get("platform_note") or "")[:200],
+                       "operation": item.get("operation")})
+    out = {"root": value.get("root"), "environments": result}
+    operations = value.get("operations")
+    if isinstance(operations, list):
+        out["operations"] = [{k: one.get(k) for k in ("name", "status", "phase", "bytes", "detail")}
+                             for one in operations if isinstance(one, dict)]
+    return out
+
+
+def _compact_remote(value):
+    """Drop oversized handshake payloads (operator catalogues) from a reply."""
+    if not isinstance(value, dict):
+        return value
+    keep = ("protocol_version", "version", "system", "python", "workspace", "code_root",
+            "profile", "build", "library", "capabilities", "environments", "pool")
+    result = {key: value[key] for key in keep if key in value}
+    for key, item in value.items():
+        if key in result:
+            continue
+        if len(__import__("json").dumps(item, default=str)) <= 2000:
+            result[key] = item
+    result["summary"] = sorted(set(value) - set(result))
+    return result

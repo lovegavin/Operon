@@ -78,6 +78,8 @@ NEW_FORWARDS = {
         {'identifier': 'operon/demo'}, ('/v1/operators/operon%2Fdemo/source',)),
     'operon_job_export': (
         {'job_id': 'job 1', 'index': 2}, ('/v1/jobs/job%201/exports/2',)),
+    'operon_remote_ensure': (
+        {'profile_id': 'srv 1'}, ('/v1/remotes/srv%201/ensure',)),
     'operon_remote_refresh': (
         {'profile_id': 'profile 1', 'verify_all': True},
         ('/v1/remotes/profile%201/refresh', {'verify_all': True})),
@@ -94,6 +96,12 @@ NEW_FORWARDS = {
         ('/v1/remotes/profile%201/library/install', {'version': '1.0'})),
     'operon_environment_repair': (
         {'name': 'web'}, ('/v1/environments/web/repair', {})),
+    'operon_updates_check': (
+        {'channel': 'stable', 'refresh': False},
+        ('/v1/updates/check?channel=stable&refresh=false',)),
+    'operon_updates_download': ({}, ('/v1/updates/download', {})),
+    'operon_updates_state': ({}, ('/v1/updates/state',)),
+    'operon_updates_apply': ({}, ('/v1/updates/apply', {'close_jobs': False})),
 }
 
 NEW_TOOLS = set(NEW_FORWARDS) | {'operon_workflow_export', 'operon_route_collection_remove'}
@@ -123,7 +131,9 @@ def test_new_mcp_surface_is_complete():
     assert NEW_TOOLS <= names
     # The batch tools exist so one MCP request can drive many jobs at once.
     assert {'operon_submit_many', 'operon_jobs_many'} <= names
-    assert len(names) == 146
+    # 151 = the 146 tools of 5.13.2 plus the four update tools and one remote
+    # ensure alias; the surface test pins every advertised name.
+    assert len(names) == 151
 
 
 def test_route_collection_remove_uses_delete():
@@ -160,27 +170,57 @@ def test_environment_retry_uses_the_client_request_transport():
     asyncio.run(server.call_tool('operon_environment_retry',
                                  {'name': 'web', 'profile_id': 'box'}))
     assert calls == [(('/v1/environments/web/retry', {}), {}),
-                     (('/remote/box/environments/web/retry', {}), {})]
+                     (('/v1/remotes/box/environments/web/retry', {}), {})]
 
 
 def test_remote_job_tools_use_the_bridge():
-    assert call('operon_jobs', {'profile_id': 'box'}) == [(('/remote/box/jobs',), {})]
-    assert call('operon_pool_status', {'profile_id': 'box'}) == [(('/remote/box/pool',), {})]
+    assert call('operon_jobs', {'profile_id': 'box'}) == [(('/v1/remotes/box/jobs',), {})]
+    assert call('operon_pool_status', {'profile_id': 'box'}) == [(('/v1/remotes/box/pool',), {})]
     assert call('operon_job', {'job_id': 'j 1', 'profile_id': 'box'}) == [
-        (('/remote/box/jobs/j%201',), {})]
+        (('/v1/remotes/box/jobs/j%201',), {})]
     assert call('operon_cancel', {'job_id': 'j 1', 'profile_id': 'box'}) == [
-        (('/remote/box/jobs/j%201/cancel', {}), {})]
+        (('/v1/remotes/box/jobs/j%201/cancel', {}), {})]
     assert call('operon_resource_cancel', {'name': 'esm2', 'profile_id': 'box'}) == [
-        (('/remote/box/resources/esm2/cancel', {}), {})]
+        (('/v1/remotes/box/resources/esm2/cancel', {}), {})]
     assert call('operon_resource_log',
                 {'name': 'esm2', 'limit': 100, 'profile_id': 'box'}) == [
-        (('/remote/box/resources/esm2/log?limit=100',), {})]
+        (('/v1/remotes/box/resources/esm2/log?limit=100',), {})]
 
 
 def test_local_prepare_forwards_dependencies():
     assert call('operon_environments_prepare',
                 {'names': ['web'], 'dependencies': True}) == [
         (('/v1/environments/prepare', {'names': ['web'], 'dependencies': True}), {})]
+
+
+def test_ssh_workflow_prepare_normalises_sources_and_skips_local_files():
+    calls = []
+
+    def request(path, payload=None, **kwargs):
+        calls.append((path, payload))
+        if path.endswith('/prepare'):
+            import copy
+            prepared = copy.deepcopy(payload['graph'])
+            for node in prepared.get('nodes') or []:
+                node.get('source', {}).pop('location', None)
+            return prepared
+        return {'blocked': []}
+
+    server = create_server(SimpleNamespace(request=request))
+    graph = {
+        'nodes': [{'id': 'src1', 'kind': 'source',
+                   'source': {'reader': 'CsvReader', 'path': 'input/a.csv'}}],
+        'edges': [],
+        'runtime': {'execution': {'kind': 'ssh', 'profile_id': 'box'}},
+    }
+    asyncio.run(server.call_tool('operon_workflow_prepare', {'graph': graph}))
+    assert [path for path, _ in calls] == ['/v1/workflows/prepare', '/v1/workflows/validate']
+    prepared = calls[0][1]['graph']
+    checked = calls[1][1]
+    assert prepared['nodes'][0]['source']['location'] == {'kind': 'ssh', 'profile_id': 'box'}
+    assert checked['require_files'] is False
+    assert checked['graph']['nodes'][0]['source']['location'] == {
+        'kind': 'ssh', 'profile_id': 'box'}
 
 
 def _route_scopes():
@@ -238,10 +278,43 @@ EXPECTED_SCOPES = {
     ('POST', '/api/v1/remotes/{key}/refresh'): 'edit',
     ('POST', '/api/v1/remotes/{key}/disconnect'): 'edit',
     ('POST', '/api/v1/remotes/{key}/remove'): 'edit',
+    ('POST', '/api/v1/remotes/{key}/library/install'): 'plugins',
+    ('GET', '/api/v1/remotes'): 'context',
+    ('POST', '/api/v1/remotes'): 'edit',
+    ('POST', '/api/v1/remotes/{key}/connect'): 'run',
+    ('POST', '/api/v1/remotes/{key}/trust'): 'edit',
     ('POST', '/api/v1/remotes/{key}/source'): 'context',
     ('POST', '/api/v1/remotes/{key}/library/check'): 'context',
-    ('POST', '/api/v1/remotes/{key}/library/install'): 'plugins',
-    ('POST', '/api/v1/environments/{name}/repair'): 'plugins',
+    ('GET', '/api/v1/remotes/summary'): 'context',
+    ('POST', '/api/v1/remotes/{key}/ensure'): 'run',
+    ('POST', '/api/v1/remotes/{key}/install'): 'plugins',
+    ('GET', '/api/v1/remotes/{key}/setup'): 'context',
+    ('GET', '/api/v1/remotes/{key}/library/plan'): 'context',
+    ('GET', '/api/v1/remotes/{key}/library/status'): 'context',
+    ('POST', '/api/v1/remotes/{key}/library/sync'): 'plugins',
+    ('GET', '/api/v1/remotes/{key}/pool'): 'context',
+    ('POST', '/api/v1/remotes/{key}/pool/stop'): 'run',
+    ('GET', '/api/v1/remotes/{key}/jobs'): 'context',
+    ('GET', '/api/v1/remotes/{key}/jobs/{job_id}'): 'context',
+    ('POST', '/api/v1/remotes/{key}/jobs/{job_id}/cancel'): 'run',
+    ('GET', '/api/v1/remotes/{key}/environments'): 'context',
+    ('POST', '/api/v1/remotes/{key}/environments/prepare'): 'plugins',
+    ('GET', '/api/v1/remotes/{key}/environments/{name}/log'): 'context',
+    ('POST', '/api/v1/remotes/{key}/environments/{name}/retry'): 'plugins',
+    ('POST', '/api/v1/remotes/{key}/environments/{name}/cancel'): 'plugins',
+    ('POST', '/api/v1/remotes/{key}/environments/{name}/repair'): 'plugins',
+    ('POST', '/api/v1/remotes/{key}/environments/{name}/dependencies/download'): 'plugins',
+    ('GET', '/api/v1/remotes/{key}/resources'): 'context',
+    ('POST', '/api/v1/remotes/{key}/resources/{name}/link'): 'plugins',
+    ('DELETE', '/api/v1/remotes/{key}/resources/{name}/link'): 'plugins',
+    ('POST', '/api/v1/remotes/{key}/resources/{name}/download'): 'plugins',
+    ('POST', '/api/v1/remotes/{key}/resources/{name}/cancel'): 'run',
+    ('GET', '/api/v1/remotes/{key}/resources/{name}/log'): 'context',
+    ('POST', '/api/v1/remotes/{key}/browse'): 'context',
+    ('GET', '/api/v1/updates/check'): 'context',
+    ('POST', '/api/v1/updates/download'): 'run',
+    ('GET', '/api/v1/updates/state'): 'context',
+    ('POST', '/api/v1/updates/apply'): 'plugins',
 }
 
 
@@ -282,3 +355,10 @@ def test_new_v1_routes_enforce_agent_scopes(tmp_path, monkeypatch):
         assert client.post('/api/v1/plugins/refresh', headers=edit).status_code == 403
         reply = client.post('/api/v1/remotes/missing/library/install', headers=plugins, json={})
         assert reply.status_code == 422, reply.text
+
+        reply = client.post('/api/v1/updates/apply', headers=headers('context', 'run'), json={})
+        assert reply.status_code == 403, reply.text
+        assert 'plugins' in reply.text
+        reply = client.post('/api/v1/updates/apply', headers=plugins, json={})
+        assert reply.status_code in (409, 200), reply.text
+        assert client.post('/api/v1/remotes/missing/ensure', headers=read).status_code == 403
