@@ -1,6 +1,6 @@
 # Operon 6.0.0 产品技术报告（算子库与应用全细节）
 
-日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：approval commit `e125135b3594`、design commit `8109fbc17685`）· 代码基线：`8109fbc17`（内容提交 `545f7a8d0`：多树并发、per-tree 租约、卸载只删调用树；本报告在其上更新）
+日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：approval commit `de03ea08ac02`、design commit `5e389bd5095f`）· 代码基线：`5e389bd5095f`（内容提交 `545f7a8d0`：多树并发、per-tree 租约、卸载只删调用树；本报告在其上更新）
 方法：算子库与应用的每个数量、路径、字段都用命令在当前 checkout 实测；没有实测的能力（例如真实双端 E2E、远端安装）在文中明确标为“未验证”，不把设计目标写成已实现。
 
 ---
