@@ -356,6 +356,47 @@ def parser():
     plan.add_argument('--attempt-id', help='Owned attempt ID from plan attempts/events; required for logs')
     plan.add_argument('--offset', type=int, default=0, help='Log byte offset; continue with next_offset')
     plan.add_argument('--encoding', choices=['text', 'base64'], default='text')
+    assets = commands.add_parser("assets", help="Inspect and preinstall operator assets from signed manifests")
+    assets_actions = assets.add_subparsers(dest="assets_action", required=True)
+    assets_plan = assets_actions.add_parser("plan", help="Build, publish, list, show, prepare or remove asset plans")
+    plan_actions = assets_plan.add_subparsers(dest="plan_action", required=True)
+    plan_build = plan_actions.add_parser("build", help="Derive a plan from an environment lock or a capsule manifest")
+    plan_build.add_argument("--manifest", type=Path, required=True)
+    plan_build.add_argument("--keyring", type=Path, required=True)
+    plan_source = plan_build.add_mutually_exclusive_group(required=True)
+    plan_source.add_argument("--lock", type=Path)
+    plan_source.add_argument("--from-capsule", type=Path)
+    plan_build.add_argument("--platform")
+    plan_build.add_argument("--out", type=Path, help="Also write the plan to this path")
+    plan_build.add_argument("--publish", action="store_true", help="Publish into the asset store")
+    plan_build.add_argument("--store", type=Path, help="Asset store root used by --publish")
+    plan_publish = plan_actions.add_parser("publish", help="Publish a plan into the asset store")
+    plan_publish.add_argument("plan", type=Path)
+    plan_publish.add_argument("--store", type=Path, required=True)
+    plan_import = plan_actions.add_parser("import", help="Import a plan received from a peer")
+    plan_import.add_argument("plan", type=Path)
+    plan_import.add_argument("--store", type=Path, required=True)
+    plan_list = plan_actions.add_parser("list", help="List published plans")
+    plan_list.add_argument("--store", type=Path, required=True)
+    plan_show = plan_actions.add_parser("show", help="Show one published plan")
+    plan_show.add_argument("plan_id")
+    plan_show.add_argument("--store", type=Path, required=True)
+    plan_remove = plan_actions.add_parser("remove", help="Remove one published plan")
+    plan_remove.add_argument("plan_id")
+    plan_remove.add_argument("--store", type=Path, required=True)
+    plan_prepare = plan_actions.add_parser("prepare", help="Check a published plan against the signed manifest without downloading")
+    plan_prepare.add_argument("plan_id")
+    plan_prepare.add_argument("--manifest", type=Path, required=True)
+    plan_prepare.add_argument("--keyring", type=Path, required=True)
+    plan_prepare.add_argument("--store", type=Path, required=True)
+    plan_prepare.add_argument("--check", action="store_true", help="Only report status; never install or download")
+    prepare_source = plan_prepare.add_mutually_exclusive_group()
+    prepare_source.add_argument("--lock", type=Path)
+    prepare_source.add_argument("--from-capsule", type=Path)
+    plan_catalog = plan_actions.add_parser("verify-catalog", help="Compare the library resource catalog with the signed manifest")
+    plan_catalog.add_argument("--manifest", type=Path, required=True)
+    plan_catalog.add_argument("--keyring", type=Path, required=True)
+    plan_catalog.add_argument("--catalog", type=Path, required=True)
     plugin = commands.add_parser("plugin")
     plugin.add_argument("action", choices=["init", "check", "test", "build", "export-library", "install", "list", "refresh", "declarations", "remove", "enable", "disable", "restore"])
     plugin.add_argument("path", nargs="?")
@@ -452,6 +493,9 @@ def execute(args):
         from .migrate import migrate
         return migrate(path=args.path, profile_dir=args.profile_dir, workspace=args.workspace,
                        data_dir=args.data_dir, manifest=args.manifest, apply=args.apply)
+    if args.command == "assets":
+        from .assets.plan import execute_assets
+        return execute_assets(args)
     if args.command == "registry":
         if args.action == 'formats':
             from .format_migration import migrate
@@ -1011,7 +1055,8 @@ def main(argv=None):
     try:
         # MCP and JSONL streams own stdout; imports/calculation logs elsewhere
         # are redirected so clients always receive a parseable JSON document.
-        if args.command in ('mcp', 'events', 'serve') or args.command == 'jobs' and args.action == 'logs' and args.follow:
+        if (args.command in ('mcp', 'events', 'serve', 'assets')
+                or args.command == 'jobs' and args.action == 'logs' and args.follow):
             result = execute(args)
         else:
             with redirect_stdout(sys.stderr):

@@ -15,6 +15,19 @@ from .manifest import (
     verify_manifest,
 )
 from .lock import build_environment_lock, validate_lock
+from .plan import (
+    build_plan_from_capsule,
+    build_plan_from_lock,
+    check_legacy_catalog,
+    finalize_plan,
+    list_plans,
+    load_plan,
+    plan_path,
+    prepare_plan,
+    publish_plan,
+    remove_plan,
+    validate_plan,
+)
 
 __all__ = [
     "AssetError",
@@ -26,4 +39,15 @@ __all__ = [
     "verify_manifest",
     "build_environment_lock",
     "validate_lock",
+    "build_plan_from_capsule",
+    "build_plan_from_lock",
+    "check_legacy_catalog",
+    "finalize_plan",
+    "list_plans",
+    "load_plan",
+    "plan_path",
+    "prepare_plan",
+    "publish_plan",
+    "remove_plan",
+    "validate_plan",
 ]

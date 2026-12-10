@@ -695,6 +695,12 @@ HTTP 默认只绑回环，对外暴露是部署选择（D48）。
 - **谁是权威**：清单由库发布者签名（自研库用自研密钥，不需要中心权威），下载按 sha256 校验；本机库 owner
   决定装不装。算子代码本身就是任意 Python，清单签名的目的不是"防算子作者"，而是可复现（同锁同字节）、
   传输完整（镜像可以换主机，不能换字节）、归属明确（写谁机器的盘由谁决定）。
+- **下载路径由谁定义**：算子作者在 sidecar 里声明的是"要什么"（依赖 id、资源名），具体 URL 由库发布流水线
+  写进签名清单；运行期只从清单取址，`mirror_origin` 只换主机、不换字节。开发者给的地址不可信，因为：
+  sidecar 是普通文件、安装后可改（自研库、第三方库都能改）；没有签名把它绑到发布者；地址常缺校验值或
+  校验值陈旧（旧 `resources.json` 41 条下载只有 2 条 sha256）；地址可指向任意或已下架主机。信任来自
+  "清单签名 + 载荷 sha256"：URL 只是取字节的提示，字节对不上即拒（`asset_checksum_mismatch`），与是谁
+  给的链接无关；自研库的信任锚是 owner 自己配置的 keyring，不是中心权威。
 - **清单是发布产物，不是运行时生成**：算子 sidecar 只声明 `dependencies`、`dependency_imports` 与
   `resources.json`，发布流水线解析成 entry（补 urls 与备选）、整份签名；发布期对算子做 AST import 扫描，
   代码里 import 了却没有声明即构建失败。
@@ -709,8 +715,8 @@ HTTP 默认只绑回环，对外暴露是部署选择（D48）。
   复制到服务器终端执行的命令，不阻塞、不重试、不偷偷联网。
 - 网络会话与本机会话只差**请求从哪来**，能力同为应用账户的文件权限（D48）；写库只需要该账户的文件权限，
   不需要登录网络服务。`assets plan|install|status` 是本机工具（服务器上以库 owner 账户执行）；HTTP 触发是 M5
-  目标，当前没有 `/v1/assets` 路由。写命令不接路径参数，库根只从 `root/installation.json` 读；该记录字段与
-  读取器随 M1c 补齐（§5.3 缺口 6）。
+  目标，当前没有 `/v1/assets` 路由。本轮实现的写命令以 `--store <root>` 显式给出库根；
+  `root/installation.json` 的 `assets_root` 记录与读取器留 M2（§5.3 缺口 6），届时写命令不再接路径。
 - 写库串行由库根 `flock` 保证：CLI、HTTP、MCP 都经同一 store 适配器取锁，不引入本地 IPC 旁路；单写者是正确性
   约束，不是权限模型（D48）。
 - "想装什么"记在本地索引（`asset-index/1`，写在 `root/`），不进共享库；"库里有什么"由内容寻址决定，
@@ -724,12 +730,16 @@ HTTP 默认只绑回环，对外暴露是部署选择（D48）。
   plan 只存引用与选择器：`manifest.key_id`/`seq` 与条目 id/version/kind/platform/sha256/size/unpack，**不复制 urls**；
   `plan_id = sha256(JCS(文档去掉 plan_id 与 created_at))`，同输入重建恒等。稳序、原子写、发布后只读。
 - **信任边界不变**：prepare 按 `manifest.key_id`/`seq` 重新从已签名清单取地址与校验值（§2.9.4），plan 不是信任根；
-  seq 回退 → `plan_stale`（依赖 `floor.json` 的判定待 A19/M1 落地后启用）。
+  签名钥变更或 seq 回退 → `plan_stale`（首版按 key_id/seq 判定；`floor.json` 持久化随 M2/A19 启用）。
 - **发布与预置**：`assets plan publish <plan>` 写入本机库 `plans/`；`remote assets plan publish <target> --from-lock|--file`
   经 SSH 控制通道送到目标端 `assets plan import`（随 M5/6.1.0，D15）。plan 是管理面元数据，属 D47「只推整树
   payload、资产库不推」的显式例外，资产字节仍由目标机自己装。`assets plan prepare --check` 只核对并回报
   `plan_ready|plan_missing|plan_entry_mismatch|plan_stale`，这组状态是冻结词 `needs_assets` 的细分（缺失即
   `needs_assets`），不下载。
+- **发布前核对旧目录**：`assets plan verify-catalog --manifest <file> --keyring <file>
+  --catalog <file|dir>` 只读核对旧 `resources.json` 与 `environments.json` 的每个 id：签名清单要有同名
+  条目、已声明的 sha256/bytes 要一致；缺条目、未消化下载（无校验值）分别记 `missing`/`undigested`，
+  整体不 ok 时退出 1。它不参与运行期，也不下载。
 - **胶囊到达即派生**：接收侧可用胶囊 manifest 的 `required_dependencies`/`required_resources` 派生
   `plans/cap-<capsule_digest>.json`（`capsule.accept` 请求里的 `required_assets[]` 是另一层字段，不进 plan）；
   不自动发现资源、不设 TTL，回收沿用 §2.9.8 的 LRU。
@@ -2073,9 +2083,9 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
 **裁决。** 新增 `asset-plan/1`（`plans/<plan_id>.json`）：由已签名清单 + lock，或胶囊 manifest 的
 `required_dependencies`/`required_resources` 派生（`capsule.accept` 的 `required_assets[]` 不进入 plan）。
 条目只存引用与选择器（id/version/kind/platform/sha256/size/unpack 与 `manifest.key_id`/`seq`），**不复制
-urls**；`plan_id = sha256(JCS(文档去掉 plan_id 与 created_at))`。`assets plan build|publish|list|show|remove|prepare`
-本地；`remote assets plan publish` 与目标端 `assets plan import` 随 M5。prepare 从签名清单重新解析地址并逐条
-断言；状态 `plan_ready|plan_missing|plan_entry_mismatch|plan_stale`（`floor.json` 判定待 A19），缺失与过期归入
+urls**；`plan_id = sha256(JCS(文档去掉 plan_id 与 created_at))`。`assets plan build|publish|list|show|remove|prepare|verify-catalog`
+本地（写命令以 `--store` 指定库根）；`remote assets plan publish` 与目标端 `assets plan import` 随 M5。
+prepare 从签名清单重新解析地址并逐条断言；状态 `plan_ready|plan_missing|plan_entry_mismatch|plan_stale`（`floor.json` 判定待 A19），缺失与过期归入
 冻结语义 `needs_assets`。不新增 CF 编号（§18 约束）：验收复用 CF-2（签名）、CF-8（污染）、CF-18（计划新鲜度）。
 协议字节不变；plan 是管理面元数据，属 D47 的显式例外；落盘走库根 `flock` 单写者。
 
@@ -3940,9 +3950,11 @@ E2E 用例编号与判定条件见第四部分 §4（CF-1…CF-22 验收表）�
    新增 trust 级 `capsule_untrusted`）都要求新版本签署；未签前保持"不实现、不宣传"。
 4. **M5 跨机执行**：属于 6.1.0 增量，详见 §2.16 A14；6.0.1 的池只做数据面网关（D49）。
 5. **远程回执**：远端只写本地回执（`receipt_url` 为空），6.1.0 再补回传。
-6. **D50 资产安装清单未实现**：`assets plan` 命令组、`plans/` 落盘与状态口径尚无代码；前置的
-   `installation.json.assets_root` 记录/读取器、`store.json` 认库与 store 锁同样没有；`floor.json` 未持久化，
-   `plan_stale` 暂只能按 `manifest.seq` 判定。本地部分随 M1c，远端发布随 M5（6.1.0）。
+6. **D50 部分实现**：本地部分已落地（`operon/assets/plan.py`、`assets` CLI 组、
+   `tests/test_assets_plan*.py`：build/publish/list/show/remove/prepare/verify-catalog）；未落地的是
+   `installation.json.assets_root` 记录/读取器与 `store.json` 认库（写命令暂用 `--store` 指定库根）、
+   `floor.json` 持久化（`plan_stale` 首版按 `manifest.key_id`/`seq` 判定）、远端 `assets plan import` 与
+   `remote assets plan publish`（M5/6.1.0）。
 ### 5.4 建议实现顺序（按依赖）
 
 1. 固定根与资产库（D46/D39）：`root/` 骨架、`--assets-root` 认库、`store.json`、预装只读。

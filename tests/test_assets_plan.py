@@ -1,0 +1,233 @@
+"""Deterministic asset plans (design section 2.9.5 / D50)."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from operon.assets.canonical import canonical_bytes
+from operon.assets.errors import AssetError
+from operon.assets.lock import build_environment_lock
+from operon.assets.manifest import Keyring, verify_manifest
+from operon.assets.plan import (
+    STATUS_MISMATCH,
+    STATUS_MISSING,
+    STATUS_READY,
+    STATUS_STALE,
+    build_plan_from_capsule,
+    build_plan_from_lock,
+    check_legacy_catalog,
+    list_plans,
+    load_plan,
+    plan_path,
+    prepare_plan,
+    publish_plan,
+    remove_plan,
+    validate_plan,
+)
+
+NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+KEY_ID = "key-2026-12"
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _entry(kind, asset_id, platform="any", requires=None, version="1.0.0", interpreter=None):
+    entry = {
+        "kind": kind,
+        "id": asset_id,
+        "version": version,
+        "platform": platform,
+        "size": len(asset_id) + 1,
+        "sha256": _sha(f"{asset_id}:{version}:{platform}"),
+        "urls": [
+            {
+                "url": f"https://example.invalid/{asset_id}-{version}.zip",
+                "sha256": _sha(f"{asset_id}:{version}:{platform}"),
+                "size": len(asset_id) + 1,
+            }
+        ],
+        "unpack": "none" if kind == "interpreter" else "zip",
+    }
+    if requires:
+        entry["requires"] = list(requires)
+    if interpreter:
+        entry["interpreter"] = interpreter
+    return entry
+
+
+def _manifest(entries, seq=7, key=None, key_id=KEY_ID):
+    key = key or Ed25519PrivateKey.generate()
+    document = {
+        "schema": "asset-manifest/1",
+        "key_id": key_id,
+        "seq": seq,
+        "issued_at": NOW.isoformat(),
+        "expires_at": (NOW + timedelta(days=5)).isoformat(),
+        "revoked_keys": [],
+        "mirror_origin": "https://assets.example.invalid",
+        "entries": entries,
+    }
+    signature = base64.b64encode(key.sign(canonical_bytes(document))).decode()
+    keyring = Keyring(keys={key_id: key.public_key().public_bytes_raw()})
+    return verify_manifest({**document, "signature": signature}, keyring=keyring, now=NOW), key
+
+
+def _entries():
+    return [
+        _entry("interpreter", "py", interpreter={"python": "3.11", "abi_tag": "cp311"}),
+        _entry("dependency-set", "numpy-wheel"),
+        _entry("dependency-set", "analysis-pack", requires=["numpy-wheel"]),
+        _entry("resource", "weights-a"),
+    ]
+
+
+def _lock(manifest):
+    return build_environment_lock(
+        manifest, "py", dependency_ids=["analysis-pack"], resource_ids=["weights-a"]
+    )
+
+
+def test_build_from_lock_records_selectors_only():
+    manifest, _ = _manifest(_entries())
+    plan = build_plan_from_lock(_lock(manifest), manifest)
+
+    assert plan["schema"] == "asset-plan/1"
+    assert plan["source"]["type"] == "lock"
+    assert plan["manifest"] == {"key_id": KEY_ID, "seq": 7}
+    assert [entry["id"] for entry in plan["entries"]] == ["analysis-pack", "numpy-wheel", "py", "weights-a"]
+    for entry in plan["entries"]:
+        assert set(entry) == {"id", "version", "kind", "platform", "sha256", "size", "unpack"}
+    assert plan["bytes_total"] == sum(entry["size"] for entry in plan["entries"])
+
+
+def test_plan_identity_ignores_created_at():
+    manifest, _ = _manifest(_entries())
+    lock = _lock(manifest)
+    first = build_plan_from_lock(lock, manifest)
+    second = build_plan_from_lock(lock, manifest)
+    assert first["plan_id"] == second["plan_id"]
+
+
+def test_validation_rejects_addresses_and_tampering():
+    manifest, _ = _manifest(_entries())
+    plan = build_plan_from_lock(_lock(manifest), manifest)
+
+    with_urls = {**plan, "entries": [{**plan["entries"][0], "urls": ["https://evil.invalid/x"]}]}
+    with pytest.raises(AssetError, match="selectors only"):
+        validate_plan(with_urls)
+
+    tampered = {**plan, "entries": [
+        {**entry, "sha256": "0" * 64} if index == 0 else entry
+        for index, entry in enumerate(plan["entries"])
+    ]}
+    with pytest.raises(AssetError) as caught:
+        validate_plan(tampered)
+    assert caught.value.code == "asset_plan_id_mismatch"
+
+
+def test_publish_list_load_remove_roundtrip(tmp_path):
+    manifest, _ = _manifest(_entries())
+    plan = build_plan_from_lock(_lock(manifest), manifest)
+
+    path = publish_plan(tmp_path, plan)
+    assert path == plan_path(tmp_path, plan["plan_id"])
+    assert load_plan(path) == plan
+    assert [item["plan_id"] for item in list_plans(tmp_path)] == [plan["plan_id"]]
+    assert publish_plan(tmp_path, plan) == path
+
+    assert remove_plan(tmp_path, plan["plan_id"]) is True
+    assert remove_plan(tmp_path, plan["plan_id"]) is False
+    assert list_plans(tmp_path) == []
+
+
+def test_prepare_ready_then_stale_when_key_changes():
+    manifest, _ = _manifest(_entries())
+    plan = build_plan_from_lock(_lock(manifest), manifest)
+    assert prepare_plan(plan, manifest)["status"] == STATUS_READY
+
+    newer, _ = _manifest(_entries(), seq=8)
+    assert prepare_plan(plan, newer)["status"] == STATUS_READY
+
+    other_key = Ed25519PrivateKey.generate()
+    rotated, _ = _manifest(_entries(), seq=8, key=other_key, key_id="key-2027-01")
+    released = prepare_plan(plan, rotated)
+    assert released["status"] == STATUS_STALE
+    assert released["reason"] == "manifest key changed"
+
+
+def test_prepare_reports_mismatch_and_missing(tmp_path):
+    manifest, _ = _manifest(_entries())
+    plan = build_plan_from_lock(_lock(manifest), manifest)
+
+    drifted = [dict(entry) for entry in _entries()]
+    for entry in drifted:
+        if entry["id"] == "numpy-wheel":
+            entry["version"] = "2.0.0"
+            entry["sha256"] = _sha("numpy-wheel:2.0.0:any")
+    changed, _ = _manifest(drifted, seq=8)
+    result = prepare_plan(plan, changed)
+    assert result["status"] == STATUS_MISMATCH
+    assert result["needs_assets"] == ["numpy-wheel"]
+
+    missing = prepare_plan(plan, manifest, store_root=tmp_path)
+    assert missing["status"] == STATUS_MISSING
+    assert set(missing["needs_assets"]) == {"py", "analysis-pack", "numpy-wheel", "weights-a"}
+
+
+def test_capsule_plan_derives_from_required_assets():
+    manifest, _ = _manifest(_entries())
+    capsule = {
+        "schema": "capsule-manifest/1",
+        "required_dependencies": ["analysis-pack"],
+        "required_resources": ["weights-a"],
+        "plan_sha256": "a" * 64,
+        "environment_lock_sha256": "b" * 64,
+    }
+    plan = build_plan_from_capsule(capsule, manifest)
+    assert plan["source"]["type"] == "capsule"
+    assert [entry["id"] for entry in plan["entries"]] == ["analysis-pack", "numpy-wheel", "weights-a"]
+    assert build_plan_from_capsule(capsule, manifest)["source"]["capsule_sha256"] == plan["source"]["capsule_sha256"]
+
+    with pytest.raises(AssetError) as caught:
+        build_plan_from_capsule({"schema": "capsule-manifest/1"}, manifest)
+    assert caught.value.code == "asset_plan_empty"
+
+
+def test_legacy_catalog_consistency_flags_drift():
+    entries = _entries()
+    manifest, _ = _manifest(entries)
+    matched = [entry for entry in entries if entry["id"] == "weights-a"][0]
+    catalog = {
+        "resources": [
+            {
+                "id": "weights-a",
+                "downloads": [
+                    {
+                        "path": "weights/a.bin",
+                        "url": ["https://example.invalid/weights-a-1.0.0.zip"],
+                        "sha256": matched["urls"][0]["sha256"],
+                    }
+                ],
+            }
+        ]
+    }
+    result = check_legacy_catalog(manifest, catalog)
+    assert result["ok"] is True
+    assert result["undigested_downloads"] == 0
+
+    catalog["resources"].append({"id": "ghost", "downloads": []})
+    catalog["resources"].append(
+        {"id": "weights-a", "downloads": [{"path": "weights/b.bin", "url": ["https://elsewhere.invalid/b.bin"]}]}
+    )
+    drifted = check_legacy_catalog(manifest, catalog)
+    assert drifted["ok"] is False
+    assert drifted["missing"] == ["ghost"]
+    assert drifted["url_mismatches"]
+    assert drifted["undigested_downloads"] == 1
