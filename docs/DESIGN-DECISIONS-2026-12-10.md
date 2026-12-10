@@ -16,7 +16,7 @@
 | D31 | 资源缺失错误码 | `resource_missing`，删除 `resource_unavailable` | 是（错误表 1 行） |
 | D32 | 库版本号 | `library/release.json` 单源，`pyproject.toml` 动态读取 | 否 |
 | D33 | 树身份与运行记录 | 一个解析器、一个运行记录、一个发布者 | 否 |
-| D34 | 卸载作用域 | 必须显式传 `tree_fp`，`root` 作用域删除 | 否 |
+| D34 | 终止作用域 | 必须显式传 `tree_fp`，`root` 作用域删除（卸载语义已被 D42 取代） | 否 |
 | D35 | 回执的写者/读者 | 写者=租约持有者且在追加路径内 CAS；读者=owner 且 `origin==self` | 否 |
 | D36 | 执行器密钥 | 唯一生成点 `ensure_identity`，唯一存储 `root/keys/<tree_fp>.ed25519` | 否 |
 | D37 | 库安装产物 | `.whl` 走 install，整库 zip 只走 restore | 否 |
@@ -28,13 +28,13 @@
 | D43 | 自检与修复 | 只读自检 + 受限 `--repair`；`root/layout.json` 结构清单；`install_root_corrupt`；损坏不静默 | 否 |
 | D44 | 余量与自执行 | 余量只在 owner 查询时实时采样、不落盘；同树自执行与跨树同一状态机、同一回执目录 | 否 |
 | D45 | 名词统一 | 只保留 `capsule`（胶囊）：`sandbox_id`→`capsule_id`、`SANDBOX_SCHEMA`→`CAPSULE_SCHEMA`、`/api/v1/sandboxes`→`/api/v1/capsules`、`workspace/sandboxes/`→`workspace/capsules/`、`sbx1_`→`cap1_` | 是（7 处以上） |
-| D46 | 资产库治理 | 位置在初始化安装根时显式指定（无环境变量、无默认值）；目录归应用独占；读开放，写删即本机文件权限（SSH/终端），网络服务只读；链接不审逃逸；本机预装 + 三档回收 | 是（`ASSET-MANIFEST-V1` 2 处） |
+| D46 | 资产库治理 | 位置在初始化安装根时显式指定（无环境变量、无默认值）；目录归应用独占；读写删一律＝文件权限，HTTP/CLI/MCP 适配器能力一致（D48）；链接不审逃逸；本机预装 + 三档回收 | 是（`ASSET-MANIFEST-V1` 2 处） |
 | D47 | 远程安装与升级 | 只走 SSH；本机作源，**只推整树 payload，资产库不推**（目标机自己装）；一次一棵、取 `version_key()` 最高；不降级；旧树保留；远端可自连 GitHub 拉树 | 否 |
 | D48 | 权限模型 | 只有文件权限：能操作库目录（同 OS 账户）就是管理者，读/写/删一样；不设 token、角色、IPC 校验；网络客户端以应用账户执行、默认仅回环；写操作在应用进程内串行 | 否 |
 | D49 | 池改为派发网关 | 池是安装根唯一的远端入口：接 capsule → 选树 → 唤起已装的树 → 收字节 → 安全解压进共享 `workspace/capsules/` → 通知执行；owner 不再选树、不再直连树投递胶囊 | 是（`REMOTE_PROTOCOL` 入口与 dispatch/transfer 消息） |
 
 除 D29/D30/D31/D39/D40/D41/D42/D45/D46/D48 外，其余裁决都能在 2.5 协议**不重签**的前提下先把代码与基线文档对齐；
-上述十条各是一处冻结语义变化（D40 落到 7 行路径字符串，D41/D42 落到 capsule 的 `state`、§14 与删除措辞），
+上述十条各是一处冻结语义变化；D49 另占两处（§14 第 11、12 项），合计十二处（D40 落到 7 行路径字符串，D41/D42 落到 capsule 的 `state`、§14 与删除措辞），
 汇总成一次 2.6 重签，见 §14。D43（自检）与 D44（余量/同树自执行）只动应用侧，不触及冻结协议，无需重签。
 
 ---
@@ -259,8 +259,7 @@ terminate_agents(scope="tree", tree_fp="tf-…")   # 唯一允许的形式
 - `scope="root"` 从接口里删除，不保留"全根"便捷方法；卸载器启动时先用自己的树记录解析出 `tree_fp`，
   再调用。拿不到自己的 `tree_fp` → 拒绝卸载（`tree_record_invalid`），而不是回退到全根。
 - 判定"是否在跑"只读 D33 的运行记录，不读进程列表、不读注册表历史字段。
-- 卸载完成后：删本树 version 目录、删本树运行记录与锁、从 `trees.json` 摘除、`current` 指向它时移除链接；
-  `data/`、`assets/`、`pool/`、`workspace/`、其它树一律不动。
+- **卸载语义已被 D42 取代**：卸载＝清整个安装根（删所有树，并删 `root/`、资产库、`pool/`、`run/`、`workspace/`、`trees.json`、`current`）。本节保留的只是“终止谁”的作用域约束（`terminate_agents` 必须显式 `tree_fp`）。
 
 **落点。** 安装器 `TerminateAgents` 调用点、`operon/installation_maintenance.py`、`tree_cli.py`。
 
@@ -298,7 +297,7 @@ P1-5（追加无锁、无 `(epoch, head_seq)` CAS，owner 侧 `merge` 反而写 
 并由 `operon/headless.py:46-49` 调用——但 `ensure_identity` 自己直接写注册表（`run_history.py:203`），
 与 `set_public_key` 构成第二个写者。
 
-**裁决。** 密钥路径 `<install-root>/data/keys/<tree_fp>.ed25519`（私钥 0600、与树同生命周期）；
+**裁决。** 密钥路径 `<install-root>/root/keys/<tree_fp>.ed25519`（私钥 0600、与树同生命周期）；
 **唯一生成点** `ensure_identity`（安装时调用一次，服务启动时缺失则懒补）；**唯一写者**
 `tree_registry.set_public_key`（在注册表文件锁内），`ensure_identity` 不再直接改 `trees.json`。
 注册表同时记录 `signing_key_id = tree_fp`，回执头带它。
@@ -400,31 +399,35 @@ capsule §4.6/§7.2 的 `origin` 是**操作位置**语义（`{tree_fp,root}`）
 
 ---
 
-## 14. 2.6 重签清单（只有九句）
+## 14. 2.6 重签清单（只有十二句）
 
-2.5 已签署，下面九处内容变化必须走 2.6 并按 `docs/design/PROTOCOL-STATUS.md` 流程重新签署。
+2.5 已签署，下面十二处内容变化必须走 2.6 并按 `docs/design/protocols/PROTOCOL-STATUS.md` 流程重新签署。
 除此之外本文档的裁决都不改冻结文本。
 
 | # | 文件与位置 | 现在 | 改为 |
 | --- | --- | --- | --- |
 | 1 | `sandbox-capsule.md` §4.6（约 214–216 行） | `environment_score` 参与选择排序 | 准入为布尔过滤（槽/依赖/资源），排序只用 `compute_score`；删除 `environment_score` |
 | 2 | `sandbox-capsule.md` §6（第 430 行） | "`data/slots/` 找到" | "`versions/<name>/slots/` 找到" |
-| 3 | 错误表 | 无 `resource_missing` | 新增 `resource_missing \| 409 \| missing_resources[]` |
-| 4 | `sandbox-capsule.md` §7.4 | probe 读 `data/installation.json` | probe 读 `root/installation.json` ；同时 `docs/design/sandbox-capsule.md` §7.4 默认结构 `data/{library,slots,environments,resources,workspace,history}` 改为 `root/{library,slots,environments,resources,workspace,history}` |
+| 3 | `CAPSULE-MANIFEST-v1.md` §7、`sandbox-capsule.md` §13/§14 错误表 | `needs_slot`/`dependency_not_available`/`resource_unavailable` 三套并存 | 删旧名，统一四码：`slot_missing`/`dependency_missing`/`resource_missing`/`compute_insufficient`（`409`，各带 `missing_slots[]`/`missing_dependencies[]`/`missing_resources[]`/`missing_compute[]`） |
+| 4 | `sandbox-capsule.md` §7.4 | probe 读 `data/installation.json` | probe 读 `root/installation.json`；默认结构 `data/{library,slots,environments,resources,workspace,history}` 改为 `root/{...}`（不含 `slots`） |
 | 5 | `sandbox-capsule.md` §1/§4/§6/§7.2（4 处）、`RECEIPT-STATE-v1.md` §1（2 处）、`CAPSULE-MANIFEST-v1.md` §1（1 处） | 回执路径 `…/data/history/runs/<run_id>/` | `…/root/history/<tree_fp>/<run_id>/`；归属写进目录名 |
 | 6 | `sandbox-capsule.md` §4.5、§4.6、§14 | `state` 的 `active`/`retired`；"uninstall never deletes a tree it did not install"；§14 标题 `Install, upgrade, uninstall` | `state ∈ installed\|revoked` + `current` 指针；§14 改为"删树 / 卸载清整根"两个不同动作，卸载确实删所有树 |
 | 7 | `sandbox-capsule.md` §1/§6/§7.2、`RECEIPT-STATE-v1.md`、`CAPSULE-MANIFEST-v1.md` §1、`REMOTE-CAPSULE-v1.md` 等 | `sandbox` / `sandbox_id` / `sandboxes/` / `sbx1_` / `SANDBOX_SCHEMA` / `/api/v1/sandboxes` | `capsule` / `capsule_id` / `capsules/` / `cap1_` / `CAPSULE_SCHEMA` / `/api/v1/capsules`；文件改名 `sandbox-capsule.md`→`capsule-spec.md`、`test-spec-sandbox.md`→`test-spec-capsule.md` |
-| 8 | `ASSET-MANIFEST-v1.md` §3（link 模型）与 §1（库位置） | 资源 symlink 必须落在库根内，逃逸报 `asset_link_escape`；库位置写死为 `Operon-assets/`（推荐） | 取消逃逸审查与 realpath 限制（保留 sha256 校验、不删宿主文件）；位置在初始化安装根时显式指定，无默认值 |
-| 9 | `REMOTE_PROTOCOL`（`sandbox-capsule.md` §6、`REMOTE-CAPSULE-v1.md` 的入口与握手） | owner 直连树 endpoint 投递胶囊 | owner 只连 `<install-root>/pool`：`POST pool/dispatch` 选树并唤起，`POST pool/transfer/<id>` 上传；新增 `pool/receipts/<run_id>` 代拉；树的 endpoint 只接受"开始执行" |
+| 8 | `ASSET-MANIFEST-v1.md` §3（link 模型）与 §1（库位置） | 资源 symlink 必须落在库根内，逃逸报 `asset_link_escape`；库位置写死为 `Operon-assets/`（推荐）；§3 有两处同名编号 | 取消逃逸审查与 realpath 限制（保留 sha256 校验、不删宿主文件）；位置在初始化安装根时显式指定，无默认值；修正重复编号并把 `links[]` 补进 entry schema |
+| 9 | `REMOTE_PROTOCOL`（`sandbox-capsule.md` §6、`REMOTE-CAPSULE-v1.md` 的入口与握手） | owner 直连树 endpoint 投递胶囊；§53 排序含 `env_score`；§145 写"executor 推回执" | owner 只连 `<install-root>/pool`：`POST pool/dispatch` 选树并唤起，`POST pool/transfer/<id>` 上传；新增 `pool/receipts/<dispatch_id>` 代拉；排序删 `env_score`；§145 改为"executor 不推，owner 或网关拉"；同时删 `REMOTE-CAPSULE-v1.md` §2 accept 响应 `env_score`、§3 树列表 `env_score`、§10 整节（`env_score_query`/`answer`/`env_score_unsupported`），`sandbox-capsule.md` §6 提交段改为"提交给网关，网关选树"（行为而不只是引用） |
+| 10 | `RECEIPT-STATE-v1.md` §1–§2（行 schema 与链规则） | 行内无 `run_id`；§2 的 sha256 预像按字段逐一枚举（缺 `run_id`）；`seq starts at 1 and is contiguous` 未定分配者 | 行 schema 与预像枚举同步增加 `run_id`（DESIGN §2.7 字段表已加）；明写"`seq` 由 anchor 持有者（executor）唯一分配、run 内全局递增"。per-origin 计数是代码缺陷（A8），不在协议里改 |
+| 11 | `CAPSULE-MANIFEST-v1.md` §2 的三个 `required_*` | `required_dependencies` 是字符串 id 列表，`required_slots:[{slot_abi,min_slot_version,platform}]`、`required_resources:["<id>"]` | 三者全部对象化并对齐 DESIGN §2.5：`required_dependencies:[{name, version_spec, wheel_sha256}]`、`required_slots:[{abi,min_version,sdk_sha256}]`、`required_resources:[{resource_id,digest,bytes}]`；§2 的推导说明同步（`required_dependencies` 由 lock 推导） |
+| 12 | `sandbox-capsule.md` §380 行 | 引 `env_score_query (REMOTE §6)` | 指向 `REMOTE-CAPSULE-v1.md` §10（该节实际位置） |
 
-签署产物：新的 `APPROVAL-2.5.json` 风格记录（版本 2.6），`freeze.json` 三个文件的 sha256 更新，
-`check_protocol_status.py` 打印 PASS 2.6。**不允许**用 `--write` 直接改哈希跳过签署。
+签署产物（四步，缺一 `check_protocol_status.py` 不会 PASS 2.6）：① 五份协议状态行 `frozen at 2.5` → `frozen at 2.6`；
+② `PROTOCOL-STATUS.md` 加 `| 2.6 |` 行；③ 新建 `APPROVAL-2.6.json`；④ 脚本 `VERSION` 改 `2.6` 后 `--write` 刷新
+`freeze.json` 全部 6 个键（design + 5 协议）。**不允许**用 `--write` 跳过签署。
 
 ## 15. 审计发现 → 裁决映射
 
 | 审计项 | 由哪个裁决关闭 | 剩余工作 |
 | --- | --- | --- |
-| P0-1 卸载杀全根 | D34 | 改调用点 + `test_uninstall_scope` |
+| P0-1 卸载杀全根 | D42（D34 仅保留终止作用域） | 改调用点 + `test_uninstall_scope` |
 | P0-2 tree remove 可删运行中树 | D33（路径统一）+ D34 | 改 `tree_registry.remove` + TC-DSK-076 |
 | P1-1 tree_fp 取裸摘要、无 per-tree 记录 | D28 + D33 | 新增 `tree_identity.py`、写树记录 |
 | P1-2 密钥未生成 | D36 | 接线三处 |
@@ -647,11 +650,9 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
    执行的本机进程（终端、SSH、MCP stdio），权限即文件系统权限，写不了就是 `assets_read_only`。
    **写命令只认登记的库**：`assets install|gc|delete` 不接路径或 `--store` 参数，库根只从
    `root/installation.json` 读；换目标只有 `tree set --assets-root` 一条显式且写审计的路。
-4. **不要管理员身份系统**：没有 token、密钥、邀请码、注册表，也没有 uid 比对。能力由连接方式决定——SSH/本机
-   全能力，HTTP 与 MCP over HTTP 只读。注意 HTTP 服务进程本身以 owner 账户运行，所以"网络碰不到库"靠的是
-   路由表（能力注册表只在本机适配器挂资产写条目）与 `guard_api` 断言，不是文件权限。
-5. **接口**：CLI 与 MCP stdio 是本机进程，可做全部资产操作；HTTP 侧不注册 `assets/install|gc|delete`，只保留
-   只读查询。
+4. **不要管理员身份系统**（D48 取代本节“HTTP 只读”的旧口径）：没有 token、密钥、邀请码、注册表，也没有 uid 比对。
+   HTTP、CLI、MCP 都是应用进程的适配器，能力一致；网络客户端只是“别人恰好也能连上同一个应用进程”。
+5. **接口**（D48 取代）：HTTP/CLI/MCP 挂同一套薄适配器，能力一致；默认只监听回环。
 6. **清单来源**：算子只声明 `dependencies`/`dependency_imports`/`resources.json`，发布流水线编译成签名清单并
    对算子做 AST import 扫描（import 了却没声明即构建失败）；装算子库只查表，缺条目报"需更新到 seq N"。
 7. **本机预装**：`assets plan` 看缺口、`assets install` 装库，都是库 owner 在目标机上的本机动作；运行期永不
@@ -682,7 +683,7 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
 
 **裁决。**
 
-1. **通道只有 SSH**：复用 `operon/executors/ssh.py`，不新增网络协议；HTTP 与 MCP over HTTP 仍然只读。
+1. **通道只有 SSH**：复用 `operon/executors/ssh.py`，不新增网络协议；HTTP 与 MCP over HTTP 的读写能力与 CLI 一致（D48 取代旧“只读”口径）。
 2. **本机是唯一的源，但只推树**：解析上游 URL 的是本机，远端不解析清单。材料 = 整树 payload（`SHA256SUMS` +
    签名）；**资产库不推送、不复制、不同步**——那是每台机器自己的库（D46），由目标机 `assets install` 装。
 3. **一次一棵、可装多棵**：每条命令装一棵；不带 `--tree-version` 时在本机可推送的树里用
@@ -718,7 +719,8 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
 **证据。** 用户 2026-12-10 明确："不要管这些权限不权限的了，全部开放得了，只要你有权限操作文件一律视为
 管理者。后续扩展再说吧。" 而 §2.9.2 已规定库目录 0700 归应用账户，OS 账户本身就是边界。
 
-**裁决。**
+**裁决。** 6.0.0 的执行进程与管理员同账户（L1），因此它在账户层就是管理者；把执行器降权到独立账户、
+对 `root/` 只读属 L2（DESIGN §2.13；边界见 §2.7「信任边界」与 §2.16 A20）。多租户远端必须等 L2。
 1. **只有一层权限：文件权限。** 库目录归应用账户独占；以该账户运行的进程（终端 CLI、MCP stdio、应用自身、
    SSH 会话）读、写、删相同。不设"管理员/只读访客"角色。
 2. **不设第二套认证。** 没有 token、密钥、邀请码、uid 白名单、IPC 对端校验，也不做 `admin_*` 判别。
@@ -754,21 +756,21 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
 3. **网关按需唤起已装的树**（`start` 并等 endpoint 就绪，超时回滚登记），但**不装树、不改树、
    不代管安装、不执行任务**。没装树时 dispatch 返回 `no_matching_tree` 并提示 SSH 安装（D47）。
 4. **胶囊在同一安装根里只落一份**：网关校验 `archive_sha256` 后解压进共享
-   `workspace/capsules/<capsule_id>/`，不缓存字节、不复制第二份；网关崩溃可从 `pool/state.json`
-   的 `staging` 清理，租约按 epoch/CAS 失效。
+   `workspace/capsules/<capsule_id>/`，不缓存字节、不复制第二份；网关崩溃后 `staging` 按 `archive_key` 与 `expires_at` 清理；执行侧 `lease.json` 按 §2.7 的 epoch/fence
+   接管。两者不是同一个对象：网关侧叫 reservation，树侧才叫 execution lease（`lease.json`）。
 5. **传输沿用 `ADAPTIVE-TRANSFER-v1`**：`pool/transfer/<id>` 的预留 token、分段、每段 sha256、
    `transfer_plan_invalid` 语义不变，只把目的地从"树"改成"网关"。
-6. **回执仍在执行树上**（`root/history/<tree_fp>/<run_id>/`），owner 可经 `GET pool/receipts/<run_id>`
+6. **回执仍在执行树上**（`root/history/<tree_fp>/<run_id>/`），owner 可经 `GET pool/receipts/<dispatch_id>`
    代拉，也可直连该树（D25 的回执读权限不变）。
 7. **同树自执行绕开网关**（进程内直连，D44）；网关只在跨树/跨机时出现。
 8. **readiness 是网关给的快照，判断在 owner。** 发起前 `GET pool/readiness`（带 capsule 的
    `required_*`）：根级（环境锁、资源、资产——同一安装根下所有树共用）算一次，树级只差槽表
-   （`versions/<name>/slots/`），并同时回每树 `compute_score`（只展示、不参与 owner 决策）。
+   （`versions/<name>/slots/`），并同时回每树 `compute_score`（供人/UI 判断可行性；**选树权在网关**，owner 不指定树）。
    owner 全绿才 `dispatch`，否则 UI 提示缺什么并给准备入口。
    `dispatch` 仍按实测再校验一遍（快照可能过期），409 只是兜底，不是唯一反馈。
 
-**落点。** `operon/pool_broker.py`（`dispatch`、`transfer`、`wake`、`staging`、`receipts`，state 增加
-`warm`/`staging`）、`operon/control_api.py`（`/api/v1/pool/dispatch|transfer/<id>|status|receipts/<run_id>`）、
+**落点。** `operon/pool_gateway.py`（新建：`dispatch`、`transfer`、`wake`、`staging`、`receipts`，state 含
+`warm`/`staging`/`reservations`）、`operon/control_api.py`（`/api/v1/pool/dispatch|transfer/<id>|status|receipts/<dispatch_id>`）、
 `operon/remote_transport.py`（目的地改成网关）、`operon/cli.py`（`pool dispatch|status|receipts`）、
 `desktop/OperonStudio`（"运行"只填服务器地址，不再选树）。
 

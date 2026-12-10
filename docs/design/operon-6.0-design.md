@@ -10,7 +10,7 @@
 | 计算资源 compute | 硬件容量：CPU 核、内存、GPU、磁盘余量、最大并行数 | 运行时事实，来自 heartbeat | 是，唯一评分来源 |
 | 依赖 dependency | **Python 包**及其版本闭包（名称、版本约束、wheel 摘要），由 `environment.lock.json` 固定 | `<fixed-root>/data/environments/<env_id>/`（venv + lock） | 否，准入前置条件 |
 | 资源 resource | **业务数据**：数据库文件、模型权重、参考基因组等用户数据对象，带 id/digest | `<fixed-root>/data/resources/<resource_id>/` | 否，准入前置条件 |
-| 槽 slot | SDK ABI 包 `operon_sdk`（ABI、版本、digest） | `<fixed-root>/data/slots/<slot_id>/` | 否，准入前置条件 |
+| 槽 slot | SDK ABI 包 `operon_sdk`（ABI、版本、digest） | `<fixed-root>/versions/<name>/slots/<slot_id>/` | 否，准入前置条件 |
 | 资产 asset | 发行物：算子 provider wheel、解释器构建、清单、内置种子 | `<fixed-root>/assets/`（只读）与 `data/library/` | 否 |
 | 环境 environment | 解释器 + 依赖闭包 + 槽的组合，具名 | `data/environments/<env_id>/` | 否 |
 | 代理 executor | 接收 capsule 并执行 step 的树；任何树都可以是代理 | 无固定目录 | 否 |
@@ -111,7 +111,7 @@ Capsule 元数据（由 `operon/capsule/build.py` 生成）：
 提交是 owner → executor 的显式请求（`executor_tree_fp` 必填；自动选择见 §7）。
 executor 按**固定顺序**检查，全部通过才接收：
 
-1. **槽**：`required_slots` 每一项都能在 `data/slots/` 找到 `abi` 与
+1. **槽**：`required_slots` 每一项都能在 `versions/<name>/slots/` 找到 `abi` 与
    `min_version` 满足、`sdk_sha256` 匹配的槽。失败 → `slot_missing` / `operator_abi_unsupported`。
 2. **依赖**：`required_dependencies` 每一项都能由本地已物化的 environment 满足
    （名称+版本约束在 lock 内、wheel 摘要一致）。失败 → `dependency_missing`（列出缺项）。
