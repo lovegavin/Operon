@@ -8,12 +8,12 @@
     "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4; M5 (remote execution) is a 6.1.0 increment.",
     "D19": "multi-tree fixed root; versions never deleted; uninstall removes only the calling tree and its registry entry",
     "D20": "owner/executor split; executor-local receipts verified by owner over the network; env score is a query; compute score is momentary headroom",
-    "D21": "D21 one fixed-root pool broker is the only writer of pool/. A connection is directed: the connecting side gains pool control (status/query/admit for its own sandboxes) and may submit sandboxes for execution on the target; the target gains no rights on the connecting side. No identity, receipts or data-plane access is transferred and the broker never executes tasks.",
-    "D21a": "Directed connection: pool control and sandbox submission flow from the connecting side to the target only; disconnect revokes. No identity, receipts or data-plane access is transferred.",
+    "D21": "D21 one fixed-root pool broker is the only writer of pool/. A connection has one direction of initiative: the owner operates the executor's pool for its own sandboxes (status/query/admit/prepare/lease/release/gc) and submits/starts/cancels runs; the executor only answers on the same link (admission, receipt deltas, state, logs, artifacts). The broker never executes tasks.",
+    "D21a": "Unidirectional channel boundary: forward owner-to-executor pool operations and run submission; backward executor-to-owner responses, receipts and artifacts only. No reverse initiative, no identity or data-plane access; closing the link revokes.",
     "D22": "Packages are unique-named providers with content-digest generations and no semantic version; operator ids are unique inside a provider. A capsule is self-contained and records its requirements. Owner-side sandbox initialisation never checks availability; the executor validates slots, dependencies and resources on submission.",
     "D24": "Every tree runs the same application and state machine; installation machine and path imply no role; capabilities are host facts published on a heartbeat, and an OS-limited capability (for example ui on headless Linux) is unavailable, not a different mode."
   },
-  "design_sha256": "1233dd3ab7ebd624782f9b1908d53e877eb2b783e788397c63adadaae361040d",
+  "design_sha256": "51be08230baa5509936c0322188cee61d7e0f6737b62b41553056cd7c6fe74fb",
   "protocols": {
     "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
     "CAPSULE-MANIFEST-v1.md": "96799b855695e09d67ea3e6296c65546a3f1e197afbc371ab1bd48d439f1c6a6",
@@ -21,7 +21,7 @@
     "REMOTE-CAPSULE-v1.md": "bd46547e3b23919f00ba8fc868960e3c2f080691ed7709e542cd78cc1d261f44",
     "SLOT-ABI-v1.md": "46209815e5bb52976c2c30797f6f69175cd020d116826b95bde4090389f39ab0"
   },
-  "recorded_at": "2026-12-10T10:14:46Z",
+  "recorded_at": "2026-12-10T10:17:22Z",
   "revision": "2.5",
   "revision_note": "2.5; D22 amended, D23 requires a PEP 440 provider range for every operator binding",
   "schema": "operon.protocol-approval/1"
