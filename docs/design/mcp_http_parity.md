@@ -207,3 +207,11 @@ drop the limitation note.
   and CLI verbs that go through the shared client.
 - Adding a frontend method means adding it to `PARITY` (tool plus the route tokens it must
   call) or to `ALLOWLIST` with a reason; the count in `EXPECTED_API_METHODS` moves with it.
+
+## No separate local path (D48)
+
+Asset writes travel the same HTTP bridge as every other call: the CLI and the MCP server are HTTP clients of
+the running application, and the application process (running as the asset-store owner account) performs the
+write. There is no local admin IPC and no second authorization layer; the OS account and the listen address
+define who can reach it. `operon_assets_install|gc|delete` map to their `api/` routes like every other tool,
+and the application serializes writes internally.
