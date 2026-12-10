@@ -374,7 +374,7 @@ started_at, capabilities, headroom, env_versions}`；owner 通过 `trees.json` +
 - **回执只发本沙箱**：`operon/capsule/receipt.py` 把 `sandbox_id` 纳入签名域；`executor_stream(events, sandbox_id)` 只挑本沙箱的行；`owner_merge(events, origin, keys, sandbox_id=...)` 验签后再次按 `origin` 与 `sandbox_id` 过滤，即使某行签名有效、属于别的沙箱也丢弃。executor 提交时只发送本沙箱的增量行与结果，owner 只读自己的沙箱，不共享执行目录。
 - **代理只看算力余量**：`operon/scheduling.py` 的 `compute_score` 由发布时的 `headroom`（空闲 CPU/内存/并发）算成 0..1，`rank` 只按余量排序，`choose_proxy` 跳过余量 0 的树；`environment_score/missing_bytes/env_score_query` 只作为只读信息显示“依赖缺多少、环境几分”，绝不把依赖/资源不足的树选成代理。
 - **池可跨树**：`operon/pool_link.py` 允许任一相连的树对 peer 的固定根执行 `prepare`（按缺失组件写 `pool/state/<task>.json` 与 `pool/logs/<task>.log`）和 `status` 查询；池只下载/准入，不执行任务；`tests/test_pool_link.py` 覆盖跨树 prepare/state 与空请求拒绝。
-- **池控制权**：应用一旦连接，双方即可对对方 pool 做 `status/query/admit`（仅限自身所有/将运行的沙箱），用于提交前核验执行方 pool 是否满足胶囊要求；不获得身份、回执或数据面访问，池仍不执行任务，断开连接即撤销（代码接线随 M4）。
+- **池控制与提交权**：连接是单向的——发起侧获得目标 pool 的 `status/query/admit`（仅限自身所有/将运行的沙箱）并可向目标提交沙箱执行；目标不因此获得对发起侧的权限。不转移身份/回执/数据面，池仍不执行任务，断开即撤销（代码接线随 M4）。
 - **状态**：`tests/test_receipt_chain.py`、`test_scheduling.py`、`test_pool_link.py` 共 17 passed；`tree_cli`/`tree_registry` 23 passed。
 
 ## 11. 桌面壳

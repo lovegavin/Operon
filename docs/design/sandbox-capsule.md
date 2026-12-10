@@ -597,13 +597,14 @@ management logic only, and execution always happens in the executor tree's inter
 Owner history records `sandbox_id`, `origin`, `executor`, `node_id`, start/end times, final
 state and the last acknowledged receipt sequence.
 
-**Pool control for connected applications.** A connection carries pool control for the
-peers it links: each side may call `status`, `query` and `admit` on the other's fixed-root
-pool for the sandboxes it owns or will run, so that it can ensure the executor's pool
-satisfies the capsule's requirements before submission. Pool control grants no identity, no
-receipt access and no data-plane read: the broker still downloads, admits and queues on its
-own fixed root, never executes tasks, and every admission names the sandbox's `origin`.
-Disconnecting the peer revokes the control.
+**Pool control for connected applications.** A connection is directed: the connecting
+side gains pool control over the target's fixed-root pool and may submit sandboxes to it
+for execution. It may call `status`, `query` and `admit` for the sandboxes it owns or will
+run, so it can ensure the target's pool satisfies the capsule's requirements before
+submission. The target gains no corresponding rights on the connecting side through that
+link. Pool control grants no identity, no receipt access and no data-plane read; the broker
+still downloads, admits and queues on its own fixed root, never executes tasks, and every
+admission names the sandbox's `origin`. Disconnecting revokes the control.
 
 ## 14. Install, upgrade, uninstall
 
@@ -927,11 +928,11 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   dependency or resource is usable in this fixed root (returning the missing entries). The
   broker never executes tasks.
 
-- D21a Pool control for connected applications: an authenticated connection carries pool
-  control for the linked peers' own sandboxes (`status`, `query`, `admit`), so an owner can
-  ensure the executor's pool meets a capsule's requirements before submission. It grants no
-  identity, receipt or data-plane access, and the broker still never executes tasks.
-  Disconnecting the peer revokes the control.
+- D21a Directed pool control and sandbox submission: a connection is one-way. The
+  connecting side gains control of the target's pool (`status`, `query`, `admit` for its own
+  sandboxes) and may submit sandboxes for execution there; the target gains no rights on the
+  connecting side. No identity, receipts or data-plane access is transferred, and the broker
+  never executes tasks. Disconnecting revokes the control.
 
 - D22 Packages, capsules and admission (decided 2.5, owner-approved 2026-12-10; versioning
   amended by D23): a *provider* is a publishing unit with a unique name; operator ids are
