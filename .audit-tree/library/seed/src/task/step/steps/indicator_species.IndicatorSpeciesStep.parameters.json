@@ -1,0 +1,61 @@
+{
+  "title": "Indicator species",
+  "description": "Per-taxon IndVal (fidelity x specificity) with permutation p-values for every group of a metadata column.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "sample_dim": {
+      "type": "string",
+      "default": "sample",
+      "title": "Sample dimension",
+      "description": "Name of the sample dimension in both inputs.",
+      "x-ui-group": "Input",
+      "x-ui-order": 0
+    },
+    "taxon_dim": {
+      "type": "string",
+      "default": "taxon",
+      "title": "Taxon dimension",
+      "description": "Name of the taxon dimension in the abundance table.",
+      "x-ui-group": "Input",
+      "x-ui-order": 1
+    },
+    "group_label": {
+      "type": "string",
+      "default": "group",
+      "title": "Group column",
+      "description": "Metadata column with the group assignment of each sample.",
+      "x-ui-group": "Input",
+      "x-ui-order": 3
+    },
+    "n_perm": {
+      "type": "integer",
+      "default": 999,
+      "minimum": 1,
+      "maximum": 99999,
+      "title": "Permutations",
+      "description": "Number of group-label permutations used for the IndVal significance test (Dufrene & Legendre 1997); p = (1 + exceedances) / (1 + n_perm).",
+      "x-ui-group": "Test",
+      "x-ui-order": 0
+    },
+    "seed": {
+      "type": "integer",
+      "default": 0,
+      "title": "Permutation seed",
+      "description": "Seed of the permutation generator; a fixed default keeps runs reproducible.",
+      "x-ui-group": "Test",
+      "x-ui-order": 1
+    },
+    "output": {
+      "type": "string",
+      "default": "indicator_species",
+      "title": "Output name",
+      "description": "Name of the output form.",
+      "x-ui-group": "Output",
+      "x-ui-order": 99
+    }
+  },
+  "required": [
+    "group_label"
+  ]
+}

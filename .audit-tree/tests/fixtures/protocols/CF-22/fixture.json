@@ -1,0 +1,23 @@
+{
+  "id": "CF-22",
+  "guard": "CF-22",
+  "scenario": "uv-interpreter-selection",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": "protocol:asset_uv_forbidden",
+  "milestone": "M1",
+  "assert_no_partial": true,
+  "cases": [
+    {
+      "id": "uv_binary",
+      "protocol": "asset_uv_forbidden",
+      "expected": "protocol:asset_uv_forbidden",
+      "scenario": "the selected interpreter command invokes uv"
+    },
+    {
+      "id": "network_install",
+      "protocol": "asset_not_cached",
+      "expected": "protocol:asset_not_cached",
+      "scenario": "materialisation is asked for an artifact that is not cached locally"
+    }
+  ]
+}

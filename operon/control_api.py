@@ -1240,27 +1240,45 @@ def mount_control(app, application, bridge):
         from .capsule.receipt import ReceiptError, owner_merge
         from .run_history import RunHistory, RunHistoryError
         origin = str(payload.get('origin') or '')
-        sandbox_id = str(payload.get('sandbox_id') or '')
+        run_id = str(payload.get('run_id') or '')
         events = payload.get('events')
-        if not origin or not sandbox_id or not isinstance(events, list):
+        if not origin or not run_id or not isinstance(events, list):
             return JSONResponse({'code': 'invalid_request',
-                                 'message': 'origin, sandbox_id and events are required'},
+                                 'message': 'origin, run_id and events are required'},
                                 status_code=422)
         keys = {}
         for record in TreeRegistry(_fixed_root()).trees():
             if record.get('public_key_b64'):
                 keys[record['tree_fp']] = base64.b64decode(record['public_key_b64'])
+        history = RunHistory(_fixed_root())
+        anchor = history.anchor(run_id)
         try:
-            accepted = owner_merge(events, origin, keys, sandbox_id,
-                                   int(payload.get('start_seq') or 0),
-                                   payload.get('head_sha256') or '0' * 64)
-            run_id = str(payload.get('run_id') or ('run-' + sandbox_id[5:])
-                         if sandbox_id.startswith('sbx1_') else sandbox_id)
-            anchor = RunHistory(_fixed_root()).merge(run_id, accepted)
+            accepted = owner_merge(events, origin, keys,
+                                   int(payload.get('start_seq') or anchor['head_seq']),
+                                   payload.get('head_sha256') or anchor['head_sha256'])
+            anchor = history.merge(run_id, accepted)
         except (ReceiptError, RunHistoryError) as error:
             code = getattr(error, 'code', 'receipt_invalid')
             return JSONResponse({'code': code, 'message': str(error)}, status_code=409)
         return {'applied': len(accepted), 'run_id': run_id, 'anchor': anchor}
+
+    @app.get('/api/v1/receipts/delta')
+    def receipts_delta_read(request: Request, run_id: str = '', from_seq: int = 0):
+        authorize(request)
+        from .run_history import RunHistory, RunHistoryError
+        if not run_id:
+            return JSONResponse({'code': 'invalid_request', 'message': 'run_id is required'},
+                                status_code=422)
+        try:
+            history = RunHistory(_fixed_root())
+            events = [event for event in history.events(run_id)
+                      if int(event.get('seq', 0)) > int(from_seq)]
+        except RunHistoryError as error:
+            return JSONResponse({'code': error.code, 'message': str(error)},
+                                status_code=404)
+        anchor = history.anchor(run_id)
+        return {'run_id': run_id, 'from_seq': int(from_seq),
+                'events': events, 'anchor': anchor}
 
     @app.get('/api/v1/receipts/{run_id}')
     def receipts_show(run_id: str, request: Request):

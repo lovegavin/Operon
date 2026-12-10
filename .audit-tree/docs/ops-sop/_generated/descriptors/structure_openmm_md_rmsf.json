@@ -1,0 +1,229 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "structure_openmm_md_rmsf",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.structure_openmm_md_rmsf:StructureOpenmmMdRmsfStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "d650d4cdf2a0fcf0498616c158cd9a10e923b691a51f4ec052dfa42f9b265a77",
+  "title": "短程 OpenMM MD 与残基柔性 (RMSF)",
+  "description": "Run a short implicit-solvent molecular dynamics simulation with OpenMM and report the per-residue C-alpha root mean square fluctuation and radius of gyration.",
+  "documentation": {
+   "path": "structure_openmm_md_rmsf.StructureOpenmmMdRmsfStep.md",
+   "sha256": "b9b4b3686e6a88f05cca1962f40d48517e27356d825f87d1fdebd17cbb550ed5",
+   "summary": "用 OpenMM 跑一段隐式溶剂的短程动力学，对每个 Cα 原子计算沿时间的均方根涨落（RMSF, root mean square fluctuation），并附带整条轨迹的平均回旋半径。",
+   "sections": [
+    "openmm-短程-md-残基柔性-structure_openmm_md_rmsf",
+    "inputs",
+    "outputs",
+    "parameters",
+    "notes"
+   ],
+   "status": "authored",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Structure",
+  "icon": "Waves",
+  "parameters_schema": {
+   "$schema": "http://json-schema.org/draft-2020-12/schema",
+   "type": "object",
+   "additionalProperties": false,
+   "title": "短程 MD 参数",
+   "properties": {
+    "atom_dim": {
+     "title": "原子维度名",
+     "type": "string",
+     "default": "atom",
+     "x-ui-group": "输入",
+     "x-ui-order": 1
+    },
+    "field_dim": {
+     "title": "字段维度名",
+     "type": "string",
+     "default": "field",
+     "x-ui-group": "输入",
+     "x-ui-order": 2
+    },
+    "chains": {
+     "title": "链（逗号分隔，留空为全部）",
+     "type": "string",
+     "default": "",
+     "x-ui-group": "输入",
+     "x-ui-order": 3
+    },
+    "temperature": {
+     "title": "温度 (K)",
+     "type": "number",
+     "default": 300.0,
+     "minimum": 200.0,
+     "maximum": 400.0,
+     "x-ui-group": "模拟",
+     "x-ui-order": 4
+    },
+    "timestep_fs": {
+     "title": "时间步长 (fs)",
+     "type": "number",
+     "default": 2.0,
+     "minimum": 0.5,
+     "maximum": 4.0,
+     "x-ui-group": "模拟",
+     "x-ui-order": 5
+    },
+    "steps": {
+     "title": "步数",
+     "type": "integer",
+     "default": 5000,
+     "minimum": 100,
+     "maximum": 100000,
+     "x-ui-group": "模拟",
+     "x-ui-order": 6
+    },
+    "report_interval": {
+     "title": "采样间隔（步）",
+     "type": "integer",
+     "default": 50,
+     "minimum": 10,
+     "maximum": 5000,
+     "x-ui-group": "模拟",
+     "x-ui-order": 7
+    },
+    "platform": {
+     "title": "计算平台",
+     "type": "string",
+     "default": "auto",
+     "enum": [
+      "auto",
+      "CUDA",
+      "OpenCL",
+      "CPU",
+      "Reference"
+     ],
+     "x-ui-group": "模拟",
+     "x-ui-order": 8
+    },
+    "threads": {
+     "title": "CPU 线程数（0 表示按配额自动）",
+     "type": "integer",
+     "default": 0,
+     "minimum": 0,
+     "maximum": 256,
+     "x-ui-group": "模拟",
+     "x-ui-order": 9
+    },
+    "residue_dim": {
+     "title": "输出维度名",
+     "type": "string",
+     "default": "residue",
+     "x-ui-group": "输出",
+     "x-ui-order": 9
+    },
+    "output": {
+     "title": "输出参数名",
+     "type": "string",
+     "default": "flexibility",
+     "x-ui-group": "输出",
+     "x-ui-order": 10
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "dims": [
+      {
+       "param": "atom_dim"
+      },
+      {
+       "param": "field_dim"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": false
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "environment": "openmm81",
+   "estimate": "estimate_memory"
+  },
+  "dependencies": [
+   "numpy==1.26.4",
+   "openmm==8.1.1"
+  ],
+  "dependency_imports": [
+   "openmm"
+  ],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "d650d4cdf2a0fcf0498616c158cd9a10e923b691a51f4ec052dfa42f9b265a77"
+  }
+ },
+ "documentation": {
+  "path": "structure_openmm_md_rmsf.StructureOpenmmMdRmsfStep.md",
+  "sha256": "b9b4b3686e6a88f05cca1962f40d48517e27356d825f87d1fdebd17cbb550ed5",
+  "summary": "用 OpenMM 跑一段隐式溶剂的短程动力学，对每个 Cα 原子计算沿时间的均方根涨落（RMSF, root mean square fluctuation），并附带整条轨迹的平均回旋半径。",
+  "sections": [
+   "openmm-短程-md-残基柔性-structure_openmm_md_rmsf",
+   "inputs",
+   "outputs",
+   "parameters",
+   "notes",
+   "contracts"
+  ],
+  "status": "authored",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "openmm-短程-md-残基柔性-structure_openmm_md_rmsf": "# OpenMM 短程 MD 残基柔性（structure_openmm_md_rmsf）\n\n用 OpenMM 跑一段隐式溶剂的短程动力学，对每个 Cα 原子计算沿时间的均方根涨落（RMSF, root mean square fluctuation），并附带整条轨迹的平均回旋半径。",
+   "inputs": "## Inputs\n\n| 名称 | 类型/维度 | 必填 | 说明 |\n| --- | --- | --- | --- |\n| `inputs[0]` | 2-D numeric Form，dims 为 `atom_dim` × `field_dim`（默认 `atom` × `field`） | 是 | 唯一输入端口（`inputs_arity = 1`）。每行一个原子，需含 `atom_name`、`resname`、`chain`、`residue_number`、`element` 五个字段列；**坐标取该表的前三个数据列，按 x、y、z 位置解释**（不按列名）。 |\n\n`chains` 非空时只保留列出的链（逗号或分号分隔）；链名不在结构中会报 `chain(s) ... are not in the structure`。水分子在建模前被移除，缺失原子/氢由 PDBFixer 补齐。",
+   "outputs": "## Outputs\n\n| 名称 | 类型/维度 | 说明 |\n| --- | --- | --- |\n| `output`（参数 `output` 可改名，默认 `flexibility`） | ndim = 2 的 numeric Form，dims 为 `residue` × `statistic` | **每个 Cα（即每个残基）一行**：`residue` 维标签形如 `A:ALA:12`（链:残基名:残基号）；`statistic` 维固定 2 列：`rmsf_nm`、`mean_rg_nm`。 |\n\n- `rmsf_nm`：该残基 Cα 的 RMSF，单位 **nm**（乘 10 得 Å）。\n- `mean_rg_nm`：整条轨迹的平均回旋半径，单位 **nm**——注意这是**一个标量被广播到每一行**，不是逐残基的量；对整列取均值即得该标量。\n\n逐帧的回旋半径序列、最小值/最大值、Cα 原子索引与轨迹路径在 `info` 中（`mean_rg_nm`、`max_rg_nm`、`min_rg_nm`、`n_frames`、`mean_rmsf_nm`、`max_rmsf_nm`、`n_residues`、`temperature_k`、`steps`、`timestep_fs`、`trajectory`、`prepared_pdb`、`ca_indices`）。\n\n输出中没有除 Cα 以外的原子、没有逐帧坐标表、没有 B-factor 列；选出少于 3 个 Cα 时抛 `fewer than three C-alpha atoms remain after chain selection`，不会返回空表。",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| atom_dim | string | False | \"atom\" | 原子维度名 |\n| field_dim | string | False | \"field\" | 字段维度名 |\n| chains | string | False | \"\" | 链（逗号分隔，留空为全部） |\n| temperature | number | False | 300.0 | 温度 (K) |\n| timestep_fs | number | False | 2.0 | 时间步长 (fs) |\n| steps | integer | False | 5000 | 步数 |\n| report_interval | integer | False | 50 | 采样间隔（步） |\n| platform | string | False | \"auto\" | 计算平台 |\n| threads | integer | False | 0 | CPU 线程数（0 表示按配额自动） |\n| residue_dim | string | False | \"residue\" | 输出维度名 |\n| output | string | False | \"flexibility\" | 输出参数名 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "notes": "## Notes\n\n- **没有预平衡段**：与 `structure_openmm_md_stability` 不同，本算子只做能量最小化（500 步、容差 1.0）就进入生产段，第一帧已经是“生产段跑完 `report_interval` 步之后”的构象。因此轨迹前段仍带最小化后的弛豫，RMSF 会被系统性抬高。\n- **RMSF 的参考不是输入结构**：先把每帧按 Kabsch 叠合到**第一帧记录**，再对每个 Cα 求其位置相对“时间平均位置”的均方根偏差。它衡量的是轨迹内部的涨落，不能与“相对实验结构的 RMSD”混为一谈。\n- **默认 10 ps 太短**：5000 × 2 fs 只有 10 ps，环区与末端几乎来不及采样，RMSF 普遍偏小且不稳定；要做柔性分析建议 ns 级并至少重复 2–3 条独立轨迹，同时报告 `n_frames`。\n- 力场固定为 `amber14-all.xml` + `implicit/gbn2.xml`（GBneck2 隐式溶剂、`NoCutoff`），**没有**力场参数可改；`platform` 选择 `CUDA` 时用双精度上下文（`precision=\"double\"`），比默认单精度慢但更稳。\n- 只保留 Cα：输出行数等于所选链的残基数（不是原子数）；侧链柔性完全看不到，需要全原子 RMSF 时必须改用其他算子。\n- `mean_rg_nm` 被广播到每一行，做下游聚合（求均值、画散点）时不要把它当成逐残基特征；逐帧 Rg 请从 `info` 或原生轨迹读取。\n- 坐标读取是位置约定：前三个数据列必须是 x/y/z，列顺序变了不会报错但会算出无意义的 RMSF；写 PDB 时也固定用 `field` 维做字段查找，改 `field_dim` 不会生效。\n- 输入 `rmsf_nm` 与 `structure_openmm_md_stability` 的 `rmsd_angstrom` 单位不同（nm vs Å），跨算子比较前先换算。",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"dims\": [\n        {\n          \"param\": \"atom_dim\"\n        },\n        {\n          \"param\": \"field_dim\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": false\n    }\n  }\n}\n```"
+  }
+ }
+}

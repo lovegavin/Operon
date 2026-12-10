@@ -1,0 +1,179 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "PdbReader",
+  "version": "1.0.0",
+  "kind": "reader",
+  "entry_point": "src.reader.readers.pdb_reader:PdbReader",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "6cf9a0692f8821abc81ea1701c322a2da748274bfc06c8ade851ba169fa78e26",
+  "title": "ATOM/HETATM coordinate reader using fixed PDB columns",
+  "description": "ATOM/HETATM coordinate reader using fixed PDB columns.",
+  "documentation": {
+   "path": "pdb_reader.PdbReader.md",
+   "sha256": "37c0f909b5853905b885dd7bc7a8921aeb11b8382a71e4d03104af6eea0fa6f7",
+   "summary": "Protein Data Bank (PDB) coordinate reader.",
+   "sections": [
+    "overview",
+    "atom-hetatm-coordinate-reader-using-fixed-pdb-columns",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Data",
+  "parameters_schema": {
+   "type": "object",
+   "properties": {
+    "model": {
+     "type": "integer",
+     "minimum": 0,
+     "default": 0,
+     "title": "Model",
+     "x-ui-group": "basic",
+     "x-ui-order": 0
+    },
+    "encoders": {
+     "type": "object",
+     "additionalProperties": true,
+     "title": "Encoders",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "records": {
+     "type": "string",
+     "enum": [
+      "all",
+      "atom",
+      "hetatm"
+     ],
+     "default": "all",
+     "title": "记录类型",
+     "x-ui-group": "basic",
+     "x-ui-order": 1
+    },
+    "exclude_solvent": {
+     "type": "boolean",
+     "default": false,
+     "title": "排除水分子",
+     "x-ui-group": "basic",
+     "x-ui-order": 2
+    }
+   },
+   "additionalProperties": false
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [],
+   "output": {
+    "version": 1,
+    "numeric": true,
+    "info": {
+     "missing_code": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "encoders": {
+      "type": "object",
+      "optional": true
+     }
+    },
+    "dims": [],
+    "labels": [],
+    "parallel": [],
+    "ndim": 2,
+    "axis_fields": [],
+    "info_open": false
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "environment": "core"
+  },
+  "extensions": [
+   ".pdb",
+   ".ent"
+  ],
+  "requires_siblings": [],
+  "excludes_siblings": [],
+  "handles_compression": false,
+  "file_input": {
+   "dims": [
+    "atom",
+    "field"
+   ],
+   "labels": {
+    "atom": "auto",
+    "field": "builtin"
+   }
+  },
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "c3e59826a358ff67e019eeb95566ae1114988e9d1a07a45e3ebfef2340bf2fed",
+   "package": "operon-readers",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "6cf9a0692f8821abc81ea1701c322a2da748274bfc06c8ade851ba169fa78e26"
+  }
+ },
+ "documentation": {
+  "path": "pdb_reader.PdbReader.md",
+  "sha256": "37c0f909b5853905b885dd7bc7a8921aeb11b8382a71e4d03104af6eea0fa6f7",
+  "summary": "Protein Data Bank (PDB) coordinate reader.",
+  "sections": [
+   "overview",
+   "atom-hetatm-coordinate-reader-using-fixed-pdb-columns",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "atom-hetatm-coordinate-reader-using-fixed-pdb-columns": "# ATOM/HETATM coordinate reader using fixed PDB columns",
+   "purpose": "## Purpose\n\n> Protein Data Bank (PDB) coordinate reader.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `reader`. Operator ID: `PdbReader`.\nThis Reader opens files with extensions: `.pdb`, `.ent`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/reader/readers/pdb_reader.py` (`PdbReader`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| model | integer | False | 0 | Model |\n| encoders | object | False | — | Encoders |\n| records | string | False | \"all\" | 记录类型 |\n| exclude_solvent | boolean | False | false | 排除水分子 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [],\n  \"output\": {\n    \"version\": 1,\n    \"numeric\": true,\n    \"info\": {\n      \"missing_code\": {\n        \"type\": [\n          \"number\",\n          \"null\"\n        ]\n      },\n      \"encoders\": {\n        \"type\": \"object\",\n        \"optional\": true\n      }\n    },\n    \"dims\": [],\n    \"labels\": [],\n    \"parallel\": [],\n    \"ndim\": 2,\n    \"axis_fields\": [],\n    \"info_open\": false\n  }\n}\n```"
+  }
+ }
+}

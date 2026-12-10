@@ -1,0 +1,9 @@
+{
+  "id": "CF-1",
+  "guard": "CF-1",
+  "scenario": "tampered-capsule-plan-tree",
+  "protocol": "CAPSULE-MANIFEST-v1",
+  "expected": "protocol:capsule_identity_mismatch",
+  "milestone": "M2",
+  "assert_no_partial": true
+}

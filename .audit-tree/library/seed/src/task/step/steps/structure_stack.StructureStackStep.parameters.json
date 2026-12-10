@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "atom_dim": {"type": "string", "default": "atom"},
+    "field_dim": {"type": "string", "default": "field"},
+    "design_dim": {"type": "string", "default": "design"},
+    "output": {"type": "string", "default": "designs", "minLength": 1}
+  },
+  "required": []
+}

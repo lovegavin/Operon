@@ -11,8 +11,11 @@ Status: frozen at 2.5 (owner sign-off 2026-12-10, D19/D20). Companion to CAPSULE
 - `<fixed-root>/workspace/sandboxes/<id>/control.json` — written by the owning application
   only: `{cancel_requested, epoch, reason, updated_at}`. Replaced atomically.
 - `<executor tree>/data/history/runs/<run_id>/anchor.json` `{capsule_id, epoch, head_seq,
-  head_sha256, holder, updated_at}`; the sandbox keeps only `control.json`, and `identity.json` (CAPSULE-MANIFEST-v1); same
-  directory. Executor public keys live in `<fixed-root>/trees.json`.
+  head_sha256, holder, updated_at}`. The sandbox keeps only `control.json`. The
+  capsule's `identity.json` record lives under
+  `<fixed-root>/workspace/.studio/capsules/<capsule_id>/` (CAPSULE-MANIFEST-v1); it is
+  not part of the receipt directory. Executor public keys live in
+  `<fixed-root>/trees.json`.
 
 ## 2. Line schema
 

@@ -1,0 +1,282 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "proteinmpnn_design",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.proteinmpnn_design:ProteinMpnnDesignStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "3e9617bbc0325a5aa2cd1c266a8e628a6b764abe2a2009ae8376ed06d9f4d77f",
+  "title": "ProteinMPNN design",
+  "description": "Run the official ProteinMPNN protein_mpnn_run.py entry point on a PDB structure and return the designed sequences with their model scores.  Design ranges restrict which residues are redesigned.",
+  "documentation": {
+   "path": "proteinmpnn_design.ProteinMpnnDesignStep.md",
+   "sha256": "4b70f24776696da2afdd1d088e72545b2facacd13a4a71d81a7798ad399e485d",
+   "summary": "Run ProteinMPNN on one structure and return designed sequences.",
+   "sections": [
+    "proteinmpnn_design",
+    "input-output",
+    "parameters",
+    "pitfalls"
+   ],
+   "status": "authored",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Machine Learning",
+  "icon": "Brain",
+  "parameters_schema": {
+   "type": "object",
+   "properties": {
+    "atom_dim": {
+     "title": "原子维",
+     "type": "string",
+     "default": "atom",
+     "x-ui-group": "输入",
+     "x-ui-order": 1
+    },
+    "field_dim": {
+     "title": "字段维",
+     "type": "string",
+     "default": "field",
+     "x-ui-group": "输入",
+     "x-ui-order": 2
+    },
+    "structure_path": {
+     "x-operon-path": "workflow",
+     "type": "string",
+     "default": "",
+     "title": "PDB 结构路径",
+     "description": "Optional. Wire a structure port, or give a path to a PDB file on the run host. A design form with a design axis needs design_index to pick one.",
+     "x-ui-group": "basic",
+     "x-ui-order": 0
+    },
+    "proteinmpnn_path": {
+     "type": "string",
+     "default": "",
+     "title": "ProteinMPNN 仓库路径",
+     "description": "Checkout containing protein_mpnn_run.py. Empty falls back to OPERON_PROTEINMPNN_PATH.",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "weights_path": {
+     "type": "string",
+     "default": "",
+     "title": "权重目录",
+     "description": "Directory with v_48_*.pt. Empty uses <proteinmpnn_path>/vanilla_model_weights.",
+     "x-ui-group": "basic",
+     "x-ui-order": 20
+    },
+    "model_name": {
+     "type": "string",
+     "enum": [
+      "v_48_002",
+      "v_48_010",
+      "v_48_020",
+      "v_48_030"
+     ],
+     "default": "v_48_020",
+     "title": "模型",
+     "x-ui-group": "basic",
+     "x-ui-order": 30
+    },
+    "ca_only": {
+     "type": "boolean",
+     "default": false,
+     "title": "CA-only 模型",
+     "description": "Pass --ca_only when the checkpoint under weights_path is a CA-only model (for example ca_model_weights/v_48_020.pt). Leave it off for the vanilla all-atom weights.",
+     "x-ui-group": "basic",
+     "x-ui-order": 35
+    },
+    "num_seq_per_target": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 1000,
+     "default": 8,
+     "title": "设计条数",
+     "x-ui-group": "basic",
+     "x-ui-order": 40
+    },
+    "sampling_temp": {
+     "type": "string",
+     "default": "0.1",
+     "title": "采样温度",
+     "description": "ProteinMPNN accepts one temperature or a space separated list.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 50
+    },
+    "seed": {
+     "type": "integer",
+     "minimum": 0,
+     "default": 0,
+     "title": "随机种子",
+     "x-ui-group": "advanced",
+     "x-ui-order": 60
+    },
+    "chains": {
+     "type": "string",
+     "default": "",
+     "title": "设计链",
+     "description": "Chain letters for --pdb_path_chains, e.g. AB. Empty designs on all chains.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 70
+    },
+    "fixed_positions": {
+     "type": "string",
+     "default": "",
+     "title": "固定位置",
+     "description": "Positions to keep fixed, e.g. A:1-20,B:5. Mutually exclusive with design_ranges.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 80
+    },
+    "design_ranges": {
+     "type": "string",
+     "default": "",
+     "title": "设计区间",
+     "description": "Residues to redesign, e.g. A:97-110,A:26-33 (VHH CDRs). Everything else is held fixed.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 90
+    },
+    "design_index": {
+     "type": "integer",
+     "title": "设计序号",
+     "description": "上游给出多个设计叠表时选第几个（1 起）；0 表示结构不是叠表。",
+     "default": 0,
+     "minimum": 0,
+     "maximum": 100,
+     "x-ui-group": "advanced",
+     "x-ui-order": 95
+    },
+    "device": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "cpu",
+      "cuda"
+     ],
+     "default": "auto",
+     "title": "设备",
+     "x-ui-group": "advanced",
+     "x-ui-order": 100
+    },
+    "python_executable": {
+     "type": "string",
+     "default": "",
+     "title": "Python 解释器",
+     "description": "Interpreter used for protein_mpnn_run.py. Empty uses the current interpreter.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 110
+    },
+    "timeout_seconds": {
+     "type": "number",
+     "minimum": 1,
+     "default": 1800,
+     "title": "超时秒数",
+     "x-ui-group": "advanced",
+     "x-ui-order": 120
+    },
+    "output": {
+     "type": "string",
+     "title": "输出名称",
+     "x-ui-group": "basic",
+     "x-ui-order": 130
+    }
+   },
+   "additionalProperties": false
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "dims": [
+      {
+       "param": "atom_dim",
+       "default": "atom"
+      },
+      {
+       "param": "field_dim",
+       "default": "field"
+      }
+     ],
+     "labels": [],
+     "parallel": []
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": true,
+   "estimate": "estimate_memory",
+   "environment": "proteinmpnn"
+  },
+  "dependencies": [
+   "numpy>=1.24"
+  ],
+  "dependency_imports": [],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "3e9617bbc0325a5aa2cd1c266a8e628a6b764abe2a2009ae8376ed06d9f4d77f"
+  }
+ },
+ "documentation": {
+  "path": "proteinmpnn_design.ProteinMpnnDesignStep.md",
+  "sha256": "4b70f24776696da2afdd1d088e72545b2facacd13a4a71d81a7798ad399e485d",
+  "summary": "Run ProteinMPNN on one structure and return designed sequences.",
+  "sections": [
+   "proteinmpnn_design",
+   "input-output",
+   "parameters",
+   "pitfalls",
+   "contracts"
+  ],
+  "status": "authored",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "proteinmpnn_design": "# proteinmpnn_design\n\nRun ProteinMPNN on one structure and return designed sequences.",
+   "input-output": "## Input / output\n\n* input: optional structure `Form` `[atom, field]` (or `[design, atom, field]`\n  stack, then `design_index` is **1-based** and required).\n* output: `Form` dims `[design, statistic]`, `info[\"sequences\"]` = list of\n  designed chains.",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| atom_dim | string | False | \"atom\" | 原子维 |\n| field_dim | string | False | \"field\" | 字段维 |\n| structure_path | string | False | \"\" | Optional. Wire a structure port, or give a path to a PDB file on the run host. A design form with a design axis needs design_index to pick one. |\n| proteinmpnn_path | string | False | \"\" | Checkout containing protein_mpnn_run.py. Empty falls back to OPERON_PROTEINMPNN_PATH. |\n| weights_path | string | False | \"\" | Directory with v_48_*.pt. Empty uses <proteinmpnn_path>/vanilla_model_weights. |\n| model_name | string | False | \"v_48_020\" | 模型 |\n| ca_only | boolean | False | false | Pass --ca_only when the checkpoint under weights_path is a CA-only model (for example ca_model_weights/v_48_020.pt). Leave it off for the vanilla all-atom weights. |\n| num_seq_per_target | integer | False | 8 | 设计条数 |\n| sampling_temp | string | False | \"0.1\" | ProteinMPNN accepts one temperature or a space separated list. |\n| seed | integer | False | 0 | 随机种子 |\n| chains | string | False | \"\" | Chain letters for --pdb_path_chains, e.g. AB. Empty designs on all chains. |\n| fixed_positions | string | False | \"\" | Positions to keep fixed, e.g. A:1-20,B:5. Mutually exclusive with design_ranges. |\n| design_ranges | string | False | \"\" | Residues to redesign, e.g. A:97-110,A:26-33 (VHH CDRs). Everything else is held fixed. |\n| design_index | integer | False | 0 | 上游给出多个设计叠表时选第几个（1 起）；0 表示结构不是叠表。 |\n| device | string | False | \"auto\" | 设备 |\n| python_executable | string | False | \"\" | Interpreter used for protein_mpnn_run.py. Empty uses the current interpreter. |\n| timeout_seconds | number | False | 1800 | 超时秒数 |\n| output | string | False | — | 输出名称 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "pitfalls": "## Pitfalls\n\n1. `proteinmpnn_path` is the **repository directory**, not\n   `.../protein_mpnn_run.py`. Passing the script raises\n   `proteinmpnn_path '…/protein_mpnn_run.py' is not a directory`.\n2. If `chains` is empty ProteinMPNN designs **every** chain and joins the result\n   with `/` (`binder/target`). That string later reaches ColabFold and dies with\n   `Invalid character in the sequence: /`. The operator now defaults to the\n   first chain when `chains` is empty — keep that guard.\n3. `fixed_positions` jsonl keys must be the **pdb file stem**, e.g.\n   `{\"VHH_6X18_N_1-126\": {\"N\": [1,2,...]}}`; a custom key silently fixes nothing.\n4. `design_index` 0 means \"no design selected\"; a design-stack input must use\n   1..N.\n5. MPNN writes a first record that is the input poly-Gly/glycine-rich sequence\n   (`fixed_chains`, no `sample=`); parsers must skip records without `sample`.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"dims\": [\n        {\n          \"param\": \"atom_dim\",\n          \"default\": \"atom\"\n        },\n        {\n          \"param\": \"field_dim\",\n          \"default\": \"field\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": []\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

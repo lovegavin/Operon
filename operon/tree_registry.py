@@ -127,6 +127,45 @@ class TreeRegistry:
             result = [item for item in result if item.get("state") == state]
         return sorted(result, key=lambda item: item["tree_fp"])
 
+    def set_public_key(self, tree_fp, public_key_b64):
+        entries = self._load()
+        if tree_fp not in entries:
+            raise TreeRegistryError("tree_unknown", str(tree_fp))
+        entries[tree_fp]["public_key_b64"] = str(public_key_b64)
+        self._save(entries)
+        return self.tree(tree_fp)
+
+    def set_state(self, tree_fp, state):
+        entries = self._load()
+        if tree_fp not in entries:
+            raise TreeRegistryError("tree_unknown", str(tree_fp))
+        entries[tree_fp]["state"] = state
+        self._save(entries)
+        return self.tree(tree_fp)
+
+    def _tree_path(self, tree_fp, entry):
+        raw = str(entry.get("path") or "")
+        if raw:
+            path = Path(raw)
+        else:
+            path = self.root / "versions" / tree_name(entry.get("version") or "", tree_fp)
+        path = path.resolve()
+        if path == self.root.resolve() or self.root.resolve() not in path.parents:
+            raise TreeRegistryError("tree_path_invalid", str(path))
+        return path
+
+    def forget(self, tree_fp, delete=False):
+        entries = self._load()
+        entry = entries.pop(tree_fp, None)
+        if entry is None:
+            return None
+        if delete:
+            path = self._tree_path(tree_fp, entry)
+            if path.is_dir():
+                shutil.rmtree(path)
+        self._save(entries)
+        return dict(entry, tree_fp=tree_fp)
+
     def set_state(self, tree_fp, state):
         entries = self._load()
         if tree_fp not in entries:

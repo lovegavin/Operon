@@ -1,0 +1,173 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "structure_extract_chain",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.structure_extract_chain:StructureExtractChainStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "94bdff3af7dccf97cacf85fab2c9c2dc0b8a9a62210deb667e974149eb61832d",
+  "title": "Structure Chain Extraction",
+  "description": "Select chain A/B/... from a structure Form, write a native PDB and return a PDB-style Form.",
+  "documentation": {
+   "path": "structure_extract_chain.StructureExtractChainStep.md",
+   "sha256": "5271b142ba7f4a4c379bd959051f9715ef0769fb76a0ea6af0d264d0f1766846",
+   "summary": "Select one or more chains from a structure Form and materialise a native PDB file plus a PDB-style Form.",
+   "sections": [
+    "structure-chain-extraction",
+    "purpose",
+    "parameters",
+    "behaviour-and-limits"
+   ],
+   "status": "authored",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Structure",
+  "icon": "Scissors",
+  "parameters_schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "title": "StructureExtractChain parameters",
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "atom_dim": {
+     "type": "string",
+     "default": "atom",
+     "description": "Atom dimension name."
+    },
+    "field_dim": {
+     "type": "string",
+     "default": "field",
+     "description": "Field dimension name."
+    },
+    "output": {
+     "type": "string",
+     "default": "output",
+     "description": "Output port name."
+    },
+    "filename": {
+     "type": "string",
+     "default": "chain.pdb",
+     "pattern": "^[A-Za-z0-9._-]+\\.pdb$"
+    },
+    "chains": {
+     "type": "string",
+     "default": "",
+     "description": "Comma-separated chain identifiers, for example A,B. Empty means the singular chain alias (or A)."
+    },
+    "chain": {
+     "type": "string",
+     "default": "",
+     "description": "Singular alias for one chain identifier; used only when 'chains' is empty."
+    },
+    "include_hetatm": {
+     "type": "boolean",
+     "default": false
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "ndim": 2,
+     "numeric": true,
+     "dims": [
+      {
+       "param": "atom_dim",
+       "default": "atom"
+      },
+      {
+       "param": "field_dim",
+       "default": "field"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "info": {
+      "encoders": {
+       "type": "object",
+       "optional": true
+      }
+     }
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "dependencies": [
+   "numpy>=1.24"
+  ],
+  "dependency_imports": [
+   "numpy"
+  ],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "94bdff3af7dccf97cacf85fab2c9c2dc0b8a9a62210deb667e974149eb61832d"
+  }
+ },
+ "documentation": {
+  "path": "structure_extract_chain.StructureExtractChainStep.md",
+  "sha256": "5271b142ba7f4a4c379bd959051f9715ef0769fb76a0ea6af0d264d0f1766846",
+  "summary": "Select one or more chains from a structure Form and materialise a native PDB file plus a PDB-style Form.",
+  "sections": [
+   "structure-chain-extraction",
+   "purpose",
+   "parameters",
+   "behaviour-and-limits",
+   "contracts"
+  ],
+  "status": "authored",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "structure-chain-extraction": "# Structure Chain Extraction\n\nSelect one or more chains from a structure Form and materialise a native PDB\nfile plus a PDB-style Form.",
+   "purpose": "## Purpose\n\nComplex structures often carry several chains. Downstream interface, epitope or\nper-chain quality operators expect one chain (or a defined pair), so a\ndeterministic extraction step is needed before them. `MmcifReader` also emits\nmmCIF-style field names; this operator reuses the canonical field mapping from\n`structure_convert_format` and therefore accepts both canonical (`x`, `y`, `z`)\nand mmCIF (`Cartn_x`, `label_asym_id`) inputs.",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| atom_dim | string | False | \"atom\" | Atom dimension name. |\n| field_dim | string | False | \"field\" | Field dimension name. |\n| output | string | False | \"output\" | Output port name. |\n| filename | string | False | \"chain.pdb\" |  |\n| chains | string | False | \"\" | Comma-separated chain identifiers, for example A,B. Empty means the singular chain alias (or A). |\n| chain | string | False | \"\" | Singular alias for one chain identifier; used only when 'chains' is empty. |\n| include_hetatm | boolean | False | false |  |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "behaviour-and-limits": "## Behaviour and limits\n\n- Atoms are written in input order; `TER` separates chains; serial numbers are\n  renumbered from 1.\n- Only `ATOM`/`HETATM` rows from the selected chains are retained. Water and\n  ligands are retained only when `include_hetatm=true`.\n- Coordinates must be finite; a missing `x`/`Cartn_x` column is rejected with a\n  `StepError` before any file is written.\n- The output Form is reread through `PdbReader`, so it carries canonical\n  `x/y/z`, `atom_name`, `chain`, `residue_number`, `resname`, `element`.\n- This operator does not repair missing atoms, altlocs or models; it is a\n  selector, not a structure preparation step.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"dims\": [\n        {\n          \"param\": \"atom_dim\",\n          \"default\": \"atom\"\n        },\n        {\n          \"param\": \"field_dim\",\n          \"default\": \"field\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"info\": {\n        \"encoders\": {\n          \"type\": \"object\",\n          \"optional\": true\n        }\n      }\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

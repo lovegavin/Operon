@@ -1,0 +1,9 @@
+{
+  "id": "CF-21",
+  "protocol": "ASSET-MANIFEST-v1",
+  "milestone": "M1",
+  "scenario": "tampered-signed-manifest",
+  "expected": "protocol:manifest_signature_invalid",
+  "assert_no_partial": true,
+  "guard": "CF-21"
+}

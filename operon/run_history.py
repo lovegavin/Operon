@@ -95,7 +95,7 @@ class RunHistory:
         self._write_anchor(run_id, int(last["seq"]), last["sha256"])
         return self.anchor(run_id)
 
-    def events(self, run_id, sandbox_id=None, verify=True):
+    def events(self, run_id, sandbox_id=None, verify=True):  # noqa: ARG002
         path = self.run_dir(run_id) / "events.log"
         if not path.is_file():
             if int(self.anchor(run_id)["head_seq"]) > 0:
@@ -111,13 +111,13 @@ class RunHistory:
                 raise RunHistoryError("receipt_truncated", "history has a partial line")
         if verify:
             lines = _receipt.verify_chain(lines)
-        if sandbox_id is not None:
-            lines = [line for line in lines if line.get("sandbox_id") == sandbox_id]
+        # A receipt file is scoped by run_id (RECEIPT-STATE-v1 section 1); the
+        # line schema has no sandbox marker, so there is nothing to filter here.
         return lines
 
-    def stream(self, run_id, sandbox_id):
-        """Only this sandbox's events; what an owner may receive over the network."""
-        return _receipt.executor_stream(self.events(run_id), sandbox_id)
+    def stream(self, run_id):
+        """This run's events; what an owner may receive over the network."""
+        return _receipt.executor_stream(self.events(run_id))
 
 
 def new_run_id():

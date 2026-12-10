@@ -1,0 +1,195 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "antibody_developability",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.antibody_developability:AntibodyDevelopabilityStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "b801745cd1f2b85e1a4d4527f6731dd15a39fe7f90e8b5f844474c07a61e7fb5",
+  "title": "Antibody developability panel",
+  "description": "VHH/antibody developability: pI, charge at low and neutral pH, cysteines, deamidation/isomerization/glycosylation motifs, hydrophobic runs.",
+  "documentation": {
+   "path": "antibody_developability.AntibodyDevelopabilityStep.md",
+   "sha256": "a0279498408d3358155f2ee6ba62215be52a1fe3a6dc6e7bfb1cebfa64e8678d",
+   "summary": "Developability panel for antibody and nanobody sequences.",
+   "sections": [
+    "overview",
+    "antibody-developability-panel",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Machine Learning",
+  "icon": "Scales",
+  "parameters_schema": {
+   "type": "object",
+   "properties": {
+    "sequence_dim": {
+     "type": "string",
+     "default": "sequence",
+     "title": "序列维度",
+     "x-ui-group": "basic",
+     "x-ui-order": 0
+    },
+    "position_dim": {
+     "type": "string",
+     "default": "position",
+     "title": "位置维度",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "low_ph": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 14.0,
+     "default": 6.0,
+     "title": "低 pH 电荷",
+     "x-ui-group": "basic",
+     "x-ui-order": 20
+    },
+    "high_ph": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 14.0,
+     "default": 7.4,
+     "title": "中性 pH 电荷",
+     "x-ui-group": "basic",
+     "x-ui-order": 30
+    },
+    "hydrophobic_residues": {
+     "type": "string",
+     "default": "AVILMFWY",
+     "title": "疏水残基集合",
+     "x-ui-group": "advanced",
+     "x-ui-order": 40
+    },
+    "output": {
+     "type": "string",
+     "default": "developability",
+     "title": "输出名称",
+     "x-ui-group": "advanced",
+     "x-ui-order": 50
+    }
+   },
+   "additionalProperties": false
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": false,
+     "info": {},
+     "dims": [],
+     "labels": [],
+     "parallel": []
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true,
+     "info": {
+      "missing_code": {
+       "type": [
+        "number",
+        "null"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "dependencies": [
+   "numpy>=1.24"
+  ],
+  "dependency_imports": [],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "b801745cd1f2b85e1a4d4527f6731dd15a39fe7f90e8b5f844474c07a61e7fb5"
+  }
+ },
+ "documentation": {
+  "path": "antibody_developability.AntibodyDevelopabilityStep.md",
+  "sha256": "a0279498408d3358155f2ee6ba62215be52a1fe3a6dc6e7bfb1cebfa64e8678d",
+  "summary": "Developability panel for antibody and nanobody sequences.",
+  "sections": [
+   "overview",
+   "antibody-developability-panel",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "antibody-developability-panel": "# Antibody developability panel",
+   "purpose": "## Purpose\n\n> Developability panel for antibody and nanobody sequences.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `antibody_developability`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nDeclared Python requirements: `numpy>=1.24`. Prepare them explicitly in the selected execution environment; registration and application startup do not install them.\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/antibody_developability.py` (`AntibodyDevelopabilityStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| sequence_dim | string | False | \"sequence\" | 序列维度 |\n| position_dim | string | False | \"position\" | 位置维度 |\n| low_ph | number | False | 6.0 | 低 pH 电荷 |\n| high_ph | number | False | 7.4 | 中性 pH 电荷 |\n| hydrophobic_residues | string | False | \"AVILMFWY\" | 疏水残基集合 |\n| output | string | False | \"developability\" | 输出名称 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": false,\n      \"info\": {},\n      \"dims\": [],\n      \"labels\": [],\n      \"parallel\": []\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true,\n      \"info\": {\n        \"missing_code\": {\n          \"type\": [\n            \"number\",\n            \"null\"\n          ]\n        }\n      }\n    }\n  }\n}\n```"
+  }
+ }
+}

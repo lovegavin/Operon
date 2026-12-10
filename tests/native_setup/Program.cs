@@ -227,7 +227,8 @@ foreach (var file in Directory.EnumerateFiles(installerDirectory, "*.cs")
                  .OrderBy(item => Path.GetFileName(item), StringComparer.Ordinal)))
 {
     stream.Write(System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(file)));
-    stream.Write(File.ReadAllBytes(file));
+    stream.Write(System.Text.Encoding.UTF8.GetBytes(
+        File.ReadAllText(file).Replace("\r\n", "\n")));
 }
 stream.Position = 0;
 var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();

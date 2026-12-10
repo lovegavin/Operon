@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "sequence_dim": {"type": "string", "default": "sequence", "minLength": 1},
+    "position_dim": {"type": "string", "default": "position", "minLength": 1},
+    "construct_type": {"type": "string", "enum": ["minibinder", "vhh"], "default": "minibinder"},
+    "min_length": {"type": "integer", "default": 40, "minimum": 1},
+    "max_length": {"type": "integer", "default": 150, "maximum": 2000},
+    "min_cysteine": {"type": "integer", "default": 0, "minimum": 0},
+    "max_cysteine": {"type": "integer", "default": 4, "minimum": 0},
+    "cdr3_min_length": {"type": "integer", "default": 5, "minimum": 1},
+    "cdr3_max_length": {"type": "integer", "default": 25, "maximum": 100},
+    "template_sequence": {"type": "string", "default": "", "description": "Scaffold sequence; when set, framework identity outside the CDRs is reported and gated at 0.98."},
+    "signal_peptide_window": {"type": "integer", "default": 25, "minimum": 10, "maximum": 60},
+    "statistic_dim": {"type": "string", "default": "statistic", "minLength": 1},
+    "output": {"type": "string", "default": "construct_qc", "minLength": 1}
+  },
+  "required": [],
+  "additionalProperties": false
+}

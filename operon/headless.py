@@ -42,6 +42,13 @@ def create_headless_app(settings):
     bridge = Bridge(app, service, secrets.token_urlsafe(32))
     app.state.bridge = bridge
     mount_control(app, application, bridge)
+    try:
+        from .run_history import ensure_identity, resolve_own_tree
+        tree_fp = resolve_own_tree(str(Path(__file__).resolve().parents[1]))
+        if tree_fp:
+            ensure_identity(str(Path(__file__).resolve().parents[1]), tree_fp)
+    except Exception:
+        pass  # a development checkout has no trees.json and needs no key
 
     @app.middleware('http')
     async def boundary(request, call_next):

@@ -1,0 +1,9 @@
+{
+  "id": "CF-2",
+  "guard": "CF-2",
+  "scenario": "wrongly-signed-asset-manifest",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": "protocol:manifest_signature_invalid",
+  "milestone": "M1",
+  "assert_no_partial": true
+}

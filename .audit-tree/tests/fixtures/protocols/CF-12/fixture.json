@@ -1,0 +1,9 @@
+{
+  "id": "CF-12",
+  "guard": "CF-12",
+  "scenario": "download-quota-exhaustion",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": "protocol:asset_quota_exceeded",
+  "milestone": "M1",
+  "assert_no_partial": true
+}

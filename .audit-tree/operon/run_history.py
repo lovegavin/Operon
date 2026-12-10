@@ -1,0 +1,124 @@
+"""Executor-side run history (design 2.5 follow-up).
+
+Progress and receipts are written by the executing tree into its own run history;
+the capsule keeps only `control.json`. An owner tree reads verified deltas that are
+filtered to the sandbox it owns, never another tree's history file.
+"""
+
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+
+from .capsule import receipt as _receipt
+
+
+class RunHistoryError(Exception):
+    def __init__(self, code, message=""):
+        super().__init__(message or code)
+        self.code = code
+
+
+def _inside(base, name):
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise RunHistoryError("run_id_invalid")
+    return base / name
+
+
+class RunHistory:
+    """Append-only per-run event log owned by the executing tree."""
+
+    def __init__(self, root):
+        self.root = Path(root) / "data" / "history" / "runs"
+
+    def run_dir(self, run_id):
+        return _inside(self.root, run_id)
+
+    def runs(self):
+        if not self.root.is_dir():
+            return []
+        return sorted(entry.name for entry in self.root.iterdir() if entry.is_dir())
+
+    def _anchor_path(self, run_id):
+        return self.run_dir(run_id) / "anchor.json"
+
+    def anchor(self, run_id):
+        path = self._anchor_path(run_id)
+        if not path.is_file():
+            return {"head_seq": 0, "head_sha256": "0" * 64}
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _write_anchor(self, run_id, head_seq, head_sha256):
+        path = self._anchor_path(run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps({
+            "run_id": run_id, "head_seq": head_seq, "head_sha256": head_sha256,
+            "updated_at": int(time.time())}, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+
+    def append(self, run_id, event, private_key):
+        directory = self.run_dir(run_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        record = dict(event)
+        record.setdefault("run_id", run_id)
+        record.setdefault("ts", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        anchor = self.anchor(run_id)
+        record["seq"] = int(anchor["head_seq"]) + 1
+        record["prev_sha256"] = anchor["head_sha256"]
+        signed = _receipt.sign_event(record, private_key)
+        path = directory / "events.log"
+        with open(path, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(signed, ensure_ascii=False, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        self._write_anchor(run_id, signed["seq"], signed["sha256"])
+        return signed
+
+    def merge(self, run_id, events):
+        """Owner side: append a verified executor delta and advance the anchor."""
+        directory = self.run_dir(run_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        anchor = self.anchor(run_id)
+        _receipt.verify_delta(list(events), int(anchor["head_seq"]),
+                              anchor["head_sha256"])
+        if not events:
+            return anchor
+        path = directory / "events.log"
+        with open(path, "a", encoding="utf-8", newline="\n") as handle:
+            for event in events:
+                handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        last = events[-1]
+        self._write_anchor(run_id, int(last["seq"]), last["sha256"])
+        return self.anchor(run_id)
+
+    def events(self, run_id, sandbox_id=None, verify=True):
+        path = self.run_dir(run_id) / "events.log"
+        if not path.is_file():
+            if int(self.anchor(run_id)["head_seq"]) > 0:
+                raise RunHistoryError("receipt_truncated", "history file is missing")
+            return []
+        lines = []
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            if not raw.strip():
+                continue
+            try:
+                lines.append(json.loads(raw))
+            except ValueError:
+                raise RunHistoryError("receipt_truncated", "history has a partial line")
+        if verify:
+            lines = _receipt.verify_chain(lines)
+        if sandbox_id is not None:
+            lines = [line for line in lines if line.get("sandbox_id") == sandbox_id]
+        return lines
+
+    def stream(self, run_id, sandbox_id):
+        """Only this sandbox's events; what an owner may receive over the network."""
+        return _receipt.executor_stream(self.events(run_id), sandbox_id)
+
+
+def new_run_id():
+    return "run-" + uuid.uuid4().hex[:16]

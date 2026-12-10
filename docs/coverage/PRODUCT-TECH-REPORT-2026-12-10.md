@@ -242,16 +242,16 @@ Reader 与算子共享 `Step` 的声明协议（`kind: reader`），区别是 `r
 | `pool/logs/`、`pool/state/` | 池解释器运行日志、环境安装状态/进度 | 设计路径；代码中无写入方 |
 | `workspace/` | 用户工作区（sandboxes、`.studio/`） | 不属于任何树 |
 
-`tree_fp = "tf-" + sha256(machine_id + install_uuid)[:32]`（install_uuid 每次安装新生成；因此同版本重装也是一棵新树）；
+`tree_fp = "tf-" + sha256("tree-v1\n" + machine_id + "\n" + install_uuid)[:32]`（install_uuid 每次安装新生成；因此同版本重装也是一棵新树）；
 目录名为 `<APP_VERSION>-<tree_fp>`。已提交安装器从**目录名**推导 tree_fp
 （`name[(name.IndexOf('-') + 1)..]`，`installer/InstallEngine.cs:1662`），`TreeRegistry.compute_tree_fp`
-用另一套 64-hex 公式；两者已统一为 `tf- + sha256(machine_id + install_uuid)[:32]`（见下表）。`machine_id` 在固定根创建时生成并跨重装保留。
+用另一套 64-hex 公式；两者已统一为 `tf- + sha256("tree-v1\n" + machine_id + "\n" + install_uuid)[:32]`（见下表）。`machine_id` 在固定根创建时生成并跨重装保留。
 
 树的生命周期（设计，D19）：`active`（可运行，发布端点）→ `retired`（升级成功后的旧树；不删、可
 re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree forget --delete <tree_fp>` 是
 设计上唯一的删除路径，且要求该树无活动租约。安装/升级只新增树，**不删除**任何旧树；卸载只删调用它的那棵树与注册条目，其他树与数据保留。
 
-并发模型已落地：`RegisterTree` 只写新条目 `active`，安装/升级不触碰旧树；升级/显式操作可把旧树标
+并发模型已落地：`RegisterTree` 只写新条目 `active`，安装/升级不编辑旧树内容，只把被替换的树标为 `retired`；升级/显式操作可把旧树标
 `retired`；`Uninstall` 只删调用它的树并清理该条目，其他树与数据保留；`tree forget --delete` 在
 `operon/tree_cli.py`（`tests/test_tree_cli.py` 10 passed）。逐项状态见下表。
 
@@ -297,13 +297,13 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 | 回执 | executor 私有，owner 走签名流合并 | `operon/capsule/receipt.py` 有 executor-only 读取与 `owner_merge`；无运行时调用方 | 模块已实现，未接入 |
 | 评分 | `env_score_query` + `compute_score` 排序 | `operon/scheduling.py` 纯函数 + 单测；有 `env_score_query`(:99)，无运行时调用方、无 `choose_proxy` 调用方 | 未接入 |
 | 端点 | 进程启动写 `run/<tree_fp>.json`、退出删 | `tree_cli activate` 调 `TreeRegistry.publish` 写/删端点；桌面 `serve` 尚未调用 | 部分 |
-| 树注册表 | 双读兼容 | 安装器写 `operon-trees/1`、Python 写 `trees/1`；Python 两种都能读并写回原 schema；`tree_fp` 公式一致 | 已统一（写侧 schema 名仍各用各的） |
+| 树注册表 | 双读兼容 | 安装器写 `operon-trees/1`、Python 写 `trees/1`；Python 两种都能读并共用嵌套 map；`tree_fp` 公式一致 | 已统一（写侧 schema 名仍各用各的） |
 | `tree` CLI | `tree forget --delete` | `operon/tree_cli.py` 提供 `tree forget --delete`（`tests/test_tree_cli.py` 10 passed） | 已实现 |
 
 ## 10.2 树网络：树与树怎么说话（设计 vs 代码）
 
 **地址与身份。** 每棵树安装时得到 `tree_fp`（安装器与 `operon/tree_registry.py` 统一为 `tf-`+`sha256(machine_id+install_uuid)[:32]`；
-Python 读安装器的 `operon-trees/1` 与自身 `trees/1` 两种 schema，写回原 schema）。树启动时在 `run/<tree_fp>.json` 发布 `{endpoint, pid,
+Python 读安装器的 `operon-trees/1` 与自身 `trees/1` 两种 schema，共用嵌套 map）。树启动时在 `run/<tree_fp>.json` 发布 `{endpoint, pid,
 started_at, capabilities, headroom, env_versions}`；owner 通过 `trees.json` + `run/` 发现对端，
 不需要中心服务。
 
@@ -498,7 +498,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 入口：`installer/InstallEngine.cs` 的 `InstallEngine`。安装先从固定根候选（默认
 `%LOCALAPPDATA%\Programs\Operon Studio`，`--install-dir` 可改）读取或创建
-`data/machine_id`，计算 `tree_fp = "tf-" + sha256(machine_id + install_uuid)[:32]`，把 payload
+`data/machine_id`，计算 `tree_fp = "tf-" + sha256("tree-v1\n" + machine_id + "\n" + install_uuid)[:32]`，把 payload
 解包到暂存目录、校验 `SHA256SUMS`/包清单，随后写入 `versions/<version>-<tree_fp>/`：
 
 1. 写根回执 `data/installation.json`（`ReceiptPath(root)`，`InstallEngine.cs:106`）与树内
@@ -714,7 +714,7 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 文档：`docs/` 1,379 个 md，其中 `docs/design/` 与 `docs/coverage/` 为主，
 `docs/ops-sop/` 52、`docs/releases/` 32、`docs/verification/` 16 个顶层（含 `failure-analysis/` 共 18）、`docs/frontend/` 9。
 规范文档：`docs/design/sandbox-capsule.md`（2.5）、五协议、`test-spec-desktop.md`（123 用例）、
-`test-spec-sandbox.md`（107 用例）、`HANDOVER-2026-12-10.md`、本报告、
+`test-spec-sandbox.md`（112 用例）、`HANDOVER-2026-12-10.md`、本报告、
 `AUDIT-CLOSURE-2026-12-10.md`。
 
 可执行证据（6.0.0 工作树）：

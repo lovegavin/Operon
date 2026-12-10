@@ -1,0 +1,32 @@
+{
+  "tag": "v5.12.57",
+  "release_id": 469393838,
+  "assets": [
+    {
+      "name": "Operon-Setup-5.12.57.exe",
+      "bytes": 404632169,
+      "downloaded_sha256": "bec011fb9194624f38ff0e53759d689120df740f6130e4bbe9df4ba174b51925",
+      "downloaded_bytes": 404632169,
+      "expected_sha256": "bec011fb9194624f38ff0e53759d689120df740f6130e4bbe9df4ba174b51925",
+      "state": "match"
+    },
+    {
+      "name": "Operon-Studio-v5.12.57-Windows-x64.zip",
+      "bytes": 332854604,
+      "downloaded_sha256": "efdb72386cb0489533cdab70a3c2ac8b29434769e0948fde0e8afde8b30b32b7",
+      "downloaded_bytes": 332854604,
+      "expected_sha256": "efdb72386cb0489533cdab70a3c2ac8b29434769e0948fde0e8afde8b30b32b7",
+      "state": "match"
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "bytes": 196,
+      "downloaded_sha256": "1e018b6e90907a6516bbe9e4597f3d8e01be1a1314574bfbc5bedce10c463b80",
+      "downloaded_bytes": 196,
+      "expected_sha256": null,
+      "state": "reference"
+    }
+  ],
+  "passed": true,
+  "reference": "SHA256SUMS.txt"
+}

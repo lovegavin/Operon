@@ -1,0 +1,4242 @@
+{
+ "generated": "2026-12-03T17:20:00+08:00",
+ "receipts": 148,
+ "entries": 1181,
+ "operators": 1087,
+ "readers": 94,
+ "note": "Component ledger rebuilt from the 148 task receipts after the workspace copy was accidentally overwritten with its own summary JSON. Counts are distinct component names in the ledger; coverage completeness is measured separately by tools/coverage_audit.py (1079/1079 operators, 111/111 readers).",
+ "operators_index": {
+  "BedpeReader": [
+   "T96-readers-native-batch2"
+  ],
+  "CramReader": [
+   "T96-readers-native-batch2"
+  ],
+  "CsvReader": [
+   "T05-GEO-differential-expression",
+   "T09-MicrobiomeHD",
+   "T21-tabular-ML-benchmark",
+   "T22-clinical-statistics",
+   "T23-QM9-MD-energetics",
+   "T24-FCS-EDF-signals",
+   "T27-NHANES-XPT-workflow",
+   "T31-tree-phylo",
+   "T33-peak-genome",
+   "T35-NHANES-distribution-tests",
+   "T36-NHANES-kgroup-trend-tests",
+   "T36b-dunn-recheck",
+   "T37-NHANES-contingency-agreement",
+   "T37b-agreement-recheck",
+   "T38-regression-diagnostics",
+   "T39-glm-count-ordinal",
+   "T40-microbiome-multivariate",
+   "T40b-corresp-recheck",
+   "T41-climate-timeseries",
+   "T42-survival-risk",
+   "T42b-dca-recheck",
+   "T43-correction-power-interval",
+   "T44-ml-ensembles-regression",
+   "T44b-lightgbm-recheck",
+   "T45-ml-discriminative-clustering",
+   "T46-ml-dimreduce-metrics",
+   "T47-ml-anomaly-attribution",
+   "T55-genome-annotation-variants",
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T57b2-qini-alias-recheck",
+   "T58-table-transforms-tidy",
+   "T60-proteomics-and-seq-qc",
+   "T62-singlecell-tracks-gcskew",
+   "T63-popgen-haplotype-selection",
+   "T64-causal-stats-metabolomics",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T65-metagenome-assembly-pangenome",
+   "T66-codon-usage-phylogenetics",
+   "T67-motif-epigenomics-tidy",
+   "T71-microbiome-phylo-network",
+   "T72-epidemic-dynamics-psm",
+   "T73-singlecell-pseudobulk-batch",
+   "T74-fba-ecoli-core",
+   "T83-esm3-nt-survival-models",
+   "T85-mhc-epitope-singlecell",
+   "T97-transcriptomics-events"
+  ],
+  "EmblReader": [
+   "T76-readers-genbank-embl",
+   "T91-readers-embl-fix-recheck"
+  ],
+  "FaiReader": [
+   "T96-readers-native-batch2"
+  ],
+  "FileReader": [
+   "T07-docking-redock",
+   "T23-QM9-MD-energetics",
+   "T24-FCS-EDF-signals",
+   "T69-structure-prediction-models",
+   "T70-md-trajectory-analysis",
+   "T70b-md-ca-index-recheck",
+   "T88-md-communication-path-recheck"
+  ],
+  "GctReader": [
+   "T05-GEO-differential-expression"
+  ],
+  "GenBankReader": [
+   "T76-readers-genbank-embl",
+   "T91-readers-embl-fix-recheck"
+  ],
+  "Gff3Reader": [
+   "T96-readers-native-batch2"
+  ],
+  "GmtReader": [
+   "T05-GEO-differential-expression",
+   "T06b-singlecell-ops-recheck"
+  ],
+  "H5Reader": [
+   "T96-readers-native-batch2"
+  ],
+  "MmcifReader": [
+   "T01-IL7Ra",
+   "T15-antibody-engineering"
+  ],
+  "MtxReader": [
+   "T06-single-cell-pbmc",
+   "T06b-singlecell-ops-recheck",
+   "T60-proteomics-and-seq-qc"
+  ],
+  "NiftiReader": [
+   "T12c-otsu-fix-recheck"
+  ],
+  "ParquetReader": [
+   "T96-readers-native-batch2"
+  ],
+  "StockholmReader": [
+   "T04-protein-family-conservation",
+   "T94-variants-annotation-tables"
+  ],
+  "TxtReader": [
+   "T04-protein-family-conservation",
+   "T05-GEO-differential-expression",
+   "T07-microbiome-body-sites",
+   "T09-MicrobiomeHD",
+   "T24-FCS-EDF-signals",
+   "T25-Visium-spatial",
+   "T56-metagenomics-profiles"
+  ],
+  "acf": [
+   "T41-climate-timeseries"
+  ],
+  "ada_boost_classifier": [
+   "T21-tabular-ML-benchmark"
+  ],
+  "ada_boost_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "additive_glm": [
+   "T39-glm-count-ordinal"
+  ],
+  "additive_spline_regression": [
+   "T38-regression-diagnostics"
+  ],
+  "adf_test": [
+   "T41-climate-timeseries"
+  ],
+  "adjusted_mutual_info": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "adjusted_rand": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "adjusted_rand_index": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "aft": [
+   "T39-glm-count-ordinal",
+   "T42-survival-risk"
+  ],
+  "agglomerative": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "aggregate": [
+   "T05-GEO-differential-expression",
+   "T07-microbiome-body-sites"
+  ],
+  "agostino_skewness": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "agostino_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "align_reads": [
+   "T114-reads-align-hic",
+   "T117-align-reads-lambda"
+  ],
+  "alignment_coverage": [
+   "T117-align-reads-lambda"
+  ],
+  "alignment_insert_size": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "amrfinder_plus": [
+   "T55-genome-annotation-variants"
+  ],
+  "analyze_contacts": [
+   "T08-GM12878-HiC"
+  ],
+  "ancom_bc": [
+   "T51-microbiome-diversity"
+  ],
+  "anderson_darling": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "ani_from_kmers": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "annotate": [
+   "T101-variants-annotation-recheck",
+   "T67-motif-epigenomics-tidy"
+  ],
+  "annotation_gaps": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "annotation_gene_length": [
+   "T13-GENCODE-RefSeq-annotation"
+  ],
+  "anosim": [
+   "T07-microbiome-body-sites"
+  ],
+  "ansari_bradley": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "anscombe_glynn": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "anscombe_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "antibody_cdr_hydrophobicity": [
+   "T15-antibody-engineering"
+  ],
+  "antibody_cdr_kabat": [
+   "T77-antibody-cdr-vhh"
+  ],
+  "antibody_cdr_length_profile": [
+   "T15-antibody-engineering"
+  ],
+  "antibody_cdr_motifs": [
+   "T77-antibody-cdr-vhh"
+  ],
+  "antibody_cdr_physchem": [
+   "T77-antibody-cdr-vhh"
+  ],
+  "antibody_developability": [
+   "T02-GLP1R-ACTIVATE-VHH",
+   "T15-antibody-engineering"
+  ],
+  "antibody_numbering_imgt": [
+   "T15-antibody-engineering"
+  ],
+  "antibody_numbering_kabat": [
+   "T02-GLP1R-ACTIVATE-VHH",
+   "T15-antibody-engineering"
+  ],
+  "antifold_design": [
+   "T15-antibody-engineering"
+  ],
+  "antifold_score": [
+   "T80-protein-design-ligand-models"
+  ],
+  "antismash_bgc": [
+   "T55-genome-annotation-variants"
+  ],
+  "approx_entropy": [
+   "T41-climate-timeseries"
+  ],
+  "arch_lm": [
+   "T41-climate-timeseries"
+  ],
+  "arch_test": [
+   "T41-climate-timeseries"
+  ],
+  "arima": [
+   "T41-climate-timeseries"
+  ],
+  "assembly_contig_stats": [
+   "T16-genome-assembly-QC"
+  ],
+  "assembly_contiguity": [
+   "T16-genome-assembly-QC"
+  ],
+  "assembly_gap_stats": [
+   "T16-genome-assembly-QC"
+  ],
+  "assembly_length_bins": [
+   "T16-genome-assembly-QC"
+  ],
+  "assembly_ngx_curve": [
+   "T16-genome-assembly-QC"
+  ],
+  "assembly_stats": [
+   "T16-genome-assembly-QC"
+  ],
+  "atac_tss_enrichment": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "attach_info": [
+   "T101-variants-annotation-recheck"
+  ],
+  "autoencoder_anomaly": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "bai_perron": [
+   "T41-climate-timeseries"
+  ],
+  "bam_alignment_summary": [
+   "T117-align-reads-lambda"
+  ],
+  "bam_gene_bias": [
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "bam_gene_counts": [
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "barnard_test": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "barplot": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "bartels_rank": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "bartlett": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "bartlett_sphericity": [
+   "T40-microbiome-multivariate"
+  ],
+  "bayesian_linear_regression": [
+   "T39-glm-count-ordinal"
+  ],
+  "bayesian_ridge_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "bcr_clonotype": [
+   "T20-AIRR-repertoire"
+  ],
+  "bds_test": [
+   "T41-climate-timeseries"
+  ],
+  "beta_regression": [
+   "T39-glm-count-ordinal"
+  ],
+  "betadisper": [
+   "T40-microbiome-multivariate"
+  ],
+  "bh_adjust": [
+   "T09-MicrobiomeHD"
+  ],
+  "bhapkar_test": [
+   "T37-NHANES-contingency-agreement",
+   "T37b-agreement-recheck"
+  ],
+  "binomial_test": [
+   "T43-correction-power-interval"
+  ],
+  "bioenv": [
+   "T51-microbiome-diversity"
+  ],
+  "birch": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "bisulfite_conversion_rate": [
+   "T18-methylation-epigenetics"
+  ],
+  "bland_altman": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "bonett_seier": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "bonferroni": [
+   "T43-correction-power-interval"
+  ],
+  "bootstrap_ci": [
+   "T43-correction-power-interval"
+  ],
+  "boschloo_exact": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "box_cox": [
+   "T58-table-transforms-tidy"
+  ],
+  "box_m": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "box_pierce": [
+   "T41-climate-timeseries"
+  ],
+  "boxplot": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "bracken_reestimate": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "brennan_prediger": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "breusch_godfrey": [
+   "T38-regression-diagnostics"
+  ],
+  "breusch_pagan": [
+   "T38-regression-diagnostics",
+   "T38b-regression-diagnostics-recheck"
+  ],
+  "brier_score": [
+   "T42-survival-risk"
+  ],
+  "brown_forsythe": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "by_adjust": [
+   "T43-correction-power-interval"
+  ],
+  "calibration_curve": [
+   "T67-motif-epigenomics-tidy"
+  ],
+  "calibration_slope": [
+   "T42-survival-risk"
+  ],
+  "calinski_harabasz": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "canonical_correlation": [
+   "T40-microbiome-multivariate"
+  ],
+  "causal_forest_ate": [
+   "T57-causal-inference"
+  ],
+  "causal_forest_cate": [
+   "T57-causal-inference"
+  ],
+  "causal_forest_importance": [
+   "T57-causal-inference"
+  ],
+  "cca": [
+   "T40-microbiome-multivariate"
+  ],
+  "cdr3_properties": [
+   "T20-AIRR-repertoire"
+  ],
+  "cell_communication": [
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "cell_cycle_score": [
+   "T52-expression-enrichment"
+  ],
+  "chacko_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "chain_coverage_summary": [
+   "T55-genome-annotation-variants"
+  ],
+  "changepoint_pelt": [
+   "T41-climate-timeseries"
+  ],
+  "chao1": [
+   "T51-microbiome-diversity"
+  ],
+  "checkm_quality_parse": [
+   "T101-variants-annotation-recheck"
+  ],
+  "chi_square": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "chi_square_gof": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "chisq_gof": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "chisq_out_test": [
+   "T38-regression-diagnostics"
+  ],
+  "chow_test": [
+   "T38-regression-diagnostics"
+  ],
+  "chromatin_state_segmentation": [
+   "T33-peak-genome"
+  ],
+  "classification_metrics": [
+   "T21-tabular-ML-benchmark"
+  ],
+  "cliffs_delta": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "cluster_axis": [
+   "T62-singlecell-tracks-gcskew",
+   "T67-motif-epigenomics-tidy"
+  ],
+  "cnn_image_classifier": [
+   "T47-ml-anomaly-attribution",
+   "T83-esm3-nt-survival-models"
+  ],
+  "cochran_armitage": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "cochran_c_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "cochran_q": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "coding_variant_filter": [
+   "T55-genome-annotation-variants"
+  ],
+  "codon_adaptation": [
+   "T66-codon-usage-phylogenetics"
+  ],
+  "codon_design_qc": [
+   "T54-rna-primer-codon",
+   "T54b-codon-fix-recheck"
+  ],
+  "codon_gc_harmonize": [
+   "T54-rna-primer-codon",
+   "T54b-codon-fix-recheck"
+  ],
+  "codon_optimize": [
+   "T54-rna-primer-codon",
+   "T54b-codon-fix-recheck"
+  ],
+  "codon_usage": [
+   "T20-AIRR-repertoire"
+  ],
+  "codon_usage_bias": [
+   "T66-codon-usage-phylogenetics"
+  ],
+  "coexpression_modules": [
+   "T52-expression-enrichment"
+  ],
+  "cohens_d": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "cohens_h": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "cohens_kappa": [
+   "T37-NHANES-contingency-agreement",
+   "T37b-agreement-recheck"
+  ],
+  "colabfold_predict": [
+   "T01-IL7Ra",
+   "T02-GLP1R-ACTIVATE-VHH",
+   "T03-AlphaFold2-pLDDT-confidence"
+  ],
+  "combat": [
+   "T58-table-transforms-tidy"
+  ],
+  "complement_nb_classifier": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "complex_clash_qc": [
+   "T01-IL7Ra"
+  ],
+  "concat": [
+   "T58-table-transforms-tidy"
+  ],
+  "concordance_correlation": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "concordance_index": [
+   "T42-survival-risk"
+  ],
+  "conditional_logistic": [
+   "T39-glm-count-ordinal"
+  ],
+  "conditional_logit": [
+   "T39-glm-count-ordinal"
+  ],
+  "conformal_classification_sets": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "conformal_split_regression": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "confusion_matrix": [
+   "T42-survival-risk"
+  ],
+  "conger_kappa": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "conover_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "consensus_sequence": [
+   "T102-read-level-variants",
+   "T60-proteomics-and-seq-qc"
+  ],
+  "conserved_gene_order": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "construct_sequence_qc": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "cooks_distance": [
+   "T38-regression-diagnostics",
+   "T38b-regression-diagnostics-recheck"
+  ],
+  "cophenetic_correlation": [
+   "T40-microbiome-multivariate"
+  ],
+  "core_genome_size": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "correction": [
+   "T64-causal-stats-metabolomics",
+   "T67-motif-epigenomics-tidy"
+  ],
+  "correlation": [
+   "T04-protein-family-conservation",
+   "T20-AIRR-repertoire",
+   "T23-QM9-MD-energetics"
+  ],
+  "corresp": [
+   "T40-microbiome-multivariate",
+   "T40b-corresp-recheck"
+  ],
+  "correspondence_analysis": [
+   "T40-microbiome-multivariate"
+  ],
+  "covratio": [
+   "T38-regression-diagnostics"
+  ],
+  "cox_regression": [
+   "T05-GEO-differential-expression"
+  ],
+  "cox_stuart": [
+   "T42-survival-risk"
+  ],
+  "cox_stuart_test": [
+   "T42-survival-risk"
+  ],
+  "cramer_v": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "cramer_von_mises": [
+   "T43-correction-power-interval"
+  ],
+  "crispr_array_detect": [
+   "T55-genome-annotation-variants"
+  ],
+  "crispr_mit_specificity": [
+   "T101-variants-annotation-recheck"
+  ],
+  "cronbach_alpha": [
+   "T40-microbiome-multivariate"
+  ],
+  "cross_correlation": [
+   "T41-climate-timeseries"
+  ],
+  "cumulative_incidence": [
+   "T42-survival-risk"
+  ],
+  "cusum_chart": [
+   "T41-climate-timeseries"
+  ],
+  "cuzick": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "cuzick_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "davies_bouldin": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "dbrda": [
+   "T40-microbiome-multivariate"
+  ],
+  "dbscan": [
+   "T21-tabular-ML-benchmark"
+  ],
+  "dca": [
+   "T42-survival-risk",
+   "T42b-dca-recheck"
+  ],
+  "decision_curve": [
+   "T42-survival-risk",
+   "T42b-dca-recheck"
+  ],
+  "decision_tree_classifier": [
+   "T21-tabular-ML-benchmark"
+  ],
+  "decision_tree_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "deep_quantile_regressor": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "deep_survival": [
+   "T47-ml-anomaly-attribution",
+   "T83-esm3-nt-survival-models"
+  ],
+  "delong_auc": [
+   "T42-survival-risk"
+  ],
+  "deming_regression": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "describe": [
+   "T110-interproscan-recheck",
+   "T18-methylation-epigenetics"
+  ],
+  "dfbetas": [
+   "T38-regression-diagnostics"
+  ],
+  "dffits": [
+   "T38-regression-diagnostics",
+   "T38b-regression-diagnostics-recheck"
+  ],
+  "dfgls": [
+   "T41-climate-timeseries"
+  ],
+  "difference_in_differences": [
+   "T57-causal-inference"
+  ],
+  "difference_sign": [
+   "T43-correction-power-interval"
+  ],
+  "distance_correlation": [
+   "T43-correction-power-interval"
+  ],
+  "distance_matrix": [
+   "T07-microbiome-body-sites",
+   "T40-microbiome-multivariate"
+  ],
+  "diversity": [
+   "T07-microbiome-body-sites",
+   "T51-microbiome-diversity"
+  ],
+  "diversity_simpson": [
+   "T51-microbiome-diversity"
+  ],
+  "dmr_window_scan": [
+   "T18-methylation-epigenetics"
+  ],
+  "dotplot": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "doublet_detect": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "doubly_robust_ate": [
+   "T57-causal-inference"
+  ],
+  "drop": [
+   "T58-table-transforms-tidy"
+  ],
+  "dunn_index": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "dunn_test": [
+   "T36-NHANES-kgroup-trend-tests",
+   "T36b-dunn-recheck"
+  ],
+  "durbin_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "durbin_watson": [
+   "T38-regression-diagnostics"
+  ],
+  "dxy": [
+   "T53-popgen-1kgp"
+  ],
+  "effective_population_size": [
+   "T101-variants-annotation-recheck",
+   "T63-popgen-haplotype-selection"
+  ],
+  "egger_test": [
+   "T42-survival-risk"
+  ],
+  "elastic_net_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "engle_granger": [
+   "T41-climate-timeseries"
+  ],
+  "enrich_go": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "enrichment_plot": [
+   "T05-GEO-differential-expression"
+  ],
+  "envfit": [
+   "T40-microbiome-multivariate"
+  ],
+  "epidemic_case_fatality": [
+   "T72-epidemic-dynamics-psm"
+  ],
+  "epidemic_growth_rate": [
+   "T72-epidemic-dynamics-psm"
+  ],
+  "epidemic_r0": [
+   "T72-epidemic-dynamics-psm"
+  ],
+  "epidemic_seir_fit": [
+   "T72-epidemic-dynamics-psm"
+  ],
+  "epidemic_sir_fit": [
+   "T72-epidemic-dynamics-psm"
+  ],
+  "epitope_conservation": [
+   "T85-mhc-epitope-singlecell"
+  ],
+  "esm3_embedding": [
+   "T83-esm3-nt-survival-models"
+  ],
+  "esm3_fold": [
+   "T83-esm3-nt-survival-models"
+  ],
+  "esm3_inverse_folding": [
+   "T83-esm3-nt-survival-models"
+  ],
+  "esm3_sasa_prediction": [
+   "T83-esm3-nt-survival-models"
+  ],
+  "esm3_secondary_structure": [
+   "T83-esm3-nt-survival-models"
+  ],
+  "esm3_sequence_generation": [
+   "T83-esm3-nt-survival-models"
+  ],
+  "esm_embedding": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding 1.0.1": [
+   "T68b-esm-count-contract-recheck"
+  ],
+  "esm_embedding_autoencoder": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_isolation_forest": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_isolation_forest 1.0.1": [
+   "T68b-esm-count-contract-recheck"
+  ],
+  "esm_embedding_kmeans_silhouette": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_knn_density": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_linear_probe": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_linear_probe 1.0.0": [
+   "T68b-esm-count-contract-recheck"
+  ],
+  "esm_embedding_mlp_probe": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_neighbors": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_outlier_scan": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_pca": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_pca_loadings": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_pca_reconstruction": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_ridge_probe": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_embedding_umap_projection": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_if_design": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_if_interface_redesign": [
+   "T103-esmif-interface-redesign"
+  ],
+  "esm_if_masked_region_scan": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_if_mutation_scan": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_if_position_entropy": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_if_redesign": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_if_score": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_masked_marginal": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_pseudo_likelihood": [
+   "T68-esm-protein-language-model"
+  ],
+  "esm_variant_effect": [
+   "T68-esm-protein-language-model"
+  ],
+  "esmfold_predict": [
+   "T80-protein-design-ligand-models",
+   "T82-protein-design-vina-models"
+  ],
+  "eta_squared": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "event_study": [
+   "T57-causal-inference"
+  ],
+  "ewma_chart": [
+   "T41-climate-timeseries"
+  ],
+  "explode": [
+   "T67-motif-epigenomics-tidy"
+  ],
+  "export_results": [
+   "T01-IL7Ra",
+   "T02-GLP1R-ACTIVATE-VHH",
+   "T03-AlphaFold2-pLDDT-confidence",
+   "T04-protein-family-conservation",
+   "T05-GEO-differential-expression",
+   "T06-single-cell-pbmc",
+   "T06b-singlecell-ops-recheck",
+   "T07-docking-redock",
+   "T07-microbiome-body-sites",
+   "T08-GM12878-HiC",
+   "T09-MicrobiomeHD",
+   "T10-TMT-proteomics",
+   "T105-readers-structure-chem",
+   "T107b-massspec-recheck",
+   "T108-readers-singlecell",
+   "T108b-singlecell-recheck",
+   "T11-ZINC-docking",
+   "T110-interproscan-recheck",
+   "T112d-bgen-cache-recheck",
+   "T13-GENCODE-RefSeq-annotation",
+   "T15-antibody-engineering",
+   "T16-genome-assembly-QC",
+   "T18-methylation-epigenetics",
+   "T19-ONT-long-read",
+   "T20-AIRR-repertoire",
+   "T21-tabular-ML-benchmark",
+   "T23-QM9-MD-energetics",
+   "T25-Visium-spatial",
+   "T30-vcf-genotype-variants",
+   "T38-regression-diagnostics",
+   "T40-microbiome-multivariate",
+   "T42-survival-risk",
+   "T48-structure-geometry",
+   "T48b-structure-geometry-recheck",
+   "T49b-ligand-fingerprint-lddt-recheck",
+   "T54b-codon-fix-recheck",
+   "T57b2-qini-alias-recheck",
+   "T58-table-transforms-tidy",
+   "T62-singlecell-tracks-gcskew",
+   "T63-popgen-haplotype-selection",
+   "T64-causal-stats-metabolomics",
+   "T66-codon-usage-phylogenetics",
+   "T72-epidemic-dynamics-psm",
+   "T76-readers-genbank-embl",
+   "T92-clustal-consensus-recheck",
+   "T93-motif-msa-recheck",
+   "T96-readers-native-batch2"
+  ],
+  "export_results 1.0.0": [
+   "T68b-esm-count-contract-recheck"
+  ],
+  "extra_trees_classifier": [
+   "T44-ml-ensembles-regression"
+  ],
+  "extra_trees_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "factor_analysis": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "faith_pd": [
+   "T71-microbiome-phylo-network"
+  ],
+  "fastq_adapter_scan": [
+   "T19-ONT-long-read"
+  ],
+  "fastq_adapter_trim": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "fastq_deduplicate": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "fastq_duplication_profile": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "fastq_gc_distribution": [
+   "T114-reads-align-hic"
+  ],
+  "fastq_overrepresented": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "fastq_quality_profile": [
+   "T19-ONT-long-read"
+  ],
+  "fastq_quality_trim": [
+   "T19-ONT-long-read"
+  ],
+  "fastq_stats": [
+   "T19-ONT-long-read"
+  ],
+  "fba_flux_balance": [
+   "T74-fba-ecoli-core"
+  ],
+  "fba_flux_distribution": [
+   "T74-fba-ecoli-core"
+  ],
+  "fba_flux_variability": [
+   "T74-fba-ecoli-core"
+  ],
+  "fba_gene_knockout": [
+   "T74-fba-ecoli-core"
+  ],
+  "filter_by": [
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial"
+  ],
+  "filter_min": [
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial"
+  ],
+  "find_orfs": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "fine_gray": [
+   "T42-survival-risk"
+  ],
+  "fisher_alpha": [
+   "T51-microbiome-diversity"
+  ],
+  "fisher_combined": [
+   "T43-correction-power-interval"
+  ],
+  "fisher_exact": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "fleiss_kappa": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "fligner_killeen": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "fligner_kruskal": [
+   "T43-correction-power-interval"
+  ],
+  "fligner_wolfe": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "flow_compensate": [
+   "T24-FCS-EDF-signals"
+  ],
+  "flow_gate": [
+   "T24-FCS-EDF-signals"
+  ],
+  "flow_transform": [
+   "T24-FCS-EDF-signals"
+  ],
+  "forest_plot": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "fowlkes_mallows": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "friedman": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "fst": [
+   "T53-popgen-1kgp"
+  ],
+  "fst_outlier_scan": [
+   "T53-popgen-1kgp"
+  ],
+  "g_test": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "games_howell": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "gamma_regression": [
+   "T39-glm-count-ordinal"
+  ],
+  "garch": [
+   "T41-climate-timeseries"
+  ],
+  "gaussian_mixture": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "gaussian_process_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "gaussian_random_projection": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "gc_skew_profile": [
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "gcn_node_classifier": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "gene_list_to_hits": [
+   "T52-expression-enrichment"
+  ],
+  "gene_structure": [
+   "T13-GENCODE-RefSeq-annotation"
+  ],
+  "genome_alignment_stats": [
+   "T33-peak-genome"
+  ],
+  "genome_cds_check": [
+   "T33-peak-genome"
+  ],
+  "genome_gene_density": [
+   "T16-genome-assembly-QC"
+  ],
+  "genome_intergenic_regions": [
+   "T33-peak-genome"
+  ],
+  "genome_kmer_similarity": [
+   "T33-peak-genome"
+  ],
+  "genome_kmer_spectrum": [
+   "T33-peak-genome"
+  ],
+  "genome_mash_distance": [
+   "T33-peak-genome"
+  ],
+  "genome_promoter_extract": [
+   "T33-peak-genome"
+  ],
+  "genome_rearrangement": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "genome_rearrangement_summary": [
+   "T33-peak-genome"
+  ],
+  "genome_synteny_blocks": [
+   "T33-peak-genome"
+  ],
+  "genomic_selection_rrblup": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "genotype_allele_balance": [
+   "T30-vcf-genotype-variants"
+  ],
+  "genotype_call_rate_qc": [
+   "T07-1kGP-GWAS-PRS",
+   "T30-vcf-genotype-variants"
+  ],
+  "genotype_filter": [
+   "T30-vcf-genotype-variants"
+  ],
+  "genotype_grm": [
+   "T30-vcf-genotype-variants"
+  ],
+  "genotype_mendelian_error": [
+   "T30-vcf-genotype-variants"
+  ],
+  "genotype_pca": [
+   "T07-1kGP-GWAS-PRS",
+   "T30-vcf-genotype-variants"
+  ],
+  "genotype_pca_loadings": [
+   "T30-vcf-genotype-variants"
+  ],
+  "gff_feature_stats": [
+   "T13-GENCODE-RefSeq-annotation",
+   "T16-genome-assembly-QC"
+  ],
+  "glmm_logistic": [
+   "T39-glm-count-ordinal"
+  ],
+  "go_gene_similarity": [
+   "T52-expression-enrichment"
+  ],
+  "go_ic_profile": [
+   "T52-expression-enrichment"
+  ],
+  "go_term_similarity": [
+   "T52-expression-enrichment"
+  ],
+  "goldfeld_quandt": [
+   "T38-regression-diagnostics"
+  ],
+  "goodman_kruskal_gamma": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "gower_distance": [
+   "T40-microbiome-multivariate"
+  ],
+  "gradient_boosting_classifier": [
+   "T44-ml-ensembles-regression",
+   "T44b-lightgbm-recheck"
+  ],
+  "gradient_boosting_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "granger_causality": [
+   "T24-FCS-EDF-signals"
+  ],
+  "graph_pseudotime": [
+   "T06b-singlecell-ops-recheck"
+  ],
+  "grubbs_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "gsea": [
+   "T05-GEO-differential-expression"
+  ],
+  "gsva_plage": [
+   "T52-expression-enrichment"
+  ],
+  "gtdb_taxonomy_parse": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "gwas_association": [
+   "T07b-1kGP-GWAS-PRS-recheck"
+  ],
+  "gwas_inflation": [
+   "T07b-1kGP-GWAS-PRS-recheck"
+  ],
+  "gwas_top_hits": [
+   "T64-causal-stats-metabolomics"
+  ],
+  "gwet_ac1": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "haplotype_blocks": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "haplotype_diversity": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "hardy_weinberg": [
+   "T53-popgen-1kgp"
+  ],
+  "harvey_collier": [
+   "T38-regression-diagnostics",
+   "T38b-regression-diagnostics-recheck"
+  ],
+  "hdbscan": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "hdbscan_cluster": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "heatmap": [
+   "T05-GEO-differential-expression"
+  ],
+  "heterozygosity": [
+   "T53-popgen-1kgp"
+  ],
+  "hic_pair_stats": [
+   "T113c-hic-fix-recheck2"
+  ],
+  "hidden_markov_viterbi": [
+   "T47-ml-anomaly-attribution",
+   "T83-esm3-nt-survival-models"
+  ],
+  "hierarchical_clustering": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "hmm_baum_welch": [
+   "T41-climate-timeseries"
+  ],
+  "hmmer_domains": [
+   "T04-protein-family-conservation"
+  ],
+  "holm_adjust": [
+   "T43-correction-power-interval"
+  ],
+  "homogeneity_completeness_v_measure": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "hosmer_lemeshow": [
+   "T42-survival-risk"
+  ],
+  "hotelling_t2": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "huber_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "humann_pathway_abundance": [
+   "T56-metagenomics-profiles"
+  ],
+  "humann_pathway_collapse": [
+   "T56-metagenomics-profiles"
+  ],
+  "hurst_exponent": [
+   "T41-climate-timeseries"
+  ],
+  "hvg": [
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial"
+  ],
+  "hwe": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "ibd_segments": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "ica": [
+   "T24-FCS-EDF-signals"
+  ],
+  "ihs_selection": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "image_gaussian_blur": [
+   "T12c-otsu-fix-recheck"
+  ],
+  "image_histogram_equalization": [
+   "T115-image-sobel-histeq"
+  ],
+  "image_otsu_threshold": [
+   "T12c-otsu-fix-recheck"
+  ],
+  "image_sobel_gradient": [
+   "T115-image-sobel-histeq"
+  ],
+  "impute": [
+   "T58-table-transforms-tidy"
+  ],
+  "indicator_species": [
+   "T51-microbiome-diversity"
+  ],
+  "integrated_brier_score": [
+   "T42-survival-risk"
+  ],
+  "integrated_discrimination_improvement": [
+   "T42-survival-risk"
+  ],
+  "interface_alanine_scan": [
+   "T34-protein-interface"
+  ],
+  "interface_bsa": [
+   "T01-IL7Ra"
+  ],
+  "interface_contact_map": [
+   "T34-protein-interface"
+  ],
+  "interface_distance_histogram": [
+   "T34-protein-interface"
+  ],
+  "interface_hbond_network": [
+   "T01-IL7Ra"
+  ],
+  "interface_hotspots": [
+   "T34-protein-interface"
+  ],
+  "interface_hydrophobic_patch": [
+   "T34-protein-interface"
+  ],
+  "interface_mmgbsa_delta": [
+   "T23-QM9-MD-energetics"
+  ],
+  "interpro_domain_summary": [
+   "T101-variants-annotation-recheck"
+  ],
+  "interval_annotate": [
+   "T55-genome-annotation-variants"
+  ],
+  "interval_censored_regression": [
+   "T39-glm-count-ordinal"
+  ],
+  "interval_coverage": [
+   "T55-genome-annotation-variants"
+  ],
+  "interval_jaccard": [
+   "T08-GM12878-HiC",
+   "T13-GENCODE-RefSeq-annotation"
+  ],
+  "interval_merge": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "intraclass_correlation": [
+   "T37-NHANES-contingency-agreement",
+   "T37b-agreement-recheck"
+  ],
+  "inverse_gaussian_regression": [
+   "T39-glm-count-ordinal"
+  ],
+  "iptw_effect": [
+   "T42-survival-risk"
+  ],
+  "isolation_forest": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "isolation_forest_anomaly": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "isomap": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "isotonic": [
+   "T39-glm-count-ordinal"
+  ],
+  "iv_2sls": [
+   "T64-causal-stats-metabolomics"
+  ],
+  "jarque_bera": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "johansen": [
+   "T41-climate-timeseries"
+  ],
+  "jonckheere_terpstra": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "kalman_local_level": [
+   "T41-climate-timeseries"
+  ],
+  "kalman_smoother": [
+   "T41-climate-timeseries"
+  ],
+  "kaplan_meier": [
+   "T05-GEO-differential-expression"
+  ],
+  "kendall_tau": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "kendall_w": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "kernel_pca": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "kernel_shap": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "kmer_count": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "kmo_test": [
+   "T40-microbiome-multivariate"
+  ],
+  "kpss_test": [
+   "T41-climate-timeseries"
+  ],
+  "kraken_kreport_parse": [
+   "T56-metagenomics-profiles"
+  ],
+  "krippendorff_alpha": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "kruskal": [
+   "T36-NHANES-kgroup-trend-tests",
+   "T36b-dunn-recheck"
+  ],
+  "ks_2samp": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "lasso_regression": [
+   "T44-ml-ensembles-regression"
+  ],
+  "ld_decay": [
+   "T53-popgen-1kgp"
+  ],
+  "ld_matrix": [
+   "T55-genome-annotation-variants"
+  ],
+  "ld_prune": [
+   "T07b-1kGP-GWAS-PRS-recheck"
+  ],
+  "lda": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "lda_classifier": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "levene_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "leverage": [
+   "T38-regression-diagnostics"
+  ],
+  "lfq_median_normalize": [
+   "T10-TMT-proteomics"
+  ],
+  "lfq_quantile_normalize": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "liftover_intervals": [
+   "T55-genome-annotation-variants"
+  ],
+  "liftover_variants": [
+   "T55-genome-annotation-variants"
+  ],
+  "ligand_adduct_mz": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_brics_fragments": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_contact_profile": [
+   "T80-protein-design-ligand-models",
+   "T82-protein-design-vina-models"
+  ],
+  "ligand_dbe": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_efficiency": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_exact_mass": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_formula_parse": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_isotope_pattern": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_mass_fraction": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_molecular_formula": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_nitrogen_rule": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligand_pdbqt_flexible": [
+   "T11-ZINC-docking",
+   "T23-QM9-MD-energetics",
+   "T86-vina-flexible-docking"
+  ],
+  "ligand_pdbqt_prepare": [
+   "T11-ZINC-docking",
+   "T82-protein-design-vina-models"
+  ],
+  "ligand_rgroup_decomposition": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "ligandmpnn_active_site_design": [
+   "T80-protein-design-ligand-models",
+   "T82-protein-design-vina-models"
+  ],
+  "ligandmpnn_design": [
+   "T80-protein-design-ligand-models",
+   "T82-protein-design-vina-models"
+  ],
+  "ligandmpnn_score": [
+   "T80-protein-design-ligand-models",
+   "T82-protein-design-vina-models"
+  ],
+  "ligandmpnn_side_chain_packing": [
+   "T80-protein-design-ligand-models",
+   "T82-protein-design-vina-models"
+  ],
+  "lightgbm_classifier": [
+   "T44-ml-ensembles-regression",
+   "T44b-lightgbm-recheck"
+  ],
+  "lillie_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "lilliefors_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "limma_de": [
+   "T05-GEO-differential-expression",
+   "T10-TMT-proteomics",
+   "T18-methylation-epigenetics"
+  ],
+  "line": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "linear_regression": [
+   "T23-QM9-MD-energetics"
+  ],
+  "ljung_box": [
+   "T41-climate-timeseries"
+  ],
+  "locally_linear_embedding": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "lof_outlier_score": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "log_transform": [
+   "T05-GEO-differential-expression",
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial"
+  ],
+  "logistic_regression": [
+   "T21-tabular-ML-benchmark"
+  ],
+  "logrank_test": [
+   "T05-GEO-differential-expression"
+  ],
+  "lowess": [
+   "T41-climate-timeseries"
+  ],
+  "ma_plot": [
+   "T05-GEO-differential-expression"
+  ],
+  "mack_wolfe": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "maf": [
+   "T07b-1kGP-GWAS-PRS-recheck"
+  ],
+  "mahalanobis_distance": [
+   "T38-regression-diagnostics",
+   "T40-microbiome-multivariate"
+  ],
+  "manhattan": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "mann_kendall": [
+   "T41-climate-timeseries"
+  ],
+  "mann_whitney": [
+   "T36b-dunn-recheck"
+  ],
+  "manova": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "mantel": [
+   "T40-microbiome-multivariate"
+  ],
+  "mantel_haenszel": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "mardia_test": [
+   "T40-microbiome-multivariate"
+  ],
+  "marker_score": [
+   "T06b-singlecell-ops-recheck"
+  ],
+  "mauchly_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "mcnemar": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "mds": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "mediation_analysis": [
+   "T57-causal-inference"
+  ],
+  "meta_regression": [
+   "T42-survival-risk"
+  ],
+  "metabolite_adduct_annotation": [
+   "T64-causal-stats-metabolomics"
+  ],
+  "metabolite_mass_match": [
+   "T64-causal-stats-metabolomics"
+  ],
+  "metabolite_set_enrichment": [
+   "T64-causal-stats-metabolomics"
+  ],
+  "metagenomics_bray_curtis": [
+   "T40b-corresp-recheck",
+   "T51-microbiome-diversity",
+   "T56-metagenomics-profiles"
+  ],
+  "metagenomics_clr": [
+   "T51-microbiome-diversity",
+   "T56-metagenomics-profiles"
+  ],
+  "metaphlan_profile_merge": [
+   "T56-metagenomics-profiles",
+   "T56b-metaphlan-merge-recheck"
+  ],
+  "metaphlan_profile_parse": [
+   "T56-metagenomics-profiles"
+  ],
+  "methylation_beta_value": [
+   "T18-methylation-epigenetics"
+  ],
+  "methylation_m_value": [
+   "T18-methylation-epigenetics"
+  ],
+  "mhc_anchor_score": [
+   "T85-mhc-epitope-singlecell"
+  ],
+  "mhc_binding_motif": [
+   "T85-mhc-epitope-singlecell"
+  ],
+  "min_max_scale": [
+   "T58-table-transforms-tidy"
+  ],
+  "minibinder_interface": [
+   "T01-IL7Ra",
+   "T02-GLP1R-ACTIVATE-VHH"
+  ],
+  "missing": [
+   "T18-methylation-epigenetics"
+  ],
+  "ml_feature_ablation": [
+   "T32-ml-operators"
+  ],
+  "ml_grid_search": [
+   "T32-ml-operators"
+  ],
+  "ml_learning_curve": [
+   "T21-tabular-ML-benchmark"
+  ],
+  "ml_logistic_fit": [
+   "T32-ml-operators"
+  ],
+  "ml_partial_dependence": [
+   "T32-ml-operators"
+  ],
+  "ml_stratified_folds": [
+   "T32-ml-operators"
+  ],
+  "ml_train_test_split": [
+   "T21-tabular-ML-benchmark"
+  ],
+  "mlp_classifier": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "mlp_regressor": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "mlst_typing": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "module_eigengenes": [
+   "T52-expression-enrichment"
+  ],
+  "mood_median": [
+   "T43-correction-power-interval"
+  ],
+  "mood_median_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "mood_scale": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "morisita": [
+   "T51-microbiome-diversity"
+  ],
+  "moses_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "motif_discovery_em": [
+   "T67-motif-epigenomics-tidy"
+  ],
+  "motif_enrichment": [
+   "T67-motif-epigenomics-tidy"
+  ],
+  "motif_scan": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "motif_scan_pwm": [
+   "T67-motif-epigenomics-tidy"
+  ],
+  "mrpp": [
+   "T51-microbiome-diversity"
+  ],
+  "ms1_feature_detect": [
+   "T64-causal-stats-metabolomics"
+  ],
+  "ms1_isotope_pattern": [
+   "T64-causal-stats-metabolomics"
+  ],
+  "ms2_cosine_similarity": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "ms2_spectral_angle": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "ms_missing_filter": [
+   "T10-TMT-proteomics"
+  ],
+  "msa_column_stats": [
+   "T04-protein-family-conservation"
+  ],
+  "msa_consensus": [
+   "T04-protein-family-conservation"
+  ],
+  "msa_identity_matrix": [
+   "T81-motif-msa-scans",
+   "T93-motif-msa-recheck"
+  ],
+  "msa_trim": [
+   "T04-protein-family-conservation"
+  ],
+  "multinomial_logit": [
+   "T39-glm-count-ordinal"
+  ],
+  "multinomial_nb_classifier": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "mutual_information": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "negative_binomial_regression": [
+   "T39-glm-count-ordinal"
+  ],
+  "neighbor_joining": [
+   "T04-protein-family-conservation"
+  ],
+  "nelson_aalen": [
+   "T42-survival-risk"
+  ],
+  "nemenyi_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "nestedness": [
+   "T40-microbiome-multivariate"
+  ],
+  "net_reclassification_improvement": [
+   "T42-survival-risk"
+  ],
+  "network_centrality": [
+   "T71-microbiome-phylo-network"
+  ],
+  "network_communities": [
+   "T71-microbiome-phylo-network"
+  ],
+  "network_summary": [
+   "T71-microbiome-phylo-network"
+  ],
+  "nmds": [
+   "T40-microbiome-multivariate"
+  ],
+  "nmf": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "normalize": [
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial"
+  ],
+  "normalized_mutual_info": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "normalizing_flow_density": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "nucleotide_diversity": [
+   "T53-popgen-1kgp"
+  ],
+  "nucleotide_transformer_embedding": [
+   "T83-esm3-nt-survival-models"
+  ],
+  "nucleotide_transformer_variant_effect": [
+   "T83-esm3-nt-survival-models"
+  ],
+  "numeric_gini_coefficient": [
+   "T40-microbiome-multivariate"
+  ],
+  "odds_ratio": [
+   "T37-NHANES-contingency-agreement",
+   "T37b-agreement-recheck"
+  ],
+  "operon_apply": [
+   "T107b-massspec-recheck",
+   "T110-interproscan-recheck"
+  ],
+  "operon_artifact_table": [
+   "T109-readers-tail",
+   "T116-allele-specific-methylation",
+   "T56c-metaphlan-dims-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T78-readers-hmm-clustal",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck"
+  ],
+  "operon_artifacts": [
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck",
+   "T112-readers-plink-bgen",
+   "T116-allele-specific-methylation",
+   "T56c-metaphlan-dims-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T79-readers-genepred-gaf",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T91-readers-embl-fix-recheck",
+   "T94-variants-annotation-tables",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_browse": [
+   "T107-readers-massspec",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T69-structure-prediction-models",
+   "T94-variants-annotation-tables",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_cancel": [
+   "T111-readers-gzip-text",
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T97-transcriptomics-events"
+  ],
+  "operon_capabilities": [
+   "T100-resources-unit-scope",
+   "T111-readers-gzip-text",
+   "T69-structure-prediction-models",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T94-variants-annotation-tables",
+   "T99-resources-fix046-047-recheck"
+  ],
+  "operon_contracts": [
+   "T104-spectrum-library-match",
+   "T109-readers-tail",
+   "T110-interproscan-recheck",
+   "T111-readers-gzip-text",
+   "T56c-metaphlan-dims-recheck",
+   "T69-structure-prediction-models",
+   "T88-md-communication-path-recheck",
+   "T94-variants-annotation-tables"
+  ],
+  "operon_download_artifact": [
+   "T64b-metabolite-adduct-labels-recheck",
+   "T91-readers-embl-fix-recheck"
+  ],
+  "operon_download_result": [
+   "T107-readers-massspec",
+   "T108c-h5mu-index-recheck",
+   "T109-readers-tail",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T79-readers-genepred-gaf",
+   "T87-readers-genomic-tracks",
+   "T97-transcriptomics-events"
+  ],
+  "operon_download_results": [
+   "T116-allele-specific-methylation",
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T78-readers-hmm-clustal",
+   "T88-md-communication-path-recheck",
+   "T89-ligandmpnn-packing-recheck",
+   "T94-variants-annotation-tables"
+  ],
+  "operon_engine_events": [
+   "T57b-causal-forest-psm-qini-recheck"
+  ],
+  "operon_engine_status": [
+   "T100-resources-unit-scope",
+   "T106-readers-alignment",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T84-resources-link-download",
+   "T94-variants-annotation-tables",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_engine_status (unknown tool)": [
+   "T112-readers-plink-bgen"
+  ],
+  "operon_environment_dependency_install": [
+   "T109-readers-tail"
+  ],
+  "operon_environment_log": [
+   "T109-readers-tail",
+   "T111-readers-gzip-text",
+   "T94-variants-annotation-tables"
+  ],
+  "operon_environment_retry": [
+   "T111-readers-gzip-text",
+   "T94-variants-annotation-tables"
+  ],
+  "operon_environment_status": [
+   "T111-readers-gzip-text",
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T94-variants-annotation-tables"
+  ],
+  "operon_environments": [
+   "T106-readers-alignment",
+   "T109-readers-tail",
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck",
+   "T112b-readers-plink-bgen-recheck",
+   "T69-structure-prediction-models",
+   "T78-readers-hmm-clustal",
+   "T87-readers-genomic-tracks",
+   "T94-variants-annotation-tables",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_environments (unknown tool)": [
+   "T112-readers-plink-bgen"
+  ],
+  "operon_environments_prepare": [
+   "T109-readers-tail",
+   "T111-readers-gzip-text"
+  ],
+  "operon_execution_plan": [
+   "T111-readers-gzip-text",
+   "T94-variants-annotation-tables"
+  ],
+  "operon_guide": [
+   "T106-readers-alignment",
+   "T107-readers-massspec",
+   "T107b-massspec-recheck",
+   "T110-interproscan-recheck",
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck",
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T78-readers-hmm-clustal",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T90-cytoband-columns-recheck",
+   "T94-variants-annotation-tables",
+   "T95-resources-download-full"
+  ],
+  "operon_guide(bootstrap)": [
+   "T79-readers-genepred-gaf"
+  ],
+  "operon_guide(bootstrap/workflow/jobs/results)": [
+   "T116-allele-specific-methylation"
+  ],
+  "operon_job": [
+   "T100-resources-unit-scope",
+   "T104-spectrum-library-match",
+   "T106-readers-alignment",
+   "T107-readers-massspec",
+   "T108c-h5mu-index-recheck",
+   "T109-readers-tail",
+   "T110-interproscan-recheck",
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck",
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T116-allele-specific-methylation",
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T78-readers-hmm-clustal",
+   "T79-readers-genepred-gaf",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T89-ligandmpnn-packing-recheck",
+   "T90-cytoband-columns-recheck",
+   "T91-readers-embl-fix-recheck",
+   "T94-variants-annotation-tables",
+   "T95-resources-download-full",
+   "T97-transcriptomics-events",
+   "T98-readers-fix048-recheck",
+   "T99-resources-fix046-047-recheck"
+  ],
+  "operon_job_export": [
+   "T57b-causal-forest-psm-qini-recheck",
+   "T69-structure-prediction-models",
+   "T78-readers-hmm-clustal",
+   "T88-md-communication-path-recheck"
+  ],
+  "operon_job_parameters": [
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T88-md-communication-path-recheck"
+  ],
+  "operon_job_parameters (failed: unknown tool)": [
+   "T91-readers-embl-fix-recheck"
+  ],
+  "operon_jobs": [
+   "T94-variants-annotation-tables",
+   "T97-transcriptomics-events",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_jobs_many": [
+   "T106-readers-alignment",
+   "T111-readers-gzip-text",
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T84-resources-link-download",
+   "T88-md-communication-path-recheck"
+  ],
+  "operon_library_list": [
+   "T64b-metabolite-adduct-labels-recheck",
+   "T78-readers-hmm-clustal",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_logs": [
+   "T104-spectrum-library-match",
+   "T109-readers-tail",
+   "T111-readers-gzip-text",
+   "T69-structure-prediction-models",
+   "T78-readers-hmm-clustal",
+   "T79-readers-genepred-gaf",
+   "T94-variants-annotation-tables"
+  ],
+  "operon_open": [
+   "T107b-massspec-recheck",
+   "T110-interproscan-recheck"
+  ],
+  "operon_operator_describe": [
+   "T104-spectrum-library-match",
+   "T106-readers-alignment",
+   "T107-readers-massspec",
+   "T107b-massspec-recheck",
+   "T108c-h5mu-index-recheck",
+   "T109-readers-tail",
+   "T110-interproscan-recheck",
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck",
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T116-allele-specific-methylation",
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T78-readers-hmm-clustal",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T89-ligandmpnn-packing-recheck",
+   "T90-cytoband-columns-recheck",
+   "T91-readers-embl-fix-recheck",
+   "T94-variants-annotation-tables",
+   "T97-transcriptomics-events",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_operator_search": [
+   "T106-readers-alignment",
+   "T112b-readers-plink-bgen-recheck",
+   "T116-allele-specific-methylation",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T87-readers-genomic-tracks",
+   "T91-readers-embl-fix-recheck",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_operator_source": [
+   "T104-spectrum-library-match",
+   "T107-readers-massspec",
+   "T107b-massspec-recheck",
+   "T109-readers-tail",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T89-ligandmpnn-packing-recheck",
+   "T97-transcriptomics-events",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_operator_source(GafReader)": [
+   "T79-readers-genepred-gaf"
+  ],
+  "operon_operator_source(GenePredReader)": [
+   "T79-readers-genepred-gaf"
+  ],
+  "operon_plan_compile": [
+   "T104-spectrum-library-match"
+  ],
+  "operon_plugins_dependencies": [
+   "T109-readers-tail"
+  ],
+  "operon_plugins_refresh": [
+   "T111-readers-gzip-text"
+  ],
+  "operon_pool_status": [
+   "T104-spectrum-library-match",
+   "T106-readers-alignment",
+   "T107-readers-massspec",
+   "T111-readers-gzip-text",
+   "T112-readers-plink-bgen",
+   "T88-md-communication-path-recheck"
+  ],
+  "operon_pool_stop": [
+   "T106-readers-alignment",
+   "T107-readers-massspec",
+   "T111-readers-gzip-text"
+  ],
+  "operon_remote_connect": [
+   "T112-readers-plink-bgen",
+   "T56c-metaphlan-dims-recheck",
+   "T94-variants-annotation-tables"
+  ],
+  "operon_remote_ensure": [
+   "T107-readers-massspec",
+   "T111-readers-gzip-text",
+   "T112-readers-plink-bgen",
+   "T79-readers-genepred-gaf",
+   "T89-ligandmpnn-packing-recheck",
+   "T94-variants-annotation-tables",
+   "T99-resources-fix046-047-recheck"
+  ],
+  "operon_remote_library_check": [
+   "T56c-metaphlan-dims-recheck",
+   "T88-md-communication-path-recheck",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_remote_library_plan": [
+   "T64b-metabolite-adduct-labels-recheck",
+   "T94-variants-annotation-tables"
+  ],
+  "operon_remote_library_status": [
+   "T64b-metabolite-adduct-labels-recheck"
+  ],
+  "operon_remote_library_sync": [
+   "T64b-metabolite-adduct-labels-recheck"
+  ],
+  "operon_remote_status": [
+   "T106-readers-alignment",
+   "T107-readers-massspec",
+   "T111-readers-gzip-text",
+   "T112-readers-plink-bgen",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T84-resources-link-download",
+   "T88-md-communication-path-recheck",
+   "T94-variants-annotation-tables",
+   "T98-readers-fix048-recheck",
+   "T99-resources-fix046-047-recheck"
+  ],
+  "operon_resource_cancel": [
+   "T100-resources-unit-scope",
+   "T84-resources-link-download",
+   "T95-resources-download-full",
+   "T99-resources-fix046-047-recheck"
+  ],
+  "operon_resource_download": [
+   "T100-resources-unit-scope",
+   "T84-resources-link-download",
+   "T95-resources-download-full",
+   "T99-resources-fix046-047-recheck"
+  ],
+  "operon_resource_limits": [
+   "T84-resources-link-download"
+  ],
+  "operon_resource_link": [
+   "T84-resources-link-download",
+   "T95-resources-download-full",
+   "T99-resources-fix046-047-recheck"
+  ],
+  "operon_resource_log": [
+   "T100-resources-unit-scope",
+   "T84-resources-link-download",
+   "T95-resources-download-full",
+   "T99-resources-fix046-047-recheck"
+  ],
+  "operon_resources": [
+   "T100-resources-unit-scope",
+   "T84-resources-link-download",
+   "T95-resources-download-full",
+   "T99-resources-fix046-047-recheck"
+  ],
+  "operon_result_files": [
+   "T104-spectrum-library-match",
+   "T107-readers-massspec",
+   "T107b-massspec-recheck",
+   "T108c-h5mu-index-recheck",
+   "T109-readers-tail",
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck",
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T116-allele-specific-methylation",
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T78-readers-hmm-clustal",
+   "T79-readers-genepred-gaf",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T89-ligandmpnn-packing-recheck",
+   "T94-variants-annotation-tables",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_result_files (failed: timeout/not connected)": [
+   "T91-readers-embl-fix-recheck"
+  ],
+  "operon_run": [
+   "T107b-massspec-recheck"
+  ],
+  "operon_service_status": [
+   "T112-readers-plink-bgen",
+   "T57b-causal-forest-psm-qini-recheck"
+  ],
+  "operon_status": [
+   "T106-readers-alignment",
+   "T107-readers-massspec",
+   "T107b-massspec-recheck",
+   "T108c-h5mu-index-recheck",
+   "T110-interproscan-recheck",
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck",
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T116-allele-specific-methylation",
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T79-readers-genepred-gaf",
+   "T84-resources-link-download",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T90-cytoband-columns-recheck",
+   "T91-readers-embl-fix-recheck",
+   "T94-variants-annotation-tables",
+   "T95-resources-download-full",
+   "T97-transcriptomics-events",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_storage_roots": [
+   "T107-readers-massspec",
+   "T69-structure-prediction-models"
+  ],
+  "operon_storage_status": [
+   "T69-structure-prediction-models"
+  ],
+  "operon_submit": [
+   "T104-spectrum-library-match",
+   "T106-readers-alignment",
+   "T107-readers-massspec",
+   "T107b-massspec-recheck",
+   "T108c-h5mu-index-recheck",
+   "T109-readers-tail",
+   "T110-interproscan-recheck",
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck",
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T116-allele-specific-methylation",
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T78-readers-hmm-clustal",
+   "T79-readers-genepred-gaf",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T89-ligandmpnn-packing-recheck",
+   "T90-cytoband-columns-recheck",
+   "T91-readers-embl-fix-recheck",
+   "T94-variants-annotation-tables",
+   "T97-transcriptomics-events",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_task": [
+   "T116-allele-specific-methylation",
+   "T78-readers-hmm-clustal"
+  ],
+  "operon_upload_file": [
+   "T107-readers-massspec",
+   "T97-transcriptomics-events"
+  ],
+  "operon_validate": [
+   "T104-spectrum-library-match",
+   "T107-readers-massspec",
+   "T107b-massspec-recheck",
+   "T108c-h5mu-index-recheck",
+   "T109-readers-tail",
+   "T110-interproscan-recheck",
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck",
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T116-allele-specific-methylation",
+   "T56c-metaphlan-dims-recheck",
+   "T57b-causal-forest-psm-qini-recheck",
+   "T64b-metabolite-adduct-labels-recheck",
+   "T69-structure-prediction-models",
+   "T75b-readers-native-formats",
+   "T78-readers-hmm-clustal",
+   "T79-readers-genepred-gaf",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T89-ligandmpnn-packing-recheck",
+   "T90-cytoband-columns-recheck",
+   "T91-readers-embl-fix-recheck",
+   "T94-variants-annotation-tables",
+   "T97-transcriptomics-events",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_version": [
+   "T111-readers-gzip-text",
+   "T75b-readers-native-formats",
+   "T87-readers-genomic-tracks",
+   "T88-md-communication-path-recheck",
+   "T94-variants-annotation-tables",
+   "T95-resources-download-full",
+   "T98-readers-fix048-recheck"
+  ],
+  "operon_workflow_check_environment": [
+   "T109-readers-tail",
+   "T111c-readers-gzip-recheck",
+   "T69-structure-prediction-models",
+   "T78-readers-hmm-clustal"
+  ],
+  "operon_workflow_prepare": [
+   "T107-readers-massspec",
+   "T111-readers-gzip-text",
+   "T69-structure-prediction-models",
+   "T78-readers-hmm-clustal",
+   "T88-md-communication-path-recheck",
+   "T94-variants-annotation-tables"
+  ],
+  "optics": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "ora": [
+   "T52-expression-enrichment"
+  ],
+  "order_axis": [
+   "T67-motif-epigenomics-tidy"
+  ],
+  "ordinal_logistic": [
+   "T39-glm-count-ordinal"
+  ],
+  "pacf": [
+   "T41-climate-timeseries"
+  ],
+  "paga_connectivity": [
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "page_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "pains_filter": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "pair_confusion_matrix": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "pairwise_alignment": [
+   "T66-codon-usage-phylogenetics"
+  ],
+  "pam": [
+   "T40-microbiome-multivariate"
+  ],
+  "pangenome_curve": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "pangenome_matrix": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "partial_correlation": [
+   "T38-regression-diagnostics"
+  ],
+  "partial_mantel": [
+   "T40-microbiome-multivariate"
+  ],
+  "particle_filter_bootstrap": [
+   "T41-climate-timeseries"
+  ],
+  "passing_bablok": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "patristic_distance": [
+   "T66-codon-usage-phylogenetics"
+  ],
+  "patterson_fst": [
+   "T53-popgen-1kgp"
+  ],
+  "pca": [
+   "T06b-singlecell-ops-recheck",
+   "T21-tabular-ML-benchmark"
+  ],
+  "pca_loadings": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "pcnm": [
+   "T40-microbiome-multivariate"
+  ],
+  "pcoa": [
+   "T07-microbiome-body-sites",
+   "T40-microbiome-multivariate",
+   "T40b-corresp-recheck"
+  ],
+  "peak_annotate": [
+   "T33-peak-genome"
+  ],
+  "peak_density_profile": [
+   "T33-peak-genome"
+  ],
+  "peak_gap_stats": [
+   "T33-peak-genome"
+  ],
+  "peak_merge": [
+   "T13-GENCODE-RefSeq-annotation",
+   "T33-peak-genome"
+  ],
+  "peak_nearest_gene": [
+   "T33-peak-genome"
+  ],
+  "peak_overlap_count": [
+   "T33-peak-genome"
+  ],
+  "peak_overlap_matrix": [
+   "T33-peak-genome"
+  ],
+  "peak_peak_distance": [
+   "T33-peak-genome"
+  ],
+  "peak_strand_bias": [
+   "T33-peak-genome"
+  ],
+  "peak_summit_offset": [
+   "T33-peak-genome"
+  ],
+  "peak_tss_distance": [
+   "T33-peak-genome"
+  ],
+  "peak_tss_enrichment": [
+   "T33-peak-genome"
+  ],
+  "peak_width_signal_correlation": [
+   "T33-peak-genome"
+  ],
+  "peak_width_stats": [
+   "T33-peak-genome"
+  ],
+  "pearson_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "pedigree_inbreeding": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "peptide_coverage": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "peptide_fragment_ions": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "peptide_isotope_envelope": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "peptide_mass": [
+   "T10-TMT-proteomics"
+  ],
+  "peptide_modified_mass": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "peptide_qvalue": [
+   "T10-TMT-proteomics"
+  ],
+  "peptide_spectrum_annotation": [
+   "T10-TMT-proteomics"
+  ],
+  "periodogram": [
+   "T41-climate-timeseries"
+  ],
+  "permanova": [
+   "T07-microbiome-body-sites",
+   "T40-microbiome-multivariate"
+  ],
+  "permutation_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "pettitt_test": [
+   "T41-climate-timeseries"
+  ],
+  "pfam_architecture": [
+   "T101-variants-annotation-recheck"
+  ],
+  "phillips_perron": [
+   "T41-climate-timeseries"
+  ],
+  "phylo_ancestral": [
+   "T31-tree-phylo"
+  ],
+  "phylo_bootstrap": [
+   "T31-tree-phylo"
+  ],
+  "phylo_contrasts": [
+   "T31-tree-phylo"
+  ],
+  "phylo_distance_matrix": [
+   "T04-protein-family-conservation"
+  ],
+  "phylo_lambda": [
+   "T31-tree-phylo"
+  ],
+  "phylo_neighbor_joining": [
+   "T04-protein-family-conservation"
+  ],
+  "phylo_support_filter": [
+   "T31-tree-phylo"
+  ],
+  "phylo_support_summary": [
+   "T31-tree-phylo"
+  ],
+  "phylo_tree_distance": [
+   "T04-protein-family-conservation"
+  ],
+  "phylogenetics_gtr_likelihood": [
+   "T66-codon-usage-phylogenetics"
+  ],
+  "phylogenetics_jc69_likelihood": [
+   "T66-codon-usage-phylogenetics"
+  ],
+  "pileup_variants": [
+   "T102-read-level-variants",
+   "T60-proteomics-and-seq-qc"
+  ],
+  "pivot": [
+   "T09-MicrobiomeHD",
+   "T10-TMT-proteomics",
+   "T20-AIRR-repertoire"
+  ],
+  "plasmid_contig_filter": [
+   "T101-variants-annotation-recheck"
+  ],
+  "pls_regression": [
+   "T44-ml-ensembles-regression"
+  ],
+  "poisson_means_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "poisson_regression": [
+   "T39-glm-count-ordinal"
+  ],
+  "poisson_test": [
+   "T43-correction-power-interval"
+  ],
+  "power_anova": [
+   "T43-correction-power-interval"
+  ],
+  "power_prop_test": [
+   "T43-correction-power-interval"
+  ],
+  "power_t_test": [
+   "T43-correction-power-interval"
+  ],
+  "power_transform": [
+   "T58-table-transforms-tidy"
+  ],
+  "precision_recall_curve": [
+   "T42-survival-risk"
+  ],
+  "press": [
+   "T38-regression-diagnostics",
+   "T38b-regression-diagnostics-recheck"
+  ],
+  "primer_design": [
+   "T54-rna-primer-codon"
+  ],
+  "primer_specificity": [
+   "T54-rna-primer-codon"
+  ],
+  "primer_tm": [
+   "T54-rna-primer-codon"
+  ],
+  "probit_regression": [
+   "T39-glm-count-ordinal"
+  ],
+  "procrustes": [
+   "T40-microbiome-multivariate"
+  ],
+  "prodigal_genes": [
+   "T65-metagenome-assembly-pangenome"
+  ],
+  "propensity_score": [
+   "T21-tabular-ML-benchmark",
+   "T64-causal-stats-metabolomics"
+  ],
+  "propensity_score_matching": [
+   "T57-causal-inference",
+   "T72-epidemic-dynamics-psm"
+  ],
+  "proportion_ci": [
+   "T43-correction-power-interval"
+  ],
+  "prosite_scan": [
+   "T81-motif-msa-scans",
+   "T83-esm3-nt-survival-models",
+   "T93-motif-msa-recheck"
+  ],
+  "protein_aliphatic_index": [
+   "T34-protein-interface"
+  ],
+  "protein_charge_curve": [
+   "T34-protein-interface"
+  ],
+  "protein_digest": [
+   "T10-TMT-proteomics"
+  ],
+  "protein_er_retention": [
+   "T34-protein-interface"
+  ],
+  "protein_extinction": [
+   "T34-protein-interface"
+  ],
+  "protein_gravy_window": [
+   "T34-protein-interface"
+  ],
+  "protein_inference": [
+   "T10-TMT-proteomics"
+  ],
+  "protein_instability": [
+   "T01-IL7Ra",
+   "T02-GLP1R-ACTIVATE-VHH"
+  ],
+  "protein_kinase_motifs": [
+   "T34-protein-interface"
+  ],
+  "protein_mitochondrial_targeting": [
+   "T34-protein-interface"
+  ],
+  "protein_nglyc_sequons": [
+   "T34-protein-interface"
+  ],
+  "protein_nls_motifs": [
+   "T34-protein-interface"
+  ],
+  "protein_nuclear_export_signal": [
+   "T34-protein-interface"
+  ],
+  "protein_properties": [
+   "T01-IL7Ra",
+   "T02-GLP1R-ACTIVATE-VHH"
+  ],
+  "protein_pts1_signal": [
+   "T34-protein-interface"
+  ],
+  "protein_rollup": [
+   "T10-TMT-proteomics"
+  ],
+  "proteinmpnn_bias_matrix": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_bias_scan": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_design": [
+   "T01-IL7Ra",
+   "T02-GLP1R-ACTIVATE-VHH"
+  ],
+  "proteinmpnn_design_cluster": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_design_diversity": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_design_profile": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_ensemble_score": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_hotspot_masked_design": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_interface_design": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_interface_redesign": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_interface_scan": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_interface_temperature_scan": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_masked_design": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_masked_interface_design": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_masked_interface_score": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_multi_model_consensus": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_native_recovery_scan": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_noise_robustness": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_omit_design": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_perplexity": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_position_entropy": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_probability_profile": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_score": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_temperature_ladder": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteinmpnn_tied_design": [
+   "T50-proteinmpnn-design"
+  ],
+  "proteomics_ibaq": [
+   "T10-TMT-proteomics"
+  ],
+  "prs": [
+   "T07b-1kGP-GWAS-PRS-recheck"
+  ],
+  "prs_af_filter": [
+   "T53-popgen-1kgp"
+  ],
+  "prs_harmonize": [
+   "T53-popgen-1kgp"
+  ],
+  "prs_ld_clump": [
+   "T07b-1kGP-GWAS-PRS-recheck"
+  ],
+  "pseudobulk": [
+   "T73-singlecell-pseudobulk-batch"
+  ],
+  "pseudotime_dpt": [
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "psm_balance": [
+   "T72-epidemic-dynamics-psm"
+  ],
+  "psm_effect": [
+   "T72-epidemic-dynamics-psm"
+  ],
+  "psm_match": [
+   "T10-TMT-proteomics"
+  ],
+  "ptm_localization_score": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "ptm_occupancy": [
+   "T10-TMT-proteomics"
+  ],
+  "pwm_from_counts": [
+   "T54-rna-primer-codon"
+  ],
+  "pwm_information": [
+   "T54-rna-primer-codon"
+  ],
+  "pwm_scan": [
+   "T54-rna-primer-codon"
+  ],
+  "qc_metrics": [
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial"
+  ],
+  "qda": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "qtl_interval_mapping": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "quade_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "quantile_regression": [
+   "T44-ml-ensembles-regression"
+  ],
+  "quantile_transform": [
+   "T58-table-transforms-tidy"
+  ],
+  "rainbow_test": [
+   "T38-regression-diagnostics"
+  ],
+  "random_forest_classifier": [
+   "T21-tabular-ML-benchmark"
+  ],
+  "random_forest_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "rank_axis": [
+   "T58-table-transforms-tidy"
+  ],
+  "rank_biserial": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "rank_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "rank_transform": [
+   "T58-table-transforms-tidy"
+  ],
+  "rarefaction": [
+   "T20-AIRR-repertoire",
+   "T51-microbiome-diversity"
+  ],
+  "rda": [
+   "T40-microbiome-multivariate"
+  ],
+  "rdd": [
+   "T64-causal-stats-metabolomics"
+  ],
+  "rdkit_admet_rules": [
+   "T23-QM9-MD-energetics"
+  ],
+  "rdkit_atom_environment_histogram": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_charge_profile": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_conformer_cluster": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_conformer_energy": [
+   "T23-QM9-MD-energetics"
+  ],
+  "rdkit_descriptors": [
+   "T23-QM9-MD-energetics"
+  ],
+  "rdkit_esol": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_fragment_overlap": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_fragment_profile": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_functional_group_counts": [
+   "T23-QM9-MD-energetics"
+  ],
+  "rdkit_mcs": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_mcs_cluster": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_murcko_fingerprint": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_qed": [
+   "T23-QM9-MD-energetics"
+  ],
+  "rdkit_reaction_pairwise_enumerate": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_reaction_smarts_apply": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_ring_systems": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_scaffold_diversity": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_scaffold_tree": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_similarity": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_smarts_matches": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_smiles_augment": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "rdkit_tautomer": [
+   "T28-cheminformatics-rdkit"
+  ],
+  "recombination_rate": [
+   "T101-variants-annotation-recheck",
+   "T63-popgen-haplotype-selection"
+  ],
+  "reduce": [
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial",
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "reduce_axis": [
+   "T07-microbiome-body-sites"
+  ],
+  "redundancy_analysis": [
+   "T40-microbiome-multivariate"
+  ],
+  "regression_discontinuity": [
+   "T57-causal-inference"
+  ],
+  "relatedness": [
+   "T53-popgen-1kgp"
+  ],
+  "remove_batch_effect": [
+   "T58-table-transforms-tidy"
+  ],
+  "rename_dim": [
+   "T07-microbiome-body-sites",
+   "T20-AIRR-repertoire",
+   "T25-Visium-spatial",
+   "T42b-dca-recheck"
+  ],
+  "renyi": [
+   "T51-microbiome-diversity"
+  ],
+  "reset_test": [
+   "T38-regression-diagnostics"
+  ],
+  "resource_fetch": [
+   "T58-table-transforms-tidy"
+  ],
+  "resource_preflight": [
+   "T58-table-transforms-tidy"
+  ],
+  "restriction_digest": [
+   "T54-rna-primer-codon"
+  ],
+  "restriction_fragment_stats": [
+   "T54-rna-primer-codon"
+  ],
+  "result_report": [
+   "T58-table-transforms-tidy"
+  ],
+  "rfam_scan": [
+   "T55-genome-annotation-variants"
+  ],
+  "rfdiffusion_design": [
+   "T01-IL7Ra"
+  ],
+  "ridge_regression": [
+   "T44-ml-ensembles-regression"
+  ],
+  "risk_ratio": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "rmst": [
+   "T42-survival-risk"
+  ],
+  "rna_structure_consensus": [
+   "T54-rna-primer-codon"
+  ],
+  "rna_structure_distance": [
+   "T54-rna-primer-codon"
+  ],
+  "rna_structure_features": [
+   "T54-rna-primer-codon"
+  ],
+  "robinson_foulds": [
+   "T66-codon-usage-phylogenetics"
+  ],
+  "robust_regression": [
+   "T39-glm-count-ordinal"
+  ],
+  "robust_scale": [
+   "T58-table-transforms-tidy"
+  ],
+  "roc_curve": [
+   "T21-tabular-ML-benchmark",
+   "T42-survival-risk",
+   "T42b-dca-recheck"
+  ],
+  "roh_detect": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "rscu_table": [
+   "T66-codon-usage-phylogenetics"
+  ],
+  "rt_alignment": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "runs_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "sarima": [
+   "T41-climate-timeseries"
+  ],
+  "sarimax_forecast": [
+   "T41-climate-timeseries"
+  ],
+  "sasa_per_residue": [
+   "T04-protein-family-conservation"
+  ],
+  "sc_batch_ilisi": [
+   "T73-singlecell-pseudobulk-batch"
+  ],
+  "sc_batch_kbet": [
+   "T73-singlecell-pseudobulk-batch"
+  ],
+  "sc_cluster_profile": [
+   "T06-single-cell-pbmc"
+  ],
+  "sc_cnv_score": [
+   "T85-mhc-epitope-singlecell"
+  ],
+  "sc_deconvolution": [
+   "T85-mhc-epitope-singlecell"
+  ],
+  "sc_knn_graph": [
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial"
+  ],
+  "sc_leiden_cluster": [
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial"
+  ],
+  "sc_marker_specificity": [
+   "T06-single-cell-pbmc"
+  ],
+  "sc_pseudobulk_de": [
+   "T73-singlecell-pseudobulk-batch"
+  ],
+  "sc_rank_genes": [
+   "T06-single-cell-pbmc",
+   "T25-Visium-spatial"
+  ],
+  "sc_spatial_domains": [
+   "T25-Visium-spatial"
+  ],
+  "sc_spatial_variable_genes": [
+   "T25-Visium-spatial"
+  ],
+  "scale_features": [
+   "T58-table-transforms-tidy"
+  ],
+  "scatter": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "scheffe_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "seasonal_decompose": [
+   "T24-FCS-EDF-signals"
+  ],
+  "select": [
+   "T15-antibody-engineering",
+   "T20-AIRR-repertoire",
+   "T21-tabular-ML-benchmark",
+   "T25-Visium-spatial",
+   "T40-microbiome-multivariate"
+  ],
+  "selection_index": [
+   "T63-popgen-haplotype-selection"
+  ],
+  "sen_slope": [
+   "T41-climate-timeseries"
+  ],
+  "sequence_aggregation_propensity": [
+   "T29-sequence-features"
+  ],
+  "sequence_beta_propensity": [
+   "T29-sequence-features"
+  ],
+  "sequence_cai": [
+   "T29-sequence-features"
+  ],
+  "sequence_codon_adaptation": [
+   "T29-sequence-features"
+  ],
+  "sequence_complexity": [
+   "T29-sequence-features"
+  ],
+  "sequence_cpg_island": [
+   "T18-methylation-epigenetics"
+  ],
+  "sequence_cysteine_pairing": [
+   "T29-sequence-features"
+  ],
+  "sequence_dinucleotide_frequency": [
+   "T29-sequence-features"
+  ],
+  "sequence_disorder_predictor": [
+   "T29-sequence-features"
+  ],
+  "sequence_dnds": [
+   "T04-protein-family-conservation"
+  ],
+  "sequence_g4_quadruplex_scan": [
+   "T29-sequence-features"
+  ],
+  "sequence_gc_profile": [
+   "T29-sequence-features"
+  ],
+  "sequence_gc_skew_profile": [
+   "T29-sequence-features"
+  ],
+  "sequence_hydrophobic_moment": [
+   "T29-sequence-features"
+  ],
+  "sequence_hydrophobicity_profile": [
+   "T29-sequence-features"
+  ],
+  "sequence_isoelectric_point": [
+   "T29-sequence-features"
+  ],
+  "sequence_kmer_enrichment": [
+   "T29-sequence-features"
+  ],
+  "sequence_kmer_profile": [
+   "T29-sequence-features"
+  ],
+  "sequence_liability_scan": [
+   "T29-sequence-features"
+  ],
+  "sequence_net_charge": [
+   "T29-sequence-features"
+  ],
+  "sequence_orf_finder": [
+   "T29-sequence-features"
+  ],
+  "sequence_repeat_finder": [
+   "T29-sequence-features"
+  ],
+  "sequence_restriction_sites": [
+   "T29-sequence-features"
+  ],
+  "sequence_rna_accessibility": [
+   "T29-sequence-features"
+  ],
+  "sequence_rna_cofold": [
+   "T54-rna-primer-codon"
+  ],
+  "sequence_rna_cofold_ensemble": [
+   "T54-rna-primer-codon"
+  ],
+  "sequence_rna_duplex": [
+   "T54-rna-primer-codon"
+  ],
+  "sequence_rna_ensemble": [
+   "T54-rna-primer-codon"
+  ],
+  "sequence_rna_fold": [
+   "T54-rna-primer-codon"
+  ],
+  "sequence_signal_peptide": [
+   "T29-sequence-features"
+  ],
+  "sequence_signal_peptide_v2": [
+   "T29-sequence-features"
+  ],
+  "sequence_tm_segments": [
+   "T29-sequence-features"
+  ],
+  "sequence_transmembrane_topology": [
+   "T29-sequence-features"
+  ],
+  "sgd_classifier": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "sgd_regressor": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "shapiro": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "shapiro_francia": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "siegel_tukey": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "sign_test": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "silhouette_samples": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "silhouette_score": [
+   "T06-single-cell-pbmc"
+  ],
+  "simper": [
+   "T51-microbiome-diversity"
+  ],
+  "site_frequency_spectrum": [
+   "T53-popgen-1kgp"
+  ],
+  "skillings_mack": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "smiles_standardize": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "snk_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "softmax": [
+   "T58-table-transforms-tidy"
+  ],
+  "somers_d": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "specaccum": [
+   "T20-AIRR-repertoire"
+  ],
+  "specpool": [
+   "T51-microbiome-diversity"
+  ],
+  "spectral_embedding": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "spectral_entropy": [
+   "T60-proteomics-and-seq-qc"
+  ],
+  "spline_regression": [
+   "T38-regression-diagnostics"
+  ],
+  "ssgsea": [
+   "T52-expression-enrichment"
+  ],
+  "standardized_residuals": [
+   "T38-regression-diagnostics"
+  ],
+  "stats_fdr": [
+   "T43-correction-power-interval"
+  ],
+  "storey_qvalue": [
+   "T18-methylation-epigenetics"
+  ],
+  "structure_altloc_inventory": [
+   "T48-structure-geometry"
+  ],
+  "structure_amide_pi_bonds": [
+   "T48-structure-geometry",
+   "T48b-structure-geometry-recheck",
+   "T48c-structure-geometry-recheck2"
+  ],
+  "structure_anm_modes": [
+   "T48-structure-geometry"
+  ],
+  "structure_aromatic_stacking": [
+   "T48-structure-geometry"
+  ],
+  "structure_bfactor_profile": [
+   "T15-antibody-engineering"
+  ],
+  "structure_ca_distance_matrix": [
+   "T04-protein-family-conservation"
+  ],
+  "structure_cation_pi": [
+   "T48-structure-geometry",
+   "T48b-structure-geometry-recheck"
+  ],
+  "structure_cavity_druggability": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_cavity_lining": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_cavity_scan": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_chi_angles": [
+   "T48-structure-geometry"
+  ],
+  "structure_cis_peptides": [
+   "T48-structure-geometry"
+  ],
+  "structure_contact_order": [
+   "T48-structure-geometry",
+   "T48b-structure-geometry-recheck",
+   "T48c-structure-geometry-recheck2"
+  ],
+  "structure_contacts": [
+   "T48-structure-geometry"
+  ],
+  "structure_convert_format": [
+   "T48-structure-geometry"
+  ],
+  "structure_disorder_profile": [
+   "T48-structure-geometry"
+  ],
+  "structure_disulfide_bonds": [
+   "T48-structure-geometry",
+   "T48b-structure-geometry-recheck",
+   "T48c-structure-geometry-recheck2"
+  ],
+  "structure_dockq": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_domain_boundary": [
+   "T48-structure-geometry"
+  ],
+  "structure_dssp_segments": [
+   "T48-structure-geometry"
+  ],
+  "structure_extract_chain": [
+   "T01-IL7Ra",
+   "T15-antibody-engineering",
+   "T23-QM9-MD-energetics"
+  ],
+  "structure_glycosylation_sites": [
+   "T48-structure-geometry"
+  ],
+  "structure_gnm_flexibility": [
+   "T48-structure-geometry"
+  ],
+  "structure_halogen_bond_scan": [
+   "T48-structure-geometry"
+  ],
+  "structure_hbonds": [
+   "T48-structure-geometry"
+  ],
+  "structure_helix_bend": [
+   "T48-structure-geometry"
+  ],
+  "structure_helix_geometry": [
+   "T48-structure-geometry"
+  ],
+  "structure_helix_helix_angle": [
+   "T48-structure-geometry"
+  ],
+  "structure_interface_core": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_interface_residue_energy": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_lddt": [
+   "T49-structure-ligand-pocket",
+   "T49b-ligand-fingerprint-lddt-recheck"
+  ],
+  "structure_ligand_burial": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_ligand_clash": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_ligand_geometry_qc": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_ligand_interaction_fingerprint": [
+   "T49-structure-ligand-pocket",
+   "T49b-ligand-fingerprint-lddt-recheck"
+  ],
+  "structure_ligand_pose_qc": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_ligand_pose_rmsd": [
+   "T23-QM9-MD-energetics"
+  ],
+  "structure_ligand_residue_map": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_ligand_strain": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_md_communication_path": [
+   "T70-md-trajectory-analysis",
+   "T70b-md-ca-index-recheck"
+  ],
+  "structure_md_conformational_clusters": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_contact_occupancy": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_dihedral_occupancy": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_dssp_transitions": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_free_energy_landscape": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_hbond_lifetime": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_hbond_occupancy": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_interface_occupancy": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_ligand_rmsd": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_markov_states": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_pca": [
+   "T70-md-trajectory-analysis",
+   "T70b-md-ca-index-recheck"
+  ],
+  "structure_md_quasiharmonic_entropy": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_rotamer_states": [
+   "T70-md-trajectory-analysis",
+   "T70b-md-ca-index-recheck"
+  ],
+  "structure_md_salt_bridge_occupancy": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_sasa_occupancy": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_ss_occupancy": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_md_tica": [
+   "T70-md-trajectory-analysis"
+  ],
+  "structure_metal_coordination": [
+   "T48-structure-geometry"
+  ],
+  "structure_missing_residues": [
+   "T15-antibody-engineering"
+  ],
+  "structure_openmm_energy": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_openmm_md_rmsf": [
+   "T03-AlphaFold2-pLDDT-confidence"
+  ],
+  "structure_openmm_md_stability": [
+   "T03-AlphaFold2-pLDDT-confidence",
+   "T23-QM9-MD-energetics"
+  ],
+  "structure_packing_density": [
+   "T48-structure-geometry"
+  ],
+  "structure_paratope_predict": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_pdbqt_flexible_receptor": [
+   "T11-ZINC-docking"
+  ],
+  "structure_phi_psi": [
+   "T48-structure-geometry"
+  ],
+  "structure_plddt_profile": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_pocket_detect": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_protonation_pka": [
+   "T48-structure-geometry"
+  ],
+  "structure_protonation_sites": [
+   "T48-structure-geometry"
+  ],
+  "structure_radius_of_gyration": [
+   "T48-structure-geometry"
+  ],
+  "structure_relax_openmm": [
+   "T02-GLP1R-ACTIVATE-VHH"
+  ],
+  "structure_rmsd": [
+   "T03-AlphaFold2-pLDDT-confidence"
+  ],
+  "structure_salt_bridges": [
+   "T48-structure-geometry"
+  ],
+  "structure_secondary_structure": [
+   "T48-structure-geometry"
+  ],
+  "structure_ss_bridge_network": [
+   "T48-structure-geometry"
+  ],
+  "structure_stack": [
+   "T49-structure-ligand-pocket"
+  ],
+  "structure_surface_hydrophobicity": [
+   "T48-structure-geometry"
+  ],
+  "structure_tm_score": [
+   "T03-AlphaFold2-pLDDT-confidence"
+  ],
+  "structure_trim": [
+   "T48-structure-geometry",
+   "T48b-structure-geometry-recheck",
+   "T48c-structure-geometry-recheck2"
+  ],
+  "structure_zinc_sites": [
+   "T48-structure-geometry"
+  ],
+  "stuart_maxwell": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "stuart_maxwell_test": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "studentized_residuals": [
+   "T38-regression-diagnostics",
+   "T38b-regression-diagnostics-recheck"
+  ],
+  "svm_classifier": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "svm_regressor": [
+   "T45-ml-discriminative-clustering"
+  ],
+  "synthetic_control": [
+   "T57-causal-inference"
+  ],
+  "tajimas_d": [
+   "T53-popgen-1kgp"
+  ],
+  "tamhane_t2": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "taxon_abundance_collapse": [
+   "T56-metagenomics-profiles"
+  ],
+  "tcr_diversity": [
+   "T20-AIRR-repertoire"
+  ],
+  "theil_sen_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "theil_u": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "time_dependent_auc": [
+   "T42-survival-risk"
+  ],
+  "tmm_normalize": [
+   "T58-table-transforms-tidy"
+  ],
+  "topic_lda": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "tost_equivalence": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "trajectory_gene_trends": [
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "transformer_classifier": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "translate": [
+   "T66-codon-usage-phylogenetics"
+  ],
+  "transpose": [
+   "T06-single-cell-pbmc",
+   "T07-microbiome-body-sites",
+   "T20-AIRR-repertoire",
+   "T25-Visium-spatial"
+  ],
+  "tree_balance": [
+   "T31-tree-phylo"
+  ],
+  "tree_consensus": [
+   "T04-protein-family-conservation"
+  ],
+  "tree_dating": [
+   "T31-tree-phylo"
+  ],
+  "tree_mrca": [
+   "T31-tree-phylo"
+  ],
+  "tree_outgroup_root": [
+   "T31-tree-phylo"
+  ],
+  "tree_parsimony_score": [
+   "T31-tree-phylo"
+  ],
+  "tree_prune_tips": [
+   "T31-tree-phylo"
+  ],
+  "tree_quartet_support": [
+   "T31-tree-phylo"
+  ],
+  "tree_robinson_foulds": [
+   "T31-tree-phylo"
+  ],
+  "tree_root_midpoint": [
+   "T31-tree-phylo"
+  ],
+  "tree_ultrametric": [
+   "T31-tree-phylo"
+  ],
+  "trnascan_se": [
+   "T55-genome-annotation-variants"
+  ],
+  "truncated_svd": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "tsallis": [
+   "T51-microbiome-diversity"
+  ],
+  "tsne": [
+   "T46-ml-dimreduce-metrics"
+  ],
+  "ttest_one_sample": [
+   "T43-correction-power-interval"
+  ],
+  "tukey_hsd": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "tukey_test": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "turning_point": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "turning_point_test": [
+   "T36-NHANES-kgroup-trend-tests",
+   "T64-causal-stats-metabolomics"
+  ],
+  "umap": [
+   "T06-single-cell-pbmc"
+  ],
+  "unweighted_unifrac": [
+   "T71-microbiome-phylo-network"
+  ],
+  "upgma": [
+   "T04-protein-family-conservation",
+   "T40-microbiome-multivariate"
+  ],
+  "uplift_qini_curve": [
+   "T57-causal-inference",
+   "T57b2-qini-alias-recheck"
+  ],
+  "uplift_t_learner": [
+   "T57-causal-inference"
+  ],
+  "vae_anomaly": [
+   "T47-ml-anomaly-attribution"
+  ],
+  "van_waerden": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "var_model": [
+   "T41-climate-timeseries"
+  ],
+  "var_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "variance_ratio": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "variant_consequence": [
+   "T55-genome-annotation-variants"
+  ],
+  "variant_impact_summary": [
+   "T30-vcf-genotype-variants"
+  ],
+  "varimax_rotation": [
+   "T40-microbiome-multivariate"
+  ],
+  "varpart": [
+   "T51-microbiome-diversity"
+  ],
+  "vcf_concat": [
+   "T30-vcf-genotype-variants"
+  ],
+  "vcf_concordance": [
+   "T30-vcf-genotype-variants"
+  ],
+  "vcf_filter": [
+   "T30-vcf-genotype-variants"
+  ],
+  "vcf_hardy_weinberg": [
+   "T30-vcf-genotype-variants"
+  ],
+  "vcf_merge": [
+   "T30-vcf-genotype-variants"
+  ],
+  "vcf_normalize": [
+   "T55-genome-annotation-variants"
+  ],
+  "vcf_relatedness": [
+   "T30-vcf-genotype-variants"
+  ],
+  "vcf_sample_stats": [
+   "T30-vcf-genotype-variants"
+  ],
+  "vcf_site_missingness": [
+   "T30-vcf-genotype-variants"
+  ],
+  "vcf_stats": [
+   "T30-vcf-genotype-variants"
+  ],
+  "vecm": [
+   "T41-climate-timeseries"
+  ],
+  "vhh_humanization_mutations": [
+   "T77-antibody-cdr-vhh"
+  ],
+  "vhh_humanization_score": [
+   "T77-antibody-cdr-vhh"
+  ],
+  "vif": [
+   "T38-regression-diagnostics",
+   "T38b-regression-diagnostics-recheck"
+  ],
+  "vina_dock": [
+   "T07-docking-redock",
+   "T23-QM9-MD-energetics"
+  ],
+  "vina_dock_python": [
+   "T82-protein-design-vina-models",
+   "T86-vina-flexible-docking"
+  ],
+  "vina_pose_cluster": [
+   "T07-docking-redock"
+  ],
+  "vina_pose_rmsd": [
+   "T23-QM9-MD-energetics",
+   "T86-vina-flexible-docking"
+  ],
+  "violin": [
+   "T59-plots-and-sequence-scans"
+  ],
+  "volcano": [
+   "T05-GEO-differential-expression",
+   "T18-methylation-epigenetics"
+  ],
+  "von_neumann": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "watterson_theta": [
+   "T53-popgen-1kgp"
+  ],
+  "weighted_unifrac": [
+   "T71-microbiome-phylo-network"
+  ],
+  "welch_anova": [
+   "T36-NHANES-kgroup-trend-tests"
+  ],
+  "wgcna_soft_threshold": [
+   "T52-expression-enrichment"
+  ],
+  "white_test": [
+   "T38-regression-diagnostics",
+   "T38b-regression-diagnostics-recheck"
+  ],
+  "wilcoxon": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "winsorize": [
+   "T58-table-transforms-tidy"
+  ],
+  "woolf_test": [
+   "T37-NHANES-contingency-agreement"
+  ],
+  "xgboost_regressor": [
+   "T44-ml-ensembles-regression"
+  ],
+  "xic_extract": [
+   "T64-causal-stats-metabolomics"
+  ],
+  "youden_index": [
+   "T42-survival-risk"
+  ],
+  "yuen_test": [
+   "T35-NHANES-distribution-tests"
+  ],
+  "zero_inflated_negative_binomial": [
+   "T39-glm-count-ordinal"
+  ],
+  "zero_inflated_poisson": [
+   "T39-glm-count-ordinal"
+  ],
+  "zivot_andrews": [
+   "T41-climate-timeseries"
+  ],
+  "zscore": [
+   "T58-table-transforms-tidy"
+  ]
+ },
+ "readers_index": {
+  "Ab1Reader": [
+   "T108-readers-singlecell"
+  ],
+  "AlignmentReader": [
+   "T109-readers-tail"
+  ],
+  "ArrowReader": [
+   "T108-readers-singlecell"
+  ],
+  "ArrowReader@1.0.0": [
+   "T108b-singlecell-recheck"
+  ],
+  "BamFileReader": [
+   "T102-read-level-variants",
+   "T117-align-reads-lambda",
+   "T60-proteomics-and-seq-qc",
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "BedGraphReader": [
+   "T87-readers-genomic-tracks",
+   "T98-readers-fix048-recheck"
+  ],
+  "BedReader": [
+   "T08-GM12878-HiC",
+   "T55-genome-annotation-variants",
+   "T60-proteomics-and-seq-qc"
+  ],
+  "BgenReader": [
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck",
+   "T112d-bgen-cache-recheck"
+  ],
+  "BigWigReader": [
+   "T87-readers-genomic-tracks",
+   "T96-readers-native-batch2",
+   "T98-readers-fix048-recheck"
+  ],
+  "BimReader": [
+   "T87-readers-genomic-tracks"
+  ],
+  "BiomReader": [
+   "T07-microbiome-body-sites"
+  ],
+  "BlastTabularReader": [
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck"
+  ],
+  "BroadPeakReader": [
+   "T87-readers-genomic-tracks"
+  ],
+  "ChainFileReader": [
+   "T106-readers-alignment",
+   "T55-genome-annotation-variants",
+   "T75b-readers-native-formats"
+  ],
+  "ChainReader": [
+   "T106-readers-alignment",
+   "T75b-readers-native-formats"
+  ],
+  "ClustalReader": [
+   "T78-readers-hmm-clustal",
+   "T81-motif-msa-scans",
+   "T92-clustal-consensus-recheck"
+  ],
+  "ClustalReader@1.0.2": [
+   "T93-motif-msa-recheck"
+  ],
+  "CoolerReader": [
+   "T08-GM12878-HiC"
+  ],
+  "CsvReader (operon-readers 2.2.5)": [
+   "T72-epidemic-dynamics-psm"
+  ],
+  "CytobandReader": [
+   "T75b-readers-native-formats",
+   "T90-cytoband-columns-recheck"
+  ],
+  "ExcelReader": [
+   "T87-readers-genomic-tracks",
+   "T98-readers-fix048-recheck"
+  ],
+  "FamReader": [
+   "T87-readers-genomic-tracks"
+  ],
+  "FastaFileReader": [
+   "T102-read-level-variants",
+   "T33-peak-genome",
+   "T55-genome-annotation-variants",
+   "T60-proteomics-and-seq-qc"
+  ],
+  "FastaFileReader (implicit reference transfer)": [
+   "T117-align-reads-lambda"
+  ],
+  "FastaReader": [
+   "T01-IL7Ra",
+   "T02-GLP1R-ACTIVATE-VHH",
+   "T03-AlphaFold2-pLDDT-confidence",
+   "T04-protein-family-conservation",
+   "T13-GENCODE-RefSeq-annotation",
+   "T15-antibody-engineering",
+   "T16-genome-assembly-QC",
+   "T31-tree-phylo",
+   "T33-peak-genome",
+   "T50-proteinmpnn-design",
+   "T54b-codon-fix-recheck",
+   "T55-genome-annotation-variants",
+   "T60-proteomics-and-seq-qc",
+   "T62-singlecell-tracks-gcskew",
+   "T65-metagenome-assembly-pangenome",
+   "T66-codon-usage-phylogenetics",
+   "T68-esm-protein-language-model",
+   "T69-structure-prediction-models",
+   "T77-antibody-cdr-vhh",
+   "T80-protein-design-ligand-models",
+   "T81-motif-msa-scans",
+   "T82-protein-design-vina-models",
+   "T83-esm3-nt-survival-models"
+  ],
+  "FastaReader 1.0.0": [
+   "T68b-esm-count-contract-recheck"
+  ],
+  "FastaReader@1.0.0": [
+   "T93-motif-msa-recheck"
+  ],
+  "FastqReader": [
+   "T114-reads-align-hic",
+   "T117-align-reads-lambda",
+   "T19-ONT-long-read",
+   "T60-proteomics-and-seq-qc"
+  ],
+  "FcsReader": [
+   "T24-FCS-EDF-signals"
+  ],
+  "GafReader": [
+   "T79-readers-genepred-gaf"
+  ],
+  "GenePredReader": [
+   "T79-readers-genepred-gaf"
+  ],
+  "GfaReader": [
+   "T106-readers-alignment"
+  ],
+  "GffFileReader": [
+   "T106-readers-alignment",
+   "T55-genome-annotation-variants",
+   "T75b-readers-native-formats"
+  ],
+  "GffReader": [
+   "T13-GENCODE-RefSeq-annotation",
+   "T16-genome-assembly-QC"
+  ],
+  "GroReader": [
+   "T105-readers-structure-chem"
+  ],
+  "GrpReader": [
+   "T87-readers-genomic-tracks",
+   "T98-readers-fix048-recheck"
+  ],
+  "GtfReader": [
+   "T13-GENCODE-RefSeq-annotation",
+   "T33-peak-genome",
+   "T62-singlecell-tracks-gcskew"
+  ],
+  "H5adReader": [
+   "T108-readers-singlecell"
+  ],
+  "H5muReader": [
+   "T108-readers-singlecell",
+   "T108c-h5mu-index-recheck"
+  ],
+  "H5muReader@1.0.1": [
+   "T108b-singlecell-recheck"
+  ],
+  "HapmapReader": [
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck"
+  ],
+  "HmmReader": [
+   "T78-readers-hmm-clustal"
+  ],
+  "HmmerDomtblReader": [
+   "T109-readers-tail"
+  ],
+  "HmmerTbloutReader": [
+   "T109-readers-tail"
+  ],
+  "InterProScanReader": [
+   "T105-readers-structure-chem",
+   "T110-interproscan-recheck"
+  ],
+  "JsonTableReader": [
+   "T22-clinical-statistics"
+  ],
+  "LoomReader": [
+   "T108-readers-singlecell"
+  ],
+  "MafReader": [
+   "T106-readers-alignment"
+  ],
+  "MapReader": [
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck"
+  ],
+  "MgfReader": [
+   "T104-spectrum-library-match"
+  ],
+  "Mol2Reader": [
+   "T105-readers-structure-chem"
+  ],
+  "MolReader": [
+   "T105-readers-structure-chem"
+  ],
+  "MrcReader": [
+   "T105-readers-structure-chem"
+  ],
+  "MzdataReader": [
+   "T107-readers-massspec",
+   "T107b-massspec-recheck"
+  ],
+  "MzidentmlReader": [
+   "T107-readers-massspec"
+  ],
+  "MzmlReader": [
+   "T107-readers-massspec"
+  ],
+  "MztabReader": [
+   "T107-readers-massspec"
+  ],
+  "MzxmlReader": [
+   "T107-readers-massspec",
+   "T107b-massspec-recheck"
+  ],
+  "NarrowPeakReader": [
+   "T33-peak-genome"
+  ],
+  "NewickReader": [
+   "T31-tree-phylo",
+   "T66-codon-usage-phylogenetics"
+  ],
+  "NexusReader": [
+   "T106-readers-alignment"
+  ],
+  "NpyReader": [
+   "T68-esm-protein-language-model",
+   "T96-readers-native-batch2"
+  ],
+  "NrrdReader": [
+   "T105-readers-structure-chem"
+  ],
+  "ObjReader": [
+   "T105-readers-structure-chem"
+  ],
+  "OboReader": [
+   "T13-GENCODE-RefSeq-annotation"
+  ],
+  "OffReader": [
+   "T109-readers-tail"
+  ],
+  "PairsReader": [
+   "T106-readers-alignment"
+  ],
+  "PdbReader": [
+   "T01-IL7Ra",
+   "T02-GLP1R-ACTIVATE-VHH",
+   "T03-AlphaFold2-pLDDT-confidence",
+   "T04-protein-family-conservation",
+   "T103-esmif-interface-redesign",
+   "T15-antibody-engineering",
+   "T23-QM9-MD-energetics",
+   "T48-structure-geometry",
+   "T48b-structure-geometry-recheck",
+   "T49-structure-ligand-pocket",
+   "T49b-ligand-fingerprint-lddt-recheck",
+   "T50-proteinmpnn-design",
+   "T68-esm-protein-language-model",
+   "T69-structure-prediction-models",
+   "T80-protein-design-ligand-models",
+   "T82-protein-design-vina-models",
+   "T83-esm3-nt-survival-models",
+   "T86-vina-flexible-docking",
+   "T89-ligandmpnn-packing-recheck"
+  ],
+  "PdbmlReader": [
+   "T105-readers-structure-chem"
+  ],
+  "PdbqtReader": [
+   "T105-readers-structure-chem"
+  ],
+  "PepxmlReader": [
+   "T107-readers-massspec"
+  ],
+  "PhylipReader": [
+   "T106-readers-alignment",
+   "T66-codon-usage-phylogenetics"
+  ],
+  "PhyloXmlReader": [
+   "T109-readers-tail"
+  ],
+  "Plink1Reader": [
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck"
+  ],
+  "Plink2Reader": [
+   "T112-readers-plink-bgen",
+   "T112b-readers-plink-bgen-recheck"
+  ],
+  "PlyReader": [
+   "T105-readers-structure-chem"
+  ],
+  "PngReader": [
+   "T115-image-sobel-histeq"
+  ],
+  "ProtxmlReader": [
+   "T107-readers-massspec",
+   "T107b-massspec-recheck"
+  ],
+  "PslReader": [
+   "T87-readers-genomic-tracks"
+  ],
+  "RnkReader": [
+   "T87-readers-genomic-tracks"
+  ],
+  "SamReader": [
+   "T106-readers-alignment"
+  ],
+  "SbmlFileReader": [
+   "T105-readers-structure-chem",
+   "T74-fba-ecoli-core"
+  ],
+  "StlReader": [
+   "T105-readers-structure-chem"
+  ],
+  "TenxH5Reader": [
+   "T25-Visium-spatial"
+  ],
+  "TpedReader": [
+   "T111-readers-gzip-text",
+   "T111c-readers-gzip-recheck"
+  ],
+  "TsvFileReader": [
+   "T87-readers-genomic-tracks"
+  ],
+  "TsvReader": [
+   "T07-1kGP-GWAS-PRS",
+   "T07b-1kGP-GWAS-PRS-recheck",
+   "T101-variants-annotation-recheck",
+   "T116-allele-specific-methylation",
+   "T16-genome-assembly-QC",
+   "T21-tabular-ML-benchmark",
+   "T30-vcf-genotype-variants",
+   "T33-peak-genome",
+   "T94-variants-annotation-tables"
+  ],
+  "TxtReader (csv mode)": [
+   "T51-microbiome-diversity"
+  ],
+  "ValuesReader": [
+   "T40-microbiome-multivariate",
+   "T51-microbiome-diversity"
+  ],
+  "VcfFileReader": [
+   "T07-1kGP-GWAS-PRS",
+   "T07b-1kGP-GWAS-PRS-recheck",
+   "T30-vcf-genotype-variants",
+   "T55-genome-annotation-variants"
+  ],
+  "VcfReader": [
+   "T07-1kGP-GWAS-PRS",
+   "T07b-1kGP-GWAS-PRS-recheck",
+   "T30-vcf-genotype-variants",
+   "T55-genome-annotation-variants",
+   "T63-popgen-haplotype-selection"
+  ],
+  "WigReader": [
+   "T87-readers-genomic-tracks",
+   "T96-readers-native-batch2"
+  ],
+  "XyzReader": [
+   "T105-readers-structure-chem"
+  ],
+  "ZarrReader": [
+   "T108-readers-singlecell"
+  ]
+ }
+}

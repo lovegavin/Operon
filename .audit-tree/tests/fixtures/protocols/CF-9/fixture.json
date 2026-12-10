@@ -1,0 +1,9 @@
+{
+  "id": "CF-9",
+  "guard": "CF-9",
+  "scenario": "manifest-downgrade-floor-seq",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": "protocol:manifest_stale",
+  "milestone": "M1",
+  "assert_no_partial": true
+}

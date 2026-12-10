@@ -1,0 +1,179 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "TxtReader",
+  "version": "1.0.0",
+  "kind": "reader",
+  "entry_point": "src.reader.readers.txt_reader:TxtReader",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "bde38b03239a1b837088ab67426a160221d3606a50123ddb5015d90afb47059b",
+  "title": "TxtReader",
+  "documentation": {
+   "path": "txt_reader.TxtReader.md",
+   "sha256": "d47ad1dea901fead16132d3909256a1e19bd6724faf0020e6c09c35fb38fefc2",
+   "summary": "Generic text reader that delegates to another reader.  Handles .txt and .tab extensions that have no dedicated reader. Parsing is delegated to another registered reader, selected by name.  Params: reader : name of the reader to delegate to, matched against the class name with \"Reader\" stripped and lowercased. Examples: \"csv\" -> CsvReader, \"bed\" -> BedReader, \"gtf\" -> GtfReader. Default \"csv\". All other args are forwarded to the delegated reader.  When the delegate is CsvReader and ``sep`` is not",
+   "sections": [
+    "overview",
+    "txtreader",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "parameters_schema": {
+   "type": "object",
+   "properties": {
+    "header": {
+     "type": "boolean",
+     "title": "Header row",
+     "default": true
+    },
+    "sep": {
+     "type": "string",
+     "title": "Separator",
+     "minLength": 1
+    },
+    "encoders": {
+     "type": "object",
+     "title": "Encoders",
+     "description": "Per-field encoder configuration.",
+     "additionalProperties": true
+    },
+    "columns": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "title": "Columns",
+     "description": "Restrict the reader to these header names, in order. Label indices still refer to the original file."
+    },
+    "info_columns": {
+     "type": "object",
+     "title": "Info columns",
+     "description": "Map a header name to an info field. The column is read as strings into info[field] and declared parallel to the row dimension.",
+     "additionalProperties": {
+      "type": "string"
+     }
+    },
+    "reader": {
+     "type": "string",
+     "title": "Delegate reader",
+     "default": "csv"
+    }
+   },
+   "additionalProperties": true
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [],
+   "output": {
+    "version": 1,
+    "numeric": true,
+    "info": {
+     "missing_code": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "encoders": {
+      "type": "object",
+      "optional": true
+     }
+    },
+    "dims": [],
+    "labels": [],
+    "parallel": [],
+    "axis_fields": [],
+    "info_open": true
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "environment": "core"
+  },
+  "extensions": [
+   ".txt",
+   ".tab"
+  ],
+  "requires_siblings": [],
+  "excludes_siblings": [],
+  "handles_compression": false,
+  "file_input": {
+   "dims": [
+    "sample",
+    "feature"
+   ],
+   "labels": {
+    "sample": "auto",
+    "feature": "builtin"
+   }
+  },
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "c3e59826a358ff67e019eeb95566ae1114988e9d1a07a45e3ebfef2340bf2fed",
+   "package": "operon-readers",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "bde38b03239a1b837088ab67426a160221d3606a50123ddb5015d90afb47059b"
+  }
+ },
+ "documentation": {
+  "path": "txt_reader.TxtReader.md",
+  "sha256": "d47ad1dea901fead16132d3909256a1e19bd6724faf0020e6c09c35fb38fefc2",
+  "summary": "Generic text reader that delegates to another reader.  Handles .txt and .tab extensions that have no dedicated reader. Parsing is delegated to another registered reader, selected by name.  Params: reader : name of the reader to delegate to, matched against the class name with \"Reader\" stripped and lowercased. Examples: \"csv\" -> CsvReader, \"bed\" -> BedReader, \"gtf\" -> GtfReader. Default \"csv\". All other args are forwarded to the delegated reader.  When the delegate is CsvReader and ``sep`` is not",
+  "sections": [
+   "overview",
+   "txtreader",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "txtreader": "# TxtReader",
+   "purpose": "## Purpose\n\n> Generic text reader that delegates to another reader.\n>\n> Handles .txt and .tab extensions that have no dedicated reader.\n> Parsing is delegated to another registered reader, selected by name.\n>\n> Params:\n>     reader : name of the reader to delegate to, matched against the\n>              class name with \"Reader\" stripped and lowercased.\n>              Examples: \"csv\" -> CsvReader, \"bed\" -> BedReader,\n>              \"gtf\" -> GtfReader. Default \"csv\".\n>     All other args are forwarded to the delegated reader.\n>\n> When the delegate is CsvReader and ``sep`` is not given, a tab\n> separator is assumed for .txt and .tab files.\n>\n> Read generic text files by delegating to another reader.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `reader`. Operator ID: `TxtReader`.\nThis Reader opens files with extensions: `.txt`, `.tab`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/reader/readers/txt_reader.py` (`TxtReader`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| header | boolean | False | true | Header row |\n| sep | string | False | — | Separator |\n| encoders | object | False | — | Per-field encoder configuration. |\n| columns | array | False | — | Restrict the reader to these header names, in order. Label indices still refer to the original file. |\n| info_columns | object | False | — | Map a header name to an info field. The column is read as strings into info[field] and declared parallel to the row dimension. |\n| reader | string | False | \"csv\" | Delegate reader |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [],\n  \"output\": {\n    \"version\": 1,\n    \"numeric\": true,\n    \"info\": {\n      \"missing_code\": {\n        \"type\": [\n          \"number\",\n          \"null\"\n        ]\n      },\n      \"encoders\": {\n        \"type\": \"object\",\n        \"optional\": true\n      }\n    },\n    \"dims\": [],\n    \"labels\": [],\n    \"parallel\": [],\n    \"axis_fields\": [],\n    \"info_open\": true\n  }\n}\n```"
+  }
+ }
+}

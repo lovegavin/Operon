@@ -31,17 +31,17 @@ def _event(seq, sandbox, key, **overrides):
 def test_executor_ships_only_the_owners_sandbox():
     key, _ = _key()
     own = _event(1, "sandbox-a", key)
-    other = _event(2, "sandbox-b", key, prev_sha256=own["sha256"])
-    stream = executor_stream([own, other], "sandbox-a")
-    assert [event["sandbox_id"] for event in stream] == ["sandbox-a"]
+    other = _event(2, "sandbox-b", key, prev_sha256=own["sha256"], origin="owner2")
+    stream = executor_stream([own, other])
+    assert [event["origin"] for event in stream] == ["owner1", "owner2"]
 
 
 def test_owner_drops_other_sandboxes_even_with_valid_signature():
     key, public = _key()
     own = _event(1, "sandbox-a", key)
-    other = _event(2, "sandbox-b", key, prev_sha256=own["sha256"])
-    merged = owner_merge([own, other], "owner1", {"tree2": public}, sandbox_id="sandbox-a")
-    assert [event["sandbox_id"] for event in merged] == ["sandbox-a"]
+    other = _event(2, "sandbox-b", key, prev_sha256=own["sha256"], origin="owner2")
+    merged = owner_merge([own, other], "owner1", {"tree2": public}, start_seq=0, head_sha256="0" * 64)
+    assert [event["origin"] for event in merged] == ["owner1"]
 
 
 def test_missing_bytes_for_a_pool():

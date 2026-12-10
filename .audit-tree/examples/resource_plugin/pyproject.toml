@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "operon-resource-example"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["operon-studio>=3.0.0,<5"]
+
+[project.entry-points."operon.operators"]
+sum = "resource_example:Sum"
+
+[project.entry-points."operon.readers"]
+npy = "resource_example:NpyReader"
+
+[tool.setuptools.package-data]
+resource_example = ["*.parameters.json"]

@@ -1,0 +1,3 @@
+# Portable default installation (engine + local Studio).
+# Install requirements-readers.txt only when those file formats are needed.
+-r requirements-studio.txt

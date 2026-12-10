@@ -1,0 +1,192 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    },
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "phylo_tree_distance",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.phylo_tree_distance:PhylotreeDistanceStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "8fb9bcaa2dc3ccf8f85ce9af4aaab8a2bcc7ba9759cd80b38fbd644a509c6d5f",
+  "title": "Tree topology distance",
+  "description": "Compare two trees on the same tips: Robinson-Foulds distance, normalised RF and Kuhner-Felsenstein branch score.",
+  "documentation": {
+   "path": "phylo_tree_distance.PhylotreeDistanceStep.md",
+   "sha256": "ece087e750c2321e36f19fd50b30c055274f8800cdfba9465cff1d9a144d2996",
+   "summary": "Robinson-Foulds and branch-score distance between two trees.",
+   "sections": [
+    "overview",
+    "tree-topology-distance",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Genome",
+  "icon": "GitCompare",
+  "parameters_schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "title": "Tree topology distance parameters",
+   "additionalProperties": false,
+   "properties": {
+    "node_dim": {
+     "type": "string",
+     "default": "node",
+     "description": "Name of the node axis in both input trees."
+    },
+    "field_dim": {
+     "type": "string",
+     "default": "field",
+     "description": "Name of the field axis in both input trees."
+    },
+    "statistic_dim": {
+     "type": "string",
+     "default": "statistic",
+     "description": "Name of the statistic axis in the output."
+    },
+    "output": {
+     "type": "string",
+     "default": "tree_distance",
+     "description": "Name of the output form."
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "dims": [
+      {
+       "param": "node_dim",
+       "default": "node"
+      },
+      {
+       "param": "field_dim",
+       "default": "field"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    },
+    {
+     "version": 1,
+     "numeric": true,
+     "dims": [
+      {
+       "param": "node_dim",
+       "default": "node"
+      },
+      {
+       "param": "field_dim",
+       "default": "field"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "inputs_arity": 2,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "8fb9bcaa2dc3ccf8f85ce9af4aaab8a2bcc7ba9759cd80b38fbd644a509c6d5f"
+  }
+ },
+ "documentation": {
+  "path": "phylo_tree_distance.PhylotreeDistanceStep.md",
+  "sha256": "ece087e750c2321e36f19fd50b30c055274f8800cdfba9465cff1d9a144d2996",
+  "summary": "Robinson-Foulds and branch-score distance between two trees.",
+  "sections": [
+   "overview",
+   "tree-topology-distance",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "tree-topology-distance": "# Tree topology distance",
+   "purpose": "## Purpose\n\n> Robinson-Foulds and branch-score distance between two trees.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `phylo_tree_distance`.\nInput count: `2`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/phylo_tree_distance.py` (`PhylotreeDistanceStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| node_dim | string | False | \"node\" | Name of the node axis in both input trees. |\n| field_dim | string | False | \"field\" | Name of the field axis in both input trees. |\n| statistic_dim | string | False | \"statistic\" | Name of the statistic axis in the output. |\n| output | string | False | \"tree_distance\" | Name of the output form. |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"dims\": [\n        {\n          \"param\": \"node_dim\",\n          \"default\": \"node\"\n        },\n        {\n          \"param\": \"field_dim\",\n          \"default\": \"field\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    },\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"dims\": [\n        {\n          \"param\": \"node_dim\",\n          \"default\": \"node\"\n        },\n        {\n          \"param\": \"field_dim\",\n          \"default\": \"field\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

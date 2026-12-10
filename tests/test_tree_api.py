@@ -74,7 +74,7 @@ def test_tree_lifecycle_and_receipt_delta(tmp_path):
 
         signed = event(private)
         response = client.post("/api/v1/receipts/delta", json={
-            "origin": OWNER, "sandbox_id": SANDBOX, "events": [signed]})
+            "origin": OWNER, "run_id": "run-r18", "events": [signed]})
         assert response.status_code == 200, response.text
         applied = response.json()
         assert applied["applied"] == 1
@@ -85,7 +85,7 @@ def test_tree_lifecycle_and_receipt_delta(tmp_path):
         tampered = dict(signed)
         tampered["state"] = "failed"
         response = client.post("/api/v1/receipts/delta", json={
-            "origin": OWNER, "sandbox_id": SANDBOX, "events": [tampered]})
+            "origin": OWNER, "run_id": "run-r18", "events": [tampered]})
         assert response.status_code == 409
         assert response.json()["code"] == "receipt_signature_invalid"
 

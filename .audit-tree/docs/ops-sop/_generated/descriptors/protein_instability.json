@@ -1,0 +1,176 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "protein_instability",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.protein_instability:ProteinInstabilityStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "7a75011db1a2a90cb01602d453756362b2f88af9bfbdfddda07361e352441eec",
+  "title": "Protein instability index",
+  "description": "Computes the Guruprasad 1990 instability index (values above 40 indicate instability).",
+  "documentation": {
+   "path": "protein_instability.ProteinInstabilityStep.md",
+   "sha256": "1d8e270c0af6810aee06385ed811d75201722320882b3b534b5a3015335b5fcb",
+   "summary": "Guruprasad instability index of protein sequences.",
+   "sections": [
+    "overview",
+    "protein-instability-index",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Proteomics",
+  "parameters_schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "sequence_dim": {
+     "type": "string",
+     "default": "sequence",
+     "minLength": 1,
+     "description": "Dimension holding protein labels."
+    },
+    "position_dim": {
+     "type": "string",
+     "default": "position",
+     "minLength": 1,
+     "description": "Dimension holding residue positions."
+    },
+    "statistic_dim": {
+     "type": "string",
+     "default": "statistic",
+     "minLength": 1,
+     "description": "Name of the statistic dimension in the output."
+    },
+    "stable_cutoff": {
+     "type": "number",
+     "default": 40.0,
+     "exclusiveMinimum": 0,
+     "description": "Instability index at or below which a protein is called stable."
+    },
+    "output": {
+     "type": "string",
+     "default": "instability",
+     "minLength": 1,
+     "description": "Name of the output Form."
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": false,
+     "info": {},
+     "dims": [],
+     "labels": [],
+     "parallel": []
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": false,
+     "axis_info_open": false,
+     "info": {
+      "missing_code": {
+       "type": [
+        "number",
+        "null"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "7a75011db1a2a90cb01602d453756362b2f88af9bfbdfddda07361e352441eec"
+  }
+ },
+ "documentation": {
+  "path": "protein_instability.ProteinInstabilityStep.md",
+  "sha256": "1d8e270c0af6810aee06385ed811d75201722320882b3b534b5a3015335b5fcb",
+  "summary": "Guruprasad instability index of protein sequences.",
+  "sections": [
+   "overview",
+   "protein-instability-index",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "protein-instability-index": "# Protein instability index",
+   "purpose": "## Purpose\n\n> Guruprasad instability index of protein sequences.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `protein_instability`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/protein_instability.py` (`ProteinInstabilityStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| sequence_dim | string | False | \"sequence\" | Dimension holding protein labels. |\n| position_dim | string | False | \"position\" | Dimension holding residue positions. |\n| statistic_dim | string | False | \"statistic\" | Name of the statistic dimension in the output. |\n| stable_cutoff | number | False | 40.0 | Instability index at or below which a protein is called stable. |\n| output | string | False | \"instability\" | Name of the output Form. |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": false,\n      \"info\": {},\n      \"dims\": [],\n      \"labels\": [],\n      \"parallel\": []\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": false,\n      \"axis_info_open\": false,\n      \"info\": {\n        \"missing_code\": {\n          \"type\": [\n            \"number\",\n            \"null\"\n          ]\n        }\n      }\n    }\n  }\n}\n```"
+  }
+ }
+}

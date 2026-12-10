@@ -349,7 +349,7 @@ next contact. If the holder is gone, the application writes `superseded` instead
 The fixed root owns a machine identity and an install identity:
 `machine_id` is generated when the fixed root is created and survives reinstalls;
 `install_uuid` is generated per tree install. The tree fingerprint is
-`tree_fp = "tf-" + sha256(machine_id + install_uuid)[:32]`, stored in the tree's
+`tree_fp = "tf-" + sha256("tree-v1\n" + machine_id + "\n" + install_uuid)[:32]`, stored in the tree's
 `installation.json` and in `<fixed-root>/trees.json`. `tree_fp` is the only identity: there
 is no separate machine fingerprint, application fingerprint or session fingerprint. Because
 `install_uuid` is per install, two installs of the same version on the same machine are
@@ -358,10 +358,11 @@ distinct trees with distinct `tree_fp`s.
 `trees.json` is the registry and the lookup authority:
 
 ```
-{schema:"operon-trees/1", host_id, trees:[{tree_fp, path, version, state,
+{schema:"operon-trees/1", host_id, fixed_root, machine_id,
+ trees:{<tree_fp>:{tree_fp, path, version, state,
   capabilities:{platforms:[], interpreters:[], dependencies:[], resources:[],
                 node_ids:[], headroom:[free_cpu, free_mem_mb, max_parallel]},
-  public_key_b64, exposed_port, updated_at, last_used_at}]}
+  public_key_b64, exposed_port, updated_at, last_used_at}}}
 ```
 
 `state` is `active`, `retired`, `revoked` or `unregistered`. A tree publishes its

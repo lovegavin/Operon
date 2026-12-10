@@ -22,7 +22,7 @@ def _event(sandbox="sbx-1", state="started"):
     }
 
 
-def test_append_chains_and_filters_by_sandbox(tmp_path):
+def test_append_chains_and_streams_the_run(tmp_path):
     key = Ed25519PrivateKey.generate()
     history = RunHistory(tmp_path)
     first = history.append("run-1", _event("sbx-1"), key)
@@ -33,8 +33,7 @@ def test_append_chains_and_filters_by_sandbox(tmp_path):
     assert events[1]["prev_sha256"] == first["sha256"]
     for item in events:
         verify_event(item, key.public_key())
-    stream = history.stream("run-1", "sbx-1")
-    assert [item["sandbox_id"] for item in stream] == ["sbx-1"]
+    assert len(history.stream("run-1")) == 2
     assert history.runs() == ["run-1"]
 
 
@@ -61,8 +60,9 @@ def test_unknown_key_is_rejected(tmp_path):
         verify_event(record, other.public_key())
 
 
-def test_unknown_sandbox_filters_to_empty(tmp_path):
+def test_stream_is_scoped_to_its_own_run(tmp_path):
     key = Ed25519PrivateKey.generate()
     history = RunHistory(tmp_path)
     history.append("run-1", _event("sbx-1"), key)
-    assert executor_stream(history.events("run-1"), "sbx-2") == []
+    assert len(executor_stream(history.events("run-1"))) == 1
+    assert executor_stream(history.events("run-2")) == []

@@ -1,0 +1,170 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "correlation",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.correlation:CorrelationStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "c82d53c73e5292a8e9f0b8c9819deffea83bc26f1ba4db0c1198c43020518dd6",
+  "title": "Correlation",
+  "description": "Pairwise correlation matrix along one axis.",
+  "documentation": {
+   "path": "correlation.CorrelationStep.md",
+   "sha256": "691ecb7b9f559194979412e13879c7ea0ec3bf9d5bc00d4acb25de6760171f3d",
+   "summary": "Pairwise correlation matrix along one axis of a form.  For every pair of positions along ``dim``, computes the correlation of their values across the other axes. The output is a square form with the same labels on both axes.  This is the natural companion of ``distance_matrix``. Where ``distance_matrix`` measures dissimilarity, this measures similarity. Both are useful for sample QC, feature clustering, co-expression analysis, and as input to a heatmap.  Output dims ----------- dims = [dim, f\"{d",
+   "sections": [
+    "overview",
+    "correlation",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "统计分析",
+  "icon": "Intersect",
+  "parameters_schema": {
+   "type": "object",
+   "properties": {
+    "dim": {
+     "type": "string",
+     "minLength": 1
+    },
+    "metric": {
+     "type": "string",
+     "enum": [
+      "pearson",
+      "spearman",
+      "kendall",
+      "cosine",
+      "jaccard",
+      "overlap"
+     ],
+     "default": "pearson"
+    },
+    "min_valid": {
+     "type": "integer",
+     "minimum": 2,
+     "default": 3
+    },
+    "max_positions": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1,
+     "default": null
+    }
+   },
+   "additionalProperties": false
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {},
+     "dims": [
+      {
+       "param": "dim",
+       "default": null
+      }
+     ],
+     "labels": [],
+     "parallel": []
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "inputs_arity": "*",
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1c5384ad6a438b66e5bfa1839715015fdbd6d66a19a7074ecc30469b8addfc9b",
+   "package": "operon-microbiome",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "c82d53c73e5292a8e9f0b8c9819deffea83bc26f1ba4db0c1198c43020518dd6"
+  }
+ },
+ "documentation": {
+  "path": "correlation.CorrelationStep.md",
+  "sha256": "691ecb7b9f559194979412e13879c7ea0ec3bf9d5bc00d4acb25de6760171f3d",
+  "summary": "Pairwise correlation matrix along one axis of a form.  For every pair of positions along ``dim``, computes the correlation of their values across the other axes. The output is a square form with the same labels on both axes.  This is the natural companion of ``distance_matrix``. Where ``distance_matrix`` measures dissimilarity, this measures similarity. Both are useful for sample QC, feature clustering, co-expression analysis, and as input to a heatmap.  Output dims ----------- dims = [dim, f\"{d",
+  "sections": [
+   "overview",
+   "correlation",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "correlation": "# Correlation",
+   "purpose": "## Purpose\n\n> Pairwise correlation matrix along one axis of a form.\n>\n> For every pair of positions along ``dim``, computes the correlation\n> of their values across the other axes. The output is a square form\n> with the same labels on both axes.\n>\n> This is the natural companion of ``distance_matrix``. Where\n> ``distance_matrix`` measures dissimilarity, this measures\n> similarity. Both are useful for sample QC, feature clustering,\n> co-expression analysis, and as input to a heatmap.\n>\n> Output dims\n> -----------\n>     dims = [dim, f\"{dim}_b\"]\n>\n> Both axes carry the same labels, in the same order. ``form.data[i, j]``\n> is the correlation between position ``i`` and position ``j``.\n>\n> Metrics\n> -------\n>     pearson       Pearson product-moment correlation (default)\n>     spearman      Spearman rank correlation\n>     kendall       Kendall's tau\n>     cosine        cosine similarity (dot product of normalized rows)\n>     jaccard       Jaccard similarity on binarized (>0) values\n>     overlap       overlap coefficient |A and B| / min(|A|, |B|),\n>                   on binarized (>0) values\n>\n> Missing values\n> --------------\n> Missing cells are handled pairwise: for each pair (i, j), only\n> positions where both i and j are valid contribute to the\n> correlation. This matches the standard treatment of missing data in\n> correlation matrices.\n>\n> Size guard\n> ----------\n> The output is a dense ``n x n`` matrix. The memory planner accounts for its\n> quadratic allocation. An optional ``max_positions`` adds a count limit;\n> the default is None, leaving admission to the configured memory budget.\n>\n> Params:\n>     dim            : axis to compute correlations along (required)\n>     metric         : metric name (default \"pearson\")\n>     min_valid      : minimum number of valid positions per pair\n>                      (default 3)\n>     max_positions  : refuse if dim has more positions than this\n>                      (default None; governed by the memory budget)\n>     output         : context key for the result (default: step name)\n>\n> Pairwise correlation matrix along one axis.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `correlation`.\nInput count: `1`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/correlation.py` (`CorrelationStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| dim | string | False | — |  |\n| metric | string | False | \"pearson\" |  |\n| min_valid | integer | False | 3 |  |\n| max_positions | ['integer', 'null'] | False | null |  |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {},\n      \"dims\": [\n        {\n          \"param\": \"dim\",\n          \"default\": null\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": []\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

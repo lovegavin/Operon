@@ -1,0 +1,223 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "minibinder_interface",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.minibinder_interface:MinibinderInterfaceStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "831241eef19c09d9e9e0be5fce2782088ccb0b9326fd31094b0eac7093d3f561",
+  "title": "Minibinder interface residues",
+  "description": "Count target residues within a heavy-atom distance cutoff of each binder residue and report the closest approach.  With two inputs the first form locates the reference complex and the second is a [design, atom, field] stack of designed complexes.",
+  "documentation": {
+   "path": "minibinder_interface.MinibinderInterfaceStep.md",
+   "sha256": "1ce05c5ceaa4013bbca1e95f8bb816a9e860b557871a52d8d9be0a38a77fe13c",
+   "summary": "Interface metrics for binder–receptor complexes.",
+   "sections": [
+    "minibinder_interface",
+    "accepted-input-shapes-inputs_arity",
+    "output",
+    "parameters",
+    "pitfalls"
+   ],
+   "status": "authored",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Machine Learning",
+  "icon": "Intersect",
+  "parameters_schema": {
+   "type": "object",
+   "properties": {
+    "atom_dim": {
+     "type": "string",
+     "default": "atom",
+     "title": "原子维度",
+     "x-ui-group": "basic",
+     "x-ui-order": 0
+    },
+    "field_dim": {
+     "type": "string",
+     "default": "field",
+     "title": "字段维度",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "residue_dim": {
+     "type": "string",
+     "default": "residue",
+     "title": "残基维度",
+     "x-ui-group": "basic",
+     "x-ui-order": 20
+    },
+    "design_dim": {
+     "type": "string",
+     "default": "design",
+     "title": "设计维度",
+     "description": "Axis name of the design axis on a 3-D design stack and on the 3-D output.",
+     "x-ui-group": "basic",
+     "x-ui-order": 25
+    },
+    "binder_chains": {
+     "type": "string",
+     "default": "A",
+     "title": "Binder 链",
+     "description": "Comma separated chain identifiers designed as the binder.",
+     "x-ui-group": "basic",
+     "x-ui-order": 30
+    },
+    "binder_chain": {
+     "type": "string",
+     "default": "",
+     "title": "Binder 链（单数别名）",
+     "description": "Singular alias for 'binder_chains'. Used only when 'binder_chains' is empty or still at its default 'A'.",
+     "x-ui-group": "basic",
+     "x-ui-order": 35
+    },
+    "target_chains": {
+     "type": "string",
+     "default": "",
+     "title": "Target 链",
+     "description": "Empty means every chain that is not a binder chain.",
+     "x-ui-group": "basic",
+     "x-ui-order": 40
+    },
+    "target_chain": {
+     "type": "string",
+     "default": "",
+     "title": "Target 链（单数别名）",
+     "description": "Singular alias for 'target_chains'. Used only when 'target_chains' is empty.",
+     "x-ui-group": "basic",
+     "x-ui-order": 45
+    },
+    "cutoff": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "default": 5.0,
+     "title": "接触半径 (Å)",
+     "description": "Heavy-atom distance cutoff used to define an interface contact.",
+     "x-ui-group": "basic",
+     "x-ui-order": 50
+    },
+    "min_contacts": {
+     "type": "integer",
+     "minimum": 1,
+     "default": 1,
+     "title": "最少接触残基数",
+     "x-ui-group": "advanced",
+     "x-ui-order": 60
+    },
+    "exclude_resnames": {
+     "type": "string",
+     "default": "HOH,WAT",
+     "title": "排除残基名",
+     "description": "Comma separated residue names ignored as solvent.",
+     "x-ui-group": "advanced",
+     "x-ui-order": 70
+    },
+    "output": {
+     "type": "string",
+     "title": "输出名称",
+     "x-ui-group": "basic",
+     "x-ui-order": 80
+    }
+   },
+   "additionalProperties": false
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {
+      "encoders": {
+       "type": "object",
+       "optional": true
+      }
+     },
+     "labels": [],
+     "parallel": []
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "dependencies": [
+   "numpy>=1.24",
+   "scipy>=1.10"
+  ],
+  "dependency_imports": [
+   "numpy",
+   "scipy"
+  ],
+  "inputs_arity": "*",
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "831241eef19c09d9e9e0be5fce2782088ccb0b9326fd31094b0eac7093d3f561"
+  }
+ },
+ "documentation": {
+  "path": "minibinder_interface.MinibinderInterfaceStep.md",
+  "sha256": "1ce05c5ceaa4013bbca1e95f8bb816a9e860b557871a52d8d9be0a38a77fe13c",
+  "summary": "Interface metrics for binder–receptor complexes.",
+  "sections": [
+   "minibinder_interface",
+   "accepted-input-shapes-inputs_arity",
+   "output",
+   "parameters",
+   "pitfalls",
+   "contracts"
+  ],
+  "status": "authored",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "minibinder_interface": "# minibinder_interface\n\nInterface metrics for binder–receptor complexes.",
+   "accepted-input-shapes-inputs_arity": "## Accepted input shapes (`inputs_arity: '*'`)\n\n* **1 input** — one complex form → one metric row.\n* **2 inputs** — `(reference, design stack)` pair.\n* **N inputs (N > 2)** — one complex form per fold; the operator computes each\n  pair independently and returns `[design, statistic]`.",
+   "output": "## Output\n\n`[design, statistic]` with 3 columns: interface residues, atom contacts,\nminimum distance (Å). `info` carries `complex_interfaces`, `n_designs`,\n`complex_interface_min_distance_angstrom`, `complex_interface_residues`.",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| atom_dim | string | False | \"atom\" | 原子维度 |\n| field_dim | string | False | \"field\" | 字段维度 |\n| residue_dim | string | False | \"residue\" | 残基维度 |\n| design_dim | string | False | \"design\" | Axis name of the design axis on a 3-D design stack and on the 3-D output. |\n| binder_chains | string | False | \"A\" | Comma separated chain identifiers designed as the binder. |\n| binder_chain | string | False | \"\" | Singular alias for 'binder_chains'. Used only when 'binder_chains' is empty or still at its default 'A'. |\n| target_chains | string | False | \"\" | Empty means every chain that is not a binder chain. |\n| target_chain | string | False | \"\" | Singular alias for 'target_chains'. Used only when 'target_chains' is empty. |\n| cutoff | number | False | 5.0 | Heavy-atom distance cutoff used to define an interface contact. |\n| min_contacts | integer | False | 1 | 最少接触残基数 |\n| exclude_resnames | string | False | \"HOH,WAT\" | Comma separated residue names ignored as solvent. |\n| output | string | False | — | 输出名称 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "pitfalls": "## Pitfalls\n\n1. Before the N-fold branch existed, wiring 8 folds failed with\n   `expected one structure form or a (reference, design stack) pair, got 8 inputs`.\n2. The N-fold branch must set `self._export_data`, otherwise the job dies at\n   export with `'MinibinderInterfaceStep' object has no attribute '_export_data'`.\n   Unit-test the export path, not only the arithmetic.\n3. Chain ids here are the chain labels of the **complex** (AF2 gives `A` for the\n   binder when two sequences are folded together), not the design's source chain.\n4. A minimum distance below ~2 Å means atom interpenetration: report it as a\n   geometry failure even when ipTM is high.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {\n        \"encoders\": {\n          \"type\": \"object\",\n          \"optional\": true\n        }\n      },\n      \"labels\": [],\n      \"parallel\": []\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}

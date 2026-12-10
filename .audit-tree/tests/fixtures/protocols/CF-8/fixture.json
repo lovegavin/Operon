@@ -1,0 +1,9 @@
+{
+  "id": "CF-8",
+  "guard": "CF-8",
+  "scenario": "asset-pollution-pth",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": "protocol:asset_untrusted_content",
+  "milestone": "M1",
+  "assert_no_partial": true
+}

@@ -1,0 +1,57 @@
+name: Release gate (published assets)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to download and verify (for example v5.12.57)
+        required: true
+      version:
+        description: Expected application version (defaults to the tag without the v prefix)
+        required: false
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  windows-gate:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Resolve inputs
+        id: resolve
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          $version = "${{ inputs.version }}"
+          if (-not $version) { $version = $tag.TrimStart('v') }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Install test dependencies
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check pytest
+      - name: Verify the published assets and run one clean install
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          python scripts/release_gate.py `
+            --version "${{ steps.resolve.outputs.version }}" `
+            --tag "${{ steps.resolve.outputs.tag }}" `
+            --workdir "$env:RUNNER_TEMP/operon-gate" `
+            --port 49757 `
+            --json "release-gate-${{ steps.resolve.outputs.tag }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-gate-evidence
+          path: |
+            release-gate-*.json
+            ${{ runner.temp }}/operon-gate/server.log

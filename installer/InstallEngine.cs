@@ -1742,6 +1742,8 @@ internal sealed class InstallEngine
             ["payload_sha256"] = spec.Sha256,
             ["install_uuid"] = installUuid,
             ["app_root"] = Path.Combine(root, relative),
+            ["path"] = Path.Combine(root, relative),
+            ["public_key_b64"] = "",
             ["state"] = "active",
             ["installed_at"] = stamp,
             ["last_used_at"] = stamp,

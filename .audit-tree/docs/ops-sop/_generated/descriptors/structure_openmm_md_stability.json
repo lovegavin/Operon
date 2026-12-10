@@ -1,0 +1,281 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "structure_openmm_md_stability",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.structure_openmm_md_stability:StructureOpenmmMdStabilityStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "30a1faeac247bd80ba8d783b9bd2f864af534b0749a2b341116544fd944e4c7b",
+  "title": "OpenMM 短程分子动力学稳定性",
+  "description": "Minimise an implicit-solvent system with OpenMM and run a short Langevin trajectory, reporting temperature, potential energy, RMSD and radius of gyration per sampled frame.",
+  "documentation": {
+   "path": "structure_openmm_md_stability.StructureOpenmmMdStabilityStep.md",
+   "sha256": "15f71f37276c09adaf85ad0ca036b08382235b89dfee18a52d2534508de4cee0",
+   "summary": "用 OpenMM 对隐式溶剂体系做能量最小化 + 短程 Langevin 动力学，按采样间隔输出每一帧的温度、势能、RMSD 与回旋半径（radius of gyration），并给出漂移汇总。",
+   "sections": [
+    "openmm-短程-md-稳定性-structure_openmm_md_stability",
+    "inputs",
+    "outputs",
+    "parameters",
+    "notes"
+   ],
+   "status": "authored",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Structure",
+  "icon": "Waves",
+  "parameters_schema": {
+   "$schema": "http://json-schema.org/draft-2020-12/schema",
+   "type": "object",
+   "additionalProperties": false,
+   "title": "OpenMM 短程分子动力学稳定性参数",
+   "properties": {
+    "atom_dim": {
+     "title": "原子维度名",
+     "type": "string",
+     "default": "atom",
+     "x-ui-group": "输入",
+     "x-ui-order": 1
+    },
+    "field_dim": {
+     "title": "字段维度名",
+     "type": "string",
+     "default": "field",
+     "x-ui-group": "输入",
+     "x-ui-order": 2
+    },
+    "ph": {
+     "title": "质子化 pH",
+     "type": "number",
+     "default": 7.0,
+     "minimum": 0.0,
+     "maximum": 14.0,
+     "x-ui-group": "体系",
+     "x-ui-order": 3
+    },
+    "temperature": {
+     "title": "温度 (K)",
+     "type": "number",
+     "default": 300.0,
+     "minimum": 250.0,
+     "maximum": 450.0,
+     "x-ui-group": "积分",
+     "x-ui-order": 4
+    },
+    "friction": {
+     "title": "Langevin 摩擦系数 (1/ps)",
+     "type": "number",
+     "default": 1.0,
+     "minimum": 0.1,
+     "maximum": 50.0,
+     "x-ui-group": "积分",
+     "x-ui-order": 5
+    },
+    "step_size_fs": {
+     "title": "步长 (fs)",
+     "type": "number",
+     "default": 2.0,
+     "minimum": 0.5,
+     "maximum": 4.0,
+     "x-ui-group": "积分",
+     "x-ui-order": 6
+    },
+    "steps": {
+     "title": "积分步数",
+     "type": "integer",
+     "default": 500,
+     "minimum": 10,
+     "maximum": 200000,
+     "x-ui-group": "积分",
+     "x-ui-order": 7
+    },
+    "sample_every": {
+     "title": "采样间隔 (步)",
+     "type": "integer",
+     "default": 50,
+     "minimum": 1,
+     "maximum": 10000,
+     "x-ui-group": "积分",
+     "x-ui-order": 8
+    },
+    "minimize_iterations": {
+     "title": "能量最小化迭代上限",
+     "type": "integer",
+     "default": 500,
+     "minimum": 0,
+     "maximum": 100000,
+     "x-ui-group": "积分",
+     "x-ui-order": 9
+    },
+    "seed": {
+     "title": "随机种子",
+     "type": "integer",
+     "default": 0,
+     "minimum": 0,
+     "maximum": 1000000,
+     "x-ui-group": "积分",
+     "x-ui-order": 10
+    },
+    "platform": {
+     "title": "计算平台",
+     "type": "string",
+     "default": "auto",
+     "enum": [
+      "auto",
+      "CUDA",
+      "OpenCL",
+      "CPU",
+      "Reference"
+     ],
+     "x-ui-group": "平台",
+     "x-ui-order": 1
+    },
+    "threads": {
+     "title": "CPU 线程数（0 表示按配额自动）",
+     "type": "integer",
+     "default": 0,
+     "minimum": 0,
+     "maximum": 256,
+     "x-ui-group": "平台",
+     "x-ui-order": 2
+    },
+    "forcefield": {
+     "title": "力场文件（逗号分隔）",
+     "type": "string",
+     "default": "amber14-all.xml,implicit/gbn2.xml",
+     "x-ui-group": "体系",
+     "x-ui-order": 11
+    },
+    "frame_dim": {
+     "title": "帧维度名",
+     "type": "string",
+     "default": "frame",
+     "x-ui-group": "输出",
+     "x-ui-order": 12
+    },
+    "output": {
+     "title": "输出参数名",
+     "type": "string",
+     "default": "frames",
+     "x-ui-group": "输出",
+     "x-ui-order": 13
+    },
+    "remove_water": {
+     "title": "去除水分子",
+     "type": "boolean",
+     "default": true,
+     "x-ui-group": "体系",
+     "x-ui-order": 12
+    },
+    "equilibrate_steps": {
+     "title": "预平衡步数",
+     "type": "integer",
+     "default": 500,
+     "minimum": 0,
+     "maximum": 100000,
+     "x-ui-group": "积分",
+     "x-ui-order": 9
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "dims": [
+      {
+       "param": "atom_dim"
+      },
+      {
+       "param": "field_dim"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": false
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "environment": "openmm81",
+   "estimate": "estimate_memory"
+  },
+  "dependencies": [
+   "numpy==1.26.4",
+   "openmm==8.1.1"
+  ],
+  "dependency_imports": [
+   "openmm"
+  ],
+  "inputs_arity": 1,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "30a1faeac247bd80ba8d783b9bd2f864af534b0749a2b341116544fd944e4c7b"
+  }
+ },
+ "documentation": {
+  "path": "structure_openmm_md_stability.StructureOpenmmMdStabilityStep.md",
+  "sha256": "15f71f37276c09adaf85ad0ca036b08382235b89dfee18a52d2534508de4cee0",
+  "summary": "用 OpenMM 对隐式溶剂体系做能量最小化 + 短程 Langevin 动力学，按采样间隔输出每一帧的温度、势能、RMSD 与回旋半径（radius of gyration），并给出漂移汇总。",
+  "sections": [
+   "openmm-短程-md-稳定性-structure_openmm_md_stability",
+   "inputs",
+   "outputs",
+   "parameters",
+   "notes",
+   "contracts"
+  ],
+  "status": "authored",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "openmm-短程-md-稳定性-structure_openmm_md_stability": "# OpenMM 短程 MD 稳定性（structure_openmm_md_stability）\n\n用 OpenMM 对隐式溶剂体系做能量最小化 + 短程 Langevin 动力学，按采样间隔输出每一帧的温度、势能、RMSD 与回旋半径（radius of gyration），并给出漂移汇总。",
+   "inputs": "## Inputs\n\n| 名称 | 类型/维度 | 必填 | 说明 |\n| --- | --- | --- | --- |\n| `inputs[0]` | 2-D numeric Form，dims 为 `atom_dim` × `field_dim`（默认 `atom` × `field`） | 是 | 唯一输入端口（`inputs_arity = 1`）。每行一个原子，必须含按名查找的 8 个字段列：`x`、`y`、`z`、`residue_number`、`resname`、`chain`、`atom_name`、`element`；缺列时报 `the structure form has no ... column(s)`。 |\n\n默认会先丢弃水分子（`resname` 为 `HOH`/`WAT`/`DOD` 的行），再交给 PDBFixer 补残基、补原子、按 pH 补氢。",
+   "outputs": "## Outputs\n\n| 名称 | 类型/维度 | 说明 |\n| --- | --- | --- |\n| `output`（参数 `output` 可改名，默认 `frames`） | ndim = 2 的 numeric Form，dims 为 `frame` × `statistic` | **每采样帧一行**：`frame` 维标签为 `frame0`、`frame1`…；`statistic` 维固定 5 列：`time_ps`、`temperature_k`、`potential_energy_kj`、`rmsd_angstrom`、`radius_of_gyration_angstrom`。 |\n\n行数：第 0 帧（平衡后、生产前）1 行，之后每 `sample_every` 步 1 行，末尾若不足一个间隔再补 1 行；默认 `steps=500`、`sample_every=50` 时共 11 行。\n\n单位与含义：`time_ps` 为生产段累计时间（ps）；`temperature_k` 由动能按自由度反算（K）；`potential_energy_kj` 为势能（kJ/mol）；`rmsd_angstrom` 为对**平衡后第 0 帧**的 Kabsch 拟合 RMSD（Å，故第 0 行恒为 0）；`radius_of_gyration_angstrom` 为回旋半径（Å）。\n\n输出中没有逐原子坐标、没有轨迹文件、没有能量分项（键角/二面角/静电各自贡献）；这些只能通过其他算子（如 `structure_openmm_energy`）获得。结构为空时抛 `the structure form is empty`，轨迹发散时抛 `the trajectory diverged ...`，不会返回空表。",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| atom_dim | string | False | \"atom\" | 原子维度名 |\n| field_dim | string | False | \"field\" | 字段维度名 |\n| ph | number | False | 7.0 | 质子化 pH |\n| temperature | number | False | 300.0 | 温度 (K) |\n| friction | number | False | 1.0 | Langevin 摩擦系数 (1/ps) |\n| step_size_fs | number | False | 2.0 | 步长 (fs) |\n| steps | integer | False | 500 | 积分步数 |\n| sample_every | integer | False | 50 | 采样间隔 (步) |\n| minimize_iterations | integer | False | 500 | 能量最小化迭代上限 |\n| seed | integer | False | 0 | 随机种子 |\n| platform | string | False | \"auto\" | 计算平台 |\n| threads | integer | False | 0 | CPU 线程数（0 表示按配额自动） |\n| forcefield | string | False | \"amber14-all.xml,implicit/gbn2.xml\" | 力场文件（逗号分隔） |\n| frame_dim | string | False | \"frame\" | 帧维度名 |\n| output | string | False | \"frames\" | 输出参数名 |\n| remove_water | boolean | False | true | 去除水分子 |\n| equilibrate_steps | integer | False | 500 | 预平衡步数 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "notes": "## Notes\n\n- **RMSD 的参考帧不是输入结构**：参考坐标取自“能量最小化 + `equilibrate_steps` 预平衡之后”的第 0 帧，因此 `frame0` 的 RMSD 恒为 0，且 RMSD 只反映生产段的漂移，不能解读为“相对实验结构的偏差”。\n- **默认 1 ps 太短**：`steps=500`、`step_size_fs=2.0` 只有 1 ps 生产段，蛋白质在 1 ps 内几乎不动，`rmsd_final_angstrom` 往往只有零点几 Å、`rg_change_angstrom` 接近 0，这只说明“没有爆炸”，不能当作稳定性结论。做有意义的判断建议至少 ns 量级（如 `steps=500000`）并配合多次重复。\n- **长度单位混用**：本算子的 `rmsd_angstrom` 与 `radius_of_gyration_angstrom` 都是 **Å**；而同目录的 `structure_openmm_md_rmsf` 用 **nm**，两者不可直接拼接比较。\n- 温度是从动能反算的瞬时值（`2KE/(dof·R)`，`dof = 3N − 约束数`），会围绕目标温度涨落；`HBonds` 约束会减少自由度，若不考虑约束数，手算温度会对不上。\n- 力场组合是 `amber14-all.xml` + `implicit/gbn2.xml`（GBneck2 隐式溶剂，`NoCutoff` 无截断）；换力场文件请保持“蛋白力场 + 隐式溶剂”的写法，且列表用英文逗号分隔、不带空格更稳妥。\n- 体系在真空中没有周期性边界与显式水，界面/疏水效应被隐式模型近似；跨体系比较能量没有意义（势能不能直接比较）。\n- 轨迹发散（坐标或能量出现非有限值）会立刻报错并建议降低步长或温度；若最小化后仍有原子重叠，先把 `minimize_iterations` 调大。\n- 输出不含逐原子坐标，无法据此重绘构象；需要轨迹请另存（本算子不写轨迹文件）。",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"dims\": [\n        {\n          \"param\": \"atom_dim\"\n        },\n        {\n          \"param\": \"field_dim\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": false\n    }\n  }\n}\n```"
+  }
+ }
+}

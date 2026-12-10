@@ -1,0 +1,245 @@
+{
+ "descriptor": {
+  "protocol_version": 3,
+  "protocol_revision": "3.7",
+  "data_formats": {
+   "inputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    },
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ],
+   "outputs": [
+    {
+     "logical_type": "form",
+     "representations": [
+      "form"
+     ],
+     "metadata": {}
+    }
+   ]
+  },
+  "id": "structure_rmsd",
+  "version": "1.0.0",
+  "kind": "operator",
+  "entry_point": "src.task.step.steps.structure_rmsd:StructureRmsdStep",
+  "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+  "declaration_sha": "55daf6c3ba825f923770673e93cb00f7bf5abee76a16fb20b72c36fb914e63ed",
+  "title": "Structure RMSD",
+  "description": "Match atoms of a mobile and a reference PDB form by chain, residue number and atom name, fit the mobile structure with the Kabsch algorithm, and report the per-residue RMSD together with the global RMSD and the fitted rigid transform.",
+  "documentation": {
+   "path": "structure_rmsd.StructureRmsdStep.md",
+   "sha256": "1dbf912b9f04d3d371f2f744ec20517ff5dbcbfbd7093e19fc5c91fd39241717",
+   "summary": "Kabsch superposition and per-residue RMSD for two PDB forms.  Superpose two structures and report per-residue RMSD.",
+   "sections": [
+    "overview",
+    "structure-rmsd",
+    "purpose",
+    "inputs-and-outputs",
+    "parameter-guidance",
+    "interpretation",
+    "runtime-environment",
+    "limitations",
+    "examples",
+    "source"
+   ],
+   "status": "generated",
+   "minimum_sdk": "3.1.0"
+  },
+  "category": "Machine Learning",
+  "icon": "Ruler",
+  "parameters_schema": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "atom_dim": {
+     "type": "string",
+     "default": "atom",
+     "title": "原子维度",
+     "description": "PDB Form 的原子维度名称。",
+     "x-ui-group": "basic",
+     "x-ui-order": 0
+    },
+    "field_dim": {
+     "type": "string",
+     "default": "field",
+     "title": "字段维度",
+     "description": "PDB Form 的字段维度名称。",
+     "x-ui-group": "basic",
+     "x-ui-order": 10
+    },
+    "residue_dim": {
+     "type": "string",
+     "default": "residue",
+     "title": "残基维度",
+     "description": "输出中残基维度的名称。",
+     "x-ui-group": "basic",
+     "x-ui-order": 20
+    },
+    "atom_names": {
+     "type": "string",
+     "default": "",
+     "title": "参与拟合的原子名",
+     "description": "逗号分隔的原子名（如 CA,CB）；为空表示全部重原子。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 30
+    },
+    "fit_residues": {
+     "type": "string",
+     "default": "",
+     "title": "拟合残基范围",
+     "description": "仅用这些残基做叠合（如 A:1-20,B:5-10）；为空表示全部匹配原子。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 40
+    },
+    "min_rmsd": {
+     "type": "number",
+     "default": 0.0,
+     "minimum": 0.0,
+     "title": "最小 RMSD 过滤 (Å)",
+     "description": "只输出 RMSD 不低于该值的残基。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 50
+    },
+    "output": {
+     "type": "string",
+     "default": "rmsd",
+     "title": "输出名称",
+     "description": "写入上下文的 Form 名称。",
+     "x-ui-group": "advanced",
+     "x-ui-order": 60
+    }
+   }
+  },
+  "contracts": {
+   "version": 1,
+   "inputs": [
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {
+      "encoders": {
+       "type": "object",
+       "optional": true
+      }
+     },
+     "dims": [
+      {
+       "param": "atom_dim",
+       "default": "atom"
+      },
+      {
+       "param": "field_dim",
+       "default": "field"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    },
+    {
+     "version": 1,
+     "numeric": true,
+     "info": {
+      "encoders": {
+       "type": "object",
+       "optional": true
+      }
+     },
+     "dims": [
+      {
+       "param": "atom_dim",
+       "default": "atom"
+      },
+      {
+       "param": "field_dim",
+       "default": "field"
+      }
+     ],
+     "labels": [],
+     "parallel": [],
+     "ndim": 2
+    }
+   ],
+   "output": {
+    "mode": "declare",
+    "schema": {
+     "ndim": 2,
+     "numeric": true,
+     "info_open": true,
+     "axis_info_open": true
+    }
+   }
+  },
+  "resources": {
+   "memory_modes": [
+    "full"
+   ],
+   "supports_cuda": false,
+   "estimate": "estimate_memory",
+   "environment": "core"
+  },
+  "dependencies": [
+   "numpy>=1.24"
+  ],
+  "dependency_imports": [
+   "numpy"
+  ],
+  "inputs_arity": 2,
+  "outputs": [],
+  "output_parameter": "output",
+  "implementation": {
+   "version": "1.0.4",
+   "sha256": "1dd00d18f3e5db2e23156fcc63d86f61fccc8fecd128ec5ce7277cea106a1f28",
+   "package": "operon-core",
+   "code_sha": "2ba29b858123aa50bfa973ec490f70439974a8f87b11ba591cd91645fb222533",
+   "declaration_sha": "55daf6c3ba825f923770673e93cb00f7bf5abee76a16fb20b72c36fb914e63ed"
+  }
+ },
+ "documentation": {
+  "path": "structure_rmsd.StructureRmsdStep.md",
+  "sha256": "1dbf912b9f04d3d371f2f744ec20517ff5dbcbfbd7093e19fc5c91fd39241717",
+  "summary": "Kabsch superposition and per-residue RMSD for two PDB forms.  Superpose two structures and report per-residue RMSD.",
+  "sections": [
+   "overview",
+   "structure-rmsd",
+   "purpose",
+   "inputs-and-outputs",
+   "parameter-guidance",
+   "interpretation",
+   "runtime-environment",
+   "limitations",
+   "examples",
+   "source",
+   "parameters",
+   "contracts"
+  ],
+  "status": "generated",
+  "minimum_sdk": "3.1.0",
+  "available": true,
+  "content": {
+   "overview": "<!-- operon:generated -->",
+   "structure-rmsd": "# Structure RMSD",
+   "purpose": "## Purpose\n\n> Kabsch superposition and per-residue RMSD for two PDB forms.\n>\n> Superpose two structures and report per-residue RMSD.",
+   "inputs-and-outputs": "## Inputs and outputs\n\nKind: `operator`. Operator ID: `structure_rmsd`.\nInput count: `2`.\nRead the structured `contracts` section before connecting nodes. It includes\nthe accepted data types, dimension constraints and output propagation rule.",
+   "parameter-guidance": "## Parameter guidance\n\nThe adjacent parameter JSON owns defaults, valid choices, ranges and required\nfields. Request the generated `parameters` section and `parameters_schema` for\nthe exact interface; do not infer parameter names from prose.\nSaved routes keep their own parameter values independently of current defaults.",
+   "interpretation": "## Interpretation\n\nCheck output metadata and labels before downstream analysis. The declared output\ncontract describes the representation; it does not establish biological validity\nor statistical assumptions for a particular dataset.",
+   "runtime-environment": "## Runtime environment\n\nDeclared Python requirements: `numpy>=1.24`. Prepare them explicitly in the selected execution environment; registration and application startup do not install them.\n\nRuns in the shared Operon interpreter.",
+   "limitations": "## Limitations\n\nDeclared memory modes: full. Operon retains the existing planner, disk-backed\ninputs and emergency spill behavior; full-mode operators still require their\ndeclared working set. This generated reference has not been independently\nscientifically reviewed.",
+   "examples": "## Examples\n\nUse the registry to discover compatible Readers and validate a complete workflow\nbefore execution. This generated page does not claim an executable scientific\nexample. Add a tested example and replace this generated page with authored\nguidance when extending this operator.",
+   "source": "## Source\n\nImplementation: `src/task/step/steps/structure_rmsd.py` (`StructureRmsdStep`).",
+   "parameters": "## Parameters\n\n| Name | Type | Required | Default | Description |\n| --- | --- | --- | --- | --- |\n| atom_dim | string | False | \"atom\" | PDB Form 的原子维度名称。 |\n| field_dim | string | False | \"field\" | PDB Form 的字段维度名称。 |\n| residue_dim | string | False | \"residue\" | 输出中残基维度的名称。 |\n| atom_names | string | False | \"\" | 逗号分隔的原子名（如 CA,CB）；为空表示全部重原子。 |\n| fit_residues | string | False | \"\" | 仅用这些残基做叠合（如 A:1-20,B:5-10）；为空表示全部匹配原子。 |\n| min_rmsd | number | False | 0.0 | 只输出 RMSD 不低于该值的残基。 |\n| output | string | False | \"rmsd\" | 写入上下文的 Form 名称。 |\n\nUse the structured `parameters_schema` for exact ranges, choices and nested constraints.\nSaved workflows keep their own frozen parameter values; changing defaults does not change them.",
+   "contracts": "## Contracts\n\n```json\n{\n  \"version\": 1,\n  \"inputs\": [\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {\n        \"encoders\": {\n          \"type\": \"object\",\n          \"optional\": true\n        }\n      },\n      \"dims\": [\n        {\n          \"param\": \"atom_dim\",\n          \"default\": \"atom\"\n        },\n        {\n          \"param\": \"field_dim\",\n          \"default\": \"field\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    },\n    {\n      \"version\": 1,\n      \"numeric\": true,\n      \"info\": {\n        \"encoders\": {\n          \"type\": \"object\",\n          \"optional\": true\n        }\n      },\n      \"dims\": [\n        {\n          \"param\": \"atom_dim\",\n          \"default\": \"atom\"\n        },\n        {\n          \"param\": \"field_dim\",\n          \"default\": \"field\"\n        }\n      ],\n      \"labels\": [],\n      \"parallel\": [],\n      \"ndim\": 2\n    }\n  ],\n  \"output\": {\n    \"mode\": \"declare\",\n    \"schema\": {\n      \"ndim\": 2,\n      \"numeric\": true,\n      \"info_open\": true,\n      \"axis_info_open\": true\n    }\n  }\n}\n```"
+  }
+ }
+}
