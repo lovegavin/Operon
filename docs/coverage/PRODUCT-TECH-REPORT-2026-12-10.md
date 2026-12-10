@@ -15,148 +15,124 @@
 
 # 第一编 算子库
 
-## 1. 规模实测
+## 1. 算子协议（作者视角，先读这节）
 
-```text
-library/seed/operator_index.json   1073 条算子索引
-library/seed/reader_index.json      108 条 Reader 索引
-library/seed/src/task/step/steps    1079 个 *.md、1079 个 *.parameters.json、1238 个 *.py
-library/seed/src/reader/readers     111 个 *.md、120 个 *.py
-library/seed/routes                 79 个模板目录（79 `route.json`、74 `parameters.json`、39 `meta.json`；79 个 `task.yaml` 是 YAML，另有 55 个 README）
-library/seed/operon/environments.json          20 个命名环境
-library/seed/operon/builtin_packages.json      7 个内置包（protocol_version 3）
-```
+一句话：**一个算子 = 一个 Python 文件 + 一份参数 JSON + 一份 Markdown**，三件同名放在算子目录里；实现 `run(ctx, inputs)`，类里的 `definition` 必须是字面量。没有 manifest、没有注册表要手写、没有额外 SDK 要安装。
 
-索引条数（1073/108）、Markdown 数（1079/111）和源文件数（1238/120）不是同一个口径：索引只收录对外发布的算子/Reader；源码目录还包含若干 `_` 前缀公共模块（如 `_stats21_common.py`、`_bam_common.py`、`_table_common.py`）以及同一实现的多份文档。报告后续凡引用“算子数”均指索引口径（1073），Reader 指 108。
+### 1.1 必须遵守的 6 条
 
-索引按类别分布（`operator_index.json`，43 类，最多 15 类）：
+1. **三个文件放同一目录**：实现 `<id>.py`、参数文件（由类里的 `parameters_file` 指定，通常 `acf.parameters.json`；一个文件多个类时用 `acf.AcfStep.parameters.json` 区分）、文档 `<id>.<Class>.md`。一个类对应一份参数文件；同文件多类时参数文件必须各自独立。
+2. **类继承 `Step`**，给出 `definition` 字面量；至少包含 `id`、`version`、`kind`（operator/reader）、`title`、`category`、`contracts.inputs`、`contracts.output`。字面量意味着不能写 `title=make_title()` 这类运行时计算。
+3. **`run(self, ctx, inputs) -> None` 是唯一执行入口**。参数从 `ctx.step_params` 读，产物通过 `ctx` 的方法登记；不在模块级做 I/O 或副作用，服务进程也不会 import 你的实现再执行。
+4. **参数文件是 JSON Schema**（`additionalProperties: false`），可带 `x-ui-group`/`x-ui-order` 让 Inspector 分组排序；已保存的工作流保留自己的参数值，升级默认值不会静默改写旧工作流。
+5. **受控报错用 `StepError`**（Reader 用 `ReaderError`）；不要 `print`、不要 `sys.exit`、不要写未声明的路径。错误类型决定引擎是否重试/是否保留部分产物。
+6. **可选能力只在真正使用的那一项上声明**（流式、磁盘、GPU、并行、依赖），不用的字段直接省略——省略就是“不需要”，不会因此失去资格。
 
-| 类别 | 数量 | 类别 | 数量 |
-| --- | ---: | --- | ---: |
-| Statistics | 277 | Machine Learning | 255 |
-| Omics | 93 | Structure | 60 |
-| Genome | 54 | Sequence | 43 |
-| Quality Control | 25 | Epigenomics | 24 |
-| Proteomics | 19 | Data | 17 |
-| Population genetics | 17 | 数据整理 | 16 |
-| Phylogenetics | 16 | Metagenomics | 15 |
-| analysis | 13 | （其余 28 类合计） | 129 |
-
-`status` 分布：`generated` 903、`authored` 170。这个字段表示文档/描述是由生成器产出还是人工编写，**不是**“算子可信/不可信”的标记；两类算子都经过同一套注册与绑定校验。
-
-## 2. 目录与文件形态
-
-算子库源码位于 `library/seed/src/task/step/steps/`，每个算子通常由三个文件组成（以 `acf` 为例）：
-
-```text
-library/seed/src/task/step/steps/acf.py
-library/seed/src/task/step/steps/acf.AcfStep.md
-library/seed/src/task/step/steps/acf.AcfStep.parameters.json
-```
-
-### 2.1 实现文件（`acf.py`）
+### 1.2 最小骨架
 
 ```python
 from src.core import Form, StepError
 from src.task.context import Context
 from src.task.step.base import Step
 
-class AcfStep(Step):
+
+class DemoStep(Step):
     provider = 'operon-core'
-    parameters_file = 'acf.AcfStep.parameters.json'
+    parameters_file = 'demo.DemoStep.parameters.json'
     definition = {
         'protocol_version': 3,
-        'protocol_revision': '3.7',
-        'id': 'acf', 'version': '1.0.0', 'kind': 'operator',
-        'title': 'Autocorrelation function', 'category': 'Statistics',
-        'contracts': {...}, 'resources': {...},
-        'dependencies': ['statsmodels>=0.14'],
-        'dependency_imports': ['statsmodels'],
-        'inputs_arity': 1, 'outputs': [], 'output_parameter': 'output',
-        'description': '...',
+        'id': 'demo', 'version': '1.0.0', 'kind': 'operator',
+        'title': 'Demo', 'category': 'Data',
+        'contracts': {'version': 1,
+                      'inputs': [{'version': 1, 'numeric': False, 'info': {}}],
+                      'output': {'mode': 'declare', 'schema': {}}},
     }
 
     def run(self, ctx: Context, inputs) -> None:
-        ...
+        name = ctx.step_params.get('output', self.name)
+        result = Form(...)          # 计算；失败抛 StepError
+        ctx[name] = result
 ```
 
-要点：
+其余字段（`description`、`dependencies`、`resources`、`supports_streaming` 等）按需追加，完整字段集合见 §4.2。
 
-- `definition` 必须是**字面量**（literal data），不能是函数调用或运行时计算——注册/校验只做 AST 解析，不导入模块、不执行模块级代码（见 `operon_sdk/declarations.py` 的 `source_declarations`）。
-- `parameters_file` 指向同目录的独立参数 JSON；一个类一个文件，多个 Reader 共用一个模块时文件名负责消歧（`declarations.py` 会检查参数文件归属冲突）。
-- `run(ctx, inputs)` 是唯一执行入口；输入/输出通过 `ctx.step_params`、`inputs` 和 `ctx` 提供的方法完成，不允许模块级副作用。
-- `provider` 标记内置包归属（`operon-core`），插件安装的其他 provider 由插件机制管理。
+### 1.3 作者不用写的东西
 
-### 2.2 参数文件（JSON Schema）
+- **不用写胶囊 manifest / asset lock / 五份摘要**：它们由 `operon capsule build` 从算子源码和参数自动生成，算子作者不接触。
+- **不用手写注册表/索引**：`operator_index.json`、`reader_index.json` 由库构建脚本重建，注册时只读源码字节做 AST 校验。
+- **不用写安装脚本**：依赖只声明，环境创建时才安装；注册与应用启动都不会装依赖。
+- **不用为“扩展麻烦”担心**：新增算子不改引擎、不改协议版本；先按 §1.1 写三件套，再用 §4.4 的快速校验跑一遍即可。
 
-`acf.AcfStep.parameters.json` 是标准 JSON Schema（draft 2020 子集），除类型/默认值/边界外带 UI 元数据：
+## 2. 可选能力（按需声明，不声明 = 不用）
 
-```json
-{
-  "type": "object",
-  "properties": {
-    "sample_dim": {"type":"string","default":"sample","title":"样本维度","x-ui-group":"basic","x-ui-order":0},
-    "value_label": {"type":"string","title":"数值字段","x-ui-group":"basic","x-ui-order":20},
-    "lags": {"type":"integer","minimum":1,"default":10,"title":"Lags","x-ui-group":"basic","x-ui-order":30},
-    "output": {"type":"string","title":"输出名称","x-ui-group":"basic","x-ui-order":50}
-  },
-  "required": ["value_label"],
-  "additionalProperties": false
-}
+| 能力 | 字段 | 什么时候才需要 |
+| --- | --- | --- |
+| 流式输出 | `supports_streaming` / `stream_protocol` | 产出大到不适合整块驻留内存 |
+| 磁盘输入 | `supports_disk_read` / `disk_protocol` | 输入是超大文件，需要边读边算 |
+| 资源画像 | `resources.memory_modes` / `supports_cuda` / `estimate` | 需要 GPU 或想给调度器更准的内存估计 |
+| 并行/标签 | `contracts.inputs[].parallel` / `labels` | 按样本/特征切分或要求标签对齐 |
+| 运行依赖 | `dependencies` / `dependency_imports` | 需要第三方包（只声明，不安装） |
+| 同包互斥 | `requires_siblings` / `excludes_siblings` | 与同包其他算子不能共存 |
+| 最低 SDK | `minimum_sdk` | 用了较新的 SDK 能力 |
+
+这些字段全部可选；内置包当前协议修订为 3.7，新算子通常只需要 `protocol_version: 3`，不必跟着改修订号。
+
+## 3. 注册时自动校验什么（作者不需要手动跑）
+
+`operon_sdk/declarations.py` 是协议 v3 的单一实现点：注册/绑定只做 AST 与字节校验，**只有 `load_class` 会 import 实现代码**。三条硬规则：
+
+1. 每个类有独立参数 JSON；同一文件多个类时参数文件不得复用。
+2. `definition` 必须是字面量，不能引用外部变量或调用函数。
+3. 旧协议文档必须显式迁移（`operon migrate`），不会隐式升级。
+
+自动检查还包括：未知 `definition` 字段直接报错（防止悄悄新增语义）、参数文件归属冲突、声明哈希/实现哈希/文档哈希漂移。插件安装的其他 provider 走同一套校验，不享有例外。
+
+## 4. 技术要点
+
+### 4.1 规模与文件形态
+
+```text
+library/seed/operator_index.json   1073 条算子索引
+library/seed/reader_index.json      108 条 Reader 索引
+library/seed/src/task/step/steps    1079 个 *.md、1079 个 *.parameters.json、1238 个 *.py
+library/seed/src/reader/readers     111 个 *.md、120 个 *.py
+library/seed/routes                 79 个模板目录
+library/seed/operon/environments.json          20 个命名环境
+library/seed/operon/builtin_packages.json      7 个内置包（protocol_version 3）
 ```
 
-- `x-ui-group`/`x-ui-order` 决定 Inspector 的分组与排序；`title` 可本地化。
-- 校验在应用侧用 jsonschema 完成，未知字段直接拒绝（`additionalProperties:false`）。
-- **默认值属于当前参数文件，已保存的 route/task 保留自己的参数值**，升级算子不会静默改写旧工作流。
+索引条数（1073/108）、Markdown 数（1079/111）和源文件数（1238/120）不是同一口径：索引只收录对外发布的算子/Reader，源码目录还包含 `_` 前缀公共模块（如 `_stats21_common.py`）和同一实现的多份文档。后文“算子数”均指索引口径（1073）；Reader 指 108。
 
-### 2.3 文档文件（`.md`）
+索引按类别分布（43 类，最多 15 类）：Statistics 277、Machine Learning 255、Omics 93、Structure 60、Genome 54、Sequence 43、Quality Control 25、Epigenomics 24、Proteomics 19、Data 17、Population genetics 17、数据整理 16、Phylogenetics 16、Metagenomics 15、analysis 13，其余 28 类合计 129。`status` 分布：`generated` 903、`authored` 170；它只表示文档由生成器还是人工编写，**不是**可信度标记。
 
-生成器产出的文档带 `<!-- operon:generated -->` 头，固定包含：Purpose、Inputs and outputs、Parameter guidance、Interpretation、Runtime environment、Limitations、Examples、Source 等 section（`builtin_packages.json` 的 `documentation.sections` 逐项登记）。人工编写（`status: authored`）的条目通常会替换 Limitations/Examples。文档的哈希 `documentation.sha256`、实现哈希 `code_sha`、声明哈希 `declaration_sha` 一起进入内置包描述符，作为“文档/实现是否漂移”的判定依据。
-
-### 2.4 声明与契约（`definition` 关键字段）
+### 4.2 `definition` 关键字段
 
 | 字段 | 含义 | 示例/约束 |
 | --- | --- | --- |
-| `protocol_version` / `protocol_revision` | 协议代与修订 | 必须为 3；当前内置包 revision 3.7 |
+| `protocol_version` / `protocol_revision` | 协议代与修订 | 必须为 3；内置包当前 revision 3.7 |
 | `id` / `version` / `kind` | 身份 | `kind` ∈ operator/reader |
 | `contracts` | 输入输出契约 | `version`、`inputs[{ndim,numeric,dims,labels,parallel}]`、`output{mode:declare|propagate, schema}` |
 | `resources` | 运行资源 | `memory_modes:["full"]`、`supports_cuda`、`estimate:"estimate_memory"` |
 | `dependencies` / `dependency_imports` | 运行依赖与导入名 | 仅声明；注册与应用启动不安装依赖 |
-| `supports_streaming`/`stream_protocol`/`disk_protocol`/`supports_disk_read` | 大资源协议 | 由 SDK/引擎消费，见“执行契约”一节 |
+| `supports_streaming`/`stream_protocol`/`disk_protocol`/`supports_disk_read` | 大资源协议 | 由 SDK/引擎消费，见 §4.3 |
 | `requires_siblings`/`excludes_siblings` | 同包互斥规则 | 插件/包安装时校验 |
 | `minimum_sdk` | 最低 SDK 版本 | 内置包为 3.1.0 |
 
 `contracts.output.mode` 有两类：`declare`（算子声明输出 schema）与 `propagate`（透传上游）。维度用参数名约束（`dims:[{"param":"sample_dim","default":"sample"}]`），因此同一算子可复用到不同维度命名的工作流。
 
-## 3. 协议 v3 的静态校验链
+### 4.3 执行边界
 
-`operon_sdk/declarations.py` 是协议 v3 的单一实现点，关键函数与职责：
+- **输入/输出形态**：`Form`（`src/core/forms`）是统一数据容器；Reader 产出 Form，算子消费/产出 Form。`ctx` 提供参数、输入、输出登记、进度与取消。
+- **维度语义**：`contracts.inputs[].dims` 把维度映射到参数（如 `sample_dim`/`feature_dim`），引擎在图连接时推导；`labels`、`parallel` 用于标签对齐与并行切分。
+- **执行隔离**：应用不会在服务进程 import 算子实现再执行；每个算子调用由 `operon/isolated_worker.py` 在独立依赖进程中完成，服务进程只持有冻结描述符。
+- **内存/磁盘**：`resources.memory_modes` 声明可用模式（当前算子普遍为 `full`）；`estimate_memory` 供调度器估算；大文件通过 `supports_disk_read`/`disk_protocol` 走磁盘输入，`supports_streaming`/`stream_protocol` 走流式输出，引擎侧有紧急落盘。
+- **错误类型**：`StepError`/`ReaderError` 是暴露给引擎的受控错误；异常分类决定是否可重试、是否产生部分产物。
 
-| 函数 | 作用 |
-| --- | --- |
-| `definitions(document)` | 只接受 `protocol_version == 3`；拆出 packages/descriptors |
-| `source_declarations(path, module)` | AST 解析实现文件，取出 `definition`/`parameters_file`/`documentation_file`/`localization_file`/`provider`，检查字面量与参数文件唯一归属 |
-| `declaration_hash(value)` / `code_files(entry, root)` / `code_hash(entry, root)` | 计算声明哈希与实现源码哈希（用于绑定/漂移检测） |
-| `DeclarationCompiler` | `capture`/`compile`/`verify`：把类声明编译成冻结描述符 |
-| `compile_declaration(value, root)` | 校验字段集合、参数 JSON 与实现哈希后产出描述符 |
-| `verify_declaration(descriptor)` / `verify_code(descriptor, root)` | 运行时绑定前复核声明/实现 |
-| `bind_class(descriptor)` / `load_class(descriptor)` | **只有 `load_class` 会 import 实现代码**；其余操作只读源码字节 |
+### 4.4 加一个算子后怎么验证
 
-`DECLARATION_ATTRIBUTES` 定义允许出现在 `definition` 的 30 余个字段（title/icon/preview/parameters_schema/ui_defaults/streaming/disk/legacy_parameters 等）；未知字段在编译时报错，防止“悄悄新增语义”。
-
-协议 v3 的三条硬规则（来自 `source_declarations` 与 `compile_declaration`）：
-
-1. 每个类有独立参数 JSON；同一文件多类时参数文件不得复用。
-2. `definition` 必须是字面量，不能引用外部变量/调用函数。
-3. 旧协议文档必须跑显式迁移（`operon migrate`），不会隐式升级。
-
-## 4. 执行契约
-
-- **输入/输出形态**：`Form`（`src/core/forms`）是统一数据容器；Reader 产出 Form，算子消费/产出 Form。`ctx` 提供参数、输入、输出注册、进度与取消。
-- **维度语义**：`contracts.inputs[].dims` 把维度映射到参数（如 `sample_dim`/`feature_dim`），引擎在 run 前按图连接推导；`labels`、`parallel` 用于标签对齐与并行切分。
-- **错误类型**：`StepError`/`ReaderError`（`src/core/errors`）是算子/Reader 暴露给引擎的受控错误；异常分类决定是否可重试、是否产生部分产物。
-- **内存/磁盘**：`resources.memory_modes` 声明可用模式（当前算子普遍为 `full`）；`estimate_memory` 供调度器估算；大文件通过 `supports_disk_read`/`disk_protocol` 走磁盘输入，`supports_streaming`/`stream_protocol` 走流式输出（引擎侧有紧急落盘，见“作业、事件、产物与查看器”一节）。
-- **执行边界**：应用不会在服务进程 import 算子实现再执行；每个算子调用由 `operon/isolated_worker.py` 在**独立依赖进程**中完成（见“加载、注册与插件边界”一节），服务进程只持有描述符。
+1. 跑 `python3 scripts/guard_api.py`（路由声明）与 `python3 scripts/guard_release.py`（发布门禁）。
+2. 跑 `python3 -m pytest tests/test_registry_fast_check.py -q` 验证注册/声明校验。
+3. 需要重建索引时按 §6/§28 的库构建命令执行；不需要改 `operon/` 引擎代码。
 
 ## 5. Reader 库
 
