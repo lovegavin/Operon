@@ -597,6 +597,15 @@ management logic only, and execution always happens in the executor tree's inter
 Owner history records `sandbox_id`, `origin`, `executor`, `node_id`, start/end times, final
 state and the last acknowledged receipt sequence.
 
+**Pool control for connected applications.** A connection never implies pool rights.
+A tree may grant a peer an explicit `pool:control` permission (per peer, revocable,
+audited); locally installed trees are implicitly allowed. A grant lets the peer call
+`status`, `query` and `admit` for its own sandboxes through the authenticated remote
+API. It grants no identity, no receipt access and no data-plane read: the broker still
+downloads, admits and queues on its own fixed root, never executes tasks, and every
+admission names the sandbox's `origin`. Grants are checked per request; a missing grant
+fails closed with `pool_control_denied`.
+
 ## 14. Install, upgrade, uninstall
 
 - Directory naming is `<fixed-root>/versions/<APP_VERSION>-<tree_fp>`; `tree_fp` is the
@@ -918,6 +927,11 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   digest, leases keep in-use assets from GC, and a query answers whether an operator,
   dependency or resource is usable in this fixed root (returning the missing entries). The
   broker never executes tasks.
+
+- D21a Pool control for connected applications: a connection does not carry pool rights.
+  An explicit, revocable `pool:control` grant lets a peer call `status`, `query` and `admit`
+  for its own sandboxes; it never grants identity, receipts or data-plane access, and a
+  missing grant fails closed with `pool_control_denied`. Local trees are implicitly allowed.
 
 - D22 Packages, capsules and admission (decided 2.5, owner-approved 2026-12-10; versioning
   amended by D23): a *provider* is a publishing unit with a unique name; operator ids are
