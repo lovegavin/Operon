@@ -8,6 +8,11 @@ The installed build is the authority: `operon help`, `operon_guide` and
 `operon capabilities` describe what you actually have. These pages describe
 `main`.
 
+## 接手 / Handover
+
+新对话或新维护者先读 [../HANDOVER.md](../HANDOVER.md)：当前状态、清理规则、
+文档配额与互链政策、验证命令。
+
 ## 6.0.0 设计集（当前权威）
 
 | 文档 | 用途 | 状态 |
