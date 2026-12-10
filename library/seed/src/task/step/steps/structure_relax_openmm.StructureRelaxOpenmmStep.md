@@ -1,5 +1,7 @@
 # structure_relax_openmm
 
+## Purpose
+
 Energy-minimise one protein structure with OpenMM (vacuum, amber14, CUDA) so that
 steric clashes left behind by a folding model can be judged fairly.
 

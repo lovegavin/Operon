@@ -1,5 +1,7 @@
 # ColabFold 结构预测（colabfold_predict）
 
+## Purpose
+
 调用本机安装的 `colabfold_batch` 跑 AlphaFold2/ColabFold 预测，把 rank-001 结构读回成“每原子一行”的结构表，并把 pLDDT、pTM、最大 PAE 等指标写进该表的 `info`。
 
 ## Inputs

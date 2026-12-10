@@ -1,5 +1,7 @@
 # OpenMM 势能与能量最小化（structure_openmm_energy）
 
+## Purpose
+
 用 OpenMM 对输入结构建系，计算单点势能（potential energy）与力范数（gradient norm），可选再跑一次能量最小化并输出最小化前后的对比。
 
 ## Inputs

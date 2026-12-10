@@ -1,5 +1,7 @@
 # RealNVP 归一化流密度估计（normalizing_flow_density）
 
+## Purpose
+
 用 RealNVP 仿射耦合（affine coupling）把一张样本 × 特征的数值表映射到潜空间，按最大似然训练，输出单行的平均对数密度与潜空间诊断量（不输出逐样本密度）。
 
 ## Inputs

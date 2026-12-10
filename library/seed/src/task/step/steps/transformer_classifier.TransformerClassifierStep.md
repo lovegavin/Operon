@@ -1,5 +1,7 @@
 # Transformer 表格分类器（transformer_classifier）
 
+## Purpose
+
 在一个 2-D 数值表 Form 内指定标签列，用小型的单 token Transformer 编码器做全批量训练，并返回单行的训练集分类指标（accuracy / log_loss / 规模统计），不返回预测结果。
 
 ## Inputs

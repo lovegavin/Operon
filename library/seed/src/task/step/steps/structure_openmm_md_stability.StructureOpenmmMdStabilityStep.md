@@ -1,5 +1,7 @@
 # OpenMM 短程 MD 稳定性（structure_openmm_md_stability）
 
+## Purpose
+
 用 OpenMM 对隐式溶剂体系做能量最小化 + 短程 Langevin 动力学，按采样间隔输出每一帧的温度、势能、RMSD 与回旋半径（radius of gyration），并给出漂移汇总。
 
 ## Inputs

@@ -1,5 +1,7 @@
 # construct_sequence_qc
 
+## Purpose
+
 Hard gate for designed protein constructs: length, alphabet, cysteines,
 tags, signal-peptide-like N-termini, CDR windows and framework identity.
 

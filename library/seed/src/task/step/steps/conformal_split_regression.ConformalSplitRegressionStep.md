@@ -1,5 +1,7 @@
 # 分裂共形回归区间（conformal_split_regression）
 
+## Purpose
+
 用一张已经含“真实值 / 预测值 / 阶段标记”三列的表做分裂共形预测（split conformal prediction）：用校准行算残差分位数，为每个测试行给出有限样本覆盖的预测区间。**本算子不拟合任何模型**。
 
 ## Inputs

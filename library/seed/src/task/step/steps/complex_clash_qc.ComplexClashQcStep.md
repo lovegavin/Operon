@@ -1,5 +1,7 @@
 # complex_clash_qc
 
+## Purpose
+
 Steric and interface QC for one binder–receptor complex.
 
 ## Inputs / output

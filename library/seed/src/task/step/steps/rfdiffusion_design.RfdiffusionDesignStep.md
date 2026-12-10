@@ -1,5 +1,7 @@
 # rfdiffusion_design
 
+## Purpose
+
 Diffusion-based binder or loop generation with RFdiffusion.
 
 ## Input / output

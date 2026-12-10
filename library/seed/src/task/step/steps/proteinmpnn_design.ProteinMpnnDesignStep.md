@@ -1,5 +1,7 @@
 # proteinmpnn_design
 
+## Purpose
+
 Run ProteinMPNN on one structure and return designed sequences.
 
 ## Input / output

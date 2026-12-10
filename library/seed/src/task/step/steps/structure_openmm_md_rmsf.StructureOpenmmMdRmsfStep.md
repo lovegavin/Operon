@@ -1,5 +1,7 @@
 # OpenMM 短程 MD 残基柔性（structure_openmm_md_rmsf）
 
+## Purpose
+
 用 OpenMM 跑一段隐式溶剂的短程动力学，对每个 Cα 原子计算沿时间的均方根涨落（RMSF, root mean square fluctuation），并附带整条轨迹的平均回旋半径。
 
 ## Inputs

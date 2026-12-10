@@ -1,5 +1,7 @@
 # 尖锐回归断点（regression_discontinuity）
 
+## Purpose
+
 在断点 cutoff 两侧各拟合一条直线（局部线性），用两侧截距之差估计跳跃幅度，并给出标准误、t 值与 p 值。输出是一行汇总统计量，不是逐样本结果。
 
 ## Inputs

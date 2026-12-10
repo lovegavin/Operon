@@ -1,5 +1,7 @@
 # ValuesReader
 
+## Purpose
+
 Reads a single column of numbers and returns a one-dimensional numeric
 form. Operators that measure one vector — `diversity_simpson`,
 `numeric_gini_coefficient` — need this shape, and no other reader

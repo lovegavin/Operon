@@ -1,5 +1,7 @@
 # 线性分位数回归（deep_quantile_regressor）
 
+## Purpose
+
 对**单个预测变量**拟合线性分位数回归（linear quantile regression），用线性规划直接求解 pinball 损失的极小值，输出斜率、截距、分位点与样本内平均 pinball 损失。名字里的 “deep” 与实现无关：它没有神经网络，也不使用 Adam。
 
 ## Inputs

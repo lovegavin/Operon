@@ -1,5 +1,7 @@
 # structure_stack
 
+## Purpose
+
 Stack several single-complex structure forms along a new `design` axis.
 
 ## Parameters

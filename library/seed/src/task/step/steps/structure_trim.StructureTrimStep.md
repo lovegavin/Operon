@@ -1,5 +1,7 @@
 # structure_trim
 
+## Purpose
+
 Cut chains and residue ranges out of a structure and write a native PDB.
 
 ## Parameters

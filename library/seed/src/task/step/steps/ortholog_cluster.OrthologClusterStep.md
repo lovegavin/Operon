@@ -1,5 +1,7 @@
 # 直系同源聚类（ortholog_cluster）
 
+## Purpose
+
 把 2-D 存在/缺失矩阵（presence/absence matrix）的**行**按存在模式两两做 Jaccard 相似度，超过阈值就并在一起，最后每簇输出一行（簇大小与占比）。这是单连接的连通分量聚类，不是层次聚类或 k-means。
 
 ## Inputs

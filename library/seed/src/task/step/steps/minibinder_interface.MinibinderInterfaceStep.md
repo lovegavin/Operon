@@ -1,5 +1,7 @@
 # minibinder_interface
 
+## Purpose
+
 Interface metrics for binder–receptor complexes.
 
 ## Accepted input shapes (`inputs_arity: '*'`)

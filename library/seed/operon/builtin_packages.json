@@ -26665,7 +26665,7 @@
               "limitations",
               "source"
             ],
-            "status": "generated",
+            "status": "authored",
             "minimum_sdk": "3.1.0"
           },
           "category": "Genome",
@@ -56547,7 +56547,7 @@
               "examples",
               "source"
             ],
-            "status": "generated",
+            "status": "authored",
             "minimum_sdk": "3.1.0"
           },
           "category": "Structure",
@@ -57911,7 +57911,7 @@
               "examples",
               "source"
             ],
-            "status": "generated",
+            "status": "authored",
             "minimum_sdk": "3.1.0"
           },
           "category": "Structure",
@@ -103641,7 +103641,7 @@
               "source",
               "output-columns"
             ],
-            "status": "generated",
+            "status": "authored",
             "minimum_sdk": "3.1.0"
           },
           "category": "Omics",
@@ -113545,7 +113545,7 @@
               "inputs-and-outputs",
               "parameters"
             ],
-            "status": "generated",
+            "status": "authored",
             "minimum_sdk": "3.1.0"
           },
           "category": "数据整理",

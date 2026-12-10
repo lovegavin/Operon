@@ -1,5 +1,7 @@
 # 森林图（forest_plot）
 
+## Purpose
+
 把一张“每行一个协变量、每行 HR 与置信区间”的表画成森林图（forest plot），**直接产出图片文件**，不返回 Form 表。
 
 ## Inputs
