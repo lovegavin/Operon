@@ -33,3 +33,4 @@ new owner sign-off recorded here is drift, and the gate cannot detect it (audit-
 | 2.2 | Identity outside the capsule (plan hash, content digest observed); receipt events.log with prev chain, anchor epoch CAS and longest consistent prefix; effect begin/committed; segmented transfer. |
 | 2.3 | SDK belongs to the slot (D11); capsule declares `protocol.required_sdk_sha256`; plan tree has no `sdk/`. |
 | 2.5 | POOL→ASSET-MANIFEST rename; `executed_by` and run-level states in the receipt; transfer segment formula pinned; D14 embed-sdk deleted; M1-0 gate added. |
+| 2.5 (re-approval) | Re-approved 2.5 over the 6.0 running-design revision (fixed root, admission order, boolean admission with compute-only ordering, commit b74fcf99f); protocol bytes unchanged. |

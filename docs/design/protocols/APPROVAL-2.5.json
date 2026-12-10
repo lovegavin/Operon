@@ -1,6 +1,6 @@
 {
-  "approval_ref": "owner approved the 2.5 multi-tree design revision in the 2026-12-10 conversation (D19 tree lifecycle, D20 executor receipts, D21 pool broker, D22 provider/admission boundary); this record is an attestation and carries no cryptographic signature",
-  "approved_at": "2026-12-10T08:40:55Z",
+  "approval_ref": "owner approved the 6.0 running-design revision in the 2026-12-11 conversation (fixed root, admission order, boolean admission with compute-only ordering); this record re-approves revision 2.5 over the design committed as b74fcf99f; it is an attestation and carries no cryptographic signature",
+  "approved_at": "2026-12-10T17:00:00Z",
   "approved_by": "owner",
   "content_revision_note": "Revision 2.5 records D19/D20: multi-tree fixed root, trees never deleted, executor-local run history instead of a fixed-root sandbox receipt, and no slot-state list.",
   "decision": "approved",
@@ -14,7 +14,7 @@
     "D24": "Every tree runs the same application and state machine; installation machine and path imply no role; capabilities are host facts published on a heartbeat, and an OS-limited capability (for example ui on headless Linux) is unavailable, not a different mode.",
     "D25": "receipt pull: GET /api/v1/receipts/{run_id}?since_seq= returns signed batches; no executor callback, no receipt_delta push"
   },
-  "design_sha256": "93be536c1c8c9af2340fbc2f75acf81c9c71bce9a5104f3aadfa7755086ed3c3",
+  "design_sha256": "0b96b1fdc97a4617ce07e0c4ebdda11abce9f3fbdc5d79400cbd6f665e76bb2d",
   "protocols": {
     "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
     "CAPSULE-MANIFEST-v1.md": "f871b45d388e9a07e2bf203b01775e6df328c1d88eb72e492d4b33fbaff8116d",
@@ -22,8 +22,8 @@
     "REMOTE-CAPSULE-v1.md": "bd46547e3b23919f00ba8fc868960e3c2f080691ed7709e542cd78cc1d261f44",
     "SLOT-ABI-v1.md": "46209815e5bb52976c2c30797f6f69175cd020d116826b95bde4090389f39ab0"
   },
-  "recorded_at": "2026-12-10T10:54:17Z",
+  "recorded_at": "2026-12-10T17:00:00Z",
   "revision": "2.5",
-  "revision_note": "2.5; D22 amended, D23 requires a PEP 440 provider range for every operator binding",
+  "revision_note": "2.5; re-approved after the 6.0 running-design revision; protocol bytes unchanged",
   "schema": "operon.protocol-approval/1"
 }
