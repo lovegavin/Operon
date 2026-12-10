@@ -110,10 +110,17 @@ def _pin_scratch(workdir: Path) -> None:
 
 
 def run_protocol_guards(root: Path) -> None:
-    """Run the two protocol guards before touching published artifacts."""
-    for name in ("guard_api.py", "guard_release.py"):
+    """Run the protocol gates and guards before touching published artifacts."""
+    checks = (
+        ("check_version_consistency.py", ["--strict"]),
+        ("check_protocol_status.py", []),
+        ("guard_api.py", []),
+        ("guard_adversarial.py", []),
+        ("guard_release.py", []),
+    )
+    for name, extra in checks:
         script = root / "scripts" / name
-        result = subprocess.run([sys.executable, str(script)], cwd=root,
+        result = subprocess.run([sys.executable, str(script), *extra], cwd=root,
                                 capture_output=True, text=True, timeout=1800)
         print(f"[release-gate] {name}: exit {result.returncode}")
         if result.returncode != 0:

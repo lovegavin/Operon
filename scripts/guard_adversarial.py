@@ -6,6 +6,9 @@ Runs the archive-extraction rejections and the CF fixture suite as real tests
 """
 from __future__ import annotations
 
+import argparse
+import io
+import contextlib
 import json
 import subprocess
 import sys
@@ -47,5 +50,21 @@ def main() -> int:
     return 0
 
 
+def run(argv):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--report", default=None)
+    options = parser.parse_args(argv)
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        code = main()
+    text = buffer.getvalue()
+    sys.stdout.write(text)
+    if options.report:
+        Path(options.report).write_text(text, encoding="utf-8")
+        print(f"report written: {options.report}")
+    return code
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run(sys.argv[1:]))
+

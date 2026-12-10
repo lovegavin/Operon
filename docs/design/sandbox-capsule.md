@@ -159,7 +159,7 @@ sandboxes/<sandbox_id>/
 
 ```
 {schema:"capsule-manifest/1", capsule:{created_by, created_at, tool_version},
- plan_sha256:..., steps:[{step_id, operator, operator_sha256, params_sha256,
+ graph_sha256:..., steps:[{step_id, operator, operator_sha256, params_sha256,
  inputs_sha256, effects:"pure"|"idempotent"|"external"}],
  slots:[{slot_abi, min_slot_version, platform}], sdk:{required_sdk_sha256},
  environment_lock_sha256}
@@ -412,9 +412,9 @@ It does not need the operator library or a workspace.
 - The workspace migration (`data/workspace` → sibling of `APP_ROOT`) is versioned:
   pre-migration backup, migration marker, retry-safe move, and rollback on failure; it is
   covered by TC-DSK-072 and is a 6.0.0 gate. The resolver change is part of M2.5: the installer
-writes `workspace` into the receipt, `operon/installation.py` reads it, and the current
-"must be inside the app root" rejection (`operon/installation.py:317-318`) is removed in the
-same change; editing the installer alone is a no-op (audit-code 2026-12-10, P0).
+writes `workspace` into the receipt, `operon/installation.py` reads it, and the resolver now accepts the sibling workspace (`operon/installation.py:309-327`);
+the old "must be inside the app root" rejection is gone, and editing the installer alone
+remains a no-op for capsules.
 - A capsule whose `SANDBOX_SCHEMA` is newer than the shell is refused with an explicit
   error; the shell never silently downgrades.
 - Uninstall removes `APP_ROOT` (launchers, `current`, `versions/`, and migration skeletons)
@@ -539,7 +539,7 @@ ASSET-MANIFEST-v1. Gate: all five signed; this file and the protocols agree (the
 checks the digests table, the plan format, the naming and the CF table); the release
 branch has no pending schema change.
 
-**M1-0 gate (added 2.4).** `python scripts/check_protocol_status.py` must print PASS: the
+**M1-0 gate (added 2.4).** `python3 scripts/check_protocol_status.py` must print PASS: the
 five protocol files, `docs/design/protocols/freeze.json` and `PROTOCOL-STATUS.md` agree on
 version 2.4 and on one sha256 per file. Any drift stops M1; the 2.2/2.4 mismatch in this
 round is exactly what the gate prevents.
@@ -570,11 +570,11 @@ round is exactly what the gate prevents.
    (F5), `versions/<ver>-<sha12>` resolver alignment for the desktop shell, workspace sibling migration with
    rollback, stock 5.12.67 non-destructive upgrade, `--keep-data` semantics, capability
    registry entries for assets and restore. Gate: `TC-DSK-072`, `TC-DSK-075`, `TC-DSK-076`;
-   F1/F2/F3/F5 green via `python scripts/desktop_fault_harness.py --scenario f1,f2,f3,f5`
+   F1/F2/F3/F5 green via `python3 scripts/desktop_fault_harness.py --scenario f1,f2,f3,f5`
    (harness committed with M2.5); REL-F2b on the stock-5.12.67 host via
-   `dotnet run --project tests/native_setup -c Release -- --upgrades` (non-destructive; success
-   deletes the replaced tree); `python -m pytest tests/test_stable_roots.py tests/test_libraries_restore.py -q`;
-   `python scripts/guard_api.py` PASS and `python scripts/guard_release.py` PASS.
+   `dotnet run --project tests/native_setup -c Release -- --upgrade-host <fresh-host-dir>` (non-destructive; success
+   deletes the replaced tree); `python3 -m pytest tests/test_stable_roots.py tests/test_libraries_restore.py -q`;
+   `python3 scripts/guard_api.py` PASS and `python3 scripts/guard_release.py` PASS.
 
 Milestone M2.5 is the 6.0.0 release gate: F1 installer killed mid-upgrade, F2 upgrade and
 rollback, F3 profile rebuild, F5 restore, and REL-F2b (stock 5.12.67 upgrade stays

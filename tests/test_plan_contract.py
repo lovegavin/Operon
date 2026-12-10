@@ -5,6 +5,7 @@ agent would and fails when a field, the M0 row, or a gate reference cannot be re
 file/case in this tree.
 """
 
+import json
 import re
 from pathlib import Path
 
@@ -72,3 +73,24 @@ def test_design_mentions_every_milestone():
     design = (ROOT / "docs" / "design" / "sandbox-capsule.md").read_text(encoding="utf-8")
     for milestone in ("M0", "M1", "M2", "M2.5", "M3", "M4", "M5"):
         assert milestone in design, milestone
+
+def test_cf_fixtures_cited_by_tests_exist():
+    """Every CF-* fixture cited by a capsule/asset test must exist as a directory."""
+    fixture_root = ROOT / "tests" / "fixtures" / "protocols"
+    cited = set()
+    for source in ("tests/test_assets_cf.py", "tests/test_capsule_build.py"):
+        text = (ROOT / source).read_text(encoding="utf-8")
+        cited.update(re.findall(r"CF-\d+", text))
+    problems = [cf for cf in sorted(cited) if not (fixture_root / cf).is_dir()]
+    assert not problems, f"tests cite fixtures without directories: {problems}"
+
+
+def test_protocol_fixtures_have_contract_fields():
+    """CF fixtures must carry the protocol:/os: contract and a scenario name."""
+    fixtures = (ROOT / "tests" / "fixtures" / "protocols").glob("CF-*/fixture.json")
+    for path in fixtures:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        assert "scenario" in document, path
+        assert "protocol" in document or "os" in document, path
+        expected = document.get("expected", {})
+        assert "kind" in expected, path

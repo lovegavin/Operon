@@ -520,10 +520,10 @@ reused; no case may rely on a developer environment variable.
 
 | Fixture | Contents | Used by | Status |
 | --- | --- | --- | --- |
-| `tests/fixtures/protocols/V1..V5` | CAPSULE §8 consistency vectors and golden digests, plus a checked sha256 manifest | SBX-003, SBX-008, SBX-014, SBX-015 | absent; required by CAPSULE 8 |
+| `tests/fixtures/protocols/V1..V5` | CAPSULE §8 consistency vectors and golden digests, plus a checked sha256 manifest | SBX-003, SBX-008, SBX-014, SBX-015 | not yet present (tracked gap; SBX-014 has inline vectors) |
 | `tests/fixtures/protocols/<CF-id>/capsules/` | golden capsule, operator-tampered capsule, returned-modified capsule, receipt-only mutation | SBX-004..006, SBX-069..071 | new |
 | `tests/fixtures/protocols/<CF-id>/keys/` | two Ed25519 test key pairs, `keys.json`, `floor.json`, revoked-key manifest | SBX-029..031, CF-9/CF-10 | new |
-| `tests/fixtures/protocols/<CF-id>/archives/` | traversal, absolute path, link, device, PAX, duplicate, bomb and casefold corpus | SBX-007, SBX-011, SBX-012, SBX-064..067, CF-1/CF-4/CF-13 | partially present in `tests/test_archive_extraction.py:38-45,:58-75`; the five red rejection tests fail until M2 (D17) and must turn green |
+| `tests/fixtures/protocols/<CF-id>/archives/` | traversal, absolute path, link, device, PAX, duplicate, bomb and casefold corpus | SBX-007, SBX-011, SBX-012, SBX-064..067, CF-1/CF-4/CF-13 | partially present; the five rejection tests are green after M2 (D17) |
 | `tests/fixtures/protocols/<CF-id>/environments/` | complete lock, missing-sha lock, interpreter-mismatch lock, writable-prefix probe | SBX-026..028, CF-8/CF-12/CF-18/CF-21/CF-22 | new |
 | `tests/fixtures/protocols/<CF-id>/hosts/` | synthetic host records for the eight compatibility rows | SBX-074..078 | new |
 | `tests/support/fake_remote.py` | framed control RPC over memory, `TransferStore`, shaped probe, request counters | SBX-055..063 | new |
@@ -673,12 +673,12 @@ why a case can be correct while the seam is absent.
 
 | Gap | Evidence | Effect on this specification |
 | --- | --- | --- |
-| Capsule module exists since M2 | `operon/capsule/` (`paths`, `digest`, `identity`, `encoding`, `inputs`) with `tests/test_capsule_*.py`; archive extraction is still `operon/remote/provision.py` | capsule cases now name concrete targets; archive cases stay blocked until M2 lands the extractor |
+| Capsule module exists since M2 | `operon/capsule/` (`paths`, `digest`, `identity`, `encoding`, `inputs`, `build`, `verify`) with `tests/test_capsule_*.py`; archive rejection lives in `operon/remote/provision.py` and is green | capsule cases name concrete targets; archive cases are green |
 | Protocols frozen at 2.4 (owner sign-off 2026-12-10) | five protocols frozen; section numbers are stable | each case cites section title and number |
 | Version single source exists | `operon/version.py` (M1); `scripts/check_version_consistency.py --strict` guards it | SBX-076 and slot selection are unblocked for M1/M3 |
 | Design section 7 lists states but not transitions | `design` 7 enumerates states; RECEIPT 3 supplies predecessor and terminal rules | receipt cases cite RECEIPT 3, not the state list |
 | Registry example is illustrative | `design` 16 shows one JSON object, not a normative argument schema | SBX-082 asserts parity across adapters, not one argument list |
-| CF fixtures exist for the M1 gate | `tests/test_assets_cf.py` parametrizes CF-2/5/8/9/10/11/12/18/19/21/22; `tests/fixtures/protocols/` carries the vectors | 11 of 22 CFs are executable; CF-1/4/13 land in M2, CF-3/6/7/14/15/16/17/20 by M3–M5 |
+| CF fixtures exist for the M1 gate | `tests/test_assets_cf.py` parametrizes CF-2/5/8/9/10/11/12/18/19/21/22; `tests/fixtures/protocols/` carries the vectors and CF-1/4/13 fixtures | 14 of 22 CFs have fixture directories; CF-3/6/7/14/15/16/17/20 by M3–M5, remote CFs with M5 |
 | Application root is on the worker path | `operon/environments.py:628-640` prepends `code_root()` to `PYTHONPATH` | SBX-039 records the target and must change with SLOT 1 |
 | Extraction tests expect rejection | `tests/test_archive_extraction.py` has five green rejection tests (traversal, duplicates, symlinks, hooks, partial tree) | SBX-012 and SBX-067 now match the suite rather than replacing it |
 | Remote client requires exact protocol and build | `operon/remote/client.py:126-141` raises `handshake_incompatible` on protocol/capability mismatch and `stale_build` on build mismatch | SBX-074 and SBX-075 replace it with the compatibility matrix |

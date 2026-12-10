@@ -15,7 +15,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-3 CF catalogue | FIXED | design §17 CF-1…22; sandbox §7.6 rewritten to the same 22 rows |
 | P0-4 transfer arithmetic | FIXED | REMOTE §3 formula; design §3 |
 | P0-5 asset naming | FIXED | ASSET-MANIFEST-v1; `Operon-assets/`, `operon/assets/`, `needs_assets` |
-| P1-3 stale counts | FIXED | handover §5 states desktop 114 rows, sandbox 107 rows |
+| P1-3 stale counts | FIXED | handover §5 states desktop 123 rows, sandbox 107 rows |
 | P1-4 SBX-100…112 | FIXED | handover §5 enumerates the real IDs |
 | P1-6 snapshot identity | FIXED | handover §0 + `protocols/freeze.json`; file does not hash itself |
 | P1-14 desktop dangling refs | FIXED | CF → §17, §27 → §19, proxy → §16, restore → API-P0-7 |
@@ -145,8 +145,9 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | r6 | `ae5bcf161` | REJECT | REJECT | REJECT | REJECT 0 P0/6 P1 | 六列/传输/台账 |
 | r7 | `e227660b8` | REJECT 2 P0/7 P1 | REJECT 4 P0/13 P1 | REJECT 0 P0/5 P1 | REJECT 0 P0/8 P1 | 拓扑规则 |
 | r8 | `fe33914b2` | REJECT 2 P0/7 P1 | — | REJECT 0 P0/5 P1 | — | T118/E2E 用例 |
-| r9 | `1addbc5fc` | REJECT 2 P0/10 P1/8 P2 | REJECT 4 P0/13 P1 | REJECT 0 P0/5 P1 | REJECT 0 P0/6 P1 | F1/F3、错误码、guard 脚本、台账 |
-| r10 | 本次提交 | 待审 | 待审 | 待审 | 待审 | 六列表、M0、guard 入 gate、E2E 表 |
+| r9 | `53d873aa7b4d0f3783e3ec255bf5d88713fca054` | REJECT 2 P0/10 P1/8 P2 | REJECT 4 P0/13 P1 | REJECT 0 P0/5 P1 | REJECT 0 P0/6 P1 | F1/F3、错误码、guard 脚本、台账 |
+| r10 | `39658fa417969277eab43bf26a0405aa3350f010` | REJECT 0 P0/9 P1 | FAIL 6 P0/10 P1 | REJECT 0 P0/9 P1 | REJECT 0 P0/7 P1 | 六列表、M0、guard 入 gate、E2E 表 |
+| r11 | `（r11 修复提交）` | REJECT 0 P0/11 P1 | FAIL 1 P0/10 P1 | REJECT 0 P0/11 P1 | 审计中 | 平台路由、负例 guard、E2E 入 HEAD |
 
 规则：每轮四份报告都写“对哪个 commit 审计”的完整 40 位 sha；对同一 commit 全 PASS 才冻结交付；
 有 P0 时不得把同一行改称 FIXED，必须换成下一轮 commit 并留旧行。

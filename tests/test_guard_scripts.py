@@ -30,3 +30,17 @@ def test_release_scripts_invoke_both_guards():
     assert "check_protocol_status" in text
     release = (SCRIPTS / "release_gate.py").read_text(encoding="utf-8")
     assert "guard_api" in release and "guard_release" in release, "release_gate must run both guards"
+
+def test_guards_contain_real_check_evidence():
+    """Gutting a guard down to `sys.exit(0)` must make this test fail.
+
+    The guards are only useful when they check something; these markers prove the
+    checking code is still there, so the suite goes red when a guard is hollowed out.
+    """
+    api = (SCRIPTS / "guard_api.py").read_text(encoding="utf-8")
+    assert "control_api" in api and ("def main" in api or "ROUTES" in api), "guard_api has no route checking"
+    adversary = (SCRIPTS / "guard_adversarial.py").read_text(encoding="utf-8")
+    assert "pytest" in adversary and "fixtures" in adversary, "guard_adversarial has no fixture/pytest checks"
+    release = (SCRIPTS / "release_gate.py").read_text(encoding="utf-8")
+    for marker in ("check_version_consistency", "check_protocol_status", "guard_api", "guard_adversarial", "guard_release"):
+        assert marker in release, f"release_gate no longer runs {marker}"

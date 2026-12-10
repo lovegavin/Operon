@@ -41,12 +41,25 @@ def choose_interpreter(
 
 
 _UV_NAMES = {"uv", "uv.exe"}
+_VENV_DIRS = {".venv", "venv"}
 
 
 def assert_no_uv(command: Iterable[str]) -> None:
-    """Raise if a runtime command would invoke the developer tool ``uv``."""
+    """Raise if a runtime command would run ``uv`` or a virtual-environment python.
+
+    CF-22 requires that every runtime path either uses the signed standalone
+    interpreter build or fails; neither ``uv`` nor a locally created venv is a
+    signed artifact, so both are rejected before any process is spawned.
+    """
 
     for part in command:
-        name = os.path.basename(str(part)).lower()
+        text = str(part)
+        name = os.path.basename(text).lower()
         if name in _UV_NAMES:
             raise AssetError("asset_uv_forbidden", "interpreter installs must use the signed manifest")
+        segments = text.replace("\\", "/").split("/")
+        if any(segment.lower() in _VENV_DIRS for segment in segments):
+            raise AssetError(
+                "asset_uv_forbidden",
+                "interpreter must be the signed standalone build, not a virtual environment",
+            )

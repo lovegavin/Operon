@@ -14,5 +14,8 @@
     "ASSET-MANIFEST-v1.md": "689148475ba20e94f52bc6288ddd4b0db1f80f97236738a9fc888583c0111a73"
   },
   "content_revision_note": "Revision 2.4 remains substantive: r7-r10 fixes add the architecture rules to sections 14/19, make F1-F6 authoritative in the desktop spec, align the two test specifications with the frozen protocols, and record D15 in section 22 and HANDOVER section 2. Hash list regenerated mechanically by the gate after this owner record.",
-  "recorded_at": "2026-12-10T12:36:30+08:00"
+  "recorded_at": "2026-12-10T00:00:00+08:00",
+  "decisions": {
+    "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4+M5 increments; remote execution is a 6.1.0 gate (F4)"
+  }
 }

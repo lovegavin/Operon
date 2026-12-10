@@ -1,7 +1,7 @@
 # Operon 6.0.0 产品技术报告（供 owner 审计）
 
 - 日期：2026-12-10
-- 仓库快照：审计基线 commit `e227660b8`（完整 40 位 sha 记录在 `docs/coverage/HANDOVER-2026-12-10.md` §0）
+- 仓库快照：审计基线 commit `39658fa417969277eab43bf26a0405aa3350f010`（完整 40 位 sha 记录在 `docs/coverage/HANDOVER-2026-12-10.md` §0；r12 审计的目标提交）
 - 状态：架构与计划已冻结为 2.4，五份协议已冻结；实现从 M1 开始
 - 关联文档：`docs/coverage/HANDOVER-2026-12-10.md`、`docs/design/sandbox-capsule.md`、
   `docs/design/protocols/`、`docs/design/test-spec-desktop.md`、`docs/design/test-spec-sandbox.md`、
@@ -92,10 +92,10 @@ workspace/                         workspace（APP_ROOT 的兄弟）
 
 ### 4.3 已知缺口（计划中，不是已实现）
 
-- workspace 兄弟化还没有落到 `installer/InstallEngine.cs:456-469` 与 `operon/installation.py:299-325`；
-  今天的解析器仍拒绝 app root 之外的 workspace（红测试：`test_sibling_workspace_resolves`）。
+- workspace 兄弟化已落到 `installer/InstallEngine.cs:456-469` 与 `operon/installation.py:309-327`；
+  `test_sibling_workspace_resolves` 与默认 sibling 解析均已转绿（M2.5）。
 - workspace 迁移的备份/标记/重试/回滚在 M2.5 完成；现在只有"计划中"的契约描述。
-- stock 5.12.67 升级目前是破坏性的（F2b 红证据），M2.5 修复为非破坏升级，成功后删除旧树。
+- stock 5.12.67 升级在代码上改为非破坏升级并在成功后删除替换树；F2b 尚需 Windows 真机回执（`not_run`）。
 
 ---
 
@@ -181,46 +181,61 @@ CF 的唯一定义、里程碑归属与夹具要求见 `docs/design/sandbox-caps
 
 ## 10. 测试与质量
 
-- 规格：`test-spec-desktop.md` 114 行用例（安装/升级/库/恢复/更新/代理/同版本升级等）；
-  `test-spec-sandbox.md` 107 行（90 个基础用例 + 17 行攻击矩阵；胶囊、身份、路径、编码、输入迁移、算子/SDK 切片、回执、
-  恢复、取消、槽、远端、20/11 矩阵），另含 17 行攻击矩阵。
-- 纪律：先红后绿；`tests/test_archive_extraction.py` 的 5 个用例今天必须失败（实现仍是旧语义），
-  M2 转绿；`test_stable_roots.py` 的 sibling 用例今天失败，M2.5 转绿。禁止 xfail 掩盖。
+- 规格：`test-spec-desktop.md` 123 行用例（安装/升级/库/恢复/更新/代理/同版本升级/单实例/拓扑/E2E）；
+  `test-spec-sandbox.md` 107 行（90 个基础用例 + 11 行矩阵 + 2 安全 + 1 资产链接 + 3 安全/版本），
+  另含攻击矩阵。
+- 纪律：先红后绿；红例只作为历史审计证据保留，转绿后由 `AUDIT-CLOSURE` §10 记录；禁止 xfail 掩盖。
+- 证据（当前提交 `39658fa41`）：
+  - `python3 -m pytest`（assets/capsule/CF/archive/stable-roots/restore/plan/guard 共 19 个文件）→ **107 passed**；
+  - `scripts/check_protocol_status.py` → `PASS protocol status 2.4`（approval commit `2a31a6351cdc`，
+    design commit `7d6dc31394cb`，分属两个提交）；
+  - `scripts/check_version_consistency.py --strict` → `version consistent: 6.0.0` 且
+    `protocols consistent: 2.4 (5 frozen)`（五哈希 + 槽集合 + N/N-1）；
+  - `scripts/guard_api.py`、`guard_adversarial.py`、`guard_release.py` 均 PASS（r10 提交上实测）。
 - 平台限定：所有验收只走平台接口（HTTP/CLI/MCP/UI），不得手工改产物、不得用本地脚本直写
-  安装树；错误注入的唯一豁免是 §6.3 的受控故障用例。
+  安装树；错误注入的唯一豁免是桌面 §3.3 的受控故障用例。
 - 证据：每次发布把 `docs/evidence/<version>/` 的日志、哈希、回执、截图提交；规格要求
   `command/status/expected/assertions` 四要素。
 
 ---
 
-## 11. 6.0.0 范围与门禁（D15，待 owner 签字）
+## 11. 6.0.0 范围与门禁（D15，owner 已批准）
 
 | 里程碑 | 内容 | 估算 | 出口门 |
 | --- | --- | --- | --- |
 | M1 资产与锁 | 资产仓库、签名/吊销/配额、无 uv 解释器池、environment.lock 生成、`versions/<ver>-<sha12>` 解析 | 10–14 dev-days | CF-2/5/8/9/10/11/12/18/19(资产半)/21/22 绿；M1-0 冻结门 PASS |
 | M2 胶囊构建 | manifest+graph、五摘要、JCS、`.sha/` 移除、归档安全、输入迁移 | 8–12 | CF-1/4/13；归档测试转绿 |
-| M2.5 桌面壳+安装器 | workspace 兄弟迁移、stock 5.12.67 非破坏升级、恢复接口、卸载顺序、能力注册 | 10–14 | TC-DSK-072 + sibling 红测试转绿；F1/F2/F3/F5/REL-F2b 绿 |
+| M2.5 桌面壳+安装器 | workspace 兄弟迁移、stock 5.12.67 非破坏升级、恢复接口、卸载顺序、单实例/多根拓扑 | 10–14 | TC-DSK-072 + sibling 测试绿；F1/F2/F3/F5/REL-F2b 真机回执绿 |
 | 6.0.1 M3 槽/回执 | 槽构建、SDK 切片、回执链/锚、fencing、恢复、效果窗 | 10–14 | CF-6/7/14/15/16/19(步骤半) |
 | 6.0.1 M4 本地壳 | 沙箱 UI/API、能力注册表、parity | 12–16 | capability parity；CF-20；F4/F6 不在 6.0.x 门禁（6.1.0 前必须记录 red） |
 | 6.1.0 M5 远端 | 远端胶囊、令牌/分段、executor parity、20/11 矩阵 | 15–20 | CF-3/17；远端 E2E |
 
 - F1 安装器中断、F2 升级/回滚、F3 profile 重建、F5 恢复以及 REL-F2b（stock 5.12.67 非破坏升级）是 6.0.0 门禁；F4 远端执行与 F6 磁盘满/并发 operd 是 6.1.0
-  门禁，6.0.0 期间必须记录为红，而不是"跳过"。
+  门禁，6.0.0 期间必须记录为红，而不是“跳过”。
 - 发布标签：旧 `v6.0.0`（7488644）不移动，作为失败线的历史；新 release 由 owner 指定标签（D18）。
 
 ---
 
 ## 12. 当前状态与风险（诚实清单）
 
-1. **协议/设计已冻结为 2.4；M1 资产与 M2 胶囊模块已落盘并有测试，桌面/安装器线仍是 5.13.x 骨架**。`operon/assets/`、`operon/capsule/` 与对应测试见 `tests/test_assets_*.py`、`tests/test_capsule_*.py`；`installer/` 仅有 6.0 布局/迁移/回执骨架（`f33d652` 起），槽、回执、远端仍是契约。
-2. **工作区兄弟化、卸载顺序、非破坏升级、升级成功删旧树、单实例租约与多棵树拓扑**是 M2.5 交付；今天的对应行是 red/planned，已在规格与
-   handover 中如实标注。
-3. **审计闭环**：最新一轮为 doc/plan/test/code 对 `1addbc5fc` 的 r9（全部 REJECT）与当前提交的 r10（待审）；历史报告都在 `docs/coverage/`，逐条状态见 `AUDIT-CLOSURE` §10；r7 的 P0/P1 已按本提交修复，待 r8 复审。
-4. **旧线产物作废**：D:\release-assets\6.0.0 与 OperonBuild\rel600 的 payload/installer 不再使用；
-   README 只保留"6.0.0 架构版"事实。
-5. **环境矩阵**：20 远端 / 11 本地类是规格定义；没有任何一类被实际执行（specification-only），
-   6.0.0 只跑 F1/F2/F3/F5 的桌面矩阵子集。
-6. **签名密钥**：Ed25519 私钥尚未接入 CI；M1 只定义 keyring/floor/吊销流程与离线签名步骤。
+1. **代码状态（HEAD `39658fa41`）**：M1/M2/M2.5 的代码已实现并提交（`7d6dc3139`），不再是骨架——
+   `operon/assets/`（签名清单、floor/撤销、配额、GC、解释器、环境锁）、`operon/capsule/`
+   （identity、路径、摘要、编码、输入迁移、构建、校验）、`installer/` 的 workspace 迁移、
+   升级成功后删旧树、卸载顺序、单实例租约与多根拓扑、`scripts/desktop_fault_harness.py`
+   （f1/f2/f2b/f3/f5）、`POST /api/v1/libraries/restore` 均已落盘并有测试。
+2. **验证状态**：107 项目标测试通过；协议门与版本一致性 strict 通过；三份 guard 在 r10 提交上 PASS。
+   native 安装器套件在 Windows 构建上达到 106 PASS，最终候选发布前需再复跑一次。
+3. **审计状态**：r10（doc/plan/test/code）对 `d8024faa3` 全部 REJECT，已由 `7d6dc3139` 逐条修复并
+   重新签批；r11 四路审计正在 `39658fa41` 上复核，报告写入 `docs/coverage/audit-*-r11-2026-12-10.md`。
+4. **未完成、且不能宣称完成**：
+   - 真机 E2E（§4.5 的 TC-DSK-330..338：更新、代理、算子库、MCP、服务器、31 环境、≥5GB link、双端真实任务）；
+   - REL-F2b（stock 5.12.67 → 6.0.0）在 Windows 上转绿；F1/F2/F3/F5 的 Windows 真机回执；
+   - release payload/setup 构建与 `scripts/verify_published_assets.py`；
+   - Ed25519 私钥接入 CI 的签名仪式（当前 keyring/floor/吊销流程已实现并可离线签名）。
+5. **旧线产物作废**：`D:\release-assets\6.0.0` 与 `OperonBuild\rel600` 的 payload/installer 是
+   r10 之前构建，不再作为发布候选；README 只保留“6.0.0 架构版”事实。
+6. **环境矩阵**：20 远端 / 11 本地的矩阵目前是规格定义，尚未实际执行；6.0.0 发布前必须先跑完
+   §4.5，E2E 是唯一执行入口。
 
 ---
 

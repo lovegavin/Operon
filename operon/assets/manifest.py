@@ -163,6 +163,11 @@ def _validate_document(document: Mapping[str, Any], now: datetime, floor_seq: in
         raise _fail("seq must be a non-negative integer")
     if document["seq"] < floor_seq:
         raise _fail(f"manifest seq {document['seq']} is below floor {floor_seq}", "manifest_stale")
+    if document["seq"] == floor_seq:
+        raise _fail(
+            f"manifest seq {document['seq']} was already accepted (floor {floor_seq})",
+            "manifest_replay",
+        )
     issued = _parse_time(document.get("issued_at"), "issued_at")
     expires = _parse_time(document.get("expires_at"), "expires_at")
     if expires <= issued:

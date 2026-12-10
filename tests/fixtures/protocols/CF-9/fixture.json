@@ -3,10 +3,7 @@
   "guard": "CF-9",
   "scenario": "manifest-downgrade-floor-seq",
   "protocol": "ASSET-MANIFEST-v1",
-  "expected": {
-    "kind": "protocol",
-    "code": "manifest_stale"
-  },
+  "expected": "protocol:manifest_stale",
   "milestone": "M1",
   "assert_no_partial": true
 }

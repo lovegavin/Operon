@@ -3,10 +3,7 @@
   "guard": "CF-10",
   "scenario": "revoked-asset-key",
   "protocol": "ASSET-MANIFEST-v1",
-  "expected": {
-    "kind": "protocol",
-    "code": "manifest_key_unknown"
-  },
+  "expected": "protocol:manifest_key_unknown",
   "milestone": "M1",
   "assert_no_partial": true
 }

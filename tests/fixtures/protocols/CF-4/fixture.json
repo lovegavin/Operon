@@ -3,10 +3,7 @@
   "guard": "CF-4",
   "scenario": "archive-traversal-and-link",
   "protocol": "CAPSULE-MANIFEST-v1",
-  "expected": {
-    "kind": "protocol",
-    "code": "capsule_path_rejected"
-  },
+  "expected": "protocol:capsule_path_rejected",
   "milestone": "M2/M5",
   "assert_no_partial": true
 }

@@ -3,10 +3,7 @@
   "protocol": "ASSET-MANIFEST-v1",
   "milestone": "M1",
   "scenario": "tampered-signed-manifest",
-  "expected": {
-    "kind": "protocol",
-    "code": "manifest_signature_invalid"
-  },
+  "expected": "protocol:manifest_signature_invalid",
   "assert_no_partial": true,
   "guard": "CF-21"
 }

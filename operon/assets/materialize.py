@@ -155,6 +155,13 @@ def materialize(
     target = store.entry_path(entry)
     if target.exists():
         raise _fail(f"{target} already materialized")
+    archive_path = Path(archive)
+    if not archive_path.is_file():
+        raise AssetError(
+            "asset_not_cached",
+            f"{entry.get('id')}: local artifact {str(archive)!r} is not cached; "
+            "download and verify it before materialising",
+        )
     store.root.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=f".{entry['id']}-", dir=store.root))
     try:
