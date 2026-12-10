@@ -7,15 +7,15 @@
   "decisions": {
     "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4+M5 increments; remote execution is a 6.1.0 gate (F4)"
   },
-  "design_sha256": "5bae7f89e19227311a34e591d0bedbb6618e4ece0db2eaf0ee7b0405f7f725e3",
+  "design_sha256": "b7241f9e915bdd3aa07df11eaaa048e980a8c39cb484937f2877cb18cdb59e71",
   "protocols": {
-    "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
     "CAPSULE-MANIFEST-v1.md": "3a023059cc1a39b5e82abffc0a4175ffb5645a95ee633d736c34dba80f38d868",
-    "RECEIPT-STATE-v1.md": "81290d772014b8c4938766f411e1fdea16b32a4ee38eed027bfedbdeaf2670d2",
-    "REMOTE-CAPSULE-v1.md": "5fa1ce3d3fa2af7d3b49e6e89d5d5dd20bb4b4e8b9990acb78aa801cc48e0e07",
-    "SLOT-ABI-v1.md": "9183f803b87c031fc55b83fb912bef10728e670d460306818df91d0651a5f978"
+    "RECEIPT-STATE-v1.md": "3ed6b4c385c77071a69f241eecc49abc4d56d7b9905bb68cfed61f24a358546a",
+    "SLOT-ABI-v1.md": "9183f803b87c031fc55b83fb912bef10728e670d460306818df91d0651a5f978",
+    "REMOTE-CAPSULE-v1.md": "b19dde8dfa5770f519e69b4f5620aec1943a9843d355cb90dca10c3eac15557f",
+    "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f"
   },
-  "recorded_at": "2026-12-10T14:01:50+08:00",
+  "recorded_at": "2026-12-10T14:20:00+08:00",
   "revision": "2.5",
   "schema": "operon.protocol-approval/1"
 }
