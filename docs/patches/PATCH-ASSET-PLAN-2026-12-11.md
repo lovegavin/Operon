@@ -1,148 +1,56 @@
-# 补丁：资产安装清单（asset-plan）的发布与远端预置
+# 补丁记录：资产安装清单（asset-plan/1，D50）
 
 - 日期：2026-12-11
-- 状态：**设计中已并入主设计**（`docs/OPERON_TECH_REPORT.md` §2.9.5 与 D50）；**实现未开始**
-- 范围：把“想装什么资产”变成可发布的清单；胶囊提交时自动生成同样的清单
-- 不改：协议字节、胶囊/回执/槽、`ASSET-MANIFEST-v1`、2.5 冻结与门禁
+- 状态：设计已并入主设计文档；实现属 M1c（本地 plan）+ M5（远端发布）
+- 主设计：`docs/OPERON_TECH_REPORT.md` §2.9.5、第二部分 §0 决策表 D50、§27
+- 冻结协议：`docs/design/protocols/ASSET-MANIFEST-v1.md`、`CAPSULE-MANIFEST-v1.md`、`REMOTE-CAPSULE-v1.md`（本次**不改字节**）
 
-## 0. 并入记录与前提更正
+## 1. 原设计的矛盾
 
-本补丁最初以“独立提案”写；经与主设计核对，其中“下载地址”与“清单发布”两件事需要分开：
+§2.9.5 要求库 owner 在目标机上提前装好，但"要装哪些"只存在于 capsule 或 lock 里。远端在胶囊到达前既不知道
+清单版本与条目集合，也无法回报缺口；预置只能人肉对 lock，且没有"被请求但缺"的落点。
 
-- **下载地址不缺**：地址、sha256、`unpack` 都在签名清单条目里（`docs/OPERON_TECH_REPORT.md` §2.9.4，
-  `library/seed/protocols/ASSET-MANIFEST-v1.md:90-92`），执行侧只查表；plan 不新增地址来源。
-- **缺的是“哪些条目 + 哪版清单”的发布与预置状态**：胶囊 `required_assets[]` 已定义
-  （`library/seed/protocols/REMOTE-CAPSULE-v1.md:20`）但没有运行期消费者；`assets` 命令组在 6.0
-  尚不存在（主设计 §2.9.2 已按目标写，代码未实现）。
-- **远端发布不在 6.0 的 CLI 里**：`operon remote` 子命令 M5（6.1.0）前不存在
-  （`docs/OPERON_TECH_REPORT.md:3701`、D15），且 SSH 传输面只推整树 payload、`rsync` 未实现
-  （`operon/remote/transfers.py:1`）。远端 `plan publish|import` 因此随 M5 落地。
-- 编号更正：本补丁曾写 D52；主设计决策号已用到 D49，故并入为 **D50**。测试用例编号从 CF-24 改为
-  **CF-23**（TEST-SPEC 原有 CF-1…CF-22）。
+## 2. 裁决（并入 D50）
 
-所以本补丁现分两段：**M1c 本地清单与预检（6.0 内可做，不依赖 M5）**；**M5 远端发布（6.1.0）**。
-主设计已合并的内容见报告 §2.9.5 的“清单可以先发布，再预置”三条与 §0 的 D50 行、`### 27.` 详述。
+新增 `asset-plan/1`，落盘 `plans/<plan_id>.json`：
 
-## 1. 两个点
+- 由已签名清单 + lock 派生，或由胶囊 manifest 的 `required_dependencies`/`required_resources` 派生
+  （`capsule.accept` 请求里的 `required_assets[]` 是另一层字段，不进入 plan）。
+- 条目只存引用与选择器：`id/version/kind/platform/sha256/size/unpack` 与 `manifest.key_id`/`manifest.seq`；
+  **不复制 `urls`**——下载地址与校验值仍由 prepare 从已签名清单重新解析（`ASSET-MANIFEST-v1.md` §2）。
+- `plan_id = sha256(JCS(文档去掉 plan_id 与 created_at))`（hex），同输入重建恒等；稳序、原子写、发布后只读。
+- 命令：`assets plan build|publish|prepare|list|show|remove`；`remote assets plan publish` 与目标端
+  `assets plan import` 随 M5/6.1.0。HTTP 触发是 M5 目标，当前无 `/v1/assets` 路由。
+- 状态：`plan_ready|plan_missing|plan_entry_mismatch|plan_stale`，是冻结词 `needs_assets` 的细分；`plan_stale`
+  首版按 `manifest.seq` 判定，`floor.json` 回退检测待 A19 落地。
+- 信任边界不变：plan 不是信任根，只引用签名清单；prepare 逐条断言 sha256/size/unpack。
+- 协议字节不变；plan 是管理面元数据，属 D47「只推整树 payload、资产库不推」的显式例外。
+- 单写者：写库串行由库根 `flock` 保证，CLI/HTTP/MCP 走同一 store 适配器（本机文件权限即能力，D48）。
 
-1. **允许把安装清单发布到本地或远程资产库**：源侧生成 `asset-plan`，一条命令写进本库，
-   一条命令（M5）推给远端库。
-2. **胶囊提交后检测即生成清单**：胶囊到了接收侧，解析它要什么资产，生成同样的
-   `asset-plan` 放进接收侧库，指导远端提前准备。
+## 3. 验收映射（不新增 CF 编号）
 
-传输不是只有 url：M1c 只写本地库；M5 的远端发布复用现有 SSH 有界传输与逐段校验
-（`operon/remote/transfers.py`），不引入 rsync/scp 依赖；HTTP 只作清单 `urls` 的兜底。
+设计文档明令"CF 集（CF-1…CF-22）编号与数量不变"，因此不新增 CF-23，复用既有用例：
 
-## 2. 清单格式：`operon-asset-plan/1`
+- **CF-2**：篡改清单/plan 引用——签名校验失败，拒绝。
+- **CF-8**：污染与内容寻址——plan 引用的 sha256 不符即失败。
+- **CF-18**：计划新鲜度——`manifest.seq` 回退/条目漂移 → `plan_stale`/`plan_entry_mismatch`。
+- 另有 `tests/test_assets_plan.py` 覆盖 plan 重建恒等、不复制 urls、prepare 只读无下载、`needs_assets` 细分成败。
 
-```json
-{"format":"operon-asset-plan/1",
- "plan_id":"sha256:…",
- "created_at":"2026-12-11T02:00:00Z",
- "source":{"kind":"lock","ref":"env.lock.json","manifest":{"key_id":"alpha","seq":42}},
- "entries":[{"id":"bwa","version":"0.7.17","sha256":"…","size":123,"unpack":"tar.zst","urls":["…"]}],
- "interpreters":[],"resources":[]}
-```
+## 4. 前置（当前无代码，随 M1c 补）
 
-- 条目必须来自**签名清单**（`key_id/seq`）：plan 是工单，不是信任根。
-- 校验仍以签名清单 + 每条 sha256 + `seq/floor` 为准；plan 不含资产字节。
-- `plan_id` 用 canonical 内容哈希（同输入重建恒等），不用随机 UUID；写入原子（`.part` + rename）。
+- `installation.json.assets_root` 记录与读取器；`store.json` 认库；store 根 `flock`。
+- 资产库 `plans/` 目录与只读发布。
+- `operon/assets/plan.py`、`operon/assets/__init__.py` 导出、`operon/cli.py` 的 `assets` 命令组、`tests/test_assets_plan.py`。
 
-## 3. 本地发布
+## 5. 与"算子库自带安装清单"的关系
 
-库内布局：`<assets-root>/plans/<plan_id>.json`。
+`library/seed/` 不携带资产清单：`operon/environments.json` 是遗留 pip 配方（python tag、requirements、weights URL），
+无 sha256/platform/unpack/kind，不能推导 plan；`package-manifest.json` 是 payload 文件清单，`layout.json` 是安装根结构清单。
+plan 的唯一权威是已签名 `ASSET-MANIFEST-v1` 加 lock/胶囊 id。两者漂移无法由 plan 自证，因此 M1c 的 prepare 增加
+"环境依赖项必须存在于签名清单且版本一致"的检查，未消化的漂移记入报告 §5.3。
 
-```bash
-operon assets plan build --lock env.lock.json [--from-capsule manifest.json] [--out plan.json]
-operon assets plan publish --file plan.json [--name weekly]   # 写本库，返回 plan_id
-operon assets plan list [--source lock|capsule]
-operon assets plan show <plan_id>
-operon assets plan remove <plan_id>
-```
+## 6. 改动清单
 
-## 4. 远程发布（M5，随 `operon remote` 落地）
-
-```bash
-operon remote assets plan publish <target> --file plan.json
-# 不带 --file 时可直接用远端清单解析：
-operon remote assets plan publish <target> --from-lock env.lock.json
-```
-
-- 目标端 `operon assets plan import` 原子入库（校验 sha256、幂等）；账密/认证与 D47 相同。
-- 只写目标机资产库的 `plans/`：不碰树、不碰胶囊、不要求目标机联网。
-- 传输入口是现有 SSH 控制通道；失败可重试（幂等），不引入常驻代理。
-
-## 5. 胶囊提交 → 检测 → 生成清单
-
-胶囊到达接收侧（与执行同机）后，在解析资产时做一次 **inspect**：
-
-1. 读胶囊 manifest 声明的 `required_assets[]`（解释器/资源/资产）；
-2. 对照本机签名清单，解析出条目 → 写 `plans/cap-<capsule_digest>.json`
-   （同格式，`source.kind="capsule"`）；
-3. 状态写进库：`plan_ready` / `plan_missing`（某条不在清单）/ `needs_assets`（清单有、库缺字节）。
-
-```bash
-operon assets plan prepare <plan_id> --check   # 只列缺口
-operon assets install --lock <lock>            # 真正下载/解包/入 store（与 §2.9.5 一致）
-```
-
-- `--check` 只列缺口不下载；执行时按内容寻址命中 store，不再下载。
-- 不新增 wire 字段：inspect 只写本机库；需要回传就放回执的 `details`（已定义），不加字段。
-
-## 6. 远端提前准备的完整流程（M5 后）
-
-```bash
-# 源侧
-operon assets plan build --lock env.lock.json --out plan.json
-operon remote assets plan publish box --file plan.json
-# 远端
-operon assets plan show <plan_id>
-operon assets plan prepare <plan_id> --check                # 看缺什么
-operon assets install --lock env.lock.json                  # 有网：直接拉
-# 之后跑胶囊/安装：资产已就位，只校验不下载
-```
-
-## 7. 防篡改与边界
-
-- plan 发布不改变信任：prepare/install 时逐条对照签名清单与 sha256，
-  对不上 → `plan_entry_mismatch`；`seq` 回退 → `plan_stale`。
-- plan 可选带 owner 签名；M5 传输走 SSH 已加密；库内 `plans/` 只读给该库。
-- 多安装根共享库：`plans/` 跟库走（同一库共享）。
-- 不做自动发现；远端发布必须显式给 target。
-
-## 8. 为什么不用重签
-
-- 不加协议路由、不改 `RUN-REQUEST`/`CAPSULE-MANIFEST`/`ASSET-MANIFEST` 字节；
-  plan 是库内文件 + 管理面命令。
-- 胶囊检测是接收侧本地行为，不新增 wire 字段。
-- 2.5 冻结菜单不变，门禁不受影响。
-
-## 9. 测试 CF-23（6 例，M1c 4 例 + M5 2 例）
-
-M1c：
-
-1. `plan build --lock` → `publish` 到本地库 → `list` 可见、`show` 字段完整；
-2. 同输入重建 `plan_id` 恒等（canonical 哈希），内容不同则 ID 不同；
-3. 胶囊提交 → 生成 `cap-*.json`，`plan_ready` 或 `needs_assets` 准确；
-4. 篡改 plan 条目 sha256 → `prepare --check` 拒绝 `plan_entry_mismatch`；清单里没有的资产 →
-   `plan_missing`，错误带 plan_id；`--check` 报的缺口与实做一致。
-
-M5：
-
-5. `remote assets plan publish` → 目标库可见，源库不变；
-6. 空库离线 prepare 流程：`--check` 报缺口 → 有网 install 后 `--check` 变 `plan_ready`。
-
-## 10. 落地顺序
-
-1. **文档**：已完成——报告 §2.9.5、§0 D50 行、`### 27. D50`；本补丁更新为 R2。
-2. **格式 + 本地命令**：`operon/assets/plan.py`（plan 读写、`assets plan build|publish|list|show|remove`）。
-3. **胶囊派生**：接收侧 inspect → `cap-*.json`、状态。
-4. **预检**：`assets plan prepare --check`（只读、不下载）。
-5. **M5**：`remote assets plan publish` + `assets plan import`。
-6. **验收**：CF-23 全绿、gate PASS、`pytest tests/test_docs_links.py tests/test_reference_docs.py`。
-
-## 11. 待定
-
-- capsule inspect 失败是否阻断提交：建议不阻断，只标 `needs_assets` 并附 plan_id。
-- plan 的清理：跟库的 floor 与 LRU，不单独设 TTL。
-- `operon library catalog import`（算子库清单的离线导入）单独立项，不混进本补丁。
+- `docs/OPERON_TECH_REPORT.md`：D28–D49 → D28–D50（五处）、TOC 加 §27、D50 表行、§2.9.5 重写、§27 新增、§5.3 缺口 6。
+- `docs/patches/PATCH-ASSET-PLAN-2026-12-11.md`：本文件。
+- 无协议、无冻结字节、无 library/seed 代码改动。

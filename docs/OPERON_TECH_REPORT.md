@@ -14,7 +14,7 @@
 | 部分 | 内容 | 回答的问题 |
 | --- | --- | --- |
 | 第一部分 | 设计总览 | 系统长什么样、各部分如何协作 |
-| 第二部分 | 裁决 D28–D49 | 为什么这样定、放弃了哪些替代方案；节号沿用历史编号 1–26，节首标 D 号 |
+| 第二部分 | 裁决 D28–D50 | 为什么这样定、放弃了哪些替代方案；节号沿用历史编号 1–27，节首标 D 号 |
 | 第三部分 | 冻结协议（5 份）与 2.5 行为规范 | 线上字节格式、摘要链、握手与校验的精确规则；行为规范全文 |
 | 第四部分 | 测试规格 | 怎么验证、每个 CF 项落在哪、门禁怎么算过 |
 | 第五部分 | 当前状态 | 现在能跑什么、还差什么、风险在哪 |
@@ -85,7 +85,7 @@
   - 3. 算子库设计
   - 4. 两者交界：需求如何从算子声明推导
   - 5. 现状、差距与待统一
-- **第二部分 裁决与理由（D28–D49）**
+- **第二部分 裁决与理由（D28–D50）**
   - 0. 裁决总表
   - 1. D28 安装记录：一份记录回答一个问题
   - 2. D29 槽只存在于树内
@@ -113,6 +113,7 @@
   - 24. D47 远程安装与升级：本机作源，SSH 推送，只装一棵最新的树
   - 25. D48 权限模型：只认文件权限，不设管理员与第二套认证
   - 26. D49 池改为派发网关：owner 不选树，胶囊经网关落到共享工作区
+  - 27. D50 资产安装清单：先发布清单，再预置库（库根/单写者/CF 映射）
 - **第三部分 冻结协议（5 份）与 2.5 行为规范**
   - 3.1 清单 CAPSULE-MANIFEST-v1
   - 3.2 回执 RECEIPT-STATE-v1
@@ -701,13 +702,17 @@ HTTP 默认只绑回环，对外暴露是部署选择（D48）。
 
 ##### 2.9.5 本机预装，运行期只读
 
-- 装库是**库 owner 在目标机上做的动作**，不是运行期行为：`operon assets plan --for <capsule|lock>` 列出缺口，
-  `operon assets install --lock <environment.lock.json>`（或安装器 `--with-assets`）把依赖与资源装进库。
+- 装库是**库 owner 在目标机上做的动作**，不是运行期行为：`assets plan build --lock <lock>|--from-capsule <manifest>` 算出缺少的条目，
+  `assets plan prepare <plan_id> --check` 只回报状态；`assets install --lock <environment.lock.json>`（或安装器
+  `--with-assets`）才真正把依赖与资源装进库。
 - 运行期**永不下载**：建胶囊、执行 step 都只读库；缺什么就 `dependency_missing` 或 `resource_missing` 快速失败，附精确清单和一条可直接
   复制到服务器终端执行的命令，不阻塞、不重试、不偷偷联网。
 - 网络会话与本机会话只差**请求从哪来**，能力同为应用账户的文件权限（D48）；写库只需要该账户的文件权限，
-  不需要登录网络服务。`assets/plan|install|status` 是本机工具（服务器上以库 owner 账户执行），也可经 HTTP
-  触发。写命令不接路径参数，库根只从 `root/installation.json` 读。
+  不需要登录网络服务。`assets plan|install|status` 是本机工具（服务器上以库 owner 账户执行）；HTTP 触发是 M5
+  目标，当前没有 `/v1/assets` 路由。写命令不接路径参数，库根只从 `root/installation.json` 读；该记录字段与
+  读取器随 M1c 补齐（§5.3 缺口 6）。
+- 写库串行由库根 `flock` 保证：CLI、HTTP、MCP 都经同一 store 适配器取锁，不引入本地 IPC 旁路；单写者是正确性
+  约束，不是权限模型（D48）。
 - "想装什么"记在本地索引（`asset-index/1`，写在 `root/`），不进共享库；"库里有什么"由内容寻址决定，
   因此只读资产库也能正常工作。
 - 应用自身依赖在发行前打包进安装包，安装即用，不走运行期下载；资产库只服务算子侧。
@@ -715,17 +720,19 @@ HTTP 默认只绑回环，对外暴露是部署选择（D48）。
   自己装——本机发 `remote assets install <target> --lock …`（SSH 在远端执行 `assets install`），或人工登上去
   装，或两台机器指向同一个合法库（`store.json` adopt）。远端也可以自己连 GitHub 拉树：`remote update --apply`
   等价于在远端跑 `updates/apply`，其资产同样由远端自己装。
-- **清单可以先发布，再预置**（D50）：`assets plan build --lock <lock>|--from-capsule <manifest>` 把要装的条目
-  抽成 `plans/<plan_id>.json`（`operon-asset-plan/1`；plan_id = canonical 内容哈希；字段 = 引用的
-  `manifest.key_id`/`seq`、条目 id/version/sha256/size/unpack/urls、interpreters/resources 汇总），稳序、原子写；
-  plan 只是引用，不是信任根——urls、sha256 与 seq 仍以已签名清单为准（§2.9.4）。
-- **发布与预置**：`assets plan publish <plan>` 写入本机库的 `plans/`；`remote assets plan publish <target>
-  --from-lock|--file` 经 SSH 控制通道送到目标端 `assets plan import`（该子命令随 M5/6.1.0 才有，D15）。
-  `assets plan prepare <plan_id> --check` 只核对库内是否齐全：`plan_ready|plan_missing|needs_assets`，
-  不下载；真正安装仍走 `assets install --lock` 或安装器 `--with-assets`。
-- **胶囊到达即派生**：接收侧把胶囊 `required_assets[]` 解析成 `plans/cap-<capsule_digest>.json`
-  （`source.kind=capsule`），状态口径与上面一致；不自动发现资源、不设 TTL，过期只由 `manifest.seq` 与
-  `floor.json` 判定，回收沿用 §2.9.8 的 LRU。
+- **清单可以先发布，再预置**（D50）：`assets plan build` 把要装的条目抽成 `plans/<plan_id>.json`（`asset-plan/1`）。
+  plan 只存引用与选择器：`manifest.key_id`/`seq` 与条目 id/version/kind/platform/sha256/size/unpack，**不复制 urls**；
+  `plan_id = sha256(JCS(文档去掉 plan_id 与 created_at))`，同输入重建恒等。稳序、原子写、发布后只读。
+- **信任边界不变**：prepare 按 `manifest.key_id`/`seq` 重新从已签名清单取地址与校验值（§2.9.4），plan 不是信任根；
+  seq 回退 → `plan_stale`（依赖 `floor.json` 的判定待 A19/M1 落地后启用）。
+- **发布与预置**：`assets plan publish <plan>` 写入本机库 `plans/`；`remote assets plan publish <target> --from-lock|--file`
+  经 SSH 控制通道送到目标端 `assets plan import`（随 M5/6.1.0，D15）。plan 是管理面元数据，属 D47「只推整树
+  payload、资产库不推」的显式例外，资产字节仍由目标机自己装。`assets plan prepare --check` 只核对并回报
+  `plan_ready|plan_missing|plan_entry_mismatch|plan_stale`，这组状态是冻结词 `needs_assets` 的细分（缺失即
+  `needs_assets`），不下载。
+- **胶囊到达即派生**：接收侧可用胶囊 manifest 的 `required_dependencies`/`required_resources` 派生
+  `plans/cap-<capsule_digest>.json`（`capsule.accept` 请求里的 `required_assets[]` 是另一层字段，不进 plan）；
+  不自动发现资源、不设 TTL，回收沿用 §2.9.8 的 LRU。
 
 ##### 2.9.6 环境模型只有一套
 
@@ -932,7 +939,7 @@ CF-1…CF-22 是本文档与两份 test-spec 唯一的编号，历史测试规�
 | D26 | 无能力声明、无能力开关；平台可用性在调用点发现；`trees.json` 只发布调度用环境事实 |
 | D27 | 术语与准入顺序：依赖=Python 包、资源=业务数据、计算资源=硬件；评分只算 `compute_score`；槽→依赖→资源→计算依次检查；缺项只能到指定代理的安装根准备 |
 
-> D28–D49 的逐条裁决（证据、落点、是否重签）见本报告 §2.15–§2.17（`DESIGN-DECISIONS-2026-12-10.md` 已按 §4.5 删除，git 历史可查）。
+> D28–D50 的逐条裁决（证据、落点、是否重签）见本报告 §2.15–§2.17 与 §27（`DESIGN-DECISIONS-2026-12-10.md` 已按 §4.5 删除，git 历史可查）。
 
 #### 2.16 实现差距（文档与代码的已知距离）
 
@@ -1231,7 +1238,7 @@ v6.0.0 release）。
 
 #### 5.3 文档待统一（下一修订要改的地方）
 
-> 本节 6 条已逐条裁决，见 《本报告·第二部分》（D28–D49）；冲突时以裁决文为准。
+> 本节 6 条已逐条裁决，见 《本报告·第二部分》（D28–D50）；冲突时以裁决文为准。
 
 | # | 冲突 | 现状 | 应采取 |
 | --- | --- | --- | --- |
@@ -1278,7 +1285,7 @@ v6.0.0 release）。
 Linux 远端跑通；能力 parity 全绿；CF-1…22 按里程碑 gate 全绿；6.0.0 发布 gate F1/F2/F3/F5 绿。
 
 
-## 第二部分 裁决与理由（D28–D49）
+## 第二部分 裁决与理由（D28–D50）
 
 ### 0. 裁决总表
 
@@ -1306,7 +1313,7 @@ Linux 远端跑通；能力 parity 全绿；CF-1…22 按里程碑 gate 全绿�
 | D47 | 远程安装与升级 | 只走 SSH；本机作源，**只推整树 payload，资产库不推**（目标机自己装）；一次一棵、取 `version_key()` 最高；不降级；旧树保留；远端可自连 GitHub 拉树 | 否 |
 | D48 | 权限模型 | 只有文件权限：能操作库目录（同 OS 账户）就是管理者，读/写/删一样；不设 token、角色、IPC 校验；网络客户端以应用账户执行、默认仅回环；写操作在应用进程内串行 | 否 |
 | D49 | 池改为派发网关 | 池是安装根唯一的远端入口：接 capsule → 选树 → 唤起已装的树 → 收字节 → 安全解压进共享 `workspace/capsules/` → 通知执行；owner 不再选树、不再直连树投递胶囊 | 是（`REMOTE_PROTOCOL` 入口与 dispatch/transfer 消息） |
-| D50 | 资产安装清单 | 新增 `operon-asset-plan/1`（`plans/<plan_id>.json`）：清单先发布、远端可预置并回报 `plan_ready|plan_missing|needs_assets`；urls 仍只来自签名清单，不新增信任根 | 否 |
+| D50 | 资产安装清单 | 新增 `asset-plan/1`（`plans/<plan_id>.json`）：先发布清单、远端预置回报 `plan_ready|plan_missing|plan_entry_mismatch|plan_stale`；条目只引用签名清单（不复制 urls），状态归入 `needs_assets`，验收复用 CF-2/8/18 | 否 |
 
 除 §14 十三处所涉裁决外，其余裁决都不改冻结文本，先把代码与基线文档对齐；
 共十三处（十二处决策 + 一处协议修订），涉及 D29/D30/D31/D39/D40/D41/D42/D45/D46/D49（D30、D31 各占两行，D49 是 §14 第 9 项），D40 落到 7 行路径字符串、D41/D42 落到 capsule 的 `state`、§14 与删除措辞，
@@ -2060,18 +2067,21 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
 
 ### 27. D50 资产安装清单：先发布清单，再预置库
 
-**矛盾。** §2.9.5 要求"库 owner 在目标机上提前装好"，但"要装哪些"只存在于 capsule 或 lock 里；远端在
-胶囊到达前既不知道清单版本与条目集合，也无法回报"还差哪些"，预置只能人肉对 lock。
+**矛盾。** §2.9.5 要求库 owner 在目标机上提前装好，但"要装哪些"只存在于 capsule 或 lock 里；远端在胶囊
+到达前既不知道清单版本与条目集合，也无法回报缺口，预置只能人肉对 lock。
 
-**裁决。** 新增 `operon-asset-plan/1`（`plans/<plan_id>.json`，plan_id = canonical 内容哈希），由已签名
-清单 + lock（或胶囊 `required_assets[]`）派生；`assets plan build|publish|list|show|remove` 本地，
-`remote assets plan publish` 与目标端 `assets plan import` 属 M5，`assets plan prepare --check` 只报
-`plan_ready|plan_missing|needs_assets`。协议字节不变：urls 只取自签名清单，plan 不是信任根、不新增
-发现机制、不设 TTL；版本以 `manifest.seq`/`floor.json` 为准。
+**裁决。** 新增 `asset-plan/1`（`plans/<plan_id>.json`）：由已签名清单 + lock，或胶囊 manifest 的
+`required_dependencies`/`required_resources` 派生（`capsule.accept` 的 `required_assets[]` 不进入 plan）。
+条目只存引用与选择器（id/version/kind/platform/sha256/size/unpack 与 `manifest.key_id`/`seq`），**不复制
+urls**；`plan_id = sha256(JCS(文档去掉 plan_id 与 created_at))`。`assets plan build|publish|list|show|remove|prepare`
+本地；`remote assets plan publish` 与目标端 `assets plan import` 随 M5。prepare 从签名清单重新解析地址并逐条
+断言；状态 `plan_ready|plan_missing|plan_entry_mismatch|plan_stale`（`floor.json` 判定待 A19），缺失与过期归入
+冻结语义 `needs_assets`。不新增 CF 编号（§18 约束）：验收复用 CF-2（签名）、CF-8（污染）、CF-18（计划新鲜度）。
+协议字节不变；plan 是管理面元数据，属 D47 的显式例外；落盘走库根 `flock` 单写者。
 
 理由：把"要什么"从运行期胶囊提前抽出来，远端才能在 owner 到来前预置并回报缺口；地址与校验值留在清单里，
-plan 只引用不复制，信任边界完全不变。
-
+plan 只引用不复制，信任边界不变。前置（当前无代码）：`installation.json.assets_root` 记录与读取器、
+`store.json` 认库、store 锁，随 M1c 一起补（§5.3 缺口 6）。
 ## 第三部分 冻结协议（5 份）与 2.5 行为规范
 
 ### 3.1 清单 CAPSULE-MANIFEST-v1
@@ -3930,8 +3940,9 @@ E2E 用例编号与判定条件见第四部分 §4（CF-1…CF-22 验收表）�
    新增 trust 级 `capsule_untrusted`）都要求新版本签署；未签前保持"不实现、不宣传"。
 4. **M5 跨机执行**：属于 6.1.0 增量，详见 §2.16 A14；6.0.1 的池只做数据面网关（D49）。
 5. **远程回执**：远端只写本地回执（`receipt_url` 为空），6.1.0 再补回传。
-6. **D50 资产安装清单未实现**：`assets plan` 命令组、`plans/` 落盘与状态口径尚无代码；远端发布随 M5（6.1.0）。
-
+6. **D50 资产安装清单未实现**：`assets plan` 命令组、`plans/` 落盘与状态口径尚无代码；前置的
+   `installation.json.assets_root` 记录/读取器、`store.json` 认库与 store 锁同样没有；`floor.json` 未持久化，
+   `plan_stale` 暂只能按 `manifest.seq` 判定。本地部分随 M1c，远端发布随 M5（6.1.0）。
 ### 5.4 建议实现顺序（按依赖）
 
 1. 固定根与资产库（D46/D39）：`root/` 骨架、`--assets-root` 认库、`store.json`、预装只读。
