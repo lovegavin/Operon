@@ -83,6 +83,9 @@ def mount_library(app, service):
 
     @app.post("/api/libraries/install")
     async def install_library_route(request: Request):
+        return JSONResponse(status_code=410, content={"error": {
+            "code": "library_zip_removed",
+            "message": "整库 ZIP 包已移除；请使用 provider wheel（.whl）。"}})
         from operon.library_install import LegacyLibrary, LibraryConflict, install_library
         path, temporary, name, version = await receive(request, "算子库")
         try:

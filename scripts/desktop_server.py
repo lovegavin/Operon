@@ -181,7 +181,12 @@ def main():
     _keep_children_in_job()
     require_idle()
     try:
-        tree_fp = os.environ.get('OPERON_TREE_FP') or os.path.basename(str(CODE_ROOT)) or 'current'
+        try:
+            from operon.run_history import resolve_own_tree
+            resolved = resolve_own_tree(str(CODE_ROOT))
+        except Exception:
+            resolved = ''
+        tree_fp = os.environ.get('OPERON_TREE_FP') or resolved or os.path.basename(str(CODE_ROOT)) or 'current'
         tree_lease = acquire_tree_lease(INSTALLATION_ROOT, tree_fp=tree_fp)
     except TreeInstanceRunning:
         startup_error('这棵版本树已在运行；同一棵树不能重复启动。', 'tree_instance_running')
@@ -288,6 +293,12 @@ def main():
             while not server.started and not finished.wait(.05):
                 pass
             if server.started and not finished.is_set():
+                try:
+                    from operon.tree_registry import TreeRegistry
+                    TreeRegistry(Path(str(CODE_ROOT)).parent).publish(
+                        tree_fp, port, {"owner": True, "execute": True}, [], pid=os.getpid())
+                except Exception as error:
+                    print('[Operon startup] endpoint publish skipped: ' + str(error), file=sys.stderr, flush=True)
                 print("OPERON_READY " + json.dumps({"url": f"http://127.0.0.1:{port}",
                                                      "pid": os.getpid()}), flush=True)
                 host['ready'] = True

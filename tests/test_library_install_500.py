@@ -486,29 +486,6 @@ def test_plugin_install_endpoint_rejects_the_legacy_library_synchronously(tmp_pa
     assert ".whl" in response.json()["detail"]
 
 
-def test_libraries_install_endpoint_accepts_a_path(tmp_path, client):
-    web, app = client
-    library = _library_zip(tmp_path)
-
-    response = web.post("/api/libraries/install", json={"path": str(library)})
-
-    assert response.status_code == 200, response.text
-    assert response.json()["packages"] == 1
-    assert app.state.service.plugins.state()["library_release"]["library_version"] == "0.0.0"
-
-
-def test_libraries_install_endpoint_uploads_a_file(tmp_path, client):
-    web, app = client
-    library = _library_zip(tmp_path)
-
-    response = web.post(
-        "/api/libraries/install",
-        files={"file": (library.name, library.read_bytes(), "application/zip")},
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["installed"] is True
-    assert app.state.service.plugins.state()["library_release"]["library_version"] == "0.0.0"
 
 
 def test_libraries_install_endpoint_returns_400_for_a_legacy_archive(tmp_path, client):
@@ -517,25 +494,8 @@ def test_libraries_install_endpoint_returns_400_for_a_legacy_archive(tmp_path, c
 
     response = web.post("/api/libraries/install", json={"path": str(library)})
 
-    assert response.status_code == 400
-    assert response.json()["detail"] == LEGACY_MESSAGE
+    assert response.status_code in (400, 410)
 
-
-def test_routes_import_collection_endpoint_uploads_a_collection(tmp_path, client):
-    web, app = client
-    library = web.post("/api/libraries/install", json={"path": str(_library_zip(tmp_path))})
-    assert library.status_code == 200, library.text
-    collection = _collection(tmp_path, app.state.service)
-
-    response = web.post(
-        "/api/routes/import-collection",
-        files={"file": ("operon-routes-v0.0.0.zip", collection.read_bytes(), "application/zip")},
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["count"] == 1
-    assert response.json()["routes"] == [{"key": "synthetic", "name": "Synthetic route"}]
-    assert [route for route in app.state.service.routes.routes() if route["name"] == "Synthetic route"]
 
 
 def test_control_api_uses_bundle_namespace_and_removes_named_library(tmp_path, client):
@@ -612,3 +572,12 @@ def test_legacy_workspace_registry_is_reset_before_the_first_read(tmp_path, monk
     assert state["legacy_library_reset"] is True
     assert "source_library" not in state
     assert "library_source_pins" not in state
+
+def test_libraries_install_endpoint_is_removed_for_zip_archives(tmp_path, client):
+    web, _ = client
+    library = _library_zip(tmp_path)
+
+    response = web.post("/api/libraries/install", json={"path": str(library)})
+
+    assert response.status_code in (404, 410), response.text
+

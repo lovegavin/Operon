@@ -43,6 +43,12 @@ class RunHistory:
     def _anchor_path(self, run_id):
         return self.run_dir(run_id) / "anchor.json"
 
+    def tree_fp(self):
+        try:
+            return resolve_own_tree(str(Path(__file__).resolve().parents[1]))
+        except Exception:
+            return ""
+
     def anchor(self, run_id):
         path = self._anchor_path(run_id)
         if not path.is_file():
@@ -57,7 +63,7 @@ class RunHistory:
         temporary.write_text(json.dumps({
             "capsule_id": capsule_id or "", "epoch": int(epoch),
             "head_seq": head_seq, "head_sha256": head_sha256,
-            "holder": holder or "", "run_id": run_id,
+            "holder": holder or "", "run_id": run_id, "tree_fp": self.tree_fp(),
             "updated_at": int(time.time())}, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(temporary, path)
 
@@ -132,6 +138,9 @@ class RunHistory:
                 raise RunHistoryError("receipt_truncated", "history has a partial line")
         if verify:
             lines = _receipt.verify_chain(lines)
+        anchor = self.anchor(run_id)
+        if int(anchor.get("head_seq") or 0) != (int(lines[-1]["seq"]) if lines else 0):
+            raise RunHistoryError("receipt_truncated", "history does not reach the anchor head")
         # A receipt file is scoped by run_id (RECEIPT-STATE-v1 section 1); the
         # line schema has no sandbox marker, so there is nothing to filter here.
         return lines
@@ -143,3 +152,56 @@ class RunHistory:
 
 def new_run_id():
     return "run-" + uuid.uuid4().hex[:16]
+
+
+def resolve_own_tree(code_root):
+    """Return this running tree's fingerprint from the fixed-root registry."""
+    code = Path(code_root).resolve()
+    versions = code.parent
+    if versions.name != "versions":
+        return ""
+    root = versions.parent
+    try:
+        from .tree_registry import TreeRegistry
+        for record in TreeRegistry(root).trees():
+            try:
+                if Path(str(record.get("path") or "")).resolve() == code:
+                    return str(record.get("tree_fp") or "")
+            except OSError:
+                continue
+    except Exception:
+        return ""
+    return ""
+
+
+def ensure_identity(code_root, tree_fp, root=None):
+    """Create the executor Ed25519 key once and publish the public key."""
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    base = Path(root) if root else Path(code_root).resolve().parent.parent
+    identity = base / "data" / "identity"
+    identity.mkdir(parents=True, exist_ok=True)
+    key_path = identity / (tree_fp + ".ed25519")
+    if not key_path.exists():
+        private = Ed25519PrivateKey.generate()
+        key_path.write_bytes(private.private_bytes(
+            serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+            serialization.NoEncryption()))
+        try:
+            os.chmod(key_path, 0o600)
+        except OSError:
+            pass
+    private = Ed25519PrivateKey.from_private_bytes(key_path.read_bytes())
+    public_b64 = base64.b64encode(private.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode("ascii")
+    try:
+        from .tree_registry import TreeRegistry
+        registry = TreeRegistry(base)
+        entries = registry._load()
+        if tree_fp in entries:
+            entries[tree_fp]["public_key_b64"] = public_b64
+            registry._save(entries)
+    except Exception:
+        pass
+    return {"tree_fp": tree_fp, "private_key": private, "public_key_b64": public_b64}

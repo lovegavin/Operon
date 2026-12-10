@@ -109,3 +109,4 @@ library/seed/.registry-state.json
 /run/
 .audit-scratch/
 run/
+.audit/

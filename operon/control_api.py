@@ -1,6 +1,7 @@
 """Versioned application API, mounted by both desktop and headless hosts."""
 import base64
 import binascii
+import hmac
 import logging
 import threading
 from dataclasses import replace
@@ -134,6 +135,29 @@ def _local_tree_fp(root=None) -> str:
         if len(trees) == 1:
             return trees[0]["tree_fp"]
     return ""
+
+
+def _receipt_reader(request, run_id, root):
+    """Only the owning executor (its peer token) may serve receipt reads over HTTP."""
+    import json as _json
+    from .run_history import RunHistory, RunHistoryError
+    try:
+        anchor = RunHistory(root).anchor(run_id)
+    except RunHistoryError as error:
+        return None, JSONResponse({'code': error.code, 'message': str(error)}, status_code=404)
+    owner = str(anchor('tree_fp') if False else anchor.get('tree_fp') or '')
+    if not owner or owner == _local_tree_fp(root):
+        return owner, None
+    try:
+        token = _json.loads((Path(root) / 'run' / (owner + '.json')).read_text(encoding='utf-8')).get('token')
+    except Exception:
+        token = None
+    presented = request.headers.get('x-operon-peer-token') or request.query_params.get('peer_token')
+    if not token or not presented or not hmac.compare_digest(str(presented), str(token)):
+        return owner, JSONResponse({'code': 'receipt_read_denied',
+                                    'message': 'receipts are visible to the owning executor only'},
+                                   status_code=403)
+    return owner, None
 
 
 def mount_control(app, application, bridge):
@@ -1340,6 +1364,9 @@ def mount_control(app, application, bridge):
         if not run_id:
             return JSONResponse({'code': 'invalid_request', 'message': 'run_id is required'},
                                 status_code=422)
+        _, denied = _receipt_reader(request, run_id, _fixed_root())
+        if denied is not None:
+            return denied
         try:
             history = RunHistory(_fixed_root())
             events = [event for event in history.events(run_id)
@@ -1355,6 +1382,9 @@ def mount_control(app, application, bridge):
     def receipts_show(run_id: str, request: Request):
         authorize(request)
         from .run_history import RunHistory, RunHistoryError
+        _, denied = _receipt_reader(request, run_id, _fixed_root())
+        if denied is not None:
+            return denied
         try:
             history = RunHistory(_fixed_root())
             return {'run_id': run_id, 'anchor': history.anchor(run_id),

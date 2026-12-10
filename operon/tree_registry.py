@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import time
 import uuid
@@ -220,6 +221,7 @@ class TreeRegistry:
             "capabilities": dict(capabilities or {}),
             "headroom": list(headroom or []),
             "pid": pid,
+            "token": secrets.token_urlsafe(24),
             "updated_at": int(time.time()),
         }
         entry = entries.setdefault(tree_fp, {
@@ -244,7 +246,12 @@ class TreeRegistry:
         self._save(entries)
         run = self.root / "run"
         run.mkdir(parents=True, exist_ok=True)
-        (run / f"{tree_fp}.json").write_text(json.dumps(endpoint, indent=2) + "\n", encoding="utf-8")
+        target = run / f"{tree_fp}.json"
+        target.write_text(json.dumps(endpoint, indent=2) + "\n", encoding="utf-8")
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
         return endpoint
 
     def unpublish(self, tree_fp):

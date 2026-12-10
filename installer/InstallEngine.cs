@@ -835,7 +835,13 @@ internal sealed class InstallEngine
         using var lease = new InstallLease("Local\\OperonSetup-" + InstallLease.Identity(root));
         var targets = InstallUpgrade.Targets(root, receipt);
         using var upgrade = InstallUpgrade.Prepare(targets, message => Report(message, 5),
-            CancellationToken.None, stopAgents: () => TerminateAgents(root)).GetAwaiter().GetResult();
+            CancellationToken.None, stopAgents: () => {
+                var invoking = TreeRelative(root, installDir);
+                if (!string.IsNullOrEmpty(invoking)) {
+                    var treePath = Path.Combine(root, "versions", invoking);
+                    if (Directory.Exists(treePath)) TerminateManagedProcesses(treePath, strict: false);
+                }
+            }).GetAwaiter().GetResult();
         var orphans = TerminateOrphanAgents();
         if (orphans > 0) Log("Stopped " + orphans + " orphaned agent process(es) with removed code roots.");
         Report("正在卸载软件；用户档案和分析数据会保留…", 0);
