@@ -397,7 +397,8 @@ versions of the same name). Installing a name+version adds an immutable entry un
 `providers/<name>/<version>/`; several versions coexist, one version is selectable by a
 capsule requirement, and operator ids are unique within `(provider, version)` and may be
 repeated across providers. A capsule records `provider`, `operator` and the selected
-`version` as provenance; the version is part of the requirement it verifies.
+`version` as provenance; the requirement is a non-empty PEP 440 version range (an exact
+version is written `==x.y.z`), never an omitted version or an implicit latest.
 
 **Route library (`.oproute`).** A route library is a zip container with
 `operon-route.json` (schema 1, `provider` required, no library version) and
@@ -946,8 +947,11 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   uses the admitted snapshot and never re-resolves a provider.
 - D23 Provider and route versions (decided 2.5, owner-approved 2026-12-10): provider
   *name* and *version* are independent, as with Python distributions; several provider
-  versions coexist, each immutable, and a capsule requirement selects `name + version`
-  (exact or a PEP 440 range) at build time, recording the selected version as provenance.
+  versions coexist, each immutable, and a capsule requirement selects `name + version` at
+  build time with a required PEP 440 range (for example `>=0.3,<0.4`, or `==0.3.1` for an
+  exact pin). Resolution picks the highest installed version satisfying the range and records
+  that exact version plus its content digest as provenance, so a later install cannot
+  silently drift a run to a different version; an empty or unsatisfiable range is rejected.
   A route library has no library version: `.oproute` flattens its route operators under
   the provider and every route operator carries its own `version`; inside one provider
   `id + version` is unique (same id may have multiple versions), and a conflict reports
