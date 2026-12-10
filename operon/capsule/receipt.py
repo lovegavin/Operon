@@ -50,10 +50,14 @@ def _chain_payload(event: dict) -> bytes:
     return _body(event) + str(event.get("prev_sha256", ZERO)).encode()
 
 
+ALL_FIELDS = SIGNED_FIELDS + ("sha256",)
+
+
 def _signed_payload(event: dict) -> bytes:
-    # The signature covers the chain hash as well as the body and prev pointer, so
-    # changing sha256 without re-signing is detected.
-    return _chain_payload(event) + str(event.get("sha256", "")).encode()
+    # RECEIPT-STATE-v1 section 2: the signature covers JCS(line minus signature),
+    # including the chain hash. Signing the chain hash means a changed sha256 cannot
+    # be replaced without the executor's key.
+    return canonical_bytes({key: event.get(key, "") for key in ALL_FIELDS})
 
 
 def compute_sha256(event: dict) -> str:
@@ -126,6 +130,10 @@ def read_executor_receipts(receipt_dir, tree_fp: str, *,
     """
     path = Path(receipt_dir) / "events.log"
     if not path.is_file():
+        head = int((anchor or {}).get("head_seq", 0) or 0)
+        if head > 0:
+            raise ReceiptError("receipt_truncated",
+                               "receipt file is missing but the anchor has events")
         return []
     events: list[dict] = []
     expected = 1
@@ -159,11 +167,11 @@ def read_executor_receipts(receipt_dir, tree_fp: str, *,
         expected += 1
     if anchor is not None:
         head = int(anchor.get("head_seq", 0) or 0)
-        if events and events[-1].get("seq") != head:
+        if (events[-1].get("seq") if events else 0) != head:
             raise ReceiptError("receipt_truncated",
                                "receipt does not match the anchor head")
         epoch = anchor.get("epoch")
-        if epoch is not None and events and events[-1].get("epoch") != epoch:
+        if epoch is not None and (events[-1].get("epoch") if events else None) != epoch:
             raise ReceiptError("receipt_epoch_conflict",
                                "receipt epoch does not match the anchor")
     return events
@@ -179,12 +187,34 @@ def executor_stream(events: Iterable[dict], sandbox_id: str) -> list[dict]:
             if str(event.get("sandbox_id", "")) == sandbox_id]
 
 
+def verify_delta(events: list[dict], start_seq: int = 0,
+                 head_sha256: str = ZERO) -> None:
+    """Verify a filtered executor delta without requiring seq to start at 1.
+
+    A delta carries only the lines of one sandbox, so global contiguity does not
+    apply; the lines must still chain to the owner's last known head and be
+    contiguous among themselves.
+    """
+    previous = head_sha256
+    expected = start_seq + 1
+    for event in events:
+        if event.get("seq") != expected:
+            raise ReceiptError("receipt_chain_invalid", "delta is not contiguous")
+        if event.get("prev_sha256") != previous:
+            raise ReceiptError("receipt_chain_invalid", "delta does not chain")
+        if event.get("sha256") and event["sha256"] != compute_sha256(event):
+            raise ReceiptError("receipt_chain_invalid", "sha256 does not verify")
+        previous = event.get("sha256") or previous
+        expected += 1
+
+
 def owner_merge(events: Iterable[dict], origin: str,
-                keys: dict[str, object], sandbox_id: str | None = None) -> list[dict]:
+                keys: dict[str, object], sandbox_id: str | None = None,
+                start_seq: int = 0, head_sha256: str = ZERO) -> list[dict]:
     """Apply a signed executor stream: own origin (and sandbox) only.
 
-    Signature and chain are verified; events for another sandbox are dropped even
-    when they are validly signed, so one sandbox never exposes another.
+    Signature is verified per line; the filtered lines must chain to the owner's
+    stored head. Events for another sandbox are dropped even when validly signed.
     """
     accepted = []
     for event in events:
@@ -198,10 +228,9 @@ def owner_merge(events: Iterable[dict], origin: str,
             raise ReceiptError("receipt_unknown_executor",
                                f"no public key for executor {executor}")
         verify_event(event, key)
-        if event.get("sha256") and event["sha256"] != compute_sha256(event):
-            raise ReceiptError("receipt_chain_invalid", "sha256 does not verify")
         accepted.append(event)
-    return verify_chain(accepted)
+    verify_delta(accepted, start_seq, head_sha256)
+    return accepted
 
 
 def history_record(start: dict, end: dict | None = None) -> dict:

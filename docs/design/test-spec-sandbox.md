@@ -265,19 +265,19 @@ SBX-044 | C-SBX-11 | security | valid receipt chain copied from a different caps
 **2.5 scope of this block (D20).** The five rows above are **executor-local**: the receipt
 file is written and read only by the tree that executes the sandbox (`executor`), and the owner
 tree never opens it across the network — the module enforces that with
-`receipt_reader_not_executor` (`operon/capsule/receipt.py:82` `read_executor_receipts`). The lease
+`receipt_reader_not_executor` (`operon/capsule/receipt.py:119` `read_executor_receipts`). The lease
 is **per sandbox**, not machine-wide (`lease.json` carries `executor_tree_fp`), which is why two
 trees run two sandboxes concurrently with no machine-level single-instance rule.
 
 The owner side is C-SBX-29 (SBX-126..127): the owner applies the signed `receipt_delta` sent by the executor's network manager, verifies the signature against the executor
 key published in `trees.json`, keeps only `origin == owner.tree_fp`, and never opens the executor's
 file (`operon/capsule/receipt.py` `owner_merge`). The real nodes are in
-`tests/test_receipt_chain.py` — six tests, including
+`tests/test_receipt_chain.py` — five tests, including
 `::test_executor_signs_and_owner_verifies`,
 `::test_owner_merges_signed_stream_and_ignores_foreign_origin` (`:67`),
 `::test_only_the_executor_reads_its_receipt_file`,
 `::test_unknown_executor_fails_closed`,
-`::test_history_record_fields` and `::test_tampered_event_fails_closed`. TC-DSK-075
+`::test_executor_signs_and_owner_verifies` and `::test_tampered_event_fails_closed`. TC-DSK-075
 covers the two-tree half (origin filtering across two trees on one fixed root).
 
 ### C-SBX-12 Resume after kill at every transition (SBX-045..050)
@@ -385,7 +385,7 @@ the 20-remote / 11-local environment matrix. All are red until M1-M4 land.
 | SBX-092 | C-SBX-24 | integration | resource from 091 | link an existing host path through the platform API; read the resource; run a capsule that reads it | link record names the host path and digest; run succeeds locally; the physical file is unchanged | resource JSON; run receipt; sha256 before/after | ASSET 3; design §9 | new |
 | SBX-093 | C-SBX-24 | integration | resource from 092 | unlink the resource; list resources; inspect the host file | reference removed; physical file untouched; a second unlink is a no-op or a declared error | resource JSON; host file hash | ASSET 3 | new |
 | SBX-094 | C-SBX-24 | integration | remote licai-srv; capsule requires a host file | plan the remote run before linking; then link and run | first plan answers `needs_assets` naming the link requirement (ASSET §3); the platform links the host path; then the run proceeds and the digest matches | plan response; run receipt | REMOTE 4; SLOT 6 | new |
-| SBX-100 | C-SBX-25 | L3 | empty VM; no app, no asset store | install 6.0.0; initialize the asset store through `/api/v1/assets/init`; read layout | app tree, asset roots outside APP_ROOT, workspace sibling all exist; asset verify passes | layout listing; asset manifest; receipts | design §4-5 | new |
+| SBX-100 | C-SBX-25 | L3 | empty VM; no app, no asset store | install 6.0.0; initialize the asset store through `/api/v1/assets/materialize`; read layout | app tree, asset roots outside APP_ROOT, workspace sibling all exist; asset verify passes | layout listing; asset manifest; receipts | design §4-5 | new |
 | SBX-101 | C-SBX-25 | integration | as 100 | install an interpreter from the asset store; materialize one environment; run one operator step | interpreter and environment report ready; the step runs through the slot with no application path on sys.path | asset log; environment receipt; step receipt | design §10 | new |
 | SBX-110 | C-SBX-26 | L3 | local host and licai-srv reachable; quota available | create 11 local and 20 remote environments through the platform; poll until ready | all 31 reach ready within the declared wall-clock budget; each has a receipt; concurrency never exceeds the configured limit | environment list; receipts; timing log | design §10; CF-8 | new |
 | SBX-111 | C-SBX-26 | integration | 11 local environments from SBX-110 | run the capability smoke in each | every environment runs a trivial step; failures name the exact dependency | per-environment receipt | design §10 | new |
@@ -409,14 +409,14 @@ the 20-remote / 11-local environment matrix. All are red until M1-M4 land.
 2.5 (D20) splits receipt visibility along `origin`/`executor`: the executor tree reads and writes
 `receipts/events.log`, the owner never opens it, and the owner applies the signed `receipt_delta` messages sent by the executor's network manager (`design` §13.1 step 3, `RECEIPT` §4.1).
 The merge primitives are real — `operon/capsule/receipt.py` `owner_merge`,
-`:82` `read_executor_receipts` — and so is the test file (`tests/test_receipt_chain.py`, six tests).
+`:82` `read_executor_receipts` — and so is the test file (`tests/test_receipt_chain.py`, five tests).
 What is missing is any runtime caller, so both rows below are `new` at the service seam while their
 unit-level oracle already exists.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence | traceability | automation target |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SBX-126 | C-SBX-29 | security | owner tree O submitted with `executor_tree_fp=E`; E acknowledged nothing yet; a delta carrying O-origin lines plus one line with `origin=X` | 1) apply the stream through `owner_merge(events, O.tree_fp, {E: exec_pub})`; 2) apply the executor's history record from the same delta; 3) read O's history record; 4) try `read_executor_receipts(E_dir, O.tree_fp)` | O's view holds exactly the O-origin lines in `seq` order and zero X-origin lines; a delta whose header `origin` is not `O.tree_fp` is refused with `receipt_origin_mismatch`; the history record (sandbox_id, origin, executor, node_id, start/end, last acknowledged seq) comes from the verified delta; the history record carries `sandbox_id`, `origin`, `executor`, `node_id`, start/end and the last acknowledged `seq`; O's attempt to read E's file fails with `receipt_reader_not_executor` | merged view; history record; reader error | design §13.1 step 3; D20; RECEIPT §4.1 | `tests/test_receipt_chain.py::test_owner_merges_signed_stream_and_ignores_foreign_origin`, `::test_history_record_fields`, `::test_only_the_executor_reads_its_receipt_file` |
-| SBX-127 | C-SBX-29 | security | as SBX-126; then a delta whose line was signed by a key absent from `trees.json`, and a delta whose `from_seq` is greater than the owner's acknowledged cursor + 1 | 1) merge the forged delta; 2) merge the gapped delta; 3) read the cursor | the forged delta is refused with `receipt_signature_invalid` (`receipt_unknown_executor` when the key is simply absent); no line reaches O's history and the cursor does not move; the gapped delta is refused with `receipt_delta_truncated` and the owner reports `needs_resync` against E while keeping the last acknowledged `seq` — a gap never silently advances the cursor and never marks a step succeeded | two errors; cursor before/after; the `needs_resync` record | design §13.1 step 3; RECEIPT §4.1 (reconnect resumes at the cursor); CF-14 | new — `receipt_delta_truncated` and `needs_resync` do not exist yet; today only the local-file `receipt_truncated` (`operon/capsule/receipt.py:96`) is implemented |
+| SBX-126 | C-SBX-29 | security | owner tree O submitted with `executor_tree_fp=E`; E acknowledged nothing yet; a delta carrying O-origin lines plus one line with `origin=X` | 1) apply the stream through `owner_merge(events, O.tree_fp, {E: exec_pub})`; 2) apply the executor's history record from the same delta; 3) read O's history record; 4) try `read_executor_receipts(E_dir, O.tree_fp)` | O's view holds exactly the O-origin lines in `seq` order and zero X-origin lines; a delta whose header `origin` is not `O.tree_fp` is refused with `receipt_origin_mismatch`; the history record (sandbox_id, origin, executor, node_id, start/end, last acknowledged seq) comes from the verified delta; the history record carries `sandbox_id`, `origin`, `executor`, `node_id`, start/end and the last acknowledged `seq`; O's attempt to read E's file fails with `receipt_reader_not_executor` | merged view; history record; reader error | design §13.1 step 3; D20; RECEIPT §4.1 | `tests/test_receipt_chain.py::test_owner_merges_signed_stream_and_ignores_foreign_origin`, `::test_executor_signs_and_owner_verifies`, `::test_only_the_executor_reads_its_receipt_file` |
+| SBX-127 | C-SBX-29 | security | as SBX-126; then a delta whose line was signed by a key absent from `trees.json`, and a delta whose `from_seq` is greater than the owner's acknowledged cursor + 1 | 1) merge the forged delta; 2) merge the gapped delta; 3) read the cursor | the forged delta is refused with `receipt_signature_invalid` (`receipt_unknown_executor` when the key is simply absent); no line reaches O's history and the cursor does not move; the gapped delta is refused with `receipt_delta_truncated` and the owner reports `needs_resync` against E while keeping the last acknowledged `seq` — a gap never silently advances the cursor and never marks a step succeeded | two errors; cursor before/after; the `needs_resync` record | design §13.1 step 3; RECEIPT §4.1 (reconnect resumes at the cursor); CF-14 | new — `receipt_delta_truncated` and `needs_resync` do not exist yet; today only the local-file `receipt_truncated` (`operon/capsule/receipt.py:139`, `:163`) is implemented |
 
 ### 3.24 C-SBX-30 Pool visibility and admission-only rule (SBX-128..130)
 
@@ -704,10 +704,10 @@ cases remain `new`; a guard without a fixture is `not_run`, never PASS.
 | CF-5 | disk full | SBX-085, SBX-086, SBX-087 | mapped |
 | CF-6 | crash resume | SBX-045..050 | mapped |
 | CF-7 | split-brain writer | SBX-041, SBX-042, SBX-043 | mapped |
-| CF-8 | asset pollution | SBX-026..031 | mapped |
+| CF-8 | asset pollution | SBX-032, SBX-124 | mapped |
 | CF-9 | downgrade | SBX-078 | mapped |
 | CF-10 | revoked artifact | SBX-121 | mapped, green (`tests/test_assets_cf.py:175`) |
-| CF-11 | link escape | SBX-010, SBX-013, SBX-064, SBX-094, SBX-125 | mapped |
+| CF-11 | link escape | SBX-125 | mapped |
 | CF-12 | quota exhaustion | SBX-085, SBX-086 | mapped |
 | CF-13 | forged identity | SBX-004, SBX-005, SBX-006, SBX-069 | mapped |
 | CF-14 | forged or replayed receipt | SBX-044, SBX-048, SBX-089 | mapped |

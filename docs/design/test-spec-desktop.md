@@ -139,6 +139,9 @@ capability today; a surface absent from the code is marked `—`.
 | C-DSK-18 | Five-file version consistency | `scripts/check_version_consistency.py:111-123` | script | 180–182 |
 | C-DSK-19 | Release artifacts (trailer, payload, sums) | `scripts/build_setup.py:16-86`, `scripts/package_release.py:280-286`, `scripts/verify_published_assets.py` | script, GitHub | 190–194 |
 | C-DSK-20 | Profile, port, tree lifecycle | `src/web/profile.py:12-16`, `installer/InstallUpgrade.cs:16-42` | file, HTTP | 200–202 |
+| C-DSK-21 | Network proxy settings and effective config | `operon/control_api.py` `settings/network`, `src/web/update_api.py` | HTTP | 210–213 |
+| C-DSK-22 | Same-version update 6.0.0 → 6.0.0 from the GitHub release, through the proxy | `operon/control_api.py` `updates/check`, `updates/apply`; `scripts/package_release.py` | HTTP, GitHub | 220–225 |
+| C-DSK-24 | End-to-end 6.0.0 through platform interfaces only | §3.24 | platform interfaces | 330–338 |
 
 ## 3. Test cases
 

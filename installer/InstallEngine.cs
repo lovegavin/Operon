@@ -1677,7 +1677,7 @@ internal sealed class InstallEngine
     /// <summary>Design 2.5: tree_fp = "tf-" + sha256(machine_id + install_uuid)[:32].</summary>
     private static string TreeFingerprint(string root, string installUuid)
     {
-        var raw = MachineId(root) + installUuid;
+        var raw = "tree-v1\n" + MachineId(root) + "\n" + installUuid;
         var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
         return "tf-" + digest[..32];
     }

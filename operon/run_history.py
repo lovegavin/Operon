@@ -40,26 +40,66 @@ class RunHistory:
             return []
         return sorted(entry.name for entry in self.root.iterdir() if entry.is_dir())
 
+    def _anchor_path(self, run_id):
+        return self.run_dir(run_id) / "anchor.json"
+
+    def anchor(self, run_id):
+        path = self._anchor_path(run_id)
+        if not path.is_file():
+            return {"head_seq": 0, "head_sha256": "0" * 64}
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _write_anchor(self, run_id, head_seq, head_sha256):
+        path = self._anchor_path(run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps({
+            "run_id": run_id, "head_seq": head_seq, "head_sha256": head_sha256,
+            "updated_at": int(time.time())}, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+
     def append(self, run_id, event, private_key):
         directory = self.run_dir(run_id)
         directory.mkdir(parents=True, exist_ok=True)
         record = dict(event)
         record.setdefault("run_id", run_id)
         record.setdefault("ts", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-        events = self.events(run_id, verify=False)
-        record["seq"] = len(events) + 1
-        record["prev_sha256"] = events[-1]["sha256"] if events else "0" * 64
+        anchor = self.anchor(run_id)
+        record["seq"] = int(anchor["head_seq"]) + 1
+        record["prev_sha256"] = anchor["head_sha256"]
         signed = _receipt.sign_event(record, private_key)
         path = directory / "events.log"
         with open(path, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(signed, ensure_ascii=False, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
+        self._write_anchor(run_id, signed["seq"], signed["sha256"])
         return signed
+
+    def merge(self, run_id, events):
+        """Owner side: append a verified executor delta and advance the anchor."""
+        directory = self.run_dir(run_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        anchor = self.anchor(run_id)
+        _receipt.verify_delta(list(events), int(anchor["head_seq"]),
+                              anchor["head_sha256"])
+        if not events:
+            return anchor
+        path = directory / "events.log"
+        with open(path, "a", encoding="utf-8", newline="\n") as handle:
+            for event in events:
+                handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        last = events[-1]
+        self._write_anchor(run_id, int(last["seq"]), last["sha256"])
+        return self.anchor(run_id)
 
     def events(self, run_id, sandbox_id=None, verify=True):
         path = self.run_dir(run_id) / "events.log"
         if not path.is_file():
+            if int(self.anchor(run_id)["head_seq"]) > 0:
+                raise RunHistoryError("receipt_truncated", "history file is missing")
             return []
         lines = []
         for raw in path.read_text(encoding="utf-8").splitlines():
@@ -68,7 +108,7 @@ class RunHistory:
             try:
                 lines.append(json.loads(raw))
             except ValueError:
-                break  # a trailing partial line is ignored
+                raise RunHistoryError("receipt_truncated", "history has a partial line")
         if verify:
             lines = _receipt.verify_chain(lines)
         if sandbox_id is not None:

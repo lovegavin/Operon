@@ -398,7 +398,7 @@ started_at, capabilities, headroom, env_versions}`；owner 通过 `trees.json` +
 
 `src/web` 32 个模块、11,832 行（`service.py` 2400、`resource_api.py` 2225、`execution.py` 1335、`remote_service.py` 1252、`environment_api.py` 986…），与 `operon/control_api.py`（`guard_api.py` 计 123 条声明路由）共同构成应用面。
 
-路由分组（`/api/v1/*` 前缀计数，合计 123）：
+路由分组（`/api/v1/*` 前缀计数，合计 129）：
 
 | 前缀 | 数量 | 作用 |
 | --- | ---: | --- |
@@ -411,6 +411,7 @@ started_at, capabilities, headroom, env_versions}`；owner 通过 `trees.json` +
 | `/environments`、`/operators`、`/scripts` | 3 各 | 环境、算子目录、脚本 |
 | `/settings`、`/guides`、`/engine`、`/preferences`、`/library`、`/route-collections`、`/graphs`、`/execution`、`/service` | 2 各 | 配置、指南、引擎、视图、库、集合、图、执行、服务状态 |
 | `/capabilities`、`/environment`、`/tasks`、`/openapi.json`、`/resources`、`/version`、`/contracts` | 1 各 | 能力、环境、任务、OpenAPI、资源、版本、契约 |
+| `/trees`、`/receipts` | 3、3 | 树注册与生命周期（list/show/state/forget）、executor 回执 delta 合并与按 run 查询 |
 
 另有 viewer 专用路由（`operon/viewer_api.py`）：`GET /api/v1/viewers`、`POST /viewers/default`、`POST /viewers/{viewer}/configure`、`GET /jobs/{job}/artifacts/{artifact}/viewers`、`POST .../prepare-viewer`、`POST .../open-viewer`；启动外部查看器需要 run 权限。
 
@@ -597,11 +598,11 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 | 层 | 内容 | 当前证据 |
 | --- | --- | --- |
-| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 本报告提交前定向套件 32 passed（`tree_registry`/`receipt`/`scheduling`/`pool_runtime`/`plan_contract`/`version_consistency`，2026-12-10）；仓库共 1,070 个 `test_*.py`、5,792 个 `def test_`，全树 pytest 需联网依赖，未全量收集 |
+| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 2026-12-10 16:20 定向套件 **159 passed**（assets/capsule/CF/guards/tree/receipt/run_history/scheduling/pool/lease/plan_contract/version_consistency）；2 个 `environment_api` 用例在基线提交上同样失败，属预存在；全树 pytest 需联网依赖，未全量收集 |
 | Guard | `scripts/guard_api.py`（123 条声明路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
 | 原生 | `tests/native_setup`（安装/升级/卸载检查） | 本报告前复跑：`dotnet run --project tests/native_setup -c Release -- <fresh-dir>` → `PASS: 106 native installer checks` |
 | 前端 | 46 个 vitest 测试文件 | 未在本次报告运行（环境依赖 npm） |
-| 审计 | doc/plan/test/code 四类子代理审计 + 每轮修复 | r12–r16 共 20 余份（doc/plan/test/code），全部按「0 P0 且 0 P1」标准判定；r15/r16 的 P1 正在按本报告 §27.1 关闭，报告名见 `docs/coverage/audit-*-r1[2-6]-2026-12-10.md` |
+| 审计 | doc/plan/test/code 四类子代理审计 + 每轮修复 | r12–r17 共 20 余份（doc/plan/test/code；plan 线 r16 报告缺失，r17 已补齐），全部按「0 P0 且 0 P1」标准判定；r15/r16 的 P1 正在按本报告 §27.1 关闭，报告名见 `docs/coverage/audit-*-r1[2-6]-2026-12-10.md` |
 | 变异证据 | 删 `paths.py` 保留名分支 → 路径测试变红；删 restore 路由 → guard_api 变红 | 已执行 |
 
 - 用例口径：`docs/design/test-spec-desktop.md` 123 条（其中 §3.24 E2E 8 条；TC-DSK-338 在 §3.23.1）；`docs/design/test-spec-sandbox.md` 107 个用例。
@@ -616,25 +617,30 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 6. **协议审批**：APPROVAL 是 owner attestation，不是密码学签名；审批提交与设计提交分离是门禁保证，不是不可抵赖。
 7. **测试数量口径**：索引 1073 vs Markdown 1079、Reader 108 vs 111 的差异说明“目录里还有非索引文件”；如果对外宣称“每个算子都有文档”，需要先统一口径。
 
-8. **`tree_fp` 公式已统一**：安装器与 `operon/tree_registry.py` 都是
-   `tf-`+`sha256(machine_id+install_uuid)[:32]`；Python 兼容读 `operon-trees/1` 与 `trees/1`。
-   残留：两边写出的 schema 名不同（`operon-trees/1` vs `trees/1`），字段集合需对齐。
+8. **`tree_fp`/schema 已统一**：安装器与 `operon/tree_registry.py` 都是
+   `tf-`+`sha256("tree-v1" + machine_id + install_uuid)[:32]`；两边统一写
+   `operon-trees/1` 嵌套 map，Python 另外兼容旧 `trees/1` list 与扁平 map。
 9. **安装器卸载保留已验**：已删除 `RemoveManagedVersions` 调用；`dotnet build` 0 警告 0 错误，
    native 106 项 PASS（`PASS: 106 native installer checks`），卸载不再删除 `versions/`、`trees.json`、`data/`。
-10. **树间 HTTP 未接线**：`tree_registry`/`receipt`/`scheduling` 有模型与单测，但 `/api/v1`
-    还没有查询端点、transfer、execution.start、receipt_delta 的完整路由；pool 同样只有模型。
+10. **树间 HTTP 部分接线**：`/api/v1/trees`、`/trees/{fp}`、`/trees/{fp}/state`、
+    `/trees/{fp}/forget`、`/receipts/delta`、`/receipts/{run_id}` 已实现并有用例
+    （`tests/test_tree_api.py`）；`transfer`、`execution.start`、树间执行、pool 的对外路由仍未接线。
+    安装器尚未生成 executor 密钥（`public_key_b64` 由调用方补写），因此真实 `receipt_delta` 链路目前只在
+    Python 测试内以夹具密钥验证。
 
 ## 27. 路线图（与冻结 D15 一致）
 
-- **6.0.0（当前，截至 `3a588dc92`）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器。M1 资产仓库、M2 胶囊构建、M2.5 安装器与 2.5 多树并发模型（per-tree 租约、安装/升级不停止运行中的树、旧树标 `retired` 永不删除、卸载只删调用树、`tree forget --delete`）已提交；`receipt_delta` 合并、`env_score_query`、`run/<tree_fp>.json` 端点已接入 Python 侧，HTTP 路由接线见 §26/§10.1。四类审计仍各有 P1 在关闭中（§27.1），E2E 只有本机平台接口取证，九例全部 `not_run`；6.0.0 不能发。
+- **6.0.0（当前，截至 `545f7a8d0` + 本轮树/回执端点）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器。M1 资产仓库、M2 胶囊构建、M2.5 安装器与 2.5 多树并发模型（per-tree 租约、安装/升级不停止运行中的树、旧树标 `retired` 永不删除、卸载只删调用树、`tree forget --delete`）已提交；`receipt_delta` 合并、`env_score_query`、`run/<tree_fp>.json` 端点已接入 Python 侧，HTTP 路由接线见 §26/§10.1。四类审计仍各有 P1 在关闭中（§27.1），E2E 只有本机平台接口取证，九例全部 `not_run`；6.0.0 不能发。
 - **6.0.1**：M3 槽运行时/Receipt、M4 能力面、M5 远端增量（按 D15 拆分）。
 - **6.1.0**：远端 capsule 执行、F4/F6 故障注入、双端 E2E 全量。
 
 ### 27.1 2026-12-10 16:00 审计与 E2E 实况
 
-- 门禁：`check_protocol_status.py` PASS（2.5，approval `78c594dbf`，design `8117b88f3`）；`check_version_consistency.py --strict` 一致；native 安装器 `106 native installer checks` PASS。
+- 门禁：`check_protocol_status.py` PASS（2.5，approval `78c594dbf`，design `8117b88f3`）；`check_version_consistency.py --strict` 一致；`guard_api` PASS（129 条声明路由）；native 安装器 `106 native installer checks` PASS。
 - 2.5 并发模型已提交 `545f7a8d0`：`operon/run_lease.py` 为 per-tree 锁（同树重复启动报 `tree_instance_running`）；`scripts/install_maintenance.prune_versions` 只清 `.install-*`/`.prune-*`；安装器 `PrepareReplacement` 对 6.0 直接返回，`RegisterTree` 只把被替换的 current 标 `retired`；卸载只删调用树。
-- 审计：r15/r16 的 doc/plan/test/code 四类均判 FAIL（无 P0 或少量 P0），P1 集中于 §0 身份、回执签名/截断/delta、`trees.json` 两种 schema、spec 行号与 CF 映射、§4.1 表；已在 `545f7a8d0`/`78c594dbf` 修掉 spec 机械损坏、计数 107→112、D19 卸载语义、`slot_state` 发明、SBX-100 路由、产物报告陈旧断言等，剩余项在跑完测试后继续。
+- 审计：r15/r16 的 doc/plan/test/code 四类均判 FAIL（无 P0 或少量 P0）；已在 `545f7a8d0`/`78c594dbf` 修掉 spec 机械损坏、计数 107→112、D19 卸载语义、`slot_state` 发明、SBX-100 路由、产物报告陈旧断言等。
+- r17 审计已按当前 HEAD 派发并仍在运行（doc/plan/test/code），本轮修复（树/回执端点、schema 统一、spec 词修复）待其结论后统一提交并复审。
+- 新增平台端点（工作树）：`GET /api/v1/trees`、`GET /trees/{tree_fp}`、`POST /trees/{tree_fp}/state`、`POST /trees/{tree_fp}/forget`（delete 需 `confirm==tree_fp`）、`POST /api/v1/receipts/delta`（按 `trees.json` 的 `public_key_b64` 验签、按 origin/sandbox 过滤、anchor 防截断）、`GET /receipts/{run_id}`。
 - 真实 E2E 取证（Windows 宿主 `C:\OperonE2E\app`，6.0.0 本地服务）：`GET /api/v1/version` → 6.0.0、routes `adb456a5`；`updates/check` → GitHub 最新 5.13.5（无 v6.0.0 release）；算子库 `main-v2.2.5` 已装（1079 operators/110 readers/19 env，环境全 `missing`）；`PUT /api/v1/settings/network` 保存/回显成功；`ssh srv` 可达（CentOS 7）但无 python3。九例 E2E 仍全部 `not_run`。
 - 结论不变：6.0.0 发布前提是四审计 0 P0/0 P1 且九例 E2E 有真实成功记录；当前均未满足，不得包装为已完成。
 
@@ -806,3 +812,7 @@ python3 -c "import json;d=json.load(open('library/seed/operator_index.json'));pr
 - §26 增补 `tree_fp` 两处公式不一致、卸载保留改动待复验、树间 HTTP 未接线、pool 未实现。
 - 全文删除“升级删旧树/单实例锁”残留；平台差异统一为 `ui` 能力位；E2E 仍为 `not_run`。
 - 本修订不改变任何可执行事实；审计修复仍在进行，重签审批与四审计 PASS 是后续提交的事。
+
+## 修订说明（r15）
+
+- 2026-12-10 16:20：把树/回执平台端点、`operon-trees/1` 统一 schema、spec 机械损坏修复、159 passed 定向套件与 r17 审计状态写入报告；E2E 九例仍全部 `not_run`，6.0.0 未达发布前提。

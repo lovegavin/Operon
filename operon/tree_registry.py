@@ -67,9 +67,13 @@ class TreeRegistry:
         document = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
             raise TreeRegistryError("tree_registry_invalid", "trees.json is not an object")
-        if "trees" in document:
+        trees = document.get("trees")
+        if isinstance(trees, dict):
+            return {key: dict(value) for key, value in trees.items()
+                    if isinstance(value, dict)}
+        if isinstance(trees, list):
             entries = {}
-            for entry in document.get("trees") or []:
+            for entry in trees:
                 tree_fp = entry.get("tree_fp") or entry.get("id")
                 if tree_fp:
                     entries[tree_fp] = dict(entry)
@@ -78,8 +82,12 @@ class TreeRegistry:
                 if key != "schema" and isinstance(value, dict)}
 
     def _save(self, entries):
-        document = {"schema": "operon-trees/1"}
-        document.update(entries)
+        document = {
+            "schema": "operon-trees/1",
+            "fixed_root": str(self.root),
+            "machine_id": machine_id(self.root),
+            "trees": entries,
+        }
         temporary = self.path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         temporary.replace(self.path)

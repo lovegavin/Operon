@@ -43,7 +43,7 @@ def native_evidence():
     except (OSError, ValueError) as exc:
         return "native evidence missing or unreadable: " + str(exc)
     if data.get("output") != "PASS: 106 native installer checks":
-        return None
+        return "native evidence is not a recorded PASS: " + repr(data.get("output"))
     digest = hashlib.sha256()
     for item in sorted((ROOT / "installer").glob("*.cs")) + sorted((ROOT / "installer").glob("*.csproj")):
         digest.update(item.name.encode())
