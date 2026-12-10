@@ -1,9 +1,0 @@
-{
-  "id": "CF-5",
-  "guard": "CF-5",
-  "scenario": "store-precheck-enospc",
-  "os": "ENOSPC",
-  "expected": "os:ENOSPC",
-  "milestone": "M1",
-  "assert_no_partial": true
-}
