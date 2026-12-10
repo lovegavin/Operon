@@ -64,7 +64,7 @@ Five protocol specifications are normative and signed together with this documen
 several slot ABIs so old capsules keep running after an upgrade:
 
 ```
-<APP_ROOT>/versions/<APP_VERSION>-<sha12>/slots/<slot_abi>/<slot_version>/
+<APP_ROOT>/versions/<APP_VERSION>-<tree_fp>/slots/<slot_abi>/<slot_version>/
 ```
 
 An installation bundles every ABI major it still supports, with the highest minor per
@@ -824,7 +824,7 @@ sandbox-filtered deltas over the network.
 - D6 Protocol freeze (resolved 2.5; the 2026-12-10 2.5 correction fixed the receipt paths/streams
   without renumbering): five protocols — CAPSULE-MANIFEST-v1,
   RECEIPT-STATE-v1, SLOT-ABI-v1, REMOTE-CAPSULE-v1, ASSET-MANIFEST-v1 — are the first M1
-  deliverable (M0). Owner approval for revision 2.4 is recorded in
+  deliverable (M0). Owner approval for revision 2.5 is recorded in
   `protocols/APPROVAL-2.5.json`; any content change invalidates it.
 - D7 SDK slice (superseded by D11).
 - D8 Asset store naming (resolved 2.4): store `Operon-assets/`, HTTP `assets`, MCP

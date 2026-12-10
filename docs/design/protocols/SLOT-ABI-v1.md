@@ -5,7 +5,7 @@ Status: frozen at 2.5 (owner sign-off 2026-12-10, D6). Companion to CAPSULE-MANI
 ## 1. Two namespaces, never merged
 
 - **`operon_slot`** — the slot runtime, shipped inside every slot
-  (`versions/<ver>-<sha12>/slots/<slot_abi>/<slot_version>/`). It provides `Step`, `Base`,
+  (`versions/<ver>-<tree_fp>/slots/<slot_abi>/<slot_version>/`). It provides `Step`, `Base`,
   `Form`, `FileArtifact`, `Context`, `StepError`, `Reader`, encoders and the step
   request/result codec. It is frozen per `slot_abi`; it is not application source and MUST
   NOT import `src.web.*`, `operon.web`, or any HTTP/UI module.

@@ -1,7 +1,7 @@
 # 沙箱胶囊与执行协议（中文导读，非规范性）
 
 > 本文件是**非规范性导读**，不是英文规范的翻译、派生或替代版本。规范性定义唯一见
-> [`docs/design/sandbox-capsule.md`](sandbox-capsule.md)（revision 2.4, `frozen as M0`）。
+> [`docs/design/sandbox-capsule.md`](sandbox-capsule.md)（revision 2.5, `frozen as M0`）。
 > 与英文版冲突时以英文版为准；实现、测试、审计与交接都只引用英文版。
 
 ## 阅读顺序
