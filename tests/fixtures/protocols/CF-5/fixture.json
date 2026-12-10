@@ -1,6 +1,12 @@
 {
   "id": "CF-5",
-  "scenario": "disk-full-during-extraction",
-  "expected_error": "asset_quota_exceeded",
-  "milestone": "M1"
+  "guard": "CF-5",
+  "scenario": "store-precheck-enospc",
+  "os": "ENOSPC",
+  "expected": {
+    "kind": "os",
+    "errno": "ENOSPC"
+  },
+  "milestone": "M1",
+  "assert_no_partial": true
 }

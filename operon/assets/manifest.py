@@ -44,7 +44,7 @@ def strict_loads(text: str | bytes) -> Any:
         out = {}
         for key, value in pairs:
             if key in seen:
-                raise _fail(f"duplicate key {key!r}")
+                raise _fail(f"duplicate key {key!r}", "manifest_duplicate_key")
             seen.add(key)
             out[key] = value
         return out
@@ -132,6 +132,28 @@ def _validate_entry(entry: Any) -> None:
         if not isinstance(info, Mapping) or not info.get("python"):
             raise _fail("interpreter entry needs interpreter.python")
         _require_hex(entry.get("sha256"), "interpreter.sha256")
+    _validate_links(entry)
+
+
+def _validate_links(entry: Mapping[str, Any]) -> None:
+    """Declared links: resource-only, store-relative, sha-pinned (ASSET §3)."""
+    links = entry.get("links")
+    if not links:
+        return
+    if entry.get("kind") != "resource":
+        raise _fail("only resource entries may declare links")
+    if not isinstance(links, (list, tuple)):
+        raise _fail("entry.links must be a list")
+    for link in links:
+        if not isinstance(link, Mapping):
+            raise _fail("each link must be an object")
+        path = link.get("path")
+        if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
+            raise _fail(f"link path {path!r} is not a safe relative path")
+        mode = link.get("mode", "copy")
+        if mode not in ("copy", "symlink"):
+            raise _fail(f"link mode {mode!r} is invalid")
+        _require_hex(link.get("target_sha256"), "link.target_sha256")
 
 
 def _validate_document(document: Mapping[str, Any], now: datetime, floor_seq: int) -> None:

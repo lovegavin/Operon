@@ -1,6 +1,12 @@
 {
   "id": "CF-22",
-  "scenario": "uv-interpreter-request",
-  "expected_error": "asset_uv_forbidden",
-  "milestone": "M1"
+  "guard": "CF-22",
+  "scenario": "uv-interpreter-selection",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": {
+    "kind": "protocol",
+    "code": "asset_uv_forbidden"
+  },
+  "milestone": "M1",
+  "assert_no_partial": true
 }

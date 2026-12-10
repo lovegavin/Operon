@@ -1,6 +1,12 @@
 {
   "id": "CF-21",
-  "scenario": "tampered-asset-manifest",
-  "expected_error": "manifest_signature_invalid",
-  "milestone": "M1"
+  "protocol": "ASSET-MANIFEST-v1",
+  "milestone": "M1",
+  "scenario": "tampered-signed-manifest",
+  "expected": {
+    "kind": "protocol",
+    "code": "manifest_signature_invalid"
+  },
+  "assert_no_partial": true,
+  "guard": "CF-21"
 }

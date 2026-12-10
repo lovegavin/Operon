@@ -5,8 +5,9 @@ import json
 
 from operon.assets.canonical import canonical_bytes
 
-from .digest import plan_digest
+from .digest import plan_digest, subtree_digest
 from .encoding import check_plan_encoding
+from .identity import load_identity, verify_identity
 from .errors import (
     CAPSULE_CONTENT_VIOLATION,
     CAPSULE_IDENTITY_MISMATCH,
@@ -37,7 +38,8 @@ def _strict_load(path: str) -> dict:
 def verify_capsule(root: str, *, expected_plan_sha256: str | None = None,
                    sdk_sha256: str | None = None,
                    slot_sdk_sha256: str | None = None,
-                   trust: str = "built-local") -> dict:
+                   trust: str = "built-local",
+                   identity_path: str | None = None) -> dict:
     """Recompute identity and enforce the manifest contract; fail closed."""
     manifest_path = f"{root}/manifest.json"
     manifest = _strict_load(manifest_path)
@@ -56,9 +58,45 @@ def verify_capsule(root: str, *, expected_plan_sha256: str | None = None,
         raise CapsuleError(NEEDS_SLOT, "slot SDK build does not match the capsule")
     if slot_sdk_sha256 and required_sdk and slot_sdk_sha256 != required_sdk:
         raise CapsuleError(NEEDS_SLOT, "slot presents a different SDK build")
+    identity = None
+    if identity_path is not None:
+        identity = load_identity(identity_path)
+        verify_identity(identity, recomputed, trust=trust)
     return {
+        "identity": identity,
         "capsule_id": f"sbx1_{recomputed}",
         "plan_sha256": recomputed,
         "manifest": manifest,
         "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
     }
+
+
+def verify_step(root: str, manifest: dict, step_id: str,
+                node: str | None = None) -> dict:
+    """Recompute one step's declared digests before execution (design section 7).
+
+    ``node`` is the graph node whose inputs the step consumes; the manifest does
+    not carry it (CAPSULE-MANIFEST-v1 section 7), so the caller passes the node
+    it resolved from the graph.  Defaults to ``step_id`` for the common
+    one-node-per-step capsule.
+    """
+    steps = [step for step in manifest.get("steps", ()) if step.get("step_id") == step_id]
+    if not steps:
+        raise CapsuleError(CAPSULE_MANIFEST_INVALID, f"step {step_id} is not in the manifest")
+    step = steps[0]
+    operator_root = f"{root}/operators/{step['operator']}"
+    operator_digest = subtree_digest(operator_root)
+    if operator_digest != step.get("operator_sha256"):
+        raise CapsuleError(CAPSULE_CONTENT_VIOLATION,
+                           f"operator digest changed for step {step_id}")
+    params_root = f"{root}/params/{step_id}"
+    inputs_root = f"{root}/inputs/{node or step_id}"
+    digests = {
+        "params_sha256": subtree_digest(params_root),
+        "inputs_sha256": subtree_digest(inputs_root),
+    }
+    for field, digest in digests.items():
+        if digest != step.get(field):
+            raise CapsuleError(CAPSULE_CONTENT_VIOLATION,
+                               f"{field} changed for step {step_id}")
+    return {"step_id": step_id, **digests}

@@ -427,6 +427,8 @@ internal sealed class InstallEngine
                 Report("正在准备完整更新：断开连接、清空共享池并删除旧版本…", 1);
                 PrepareReplacement(root, old, options.ForceReinstall, ReportText);
                 old = null;
+
+                Fault("after-prepare");
             }
             var cache = Path.Combine(Path.GetDirectoryName(work)!, "cache");
             var cached = InstallFiles.Inside(cache, spec.Sha256 + ".zip");
@@ -464,6 +466,7 @@ internal sealed class InstallEngine
             if (string.IsNullOrWhiteSpace(home)) home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             if (reuseProfile)
                 home = new DirectoryInfo(previousProfile!).Parent?.Parent?.Parent?.FullName ?? home;
+            FaultProfile(previousProfile);
             // The locator names the application root, not a version tree: it must
             // stay readable while a version is being replaced. The workspace is
             // derived from the stable root, so it is deliberately absent here.
@@ -546,6 +549,7 @@ internal sealed class InstallEngine
                 }
                 await InstallFiles.PromoteStage(stage, installed, token, Log); stage = null;
             }
+            Fault("before-current");
             PointCurrent(root, relative);
             WriteLaunchers(root, relative);
             var shortcuts = new Dictionary<string, string>();
@@ -730,6 +734,34 @@ internal sealed class InstallEngine
         var actual = new DirectoryInfo(link).ResolveLinkTarget(true)?.FullName;
         if (!string.Equals(actual?.TrimEnd('\\'), target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             throw new IOException("current 没有指向新版本：" + (actual ?? "<missing>"));
+    }
+
+
+    /// <summary>
+    /// Test-only fault injection used by scripts/desktop_fault_harness.py. A hard
+    /// process exit simulates a killed installer; it must leave the previous tree
+    /// and the current junction untouched so the old application still runs.
+    /// </summary>
+    private void Fault(string point)
+    {
+        var injected = Environment.GetEnvironmentVariable("OPERON_SETUP_FAULT");
+        if (!string.Equals(injected, point, StringComparison.OrdinalIgnoreCase)) return;
+        Log("Injected installer fault: " + point);
+        Environment.Exit(string.Equals(point, "after-prepare", StringComparison.OrdinalIgnoreCase) ? 97 : 98);
+    }
+
+    /// <summary>
+    /// Test-only fault injection for F3 (profile rebuild): the profile directory is
+    /// renamed after identity reuse is decided. A robust installer must recreate a
+    /// usable profile instead of failing the whole upgrade.
+    /// </summary>
+    private void FaultProfile(string? profile)
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("OPERON_SETUP_FAULT_PROFILE"), "rename", StringComparison.OrdinalIgnoreCase)) return;
+        if (string.IsNullOrWhiteSpace(profile) || !Directory.Exists(profile)) return;
+        var moved = profile + ".fault-renamed-" + Guid.NewGuid().ToString("N");
+        Directory.Move(profile, moved);
+        Log("Injected profile rename: " + moved);
     }
 
     internal static void WriteLaunchers(string root, string relative)

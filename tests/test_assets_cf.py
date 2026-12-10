@@ -1,204 +1,316 @@
-"""One test per M1 CF fixture (design §17).
+"""CF-1..CF-22 guard fixtures driven through the real asset/capsule modules.
 
-Every CF row owned by M1 has a fixture directory; a row without a fixture is
-``not_run`` and cannot satisfy the M1 gate.
+Each test loads ``fixtures/protocols/CF-*/fixture.json`` and exercises the
+guard named by the fixture.  The fixtures are the contract: protocol tests
+assert a stable ``AssetError.code`` and OS tests assert an ``errno``.
 """
 
-from __future__ import annotations
-
 import base64
+import copy
+import errno
 import json
+import shutil
+import subprocess
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from operon.assets.canonical import canonical_bytes
-from operon.assets.download import Downloader
 from operon.assets.errors import AssetError
-from operon.assets.interpreter import assert_no_uv
+from operon.assets.interpreter import assert_no_uv, choose_interpreter
+from operon.assets.manifest import (
+    load_keyring,
+    load_manifest,
+    sign_manifest,
+    verify_manifest,
+)
 from operon.assets.materialize import materialize
-from operon.assets.manifest import load_keyring, verify_manifest
+from operon.assets.store import AssetStore
 
-cryptography = pytest.importorskip("cryptography")
-from cryptography.hazmat.primitives import serialization  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+ROOT = Path(__file__).resolve().parent
+PROTOCOLS = ROOT / "fixtures" / "protocols"
+KEY_ID = "test-key-1"
 
-from operon.assets.store import AssetStore  # noqa: E402
 
-FIXTURES = Path(__file__).parent / "fixtures" / "protocols"
+def _spec(guard):
+    return json.loads((PROTOCOLS / guard / "fixture.json").read_text(encoding="utf-8"))
 
 
 def _entry(**overrides):
     entry = {
-        "kind": "resource",
-        "id": "tool",
+        "id": "demo",
         "version": "1.0.0",
-        "platform": "any",
-        "size": 3,
+        "kind": "resource",
+        "platform": "linux-x64",
         "sha256": "a" * 64,
-        "urls": [{"url": "https://mirror.example.invalid/x.zip", "sha256": "a" * 64, "size": 3}],
+        "size": 4,
         "unpack": "zip",
+        "urls": [{"url": "https://example.invalid/demo.zip", "sha256": "a" * 64, "size": 4}],
     }
     entry.update(overrides)
     return entry
 
 
-def _now():
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-
-
 def _key_material():
-    key = Ed25519PrivateKey.generate()
-    raw = key.public_key().public_bytes(
+    private = Ed25519PrivateKey.generate()
+    raw = private.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
     )
-    return key, raw
+    return private, raw
 
 
-def _keyring(tmp_path, raw_public):
-    payload = {
-        "schema": "keyring/1",
-        "serial": 1,
-        "keys": {"key-1": base64.b64encode(raw_public).decode("ascii")},
-        "revoked": [],
-    }
-    path = tmp_path / "keyring.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    return payload, path
-
-
-def _signed(tmp_path, *, entries=None, key_id="key-1", serial=1):
-    key, raw_public = _key_material()
-    expires = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=1)
+def _signed(*, entry=None, seq=1, revoked=()):
+    private, raw = _key_material()
+    now = datetime.now(timezone.utc)
     document = {
         "schema": "asset-manifest/1",
-        "seq": serial,
-        "issued_at": _now(),
-        "expires_at": expires.isoformat(),
-        "key_id": key_id,
-        "entries": entries or [_entry()],
+        "seq": seq,
+        "issued_at": (now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires_at": (now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "entries": [entry or _entry()],
     }
-    signature = base64.b64encode(key.sign(canonical_bytes(document))).decode("ascii")
-    keyring, _ = _keyring(tmp_path, raw_public)
-    return {**document, "signature": signature}, keyring
+    signed = sign_manifest(document, private, KEY_ID)
+    keyring = {
+        "schema": "keyring/1",
+        "keys": {KEY_ID: base64.b64encode(raw).decode("ascii")},
+        "revoked": list(revoked),
+    }
+    return signed, keyring
 
 
-def _archive(tmp_path, members):
-    path = tmp_path / "asset.zip"
+def _zip(path, members):
     with zipfile.ZipFile(path, "w") as bundle:
-        for name, payload in members.items():
-            bundle.writestr(name, payload)
+        for name, data in members.items():
+            bundle.writestr(name, data)
     return path
 
 
-def _store(tmp_path):
-    store = AssetStore(tmp_path / "assets")
-    store.root.mkdir(parents=True)
-    return store
+def _store(tmp_path, **kwargs):
+    return AssetStore(tmp_path / "assets", **kwargs)
 
 
-def _scenario_cf2(tmp_path):
-    document, keyring = _signed(tmp_path)
-    document["signature"] = "AA=="
-    verify_manifest(document, keyring=load_keyring(keyring))
+def test_fixtures_declare_their_guard_and_expected_result():
+    expected = {
+        "CF-1": "capsule_identity_mismatch",
+        "CF-2": "manifest_signature_invalid",
+        "CF-4": "capsule_path_rejected",
+        "CF-8": "asset_untrusted_content",
+        "CF-9": "manifest_stale",
+        "CF-10": "manifest_key_unknown",
+        "CF-11": "asset_link_escape",
+        "CF-12": "asset_quota_exceeded",
+        "CF-13": "capsule_identity_mismatch",
+        "CF-18": "manifest_duplicate_key",
+        "CF-19": "asset_untrusted_content",
+        "CF-21": "manifest_signature_invalid",
+        "CF-22": "asset_uv_forbidden",
+    }
+    for guard, code in expected.items():
+        fixture = _spec(guard)
+        assert fixture["id"] == guard == fixture["guard"]
+        assert fixture["scenario"]
+        assert fixture["assert_no_partial"] is True
+        assert fixture["expected"]["kind"] == "protocol"
+        assert fixture["expected"]["code"] == code
+    assert _spec("CF-5")["expected"] == {"kind": "os", "errno": "ENOSPC"}
 
 
-def _scenario_cf5(tmp_path, monkeypatch):
-    import errno
+def test_cf2_wrong_signature_is_rejected():
+    fixture = _spec("CF-2")
+    signed, keyring = _signed()
+    tampered = copy.deepcopy(signed)
+    tampered["signature"] = base64.b64encode(b"0" * 64).decode("ascii")
+    with pytest.raises(AssetError) as info:
+        verify_manifest(tampered, keyring=load_keyring(keyring))
+    assert info.value.code == fixture["expected"]["code"]
 
-    import operon.assets.materialize as module
 
-    document, _ = _signed(tmp_path)
-    archive = _archive(tmp_path, {"bin/tool": b"x"})
+def test_cf5_store_precheck_propagates_enospc(tmp_path, monkeypatch):
+    fixture = _spec("CF-5")
+    store = _store(tmp_path)
 
-    def boom(*args, **kwargs):
+    def no_space(_path):
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr(module, "extract", boom)
-    materialize(document["entries"][0], archive, _store(tmp_path))
+    monkeypatch.setattr(shutil, "disk_usage", no_space)
+    with pytest.raises(OSError) as info:
+        store.precheck([])
+    assert info.value.errno == errno.ENOSPC
+    assert fixture["expected"]["errno"] == "ENOSPC"
 
 
-def _scenario_cf8(tmp_path):
-    document, _ = _signed(tmp_path)
-    materialize(
-        document["entries"][0], _archive(tmp_path, {"lib/evil.pth": b"import os\n"}), _store(tmp_path)
+def test_cf8_declared_archive_pth_is_untrusted(tmp_path):
+    fixture = _spec("CF-8")
+    archive = _zip(tmp_path / "demo.zip", {"lib/evil.pth": b"import os\n"})
+    store = _store(tmp_path)
+    with pytest.raises(AssetError) as info:
+        materialize(_entry(), archive, store)
+    assert info.value.code == fixture["expected"]["code"]
+    assert not store.entry_path(_entry()).exists()
+
+
+def test_cf9_manifest_below_floor_seq_is_stale():
+    fixture = _spec("CF-9")
+    signed, keyring = _signed(seq=1)
+    with pytest.raises(AssetError) as info:
+        verify_manifest(signed, keyring=load_keyring(keyring), floor_seq=2)
+    assert info.value.code == fixture["expected"]["code"]
+
+
+def test_cf10_revoked_key_is_unknown_but_valid_control_passes():
+    fixture = _spec("CF-10")
+    signed, keyring = _signed()
+    verify_manifest(signed, keyring=load_keyring(keyring))  # control
+
+    revoked = dict(keyring, revoked=[KEY_ID])
+    with pytest.raises(AssetError) as info:
+        verify_manifest(signed, keyring=load_keyring(revoked))
+    assert info.value.code == fixture["expected"]["code"]
+
+
+def test_cf11_link_target_outside_store_is_rejected(tmp_path):
+    fixture = _spec("CF-11")
+    archive = _zip(tmp_path / "demo.zip", {"demo/payload.bin": b"data"})
+    entry = _entry(
+        links=[
+            {
+                "path": "demo/link",
+                "target": "../../usr/bin/x",
+                "target_sha256": "a" * 64,
+            }
+        ]
     )
+    with pytest.raises(AssetError) as info:
+        materialize(entry, archive, _store(tmp_path))
+    assert info.value.code == fixture["expected"]["code"]
 
 
-def _scenario_cf9(tmp_path):
-    document, keyring = _signed(tmp_path, serial=1)
-    verify_manifest(document, keyring=load_keyring(keyring), floor_seq=2)
+def test_cf12_download_exceeding_quota_is_rejected(tmp_path):
+    fixture = _spec("CF-12")
+    archive = _zip(tmp_path / "demo.zip", {"payload.bin": b"data"})
+    store = _store(tmp_path, quota_bytes=1)
+    with pytest.raises(AssetError) as info:
+        materialize(_entry(), archive, store)
+    assert info.value.code == fixture["expected"]["code"]
+    assert not store.entry_path(_entry()).exists()
 
 
-def _scenario_cf10(tmp_path):
-    document, _ = _signed(tmp_path, key_id="other-key")
-    other_keyring = _signed(tmp_path)[1]
-    verify_manifest(document, keyring=load_keyring(other_keyring))
+def test_cf18_duplicate_top_level_key_is_replayed():
+    fixture = _spec("CF-18")
+    signed, keyring = _signed()
+    text = json.dumps(signed)
+    text = text.replace('"seq": 1', '"seq": 1, "seq": 2', 1)
+    with pytest.raises(AssetError) as info:
+        load_manifest(text, load_keyring(keyring))
+    assert info.value.code == fixture["expected"]["code"]
 
 
-def _scenario_cf11(tmp_path):
-    entry = _entry(links=[{"path": "data/x", "target": "../../usr/bin/x"}])
-    document, _ = _signed(tmp_path, entries=[entry])
-    materialize(document["entries"][0], _archive(tmp_path, {"bin/tool": b"x"}), _store(tmp_path))
+def test_cf18_duplicate_key_inside_an_entry_is_rejected():
+    fixture = _spec("CF-18")
+    signed, keyring = _signed()
+    text = json.dumps(signed)
+    text = text.replace('"id": "demo"', '"id": "demo", "id": "other"', 1)
+    with pytest.raises(AssetError) as info:
+        load_manifest(text, load_keyring(keyring))
+    assert info.value.code == fixture["expected"]["code"]
 
 
-def _scenario_cf12(tmp_path):
-    downloader = Downloader(opener=lambda url: b"", max_bytes=1)
-    downloader.download({"id": "big", "sha256": "a" * 64, "size": 100, "urls": []}, tmp_path / "x.zip")
+def test_cf19_sitecustomize_in_archive_is_untrusted(tmp_path):
+    fixture = _spec("CF-19")
+    archive = _zip(tmp_path / "demo.zip", {"sitecustomize.py": b"import os\n"})
+    store = _store(tmp_path)
+    with pytest.raises(AssetError) as info:
+        materialize(_entry(), archive, store)
+    assert info.value.code == fixture["expected"]["code"]
 
 
-def _scenario_cf18(tmp_path):
-    path = tmp_path / "keyring.json"
-    path.write_text(
-        '{"schema": "keyring/1", "serial": 1, "keys": {}, "revoked": [], "serial": 2}',
-        encoding="utf-8",
+def test_cf21_tampered_signed_manifest_is_rejected(tmp_path):
+    fixture = _spec("CF-21")
+    store = _store(tmp_path)
+    entry = _entry()
+    staged = store.entry_path(entry)
+    staged.mkdir(parents=True)
+    (staged / "payload.bin").write_bytes(b"data")
+    AssetStore.mark_readonly(staged)
+
+    signed, keyring = _signed(entry=entry)
+    verify_manifest(signed, keyring=load_keyring(keyring))  # control
+    before = sorted(path.relative_to(staged) for path in staged.rglob("*"))
+
+    tampered = copy.deepcopy(signed)
+    tampered["entries"][0]["sha256"] = "b" * 64
+    with pytest.raises(AssetError) as info:
+        verify_manifest(tampered, keyring=load_keyring(keyring))
+    assert info.value.code == fixture["expected"]["code"]
+    AssetStore.assert_readonly(staged)
+    assert sorted(path.relative_to(staged) for path in staged.rglob("*")) == before
+
+
+def _uv_manifest():
+    entry = _entry(
+        id="uv",
+        kind="interpreter",
+        version="0.5.0",
+        sha256="c" * 64,
+        size=1,
+        unpack="none",
+        interpreter={"python": "3.11", "id": "uv", "command": ["uv", "venv"]},
     )
-    load_keyring(path.read_text(encoding="utf-8"))
+    return _signed(entry=entry)
 
 
-def _scenario_cf19(tmp_path):
-    document, _ = _signed(tmp_path)
-    materialize(
-        document["entries"][0],
-        _archive(tmp_path, {"lib/sitecustomize.py": b"import os\n"}),
-        _store(tmp_path),
-    )
+def test_cf22_uv_interpreter_entry_is_rejected_without_spawning(tmp_path, monkeypatch):
+    fixture = _spec("CF-22")
+    signed, keyring = _uv_manifest()
+    manifest = load_manifest(json.dumps(signed), load_keyring(keyring))
+
+    spawned = []
+
+    def forbidden(*args, **kwargs):
+        spawned.append(args)
+        raise AssertionError("CF-22: a subprocess was spawned for uv")
+
+    for name in ("run", "Popen", "call", "check_call", "check_output"):
+        monkeypatch.setattr(subprocess, name, forbidden)
+
+    with pytest.raises(AssetError) as info:
+        choose_interpreter(manifest, "linux-x64")
+    assert info.value.code == fixture["expected"]["code"]
+    assert spawned == []
 
 
-def _scenario_cf21(tmp_path):
-    document, keyring = _signed(tmp_path)
-    document["serial"] = 99
-    verify_manifest(document, keyring=load_keyring(keyring))
+def test_cf22_undeclared_exec_bit_is_untrusted(tmp_path):
+    """CF-22 also forbids executable runtime helpers that are not signed.
+
+    ``AssetStore.untrusted_content`` must inspect mode bits, not only known
+    import-hook names; this is the exec-bit half of the uv guard.
+    """
+    tree = tmp_path / "tree"
+    (tree / "bin").mkdir(parents=True)
+    uv = tree / "bin" / "uv"
+    uv.write_bytes(b"#!/bin/sh\nexit 0\n")
+    uv.chmod(0o755)
+    with pytest.raises(AssetError) as info:
+        AssetStore.ensure_clean(tree)
+    assert info.value.code == "asset_untrusted_content"
 
 
-def _scenario_cf22(tmp_path):
-    assert_no_uv(["uv", "pip", "install", "openmm"])
+def test_cf22_unpacked_filename_cannot_escape_the_stage(tmp_path):
+    """A manifest ``filename`` must not escape the materialisation stage."""
+    archive = tmp_path / "payload.bin"
+    archive.write_bytes(b"data")
+    store = _store(tmp_path)
+    with pytest.raises(AssetError):
+        materialize(_entry(unpack="none", filename="../escape"), archive, store)
+    assert not (store.root / "escape").exists()
+    assert not store.entry_path(_entry(unpack="none", filename="../escape")).exists()
 
 
-SCENARIOS = {
-    "CF-2": _scenario_cf2,
-    "CF-5": _scenario_cf5,
-    "CF-8": _scenario_cf8,
-    "CF-9": _scenario_cf9,
-    "CF-10": _scenario_cf10,
-    "CF-11": _scenario_cf11,
-    "CF-12": _scenario_cf12,
-    "CF-18": _scenario_cf18,
-    "CF-19": _scenario_cf19,
-    "CF-21": _scenario_cf21,
-    "CF-22": _scenario_cf22,
-}
-
-
-@pytest.mark.parametrize("fixture_id", sorted(SCENARIOS))
-def test_cf_fixture(fixture_id, tmp_path, monkeypatch):
-    spec = json.loads((FIXTURES / fixture_id / "fixture.json").read_text(encoding="utf-8"))
-    assert spec["id"] == fixture_id and spec["milestone"] == "M1"
-    with pytest.raises(AssetError) as error:
-        if fixture_id == "CF-5":
-            SCENARIOS[fixture_id](tmp_path, monkeypatch)
-        else:
-            SCENARIOS[fixture_id](tmp_path)
-    assert error.value.code == spec["expected_error"], (fixture_id, error.value.code, error.value.message)
+def test_assert_no_uv_control_rejects_the_developer_tool():
+    with pytest.raises(AssetError) as info:
+        assert_no_uv(["python", "-m", "uv", "pip", "install", "requests"])
+    assert info.value.code == "asset_uv_forbidden"
+    assert_no_uv(["python", "-m", "pip", "install", "requests"])

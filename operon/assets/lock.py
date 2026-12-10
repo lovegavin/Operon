@@ -85,6 +85,10 @@ def build_environment_lock(
             lock["interpreter"]["python"] = str(info["python"])
         if info.get("abi_tag"):
             lock["interpreter"]["abi_tag"] = str(info["abi_tag"])
+    for item in lock["dependencies"]:
+        item["wheel_sha256"] = _sha(item)
+    lock_id_input = {k: v for k, v in lock.items() if k != "fingerprint"}
+    lock["lock_id"] = hashlib.sha256(canonical_bytes(lock_id_input)).hexdigest()
     lock["fingerprint"] = "sha256:" + hashlib.sha256(canonical_bytes(lock)).hexdigest()
     validate_lock(lock)
     return lock
@@ -109,6 +113,17 @@ def validate_lock(lock: Mapping[str, Any]) -> None:
             _sha(item)
             if not item.get("id") or not item.get("version"):
                 raise _fail(f"lock {field} item needs id and version")
+    lock_id = lock.get("lock_id")
+    if not isinstance(lock_id, str) or len(lock_id) != 64:
+        raise _fail("lock has no lock_id")
+    expected_id = hashlib.sha256(
+        canonical_bytes({k: v for k, v in lock.items()
+                         if k not in ("lock_id", "fingerprint")})
+    ).hexdigest()
+    if lock_id != expected_id:
+        raise _fail("lock_id does not match its content")
+    for item in lock["dependencies"]:
+        _require_hex_field(item.get("wheel_sha256"), "dependency wheel_sha256")
     fingerprint = lock.get("fingerprint")
     if fingerprint is not None:
         expected = "sha256:" + hashlib.sha256(
@@ -116,3 +131,8 @@ def validate_lock(lock: Mapping[str, Any]) -> None:
         ).hexdigest()
         if fingerprint != expected:
             raise _fail("lock fingerprint does not match its content")
+
+
+def _require_hex_field(value: Any, name: str) -> None:
+    if not isinstance(value, str) or len(value) != 64 or any(ch not in _HEX for ch in value):
+        raise _fail(f"lock {name} must be 64 hex chars")

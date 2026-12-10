@@ -1,6 +1,12 @@
 {
   "id": "CF-8",
-  "scenario": "pth-file-in-archive",
-  "expected_error": "asset_untrusted_content",
-  "milestone": "M1"
+  "guard": "CF-8",
+  "scenario": "asset-pollution-pth",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": {
+    "kind": "protocol",
+    "code": "asset_untrusted_content"
+  },
+  "milestone": "M1",
+  "assert_no_partial": true
 }

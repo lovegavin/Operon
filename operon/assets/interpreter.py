@@ -31,6 +31,8 @@ def choose_interpreter(
             continue
         if abi_tag and info.get("abi_tag") not in (abi_tag, None):
             continue
+        command = [str(info.get("id", "")), *[str(part) for part in info.get("command", ()) or ()]]
+        assert_no_uv(command)
         return entry
     raise AssetError(
         "unsupported_platform",

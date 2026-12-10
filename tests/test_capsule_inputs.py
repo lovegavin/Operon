@@ -31,22 +31,34 @@ def test_conflicting_pre_existing_input_is_rejected(tmp_path):
     assert info.value.code == "capsule_path_rejected"
 
 
-def test_link_requires_link_mode(tmp_path):
+def test_symlinks_are_resolved_by_content(tmp_path):
     source = tmp_path / "src"
     source.mkdir()
     real = source / "real.bin"
     real.write_bytes(b"data")
     link = source / "link.bin"
     os.symlink(real, link)
-    with pytest.raises(CapsuleError):
-        migrate_inputs({"node-1": {"link.bin": str(link)}}, dest=str(tmp_path / "c1"))
-    manifest = migrate_inputs(
-        {"node-1": {"link.bin": str(link)}},
-        dest=str(tmp_path / "c2"),
-        link_mode=True,
-        link_roots=[str(source)],
-    )
-    assert manifest["node-1"]["links"][0]["path"] == "link.bin"
+    manifest = migrate_inputs({"node-1": {"link.bin": str(link)}},
+                              dest=str(tmp_path / "c1"),
+                              link_roots=[str(source)])
+    record = manifest["node-1"]["files"][0]
+    assert record["sha256"] == __import__("hashlib").sha256(b"data").hexdigest()
+    copied = tmp_path / "c1" / "node-1" / "link.bin"
+    assert copied.read_bytes() == b"data"
+    assert not copied.is_symlink()
+
+
+def test_link_outside_allowed_roots_is_rejected(tmp_path):
+    source = tmp_path / "src"
+    source.mkdir()
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"secret")
+    link = source / "link.bin"
+    os.symlink(outside, link)
+    with pytest.raises(CapsuleError) as info:
+        migrate_inputs({"node-1": {"link.bin": str(link)}}, dest=str(tmp_path / "c1"),
+                       link_roots=[str(source)])
+    assert info.value.code == "capsule_path_rejected"
 
 
 def test_hard_link_is_copied_not_materialised(tmp_path):

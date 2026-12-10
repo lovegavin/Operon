@@ -116,12 +116,20 @@ def test_links_must_stay_inside_the_asset(store, tmp_path):
             store,
         )
     assert error.value.code == "asset_link_escape"
+    import hashlib
+
+    tool = b"tool-binary"
+    (store.root / "bin").mkdir(parents=True, exist_ok=True)
+    (store.root / "bin" / "tool").write_bytes(tool)
     target = materialize(
-        _entry(archive, links=[{"path": "data/tool", "target": "bin/tool", "mode": "copy"}]),
+        _entry(archive, links=[{
+            "path": "data/tool", "target": "bin/tool", "mode": "copy",
+            "target_sha256": hashlib.sha256(tool).hexdigest(),
+        }]),
         binary,
         store,
     )
-    assert (target / "data" / "tool").exists()
+    assert (target / "data" / "tool").read_bytes() == tool
 
 
 def test_disk_full_leaves_no_partial_tree(store, tmp_path, monkeypatch):

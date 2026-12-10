@@ -1,6 +1,12 @@
 {
   "id": "CF-10",
-  "scenario": "unknown-or-revoked-signing-key",
-  "expected_error": "manifest_key_unknown",
-  "milestone": "M1"
+  "guard": "CF-10",
+  "scenario": "revoked-asset-key",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": {
+    "kind": "protocol",
+    "code": "manifest_key_unknown"
+  },
+  "milestone": "M1",
+  "assert_no_partial": true
 }

@@ -166,6 +166,8 @@ class AssetStore:
             if item.name in _UNTRUSTED_NAMES or item.suffix == ".pth":
                 if rel not in allowed:
                     findings.append(rel)
+            elif os.name != "nt" and item.stat().st_mode & 0o111 and rel not in allowed:
+                findings.append(rel)
         return findings
 
     @classmethod

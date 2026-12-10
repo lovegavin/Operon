@@ -160,13 +160,18 @@ def materialize(
     try:
         unpack = entry.get("unpack", "none")
         if unpack == "none":
-            stage_file = stage / Path(str(entry.get("filename") or f"{entry['id']}-{entry['version']}.bin"))
+            name = str(entry.get("filename") or f"{entry['id']}-{entry['version']}.bin")
+            stage_file = stage / Path(name)
+            resolved = stage_file.resolve()
+            if stage.resolve() not in resolved.parents and resolved != stage.resolve():
+                raise _fail(f"unpacked filename {name!r} escapes the entry", "asset_uv_forbidden")
+            stage_file.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(archive, stage_file)
         else:
             extract(archive, stage, unpack, limit=limit)
         AssetStore.ensure_clean(stage, exec_bits=entry.get("exec_bits", ()))
         for link in entry.get("links", ()):
-            _materialize_link(stage, link)
+            _materialize_link(stage, link, store_root=store.root)
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(stage, target)
     except OSError as error:
@@ -183,20 +188,46 @@ def materialize(
     return target
 
 
-def _materialize_link(root: Path, link: Mapping[str, Any]) -> None:
-    """Declared links must stay inside the asset root (CF-11)."""
+def _materialize_link(root: Path, link: Mapping[str, Any], *,
+                      store_root: Path) -> None:
+    """Declared resource links (ASSET-MANIFEST-v1 section 3, CF-11).
+
+    The target is resolved against the asset-store root; the link is only
+    published after the target exists and its bytes match ``target_sha256``.
+    """
 
     rel = _link_member(str(link.get("path", "")))
-    target_rel = _link_member(str(link.get("target", link.get("target_path", ""))))
-    target = (root / target_rel).resolve()
-    if root.resolve() not in target.parents and target != root.resolve():
-        raise _fail(f"link {rel} escapes the asset root", "asset_link_escape")
+    raw_target = str(link.get("target", link.get("target_path", "")))
+    mode = str(link.get("mode", "copy"))
+    if not raw_target:
+        raise _fail(f"link {rel} has no target", "asset_link_invalid")
+    root_real = store_root.resolve()
+    target_candidate = Path(raw_target)
+    if not target_candidate.is_absolute():
+        target_candidate = root_real / raw_target
+    target = target_candidate.resolve()
+    if target != root_real and root_real not in target.parents:
+        raise _fail(f"link {rel} escapes the asset store root", "asset_link_escape")
     if not target.exists():
-        raise _fail(f"link {rel} target {target_rel} is missing", "asset_link_escape")
-    if link.get("mode", "copy") == "symlink":
-        raise _fail("symlink links are not supported on Windows-verified assets", "asset_link_escape")
+        raise _fail(f"link {rel} target {raw_target} is missing", "asset_link_invalid")
+    expected = link.get("target_sha256")
+    if target.is_dir():
+        actual = tree_sha256(target)
+    else:
+        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+    if actual != expected:
+        raise _fail(f"link {rel} target digest mismatch", "asset_link_invalid")
     destination = root / rel
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        raise _fail(f"link {rel} already exists", "asset_link_invalid")
+    if mode == "symlink":
+        try:
+            os.symlink(target, destination,
+                       target_is_directory=target.is_dir())
+        except (OSError, NotImplementedError) as error:
+            raise _fail(f"link {rel} cannot be created: {error}", "asset_link_invalid") from error
+        return
     if target.is_dir():
         shutil.copytree(target, destination, dirs_exist_ok=False)
     else:

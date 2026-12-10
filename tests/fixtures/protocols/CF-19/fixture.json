@@ -1,6 +1,12 @@
 {
   "id": "CF-19",
-  "scenario": "sitecustomize-in-archive",
-  "expected_error": "asset_untrusted_content",
-  "milestone": "M1"
+  "guard": "CF-19",
+  "scenario": "sitecustomize-pollution",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": {
+    "kind": "protocol",
+    "code": "asset_untrusted_content"
+  },
+  "milestone": "M1/M3",
+  "assert_no_partial": true
 }

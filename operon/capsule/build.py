@@ -12,6 +12,7 @@ from operon.assets.canonical import canonical_bytes
 
 from .digest import plan_digest, subtree_digest
 from .errors import CAPSULE_MANIFEST_INVALID, CapsuleError
+from .identity import make_identity, write_identity
 from .paths import validate_relative
 
 MANIFEST_SCHEMA = "capsule-manifest/1"
@@ -60,8 +61,10 @@ def build_manifest(*, graph_sha256: str, steps, slots, sdk_sha256: str,
 def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dict,
                   inputs: dict, environment_lock: dict, slots, sdk_sha256: str,
                   created_by: str, tool_version: str,
-                  created_at: str | None = None) -> dict:
-    """Materialise a plan tree and return ``{capsule_id, plan_sha256}``.
+                  created_at: str | None = None,
+                  capsules_root: str | None = None, archive_sha256: str = "",
+                  trust: str = "built-local", slot_abi: int = 1) -> dict:
+    """Materialise a plan tree and return ``{capsule_id, plan_sha256, identity?}``.
 
     ``operators`` maps package name to ``{relative_path: bytes}``; ``params`` maps step
     id to the same shape; ``inputs`` maps node id to ``{relative_path: bytes}``.
@@ -109,14 +112,24 @@ def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dic
         operator = step["operator"]
         if operator not in operator_digests:
             raise CapsuleError(CAPSULE_MANIFEST_INVALID, f"step {step_id} has no operator")
+        if step_id not in params_digests:
+            # Every step carries a params tree, even when it is empty: the digest
+            # must be a real tree digest, never an empty string (design section 7).
+            empty = destination / "params" / step_id
+            empty.mkdir(parents=True, exist_ok=True)
+            params_digests[step_id] = subtree_digest(str(empty))
+        inputs_node = step.get("node", step_id)
+        if inputs_node not in inputs_manifest:
+            empty_inputs = destination / "inputs" / inputs_node
+            empty_inputs.mkdir(parents=True, exist_ok=True)
+            inputs_manifest[inputs_node] = {"sha256": subtree_digest(str(empty_inputs)),
+                                            "files": []}
         resolved_steps.append({
             "step_id": step_id,
             "operator": operator,
             "operator_sha256": operator_digests[operator],
-            "params_sha256": params_digests.get(step_id, ""),
-            "inputs_sha256": inputs_manifest.get(step.get("node", step_id), {}).get(
-                "sha256", ""
-            ),
+            "params_sha256": params_digests[step_id],
+            "inputs_sha256": inputs_manifest[inputs_node]["sha256"],
             "effects": step.get("effects", "pure"),
         })
 
@@ -133,4 +146,14 @@ def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dic
     _write_bytes(destination / "manifest.json", canonical_bytes(manifest))
 
     plan_sha256 = plan_digest(str(destination))
-    return {"capsule_id": capsule_id_for(plan_sha256), "plan_sha256": plan_sha256}
+    result = {"capsule_id": capsule_id_for(plan_sha256), "plan_sha256": plan_sha256}
+    if capsules_root:
+        identity = make_identity(
+            result["capsule_id"], plan_sha256,
+            created_at=manifest["capsule"]["created_at"],
+            created_by=created_by, archive_sha256=archive_sha256,
+            trust=trust, slot_abi=slot_abi,
+        )
+        write_identity(capsules_root, identity)
+        result["identity"] = identity
+    return result

@@ -1,0 +1,12 @@
+{
+  "id": "CF-13",
+  "guard": "CF-13",
+  "scenario": "forged-identity-record",
+  "protocol": "CAPSULE-MANIFEST-v1",
+  "expected": {
+    "kind": "protocol",
+    "code": "capsule_identity_mismatch"
+  },
+  "milestone": "M2",
+  "assert_no_partial": true
+}

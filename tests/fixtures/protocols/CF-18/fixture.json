@@ -1,6 +1,12 @@
 {
   "id": "CF-18",
-  "scenario": "duplicate-json-key",
-  "expected_error": "asset_schema_invalid",
-  "milestone": "M1"
+  "guard": "CF-18",
+  "scenario": "duplicate-manifest-key",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": {
+    "kind": "protocol",
+    "code": "manifest_duplicate_key"
+  },
+  "milestone": "M1",
+  "assert_no_partial": true
 }

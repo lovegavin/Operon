@@ -1,6 +1,12 @@
 {
   "id": "CF-11",
-  "scenario": "asset-link-escape",
-  "expected_error": "asset_link_escape",
-  "milestone": "M1"
+  "guard": "CF-11",
+  "scenario": "link-resource-escape",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": {
+    "kind": "protocol",
+    "code": "asset_link_escape"
+  },
+  "milestone": "M1",
+  "assert_no_partial": true
 }

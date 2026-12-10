@@ -154,7 +154,7 @@ def test_validity_window_and_missing_sha_are_rejected():
 def test_duplicate_json_keys_are_rejected():
     with pytest.raises(AssetError) as error:
         strict_loads('{"seq": 1, "seq": 2}')
-    assert error.value.code == "asset_schema_invalid"
+    assert error.value.code == "manifest_duplicate_key"
 
 
 def test_keyring_roundtrip():

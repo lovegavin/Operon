@@ -1,6 +1,12 @@
 {
   "id": "CF-12",
-  "scenario": "quota-exceeded",
-  "expected_error": "asset_quota_exceeded",
-  "milestone": "M1"
+  "guard": "CF-12",
+  "scenario": "download-quota-exhaustion",
+  "protocol": "ASSET-MANIFEST-v1",
+  "expected": {
+    "kind": "protocol",
+    "code": "asset_quota_exceeded"
+  },
+  "milestone": "M1",
+  "assert_no_partial": true
 }

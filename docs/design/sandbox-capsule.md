@@ -569,8 +569,12 @@ round is exactly what the gate prevents.
    `POST /api/v1/libraries/restore`
    (F5), `versions/<ver>-<sha12>` resolver alignment for the desktop shell, workspace sibling migration with
    rollback, stock 5.12.67 non-destructive upgrade, `--keep-data` semantics, capability
-   registry entries for assets and restore. Gate: TC-DSK-072, F1/F2/F3/F5 green; F2b on
-   stock 5.12.67 no longer destroys the old tree; release-guard re-run.
+   registry entries for assets and restore. Gate: `TC-DSK-072`, `TC-DSK-075`, `TC-DSK-076`;
+   F1/F2/F3/F5 green via `python scripts/desktop_fault_harness.py --scenario f1,f2,f3,f5`
+   (harness committed with M2.5); REL-F2b on the stock-5.12.67 host via
+   `dotnet run --project tests/native_setup -c Release -- --upgrades` (non-destructive; success
+   deletes the replaced tree); `python -m pytest tests/test_stable_roots.py tests/test_libraries_restore.py -q`;
+   `python scripts/guard_api.py` PASS and `python scripts/guard_release.py` PASS.
 
 Milestone M2.5 is the 6.0.0 release gate: F1 installer killed mid-upgrade, F2 upgrade and
 rollback, F3 profile rebuild, F5 restore, and REL-F2b (stock 5.12.67 upgrade stays
@@ -647,9 +651,11 @@ must be red, not silently skipped, at 6.0.0.
   reference `operator`, never an ABI literal; `graph.json` is the only graph structure.
 - D14 Capsule-carried SDK (deleted 2.4): no `--embed-sdk` variant; long-term replay uses
   the archived slot and its own `sdk/` from the asset store.
-- D15 Release scope (decided 2.4, needs the owner's signature): 6.0.0 = M0+M1+M2+M2.5
+- D15 Release scope (decided 2.4, owner-approved 2026-12-10): 6.0.0 = M0+M1+M2+M2.5
   (F1/F2/F3/F5); 6.0.1 = M3+M4; M5 = remote execution in 6.1.0;
-  F4/F6 are 6.1.0 gates and are recorded red for 6.0.0.
+  F4/F6 are 6.1.0 gates and are recorded red for 6.0.0. The approval record is
+  HANDOVER §2 plus `APPROVAL-2.4.json` (attestation, not a cryptographic signature);
+  a narrower scope requires re-baselining §19 by explicit owner decision.
 - D16 Workspace relocation (decided 2.4): workspace is a sibling of `APP_ROOT`; existing
   `data/workspace` is moved by the installer with backup, marker, retry and rollback
   (TC-DSK-072), never silently.
