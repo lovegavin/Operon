@@ -37,7 +37,8 @@ class VariantConsequenceStep(Step):
     provider = "operon-core"
     parameters_file = "variant_consequence.parameters.json"
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
                      'metadata': {}},
@@ -50,7 +51,7 @@ class VariantConsequenceStep(Step):
          'outputs': [{'logical_type': 'file_artifact',
                       'representations': ['file_artifact'],
                       'metadata': {}}]},
-        "protocol_version": 3,
+        "protocol_version": 4,
         "id": "variant_consequence",
         "version": "1.0.0",
         "kind": "operator",

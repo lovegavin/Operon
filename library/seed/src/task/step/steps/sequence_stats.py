@@ -37,7 +37,7 @@ class SequenceStatsStep(Step):
     """Per-sequence length, GC and N content for any sequence-codes Form."""
     provider = 'operon-core'
     parameters_file = 'sequence_stats.parameters.json'
-    definition = {'protocol_version': 3,
+    definition = {'protocol_version': 4, 'required_assets': [],
      'id': 'sequence_stats',
      'version': '1.1.0',
      'kind': 'operator',

@@ -16,10 +16,11 @@ class H5Reader(Reader):
     """Read a 2D numeric dataset from an .hdf5 file."""
     parameters_file = 'h5_reader.H5Reader.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'H5Reader',
      'version': '1.0.0',
      'kind': 'reader',

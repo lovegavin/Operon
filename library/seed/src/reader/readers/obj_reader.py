@@ -18,10 +18,11 @@ class ObjReader(Reader):
     """Parse a Wavefront OBJ mesh into an element x field table."""
     parameters_file = 'obj_reader.ObjReader.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'ObjReader',
      'version': '1.0.0',
      'kind': 'reader',

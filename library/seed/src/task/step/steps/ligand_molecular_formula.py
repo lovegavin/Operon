@@ -17,12 +17,13 @@ class LigandMolecularFormulaStep(Step):
     """Hill-formula strings plus element counts for small molecules."""
     parameters_file = "ligand_molecular_formula.LigandMolecularFormulaStep.parameters.json"
     definition = {
-        "protocol_revision": "3.7",
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "data_formats": {
             "inputs": [{"logical_type": "form", "representations": ["form"], "metadata": {}}],
             "outputs": [{"logical_type": "form", "representations": ["form"], "metadata": {}}],
         },
-        "protocol_version": 3,
+        "protocol_version": 4,
         "version": "1.0.0",
         "id": "ligand_molecular_formula",
         "kind": "operator",

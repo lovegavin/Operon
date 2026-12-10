@@ -52,10 +52,11 @@ class StructureHelixBendStep(Step):
     parameters_file = "structure_helix_bend.StructureHelixBendStep.parameters.json"
 
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 3,
+        "protocol_version": 4,
         "version": "1.0.0",
         "id": "structure_helix_bend",
         "kind": "operator",

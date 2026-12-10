@@ -6,11 +6,12 @@ from ._tree_common import parse_newick, tips_path, path_lengths, descendants, nu
 
 class TreeMrcaStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
     "id": "tree_mrca",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "3.7",
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "title": "Most recent common ancestor of two tips",
     "category": "Phylogenetics",
     "description": "Finds the MRCA node of two tip labels in a Newick tree and reports its height and pairwise distance.",

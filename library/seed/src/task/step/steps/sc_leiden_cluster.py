@@ -13,8 +13,9 @@ from ._sc_common import matrix, row_names, result_form
 
 class ScLeidenClusterStep(Step):
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "sc_leiden_cluster",
         "version": "1.0.0",
         "kind": "operator",

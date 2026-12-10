@@ -80,10 +80,11 @@ class WgcnaSoftThresholdStep(Step):
     parameters_file = "wgcna_soft_threshold.parameters.json"
 
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 3,
+        "protocol_version": 4,
         "id": "wgcna_soft_threshold",
         "version": "1.0.0",
         "kind": "operator",

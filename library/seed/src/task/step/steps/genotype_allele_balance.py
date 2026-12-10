@@ -12,8 +12,9 @@ from ._popgen_common import column, result_form, string_column
 
 class GenotypeAlleleBalanceStep(Step):
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "genotype_allele_balance",
         "version": "1.0.0",
         "kind": "operator",

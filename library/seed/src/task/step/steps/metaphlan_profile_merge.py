@@ -9,8 +9,9 @@ from src.task.step.steps._b58b_common import matrix_form, strings
 class MetaphlanProfileMergeStep(Step):
 
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "metaphlan_profile_merge",
         "version": "1.0.3",
         "kind": "operator",

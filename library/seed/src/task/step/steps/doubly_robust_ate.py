@@ -15,8 +15,9 @@ class DoublyRobustAteStep(Step):
         "category": "Causal inference",
         "icon": "Table",
         "description": "AIPW average treatment effect with logistic propensity and linear outcome models.",
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "data_formats": {
             "inputs": [{"logical_type": "form", "representations": ["form"], "metadata": {}}],
             "outputs": [{"logical_type": "form", "representations": ["form"], "metadata": {}}],

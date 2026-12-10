@@ -7,11 +7,12 @@ from ._b69_common import column_index, numeric_column, string_column, result_for
 
 class Cdr3PropertiesStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
     "id": "cdr3_properties",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "3.7",
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "title": "CDR3 amino-acid composition and properties",
     "category": "Immunology",
     "description": "Reports length, charged fraction, hydrophobic fraction, cysteine count and aromatic fraction per CDR3.",

@@ -178,10 +178,11 @@ class StructureOpenmmMdStabilityStep(Step):
     provider = "operon-core"
     parameters_file = "structure_openmm_md_stability.StructureOpenmmMdStabilityStep.parameters.json"
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 3,
+        "protocol_version": 4,
         "id": "structure_openmm_md_stability",
         "version": "1.0.0",
         "kind": "operator",

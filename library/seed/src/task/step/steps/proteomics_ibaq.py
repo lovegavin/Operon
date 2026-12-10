@@ -62,8 +62,9 @@ class ProteomicsIbaqStep(Step):
     parameters_file = "proteomics_ibaq.ProteomicsIbaqStep.parameters.json"
 
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "proteomics_ibaq",
         "version": "1.0.0",
         "kind": "operator",

@@ -111,10 +111,11 @@ class Ab1Reader(Reader):
     """Reader for ABI .ab1 Sanger trace files."""
     parameters_file = 'ab1_reader.Ab1Reader.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'Ab1Reader',
      'version': '1.0.0',
      'kind': 'reader',

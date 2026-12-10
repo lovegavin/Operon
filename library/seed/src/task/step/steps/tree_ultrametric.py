@@ -6,11 +6,12 @@ from ._tree_common import parse_newick, tips_path, path_lengths, descendants, nu
 
 class TreeUltrametricStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
     "id": "tree_ultrametric",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "3.7",
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "title": "Ultrametricity check for a dated tree",
     "category": "Phylogenetics",
     "description": "Tests whether all root-to-tip distances are equal within a tolerance.",

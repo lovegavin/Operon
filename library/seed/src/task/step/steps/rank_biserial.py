@@ -15,11 +15,12 @@ class RankBiserialStep(Step):
     """Per-feature rank-biserial correlation, positive when group0 tends larger."""
     parameters_file = 'rank_biserial.RankBiserialStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'rank_biserial',
      'version': '1.0.0',
      'kind': 'operator',

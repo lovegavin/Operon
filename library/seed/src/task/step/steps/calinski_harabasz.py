@@ -16,11 +16,12 @@ class CalinskiHarabaszStep(Step):
     """Calinski-Harabasz index for features and a label column."""
     parameters_file = 'calinski_harabasz.CalinskiHarabaszStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'calinski_harabasz',
      'version': '1.0.0',
      'kind': 'operator',

@@ -11,7 +11,9 @@ from src.task.step.steps._b68_common import numeric_column, result_form, string_
 
 class MetaboliteAdductAnnotationStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "id": "metabolite_adduct_annotation",
     "version": "1.0.1",
     "kind": "operator",

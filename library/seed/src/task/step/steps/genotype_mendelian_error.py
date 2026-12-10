@@ -6,7 +6,7 @@ from ._genotype_common import form, index, labels
 
 class GenotypeMendelianErrorStep(Step):
     definition = {
-        "protocol_version": 3, "protocol_revision": "3.7", "id": "genotype_mendelian_error",
+        "protocol_version": 4, "protocol_revision": "4.0", 'required_assets': [], "id": "genotype_mendelian_error",
         "version": "1.0.0", "kind": "operator", "title": "Trio Mendelian error scan",
         "category": "Population genetics", "description": "Counts child genotypes incompatible with both parents.",
         "inputs_arity": 1, "output_parameter": "output", "outputs": [],

@@ -6,12 +6,13 @@ class GffFileReader(Reader):
     provider = 'operon-readers'
     parameters_file = 'gff_file.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'file_artifact',
                       'representations': ['file_artifact'],
                       'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
         'id': 'GffFileReader',
         'version': '1.0.0',
         'kind': 'reader',

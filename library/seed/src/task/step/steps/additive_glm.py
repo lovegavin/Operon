@@ -31,10 +31,11 @@ class AdditiveGlmStep(Step):
     """
     parameters_file = 'additive_glm.AdditiveGlmStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'additive_glm',
      'version': '1.0.0',
      'kind': 'operator',

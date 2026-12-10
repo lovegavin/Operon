@@ -125,7 +125,8 @@ class ExportResultsStep(Step):
     provider = 'operon-core'
     parameters_file = 'export_results.parameters.json'
     definition = {
-        'protocol_version': 3, 'id': 'export_results', 'version': '1.0.0',
+        'protocol_version': 4,
+        'required_assets': [], 'id': 'export_results', 'version': '1.0.0',
         'kind': 'operator', 'title': 'Export results', 'category': 'data',
         'description': 'Export native files or convert annotated data to contact maps, sequences, genome tracks, networks and trees while other branches continue. Accepts any number of inputs and exports every one of them.',
         'inputs_arity': '*', 'outputs': [], 'output_parameter': 'output',

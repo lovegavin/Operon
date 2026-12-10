@@ -17,10 +17,11 @@ class AgostinoSkewnessStep(Step):
     """D'Agostino test for sample skewness."""
     parameters_file = 'agostino_skewness.AgostinoSkewnessStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'agostino_skewness',
      'version': '1.0.0',
      'kind': 'operator',

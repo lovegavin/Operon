@@ -16,11 +16,12 @@ class DunnIndexStep(Step):
     """Ratio of the smallest between-cluster distance to the largest diameter."""
     parameters_file = 'dunn_index.DunnIndexStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'dunn_index',
      'version': '1.0.0',
      'kind': 'operator',

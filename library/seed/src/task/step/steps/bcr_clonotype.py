@@ -7,11 +7,12 @@ from ._b69_common import column_index, numeric_column, string_column, result_for
 
 class BcrClonotypeStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
     "id": "bcr_clonotype",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "3.7",
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "title": "BCR clonotype grouping and expansion",
     "category": "Immunology",
     "description": "Groups BCR sequences by V gene and CDR3 amino-acid sequence and reports clone sizes.",

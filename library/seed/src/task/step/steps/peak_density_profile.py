@@ -7,7 +7,7 @@ from ._peak_overlap_common import intervals, overlap, feature_rows, metric_form,
 
 class PeakDensityProfileStep(Step):
     definition = {
-        "protocol_version": 3, "protocol_revision": "3.7", "id": "peak_density_profile",
+        "protocol_version": 4, "protocol_revision": "4.0", 'required_assets': [], "id": "peak_density_profile",
         "version": "1.0.0", "kind": "operator", "title": "Peak density in fixed windows",
         "category": "Epigenomics", "description": "Counts peaks and covered bases per genomic window.",
         "inputs_arity": 2, "output_parameter": "output", "outputs": [],

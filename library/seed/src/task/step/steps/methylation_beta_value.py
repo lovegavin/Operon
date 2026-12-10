@@ -9,8 +9,9 @@ from src.task.step.steps._meth_common import decode_column, numeric_column, prob
 
 class MethylationBetaValueStep(Step):
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "methylation_beta_value",
         "version": "1.0.0",
         "kind": "operator",

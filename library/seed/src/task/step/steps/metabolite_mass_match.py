@@ -15,8 +15,9 @@ ADDUCTS = {"[M+H]+": (1, PROTON), "[M+Na]+": (1, 22.989218),
 
 class MetaboliteMassMatchStep(Step):
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "metabolite_mass_match",
         "version": "1.0.0",
         "kind": "operator",

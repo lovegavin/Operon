@@ -90,8 +90,9 @@ class PhylogeneticsGtrLikelihoodStep(Step):
  'kind': 'operator',
  'output_parameter': 'output',
  'outputs': [],
- 'protocol_revision': '3.7',
- 'protocol_version': 3,
+ 'protocol_revision': '4.0',
+ 'required_assets': [],
+ 'protocol_version': 4,
  'resources': {'estimate': 'estimate_memory', 'memory_modes': ['full'], 'supports_cuda': False},
  'title': 'GTR tree likelihood',
  'version': '1.0.0'}

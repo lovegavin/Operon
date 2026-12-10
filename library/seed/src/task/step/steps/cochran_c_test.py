@@ -17,11 +17,12 @@ class CochranCTestStep(Step):
     """Cochran's C test for homogeneity of variances with equal group sizes."""
     parameters_file = 'cochran_c_test.CochranCTestStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'cochran_c_test',
      'version': '1.0.0',
      'kind': 'operator',

@@ -45,8 +45,9 @@ class DiversitySimpsonStep(Step):
     parameters_file = "diversity_simpson.DiversitySimpsonStep.parameters.json"
 
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "diversity_simpson",
         "version": "1.0.1",
         "kind": "operator",

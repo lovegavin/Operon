@@ -176,10 +176,11 @@ class AntibodyCdrKabatStep(Step):
     """Kabat CDR and framework boundaries for a VH/VHH sequence."""
     parameters_file = 'antibody_cdr_kabat.AntibodyCdrKabatStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'antibody_cdr_kabat',
      'version': '1.0.0',
      'kind': 'operator',

@@ -5,7 +5,7 @@ from src.task.step.base import Step
 class AnalyzeContactsStep(Step):
     provider = 'operon-hic'
     parameters_file = 'analyze_contacts.parameters.json'
-    definition = {'protocol_version': 3,
+    definition = {'protocol_version': 4, 'required_assets': [],
      'id': 'analyze_contacts',
      'version': '1.0.0',
      'kind': 'operator',

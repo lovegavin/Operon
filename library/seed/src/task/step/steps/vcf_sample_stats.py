@@ -26,7 +26,8 @@ class VcfSampleStatsStep(Step):
     """One row per sample with call-rate, heterozygosity and Ti/Tv ratios."""
 
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
                      'metadata': {}}],
@@ -37,7 +38,7 @@ class VcfSampleStatsStep(Step):
         "category": "Genome",
         "icon": "Users",
         "description": "Per-sample call rate, genotype counts, heterozygosity ratio and Ti/Tv.",
-        "protocol_version": 3,
+        "protocol_version": 4,
         "kind": "operator",
         "inputs_arity": 1,
         "output_parameter": "output",

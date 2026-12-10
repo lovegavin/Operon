@@ -11,8 +11,9 @@ from src.task.step.steps._phylo_common import parse_newick, tips
 
 def definition(category, arity, outputs_dims):
     return {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "tree_robinson_foulds",
         "version": "1.0.0",
         "kind": "operator",
@@ -53,7 +54,7 @@ def definition(category, arity, outputs_dims):
 class TreeRobinsonFouldsStep(Step):
     parameters_file = "tree_robinson_foulds.TreeRobinsonFouldsStep.parameters.json"
 
-    definition = {'protocol_version': 3, 'protocol_revision': '3.7', 'id': 'tree_robinson_foulds', 'version': '1.0.0', 'kind': 'operator', 'title': 'Robinson-Foulds distance', 'description': 'Compute the Robinson-Foulds distance between two Newick trees with identical taxon sets.', 'category': 'Phylogenetics', 'icon': 'Tree', 'inputs_arity': 2, 'output_parameter': 'output', 'outputs': [], 'contracts': {'version': 1, 'inputs': [{'version': 1, 'numeric': False, 'ndim': 2, 'dims': [{'param': 'row_dim', 'default': 'row'}, {'param': 'field_dim', 'default': 'field'}], 'labels': [], 'parallel': []}, {'version': 1, 'numeric': False, 'ndim': 2, 'dims': [{'param': 'row_dim', 'default': 'row'}, {'param': 'field_dim', 'default': 'field'}], 'labels': [], 'parallel': []}], 'output': {'mode': 'declare', 'schema': {'ndim': 2, 'numeric': True, 'info_open': True, 'axis_info_open': True}}}, 'resources': {'memory_modes': ['full'], 'supports_cuda': False, 'estimate': 'estimate_memory'}, 'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}, {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}], 'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]}}
+    definition = {'protocol_version': 4, 'protocol_revision': '4.0', 'required_assets': [], 'id': 'tree_robinson_foulds', 'version': '1.0.0', 'kind': 'operator', 'title': 'Robinson-Foulds distance', 'description': 'Compute the Robinson-Foulds distance between two Newick trees with identical taxon sets.', 'category': 'Phylogenetics', 'icon': 'Tree', 'inputs_arity': 2, 'output_parameter': 'output', 'outputs': [], 'contracts': {'version': 1, 'inputs': [{'version': 1, 'numeric': False, 'ndim': 2, 'dims': [{'param': 'row_dim', 'default': 'row'}, {'param': 'field_dim', 'default': 'field'}], 'labels': [], 'parallel': []}, {'version': 1, 'numeric': False, 'ndim': 2, 'dims': [{'param': 'row_dim', 'default': 'row'}, {'param': 'field_dim', 'default': 'field'}], 'labels': [], 'parallel': []}], 'output': {'mode': 'declare', 'schema': {'ndim': 2, 'numeric': True, 'info_open': True, 'axis_info_open': True}}}, 'resources': {'memory_modes': ['full'], 'supports_cuda': False, 'estimate': 'estimate_memory'}, 'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}, {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}], 'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]}}
 
 
     def run(self, ctx, inputs):

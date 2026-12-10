@@ -10,8 +10,9 @@ from src.task.step.steps._b79_common import numeric, table
 
 def definition(category, arity, outputs_dims):
     return {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "allele_specific_methylation",
         "version": "1.0.0",
         "kind": "operator",
@@ -52,7 +53,7 @@ def definition(category, arity, outputs_dims):
 class AlleleSpecificMethylationStep(Step):
     parameters_file = "allele_specific_methylation.AlleleSpecificMethylationStep.parameters.json"
 
-    definition = {'protocol_version': 3, 'protocol_revision': '3.7', 'id': 'allele_specific_methylation', 'version': '1.0.0', 'kind': 'operator', 'title': 'Allele-specific methylation', 'description': "Test allele-specific methylation from methylated and unmethylated read counts per allele using Fisher's exact test with BH correction.", 'category': 'Epigenomics', 'icon': 'Methylation', 'inputs_arity': 1, 'output_parameter': 'output', 'outputs': [], 'contracts': {'version': 1, 'inputs': [{'version': 1, 'numeric': True, 'ndim': 2, 'dims': [{'param': 'row_dim', 'default': 'row'}, {'param': 'field_dim', 'default': 'field'}], 'labels': [], 'parallel': []}], 'output': {'mode': 'declare', 'schema': {'ndim': 2, 'numeric': True, 'info_open': True, 'axis_info_open': True}}}, 'resources': {'memory_modes': ['full'], 'supports_cuda': False, 'estimate': 'estimate_memory'}, 'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}], 'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]}}
+    definition = {'protocol_version': 4, 'protocol_revision': '4.0', 'required_assets': [], 'id': 'allele_specific_methylation', 'version': '1.0.0', 'kind': 'operator', 'title': 'Allele-specific methylation', 'description': "Test allele-specific methylation from methylated and unmethylated read counts per allele using Fisher's exact test with BH correction.", 'category': 'Epigenomics', 'icon': 'Methylation', 'inputs_arity': 1, 'output_parameter': 'output', 'outputs': [], 'contracts': {'version': 1, 'inputs': [{'version': 1, 'numeric': True, 'ndim': 2, 'dims': [{'param': 'row_dim', 'default': 'row'}, {'param': 'field_dim', 'default': 'field'}], 'labels': [], 'parallel': []}], 'output': {'mode': 'declare', 'schema': {'ndim': 2, 'numeric': True, 'info_open': True, 'axis_info_open': True}}}, 'resources': {'memory_modes': ['full'], 'supports_cuda': False, 'estimate': 'estimate_memory'}, 'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}], 'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]}}
 
 
     def run(self, ctx, inputs):

@@ -42,10 +42,11 @@ class KaplanMeierStep(Step):
     provider = 'operon-plots'
     parameters_file = 'kaplan_meier.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': []},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'kaplan_meier',
      'version': '1.0.0',
      'kind': 'operator',

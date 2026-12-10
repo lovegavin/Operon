@@ -15,11 +15,12 @@ class NormalizedMutualInfoStep(Step):
     """Normalized mutual information between two partitions."""
     parameters_file = 'normalized_mutual_info.NormalizedMutualInfoStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'normalized_mutual_info',
      'version': '1.0.0',
      'kind': 'operator',

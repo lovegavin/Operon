@@ -11,7 +11,9 @@ from src.task.step.steps._b68_common import numeric_column, result_form, string_
 
 class MetaboliteSetEnrichmentStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "id": "metabolite_set_enrichment",
     "version": "1.0.0",
     "kind": "operator",

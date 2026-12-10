@@ -6,14 +6,15 @@ class AlignReadsStep(Step):
     provider = 'operon-hic'
     parameters_file = 'align_reads.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
                      'metadata': {}}],
          'outputs': [{'logical_type': 'file_artifact',
                       'representations': ['file_artifact'],
                       'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'align_reads',
      'version': '1.0.0',
      'kind': 'operator',

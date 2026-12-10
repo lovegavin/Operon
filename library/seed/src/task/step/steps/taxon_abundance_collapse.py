@@ -9,8 +9,9 @@ from src.task.step.steps._b58b_common import matrix_form, strings
 class TaxonAbundanceCollapseStep(Step):
 
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "taxon_abundance_collapse",
         "version": "1.0.0",
         "kind": "operator",

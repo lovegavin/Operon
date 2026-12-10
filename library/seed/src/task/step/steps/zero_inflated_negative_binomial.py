@@ -15,10 +15,11 @@ class ZeroInflatedNegativeBinomialStep(Step):
     """Zero-inflated NB2 regression with logit inflation and log count links."""
     parameters_file = 'zero_inflated_negative_binomial.ZeroInflatedNegativeBinomialStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'zero_inflated_negative_binomial',
      'version': '1.0.0',
      'kind': 'operator',

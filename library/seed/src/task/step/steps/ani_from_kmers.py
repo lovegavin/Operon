@@ -10,8 +10,9 @@ from ._b59_common import numeric, strings, row_form
 
 class AniFromKmersStep(Step):
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "ani_from_kmers",
         "version": "1.0.0",
         "kind": "operator",

@@ -36,8 +36,9 @@ class MetagenomicsBrayCurtisStep(Step):
     parameters_file = "metagenomics_bray_curtis.MetagenomicsBrayCurtisStep.parameters.json"
 
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "metagenomics_bray_curtis",
         "version": "1.0.0",
         "kind": "operator",

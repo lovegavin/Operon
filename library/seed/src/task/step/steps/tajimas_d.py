@@ -46,10 +46,11 @@ class TajimasDStep(Step):
     provider = 'operon-genetics'
     parameters_file = 'tajimas_d.TajimasDStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'tajimas_d',
      'version': '1.0.0',
      'kind': 'operator',

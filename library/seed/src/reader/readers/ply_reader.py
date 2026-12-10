@@ -315,10 +315,11 @@ class PlyReader(Reader):
     """Parse a PLY mesh (ASCII or binary, either byte order) into a table."""
     parameters_file = 'ply_reader.PlyReader.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'PlyReader',
      'version': '1.0.0',
      'kind': 'reader',

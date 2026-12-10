@@ -7,11 +7,12 @@ from ._b71_common import matrix, row_names, result_form
 
 class OrthologClusterStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
     "id": "ortholog_cluster",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "3.7",
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "title": "Ortholog clustering by presence-pattern similarity",
     "category": "Comparative genomics",
     "description": "Clusters genes into ortholog groups by Jaccard similarity of their presence patterns.",

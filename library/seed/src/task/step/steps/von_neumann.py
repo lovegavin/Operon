@@ -17,10 +17,11 @@ class VonNeumannStep(Step):
     """Von Neumann ratio test for serial randomness."""
     parameters_file = 'von_neumann.VonNeumannStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'von_neumann',
      'version': '1.0.0',
      'kind': 'operator',

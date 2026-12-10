@@ -7,11 +7,12 @@ from ._b71_common import matrix, row_names, result_form
 
 class PangenomeCurveStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
     "id": "pangenome_curve",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "3.7",
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "title": "Pangenome accumulation curve",
     "category": "Comparative genomics",
     "description": "Estimates the pangenome size for each number of genomes by resampling genome orders.",

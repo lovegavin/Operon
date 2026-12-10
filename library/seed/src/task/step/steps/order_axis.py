@@ -37,7 +37,7 @@ class OrderAxisStep(Step):
     """Reorder an axis by a numeric info field, keeping all positions."""
     provider = 'operon-core'
     parameters_file = 'order_axis.parameters.json'
-    definition = {'protocol_version': 3,
+    definition = {'protocol_version': 4, 'required_assets': [],
      'id': 'order_axis',
      'version': '1.0.0',
      'kind': 'operator',

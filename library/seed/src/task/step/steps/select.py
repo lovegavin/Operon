@@ -20,7 +20,7 @@ class SelectStep(Step):
     """
     provider = 'operon-core'
     parameters_file = 'select.parameters.json'
-    definition = {'protocol_version': 3,
+    definition = {'protocol_version': 4, 'required_assets': [],
      'id': 'select',
      'version': '1.1.0',
      'kind': 'operator',

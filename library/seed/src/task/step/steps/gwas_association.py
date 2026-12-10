@@ -17,13 +17,14 @@ class GwasAssociationStep(Step):
     parameters_file = "gwas_association.parameters.json"
 
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
                      'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 3,
+        "protocol_version": 4,
         "id": "gwas_association",
         "version": "1.0.0",
         "kind": "operator",

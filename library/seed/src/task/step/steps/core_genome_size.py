@@ -7,11 +7,12 @@ from ._b71_common import matrix, row_names, result_form
 
 class CoreGenomeSizeStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
     "id": "core_genome_size",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "3.7",
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "title": "Core genome size and fractions",
     "category": "Comparative genomics",
     "description": "Summarises core and accessory gene counts from a presence/absence matrix.",

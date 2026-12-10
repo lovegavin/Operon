@@ -9,8 +9,9 @@ class AlternativePolyadenylationStep(Step):
     """Proximal poly(A) site usage from proximal/distal read counts."""
 
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "alternative_polyadenylation",
         "version": "1.0.0",
         "kind": "operator",

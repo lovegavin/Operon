@@ -17,11 +17,12 @@ class TamhaneT2Step(Step):
     """Tamhane T2 comparisons with Welch degrees of freedom and Sidak correction."""
     parameters_file = 'tamhane_t2.TamhaneT2Step.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'tamhane_t2',
      'version': '1.0.0',
      'kind': 'operator',

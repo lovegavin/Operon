@@ -17,10 +17,11 @@ class BonettSeierStep(Step):
     """Bonett-Seier test that Geary kurtosis equals sqrt(2/pi)."""
     parameters_file = 'bonett_seier.BonettSeierStep.parameters.json'
     definition = {
-        'protocol_revision': '3.7',
+        'protocol_revision': '4.0',
+        'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 3,
+        'protocol_version': 4,
      'id': 'bonett_seier',
      'version': '1.0.0',
      'kind': 'operator',

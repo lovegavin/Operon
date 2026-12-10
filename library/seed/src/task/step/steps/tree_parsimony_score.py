@@ -6,11 +6,12 @@ from ._tree_common import parse_newick, tips_path, path_lengths, descendants, nu
 
 class TreeParsimonyScoreStep(Step):
     definition = {
-    "protocol_version": 3,
+    "protocol_version": 4,
     "id": "tree_parsimony_score",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "3.7",
+    "protocol_revision": "4.0",
+    'required_assets': [],
     "title": "Fitch parsimony score of a tree and character matrix",
     "category": "Phylogenetics",
     "description": "Computes the Fitch parsimony score for a Newick tree and a tip-by-character matrix.",

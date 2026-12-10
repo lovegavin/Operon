@@ -34,8 +34,9 @@ class NumericGiniCoefficientStep(Step):
     parameters_file = "numeric_gini_coefficient.NumericGiniCoefficientStep.parameters.json"
 
     definition = {
-        "protocol_version": 3,
-        "protocol_revision": "3.7",
+        "protocol_version": 4,
+        "protocol_revision": "4.0",
+        'required_assets': [],
         "id": "numeric_gini_coefficient",
         "version": "1.0.0",
         "kind": "operator",
