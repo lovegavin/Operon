@@ -319,7 +319,7 @@ SBX-078 | C-SBX-19 | security | capsule written with a sandbox_schema newer than
 ### C-SBX-20 Install, upgrade, uninstall and GC with a live lease (SBX-079..081)
 
 ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target (path::test or "new")
-SBX-079 | C-SBX-20 | system | running lease and pinned capsule inside APP_ROOT | uninstall and purge | uninstall refuses and names the running lease; APP_ROOT, the pinned slot tree and the capsule stay intact | refusal; directory listing | design 14; CF-20 | new
+SBX-079 | C-SBX-20 | system | 一棵树内有运行中的 per-sandbox lease，且该 sandbox 属主安装树已被标记 retired | 卸载（不 purge）与 `tree forget --delete <tree_fp>` | 卸载保留全部树与数据；`--delete` 被拒绝并指名活动 lease；运行中的 sandbox/胶囊/tree 保持完整 | 拒绝输出；目录列表；lease 文件 | design §14（D19）；CF-20 | new
 SBX-080 | C-SBX-20 | system | run in progress during an upgrade | switch current to the new version | current points at the new tree; the previous tree is retained; the running slot path and its receipt executed_by are unchanged | current link; two version trees; receipt | design 4, 14; operon/installation.py:38-94 (layout roots only, no version switch) | new
 SBX-081 | C-SBX-20 | system | environment referenced by a running lease; zero-ref environment older than retention; zero-ref environment newer than retention | run GC | the referenced environment is kept; the old zero-ref environment is collected; the new zero-ref environment is kept; liveness is decided by reference, not by timestamp | environment index before and after; GC record | ASSET 5; operon/environment_store/service.py:259-268 | new
 
@@ -523,8 +523,8 @@ reused; no case may rely on a developer environment variable.
 | `tests/fixtures/protocols/V1..V5` | CAPSULE §8 consistency vectors and golden digests, plus a checked sha256 manifest | SBX-003, SBX-008, SBX-014, SBX-015 | not yet present (tracked gap; SBX-014 has inline vectors) |
 | `tests/fixtures/protocols/<CF-id>/capsules/` | golden capsule, operator-tampered capsule, returned-modified capsule, receipt-only mutation | SBX-004..006, SBX-069..071 | new |
 | `tests/fixtures/protocols/<CF-id>/keys/` | two Ed25519 test key pairs, `keys.json`, `floor.json`, revoked-key manifest | SBX-029..031, CF-9/CF-10 | new |
-| `tests/fixtures/protocols/<CF-id>/archives/` | traversal, absolute path, link, device, PAX, duplicate, bomb and casefold corpus | SBX-007, SBX-011, SBX-012, SBX-064..067, CF-1/CF-4/CF-13 | partially present; the five rejection tests are green after M2 (D17) |
-| `tests/fixtures/protocols/<CF-id>/environments/` | complete lock, missing-sha lock, interpreter-mismatch lock, writable-prefix probe | SBX-026..028, CF-8/CF-12/CF-18/CF-21/CF-22 | new |
+| `tests/fixtures/protocols/<CF-id>/archives/` | traversal, absolute path, link, device, PAX, duplicate, bomb and casefold corpus | SBX-007, SBX-011, SBX-012, SBX-064..067, CF-1/CF-4/CF-13 | present; five rejection tests green in `tests/test_archive_extraction.py` |
+| `tests/fixtures/protocols/<CF-id>/environments/` | complete lock, missing-sha lock, interpreter-mismatch lock, writable-prefix probe | SBX-026..028, CF-8/CF-12/CF-18/CF-21/CF-22 | directories committed for all 14 CFs (empty except `.gitkeep`); lock vectors land with their tests |
 | `tests/fixtures/protocols/<CF-id>/hosts/` | synthetic host records for the eight compatibility rows | SBX-074..078 | new |
 | `tests/support/fake_remote.py` | framed control RPC over memory, `TransferStore`, shaped probe, request counters | SBX-055..063 | new |
 | `tests/support/shaper.py` | token bucket for 1, 10 and 100 Mbps and RTT injection | SBX-059..063, section 5 | new |
@@ -630,9 +630,10 @@ This document defines green. It does not assert that any case is green today.
 ## 7.6 Design guard map (CF-1..CF-22)
 
 `design` §17 names the guards; the normative assertion for each is the cited case and its protocol
-section. CF-21/CF-22 are asset-store guards; their executable cases SBX-123 (hosts file planted
+section. CF-21/CF-22 are asset-store guards; their fixture-driven rejection tests are green
+(`tests/test_assets_cf.py:281,329`), while the numbered SBX-123 (hosts file planted
 under an asset `site-packages`) and SBX-124 (`.pth`/`sitecustomize.py` executed by the interpreter)
-arrive with M1 and are red until then; a guard without a fixture is `not_run`, never PASS.
+cases remain `new`; a guard without a fixture is `not_run`, never PASS.
 
 | Guard | `design` §17 name | Representative cases | State |
 | --- | --- | --- | --- |
@@ -645,7 +646,7 @@ arrive with M1 and are red until then; a guard without a fixture is `not_run`, n
 | CF-7 | split-brain writer | SBX-041, SBX-042, SBX-043 | mapped |
 | CF-8 | asset pollution | SBX-026..031 | mapped |
 | CF-9 | downgrade | SBX-078 | mapped |
-| CF-10 | revoked artifact | SBX-121 (planned) | planned, not green |
+| CF-10 | revoked artifact | SBX-121 | mapped, green (`tests/test_assets_cf.py:175`) |
 | CF-11 | link escape | SBX-010, SBX-013, SBX-064, SBX-094, SBX-125 | mapped |
 | CF-12 | quota exhaustion | SBX-085, SBX-086 | mapped |
 | CF-13 | forged identity | SBX-004, SBX-005, SBX-006, SBX-069 | mapped |
@@ -656,13 +657,13 @@ arrive with M1 and are red until then; a guard without a fixture is `not_run`, n
 | CF-18 | manifest replay | SBX-029, SBX-030, SBX-031 | mapped |
 | CF-19 | `.pth` cross-step pollution | SBX-037, SBX-038, SBX-039 | mapped |
 | CF-20 | uninstall/GC with a live lease | SBX-079, SBX-080, SBX-081 | mapped |
-| CF-21 | locked installation / tampered manifest | SBX-100, SBX-101, SBX-123 | planned (M1) |
-| CF-22 | uv or network install during a run | SBX-023, SBX-101, SBX-124 | planned (M1) |
+| CF-21 | locked installation / tampered manifest | SBX-100, SBX-101, SBX-123 | present, green (`tests/test_assets_cf.py:281`) |
+| CF-22 | uv or network install during a run | SBX-023, SBX-101, SBX-124 | present, green (`tests/test_assets_cf.py:329`) |
 
 Host-path escape is SBX-094; returned-capsule escape is covered by the CF-13 and CF-17
 fixtures in M2/M5 (both use the same CAPSULE 5 path grammar).
 
-Rows CF-3/CF-10 point at planned cases SBX-120/SBX-121; planned cases are red by definition, not coverage.
+Row CF-3 points at planned case SBX-120; planned cases are red by definition, not coverage.
 
 ## 8. Known gaps and traceability notes
 
@@ -682,9 +683,9 @@ why a case can be correct while the seam is absent.
 | Application root is on the worker path | `operon/environments.py:628-640` prepends `code_root()` to `PYTHONPATH` | SBX-039 records the target and must change with SLOT 1 |
 | Extraction tests expect rejection | `tests/test_archive_extraction.py` has five green rejection tests (traversal, duplicates, symlinks, hooks, partial tree) | SBX-012 and SBX-067 now match the suite rather than replacing it |
 | Remote client requires exact protocol and build | `operon/remote/client.py:126-141` raises `handshake_incompatible` on protocol/capability mismatch and `stale_build` on build mismatch | SBX-074 and SBX-075 replace it with the compatibility matrix |
-| Protocol fixtures exist for M1 | `tests/fixtures/protocols/` (11 CF dirs + V1–V5 vectors) | SBX-014 has vectors; remaining CFs land with their milestones |
+| Protocol fixtures exist for M1 | `tests/fixtures/protocols/` (14 CF dirs: CF-1/2/4/5/8/9/10/11/12/13/18/19/21/22; no V1–V5 vector files yet) | SBX-014 has inline vectors; remaining CFs land with their milestones |
 | Signature verification exists | `operon/assets/manifest.py` (Ed25519 via `cryptography`) and `tests/test_assets_manifest.py` key fixtures | ASSET manifest cases are executable at M1 |
-| Design frozen at 2.4 | `design` is 663 lines; approval 2026-12-10 | re-read sections before sign-off; section numbers are stable |
+| Design frozen at 2.4 | `design` is 668 lines; approval 2026-12-10 | re-read sections before sign-off; section numbers are stable |
 
 ### 8.2 Traceability rule
 

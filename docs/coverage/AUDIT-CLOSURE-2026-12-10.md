@@ -15,7 +15,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-3 CF catalogue | FIXED | design §17 CF-1…22; sandbox §7.6 rewritten to the same 22 rows |
 | P0-4 transfer arithmetic | FIXED | REMOTE §3 formula; design §3 |
 | P0-5 asset naming | FIXED | ASSET-MANIFEST-v1; `Operon-assets/`, `operon/assets/`, `needs_assets` |
-| P1-3 stale counts | FIXED | handover §5 states desktop 123 rows, sandbox 107 rows |
+| P1-3 stale counts | FIXED | handover §5 states desktop 123 cases, sandbox 107 cases |
 | P1-4 SBX-100…112 | FIXED | handover §5 enumerates the real IDs |
 | P1-6 snapshot identity | FIXED | handover §0 + `protocols/freeze.json`; file does not hash itself |
 | P1-14 desktop dangling refs | FIXED | CF → §17, §27 → §19, proxy → §16, restore → API-P0-7 |
@@ -29,7 +29,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-03 receipt inconsistent | FIXED | RECEIPT 2.4; design §7.2/7.3 |
 | P0-04 asset-store naming | FIXED | ASSET-MANIFEST-v1 + rename in design/specs |
 | P0-05 freeze incomplete | FIXED | five protocols frozen; PROTOCOL-STATUS; M1-0 gate |
-| P0-06 M1 CF gate cannot run | PLANNED-M1 | CAPSULE §8 V1–V5 vectors + per-CF fixtures CF-2/5/8/9/10/11/12/18/21/22 in the M1 exit gate |
+| P0-06 M1 CF gate cannot run | FIXED | 14 CF dirs under `tests/fixtures/protocols/`; V1–V6 vectors in `capsule-path-v1.json`; `tests/test_fixture_contract.py`; M1 exit gate runs |
 | P0-07 CF contradictory | FIXED | design §17 + sandbox §7.6 |
 | P0-08 tag already used | OWNER | D18: no more moves; old v6.0.0 assets void; owner picks the release tag |
 | P0-09 interpreter pool contradicts no-uv | PLANNED-M1 | §4.1 M1: pools from manifests |
@@ -120,14 +120,14 @@ implementation is an explicit milestone deliverable; the red result is the expec
 
 | Decision | State |
 | --- | --- |
-| D15 6.0.0 scope (`M0+M1+M2+M2.5` default) | OWNER sign-off |
+| D15 6.0.0 scope (`M0+M1+M2+M2.5` default) | APPROVED 2026-12-10 (m05731) — `APPROVAL-2.4.json` `decisions.D15`, HANDOVER §2 |
 | Release tag (v6.0.0 was moved; D18) | OWNER |
-| Product technical report and handover cross-links | lead, after audits PASS |
+| Product technical report and handover cross-links | linked in both docs; re-audit pending |
 
 ## 9. Re-audit protocol
 
 1. Commit the doc/test/design tree; dispatch the same four audit subagents against that commit.
-2. Only PASS closes §1–§6; a r3 REJECT adds rows here with the new evidence.
+2. Only PASS closes §1–§6; a later-round REJECT adds rows here with the new evidence.
 3. Guard scripts (`scripts/guard_api.py`, `scripts/guard_adversarial.py`, `scripts/guard_release.py`)
    now exist, run from `scripts/release_gate.py`, and PASS on the clean tree; they must be re-run
    after every change that touches update, library, receipt or asset paths.
@@ -137,17 +137,35 @@ implementation is an explicit milestone deliverable; the red result is the expec
 
 | 轮次 | commit | doc | plan | test | code | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
-| r1 | `adf1f9d30` 前后 | 2 P0/9 P1 | 13 P0/16 P1 | — | 12 P0/9 P1 | 初版设计 |
-| r2 | `f33d652a9` | REJECT 4 P0/11 P1 | — | — | — | 冻结前 |
-| r3 | `6bf34dfd8` | REJECT 2 P0/5 P1 | REJECT 3 P0 | REJECT | REJECT | 交付线 |
-| r4 | `044d4372c` | REJECT 2 P0/12 P1 | REJECT 3 P0/12 P1 | REJECT 1 P0/15 P1 | REJECT 0 P0/6 P1 | M1/M2 起始前 |
-| r5 | `1addbc5fc` | REJECT 2 P0/5 P1 | REJECT 2 P0 | REJECT 1 P0/8 P1 | REJECT 0 P0/6 P1 | F 表收口 |
-| r6 | `ae5bcf161` | REJECT | REJECT | REJECT | REJECT 0 P0/6 P1 | 六列/传输/台账 |
-| r7 | `e227660b8` | REJECT 2 P0/7 P1 | REJECT 4 P0/13 P1 | REJECT 0 P0/5 P1 | REJECT 0 P0/8 P1 | 拓扑规则 |
-| r8 | `fe33914b2` | REJECT 2 P0/7 P1 | — | REJECT 0 P0/5 P1 | — | T118/E2E 用例 |
+| r1 | `adf1f9d303a51993cdba83e958dcc8ce54a31e61` | 2 P0/9 P1 | 13 P0/16 P1 | — | 12 P0/9 P1 | 初版设计 |
+| r2 | `f33d652a910d4ca985c32d474594d704719adbc7` | REJECT 4 P0/11 P1 | — | — | — | 冻结前 |
+| r3 | `6bf34dfd8be408229c548cbd2f62a9c3f6a8b509` | REJECT 2 P0/5 P1 | REJECT 3 P0 | REJECT | REJECT | 交付线 |
+| r4 | `044d4372cc3b6b23f4dc4ea2ff7ef97f5408bcef` | REJECT 2 P0/12 P1 | REJECT 3 P0/12 P1 | REJECT 1 P0/15 P1 | REJECT 0 P0/6 P1 | M1/M2 起始前 |
+| r5 | `1addbc5fc69de401be649ea1f0d8c2104d007a6d` | REJECT 2 P0/5 P1 | REJECT 2 P0 | REJECT 1 P0/8 P1 | REJECT 0 P0/6 P1 | F 表收口 |
+| r6 | `ae5bcf161d984e8204cc8d5621aefdec6d379883` | REJECT | REJECT | REJECT | REJECT 0 P0/6 P1 | 六列/传输/台账 |
+| r7 | `e227660b8a6b2d49af7e58a19da749a465c1539b` | REJECT 2 P0/7 P1 | REJECT 4 P0/13 P1 | REJECT 0 P0/5 P1 | REJECT 0 P0/8 P1 | 拓扑规则 |
+| r8 | `fe33914b20c1d4a44e1fa1f1fd0c8234de161319` | REJECT 2 P0/7 P1 | — | REJECT 0 P0/5 P1 | — | T118/E2E 用例 |
 | r9 | `53d873aa7b4d0f3783e3ec255bf5d88713fca054` | REJECT 2 P0/10 P1/8 P2 | REJECT 4 P0/13 P1 | REJECT 0 P0/5 P1 | REJECT 0 P0/6 P1 | F1/F3、错误码、guard 脚本、台账 |
-| r10 | `39658fa417969277eab43bf26a0405aa3350f010` | REJECT 0 P0/9 P1 | FAIL 6 P0/10 P1 | REJECT 0 P0/9 P1 | REJECT 0 P0/7 P1 | 六列表、M0、guard 入 gate、E2E 表 |
-| r11 | `（r11 修复提交）` | REJECT 0 P0/11 P1 | FAIL 1 P0/10 P1 | REJECT 0 P0/11 P1 | 审计中 | 平台路由、负例 guard、E2E 入 HEAD |
+| r10 | `d8024faa3a51673cb1d505892348bdb1c83cbf12` | REJECT 0 P0/9 P1 | FAIL 6 P0/10 P1 | REJECT 0 P0/9 P1 | REJECT 0 P0/7 P1 | 六列表、M0、guard 入 gate、E2E 表；报告提交即 d8024faa3 |
+| r11 | `39658fa417969277eab43bf26a0405aa3350f010` | REJECT 0 P0/11 P1 | FAIL 1 P0/10 P1 | REJECT 0 P0/11 P1 | REJECT 0 P0/6 P1 | 审计目标；doc/plan/test 报告随 `396a01dd6` 提交，code 报告未跟踪；代码修复在 `96b7ce6e4` |
 
 规则：每轮四份报告都写“对哪个 commit 审计”的完整 40 位 sha；对同一 commit 全 PASS 才冻结交付；
 有 P0 时不得把同一行改称 FIXED，必须换成下一轮 commit 并留旧行。
+r11 的 doc/plan/test 报告随 `396a01dd6` 提交，code 报告仍未跟踪；下一轮审计目标就是本文件所在的
+文档修复提交，其 sha 由提交后的 `git rev-parse HEAD` 给出，不能写进文件自身。
+
+## 11. r11 文档审计 P1 处置（`audit-doc-r11-2026-12-10.md`）
+
+| ID | 处置 | 证据 |
+| --- | --- | --- |
+| P1-1 "Audited baseline" | FIXED | HANDOVER §0 写明基线 `c65d223e6…`、设计 `396a01dd6…`、代码 `96b7ce6e4…`，并说明文档提交紧随其后；PRODUCT 头为 40 位 `c65d223e610e…` |
+| P1-2 D15 仅散文 | PARTIAL（批准提交） | `decisions.D15` 已结构化、`recorded_at` 12:45:10 早于批准提交 12:45:14（c65d223e6）；note 仍写 "Hash list regenerated mechanically by the gate after this owner record."，修正必须在批准文件上提交——未提交的 approval 会让 `check_protocol_status.py` 报 “approval and design must be committed”，故留给 owner/lead 的批准提交 |
+| P1-3 过期红态 | FIXED | HANDOVER §4.2/§12 与 PRODUCT 的“已知缺口”表只保留当前仍红的 F4/F6、E2E、REL-F2b；历史红例指向本文件 §10 |
+| P1-4 数量 | FIXED | 桌面 123 条（114 条功能/契约 + §3.24 的 9 条 E2E）；sandbox 107 条；§1 计数行同步为 123/107 |
+| P1-5 fixtures 未入库 | FIXED | HANDOVER §4.2：14 个 CF 目录、17 个 CF 文件，加 `capsule-path-v1.json` 共 18 个文件，`git ls-tree` 87 条 |
+| P1-6 台账 | FIXED | 本文件 §10 每行 40 位、可解析；r9 `53d873aa7…`、r10 `d8024faa3…`、r11 `39658fa41…`；下一行由提交后的 HEAD 生成 |
+| P1-7 译文 | FIXED | HANDOVER §7 明确 `sandbox-capsule.zh-CN.md` 是“非规范导读，非译文” |
+| P1-8 `plan_sha256` | FIXED（设计线） | `docs/design/sandbox-capsule.md:162` 的 manifest schema 已改为 `graph_sha256` |
+| P1-9 resolver 引用 | FIXED（设计线） | `docs/design/sandbox-capsule.md:415` 引用 `operon/installation.py:309-327` 并使用现在时 |
+| P1-10 §4.5 E2E | FIXED（文档） | HANDOVER §4.5 保留 TC-DSK-330..338，TC-DSK-338 为平台接口用例；§4.5 与 §6 门禁均记明 `scripts/e2e_desktop.py`/`tests/e2e/` 未实现、E2E 当前 `not_run` |
+| P1-11 CF-18 expired | FIXED（代码线） | `tests/test_assets_cf.py:250` 覆盖 `expired` 子例，随 `96b7ce6e4` 提交 |

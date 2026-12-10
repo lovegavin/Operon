@@ -1,6 +1,6 @@
 # ASSET-MANIFEST-v1 (normative)
 
-Status: frozen at 2.4 (owner sign-off 2026-12-10, D6). Companion to CAPSULE-MANIFEST-v1, RECEIPT-STATE-v1 and SLOT-ABI-v1.
+Status: frozen at 2.5 (owner sign-off 2026-12-10, D6). Companion to CAPSULE-MANIFEST-v1, RECEIPT-STATE-v1 and SLOT-ABI-v1.
 
 ## 1. Naming (removes the collision with the compute pool)
 

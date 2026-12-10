@@ -1,6 +1,6 @@
 # SLOT-ABI-v1 (normative)
 
-Status: frozen at 2.4 (owner sign-off 2026-12-10, D6). Companion to CAPSULE-MANIFEST-v1.
+Status: frozen at 2.5 (owner sign-off 2026-12-10, D6). Companion to CAPSULE-MANIFEST-v1.
 
 ## 1. Two namespaces, never merged
 

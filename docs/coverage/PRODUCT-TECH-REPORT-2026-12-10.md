@@ -1,276 +1,704 @@
-# Operon 6.0.0 产品技术报告（供 owner 审计）
+# Operon 6.0.0 产品技术报告（算子库与应用全细节）
 
-- 日期：2026-12-10
-- 仓库快照：审计基线 commit `39658fa417969277eab43bf26a0405aa3350f010`（完整 40 位 sha 记录在 `docs/coverage/HANDOVER-2026-12-10.md` §0；r12 审计的目标提交）
-- 状态：架构与计划已冻结为 2.4，五份协议已冻结；实现从 M1 开始
-- 关联文档：`docs/coverage/HANDOVER-2026-12-10.md`、`docs/design/sandbox-capsule.md`、
-  `docs/design/protocols/`、`docs/design/test-spec-desktop.md`、`docs/design/test-spec-sandbox.md`、
-  `docs/coverage/AUDIT-CLOSURE-2026-12-10.md`
-
-本报告只陈述可核对的事实：每条结论都能在仓库中找到文件与行号，或者被明确标为"计划中"及其里程碑。
-不存在"已实现但未验证"的表述。
+日期：2026-12-10 · 协议基线：`c65d223e610e12f17ec1b60cda7c4bdffc599f1f`（2.4 冻结/批准）· 代码基线：`96b7ce6e41f925c0e63608bb25591c104066e5b0`（r11 代码修复；文档修复提交紧随其后，见 `docs/coverage/AUDIT-CLOSURE-2026-12-10.md` §10）
+方法：算子库与应用的每个数量、路径、字段都用命令在当前 checkout 实测；没有实测的能力（例如真实双端 E2E、远端安装）在文中明确标为“未验证”，不把设计目标写成已实现。
 
 ---
 
-## 1. 产品定位
+## 0. 阅读约定
 
-Operon 是一个面向科研工作流的桌面 + 远端执行平台：用户在图形界面上编排算子图，平台把图、
-参数、输入数据与执行环境冻结成一个可复现的"沙箱胶囊"（capsule），在本地或远端执行，并把每一步
-的进度、证据与结果以可审计的方式写回。目标用户是需要在多台机器（Windows 桌面 / Linux 服务器）
-上重复科研计算、又必须能证明"这次结果确实是这个图、这份环境、这批输入跑出来的"实验室与团队。
-
-6.0.0 的核心变化不是功能数量，而是**契约化**：把"安装/升级/环境/资产/沙箱/回执/远端"六件事
-写成可检查的协议与测试规格，再按里程碑实现。旧 6.0.0 产物（payload/installer/tag）已作废，
-不作为本次交付。
+- 本文分两大部分：**第一编 算子库**（数据模型、协议 v3、每个文件形态、索引、Reader、SDK、routes、环境、加载与执行边界、质量流程）；**第二编 应用**（桌面壳、前端、本地服务/API、执行引擎、作业与产物、大资源、远端、集群、MCP、CLI、安装/更新、存储、安全）。
+- “算子”指 `Step` 子类（可执行节点）；“Reader”指输入格式读取器；“route”指保存好的工作流模板；“胶囊（capsule）”指 6.0 设计中的可移植执行目录，当前实现进度在本文“已知缺口与风险”一节单独标注。
+- 每条关键事实后给出证据（路径/命令），便于复核。
 
 ---
 
-## 2. 五个核心概念
+# 第一编 算子库
 
-| 概念 | 定义 | 不变量 |
+## 1. 规模实测
+
+```text
+library/seed/operator_index.json   1073 条算子索引
+library/seed/reader_index.json      108 条 Reader 索引
+library/seed/src/task/step/steps    1079 个 *.md、1079 个 *.parameters.json、1238 个 *.py
+library/seed/src/reader/readers     111 个 *.md、120 个 *.py
+library/seed/routes                 79 个模板目录、192 个 JSON 文件（route.json/task.yaml/parameters.json）
+library/seed/operon/environments.json          20 个命名环境
+library/seed/operon/builtin_packages.json      7 个内置包（protocol_version 3）
+```
+
+索引条数（1073/108）、Markdown 数（1079/111）和源文件数（1238/120）不是同一个口径：索引只收录对外发布的算子/Reader；源码目录还包含若干 `_` 前缀公共模块（如 `_stats21_common.py`、`_bam_common.py`、`_table_common.py`）以及同一实现的多份文档。报告后续凡引用“算子数”均指索引口径（1073），Reader 指 108。
+
+索引按类别分布（`operator_index.json`，43 类，最多 15 类）：
+
+| 类别 | 数量 | 类别 | 数量 |
+| --- | ---: | --- | ---: |
+| Statistics | 277 | Machine Learning | 255 |
+| Omics | 93 | Structure | 60 |
+| Genome | 54 | Sequence | 43 |
+| Quality Control | 25 | Epigenomics | 24 |
+| Proteomics | 19 | Data | 17 |
+| Population genetics | 17 | 数据整理 | 16 |
+| Phylogenetics | 16 | Metagenomics | 15 |
+| analysis | 13 | （其余 28 类合计） | 264 |
+
+`status` 分布：`generated` 903、`authored` 170。这个字段表示文档/描述是由生成器产出还是人工编写，**不是**“算子可信/不可信”的标记；两类算子都经过同一套注册与绑定校验。
+
+## 2. 目录与文件形态
+
+算子库源码位于 `library/seed/src/task/step/steps/`，每个算子通常由三个文件组成（以 `acf` 为例）：
+
+```text
+library/seed/src/task/step/steps/acf.py
+library/seed/src/task/step/steps/acf.AcfStep.md
+library/seed/src/task/step/steps/acf.AcfStep.parameters.json
+```
+
+### 2.1 实现文件（`acf.py`）
+
+```python
+from src.core import Form, StepError
+from src.task.context import Context
+from src.task.step.base import Step
+
+class AcfStep(Step):
+    provider = 'operon-core'
+    parameters_file = 'acf.AcfStep.parameters.json'
+    definition = {
+        'protocol_version': 3,
+        'protocol_revision': '3.7',
+        'id': 'acf', 'version': '1.0.0', 'kind': 'operator',
+        'title': 'Autocorrelation function', 'category': 'Statistics',
+        'contracts': {...}, 'resources': {...},
+        'dependencies': ['statsmodels>=0.14'],
+        'dependency_imports': ['statsmodels'],
+        'inputs_arity': 1, 'outputs': [], 'output_parameter': 'output',
+        'description': '...',
+    }
+
+    def run(self, ctx: Context, inputs) -> None:
+        ...
+```
+
+要点：
+
+- `definition` 必须是**字面量**（literal data），不能是函数调用或运行时计算——注册/校验只做 AST 解析，不导入模块、不执行模块级代码（见 `operon_sdk/declarations.py` 的 `source_declarations`）。
+- `parameters_file` 指向同目录的独立参数 JSON；一个类一个文件，多个 Reader 共用一个模块时文件名负责消歧（`declarations.py` 会检查参数文件归属冲突）。
+- `run(ctx, inputs)` 是唯一执行入口；输入/输出通过 `ctx.step_params`、`inputs` 和 `ctx` 提供的方法完成，不允许模块级副作用。
+- `provider` 标记内置包归属（`operon-core`），插件安装的其他 provider 由插件机制管理。
+
+### 2.2 参数文件（JSON Schema）
+
+`acf.AcfStep.parameters.json` 是标准 JSON Schema（draft 2020 子集），除类型/默认值/边界外带 UI 元数据：
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "sample_dim": {"type":"string","default":"sample","title":"样本维度","x-ui-group":"basic","x-ui-order":0},
+    "value_label": {"type":"string","title":"数值字段","x-ui-group":"basic","x-ui-order":20},
+    "lags": {"type":"integer","minimum":1,"default":10,"title":"Lags","x-ui-group":"basic","x-ui-order":30},
+    "output": {"type":"string","title":"输出名称","x-ui-group":"basic","x-ui-order":50}
+  },
+  "required": ["value_label"],
+  "additionalProperties": false
+}
+```
+
+- `x-ui-group`/`x-ui-order` 决定 Inspector 的分组与排序；`title` 可本地化。
+- 校验在应用侧用 jsonschema 完成，未知字段直接拒绝（`additionalProperties:false`）。
+- **默认值属于当前参数文件，已保存的 route/task 保留自己的参数值**，升级算子不会静默改写旧工作流。
+
+### 2.3 文档文件（`.md`）
+
+生成器产出的文档带 `<!-- operon:generated -->` 头，固定包含：Purpose、Inputs and outputs、Parameter guidance、Interpretation、Runtime environment、Limitations、Examples、Source 等 section（`builtin_packages.json` 的 `documentation.sections` 逐项登记）。人工编写（`status: authored`）的条目通常会替换 Limitations/Examples。文档的哈希 `documentation.sha256`、实现哈希 `code_sha`、声明哈希 `declaration_sha` 一起进入内置包描述符，作为“文档/实现是否漂移”的判定依据。
+
+### 2.4 声明与契约（`definition` 关键字段）
+
+| 字段 | 含义 | 示例/约束 |
 | --- | --- | --- |
-| 环境（environment） | 一组依赖的可复现解析结果，落盘为 `environment.lock.json`；EnvironmentStore 有 generation 与 lease | 环境是"锁"而不是 venv；同 generation 的锁文件逐字节一致 |
-| 资产仓库（asset store） | 应用外部的 `Operon-assets/`：解释器池、wheel/sdist、模型与数据资源，带签名清单与配额/GC | 池内容只能由签名清单进入；`uv` 与网络安装被禁止 |
-| 沙箱胶囊（capsule） | 一张图的冻结执行单元：`manifest.json` + `graph.json` + `inputs/` + `operators/` + `environment.lock.json` | 身份由五摘要派生（`sbx1_…`），胶囊不包含自身哈希；执行前逐项校验 |
-| 槽（slot） | `slots/<slot_abi>/<slot_version>/`：执行器代码 + 只读 SDK 切片 + shims + manifest | SDK 归槽所有；缺失或哈希不符即 `needs_slot`，不回退到应用源码 |
-| 回执（receipt） | `.operon/receipt/events.log`：单写者 append-only 事件链 + `anchor.json` epoch CAS | 任何写入都要与 anchor 的 `(epoch, head_seq)` 比较；进度只由执行器写 |
+| `protocol_version` / `protocol_revision` | 协议代与修订 | 必须为 3；当前内置包 revision 3.7 |
+| `id` / `version` / `kind` | 身份 | `kind` ∈ operator/reader |
+| `contracts` | 输入输出契约 | `version`、`inputs[{ndim,numeric,dims,labels,parallel}]`、`output{mode:declare|propagate, schema}` |
+| `resources` | 运行资源 | `memory_modes:["full"]`、`supports_cuda`、`estimate:"estimate_memory"` |
+| `dependencies` / `dependency_imports` | 运行依赖与导入名 | 仅声明；注册与应用启动不安装依赖 |
+| `supports_streaming`/`stream_protocol`/`disk_protocol`/`supports_disk_read` | 大资源协议 | 由 SDK/引擎消费，见“执行契约”一节 |
+| `requires_siblings`/`excludes_siblings` | 同包互斥规则 | 插件/包安装时校验 |
+| `minimum_sdk` | 最低 SDK 版本 | 内置包为 3.1.0 |
 
----
+`contracts.output.mode` 有两类：`declare`（算子声明输出 schema）与 `propagate`（透传上游）。维度用参数名约束（`dims:[{"param":"sample_dim","default":"sample"}]`），因此同一算子可复用到不同维度命名的工作流。
 
-## 3. 系统架构
+## 3. 协议 v3 的静态校验链
 
-```
-桌面壳（Electron/React）── HTTP /api/v1 ─┐
-CLI（operon ...）─────────────────────────┼── 应用服务（application/control_api）
-MCP（operon mcp，能力受控）───────────────┘        │
-                                                   ├── 工作流引擎（graph compiler、job runner）
-                                                   ├── 环境服务（EnvironmentStore、lease、lock）
-                                                   ├── 资产服务（operon/assets，签名、下载、配额）
-                                                   ├── 沙箱服务（capsule builder、slot、receipt）
-                                                   └── 远端（remote client / server、段传输）
-本地执行：每个运行 = 一个沙箱进程（slot_main）       远端执行：远端 executor 持同一份胶囊协议
-```
+`operon_sdk/declarations.py` 是协议 v3 的单一实现点，关键函数与职责：
 
-- **能力注册表**（`operon/capabilities/index.json` + 四个适配器，M4 交付；本 checkout 尚无该目录）保证同一能力在 UI / HTTP / CLI / MCP
-  的可见性与错误码一致；四端不一致由一个 parity 测试拦截。
-- **单一版本轴**：`slot_abi`、`sandbox_schema`、`remote_protocol` 三个 major 协议版本，任何破坏性
-  变更必须升 major；冻结文件 `docs/design/protocols/freeze.json` 记录五份协议的 sha256。
-- **M1-0 门禁**：`scripts/check_protocol_status.py` 校验协议与设计哈希；它只做哈希比较，签名是人工
-  步骤（报告与交接文档均如此声明，不夸大为"自动签名验证"）。
-
----
-
-## 4. 安装、升级与卸载
-
-### 4.1 目录布局
-
-```
-<install parent>/Operon/            APP_ROOT
-├── versions/<ver>-<sha12>/         每代程序；升级成功并验证后删除被替换的旧树
-├── slots/<slot_abi>/<slot_version>/  槽（M3 起打包）
-├── current                         指向当前版本的 junction/switch
-└── data/
-    ├── installation.json           安装回执（receipt；locator 是 APP_ROOT/.operon-install.json）
-    ├── library/                    稳定库（含 environments/）
-    └── environments/               环境锁与解包结果
-Operon-assets/                     资产仓库（APP_ROOT 之外）
-workspace/                         workspace（APP_ROOT 的兄弟）
-```
-
-### 4.2 安装与升级语义
-
-- 全新安装：冲突检查（`ValidateConflict`，含 `data`）→ 暂存 `.install-<guid>` → 校验 payload →
-  写 locator（含 profile、`workspace`、`home`，M2.5 起）→ 提升 `versions/<ver>-<sha12>` →
-  切换 `current` → 快捷方式/注册表/卸载器 → 回执。
-- 升级：读旧回执（新路径 → legacy 路径）→ 复制备份到 `data/.installation.previous.json` →
-  断开 agent → 准备旧树（**5.x 无回执的 owned 树也保留**，不再先删后装）→ 迁移 library/workspace/
-  environments（每个迁移要么完成要么可回滚）→ 冻结新版本 → 失败时恢复回执/locator/current 并
-  删除自建暂存；成功后删除被替换的旧版本树（只保留当前版本；失败时才保留旧树回滚）。
-- 卸载：默认保留 `data/library`、`data/environments`、workspace 与资产仓库，只删程序；`--purge-data`
-  才清数据。迁移环境必须在 `CleanVersion` 之前完成（`InstallEngine.cs:818` vs `:796`），失败即中止，
-  不出现"程序已删、数据迁移报错"的顺序错误。
-
-### 4.3 已知缺口（计划中，不是已实现）
-
-- workspace 兄弟化已落到 `installer/InstallEngine.cs:456-469` 与 `operon/installation.py:309-327`；
-  `test_sibling_workspace_resolves` 与默认 sibling 解析均已转绿（M2.5）。
-- workspace 迁移的备份/标记/重试/回滚在 M2.5 完成；现在只有"计划中"的契约描述。
-- stock 5.12.67 升级在代码上改为非破坏升级并在成功后删除替换树；F2b 尚需 Windows 真机回执（`not_run`）。
-
----
-
-## 5. 算子库与资产
-
-- 算子库使用 v3 协议：字面量代码 + 独立参数 JSON + 邻接 Markdown；模板路由与 sidecar 在
-  `library/seed/` 内，应用代码在 `library/seed/` 之外。
-- 库的发布是独立版本线（`library-v<version>`），6.0.0 记录精确库源码；库清单带 Ed25519 签名，
-  资产仓库只接受签名清单内的条目（密钥轮换/吊销/floor 在 M1）。
-- 解释器不再用 `uv`/网络安装：`operon/assets/interpreter.py` 从签名清单解析解压到
-  `Operon-assets/interpreters/`，环境由 `environment.lock.json` 绑定到解释器与 wheel 集合。
-- 算子切片：按 `manifest.operators` 抽源码 + 参数 + 文档进胶囊 `operators/`，导入审计阻止
-  引用应用 `src/`（`tests/test_slot_import_audit.py`，M3 用例）。
-
----
-
-## 6. 沙箱胶囊协议（CAPSULE-MANIFEST-v1 + RECEIPT-STATE-v1）
-
-### 6.1 胶囊结构与身份
-
-- 单一 plan 树：`manifest.json`（身份、摘要、平台、算子文件清单、输入清单）+ `graph.json`
-  （图与参数）；**没有** `sandbox.json`，**没有** `.sha/` 目录（D17）。
-- 五个摘要：`plan_sha256`、`content_sha256`、`archive_sha256`、`tree_sha256`、`step_sha256`；
-  胶囊 id 由 `plan_sha256`（不变量部分）派生为 `sbx1_` + 完整 64 位十六进制；
-  `content_sha256`（实际字节）只记录、不参与身份，避免自指；`sdk_sha256` 是槽/资产摘要，
-  不属于胶囊摘要集。
-- 导入校验：摘要逐项比对；未在 `manifest.inputs` 中的文件拒绝（`input_undeclared`）；
-  路径必须落在 plan 根内（`capsule_path_rejected`）；归档拒绝重复成员、绝对路径、`..`、链接
-  与解压炸弹（CAPSULE §5）。
-- 信任级别：`built-local`（本机构建）→ `imported`（校验通过）→ `returned`（远端返回，可
-  `quarantined`/`repaired`）；级别随证据写入回执，不因来源自动升级。
-
-### 6.2 回执与恢复
-
-- 行格式：`{v, seq, ts, epoch, executed_by, holder, step_id, attempt, state, input_sha256,
-  output_sha256, tree_sha256, effect, prev_sha256, sha256}`；step 状态
-  `dispatched|started|effect_begin|effect_committed|succeeded|failed|cancelled|interrupted|
-  recovery_required|superseded`；run 事件 `run_started|run_completed|run_failed|run_cancelled|
-  run_superseded`（`step_id:null`）。
-- `anchor.json` 保存 `{capsule_id, epoch, head_seq, head_sha256, holder, updated_at}`；写者以
-  `(epoch, head_seq)` CAS 推进；旧 epoch 写入被拒（`receipt_stale_epoch`）。只有当前 holder 写
-  事件；本地应用不写步骤事件，仅在接管/取消时写 `run_superseded`。
-- 恢复：取"最长一致前缀"；`effect_begin` 未 `effect_committed` 的步骤标 `recovery_required`，
-  恢复需显式 `resume_unsafe_effect` 决定（绝不自动重放）；`cancel_requested` 在步骤边界生效，
-  取消后仍未写 `effect_committed` 的步骤标记 `cancelled`。
-
----
-
-## 7. 槽与 SDK（SLOT-ABI-v1）
-
-- 槽目录：`slots/<slot_abi>/<slot_version>/{manifest.json, operon_slot/, sdk/operon_sdk,
-  sdk/shims}`；manifest 含 `slot_abi`、`slot_version`、`sdk_version`、`sdk_tree_sha256`、
-  `shim_roots`（以及执行要求）。
-- 胶囊 `manifest.json` 声明 `sdk.required_sdk_sha256`；执行前比对槽 SDK 的 `sdk_tree_sha256`，
-  不一致返回 `needs_slot`（协议错误码为 `needs_slot` 或 `sdk_slice_incomplete`），**绝不**静默回退到应用内 `src/`。
-- 兼容层：`sdk/shims/` 提供 `src.*`/`operon.*` 旧导入的最小映射；库 CI 用 SDK 切片对全部算子做
-  import 冒烟（M5 门禁）。D14 已删除 `--embed-sdk` 变体，胶囊不携带 SDK。
-
----
-
-## 8. 远端执行（REMOTE-CAPSULE-v1）
-
-- 胶囊传输：`HEAD` 拿大小 → 计划分段（`size < 32 MiB` 或链路速率 < 4 MiB/s 或 RTT > 300 ms 走单流；
-  否则 `segments = clamp(ceil(size / 64 MiB), 2, 8)`，`chunk = ceil(size / segments)`）→
-  `PUT ?offset&final` 每段重试/校验，超时重排队；失败细分 `transfer_plan_invalid`、
-  `transfer_segment_mismatch`。
-- 执行：远端 executor 以槽执行，写自己的回执；返回胶囊时带 `content_sha256` 与回执链；
-  应用校验后标记 `returned`，不信任远端自报的进度。
-- 能力与矩阵：远端 `sandbox_version`、`slot_abi` 列表必须匹配；环境矩阵覆盖 20 类远端 /
-  11 类本地（SBX-110 权威；TC-DSK-143 与它一致）。
-- 今天：远端执行代码在（`operon/remote/`），但胶囊协议未实现；6.0.0 不含远端沙箱（M5，6.1.0）。
-
----
-
-## 9. 安全与完整性门禁（CF-1…CF-22）
-
-CF 的唯一定义、里程碑归属与夹具要求见 `docs/design/sandbox-capsule.md` §17 与
-`HANDOVER-2026-12-10.md` §2；本报告不复制表格，避免出现第二份事实。判据是
-「期望结果（协议错误码或 OS errno）+ 无部分树」，不是「没有崩溃」。
-`scripts/check_protocol_status.py` 只守协议哈希，安全行为由 CF 测试守。
-
----
-
-## 10. 测试与质量
-
-- 规格：`test-spec-desktop.md` 123 行用例（安装/升级/库/恢复/更新/代理/同版本升级/单实例/拓扑/E2E）；
-  `test-spec-sandbox.md` 107 行（90 个基础用例 + 11 行矩阵 + 2 安全 + 1 资产链接 + 3 安全/版本），
-  另含攻击矩阵。
-- 纪律：先红后绿；红例只作为历史审计证据保留，转绿后由 `AUDIT-CLOSURE` §10 记录；禁止 xfail 掩盖。
-- 证据（当前提交 `39658fa41`）：
-  - `python3 -m pytest`（assets/capsule/CF/archive/stable-roots/restore/plan/guard 共 19 个文件）→ **107 passed**；
-  - `scripts/check_protocol_status.py` → `PASS protocol status 2.4`（approval commit `2a31a6351cdc`，
-    design commit `7d6dc31394cb`，分属两个提交）；
-  - `scripts/check_version_consistency.py --strict` → `version consistent: 6.0.0` 且
-    `protocols consistent: 2.4 (5 frozen)`（五哈希 + 槽集合 + N/N-1）；
-  - `scripts/guard_api.py`、`guard_adversarial.py`、`guard_release.py` 均 PASS（r10 提交上实测）。
-- 平台限定：所有验收只走平台接口（HTTP/CLI/MCP/UI），不得手工改产物、不得用本地脚本直写
-  安装树；错误注入的唯一豁免是桌面 §3.3 的受控故障用例。
-- 证据：每次发布把 `docs/evidence/<version>/` 的日志、哈希、回执、截图提交；规格要求
-  `command/status/expected/assertions` 四要素。
-
----
-
-## 11. 6.0.0 范围与门禁（D15，owner 已批准）
-
-| 里程碑 | 内容 | 估算 | 出口门 |
-| --- | --- | --- | --- |
-| M1 资产与锁 | 资产仓库、签名/吊销/配额、无 uv 解释器池、environment.lock 生成、`versions/<ver>-<sha12>` 解析 | 10–14 dev-days | CF-2/5/8/9/10/11/12/18/19(资产半)/21/22 绿；M1-0 冻结门 PASS |
-| M2 胶囊构建 | manifest+graph、五摘要、JCS、`.sha/` 移除、归档安全、输入迁移 | 8–12 | CF-1/4/13；归档测试转绿 |
-| M2.5 桌面壳+安装器 | workspace 兄弟迁移、stock 5.12.67 非破坏升级、恢复接口、卸载顺序、单实例/多根拓扑 | 10–14 | TC-DSK-072 + sibling 测试绿；F1/F2/F3/F5/REL-F2b 真机回执绿 |
-| 6.0.1 M3 槽/回执 | 槽构建、SDK 切片、回执链/锚、fencing、恢复、效果窗 | 10–14 | CF-6/7/14/15/16/19(步骤半) |
-| 6.0.1 M4 本地壳 | 沙箱 UI/API、能力注册表、parity | 12–16 | capability parity；CF-20；F4/F6 不在 6.0.x 门禁（6.1.0 前必须记录 red） |
-| 6.1.0 M5 远端 | 远端胶囊、令牌/分段、executor parity、20/11 矩阵 | 15–20 | CF-3/17；远端 E2E |
-
-- F1 安装器中断、F2 升级/回滚、F3 profile 重建、F5 恢复以及 REL-F2b（stock 5.12.67 非破坏升级）是 6.0.0 门禁；F4 远端执行与 F6 磁盘满/并发 operd 是 6.1.0
-  门禁，6.0.0 期间必须记录为红，而不是“跳过”。
-- 发布标签：旧 `v6.0.0`（7488644）不移动，作为失败线的历史；新 release 由 owner 指定标签（D18）。
-
----
-
-## 12. 当前状态与风险（诚实清单）
-
-1. **代码状态（HEAD `39658fa41`）**：M1/M2/M2.5 的代码已实现并提交（`7d6dc3139`），不再是骨架——
-   `operon/assets/`（签名清单、floor/撤销、配额、GC、解释器、环境锁）、`operon/capsule/`
-   （identity、路径、摘要、编码、输入迁移、构建、校验）、`installer/` 的 workspace 迁移、
-   升级成功后删旧树、卸载顺序、单实例租约与多根拓扑、`scripts/desktop_fault_harness.py`
-   （f1/f2/f2b/f3/f5）、`POST /api/v1/libraries/restore` 均已落盘并有测试。
-2. **验证状态**：107 项目标测试通过；协议门与版本一致性 strict 通过；三份 guard 在 r10 提交上 PASS。
-   native 安装器套件在 Windows 构建上达到 106 PASS，最终候选发布前需再复跑一次。
-3. **审计状态**：r10（doc/plan/test/code）对 `d8024faa3` 全部 REJECT，已由 `7d6dc3139` 逐条修复并
-   重新签批；r11 四路审计正在 `39658fa41` 上复核，报告写入 `docs/coverage/audit-*-r11-2026-12-10.md`。
-4. **未完成、且不能宣称完成**：
-   - 真机 E2E（§4.5 的 TC-DSK-330..338：更新、代理、算子库、MCP、服务器、31 环境、≥5GB link、双端真实任务）；
-   - REL-F2b（stock 5.12.67 → 6.0.0）在 Windows 上转绿；F1/F2/F3/F5 的 Windows 真机回执；
-   - release payload/setup 构建与 `scripts/verify_published_assets.py`；
-   - Ed25519 私钥接入 CI 的签名仪式（当前 keyring/floor/吊销流程已实现并可离线签名）。
-5. **旧线产物作废**：`D:\release-assets\6.0.0` 与 `OperonBuild\rel600` 的 payload/installer 是
-   r10 之前构建，不再作为发布候选；README 只保留“6.0.0 架构版”事实。
-6. **环境矩阵**：20 远端 / 11 本地的矩阵目前是规格定义，尚未实际执行；6.0.0 发布前必须先跑完
-   §4.5，E2E 是唯一执行入口。
-
----
-
-## 13. 如何审阅本报告
-
-1. 对照文件：先看 `HANDOVER-2026-12-10.md` §1–§4 决策与里程碑，再看 `sandbox-capsule.md` §3–§7
-   与五份协议，再看两份测试规格与 `AUDIT-CLOSURE`。
-2. 复现门禁：`python3 scripts/check_protocol_status.py` 应 PASS 2.4；修改任一协议会变红。
-3. 复现红态：`python3 -m pytest tests/test_archive_extraction.py -q` 应 5 failed；
-   `tests/test_stable_roots.py` 中 sibling 用例 today red。
-4. 检查诚实性：任何"已实现"表述都应能在 `installer/`、`operon/` 找到代码；否则必须带
-   "planned/Mx" 标记（本报告与 handover 均按此规则写）。
-
----
-
-## 14. 附录
-
-### 14.1 决策表 D1–D18
-
-D1–D18 的唯一定义见 `docs/design/sandbox-capsule.md` §22；本报告不复制表，避免编号错位。
-
-### 14.2 术语
-
-- slot_abi / sandbox_schema / remote_protocol：三个 major 协议轴。
-- generation：EnvironmentStore 的环境锁代次；同代次锁文件逐字节一致。
-- effect window：`effect_begin` → `effect_committed` 的区间；恢复时用于判定重跑或人工处理。
-- CF-n：安全/完整性门禁编号；SBX-nnn / TC-DSK-nnn：测试规格用例编号。
-
-### 14.3 文档地图
-
-| 文档 | 作用 |
+| 函数 | 作用 |
 | --- | --- |
-| `HANDOVER-2026-12-10.md` | 新对话开工入口：决策、里程碑、规则、审计状态 |
-| `sandbox-capsule.md` + `.zh-CN.md` | 架构主文档（2.4） |
-| `protocols/*.md` | 五份冻结协议 |
-| `test-spec-desktop.md` / `test-spec-sandbox.md` | 可执行验收规格 |
-| `AUDIT-CLOSURE-2026-12-10.md` | 逐 ID 审计闭环台账 |
-| `docs/coverage/audit-*`、`arch-review-*` | 历史审计证据 |
+| `definitions(document)` | 只接受 `protocol_version == 3`；拆出 packages/descriptors |
+| `source_declarations(path, module)` | AST 解析实现文件，取出 `definition`/`parameters_file`/`documentation_file`/`localization_file`/`provider`，检查字面量与参数文件唯一归属 |
+| `declaration_hash(value)` / `code_files(entry, root)` / `code_hash(entry, root)` | 计算声明哈希与实现源码哈希（用于绑定/漂移检测） |
+| `DeclarationCompiler` | `capture`/`compile`/`verify`：把类声明编译成冻结描述符 |
+| `compile_declaration(value, root)` | 校验字段集合、参数 JSON 与实现哈希后产出描述符 |
+| `verify_declaration(descriptor)` / `verify_code(descriptor, root)` | 运行时绑定前复核声明/实现 |
+| `bind_class(descriptor)` / `load_class(descriptor)` | **只有 `load_class` 会 import 实现代码**；其余操作只读源码字节 |
+
+`DECLARATION_ATTRIBUTES` 定义允许出现在 `definition` 的 30 余个字段（title/icon/preview/parameters_schema/ui_defaults/streaming/disk/legacy_parameters 等）；未知字段在编译时报错，防止“悄悄新增语义”。
+
+协议 v3 的三条硬规则（来自 `source_declarations` 与 `compile_declaration`）：
+
+1. 每个类有独立参数 JSON；同一文件多类时参数文件不得复用。
+2. `definition` 必须是字面量，不能引用外部变量/调用函数。
+3. 旧协议文档必须跑显式迁移（`operon migrate`），不会隐式升级。
+
+## 4. 执行契约
+
+- **输入/输出形态**：`Form`（`src/core/forms`）是统一数据容器；Reader 产出 Form，算子消费/产出 Form。`ctx` 提供参数、输入、输出注册、进度与取消。
+- **维度语义**：`contracts.inputs[].dims` 把维度映射到参数（如 `sample_dim`/`feature_dim`），引擎在 run 前按图连接推导；`labels`、`parallel` 用于标签对齐与并行切分。
+- **错误类型**：`StepError`/`ReaderError`（`src/core/errors`）是算子/Reader 暴露给引擎的受控错误；异常分类决定是否可重试、是否产生部分产物。
+- **内存/磁盘**：`resources.memory_modes` 声明可用模式（当前算子普遍为 `full`）；`estimate_memory` 供调度器估算；大文件通过 `supports_disk_read`/`disk_protocol` 走磁盘输入，`supports_streaming`/`stream_protocol` 走流式输出（引擎侧有紧急落盘，见“作业、事件、产物与查看器”一节）。
+- **执行边界**：应用不会在服务进程 import 算子实现再执行；每个算子调用由 `operon/isolated_worker.py` 在**独立依赖进程**中完成（见“加载、注册与插件边界”一节），服务进程只持有描述符。
+
+## 5. Reader 库
+
+`library/seed/src/reader/readers/` 有 120 个 Python 文件、111 份 Markdown、108 条索引，覆盖：
+
+- 表格/矩阵：CSV/TSV、Excel、MTX/10x、HDF5、Parquet、AnnData 等（`_table_common.py` 统一成 Form）。
+- 测序：FASTQ/FASTA、BAM/SAM、CRAM、BED/GFF/GTF、VCF、BigWig、Pairs/HiC（`_sequencing.py`、`_bam_common.py`、`_alignment_common.py`）。
+- 结构/质谱/其他：PDB/mmCIF、AB1（Sanger 色谱）、mzML、GSEA 等（`_gsea_common.py`、`_encoder.py`）。
+
+以 AB1 Reader 为例（`ab1_reader.py`）：解析 ABIF 目录项（名称/类型/元素大小/count/data offset），保留主碱基、质量值、峰位置与四条原始 trace，序列额外放入 `info['sequence']`，避免传给数值算子时丢信息；截断/越界用 `ReaderError` 拒绝。
+
+Reader 与算子共享 `Step` 的声明协议（`kind: reader`），区别是 `run`/`read` 的入口签名与 `file_input` 声明。索引里 `kind` 均为 `reader`。
+
+## 6. 加载、注册与插件边界
+
+- **注册表**：`operon/registry.py`（及 `scripts/build_registry` 类工具）扫描源码目录，AST 解析 `definition`，写 `operator_index.json`/`reader_index.json`/`builtin_packages.json`；索引是前端目录、搜索与 MCP 的数据源。
+- **绑定**：`operon_sdk.declarations.bind_class` 只做类对象绑定与描述符校验；`load_class` 才 import。`operon/packages.py`、`operon/plugins.py`、`operon/install_targets.py` 都遵循这条边界。
+- **插件**：插件安装（`operon/plugins.py`）用 zip + 校验和 + 版本目录，安装成功创建新的“环境代”（generation）；运行中的作业保留原 generation，安装/升级不改变已有运行的可复现性。
+- **迁移**：`operon migrate`/`migrate` 子命令做 v3 显式迁移（备份 + 写入），旧 wheel 需重建；`require_current_state` 会拒绝旧协议状态。
+- **隔离执行**：`isolated_worker.py` 用 `Wire` 与父进程交换 `request.json`、以 `\x1eOperon:<dir>\x1f` 标记控制流；它先复核隔离实现与冻结描述符的 `id/version/resources` 一致，再执行 `read/read_to_disk/probe/estimate/run`；`disk_admission` 事件把磁盘写入配额回传给父进程。
+
+## 7. routes 模板
+
+`library/seed/routes/` 有 79 个模板目录，每个目录四个文件：
+
+| 文件 | 内容 |
+| --- | --- |
+| `route.json` | 模板身份（`key`、`name`），例如 `{"key":"atac_qc","name":"ATAC-seq quality control"}` |
+| `task.yaml` | 可执行任务：`sources`（输入路径/维度/标签/Reader）、`steps`（节点、算子、输入连接、参数）、`parameters_file` |
+| `parameters.json` | 模板参数值与说明 |
+| `README.md` | 使用说明 |
+
+`task.yaml` 的 `sources` 明确每个输入的 `path`、`dims`、`labels`、`reader`；`steps` 里每个 step 的 `inputs` 引用上游输出，参数与算子参数 schema 对齐。模板不是“算子集合”，而是**带输入契约的可复现工作流**：打开模板会生成一张图，运行时按图绑定算子与 Reader。
+
+## 8. 环境与依赖集合
+
+`library/seed/operon/environments.json` 有 20 个命名环境；每个环境字段：
+
+```json
+"antifold": {
+  "title": "AntiFold 抗体设计",
+  "python": "3.11",
+  "imports": ["antifold", "antifold.main"],
+  "requirements": ["torch==2.3.1", ...],
+  "no_deps": ["antifold==0.3.1"],
+  "weights": [{"path": "antifold/trained_models/model.pt", "url": "..."}],
+  "conda_packages": ["numpy=1.26", "scikit-learn=1.6"],
+  "pip_wheels": ["biotite==0.38", "torch-geometric==2.4.0"],
+  "notes": "AntiFold pins NumPy 1.26 / Torch 2.3.1 ..."
+}
+```
+
+- `imports` 是做环境自检的导入名；`requirements` 是 pip 需求；`no_deps` 用于禁止解析依赖的包（例如二进制 wheel）。
+- `weights` 声明模型权重下载地址；`notes` 记录互斥/已知问题。
+- 环境选择在算子 `dependencies` 与 `provider` 之上；作业执行时按绑定的环境名进入对应 isolated 进程，不在共享解释器里混装（对比：无环境声明的算子跑共享 Operon 解释器）。
+
+`builtin_packages.json` 是打包产物：`protocol_version: 3`，7 个包（`operon-core` 等），每个包含 `descriptors[]`（即冻结的算子描述符：id/version/entry_point/code_sha/declaration_sha/documentation/parameters_schema/contracts/resources/dependencies）。应用启动只信任这份冻结描述符，源码变更必须重新构建内置包，否则服务进程加载时 `verify_code` 会报哈希不匹配。
+
+## 9. 算子库的测试与质量
+
+- 单元/契约测试在第 2 代仓库的 `tests/`（协议冻结、路径语法、fixture 契约、SDK slice、版本一致性等）；算子索引/实现的一致性由注册表构建与 `builtin_packages.json` 哈希校验保证。
+- `status: generated|authored` 只影响文档来源；`Limitations` 里明确写“生成文档未经独立科学审查”，这是产品必须保留的表述，不能因为功能上线而删除。
+- 生态验证（108 个 Reader 的真实格式样例）不在本 checkout 的测试集内，属“未验证”项（见“已知缺口与风险”一节）。
+
+---
+
+# 第二编 应用
+
+## 10. 系统总览
+
+```
+┌──────────────────────────── Windows 桌面 ────────────────────────────┐
+│ OperonStudio.exe (C# WebView2)                                        │
+│   ├─ 内嵌前端（React/TS，116 个源文件）                               │
+│   └─ 启动/守护 Python 服务（localhost 回环 + 令牌桥）                 │
+│         ├─ 本地应用服务（FastAPI，src/web + operon/control_api.py）    │
+│         ├─ 执行引擎（operon/engine，状态机 + 事件 + 恢复）              │
+│         ├─ 算子执行器（isolated_worker：每个算子/Reader 独立进程）      │
+│         └─ 可选：远端服务器（operon/remote/server.py，Linux）           │
+│                  └─ 集群调度（operon/cluster，Postgres + daemon）      │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+三种运行形态：
+
+1. **桌面**：`OperonStudio.exe` 拉起服务与 WebView2，打开本地 UI；单用户、本机文件、多树租约。
+2. **无窗口服务**：`operon serve` 起 API（供 MCP/脚本/远端客户端调用）。
+3. **远端服务器**：Linux 主机上 `operon/remote/server.py` 托管工作区与执行；桌面通过 remote client 连接；多工作区集群由 `operon/cluster` 调度。
+
+
+## 10.1 架构 2.5：固定根、树、回执、评分与池
+
+6.0.0 的执行单元从「一个安装 = 一个进程」改为「固定根（fixed root）+ 多棵树（tree）」。设计
+文档 `docs/design/sandbox-capsule.md` §4/§7/§13/§14 与本报告同源；协议 `RECEIPT-STATE-v1`
+2.5、`REMOTE-CAPSULE-v1` 2.5 定义线上格式。
+
+固定根布局（同一个用户的数据平面）：
+
+| 路径 | 内容 | 生命周期 |
+| --- | --- | --- |
+| `versions/<APP_VERSION>-<tree_fp>/` | 一棵树：代码、槽、私有解释器、`installation.json`、卸载器 | 安装新增；永不自动删除 |
+| `current` | 指向当前树（junction/switch） | 升级时切换 |
+| `trees.json` | 树注册表：tree_fp、版本、payload sha、状态、端口、capabilities、headroom | 安装/退役/激活/forget |
+| `run/<tree_fp>.json` | 运行中树的端点（动态端口、状态、能力、余量） | 进程启动写、退出删 |
+| `data/` | 固定根级数据：设置、日志、历史、初始化标记 | 跨树共享，升级不变 |
+| `assets/` | 资产仓库（解释器、依赖集合、资源、索引） | 跨树共享 |
+| `pool/logs/`、`pool/state/` | 池解释器运行日志、环境安装状态/进度 | 池服务写，所有树只读 |
+| `workspace/` | 用户工作区（sandboxes、`.studio/`） | 不属于任何树 |
+
+`tree_fp = SHA256("tree-v1\\n" + version + "\\n" + payload_sha256 + "\\n" + machine_id)`；
+目录名为 `<APP_VERSION>-<tree_fp>`，解析器读 `installation.json`，不依赖目录名。`machine_id`
+在固定根创建时生成并跨重装保留。
+
+树的生命周期：`active`（可运行，发布端点）→ `retired`（升级成功后的旧树；不删、可
+re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree forget --delete <tree_fp>` 是
+唯一删除路径，且要求该树无活动租约。安装/升级只新增树，**不删除**任何旧树；卸载只删除
+当前树（卸载器在树内），其它树与数据保留。
+
+回执与执行者：沙箱回执 `events.log` 只有 executor 树可读写；每行带
+`origin/executor/node_id/signature`，链式 `prev_sha256`。owner 树（包括同一固定根下的
+另一棵树）不直接读该文件，而是通过 executor 网络管理器取 `receipt_delta`+`slot_state`，
+用登记过的 executor 公钥验签，再按 `origin` 过滤、合并进自己的历史。回执字段、状态机、
+租约与恢复算法在 `protocols/RECEIPT-STATE-v1.md` §2–§6。
+
+评分与选择：`env_score` 不发布、不缓存——owner 在提交时把沙箱的环境需求（平台、解释器、
+依赖、资源）通过 `env_score_query` 发给候选 executor，按覆盖度算 0..1；`compute_score` 是
+发布时的余量采样 `min(headroom)`（free cpu / free mem / 允许并发），随时变化。排序键为
+`env_score` → `compute_score` → 最近成功运行；代理（向应用进程转发算子输入输出、在本机
+执行的执行者）必须是真实任务的目标。池（`operon/pool_service.py`）是固定根的服务，不是
+树：它只做下载、准入、出池挑选与环境静态组装测试，由外部树的任务触发，平时不运行任务。
+
+与 2.4 的差异（迁移时必读）：
+
+| 维度 | 2.4 / 5.x | 2.5 / 6.0.0 |
+| --- | --- | --- |
+| 安装 | 单树，替换旧版本 | 多树共存，新增树 + 切 current |
+| 旧版本 | 升级成功后删除 | 标 `retired`，永不删除 |
+| 单实例 | 机器级租约 | 无；仅 per-sandbox lease |
+| 回执 | owner 与 executor 共读 | executor 私有，owner 走签名流 |
+| 评分 | 静态能力 | env 查询 + 动态余量 |
+| 池 | 执行者 | 只准入/下载，不执行 |
+
+## 11. 桌面壳
+
+`desktop/` 13 个 C# 文件（不含构建产物）：
+
+| 文件 | 职责 |
+| --- | --- |
+| `Program.cs` | 入口：解析 `--profile-dir`、多树检查、启动服务、打开窗口 |
+| `WebViewBootstrap.cs` | WebView2 初始化、导航、注入桥（`window.__OPERON__` 类似） |
+| `ProcessLifetime.cs` | 子进程生命周期/退出清理 |
+| `RuntimeLocator.cs` / `RuntimePreferences.cs` / `RuntimeSelectionDialog.cs` | 解释器/运行时定位、偏好与选择对话框 |
+| `IsolatedEnvironment.cs` | 隔离环境处理（桌面侧） |
+| `Autostart.cs` | 开机自启注册 |
+| `ShortcutRepair.cs` | 快捷方式修复 |
+| `DesktopLog.cs` | 桌面日志 |
+| `OperonStudio.csproj` / `app.manifest` / `operon-desktop.json` | 构建与清单 |
+
+设计要点：桌面壳不承载业务逻辑（业务在 Python 服务），只做窗口、进程与本地化外壳；因此 `operon serve` 与桌面是同一套 API，MCP/脚本/远端共享语义。
+
+## 12. 前端
+
+`frontend/src` 有 116 个 `.ts/.tsx` 源文件、46 个测试文件；技术栈 React + TypeScript + Vite + `@xyflow/react`（画布）+ Vitest + Tailwind 4。
+
+主要能力（按组件名）：
+
+| 领域 | 组件/模块 |
+| --- | --- |
+| 画布/图 | `App.tsx`、`WorkflowNode.tsx`、`WorkflowEdge.tsx`、`nodeLayout.ts`、`graph.ts`、`editing.ts` |
+| 算子/库 | `LibraryCatalog.tsx`、`LibrarySection.tsx`、`AddOperators.tsx`、`OperatorArtwork.tsx`、`operatorCatalog.ts`、`operatorPresentation.ts` |
+| 计划/运行 | `PlanPanel.tsx`、`PlanRunResults.tsx`、`planState.ts`、`planTypes.ts`、`execution.ts`、`Results.tsx` |
+| 结果查看 | `ResultViewers.tsx`、`FigureOutputs.tsx`、`viewerTypes.ts`、`viewerSettings` |
+| 远端 | `RemotePanel.tsx`、`remoteApi.ts`、`RemoteLibraryPanel.tsx` |
+| 设置 | `SettingsPage.tsx`、`ConcurrencySettings.tsx`、`ExecutionSettings.tsx`、`Appearance/Language/Viewer/UpdatesSection` |
+| Agent/MCP | `AgentPanel.tsx`、`agentBridge.ts`、`agentTransport.ts` |
+| 大资源/存储 | `LargeResourceSection.tsx`、`StorageFilePicker.tsx`、`storageTypes.ts`、`largeResources.css` |
+| 国际化 | `i18n/`、`localization.test.tsx`、`operatorLocalization.ts` |
+
+前端只调用 `api.ts` 暴露的 HTTP 接口；文件选择、运行、取消、查看产物等都走后端权限 actor 检查（`bridge.actor(request, 'context'|'run')`），UI 不直连文件系统。
+
+## 13. 应用服务与 API
+
+`src/web` 33 个模块、约 13,000 行（`service.py` 2400、`resource_api.py` 2225、`execution.py` 1335、`remote_service.py` 1252、`environment_api.py` 986…），与 `operon/control_api.py`（124 个路由装饰器）共同构成应用面。
+
+路由分组（`/api/v1/*` 前缀计数）：
+
+| 前缀 | 数量 | 作用 |
+| --- | ---: | --- |
+| `/remotes` | 36 | 远端主机/服务器/库/安装/传输 |
+| `/jobs` | 16 | 作业生命周期、事件、日志、产物、查看器 |
+| `/workflows` | 9 | 保存/加载工作流 |
+| `/large-resources` | 7 | 大资源上传/下载/引用 |
+| `/workspace` | 5 | 工作区/会话 |
+| `/updates` | 4 | 检查/安装更新 |
+| `/routes` | 4 | route 模板 |
+| `/plugins` | 4 | 插件安装/发现 |
+| `/libraries` | 4 | 算子库导入/恢复 |
+| `/scripts`、`/operators`、`/guides`、`/environments` | 3 各 | 脚本、算子目录、指南、环境 |
+| `/settings`、`/service`、`/route-collections`、`/preferences`、`/openapi`、`/library`、`/graphs`、`/execution`、`/engine` | 2 各 | 配置与服务状态 |
+| 其他 | 1 各 | `/version`、`/tasks` |
+
+另有 viewer 专用路由（`operon/viewer_api.py`）：`GET /api/v1/viewers`、`POST /viewers/default`、`POST /viewers/{viewer}/configure`、`GET /jobs/{job}/artifacts/{artifact}/viewers`、`POST .../prepare-viewer`、`POST .../open-viewer`；启动外部查看器需要 run 权限。
+
+本地服务只绑定回环地址，请求经桌面桥/会话令牌进入；MCP 与 CLI 使用同一 HTTP API，不绕过权限。
+
+## 14. 执行引擎
+
+`operon/engine/` 24 个模块：
+
+| 模块 | 职责 |
+| --- | --- |
+| `dag.py` | 图结构、拓扑排序、节点/边合法性 |
+| `contracts.py` | 计划/绑定/事件的契约模型 |
+| `coordinator.py` | 计划协调（提交、派生 attempt） |
+| `facade.py` | 对外门面（编译、提交、状态、事件、恢复） |
+| `executor.py` | `Executor` 协议（launch/poll/cancel/reconcile）与 `ProcessExecutor` |
+| `supervisor.py` | 子进程监督：`LaunchSpec`、`LaunchReceipt`、`StopReceipt`、进程树退出 |
+| `state.py` | `StateStore`：事务、epoch CAS、pool/coordinator 租约、提交容量 |
+| `recovery.py` | 崩溃恢复：扫描未完成 attempt/锚点，决定重跑/续跑 |
+| `resume.py` | 续跑资格：`execution_identity`、`cache_key`、产物校验、`ResumePlanner` |
+| `policy.py` | 重试/超时/容量策略 |
+| `planner`（`src/web/execution_plan.py`） | 图 → 计划（编译期解析算子/参数/环境） |
+| `events.py` | 追加事件序列（订阅/回放） |
+| `artifacts.py` / `resources.py` / `retention.py` | 产物登记、资源配额、保留策略 |
+| `cache_environment.py` / `environment.py` | 环境解析与缓存 |
+| `admission_limits.py` / `budget.py` / `telemetry.py` / `control.py` / `channels.py` / `transport.py` / `fs.py` | 准入、预算、遥测、控制面、通道、传输、文件系统抽象 |
+
+执行时序（简化）：
+
+```
+图编译 → 计划（plan）→ 绑定（binding：算子描述符 + 环境 + 输入路径）
+  → 提交（submit：StateStore 事务建 run/attempt，写事件）
+  → 调度（coordinator/scheduler 选执行器）
+  → 启动（ProcessExecutor → supervised 子进程 → isolated_worker 内跑算子）
+  → 事件/回执 → 成功后登记产物、更新状态；失败按策略重试/标记
+  → 崩溃后 RecoveryReport.recover + resume 判定
+```
+
+关键属性：
+
+- **状态机 + 事件溯源**：状态变更写事件；UI/MCP/CLI 读事件与快照，不直接读内部内存。
+- **租约与 fencing**：`StateStore` 用 epoch CAS、coordinator 租约、heartbeat，避免双主/split-brain（集群模式下更关键）。
+- **恢复**：`recovery.py` 启动时 reconcile 未完成 attempt；`resume.py` 仅在产物哈希匹配、身份一致时续跑，否则重跑。
+- **隔离**：执行器不 import 算子；isolated worker 独立进程 + 独立环境，stdout 重定向到 stderr，控制流用标记协议。
+- **配额**：磁盘/内存准入（`admission_limits`、`budget`）在执行前检查，写盘事件回传（emergency spill）。
+
+## 15. 作业、事件、产物与查看器
+
+- 作业（job/run）由 `/api/v1/jobs/*` 管理：状态、事件分页、attempt 列表、日志（offset/max_bytes）、产物清单、取消、导出。
+- 产物由引擎登记（路径/哈希/大小/类型），前端 `Results/ResultViewers` 根据 viewer 注册表选择内置或外部查看器；外部查看器需显式配置路径与 run 权限。
+- 大资源（`/api/v1/large-resources`）：上传/下载/引用；支持磁盘模式与流模式；资源不足时引擎做紧急落盘（设计目标；见“已知缺口与风险”一节）。
+- 产物绑定到 attempt：同一节点重跑产生新 attempt，旧产物保留到保留策略清理；缓存键包含图/算子/参数/环境/输入哈希。
+
+## 16. 远端
+
+`operon/remote/` 11 个模块、约 4,561 行：
+
+| 模块 | 职责 |
+| --- | --- |
+| `client.py` | 桌面/客户端：连接、认证、请求远端 API |
+| `server.py` | 远端服务器：工作区托管、作业服务、库/传输端点 |
+| `handshake.py` | 版本/能力握手（`ManifestHandshake`、`runtime_compatible`） |
+| `protocol.py` | 传输协议消息/错误定义 |
+| `library.py` | 远端算子库同步/安装 |
+| `mirror.py` | 镜像/缓存 |
+| `transfers.py` | 分块传输：begin/chunk/token/scan/copy_alias/materialize/dispatch |
+| `install_linux.py` | Linux 主机安装/自检 |
+| `provision.py` | 远程供给：`Shell`、`locate`、`provision`、`_retire_old_servers` |
+| `installation.py` | 安装描述与路径 |
+| `__init__.py` | 导出 |
+
+当前远端是“服务器托管工作区 + 传输 + 库同步”的实现；6.0 设计的 capsule/远端执行协议（REMOTE-CAPSULE-v1）在协议层已冻结，但运行时接入按路线图在 6.1.0（见“已知缺口与风险”一节）。
+
+## 17. 集群
+
+`operon/cluster/` 16 个模块、约 3,117 行：
+
+- `daemon.py`：集群守护（注册主机、心跳、领取任务）。
+- `host.py` / `scheduler.py` / `placement.py`：主机资源、调度、放置策略。
+- `postgres.py` / `repository.py` / `migrations/0001_cluster.sql`：Postgres 持久化（作业、主机、租约、回执）。
+- `executors/`：执行器封装；`receipts.py` 回执模型；`prepared_bindings.py`/`artifact_bindings.py` 绑定；`invocation.py` 调用；`service.py` 服务入口。
+- 集群模式是可选依赖（`psycopg[binary]`、`psycopg-pool`），桌面单机不需要 Postgres。
+
+## 18. MCP 与 Agent
+
+`operon/mcp_server.py` 暴露 151 个 `operon_*` 工具（MCP server），覆盖：
+
+- 入门/上下文：`operon_guide`、`operon_sessions`、`operon_context`、`operon_catalog`。
+- 目录/算子：`operon_operator_search`、`operon_operator_describe`、`operon_workflows`、`operon_workflow_save/prepare/check_environment/prepare_environment`。
+- 计划/运行：`operon_plan_compile/submit/status/events/attempts/artifacts/logs/cancel/export*`。
+- 环境/资源：`operon_environments*`、`operon_environment_*`、资源相关工具。
+- 另含 prompt（bootstrap）与 resource（`operon://bootstrap`）。
+
+MCP 与 CLI、前端同用 HTTP API；工具调用带 actor 权限（context/run），不能绕过服务端校验。
+
+## 19. CLI
+
+`operon` 入口（`pyproject` scripts）有 27 个子命令：
+
+```text
+help/guide  serve  service  migrate  registry  sessions  context  operators  workflow
+environment  resources  engine  pool  script  graph  events  run  jobs  artifacts
+browse  canvas  capabilities  library  mcp  plugin  routes  schema  servers  storage  viewers
+```
+
+CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业；`environment` 检查/准备/修复环境；`registry` 建索引；`migrate` 做协议迁移；`mcp` 起 MCP；`storage/viewers` 管理大资源与查看器。所有命令最终调用同一服务层，不单独实现业务。
+
+## 20. 安装、更新与卸载（2.5）
+
+入口：`installer/OperonSetup.cs` 的 `InstallEngine`。安装先从固定根候选（默认
+`%LOCALAPPDATA%\\Programs\\Operon Studio`，`--install-dir` 可改）读取或创建
+`data/machine_id`，再计算 `tree_fp`，把 payload 解包到暂存目录、校验
+`SHA256SUMS`/包清单，随后写入 `versions/<version>-<tree_fp>/`：
+
+1. 写 `installation.json`（schema、版本、payload sha、profile id、home、slot ABI、workspace 路径）。
+2. 补丁/重建 `current`（失败则回滚到旧 current）。
+3. 升级在现有固定根上执行：先备份旧 registry/locator，失败时恢复；成功时旧树标 `retired`
+   并写新端点，绝不删除旧树。
+4. 首次安装创建稳定 workspace 的兄弟目录并记录 locator；`--keep-data` 默认保留 profile、库与
+   workspace；`--purge-data` 只对显式卸载生效。
+5. 注册卸载器（树内 `Operon_Uninstall.exe`）与开始菜单快捷方式；每个快捷方式固定
+   `--profile-dir`。
+6. 写 `trees.json` 与 `run/<tree_fp>.json`；同一固定根允许多棵树同时运行，无主机级互斥。
+
+失败语义：暂存区、半安装树与新增注册项全部回滚；旧树、旧 `current`、旧 locator 保持不变。
+升级成功后的旧树仅标 `retired`。卸载只针对被调用的树：停该树的进程/租约、迁移共享数据、
+删该树目录与注册项；其它树、`data/`、`assets/`、`workspace/` 保留。`tree forget --delete`
+是唯一删除其它树的方式。
+
+更新走 GitHub Release：`GET /api/v1/updates/check` 读 release 元数据与 `SHA256SUMS`，
+`POST /api/v1/updates/apply` 下载、校验、静默运行安装器（同一固定根新增树并切 current）；
+代理配置来自 `settings.network`（http/https/no_proxy），下载与更新使用同一出口。
+
+## 21. 存储与配置
+
+- **配置/画像**：profile 目录保存设置、插件、日志与本地状态；`--profile-dir` 可指向显式目录。
+- **工作区**：用户数据（工作流、作业、缓存、产物）在 workspace；`.studio/` 保存作业/提交/配置；删除/升级应用不影响 workspace。
+- **环境**：每个命名环境独立目录与锁（`environment.lock.json`）；解释器/依赖/资源可复现。
+- **数据库**：单机用文件 + SQLite/状态文件；集群用 Postgres（schema `operon/cluster/migrations/0001_cluster.sql`）。
+- **日志**：当前已知缺口——作业/环境日志未全部落到 `data/logs`，`/jobs/{job}/logs` 可能返回空（见“已知缺口与风险”一节）。
+
+## 22. 安全模型
+
+- **网络面**：本地服务只绑回环；桌面桥做会话令牌；远端走 TLS/令牌（`remote/transfers.py` 的 token、`handshake` 的能力校验）。
+- **权限 actor**：路由声明 `context`/`run` 权限；查看器启动、写文件、提交作业需 run；MCP/CLI 同样受限。
+- **路径**：安装/解包/上传都做路径规范化与逃逸拒绝（`operon/capsule/paths.py` 的 V1–V6 语法、`..`/绝对路径/保留名/大小写冲突/长度限制）。
+- **代码执行**：算子只在 isolated worker 的独立进程/环境中执行；插件安装有校验和与代际；服务进程不 import 不可信实现。
+- **完整性**：协议 v3 描述符冻结（`code_sha`/`declaration_sha`/文档哈希）；协议 2.4 的签名链（Ed25519/JCS）用于胶囊/资产，6.0 代码面以构建期哈希与门禁为主。
+- **已知限制**：审批/签名机制在本 checkout 是 owner attestation（无密码学签名）；远端 token 与集群租约的真实攻击面尚未做渗透测试（见“已知缺口与风险”一节）。
+
+---
+
+## 23. 数据契约（跨模块）
+
+| 契约 | 位置 | 用途 |
+| --- | --- | --- |
+| Protocol v3 描述符 | `operon_sdk/declarations.py`、`builtin_packages.json` | 算子/Reader 的身份、参数 schema、契约、依赖 |
+| Form | `src/core/forms` | 引擎内统一数据容器（ndarray/labels/dims/info） |
+| 计划/绑定 | `operon/engine/contracts.py`、`src/web/execution_plan.py` | 编译产物，提交/调度输入 |
+| 事件 | `operon/engine/events.py` | 追加式运行事件 |
+| 回执 | `operon/engine/state.py`、`cluster/receipts.py` | 状态机转换与集群回执 |
+| 产物描述 | `operon/engine/artifacts.py`、`viewerTypes` | 结果文件/哈希/类型/查看器选择 |
+| 环境锁 | `library/seed/operon/environments.json` + 运行期锁 | 可复现环境 |
+| 胶囊清单（6.0 方向） | `docs/design/protocols/CAPSULE-MANIFEST-v1.md`、`operon/capsule/` | 可移植执行目录（M1/M2 已实现构建/校验，运行时接入未完成） |
+
+## 24. 性能与容量
+
+- **并发**：引擎有 pool/worker 准入（`admission_limits`、`pool_api`）；桌面默认按 CPU/内存并发，可在 `ConcurrencySettings` 调整。
+- **内存估算**：算子 `estimate_memory` + `resources.memory_modes`；`full` 模式算子仍需声明工作集，调度器据此准入。
+- **大文件**：磁盘输入/流式输出、紧急落盘；上传/下载分块（`remote/transfers.py`）。
+- **容量结论**：设计文档声称 4.7 万与 1 亿规模账户可运行（5000 万级池），这是**文档口径**；本报告未重新压测，标为未验证。
+
+## 25. 测试与质量体系
+
+| 层 | 内容 | 当前证据 |
+| --- | --- | --- |
+| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 最近一次定向套件 129 passed（9 个测试文件，2026-12-10） |
+| Guard | `scripts/guard_api.py`（124 路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
+| 原生 | `tests/native_setup`（安装/升级/卸载检查） | 106 项 PASS |
+| 前端 | 46 个 vitest 测试文件 | 未在本次报告运行（环境依赖 npm） |
+| 审计 | doc/plan/test/code 四类子代理审计 + 每轮修复 | 历史上多轮 REJECT→修；最新 r11 仍报 P1，修复见 `AUDIT-CLOSURE` 与“已知缺口与风险”一节 |
+| 变异证据 | 删 `paths.py` 保留名分支 → 路径测试变红；删 restore 路由 → guard_api 变红 | 已执行 |
+
+- 用例口径：`docs/design/test-spec-desktop.md` 123 条（其中 §3.24 E2E 9 条）；`docs/design/test-spec-sandbox.md` 107 个用例。
+
+## 26. 已知缺口与风险（诚实清单）
+
+1. **真实 E2E 未执行**：更新到 6.0.0、代理、算子库安装、MCP 连接、服务器连接、双端环境与真实任务（本地 30 + 远端 50，共 80；≥5GB link、双端运行）都还是测试文档，不是已跑证据；驱动 `scripts/e2e_desktop.py` 尚未实现，`scripts/verify_desktop.py` 只做 Windows 冒烟校验。
+2. **日志落盘不完整**：`/jobs/{job}/logs` 依赖 event/log 存储；当前环境准备日志写 `data/logs` 的路径未全覆盖，UI 可能显示空。
+3. **胶囊运行时未接入**：`operon/capsule/` 已有构建/校验代码与测试，但执行路径仍走现有 plan/worker；6.0 的 capsule 远端执行是 6.1.0 路线。
+4. **文档与实现漂移**：算子索引/描述符哈希、CSV Reader 的 `builtin_packages.json` 在干净 clone 上出现 `CsvReader` 代码哈希不匹配（r11 审计），说明索引需要重建。
+5. **远端/集群安全**：token、租约、传输的对抗性测试不足；集群依赖 Postgres，未做大规模压测。
+6. **协议审批**：APPROVAL 是 owner attestation，不是密码学签名；审批提交与设计提交分离是门禁保证，不是不可抵赖。
+7. **测试数量口径**：索引 1073 vs Markdown 1079、Reader 108 vs 111 的差异说明“目录里还有非索引文件”；如果对外宣称“每个算子都有文档”，需要先统一口径。
+
+## 27. 路线图（与冻结 D15 一致）
+
+- **6.0.0（当前）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器；M1 资产仓库、M2 胶囊构建、M2.5 安装器改造已实现并提交（`7d6dc3139` r10；r11 代码修复 `96b7ce6e4`）。
+- **6.0.1**：M3 槽运行时/Receipt、M4 能力面、M5 远端增量（按 D15 拆分）。
+- **6.1.0**：远端 capsule 执行、F4/F6 故障注入、双端 E2E 全量。
+
+## 28. 附录：证据与复核命令
+
+```bash
+cd <repo>
+python3 - <<'EOF'
+import json
+o=json.load(open('library/seed/operator_index.json'))
+r=json.load(open('library/seed/reader_index.json'))
+print(len(o), len(r), len({x['category'] for x in o}))
+EOF
+ls library/seed/src/task/step/steps/*.py | wc -l
+ls library/seed/routes | wc -l
+ls frontend/src/*.tsx frontend/src/*.ts | wc -l
+grep -c '@app\.' operon/control_api.py
+grep -c '@server.tool' operon/mcp_server.py
+python3 -m pytest tests/test_*.py -q      # 需完整 Python 依赖
+dotnet build installer/OperonSetup.csproj -c Release
+```
+
+模块索引：
+
+- 算子/SDK：`library/seed/src/task/step/steps`、`library/seed/src/reader/readers`、`library/seed/operon/*.json`、`operon_sdk/`
+- 应用服务：`src/web/`、`operon/control_api.py`、`operon/cli.py`、`operon/mcp_server.py`
+- 引擎：`operon/engine/`
+- 远端/集群：`operon/remote/`、`operon/cluster/`
+- 桌面/前端：`desktop/`、`frontend/src/`
+- 安装器：`installer/`、`tests/native_setup/`
+- 设计/协议：`docs/design/`、`docs/design/protocols/`、`docs/design/architecture/`
+
+## 29. 协议冻结、审批与门禁
+
+五份 normatives 在 2.5：`CAPSULE-MANIFEST-v1`（胶囊/身份/五摘要）、`RECEIPT-STATE-v1`
+（回执/租约/恢复）、`SLOT-ABI-v1`（槽 ABI 与 SDK 切片）、`REMOTE-CAPSULE-v1`（握手/预留/传输/
+查询）、`ASSET-MANIFEST-v1`（签名清单/降级/吊销）。审批记录 `APPROVAL-2.5.json` 保存
+design sha256、五协议 sha256、owner/时间与 D15/D19/D20 决策；`freeze.json` 保存同一组哈希。
+
+门禁命令（任一失败即不得发布）：
+
+```
+python3 scripts/check_protocol_status.py      # PASS protocol status 2.5
+python3 scripts/check_version_consistency.py --strict   # 6.0.0 / 2.5 / 槽集合 / 五哈希
+python3 -m pytest tests/test_plan_contract.py tests/test_version_consistency.py -q
+python3 scripts/guard_api.py                  # API 契约
+python3 scripts/guard_adversarial.py          # 对抗性拒绝
+python3 scripts/guard_release.py              # 发布流程
+```
+
+审批与设计改动必须分属两个提交：`check_protocol_status.py` 校验 approval commit ≠ design
+commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0+M1+M2+M2.5，M3/M4 在
+6.0.1 增量、M5 到 6.1.0；D19/D20 规定 2.5 的多树/回执/评分/池语义。
+
+## 30. 代码规模与模块清单（实测）
+
+`operon/`：237 个 Python 文件、57,899 行。最大的模块：
+
+| 行数 | 文件 | 职责 |
+| --- | --- | --- |
+| 3,017 | `operon/environment_install.py` | 解释器/依赖集合安装、下载、校验、回滚 |
+| 1,979 | `operon/engine/state.py` | 作业状态机、事件、恢复、保留 |
+| 1,566 | `operon/remote/server.py` | 远端服务、作业、租约、回执 |
+| 1,511 | `operon/mcp_server.py` | MCP stdio 适配器（151 工具） |
+| 1,304 | `operon/library_install.py` | 算子库安装/恢复/归档 |
+| 1,296 | `operon/pool_service.py` | 池准入、下载、槽位 |
+| 1,182 | `operon/control_api.py` | `/api/v1` 路由与兼容层 |
+| 1,041 | `operon/cli.py` | 27 个 CLI 子命令 |
+| 911 | `operon/planning/invocation_lowering.py` | 图→调用计划 |
+| 879 | `operon/github_release.py` | Release 检查/下载/校验 |
+
+引擎 24 个模块：`state.py`(1979)、`coordinator.py`(873)、`supervisor.py`(750)、`contracts.py`
+(476)、`artifacts.py`(468)、`policy.py`(248)、`recovery.py`(139)、`resume.py`(269)、
+`retention.py`(268)、`channels.py`(371)、`executor.py`(355)、`admission_limits.py`(84) 等。
+应用层：`src/web/service.py`(2400)、`resource_api.py`(2225)、`execution.py`(1335)、
+`remote_service.py`(1252)、`environment_api.py`(986)、`api.py`(611)、`execution_plan.py`(559)、
+`admission.py`(366)。桌面壳 C# 23 个文件、`src/web` 63 个、`frontend/src` 131 个
+（React 19 + Vite 7 + Tailwind 4 + XYFlow），`frontend` 46 个测试。
+
+对外面：`/api/v1` 124 条路由；MCP 151 工具；CLI 27 个子命令；算子索引 1,073 个算子、
+43 个分类（Statistics 277、Machine Learning 255、Omics 93、Structure 60…）；Reader 索引
+108 个；路线模板 79 个；内置环境 20 个；随包算子包 7 个。
+
+## 31. 文档与测试证据
+
+文档：`docs/` 1,488 个 md，其中 `docs/operators/` 1,064、`docs/design/` 53、
+`docs/ops-sop/` 52、`docs/releases/` 32、`docs/verification/` 16、`docs/frontend/` 9。
+规范文档：`docs/design/sandbox-capsule.md`（2.5）、五协议、`test-spec-desktop.md`（123 用例）、
+`test-spec-sandbox.md`（107 用例）、`HANDOVER-2026-12-10.md`、本报告、
+`AUDIT-CLOSURE-2026-12-10.md`。
+
+可执行证据（6.0.0 工作树）：
+
+| 证据 | 命令 | 当前结果 |
+| --- | --- | --- |
+| 协议冻结 | `python3 scripts/check_protocol_status.py` | PASS 2.5（approval/design 双提交） |
+| 版本一致性 | `python3 scripts/check_version_consistency.py --strict` | 6.0.0 / 2.5 / 五哈希 / 槽集合 |
+| 单元/契约 | `python3 -m pytest tests/test_assets_*.py tests/test_capsule_*.py tests/test_receipt_chain.py tests/test_scheduling.py tests/test_tree_registry.py tests/test_pool_runtime.py -q` | 目标套件全绿 |
+| 安装器 | `dotnet run --project tests/native_setup -c Release -- <fresh-dir>` | 106 PASS |
+| 安装冒烟 | 启动 desktop shell + `/api/v1/version` | 200 / 6.0.0 |
+| E2E | 9 例 TC-DSK-330..338（§3.24） | 驱动未实现，`not_run` |
+| Guard | `guard_api.py` / `guard_adversarial.py` / `guard_release.py` | 前两者 PASS；release 需 approval 已提交 |
+
+## 32. 风险登记册（6.0.0 当前）
+
+| ID | 风险 | 影响 | 缓解/状态 |
+| --- | --- | --- | --- |
+| R1 | 多树回执只走网络流，离线固定根内两树互看需本机回环 | 同根 owner 看不到 executor 回执 | owner 通过 executor HTTP（本机）取 delta；已写入 §7.2/§13.1 |
+| R2 | `env_score` 查询需要 executor 在线 | 离线树无法被选中 | 代理/队列保留、失败回退本地 |
+| R3 | 安装器/升级故障注入（F1–F3/F2b/F5）尚无 Windows 真机回执 | M2.5 门未完全绿 | `scripts/desktop_fault_harness.py` + 真机执行 |
+| R4 | E2E 驱动 `scripts/e2e_desktop.py`/`tests/e2e/` 未实现 | E2E 九例 `not_run` | 平台接口驱动，发布前必须落地 |
+| R5 | M3 只完成文档与部分代码；6.0.0 不含 | 作业持久化/恢复不完整 | 6.0.1 增量 |
+| R6 | F4（远端 6.1.0）与 F6（磁盘满）无 6.0.0 门 | 远端 E2E 依赖 6.1.0 | 保持 red，注明里程碑 |
+| R7 | 本机 8765 服务/Windows GUI 在审计环境不可达 | 本地 E2E 证据缺失 | 用安装器 + API 驱动；真机执行 |
+
+## 33. 以本报告为大纲的实施清单
+
+后续工作按本报告章节推进，完成一项即更新对应章节与证据：
+
+| 报告章节 | 工作项 | 状态 |
+| --- | --- | --- |
+| §10.1 / §20 | 多树安装/回执/评分/池代码与测试 | 设计已落，代码初版 |
+| §13 / §14 | 服务与引擎的树上下文、端点发布、租约 | 部分 |
+| §16 / §18 | 远端与 MCP 的 tree_fp/回执流/查询 | 协议已定，代码待接 |
+| §25 / §31 | E2E 九例驱动与证据 | 未开始 |
+| §29 | 审批重签、门禁、四审计 PASS | 进行中 |
+| §32 | 风险逐项关闭 | 跟踪 |
+
+## 34. 术语
+
+- 固定根：一个用户的应用数据平面，持有版本树、资产、工作区、池状态。
+- 树：`versions/<version>-<tree_fp>` 的一份完整应用，自带槽与解释器。
+- owner / executor：提交沙箱者 / 实际执行者；同一固定根内也可能是两棵树。
+- 胶囊：沙箱的可移植计划树（manifest/graph/params/operators/inputs）。
+- 回执：executor 追加、签名的运行日志，owner 通过签名流合并。
+- 槽 ABI：树内 `slots/<slot_abi>/<slot_version>/` 的稳定执行接口与 SDK 切片。
+- 池：固定根的准入/下载服务，不执行任务。
+
+## 35. 复核命令（本报告数字）
+
+```
+ls operon/*.py operon/**/*.py | wc -l        # 237
+python3 - <<'PY'  # 代码行数
+... 见 scripts 或本报告 §30 的脚本
+PY
+python3 -c "import json;d=json.load(open('library/seed/operator_index.json'));print(len(d['operators']))"
+```

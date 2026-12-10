@@ -1,6 +1,6 @@
 # Sandbox Capsules and the Execution Protocol (Operon 6.0.0 design)
 
-Status: revision 2.4 (2026-12-10). Normative protocol companions live in
+Status: revision 2.5 (2026-12-10). Normative protocol companions live in
 `docs/design/protocols/`; the five specs are frozen as M0. Implementation of M1/M2/M2.5
 may start after sign-off in section 22. The document is normative for behaviour; where it
 and a protocol disagree, the protocol wins until this document is revised.
@@ -100,36 +100,42 @@ Trust model:
 ## 4. Local layout
 
 ```
-<install parent>/
-  Operon/                         APP_ROOT (removable)
-    versions/<APP_VERSION>-<sha12>/
-      slots/<slot_abi>/<slot_version>/   operon_slot/ + sdk/ + manifest.json
-    current -> versions/<APP_VERSION>-<sha12>
-    data/installation.json
-    data/library/
-    data/environments/<name>/environment.lock.json
-    data/logs/
-  Operon-assets/                  asset store (survives uninstall by default)
-    interpreters/<id>/
-    dependency-sets/<ecosystem>/<name>/<version>/<sha256>/
-    resources/<name>/<sha256>/
-    index/ assets/floor.json assets/keys.json
-  workspace/                      user data (never touched by install/upgrade/uninstall)
+<fixed root>/                      e.g. %LOCALAPPDATA%\Programs\Operon Studio
+  versions/<APP_VERSION>-<tree_fp>/
+    operon/ ...                    shell code of this tree
+    slots/<slot_abi>/<slot_version>/   operon_slot/ + sdk/ + manifest.json
+    interpreter/                   verifier-only Python owned by this tree
+  current -> versions/<APP_VERSION>-<tree_fp>
+  trees.json                       tree registry (authority for tree identity)
+  installation.json                fixed-root identity: machine_id, install_uuid
+  data/library/  data/environments/  data/logs/
+  assets/                          shared content store (survives uninstall)
+    interpreters/ dependency-sets/ resources/ index/ assets/floor.json assets/keys.json
+  pool/                            admission service state (queues, slots, reservations)
+  pool/logs/<task>.log             pool interpreter runtime log (visible to every tree)
+  pool/state/<env>.json            environment install state/progress (visible to every tree)
+  run/<tree_fp>.json               endpoint of a running tree (dynamic port)
+  workspace/                       user data, never touched by install/upgrade/uninstall
     sandboxes/<sandbox_id>/
+      receipts/                    append-only receipt chain
+      runs/ tmp/
     .studio/
 ```
 
-The asset store sits outside `APP_ROOT` because capsules and running slots depend on it;
-deleting the application must not strand them. The installer default target is
-`%LOCALAPPDATA%\Programs\Operon Studio`; `--install-dir` may move `APP_ROOT`, and the asset
-store follows the same parent. `workspace/` is a sibling of `APP_ROOT`, never inside
-`data/`; moving an existing installation from `data/workspace` to the sibling location is
-an explicit installer migration with rollback (D16, M2.5).
+The fixed root is the shared data plane: every tree under one root shares `data/`,
+`assets/`, `pool/`, `workspace/`, `trees.json` and the fixed-root identity. A machine may
+host several fixed roots (one per user); roots never share state. A *tree* is one installed
+application version: it carries its own shell code, slots, interpreter and MCP adapter and
+never shares interpreters or MCP processes with another tree.
 
-An upgrade switches `current` and deletes the replaced version tree once the new version
-verifies and commits; an aborted upgrade keeps it. A tree referenced by a running slot is
-pinned and never pruned. The workspace
-migration runs during M2.5 and never inside the plan tree.
+Tree directory names are `<APP_VERSION>-<tree_fp>`, with `tree_fp` the authoritative
+identity (section 7.4); the directory name is only a human-readable index. Versions are
+additive: install and upgrade add a tree and atomically switch `current`, and **no tree is
+deleted by an upgrade**. A retired tree stays on disk, remains runnable and can be
+re-activated by switching `current`; deletion happens only through an explicit
+`tree forget --delete` (section 14). Several trees may run side by side: each publishes its
+endpoint in `run/<tree_fp>.json` (dynamic port), so a desktop shell, its MCP adapter and a
+proxy executor do not require the machine to be single-instance.
 
 ## 5. Workspace and sandbox
 
@@ -209,26 +215,42 @@ slot's `sdk/` tree hash must equal `manifest.sdk.required_sdk_sha256`; otherwise
 
 ### 7.2 Receipt, states, lease, fencing
 
-Receipt: `.operon/receipt/events.log`, append-only, one event per line, chained by
-`prev_sha256`; `control.json` carries `cancel_requested` and the current `epoch`. Locally the
-application is the sole writer and a slot only asks it to append; on the remote lane the remote
-holder (executor) is the writer, with the same line schema and chain. Line schema and
-digest formula are RECEIPT-STATE-v1 §2; step states are RECEIPT-STATE-v1 §3
+Receipt: `<fixed-root>/workspace/sandboxes/<sandbox_id>/receipts/events.log`, append-only,
+one event per line, chained by `prev_sha256`; `control.json` carries `cancel_requested` and
+the current `epoch`. It is executor-local state: **only the executing tree reads or writes
+it**. The owner tree never mounts or reads this file, even when it shares the same fixed
+root; it receives the executor's signed event stream through the network manager (section
+7.4, REMOTE-CAPSULE-v1 §6). Every line records both identities: `origin` is the owner
+`tree_fp` (the tree that submitted the sandbox) and `executor` is the executing tree's
+`tree_fp`, with an optional `node_id` when a compute node is selected. Line schema, digest
+formula and signature are RECEIPT-STATE-v1 §2; step states are RECEIPT-STATE-v1 §3
 (`dispatched`, `started`, `effect_begin`, `effect_committed`, `succeeded`, `failed`,
 `cancelled`, `interrupted`, `recovery_required`, `superseded`).
+
+Every line is signed by the executor's tree key (Ed25519, generated at tree install time;
+RECEIPT-STATE-v1 §2). The executor's network manager forwards `receipt_delta` messages with
+new lines plus the executor's `slot_state` snapshot; the owner verifies each executor
+signature against `trees.json`, accepts only lines whose `origin` equals its own `tree_fp`,
+and applies them to its own history and anchors. An invalid signature is
+`receipt_signature_invalid` and never advances state; a line for another origin is dropped.
+The executor-local anchor is the truncation detector for the file; the owner-side anchor
+advances only on the verified stream and cannot see unshipped bytes.
 
 Run-level events are exactly RECEIPT-STATE-v1 §3: `run_started`, `run_completed`,
 `run_failed`, `run_cancelled`, `run_superseded`, with `step_id:null` in the common line format.
 `run_started` records `executed_by {app_version, slot_abi, slot_version, sdk_sha256}` (field
-defined in RECEIPT-STATE-v1 §2). The application advances `anchor.json` after acknowledging a line;
-the anchor is the only truncation detector.
+defined in RECEIPT-STATE-v1 §2). The owner advances `anchor.json` after acknowledging a line;
+the anchor is the only truncation detector. The owner may consume the same receipt from any
+of its processes, and the executor never reads another tree's receipts.
 
-Lease and fencing: the application issues leases, never the holder;
-`anchor.json` advances `epoch` with an `(epoch, head_seq)` compare-and-set (it retains `head_sha256` for chain verification),
-so a stale epoch cannot commit. Every line carries the epoch; readers reject a line whose
-epoch is lower than the anchor's epoch (`receipt_stale_epoch`). A live holder heartbeats;
-takeover freezes the old epoch, verifies the chain and marks the run `interrupted`. At most
-one epoch is active at a time.
+Lease and fencing: the executing tree holds the sandbox lease for the duration of the run;
+no other tree may execute the same sandbox concurrently. `anchor.json` advances `epoch`
+with an `(epoch, head_seq)` compare-and-set (it retains `head_sha256` for chain
+verification), so a stale epoch cannot commit. Every line carries the epoch; readers reject
+a line whose epoch is lower than the anchor's epoch (`receipt_stale_epoch`). A live holder
+heartbeats; takeover freezes the old epoch, verifies the chain and marks the run
+`interrupted`. At most one epoch is active at a time; the lease is per sandbox, not per
+machine, so different trees run different sandboxes concurrently.
 
 ### 7.3 Resume and cancel
 
@@ -240,6 +262,46 @@ explicit `retry_unsafe` decision (`resume_unsafe_effect`); it is never auto-repl
 Cancellation: only the lease holder writes `cancelled`; a local cancel writes
 `cancel_requested` and never `cancelled` when the holder is unreachable, and reconciles on
 next contact. If the holder is gone, the application writes `superseded` instead.
+
+### 7.4 Trees, registry, scoring and proxy selection
+
+The fixed root owns a machine identity and an install identity:
+`machine_id` is generated when the fixed root is created and survives reinstalls;
+`install_uuid` is generated per tree install. The tree fingerprint is
+`tree_fp = "tf-" + sha256(machine_id + install_uuid)[:32]`, stored in the tree's
+`installation.json` and in `<fixed-root>/trees.json`. `tree_fp` is the only identity: there
+is no separate machine fingerprint, application fingerprint or session fingerprint. Because
+`install_uuid` is per install, two installs of the same version on the same machine are
+distinct trees with distinct `tree_fp`s.
+
+`trees.json` is the registry and the lookup authority:
+
+```
+{schema:"operon-trees/1", host_id, trees:[{tree_fp, path, version, state,
+  capabilities:{platforms:[], interpreters:[], dependencies:[], resources:[],
+                node_ids:[], headroom:[free_cpu, free_mem_mb, max_parallel]},
+  public_key_b64, exposed_port, updated_at, last_used_at}]}
+```
+
+`state` is `active`, `retired`, `revoked` or `unregistered`. A tree publishes its
+**capabilities** (not a mutable score) on a heartbeat (write-then-rename into
+`trees.json`; the last writer wins per tree entry):
+`compute_score` is the momentary headroom sample `min(headroom)` refreshed on every publish;
+it is a snapshot of free capacity, not a static capability, so a later query may rank the
+same tree differently. Resources also carry their own group headroom;
+`env_score` is **not published** — it is computed by the queried executor when an owner
+asks, from the sandbox's declared environment requirement.
+
+Proxy selection: the submitting tree (`owner`) names the executor explicitly when it wants
+one; otherwise it sends an `env_score_query` (REMOTE-CAPSULE-v1 §6) with the sandbox's
+environment requirement to each reachable candidate and prefers the highest returned
+`env_score`, then the highest `compute_score`, then the most recent successful run; the
+owner itself is a valid candidate. A submit carries `executor_tree_fp` and an optional
+`node_id`, so an execution never depends on "whoever polls first".
+
+The pool (section 13.1) is an admission service only: it validates capsules, schedules
+downloads and extraction *through the executor*, allocates slots/queues and answers status.
+It never executes tasks and its own interpreter runs only management logic.
 
 ## 8. Input migration
 
@@ -390,43 +452,71 @@ It does not need the operator library or a workspace.
 7. Asset sync: the sender pushes missing entries by sha256, or the remote resolves them
    from its own signed manifest; a capsule never supplies a URL for an asset.
 
+### 13.1 Proxy execution and the pool
+
+A tree may execute a sandbox for another tree (proxy execution):
+
+1. Tree A publishes its tree list and capabilities through its platform API; tree B (the
+   owner) fetches that list and either names an executor explicitly or sends the sandbox's
+   environment requirement as `env_score_query` to the candidates whose `compute_score` can
+   host it. Environment scores are query results, not published state, and are never cached.
+2. B submits with `executor_tree_fp` and optional `node_id`. The executor validates the
+   capsule (`needs_slot`, `needs_assets`, `incompatible` as in section 13) using its own
+   slots and interpreters; the owner never supplies them.
+3. The executor writes receipts with `origin=B.tree_fp`, `executor=its own tree_fp`, and
+   ships signed `receipt_delta` plus `slot_state` messages to the owner's network manager.
+   B verifies the executor signature, keeps only `origin == B.tree_fp`, and applies the
+   state; the receipt file itself is read by the executor only. A malformed or forged line
+   is rejected and surfaced.
+4. Endpoints are per tree (`run/<tree_fp>.json`); a peer reconnect uses the registry entry,
+   never a machine-global address.
+
+The pool interpreter writes its runtime log to `<fixed root>/pool/logs/` and the live
+installation state/progress of every environment to `<fixed root>/pool/state/<env>.json`;
+any tree may read them (read-only) to see which environments are installing and when they
+become ready. The pool (a service of the fixed root, not a tree) is lazy: it downloads, admits and
+evicts assets, performs static environment assembly tests and queues runs, but only when an
+application tree explicitly asks it to. It never executes tasks, its interpreter runs
+management logic only, and execution always happens in the executor tree's interpreter.
+Owner history records `sandbox_id`, `origin`, `executor`, `node_id`, start/end times, final
+state and the last acknowledged receipt sequence.
+
 ## 14. Install, upgrade, uninstall
 
-- Versions follow one rule everywhere: `versions/<APP_VERSION>-<sha12>`; the Python
-  resolver in `operon/installation.py` is aligned in M2.5 (it currently accepts
-  `versions/<version>`).
-- Install and upgrade write the new tree, validate it, then switch `current`. A **failed**
-  upgrade rolls back and keeps the previous tree runnable (and pinned while a slot runs
-  from it). A **successful** upgrade deletes the replaced version tree after the
-  post-switch verification window; rollback is therefore possible only before success.
-  A receipt-less 5.x tree is retained until the new tree is verified, not deleted up front
-  (`installer/InstallEngine.cs`, commits `0f763392e`, `adf1f9d30`; M2.5 adds the
-  post-success deletion and the single-instance lease).
-- Installation topology (owner decision 2026-12-10): a physical host runs **at most one
-  Operon instance at a time**; a second start from any app root must be refused or wait on
-  the lease. Multiple app roots may coexist at arbitrary paths, each with its own
-  `versions/`, `data/`, launcher and receipt; the installer must not assume a shared parent.
-  Remote hosts are exempt: they may run multiple sandboxes and trees. A locally launched
-  app maps **one-to-one** to its remote peer; attaching two peers to one local app is an
-  error. These rules are enforced by M2.5 (TC-DSK-075/076) and recorded in the handover.
-- The workspace migration (`data/workspace` → sibling of `APP_ROOT`) is versioned:
-  pre-migration backup, migration marker, retry-safe move, and rollback on failure; it is
-  covered by TC-DSK-072 and is a 6.0.0 gate. The resolver change is part of M2.5: the installer
-writes `workspace` into the receipt, `operon/installation.py` reads it, and the resolver now accepts the sibling workspace (`operon/installation.py:309-327`);
-the old "must be inside the app root" rejection is gone, and editing the installer alone
-remains a no-op for capsules.
+- Directory naming is `<fixed-root>/versions/<APP_VERSION>-<tree_fp>`; `tree_fp` is the
+  authoritative identity, and the resolver reads the tree's `installation.json`, never the
+  directory name. New installs write only this scheme. Trees installed with the earlier
+  `<APP_VERSION>-<sha12>` names are read-only legacy: their `installation.json` is
+  completed if needed and they are never rewritten.
+- Install adds a tree, validates it, registers it in `trees.json` and atomically switches
+  `current`. Upgrade does the same and marks the replaced tree `retired`; the old tree and
+  its files stay on disk and remain runnable. A failed install or upgrade removes the
+  half-installed tree and leaves `current`, the previous tree and every receipt untouched.
+- Uninstall removes registrations and services: it stops the tree's server and MCP
+  adapter, removes launchers, shortcuts and the `current` link, and drops the tree from
+  `trees.json`. By default it keeps `versions/*`, `data/`, `assets/` and `workspace/`, so an
+  uninstall never strands receipts, sandboxes, libraries or environments. Deleting files
+  requires explicit `tree forget --delete <tree_fp>` (then, and only then, the tree
+  directory and its state are removed).
+- Because several trees may run on one host, each running tree publishes `run/<tree_fp>.json`
+  with its endpoint; there is no machine-wide single-instance lease. Concurrent execution of
+  the *same* sandbox is prevented by the per-sandbox lease in section 7.2, not by a host lock.
+- Topology: one fixed root may host many trees; a machine may host several fixed roots; a
+  remote host is just another fixed root (it may run several trees and sandboxes). A local
+  application links to any number of peer applications and proxies: each peer exposes its
+  tree list, scores and nodes, and submits name `executor_tree_fp` explicitly.
+- The workspace migration (`data/workspace` -> `<fixed-root>/workspace`) is versioned:
+  pre-migration backup, migration marker, retry-safe move and rollback on failure; it is
+  covered by TC-DSK-072 and is a 6.0.0 gate. `workspace_root` reads the locator/receipt
+  (`operon/installation.py:299-325`); editing the installer alone remains a no-op for
+  capsules.
 - A capsule whose `SANDBOX_SCHEMA` is newer than the shell is refused with an explicit
   error; the shell never silently downgrades.
-- Uninstall removes `APP_ROOT` (launchers, `current`, `versions/`, and migration skeletons)
-  by default. It keeps `<install-parent>/workspace/`, `APP_ROOT/data/library/`,
-  `APP_ROOT/data/environments/` and `Operon-assets/` unless an explicit purge flag is passed;
-  environments are migrated out before any version tree is cleaned
-  (`installer/InstallEngine.cs:818` must run before `:796`, audit-code 2026-12-10 P1-6). Capsule receipts live inside the capsule, so uninstalling cannot
-  strand recovery metadata. F5 restore (`POST /api/v1/libraries/restore`) is a 6.0.0
-  requirement. Contract (M2.5): body `{library_id?, version?}`; 200
-  `{restored: true, library_id, version, base_zip_sha256}`; `library_not_found` 404,
-  `base_zip_missing` 409, `restore_failed` 500; the swap is atomic and never touches
-  environments; TC-DSK-082 turns green only through this route.
+- F5 restore (`POST /api/v1/libraries/restore`) is a 6.0.0 requirement. Contract (M2.5):
+  body `{library_id?, version?}`; 200 `{restored: true, library_id, version,
+  base_zip_sha256}`; `library_not_found` 404, `base_zip_missing` 409, `restore_failed` 500;
+  the swap is atomic and never touches environments; TC-DSK-082 turns green only through
+  this route.
 - Library release policy is decision D2 (section 22).
 
 ## 15. Operator library distribution
@@ -502,16 +592,30 @@ test-spec-*.md` must map to these ids (no second numbering, no invented cases).
 | CF-21 | Install from locked constraints; tampered manifest rejected | M1 |
 | CF-22 | Any runtime path that invokes `uv` or network installs | M1 |
 
-Each CF row's fixture asserts its **expected outcome** — a protocol error code
-(`protocol:<code>`) or an OS errno (`os:<errno>`, for example `os:ENOSPC`) — together with
-the no-partial-tree invariant; the row's milestone is the first that must pass it.
+Each CF row's fixture is `tests/fixtures/protocols/<CF-id>/fixture.json`; the fixture, not
+this prose, is the contract. It is a JSON object with:
+
+- `id` and `guard`: the CF id; `scenario`: the primary scenario name; `protocol`: the frozen
+  protocol the guard derives from; `milestone`: the first milestone that must pass it.
+- `expected`: the expected kind and code, encoded as `protocol:<code>` for a stable protocol
+  error (for example `protocol:manifest_replay`) or `os:<errno>` for an OS error (for example
+  `os:ENOSPC`). `assert_no_partial: true` requires that the failure leaves no partial tree.
+- optional `cases[]`: per-scenario entries `{id, protocol, expected, scenario}` for a CF that
+  covers several vectors (CF-18 and CF-22); the case-level `protocol` is the derived protocol
+  code named by `expected`, and the top-level fields describe the primary case.
 
 The fixture root is `tests/fixtures/protocols/<CF-id>/`, with `capsules/`, `keys/`,
-`archives/`, `environments/` and `hosts/` as subdirectories; the directory name is the CF id
-the fixture exercises, and each fixture is authored by the first milestone whose exit gate
-names that CF. A CF without a fixture is `not_run`, never `pass`. The fixture tree is an M1 deliverable
-and lands with the M1 implementation commit, not with the frozen-docs commit; until it is
-committed the corresponding gate rows stay `not_run`.
+`archives/`, `environments/` and `hosts/` as subdirectories (empty subdirectories carry a
+`.gitkeep`); the directory name is the CF id the fixture exercises, and each fixture is
+authored by the first milestone whose exit gate names that CF. A CF without a fixture is
+`not_run`, never `pass`. The fixture tree is committed: 14 CFs
+(CF-1/2/4/5/8/9/10/11/12/13/18/19/21/22) have a `fixture.json`; the remaining CFs land
+with their milestone commits.
+
+CF-18 is the worked example: its `cases` are `duplicate_key`
+(`protocol:manifest_duplicate_key`), `unknown_key` (`protocol:manifest_key_unknown`),
+`expired` (`protocol:manifest_expired`) and `replay` (`protocol:manifest_replay`), and
+`tests/test_assets_cf.py:213-271` exercises each against the real manifest verifier.
 
 The M1 gate runs the CF subset listed by the milestone table using the fixture in
 `tests/fixtures/protocols/`; each CF test asserts its exact error code, and asserts no
@@ -533,7 +637,7 @@ mapping is repeated in section 19.
 
 ## 19. Milestones
 
-**M0 freeze (no code).** Sign this document at revision 2.4 and the five protocols:
+**M0 freeze (no code).** Sign this document at revision 2.5 and the five protocols:
 CAPSULE-MANIFEST-v1, RECEIPT-STATE-v1, SLOT-ABI-v1, REMOTE-CAPSULE-v1,
 ASSET-MANIFEST-v1. Gate: all five signed; this file and the protocols agree (the audit
 checks the digests table, the plan format, the naming and the CF table); the release
@@ -541,7 +645,7 @@ branch has no pending schema change.
 
 **M1-0 gate (added 2.4).** `python3 scripts/check_protocol_status.py` must print PASS: the
 five protocol files, `docs/design/protocols/freeze.json` and `PROTOCOL-STATUS.md` agree on
-version 2.4 and on one sha256 per file. Any drift stops M1; the 2.2/2.4 mismatch in this
+version 2.5 and on one sha256 per file. Any drift stops M1; the 2.4/2.5 mismatch in this
 round is exactly what the gate prevents.
 
 **6.0.0 = M0 + M1 + M2 + M2.5.**
@@ -564,22 +668,22 @@ round is exactly what the gate prevents.
    (local), CF-13; executable nodes `tests/test_capsule_identity.py`, `tests/test_capsule_paths.py`,
    `tests/test_capsule_encoding.py`, `tests/test_capsule_inputs.py`, `tests/test_capsule_build.py`
    and `tests/test_archive_extraction.py` (green).
-3. **M2.5 desktop shell integration and installer.** "Upgrade success deletes the old
-   version tree" (TC-DSK-023), single-instance lease and multi-root topology (TC-DSK-075/076),
-   `POST /api/v1/libraries/restore`
-   (F5), `versions/<ver>-<sha12>` resolver alignment for the desktop shell, workspace sibling migration with
-   rollback, stock 5.12.67 non-destructive upgrade, `--keep-data` semantics, capability
-   registry entries for assets and restore. Gate: `TC-DSK-072`, `TC-DSK-075`, `TC-DSK-076`;
-   F1/F2/F3/F5 green via `python3 scripts/desktop_fault_harness.py --scenario f1,f2,f3,f5`
-   (harness committed with M2.5); REL-F2b on the stock-5.12.67 host via
-   `dotnet run --project tests/native_setup -c Release -- --upgrade-host <fresh-host-dir>` (non-destructive; success
-   deletes the replaced tree); `python3 -m pytest tests/test_stable_roots.py tests/test_libraries_restore.py -q`;
-   `python3 scripts/guard_api.py` PASS and `python3 scripts/guard_release.py` PASS.
-
-Milestone M2.5 is the 6.0.0 release gate: F1 installer killed mid-upgrade, F2 upgrade and
-rollback, F3 profile rebuild, F5 restore, and REL-F2b (stock 5.12.67 upgrade stays
-non-destructive). F4 remote execution and F6 are 6.1.0 gates and
-must be red, not silently skipped, at 6.0.0.
+3. **M2.5 desktop shell integration and installer.** Multi-tree layout and registry:
+   `<version>-<tree_fp>` names, `trees.json`, no delete on upgrade, retired trees runnable,
+   per-tree endpoints, uninstall keeps files, explicit `tree forget --delete`
+   (TC-DSK-043), tree topology cases TC-DSK-075/076 updated to multi-tree coexistence and
+   proxy selection, `POST /api/v1/libraries/restore` (F5), workspace migration with
+   rollback (TC-DSK-072), stock 5.12.67 non-destructive upgrade, `--keep-data` semantics,
+   capability registry entries for assets, trees and restore. Gate: `TC-DSK-072`,
+   `TC-DSK-075`, `TC-DSK-076`, F1/F2/F2b/F3/F5 green via
+   `python3 scripts/desktop_fault_harness.py --scenario f1,f2,f2b,f3,f5` (harness committed
+   with M2.5); REL-F2b is harness scenario `f2b` on the stock-5.12.67 host (non-destructive;
+   a successful upgrade retires rather than deletes the replaced tree). The native installer
+   suite runs as `dotnet run --project tests/native_setup -c Release -- <fresh-host-dir>`;
+   it proves promotion and upgrade lifecycle on synthetic `--upgrade-host` instances but has
+   no stock-5.12.67 case. `python3 -m pytest tests/test_stable_roots.py
+   tests/test_libraries_restore.py tests/test_receipt_chain.py -q`; `python3
+   scripts/guard_api.py` PASS and `python3 scripts/guard_release.py` PASS.
 
 **6.0.1 = M3 + M4.** M5 ships as 6.1.0.
 
@@ -666,3 +770,19 @@ must be red, not silently skipped, at 6.0.0.
   `v6.0.0` (7488644) is legacy and is never moved; the 6.0.0 release takes a new tag chosen by
   the owner, recorded in the release notes; after that,
   tags are immutable.
+
+- D19 Multi-tree layout (decided 2.5, owner-approved 2026-12-10): one fixed root holds a
+  registry of trees named `<APP_VERSION>-<tree_fp>`; installs and upgrades add trees and
+  never delete them; uninstall keeps files unless `tree forget --delete` is explicit.
+  Several trees may run on one host, each published at `run/<tree_fp>.json`. This replaces
+  the 2.4 single-instance rule; the per-sandbox lease (section 7.2) is the only mutual
+  exclusion.
+- D20 Owner/executor/proxy, receipts and queries (decided 2.5, owner-approved 2026-12-10):
+  the owner submits with `executor_tree_fp` (+ optional `node_id`); the executor uses its
+  own slots and interpreter; receipts are readable only by the executor, and the owner
+  receives signed `receipt_delta` + `slot_state` through the network manager, verifying the
+  executor signature and filtering by `origin`. `env_score` is a query-time answer to the
+  sandbox's environment requirement; `compute_score` is derived from the published headroom
+sample (free cpu/mem/concurrency at publish time, never a static node count);
+  capabilities. The pool is lazy and triggered only by application tasks (section 13.1);
+  it never executes tasks.

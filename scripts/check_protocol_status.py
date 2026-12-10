@@ -25,7 +25,7 @@ NAMES = [
     "REMOTE-CAPSULE-v1.md",
     "ASSET-MANIFEST-v1.md",
 ]
-VERSION = "2.4"
+VERSION = "2.5"
 APPROVAL = PROTOCOLS / f"APPROVAL-{VERSION}.json"
 
 

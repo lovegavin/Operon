@@ -1,29 +1,46 @@
 # RECEIPT-STATE-v1 (normative)
 
-Status: frozen at 2.4 (owner sign-off 2026-12-10, D6). Companion to CAPSULE-MANIFEST-v1.
+Status: frozen at 2.5 (owner sign-off 2026-12-10, D19/D20). Companion to CAPSULE-MANIFEST-v1.
 
 ## 1. Files
 
-- `.operon/receipt/events.log` — append-only JSONL, written only by the current holder.
-- `.operon/control.json` — written by the application only: `{cancel_requested, epoch,
-  reason, updated_at}`. Replaced atomically.
-- Outside the capsule, owned by the platform: `<workspace>/.studio/capsules/<id>/anchor.json`
-  `{capsule_id, epoch, head_seq, head_sha256, holder, updated_at}` and `identity.json`
-  (CAPSULE-MANIFEST-v1).
+- `<fixed-root>/workspace/sandboxes/<id>/receipts/events.log` — append-only JSONL, written
+  only by the executing tree, and **readable only by the executing tree**. The owner never
+  opens this file; it consumes signed `receipt_delta` messages from the executor's network
+  manager (REMOTE-CAPSULE-v1 §10).
+- `<fixed-root>/workspace/sandboxes/<id>/control.json` — written by the owning application
+  only: `{cancel_requested, epoch, reason, updated_at}`. Replaced atomically.
+- `<fixed-root>/workspace/sandboxes/<id>/anchor.json` `{capsule_id, epoch, head_seq,
+  head_sha256, holder, updated_at}` and `identity.json` (CAPSULE-MANIFEST-v1); same
+  directory. Executor public keys live in `<fixed-root>/trees.json`.
 
 ## 2. Line schema
 
 ```
-{v:1, seq, ts, epoch, executed_by, holder, step_id, attempt, state,
- input_sha256, output_sha256, tree_sha256, effect, prev_sha256, sha256}
+{v:1, seq, ts, epoch, origin, executor, node_id, executed_by, holder, step_id, attempt,
+ state, input_sha256, output_sha256, tree_sha256, effect, prev_sha256, sha256, signature}
 ```
 
-`sha256 = SHA256(JCS({v,seq,ts,epoch,executed_by,holder,step_id,attempt,state,input_sha256,
-output_sha256,tree_sha256,effect,prev_sha256}) || prev_sha256)`. `seq` starts at 1 and is
-contiguous; the first `prev_sha256` is 64 zeros. Missing digests are the empty string.
-`executed_by` names the app release and slot build that produced the step result (for a
-local step it equals `holder`); it is required on `run_started` and on every terminal step
-line, and may be empty on intermediate lines of the same holder.
+`sha256 = SHA256(JCS({v,seq,ts,epoch,origin,executor,node_id,executed_by,holder,step_id,
+attempt,state,input_sha256,output_sha256,tree_sha256,effect,prev_sha256}) || prev_sha256)`.
+`signature = base64(Ed25519(executor_private_key, JCS(the same line minus signature)))`;
+the key pair is generated at tree install and the public key is published in `trees.json`
+under the executor's `tree_fp`. `seq` starts at 1 and is contiguous; the first
+`prev_sha256` is 64 zeros. Missing digests are the empty string.
+
+`origin` is the owner `tree_fp` that submitted the sandbox; `executor` is the tree that
+executed it; `node_id` is the compute node chosen by the executor (empty for the
+whole-machine path). `executed_by` names the app release and slot build that produced the
+step result (the executor tree's own release/slot, never the owner's); it is required on
+`run_started` and on every terminal step line. `holder` is the executor tree's runtime id
+for the owning process.
+
+Reader rule (normative): the receipt file is read only by its `executor` tree. An owner
+tree consumes the executor's signed stream instead: it verifies `signature` against the
+executor's key in `trees.json`, keeps only lines whose `origin` equals its own `tree_fp`,
+and ignores other lines. A missing or invalid signature is `receipt_signature_invalid`; an
+executor absent from `trees.json` is `receipt_unknown_executor`; an owner that tries to
+open the file is `receipt_reader_not_executor`.
 
 ## 3. State table
 
@@ -67,17 +84,33 @@ re-executed automatically: resume returns `resume_unsafe_effect` and requires ex
   then `fsync(file)`; after a batch, `fsync(dir)`.
 - Before appending, the holder MUST perform the epoch CAS: re-read `anchor.json`; if
   `epoch != my_epoch` or `head_seq != last_seq` -> `receipt_epoch_conflict`, abort.
-- The application advances `anchor.json` after it acknowledges a line (local: on poll;
-  remote: on receipt merge). The anchor is the only truncation detector.
+- The executor advances `anchor.json` after it appends and fsyncs a line. The anchor is the
+  truncation detector for the file and is maintained by the executor only. The owner keeps
+  its own history state from the verified stream; it never writes this anchor.
+- The executor signs a line only after its `prev_sha256` and `sha256` are fixed; a line
+  written without a valid signature is invalid regardless of its position.
 - A reader ignores a trailing partial line; if `anchor.head_seq >` last parsed `seq`, the
   receipt is `receipt_truncated` and resume MUST use the anchor head only.
 
+## 4.1 Transport to the owner
+
+The executor's network manager sends `receipt_delta{origin, executor, node_id, from_seq,
+to_seq, events[]}` after each acknowledgement batch and `slot_state{tree_fp, sandbox_id,
+state, active, updated_at}` on occupancy changes. `events[]` contains the same signed lines
+the executor stored. The owner applies a delta only if the executor's signature verifies and
+`origin` equals its own `tree_fp`; it records the acknowledged `to_seq` as its history
+cursor. A reconnect resumes at the owner's cursor; the executor replays from its own store.
+The owner's run history records `sandbox_id`, `origin`, `executor`, `node_id`, started/ended
+times, final state and the last acknowledged `seq`.
+
 ## 5. Lease and fencing
 
-Leases are issued by the application, never by the holder:
-`{capsule_id, epoch, holder_id, issued_at, ttl_seconds, control_epoch}` persisted in
-`<workspace>/.studio/capsules/<id>/lease.json`. Takeover increments `epoch` (atomic
-replace under a lock file). Every line carries the epoch; readers MUST reject any line whose
+Leases are issued by the executor application, never by the holder process:
+`{capsule_id, epoch, holder_id, executor_tree_fp, issued_at, ttl_seconds, control_epoch}`
+persisted in `<fixed-root>/workspace/sandboxes/<id>/lease.json`. A lease is per sandbox,
+not per machine: different trees run different sandboxes concurrently. Takeover increments
+`epoch` (atomic replace under a lock file) and is only legal for an `interrupted` lease
+whose holder is gone. Every line carries the epoch; readers MUST reject any line whose
 epoch is lower than the anchor's epoch (`receipt_stale_epoch`). A restarted copy of the
 capsule therefore cannot append: its epoch is stale when a takeover happened, and its
 `head_seq` check fails when it did not.
@@ -100,11 +133,16 @@ the application writes `superseded` instead.
 ## 7. Errors
 
 `receipt_unauthenticated`, `receipt_truncated`, `receipt_epoch_conflict`,
-`receipt_stale_epoch`, `resume_unsafe_effect`, `lease_expired`, `state_transition_invalid`.
+`receipt_stale_epoch`, `receipt_signature_invalid`, `receipt_unknown_executor`,
+`receipt_origin_mismatch`, `resume_unsafe_effect`, `lease_expired`,
+`state_transition_invalid`.
 
 ## 8. Tests
 
-CF-14 (forged receipt), CF-15 (kill between effect_begin/committed), CF-16 (two writers,
-one stale epoch), CF-17 (process restart during a step: `dispatched` without `started`
-resumes; `started` without effect never resumes an `external` step), plus torn-line and
+CF-14 (forged receipt; also a valid line signed by a different executor key),
+CF-15 (kill between effect_begin/committed), CF-16 (two writers, one stale epoch),
+CF-17 (process restart during a step: `dispatched` without `started` resumes; `started`
+without effect never resumes an `external` step), CF-24 (executor-only readability: a tree
+other than the executor cannot read `events.log`; the owner applies a signed
+`receipt_delta`, filters `origin`, rejects a forged signature), plus torn-line and
 fsync-order tests per platform.

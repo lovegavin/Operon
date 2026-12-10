@@ -1,0 +1,21 @@
+{
+  "approval_ref": "owner approved the 2.5 multi-tree design revision in the 2026-12-10 conversation (D19/D20); this record is an attestation and carries no cryptographic signature",
+  "approved_at": "2026-12-10",
+  "approved_by": "owner",
+  "content_revision_note": "Revision 2.4 remains substantive: r7-r10 fixes add the architecture rules to sections 14/19, make F1-F6 authoritative in the desktop spec, align the two test specifications with the frozen protocols, and record D15 in section 22 and HANDOVER section 2. Hash list regenerated mechanically by the gate after this owner record.",
+  "decision": "approved",
+  "decisions": {
+    "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4+M5 increments; remote execution is a 6.1.0 gate (F4)"
+  },
+  "design_sha256": "5bae7f89e19227311a34e591d0bedbb6618e4ece0db2eaf0ee7b0405f7f725e3",
+  "protocols": {
+    "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
+    "CAPSULE-MANIFEST-v1.md": "3a023059cc1a39b5e82abffc0a4175ffb5645a95ee633d736c34dba80f38d868",
+    "RECEIPT-STATE-v1.md": "81290d772014b8c4938766f411e1fdea16b32a4ee38eed027bfedbdeaf2670d2",
+    "REMOTE-CAPSULE-v1.md": "5fa1ce3d3fa2af7d3b49e6e89d5d5dd20bb4b4e8b9990acb78aa801cc48e0e07",
+    "SLOT-ABI-v1.md": "9183f803b87c031fc55b83fb912bef10728e670d460306818df91d0651a5f978"
+  },
+  "recorded_at": "2026-12-10T14:01:50+08:00",
+  "revision": "2.5",
+  "schema": "operon.protocol-approval/1"
+}

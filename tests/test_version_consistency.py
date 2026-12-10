@@ -50,11 +50,11 @@ def test_protocols_are_frozen_at_one_version():
     assert len(protocols) == 5
     for path in protocols:
         head = _text(path)[:400]
-        assert "Status: frozen at 2.4" in head, path.name
+        assert "Status: frozen at 2.5" in head, path.name
     status = _text(STATUS)
-    assert "Freeze version: **2.4**" in status
+    assert "Freeze version: **2.5**" in status
     design_head = _text(DESIGN)[:600]
-    assert "Status: revision 2.4" in design_head
+    assert "Status: revision 2.5" in design_head
     assert "frozen as M0" in design_head
 
 
@@ -70,7 +70,7 @@ def test_version_script_also_guards_the_protocol_vector():
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "protocols consistent: 2.4 (5 frozen)" in result.stdout
+    assert "protocols consistent: 2.5 (5 frozen)" in result.stdout
 
 
 def test_strict_mode_verifies_freeze_hashes():

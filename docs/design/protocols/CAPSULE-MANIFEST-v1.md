@@ -1,6 +1,6 @@
 # CAPSULE-MANIFEST-v1 (normative)
 
-Status: frozen at 2.4 (owner sign-off 2026-12-10, D6). Normative language: MUST / MUST NOT / SHOULD.
+Status: frozen at 2.5 (owner sign-off 2026-12-10, D6). Normative language: MUST / MUST NOT / SHOULD.
 Scope: capsule identity, path grammar, canonical encoding and verification expectations.
 No implementation may start until this spec, RECEIPT-STATE-v1, SLOT-ABI-v1,
 REMOTE-CAPSULE-v1 and ASSET-MANIFEST-v1 are signed (design doc section 22).

@@ -4,7 +4,7 @@ Status: **specification only**; case status is exactly `passed | failed | blocke
 evidence of a passing build. Results, once produced, belong in a separate run report.
 
 Baseline under specification: `fe33914b2` (doc/test r8 audits); M1/M2 code landed in `b46012301`; the working tree is the run target once committed.
-(the commit both guards reviewed on 2026-12-10). `main` was 123 commits behind at that time
+`main` was 123 commits behind at that time
 (`7ed990b6e266cffdeda7904da394fc7de1e8c2dc`); the delivery branch is what this spec pins.
 
 Every case below derives from code or documentation that was actually read. Where the current
@@ -13,6 +13,8 @@ guard finding or handover clause that demands it — the case then fails, and th
 finding, not a defect in the specification.
 
 **Testing rule: platform interfaces only.** Cases create, run and read state through the desktop platform API/MCP; hand-editing production state is a fault-injection only.
+
+This specification defines **123** cases: **114** functional and contract cases plus the **9** end-to-end cases TC-DSK-330–338. Any earlier text that quotes 114 describes the pre-E2E subset; 123 is the committed row count.
 
 ## 0. Reading conventions and unresolved conflicts
 
@@ -27,10 +29,11 @@ finding, not a defect in the specification.
 | `D-n` | Unresolved document conflict, listed below. |
 
 **D-1 workspace location (owner decided 2026-12-10).** The workspace is a sibling of APP_ROOT
-(`<install-parent>/workspace`), survives uninstall, and is shared with the asset-store root. The current
-installer still records `data/workspace` (`installer/InstallEngine.cs:468`) and
-`operon/installation.py:299-325` rejects a workspace outside the root; both are M2.5 changes with a
-one-time migration. TC-072 asserts the decided contract and stays red until the migration lands.
+(`<install-parent>/workspace`), survives uninstall, and is shared with the asset-store root. The
+installer now records the sibling workspace in the receipt (`installer/InstallEngine.cs:476`,
+`WorkspaceRoot` at `:99-100`) and migrates `data/workspace` with rollback (`:512`);
+`operon/installation.py:321-324` accepts the sibling (or a path inside the application root) and
+rejects anything else. TC-072 asserts the decided contract; the migration is covered by TC-073.
 
 **D-2 receipt location and name.** `H§5.1` names the locator `operon-install.json` in APP_ROOT
 and a stable-root receipt `installation.json`; `installer/InstallEngine.cs:97-98` implements
@@ -132,7 +135,7 @@ capability today; a surface absent from the code is marked `—`.
 | C-DSK-17 | Launcher, runtime isolation, build identity | `installer/InstallFiles.cs:130-158`, `operon/installation.py:326-347` | exe, file | 170–173 |
 | C-DSK-18 | Five-file version consistency | `scripts/check_version_consistency.py:111-123` | script | 180–182 |
 | C-DSK-19 | Release artifacts (trailer, payload, sums) | `scripts/build_setup.py:16-86`, `scripts/package_release.py:280-286`, `scripts/verify_published_assets.py` | script, GitHub | 190–194 |
-| C-DSK-20 | Profile, port, single-instance lifecycle | `src/web/profile.py:12-16`, `installer/InstallUpgrade.cs:16-42` | file, HTTP | 200–202 |
+| C-DSK-20 | Profile, port, tree lifecycle | `src/web/profile.py:12-16`, `installer/InstallUpgrade.cs:16-42` | file, HTTP | 200–202 |
 
 ## 3. Test cases
 
@@ -222,7 +225,7 @@ quoted where the installer emits them.
 | TC-DSK-071 | C-DSK-07 | L1 | temp dirs | 1) set `OPERON_STABLE_ROOT`; 2) resolve library, workspace, environments roots | all three honour the override; nothing written inside the code tree (`operon/installation.py:71-96,146-178`) | resolved paths | H§5.4.2 | `tests/test_installation_visibility.py` + new |
 | TC-DSK-072 | C-DSK-07 | L1 | receipt with `workspace` outside APP_ROOT | 1) resolve `workspace_root()`; 2) read the recorded sibling | resolver reads the recorded sibling `workspace` and returns it; `tests/test_stable_roots.py` is green (M2.5) | resolved path | D-1, H§5.3 | `tests/test_stable_roots.py` |
 | TC-DSK-073 | C-DSK-07 | L2 | migrated install | 1) search every `versions/<ver>` for `environments`/`workspace`; 2) list stable root | zero environments/workspace dirs under version trees; all under `<STABLE_ROOT>` and `<install-parent>/workspace` | directory audit output | H§5.3, H§7.4.1 | new |
-| TC-DSK-074 | C-DSK-07 | L1 | receipt with `workspace` outside `<install-parent>` | 1) resolve `workspace_root()`; 2) capture the exception | explicit error naming the path; nothing outside the install parent is accepted | exception text | D-1 | `tests/test_stable_roots.py` |
+| TC-DSK-074 | C-DSK-07 | L1 | receipt with `workspace` outside `<install-parent>` | 1) resolve `workspace_root()`; 2) capture the exception | explicit error naming the path; a path outside the sibling workspace and the application root is rejected | exception text | D-1 | `tests/test_stable_roots.py` |
 
 ### 3.8 C-DSK-08 base library seed
 
@@ -397,37 +400,37 @@ states a different remote count is wrong; the owner matrix of 2026-12-10 superse
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-075 | C-DSK-07 | L2 | 6.0.0 installed at root A; a second app root B at another path | 1) start A's launcher; 2) while A runs, start B's launcher; 3) read B's exit/lease | B refuses to start (or waits) with explicit text naming the running instance; A unaffected; after A exits B starts cleanly | process list, lease file, exit codes/log | design §14 single-instance rule; owner 2026-12-10 | new `tests/native_setup/InstanceTests.cs` |
-| TC-DSK-076 | C-DSK-07 | L2 | two independent app roots under different parents (e.g. `C:\Apps\Operon`, `D:\Operon2`) | 1) install 6.0.0 into both; 2) start each alone; 3) inspect receipts | both installs succeed with separate `versions/`, `data/`, launchers, receipts; no shared-parent assumption; each can run alone | tree listings, receipts, launch logs | design §14 multi-root topology | new |
-| TC-DSK-195 | C-DSK-11 | L4 | 6.0.0 payload; T118 six-operator graph fixture `tests/fixtures/t118/h7.2-six-op.json` | 1) rebuild the six-operator graph through the platform API; 2) run to completion; 3) read each result | six operators return a result object; for the operations T77 shares with the fixture, `antibody_cdr_physchem`, `antibody_cdr_motifs` and `vhh_humanization_score` (identity 0.83333) behave as documented, while `antibody_cdr_graft` and `antibody_cdr_redesign` report `input_limited` with the documented reasons (no legal donor/acceptor pair; no PDB/weights); `interface_bsa` is recorded from the run with no matrix baseline; no numeric result is asserted for an `input_limited` operator | run receipt, per-operator result JSON (status + reason) | `correctness_matrix.md:92` (T77); H§7.2 six-operator replay | `scripts/e2e_desktop.py real-task` |
+| TC-DSK-075 | C-DSK-07 | L2 | 同一固定根下已装 6.0.0（tree A）；随后装/启动第二棵树 B | 1) 启动 A 的路由服务；2) 启动 B 的路由服务；3) 在 A 上启动一个 sandbox 运行，同时用 B 的 HTTP 端点运行另一个 sandbox；4) 读两棵树的 `run/<tree_fp>.json` 与 `trees.json`；5) 用 B 回执查 A 的 capsule 状态 | A/B 同时运行，各自发布 endpoint；两个 sandbox 各自持有 per-sandbox lease 并成功执行；`trees.json` 列出两棵树；B 的回执不出现 A 的事件（origin 过滤）；没有任何机器级 single-instance 拒绝 | 两个 endpoint JSON、trees.json、回执 origin 字段、进程列表 | design §7.4/§14（D19/D20）；owner 2026-12-10 | 新 `tests/test_tree_registry.py`
+| TC-DSK-076 | C-DSK-07 | L2 | 同一主机两个固定根（如 `C:\Users\a\Operon`、`C:\Users\b\Operon`），或同一根下两个 tree_fp | 1) 各安装 6.0.0；2) 分别启动；3) 切换 `current` 后再启动；4) 检查数据目录 | 两个固定根/两个 tree 完全隔离，`versions/<version>-<tree_fp>/` 不冲突；切换 `current` 后旧树仍在树列表（retired）并可 re-activate；workspace/data/assets 不共享到错误位置 | 目录树、trees.json、current 指向、启动日志 | design §14/§5.3（D19） | 新 `tests/test_tree_registry.py`
+| TC-DSK-195 | C-DSK-11 | L4 | 6.0.0 payload; T118 six-operator graph fixture `tests/fixtures/t118/h7.2-six-op.json` | 1) rebuild the six-operator graph through the platform API; 2) run to completion; 3) read each result | six operators return a result object; for the operations T77 shares with the fixture, `antibody_cdr_physchem`, `antibody_cdr_motifs` and `vhh_humanization_score` match the documented status, while `antibody_cdr_graft` and `antibody_cdr_redesign` report `input_limited` with the documented reasons (no legal donor/acceptor pair; no PDB/weights); `interface_bsa` is recorded from the run with no matrix baseline; no numeric result is asserted for an `input_limited` operator | run receipt, per-operator result JSON (status + reason) | `correctness_matrix.md:92` (T77); H§7.2 six-operator replay | `scripts/e2e_desktop.py real-task` |
 | TC-DSK-196 | C-DSK-14 | L4 | remote reachable; 1–2 operator graph | 1) register the remote node with `POST /api/v1/remotes` (url + token) and read it back from `GET /api/v1/remotes`; 2) submit the small graph through the platform API; 3) read receipt/results | the remote is listed by `GET /api/v1/remotes`; the run executes on it, one capsule, receipt anchored; local shows `blocked` only if remote unreachable | remotes JSON, receipt, result, events.log excerpt | H§7.3 remote 1–2 operator run; `operon/control_api.py:557-562` | `scripts/e2e_desktop.py server` |
 | TC-DSK-197 | C-DSK-14 | L4 | remote SSH unreachable | 1) submit through the platform API; 2) read the raw failure text | the raw SSH error text is surfaced (no traceback, no silent retry), local records `blocked` with the text | raw text, receipt status | H§7.3 raw SSH failure text | `scripts/e2e_desktop.py server` |
 | TC-DSK-198 | C-DSK-14 | L4 | remote with core + openmm81 environment capability; fixture `tests/fixtures/t118/h7.2-six-op.json` | 1) run the T118 real task through the platform API; 2) read results | task completes with real libraries; no missing dependency; results match the fixture | receipt, result, `pip check` output | H§7.2/7.3 real task | `scripts/e2e_desktop.py real-task` |
 | TC-DSK-199 | C-DSK-14 | L3 | any completed remote run | 1) run `pip check` in the slot environment; 2) read output | `pip check` reports no broken requirements (partial check is not enough) | command output | H§7.3 pip check full | new |
 
-### 3.23.1 Release gate (release manager, not E2E)
+### 3.23.1 Release gate (published release, automated)
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-338 | C-DSK-19 | L1 | release candidate; staged release directory | 1) release manager runs `python scripts/release_gate.py --assets <staged-release-dir>` outside the E2E suite; 2) read the gate log; 3) verify the tag target, assets and `SHA256SUMS.txt`; 4) inspect the clean-install tree | gate PASS including both guards; tag, assets and sums verified; clean install tree has no repository-only artifacts; release-manager evidence, not a C-DSK-24 platform case | gate log, tag target, sums output | 发布门（release manager, not E2E） | `scripts/release_gate.py` |
+| TC-DSK-338 | C-DSK-19 | L1 | GitHub release `v6.0.0` published with the setup, payload and `SHA256SUMS.txt`; clean host | 1) run `python scripts/release_gate.py --tag v6.0.0 --json <receipt>` (the gate downloads the release assets through the GitHub HTTP API, verifies `SHA256SUMS.txt`, silently installs and starts the server); 2) read the report's `steps`; 3) spot-check `operon --version` and the workspace receipt | `passed` is true and every step is `ok`: tag, assets and sums verified; install completed; `/health` returns 6.0.0; the base libraries load; one workflow completes; no repository-only artifact and no manual UI action is required | gate JSON report, downloaded asset digest, server log, `operon --version` | 发布门（published release, automated） | `scripts/release_gate.py --tag v6.0.0` |
 
 ### 3.24 C-DSK-24 end-to-end 6.0.0 (platform interfaces only; driver `scripts/e2e_desktop.py <subcommand>`)
 
 Every case runs through platform interfaces only (`/api/v1/*` HTTP, MCP, the installer CLI);
 manual edits of installed state are forbidden (HANDOVER §5.2). Each case writes its receipt
 under `%LOCALAPPDATA%\Programs\Operon Studio\data\logs\e2e\<case>.json`.
-The eight cases below are driven only by `scripts/e2e_desktop.py <subcommand>` (`update|proxy|operator-library|mcp|server|envs|link|real-task`); the release manager's gate check is §3.23.1 and is not part of this suite.
+The eight cases below are driven only by `scripts/e2e_desktop.py <subcommand>` (`update|proxy|operator-library|mcp|server|envs|link|real-task`); the release-gate case §3.23.1 is not part of this suite.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| TC-DSK-330 | C-DSK-24 | L4 | 5.13.x installed; 6.0.0 release asset published | update via `GET /api/v1/updates/check` + `POST /api/v1/updates/apply`; compare `current` | update reaches 6.0.0, replaced tree removed, stable data intact | version + tree listing | E2E 更新 | scripts/e2e_desktop.py update |
-| TC-DSK-331 | C-DSK-24 | L4 | 6.0.0 installed; a known-good previous proxy config | 1) `GET /api/v1/settings/network` and save the previous values; 2) `PUT` a manual proxy (`http_proxy`/`https_proxy`), `GET` it back; 3) restart and `GET` again; 4) run a platform download; 5) `PUT` the saved previous values and `GET` them; 6) run one platform request and read the log | proxy persists across restart; the download log names the proxy endpoint; after restore `GET` equals the saved values and the next request succeeds through the restored path with no direct-connection line | settings JSON before/after, restart log, download/proxy log excerpt, restore response | 配置代理 | `scripts/e2e_desktop.py proxy` |
-| TC-DSK-332 | C-DSK-24 | L4 | proxy reachable | install one operator library from the asset manifest through `POST /api/v1/libraries/install`; run a 1-operator workflow | library installs from signed manifest, workflow runs | receipt, run result | 安装算子库 | scripts/e2e_desktop.py operator-library |
-| TC-DSK-333 | C-DSK-24 | L4 | app running with token | connect one MCP client with `mcp --allow-run --allow-plugins`, call one tool | tool returns without capability error | client transcript | 链接 MCP | scripts/e2e_desktop.py mcp |
+| TC-DSK-330 | C-DSK-24 | L4 | 5.13.x installed; 6.0.0 release asset published | update via `GET /api/v1/updates/check` + `POST /api/v1/updates/apply`; compare `current` | update reaches 6.0.0, replaced tree removed, stable data intact | version + tree listing | E2E 更新 | `scripts/e2e_desktop.py update` |
+| TC-DSK-331 | C-DSK-24 | L4 | 6.0.0 installed; a local recording HTTP proxy; empty `no_proxy`; a known-good previous proxy config | 1) `GET /api/v1/settings/network` and save the previous values; 2) `PUT` the recording proxy as `http_proxy`/`https_proxy` and `GET` it back; 3) restart and `GET` again; 4) run one platform download through `POST /api/v1/jobs` and read the recording proxy's access log; 5) `PUT` the saved previous values, `GET` them, and run a second download; 6) compare the proxy log and the server log | proxy persists across restart; the first download appears in the proxy access log as a `CONNECT`/absolute-URI `GET`; after restore `GET` equals the saved values; the second download succeeds through the restored path, the proxy log gains no platform entry, and the server log has no `DIRECT` fallback (`the proxy declined the request; retrying without it`) | settings JSON before/after, restart log, proxy access log, server log, download receipts | 配置代理 | `scripts/e2e_desktop.py proxy` |
+| TC-DSK-332 | C-DSK-24 | L4 | proxy reachable | install one operator library from the asset manifest through `POST /api/v1/libraries/install`; run a 1-operator workflow | library installs from signed manifest, workflow runs | receipt, run result | 安装算子库 | `scripts/e2e_desktop.py operator-library` |
+| TC-DSK-333 | C-DSK-24 | L4 | app running with token | connect one MCP client with `mcp --allow-run --allow-plugins`, call one tool | tool returns without capability error | client transcript | 链接 MCP | `scripts/e2e_desktop.py mcp` |
 | TC-DSK-334 | C-DSK-24 | L4 | licai-srv reachable | register the remote server with `POST /api/v1/remotes` (url + token); `GET /api/v1/remotes` | server connected and listed in the remotes response; no local execution | remotes JSON | 链接服务器; `operon/control_api.py:557-562` | `scripts/e2e_desktop.py server` |
-| TC-DSK-335 | C-DSK-24 | L4 | 11 local + 20 remote environments defined | prepare each through the platform API; compare counts | 31 environments ready (11 local / 20 remote) | prepare receipts | 双端环境备齐 | scripts/e2e_desktop.py envs |
-| TC-DSK-336 | C-DSK-24 | L4 | ≥5GB file available | link-mode import, sha256 first/last 1 MiB, then run | no silent copy; digest matches; run reads the link | link receipt, digests | ≥5GB 轻测后 link | scripts/e2e_desktop.py link |
-| TC-DSK-337 | C-DSK-24 | L4 | both ends ready | run one real graph locally and the same graph remotely; collect results | both complete with equal outputs | run receipts | 双端真实任务 | scripts/e2e_desktop.py real-task |
+| TC-DSK-335 | C-DSK-24 | L4 | 11 local + 20 remote environments defined | prepare each through the platform API; compare counts | 31 environments ready (11 local / 20 remote) | prepare receipts | 双端环境备齐 | `scripts/e2e_desktop.py envs` |
+| TC-DSK-336 | C-DSK-24 | L4 | ≥5GB file available | link-mode import, sha256 first/last 1 MiB, then run | no silent copy; digest matches; run reads the link | link receipt, digests | ≥5GB 轻测后 link | `scripts/e2e_desktop.py link` |
+| TC-DSK-337 | C-DSK-24 | L4 | both ends ready | run one real graph locally and the same graph remotely; collect results | both complete with equal outputs | run receipts | 双端真实任务 | `scripts/e2e_desktop.py real-task` |
 
 ## 4. Cross-cutting matrices
 

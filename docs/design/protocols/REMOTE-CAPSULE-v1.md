@@ -1,6 +1,6 @@
 # REMOTE-CAPSULE-v1 (normative)
 
-Status: frozen at 2.4 (owner sign-off 2026-12-10, D6). Companion to CAPSULE-MANIFEST-v1, RECEIPT-STATE-v1, SLOT-ABI-v1 and ASSET-MANIFEST-v1.
+Status: frozen at 2.5 (owner sign-off 2026-12-10, D19/D20). Companion to CAPSULE-MANIFEST-v1, RECEIPT-STATE-v1, SLOT-ABI-v1 and ASSET-MANIFEST-v1.
 
 ## 1. Transports (both channels already exist; no new HTTP endpoints)
 
@@ -18,7 +18,12 @@ The capsule is an ordinary archive transferred as one or more resumable segments
 
 `capsule.accept` request: `{protocol_major, capsule_schema, slot_abi, required_sdk_sha256,
 app_version, capsule_id, plan_sha256, archive_sha256, size, entries, required_assets[],
-expires_at}`. The receiver must already hold a slot whose `sdk/` tree hash equals
+executor_tree_fp, node_id, expires_at}`. `executor_tree_fp` selects the executing tree
+explicitly (the receiver must be that tree); `node_id` selects a compute node on it or is
+empty for the whole-machine path. The executor answers with its own tree identity,
+`tree_fp`, `app_version`, `slot_abi`, `slot_version`, `sdk_sha256`, `env_score`,
+`compute_score` and the node list it published in `trees.json`; the owner never supplies
+slots or interpreters. The receiver must already hold a slot whose `sdk/` tree hash equals
 `required_sdk_sha256`; otherwise it answers `needs_slot` and never imports SDK code from the
 capsule.
 The receiver answers with a single-use token:
@@ -36,6 +41,29 @@ segment is stored; a second use is `accept_token_invalid`.
 Reservation: before the first segment the receiver reserves `size` bytes and the inode
 estimate in its quota ledger (persisted, swept by expiry). Over-quota ->
 `reservation_conflict`.
+
+### 2.1 Proxy execution and scores
+
+A call is a proxy execution when the submitting application (the owner) is not the
+executing tree. The owner fetches peer trees through the platform API (tree list with
+`tree_fp`, `app_version`, `env_score`, `compute_score`, `nodes`) and submits
+`capsule.accept` naming `executor_tree_fp` and optional `node_id`; the executor uses its
+own slots, interpreter and asset store, never the owner's. When the owner does not name an
+executor, it applies the order in design section 7.4 (highest `compute_score`, then
+`env_score`, then most recent success).
+
+`env_score` is `100 * ready/target` environments of that tree (0 when target is 0);
+`compute_score` is the highest single-node headroom or the whole-machine headroom, 0–100,
+computed from free CPU/memory/disk against the sandbox's declared needs. Scores are
+published with the tree heartbeat and are advisory: the executor re-checks capacity
+before accepting and answers `reservation_conflict` when the node is full.
+
+Receipts produced by the executor carry `origin` = owner tree_fp, `executor` = executor
+tree_fp, optional `node_id`, and the executor's signature; the owner filters by its own
+`origin` and verifies the signature (RECEIPT-STATE-v1 section 2). The pool is an admission
+service only: it validates capsules, schedules downloads/extraction through the executor,
+allocates slots/queues, and serves status; it never executes tasks and its interpreter runs
+management logic only.
 
 ## 3. ADAPTIVE-TRANSFER-v1
 
@@ -106,3 +134,19 @@ negotiated set is returned and recorded.
 `extraction_limit`, `capsule_path_rejected`, `capsule_identity_mismatch`,
 `capsule_content_violation`, `needs_slot`, `needs_assets`,
 `holder_lost`, `cancel_unsupported`.
+
+## 10. Owner/executor queries and receipt transport
+
+`env_score_query{requirement:{platforms[], interpreters[], dependencies[], resources[]}}`
+-> `env_score_answer{tree_fp, env_score, missing[], computed_at}`. The executor computes the
+answer from its own asset store at query time; the owner never caches it and never treats a
+stale answer as a capability.
+
+`receipt_delta{origin, executor, node_id, from_seq, to_seq, events[], slot_state}` is pushed
+by the executor after each acknowledged batch; `slot_state{tree_fp, sandbox_id, state,
+active, updated_at}` is pushed on occupancy changes. The owner verifies `signature` on every
+event, keeps only `origin == owner.tree_fp`, records `to_seq` as its history cursor and
+never reads the executor's receipt file.
+
+Errors: `env_score_unsupported` (the candidate cannot evaluate the requirement),
+`receipt_reader_not_executor`, and the errors of section 9.
