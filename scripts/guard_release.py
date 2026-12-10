@@ -40,8 +40,8 @@ def native_evidence():
     path = ROOT / "tests" / "native_setup" / "last-run.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    except (OSError, ValueError) as exc:
+        return "native evidence missing or unreadable: " + str(exc)
     if data.get("output") != "PASS: 106 native installer checks":
         return None
     digest = hashlib.sha256()
@@ -72,7 +72,7 @@ def native_setup():
 
 def main() -> int:
     problems = []
-    version = run("check_version_consistency.py")
+    version = run("check_version_consistency.py", "--strict")
     if version.returncode != 0:
         problems.append("check_version_consistency failed: " + version.stdout.strip())
     protocol = run("check_protocol_status.py")
