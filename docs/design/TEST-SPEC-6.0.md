@@ -14,7 +14,7 @@
 | E2E | `tests/e2e/` | `pytest -q tests/e2e` | 桌面壳 + HTTP + MCP 三条路径 |
 | 跨机 | 手工或 CI 两台 | `pytest tests/test_remote*.py`（`operon remote` 子命令 M5 前不存在） | SSH 装树/升级/删树全绿 |
 
-基线（2026-12-11 实测）：单元 146 passed、native 106、guard 133；E2E 未运行；`check_protocol_status.py` FAIL（已知，见 §5）。
+基线（2026-12-11 实测）：单元 146 passed、native 106、guard 133；E2E 未运行；`check_protocol_status.py` PASS 2.5（重签后）。
 
 ## 2. 夹具
 
@@ -177,7 +177,6 @@
 
 ## 6. 已知红项与处理
 
-- `check_protocol_status.py` FAIL：被保护设计文件摘要漂移（`docs/audits/AUDIT-6.0-2026-12-11.md` §0）。
-  处理：owner 更新 `APPROVAL-2.5.json` 的 `design_sha256` 并重签，再 `--write`。在此之前 M0 不宣称通过。
+- `check_protocol_status.py`：已于 2026-12-11 重签 PASS 2.5（`APPROVAL-2.5.json` 更新 `design_sha256` + `freeze.json` 刷新）。2.6 内容变更仍须按签署流程另行签署。
 - E2E 未运行：桌面壳依赖构建产物；先跑 `tests/e2e --collect-only` 确认收集，再由 M2.5 补齐。
 - 禁止用"文档写了"代替"测试通过"；每个 CF 项在测试里有唯一可追溯的用例名。
