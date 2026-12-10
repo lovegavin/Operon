@@ -1,4 +1,6 @@
-# Operon 6.0.0 产品技术报告（算子库与应用全细节）
+# Operon 6.0.0 产品技术报告
+
+> 汇总入口：`docs/OPERON_TECH_REPORT.md`（技术主文档）。本文只做产品化表述，规范以设计/协议为准。（算子库与应用全细节）
 
 日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：审批提交与设计提交由门禁按当前 HEAD 实时校验）· 代码基线：本轮 2.5 内容提交（多树并发、per-tree 租约、卸载只删调用树、provider 版本模型）
 方法：算子库与应用的每个数量、路径、字段都用命令在当前 checkout 实测；没有实测的能力（例如真实双端 E2E、远端安装）在文中明确标为“未验证”，不把设计目标写成已实现。
@@ -778,7 +780,7 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 | 协议冻结 | `python3 scripts/check_protocol_status.py` | PASS 2.5（approval/design 双提交） |
 | 版本一致性 | `python3 scripts/check_version_consistency.py --strict` | 6.0.0 / 2.5 / 五哈希 / 槽集合 |
 | 单元/契约 | `python3 -m pytest tests/test_assets_*.py tests/test_capsule_*.py tests/test_receipt_chain.py tests/test_scheduling.py tests/test_tree_registry.py tests/test_pool_runtime.py -q` | 目标套件全绿 |
-| 安装器 | `dotnet run --project tests/native_setup -c Release -- <fresh-dir>` | PASS 106（`tests/native_setup/last-run.json`，installer_sha256 `5d6402e9…`，2026-12-10T08:29Z） |
+| 安装器 | `dotnet run --project tests/native_setup -c Release -- <fresh-dir>` | PASS 106（`tests/native_setup/last-run.json`，installer_sha256 `fdef5280…`，2026-12-10T08:29Z） |
 | 安装冒烟 | 启动 desktop shell + `/api/v1/version` | 200 / 6.0.0 |
 | E2E | 9 例 TC-DSK-330..338（§3.24 的 8 例 + §3.23.1 的 TC-DSK-338） | 驱动未实现，全部 `not_run`；仅本机平台接口取证 |
 | Guard | `guard_api.py` / `guard_adversarial.py` / `guard_release.py` | 前两者 PASS；release 需 approval 已提交 |
