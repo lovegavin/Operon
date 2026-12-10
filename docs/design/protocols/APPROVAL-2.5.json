@@ -5,17 +5,19 @@
   "content_revision_note": "Revision 2.4 remains substantive: r7-r10 fixes add the architecture rules to sections 14/19, make F1-F6 authoritative in the desktop spec, align the two test specifications with the frozen protocols, and record D15 in section 22 and HANDOVER section 2. Hash list regenerated mechanically by the gate after this owner record.",
   "decision": "approved",
   "decisions": {
-    "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4+M5 increments; remote execution is a 6.1.0 gate (F4)"
+    "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4+M5 increments; remote execution is a 6.1.0 gate (F4)",
+    "D19": "multi-tree fixed root; versions never deleted; uninstall keeps files",
+    "D20": "owner/executor split; executor-local receipts verified by owner over the network; env score is a query; compute score is momentary headroom"
   },
-  "design_sha256": "b7241f9e915bdd3aa07df11eaaa048e980a8c39cb484937f2877cb18cdb59e71",
+  "design_sha256": "50f6fefc8e281254e5413d77cef705c26737a4c1e257989e7d5aee9cab04139a",
   "protocols": {
+    "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
     "CAPSULE-MANIFEST-v1.md": "3a023059cc1a39b5e82abffc0a4175ffb5645a95ee633d736c34dba80f38d868",
     "RECEIPT-STATE-v1.md": "3ed6b4c385c77071a69f241eecc49abc4d56d7b9905bb68cfed61f24a358546a",
-    "SLOT-ABI-v1.md": "9183f803b87c031fc55b83fb912bef10728e670d460306818df91d0651a5f978",
     "REMOTE-CAPSULE-v1.md": "b19dde8dfa5770f519e69b4f5620aec1943a9843d355cb90dca10c3eac15557f",
-    "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f"
+    "SLOT-ABI-v1.md": "9183f803b87c031fc55b83fb912bef10728e670d460306818df91d0651a5f978"
   },
-  "recorded_at": "2026-12-10T14:20:00+08:00",
+  "recorded_at": "2026-12-10T14:33:26+08:00",
   "revision": "2.5",
   "schema": "operon.protocol-approval/1"
 }
