@@ -99,13 +99,19 @@ their child listing entry (`d:<count>`), and the sort is byte-wise on the NFC-en
  graph_sha256, steps:[{step_id, operator, operator_sha256, params_sha256,
  inputs_sha256, effects:"pure"|"idempotent"|"external"}],
  slots:[{slot_abi, min_slot_version, platform}], sdk:{required_sdk_sha256},
- environment_lock_sha256}
+ environment_lock_sha256,
+ required_slots:[{slot_abi, min_slot_version, platform}],
+ required_dependencies:["<dependency id>"], required_resources:["<resource id>"]}
 ```
 
 `effects` is declared by the operator catalogue and copied here at build time; the receipt
 machine (RECEIPT-STATE-v1) uses it. `required_sdk_sha256` is a requirement, not a shipped
 tree: the receiver must present a slot whose `sdk/` tree hash equals it, otherwise
-`needs_slot`.
+`needs_slot`. `required_slots`, `required_dependencies` and `required_resources` are the
+capsule's declared requirements (D22): build derives them from the slots argument and
+`environment.lock.json`; admission validates them at submission time and rejects with
+`needs_slot` / `dependency_not_available` / `resource_unavailable`. They are declarations,
+not evidence of the executor's installation: sandbox init never validates them.
 
 ## 8. Test vectors (required in `tests/fixtures/protocols/`)
 

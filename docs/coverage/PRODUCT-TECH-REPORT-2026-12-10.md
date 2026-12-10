@@ -759,7 +759,7 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 `admission.py`(366)。桌面壳 C# 13 个文件、`src/web` 32 个（11,832 行）、`frontend/src` 117 个源文件（68 tsx + 49 ts）
 （React 19 + Vite 7 + Tailwind 4 + XYFlow），`frontend` 46 个测试。
 
-对外面：`/api/v1` 133 条声明路由；MCP 151 工具；CLI 47 个子命令；算子索引 1,073 个算子、
+对外面：`/api/v1` 133 条声明路由；MCP 151 工具；CLI 32 个可见子命令（另含隐藏 `tree`）；算子索引 1,073 个算子、
 43 个分类（Statistics 277、Machine Learning 255、Omics 93、Structure 60…）；Reader 索引
 108 个；路线模板 79 个；内置环境 20 个；随包算子包 7 个。
 

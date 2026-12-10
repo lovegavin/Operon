@@ -193,3 +193,27 @@ def test_t118_h72_six_operator_plan_fixture(tmp_path):
 
     second = _stage_plan(tmp_path / "capsule-again", spec)
     assert first["plan_sha256"] == second["plan_sha256"]
+
+
+def test_build_manifest_declares_required_requirements(tmp_path):
+    from operon.capsule.build import build_manifest
+
+    manifest = build_manifest(
+        graph_sha256="a" * 64,
+        steps=[{"step_id": "s1", "operator": "pkg", "operator_sha256": "b" * 64,
+                "params_sha256": "c" * 64, "inputs_sha256": "d" * 64,
+                "effects": "pure"}],
+        slots=[{"slot_abi": 1, "min_slot_version": 1, "platform": "linux-x86_64"}],
+        sdk_sha256="e" * 64,
+        environment_lock_sha256="f" * 64,
+        created_by="test",
+        tool_version="6.0.0",
+        created_at="2026-01-01T00:00:00+00:00",
+        required_dependencies=["dep-a"],
+        required_resources=["res-a"],
+    )
+    assert manifest["required_slots"] == [
+        {"slot_abi": 1, "min_slot_version": 1, "platform": "linux-x86_64"}
+    ]
+    assert manifest["required_dependencies"] == ["dep-a"]
+    assert manifest["required_resources"] == ["res-a"]

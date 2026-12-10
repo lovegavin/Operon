@@ -6,7 +6,7 @@ Status: frozen at 2.5 (owner sign-off 2026-12-10, D19/D20). Companion to CAPSULE
 
 - `<executor tree>/data/history/runs/<run_id>/events.log` — append-only JSONL, written
   only by the executing tree, and **readable only by the executing tree**. The owner never
-  opens this file; it consumes signed `receipt_delta` messages from the executor's network
+  polls this file through the executor's HTTP surface; it never receives an unsolicited
   manager (REMOTE-CAPSULE-v1 §10).
 - `<fixed-root>/workspace/sandboxes/<id>/.operon/control.json` — written by the owning application
   only: `{cancel_requested, epoch, reason, updated_at}`. Replaced atomically.
@@ -97,8 +97,9 @@ re-executed automatically: resume returns `resume_unsafe_effect` and requires ex
 
 ## 4.1 Transport to the owner
 
-The executor's network manager sends `receipt_delta{origin, executor, node_id, from_seq,
-to_seq, events[]}` (only this sandbox's lines) after each acknowledgement batch; there is no slot-state stream. The same delta is the only occupancy signal; there is no separate `slot_state` message. `events[]` contains the same signed lines
+The owner issues `GET /api/v1/receipts/{run_id}?since_seq=<n>` and the executor answers
+`receipt_delta{origin, executor, node_id, from_seq, to_seq, events[]}` (only this sandbox's lines) from
+n+1; the executor never pushes and never calls back; there is no slot-state stream. The same delta is the only occupancy signal; there is no separate `slot_state` message. `events[]` contains the same signed lines
 the executor stored. The owner applies a delta only if the executor's signature verifies and
 `origin` equals its own `tree_fp`; it records the acknowledged `to_seq` as its history
 cursor. A reconnect resumes at the owner's cursor; the executor replays from its own store.

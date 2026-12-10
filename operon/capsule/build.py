@@ -39,7 +39,8 @@ def _write_slice(base: Path, mapping: dict) -> None:
 
 def build_manifest(*, graph_sha256: str, steps, slots, sdk_sha256: str,
                    environment_lock_sha256: str, created_by: str,
-                   tool_version: str, created_at: str | None = None) -> dict:
+                   tool_version: str, created_at: str | None = None,
+                   required_dependencies=None, required_resources=None) -> dict:
     """Assemble the manifest object; no digest of the manifest itself appears."""
     created_at = created_at or datetime.datetime.now(datetime.timezone.utc).isoformat()
     manifest = {
@@ -54,6 +55,11 @@ def build_manifest(*, graph_sha256: str, steps, slots, sdk_sha256: str,
         "slots": list(slots),
         "sdk": {"required_sdk_sha256": sdk_sha256},
         "environment_lock_sha256": environment_lock_sha256,
+        # D22: the capsule declares what admission must validate; the values are
+        # derived from the graph/lock, never from the executor's installation.
+        "required_slots": [dict(slot) for slot in slots],
+        "required_dependencies": list(required_dependencies or []),
+        "required_resources": list(required_resources or []),
     }
     return manifest
 
@@ -140,12 +146,27 @@ def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dic
             "effects": step.get("effects", "pure"),
         })
 
+    lock_dependencies = environment_lock.get("dependencies") or []
+    if isinstance(lock_dependencies, dict):
+        lock_dependencies = list(lock_dependencies)
+    required_dependencies = sorted(
+        {str(dep.get("id") if isinstance(dep, dict) else dep) for dep in lock_dependencies}
+    ) if lock_dependencies else []
+    lock_resources = environment_lock.get("resources") or []
+    if isinstance(lock_resources, dict):
+        lock_resources = list(lock_resources)
+    required_resources = sorted(
+        {str(res.get("id") if isinstance(res, dict) else res) for res in lock_resources}
+    ) if lock_resources else []
+
     manifest = build_manifest(
         graph_sha256=__import__("hashlib").sha256(graph_bytes).hexdigest(),
         steps=resolved_steps,
         slots=slots,
         sdk_sha256=sdk_sha256,
         environment_lock_sha256=__import__("hashlib").sha256(lock_bytes).hexdigest(),
+        required_dependencies=required_dependencies,
+        required_resources=required_resources,
         created_by=created_by,
         tool_version=tool_version,
         created_at=created_at,

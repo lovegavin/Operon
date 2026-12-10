@@ -192,9 +192,10 @@ receipt file; the shared root only carries data that must outlive one tree.
 it locally or dispatch it to another tree (`executor = tree B`) — same fixed root, another
 fixed root on the host, or a remote fixed root. The wire is the ordinary authenticated
 `/api/v1` HTTP surface plus the REMOTE-CAPSULE protocol: capability/score queries, capsule
-transfer, `execution.start`, `receipt_delta`, cancel and resume. No slot-state list is
+transfer, `execution.start`, cancel and resume, plus the owner-driven receipt poll
+(`GET /api/v1/receipts/{run_id}?since_seq=`). No slot-state list is
 writes its own `events.log`; the owner never reads that file. The owner receives signed
-`receipt_delta` frames, verifies the executor's key and the chain, keeps only events whose
+fetched receipt batches, verifies the executor's key and the chain, keeps only events whose
 `origin` is its own and projects the merged stream into its run history; there is no
 history. Every frame carries `origin`, `executor`, optional `node_id` and `signature`; the
 only shared, read-only cross-tree data is the pool's environment state/logs and the
@@ -580,7 +581,8 @@ A tree may execute a sandbox for another tree (proxy execution):
    capsule (`needs_slot`, `needs_assets`, `incompatible` as in section 13) using its own
    slots and interpreters; the owner never supplies them.
 3. The executor writes receipts with `origin=B.tree_fp`, `executor=its own tree_fp`, and
-   ships signed `receipt_delta` (this sandbox only) to the owner's network manager.
+   serves signed receipt batches (this sandbox only) to the owner's poll; it never
+   opens a connection to the owner.
    B verifies the executor signature, keeps only `origin == B.tree_fp`, and applies the
    state; the receipt file itself is read by the executor only. A malformed or forged line
    is rejected and surfaced.
@@ -921,7 +923,7 @@ sandbox-filtered deltas over the network.
 - D20 Owner/executor/proxy, receipts and queries (decided 2.5, owner-approved 2026-12-10):
   the owner submits with `executor_tree_fp` (+ optional `node_id`); the executor uses its
   own slots and interpreter; receipts are readable only by the executor, and the owner
-  receives the signed `receipt_delta` (this sandbox only) through the network manager, verifying the
+  polls the signed receipt batches (this sandbox only), verifying the
   executor signature and filtering by `origin`. `env_score` is a query-time answer to the
   sandbox's environment requirement; `compute_score` is derived from the published headroom
 sample (free cpu/mem/concurrency at publish time, never a static node count);
@@ -936,11 +938,15 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   dependency or resource is usable in this fixed root (returning the missing entries). The
   broker never executes tasks.
 
-- D21a The boundary of a connection is defined by verbs: owner to executor uses `GET`
-  (queries) and `POST` (pool actions and run control); executor to owner uses `POST` only
-  (receipts, run events, artifacts, errors, heartbeat), with `GET` rejected as 405. The
-  transport is still bidirectional (the callbacks must reach the owner); authority is not.
-  Closing the session revokes both directions.
+- D21a The channel is owner-driven: the owner uses `GET` (queries, receipt polling,
+  artifact fetch) and `POST` (pool actions and run control) on the executor; the executor
+  never initiates a connection to the owner, so its "POST" exists only as the response to an
+  owner `GET`. The owner records every run it starts in its own history with `origin` = its
+  own tree (the owner is the initiator), polls `GET /api/v1/receipts/{run_id}?since_seq=` to
+  ingest signed events and show progress, and treats a quiet poll as the liveness signal; the
+  executor marks a run orphaned after the poll TTL. There are no executor callbacks, no
+  heartbeat push and no `receipt_delta` push. Closing the session stops polling and revokes
+  the run.
 
 - D22 Packages, capsules and admission (decided 2.5, owner-approved 2026-12-10; versioning
   amended by D23): a *provider* is a publishing unit with a unique name; operator ids are
@@ -970,6 +976,10 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   libraries are checked against the capsule/workflow requirements and every missing
   `provider/operator/version` is reported by name.
 
+- D25 Receipt pull (decided 2.5, owner-approved 2026-12-10): every received event is
+  fetched by an owner `GET /api/v1/receipts/{run_id}?since_seq=`; the executor never calls
+  back. Owner-started runs are recorded in the owner's history as initiator so the channel
+  itself is observable and progress is shown from the owner's record.
 - D24 Single running state (decided 2.5, owner-approved 2026-12-10): every installation,
   on any machine and at any path, runs the same application and the same state machine;
   there is no owner build, executor build or role flag. Capabilities are host facts
