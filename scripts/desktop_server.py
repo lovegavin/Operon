@@ -177,8 +177,15 @@ def _keep_children_in_job():
 
 def main():
     from operon.installation_maintenance import prune_versions, require_idle
+    from operon.run_lease import HostInstanceRunning, acquire as acquire_host_lease
     _keep_children_in_job()
     require_idle()
+    try:
+        host_lease = acquire_host_lease(INSTALLATION_ROOT, tree_fp=os.environ.get('OPERON_TREE_FP'))
+    except HostInstanceRunning:
+        startup_error('同一台机器上已有 Operon 实例在运行；关闭该实例后再启动。', 'host_instance_running')
+        raise SystemExit(3)
+
     try:
         removed = prune_versions()
     except Exception as error:  # cleanup must never block the backend
