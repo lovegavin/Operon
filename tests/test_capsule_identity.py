@@ -61,6 +61,26 @@ def test_identity_mismatch_is_rejected(tmp_path):
     assert info.value.code == "capsule_identity_mismatch"
 
 
+def test_default_build_writes_identity_outside_capsule(tmp_path):
+    built = _stage(tmp_path)
+    record = tmp_path / ".studio" / "capsules" / built["capsule_id"] / "identity.json"
+    assert record.is_file()
+    verified = verify_capsule(str(tmp_path / "capsule"),
+                              expected_plan_sha256=built["plan_sha256"])
+    assert verified["identity"]["capsule_id"] == built["capsule_id"]
+
+
+def test_missing_step_digest_is_rejected(tmp_path):
+    built = _stage(tmp_path)
+    manifest = _manifest(tmp_path)
+    del manifest["steps"][0]["inputs_sha256"]
+    path = tmp_path / "capsule" / "manifest.json"
+    path.write_bytes(json.dumps(manifest, sort_keys=True).encode("utf-8"))
+    with pytest.raises(CapsuleError) as info:
+        verify_step(str(tmp_path / "capsule"), manifest, "s1", node="n1")
+    assert info.value.code == "capsule_identity_mismatch"
+
+
 def test_step_digests_are_never_empty(tmp_path):
     built = _stage(tmp_path, params={})
     manifest = _manifest(tmp_path)
@@ -77,4 +97,4 @@ def test_verify_step_recomputes_digests(tmp_path):
     params.write_bytes(b'{"x": 2}')
     with pytest.raises(CapsuleError) as info:
         verify_step(str(tmp_path / "capsule"), manifest, "s1", node="n1")
-    assert info.value.code == "capsule_content_violation"
+    assert info.value.code == "capsule_identity_mismatch"

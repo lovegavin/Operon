@@ -31,6 +31,25 @@ def test_release_scripts_invoke_both_guards():
     release = (SCRIPTS / "release_gate.py").read_text(encoding="utf-8")
     assert "guard_api" in release and "guard_release" in release, "release_gate must run both guards"
 
+def test_guard_api_fails_when_a_required_route_is_missing(tmp_path):
+    """A guard that cannot fail is not a guard (r11 code audit P1-4)."""
+    root = tmp_path / "tree"
+    (root / "operon").mkdir(parents=True)
+    (root / "tests").mkdir()
+    (root / "tests" / "test_libraries_restore.py").write_text("", encoding="utf-8")
+    (root / "operon" / "control_api.py").write_text(
+        "def app():\n"
+        "    pass\n"
+    )
+    import os
+
+    env = dict(os.environ, OPERON_GUARD_ROOT=str(root))
+    result = subprocess.run([sys.executable, str(SCRIPTS / "guard_api.py")],
+                            cwd=ROOT, capture_output=True, text=True, timeout=120, env=env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "is not a declared route" in result.stdout
+
+
 def test_guards_contain_real_check_evidence():
     """Gutting a guard down to `sys.exit(0)` must make this test fail.
 

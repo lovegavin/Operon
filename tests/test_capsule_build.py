@@ -23,6 +23,12 @@ def _spec(guard):
     return json.loads((PROTOCOLS / guard / "fixture.json").read_text(encoding="utf-8"))
 
 
+def _expected_code(fixture):
+    expected = fixture["expected"]
+    assert isinstance(expected, str) and expected.startswith("protocol:"), expected
+    return expected.split(":", 1)[1]
+
+
 def _stage(tmp_path, **overrides):
     params = {
         "graph": {"nodes": [{"id": "n1"}], "edges": []},
@@ -116,7 +122,7 @@ def test_cf1_modified_plan_tree_breaks_identity(guard, tmp_path):
     (tmp_path / "capsule" / "params" / "s1" / "params.json").write_bytes(b'{"x": 2}')
     with pytest.raises(CapsuleError) as info:
         verify_capsule(str(tmp_path / "capsule"), identity_path=str(identity))
-    assert info.value.code == fixture["expected"]["code"]
+    assert info.value.code == _expected_code(fixture)
 
 
 @pytest.mark.parametrize("guard", ["CF-13"])
@@ -132,7 +138,7 @@ def test_cf13_forged_identity_is_rejected(guard, tmp_path):
             expected_plan_sha256=built["plan_sha256"],
             identity_path=str(forged),
         )
-    assert info.value.code == fixture["expected"]["code"]
+    assert info.value.code == _expected_code(fixture)
 
 
 @pytest.mark.parametrize("guard", ["CF-4"])
@@ -155,17 +161,17 @@ def test_cf4_archive_traversal_and_symlink_are_rejected(guard, tmp_path):
 
     with pytest.raises(ContractError) as info:
         extract_locked(archives / "symlink.tar", extracted, format="tar", maximum=1024)
-    assert info.value.code == fixture["expected"]["code"]
+    assert info.value.code == _expected_code(fixture)
 
     with pytest.raises(CapsuleError) as info:
         validate_relative("../escape")
-    assert info.value.code == fixture["expected"]["code"]
+    assert info.value.code == _expected_code(fixture)
 
     source = tmp_path / "source.bin"
     source.write_bytes(b"payload")
     with pytest.raises(CapsuleError) as info:
         migrate_inputs({"n1": {"../escape": str(source)}}, dest=str(tmp_path / "inputs"))
-    assert info.value.code == fixture["expected"]["code"]
+    assert info.value.code == _expected_code(fixture)
 
 
 def test_t118_h72_six_operator_plan_fixture(tmp_path):

@@ -21,6 +21,17 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _default_link_roots(node_sources):
+    """Return the common parent of all input files (design section 8)."""
+    parents = set()
+    for sources in node_sources.values():
+        for source in sources.values():
+            parents.add(os.path.dirname(source))
+    if not parents:
+        return []
+    return [os.path.realpath(os.path.commonpath([os.path.abspath(p) for p in sorted(parents)]))]
+
+
 def migrate_inputs(node_sources: dict, *, dest: str, link_mode: bool = False,
                    link_roots=()) -> dict:
     """Copy node inputs into ``dest`` and return the inputs.json mapping.
@@ -32,6 +43,8 @@ def migrate_inputs(node_sources: dict, *, dest: str, link_mode: bool = False,
     root = Path(dest)
     root.mkdir(parents=True, exist_ok=True)
     allowed_roots = [os.path.realpath(path) for path in link_roots]
+    if not allowed_roots:
+        allowed_roots = _default_link_roots(node_sources)
     result = {}
     for node, sources in sorted(node_sources.items()):
         node_dir = root / node
@@ -48,7 +61,7 @@ def migrate_inputs(node_sources: dict, *, dest: str, link_mode: bool = False,
                 # Symlinks are resolved by content (design section 8): the capsule
                 # stores bytes, never the host path, so it stays portable.
                 resolved = os.path.realpath(source)
-                if allowed_roots and not any(
+                if not any(
                     resolved == allowed or resolved.startswith(allowed + os.sep)
                     for allowed in allowed_roots
                 ):
@@ -58,7 +71,6 @@ def migrate_inputs(node_sources: dict, *, dest: str, link_mode: bool = False,
                     raise CapsuleError(CAPSULE_PATH_REJECTED,
                                        f"link does not resolve to a file: {source}")
                 source_path = Path(resolved)
-                origin = resolved
             data = source_path.read_bytes()
             digest = _sha256(data)
             if relative in seen and seen[relative] != digest:
@@ -73,8 +85,6 @@ def migrate_inputs(node_sources: dict, *, dest: str, link_mode: bool = False,
                 raise CapsuleError(CAPSULE_PATH_REJECTED,
                                    f"input collision at {relative}")
             record = {"path": relative, "sha256": digest, "size": len(data)}
-            if origin is not None:
-                record["origin"] = origin
             files.append(record)
         from .digest import plan_digest
 

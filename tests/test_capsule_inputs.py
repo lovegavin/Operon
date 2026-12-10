@@ -61,6 +61,18 @@ def test_link_outside_allowed_roots_is_rejected(tmp_path):
     assert info.value.code == "capsule_path_rejected"
 
 
+def test_symlink_outside_default_root_is_rejected(tmp_path):
+    source = tmp_path / "src"
+    source.mkdir()
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"secret")
+    (source / "link.bin").symlink_to(outside)
+    with pytest.raises(CapsuleError) as info:
+        migrate_inputs({"node-1": {"link.bin": str(source / "link.bin")}},
+                       dest=str(tmp_path / "c1"))
+    assert info.value.code == "capsule_path_rejected"
+
+
 def test_hard_link_is_copied_not_materialised(tmp_path):
     source = tmp_path / "src"
     source.mkdir()

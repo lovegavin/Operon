@@ -86,11 +86,19 @@ def test_cf_fixtures_cited_by_tests_exist():
 
 
 def test_protocol_fixtures_have_contract_fields():
-    """CF fixtures must carry the protocol:/os: contract and a scenario name."""
+    """CF fixtures must carry the protocol:/os: contract and a scenario name.
+
+    The full section 17 contract (outcome string, five subdirectories and the
+    optional ``cases`` array) is enforced by ``tests/test_fixture_contract.py``;
+    this test keeps the older guard that every fixture declares a scenario and
+    a stable ``protocol:<code>`` / ``os:<errno>`` outcome.
+    """
     fixtures = (ROOT / "tests" / "fixtures" / "protocols").glob("CF-*/fixture.json")
     for path in fixtures:
         document = json.loads(path.read_text(encoding="utf-8"))
         assert "scenario" in document, path
         assert "protocol" in document or "os" in document, path
-        expected = document.get("expected", {})
-        assert "kind" in expected, path
+        expected = document.get("expected")
+        assert isinstance(expected, str), path
+        kind, _, code = expected.partition(":")
+        assert kind in {"protocol", "os"} and code, path

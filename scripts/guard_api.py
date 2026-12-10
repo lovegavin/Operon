@@ -8,10 +8,11 @@ mentions the path no longer passes (r10 code audit P1-6).
 from __future__ import annotations
 
 import ast
+import os
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("OPERON_GUARD_ROOT") or Path(__file__).resolve().parents[1])
 CONTROL = ROOT / "operon" / "control_api.py"
 
 REQUIRED = {

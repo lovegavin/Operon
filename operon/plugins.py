@@ -36,8 +36,11 @@ def _legacy_library_state(value):
     # A v3 library install writes a source receipt AND the release it came
     # from; only an 8.x release, or a receipt with no release at all, marks
     # the pre-split train that 5.x must drop.
-    return (version.startswith("8.")
-            or (bool(source) and source != {"packages": []} and not version))
+    if version.startswith("8."):
+        return True
+    # A managed-source snapshot carries code_sha; only a pre-split receipt
+    # without one is legacy provenance (8.x library train).
+    return bool(source) and source != {"packages": []} and not version and not source.get("code_sha")
 
 
 def require_current_state(value):

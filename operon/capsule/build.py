@@ -58,6 +58,13 @@ def build_manifest(*, graph_sha256: str, steps, slots, sdk_sha256: str,
     return manifest
 
 
+def default_capsules_root(destination) -> str:
+    """Identity records live beside, never inside, the capsule (design section 7)."""
+    from pathlib import Path as _Path
+
+    return str(_Path(destination).resolve().parent / ".studio" / "capsules")
+
+
 def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dict,
                   inputs: dict, environment_lock: dict, slots, sdk_sha256: str,
                   created_by: str, tool_version: str,
@@ -147,13 +154,14 @@ def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dic
 
     plan_sha256 = plan_digest(str(destination))
     result = {"capsule_id": capsule_id_for(plan_sha256), "plan_sha256": plan_sha256}
-    if capsules_root:
-        identity = make_identity(
-            result["capsule_id"], plan_sha256,
-            created_at=manifest["capsule"]["created_at"],
-            created_by=created_by, archive_sha256=archive_sha256,
-            trust=trust, slot_abi=slot_abi,
-        )
-        write_identity(capsules_root, identity)
-        result["identity"] = identity
+    if not capsules_root:
+        capsules_root = default_capsules_root(destination)
+    identity = make_identity(
+        result["capsule_id"], plan_sha256,
+        created_at=manifest["capsule"]["created_at"],
+        created_by=created_by, archive_sha256=archive_sha256,
+        trust=trust, slot_abi=slot_abi,
+    )
+    write_identity(capsules_root, identity)
+    result["identity"] = identity
     return result

@@ -2037,6 +2037,13 @@
         "vina"
       ],
       "resources": []
+    },
+    "plugins": {
+      "title": "Plugins",
+      "operators": [
+        "lab.example"
+      ],
+      "readers": []
     }
   }
 }

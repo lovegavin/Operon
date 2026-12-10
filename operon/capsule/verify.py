@@ -58,8 +58,15 @@ def verify_capsule(root: str, *, expected_plan_sha256: str | None = None,
         raise CapsuleError(NEEDS_SLOT, "slot SDK build does not match the capsule")
     if slot_sdk_sha256 and required_sdk and slot_sdk_sha256 != required_sdk:
         raise CapsuleError(NEEDS_SLOT, "slot presents a different SDK build")
+    import os
+
+    if identity_path is None:
+        identity_path = os.path.join(
+            os.path.dirname(os.path.abspath(root)),
+            ".studio", "capsules", f"sbx1_{recomputed}", "identity.json",
+        )
     identity = None
-    if identity_path is not None:
+    if os.path.isfile(identity_path):
         identity = load_identity(identity_path)
         verify_identity(identity, recomputed, trust=trust)
     return {
@@ -87,7 +94,7 @@ def verify_step(root: str, manifest: dict, step_id: str,
     operator_root = f"{root}/operators/{step['operator']}"
     operator_digest = subtree_digest(operator_root)
     if operator_digest != step.get("operator_sha256"):
-        raise CapsuleError(CAPSULE_CONTENT_VIOLATION,
+        raise CapsuleError(CAPSULE_IDENTITY_MISMATCH,
                            f"operator digest changed for step {step_id}")
     params_root = f"{root}/params/{step_id}"
     inputs_root = f"{root}/inputs/{node or step_id}"
@@ -97,6 +104,6 @@ def verify_step(root: str, manifest: dict, step_id: str,
     }
     for field, digest in digests.items():
         if digest != step.get(field):
-            raise CapsuleError(CAPSULE_CONTENT_VIOLATION,
+            raise CapsuleError(CAPSULE_IDENTITY_MISMATCH,
                                f"{field} changed for step {step_id}")
     return {"step_id": step_id, **digests}

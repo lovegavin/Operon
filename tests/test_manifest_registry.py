@@ -29,7 +29,7 @@ def publish_manifest(root):
     from operon.registry import package_manifest, scan_sources
     records, errors = scan_sources(root)
     assert not errors
-    manifest = package_manifest(records, {'packages': []})
+    manifest = package_manifest(records, {'packages': []}, root)
     (root / 'operon/builtin_packages.json').write_text(json.dumps(manifest), encoding='utf-8')
     return manifest
 
