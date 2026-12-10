@@ -198,21 +198,17 @@ def verify_delta(events: list[dict], start_seq: int = 0,
     """
     previous = head_sha256
     previous_seq = int(start_seq)
-    first = True
     for event in events:
-        seq = int(event.get("seq") or 0)
-        if first:
-            if seq <= previous_seq:
-                raise ReceiptError("receipt_chain_invalid", "delta starts before the head")
-        elif seq <= previous_seq:
-            raise ReceiptError("receipt_chain_invalid", "delta sequence is not increasing")
+        if int(event.get("seq") or 0) != previous_seq + 1:
+            raise ReceiptError("receipt_chain_invalid",
+                               "delta is not contiguous after the owner cursor")
         if event.get("prev_sha256") != previous:
             raise ReceiptError("receipt_chain_invalid", "delta does not chain")
-        if event.get("sha256") and event["sha256"] != compute_sha256(event):
-            raise ReceiptError("receipt_chain_invalid", "sha256 does not verify")
-        previous = event.get("sha256") or previous
-        previous_seq = seq
-        first = False
+        digest = event.get("sha256")
+        if not digest or digest != compute_sha256(event):
+            raise ReceiptError("receipt_chain_invalid", "delta line has no verifiable sha256")
+        previous = digest
+        previous_seq = int(event.get("seq") or 0)
 
 
 def owner_merge(events: Iterable[dict], origin: str,

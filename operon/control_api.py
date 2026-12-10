@@ -113,6 +113,29 @@ def _unknown_job(key: str) -> CommandError:
     return CommandError('unknown_job', f'unknown job: {key}', 404)
 
 
+
+def _local_tree_fp(root=None) -> str:
+    """Resolve the tree this server is running from (never from the request body)."""
+    import os
+    from pathlib import Path
+    candidate = Path(__file__).resolve()
+    for parent in candidate.parents:
+        if parent.parent.name == "versions" and "-" in parent.name:
+            return parent.name.rsplit("-", 1)[1]
+    raw = os.environ.get("OPERON_TREE_FP") or ""
+    if raw.startswith("tf-"):
+        return raw
+    if root is not None:
+        try:
+            from .tree_registry import TreeRegistry
+            trees = TreeRegistry(Path(root).parent if Path(root).name == "data" else Path(root)).trees()
+        except Exception:
+            trees = []
+        if len(trees) == 1:
+            return trees[0]["tree_fp"]
+    return ""
+
+
 def mount_control(app, application, bridge):
     from .viewer_api import mount_viewers
     mount_viewers(app, application, bridge)
@@ -1270,12 +1293,20 @@ def mount_control(app, application, bridge):
         from .tree_registry import TreeRegistry
         from .capsule.receipt import ReceiptError, owner_merge
         from .run_history import RunHistory, RunHistoryError
-        origin = str(payload.get('origin') or '')
+        origin = _local_tree_fp(_fixed_root())
+        if not origin:
+            return JSONResponse({'code': 'receipt_origin_unresolved',
+                                 'message': 'this server cannot resolve its own tree'}, status_code=409)
+        claimed = str(payload.get('origin') or '')
+        if claimed and claimed != origin:
+            return JSONResponse({'code': 'receipt_origin_denied',
+                                 'message': 'origin must be this tree, not the request body'},
+                                status_code=409)
         run_id = str(payload.get('run_id') or '')
         events = payload.get('events')
-        if not origin or not run_id or not isinstance(events, list):
+        if not run_id or not isinstance(events, list):
             return JSONResponse({'code': 'invalid_request',
-                                 'message': 'origin, run_id and events are required'},
+                                 'message': 'run_id and events are required'},
                                 status_code=422)
         keys = {}
         for record in TreeRegistry(_fixed_root()).trees():
@@ -1284,9 +1315,18 @@ def mount_control(app, application, bridge):
         history = RunHistory(_fixed_root())
         anchor = history.anchor(run_id)
         try:
+            claimed_seq = payload.get('start_seq')
+            if claimed_seq is not None and int(claimed_seq) != int(anchor['head_seq']):
+                return JSONResponse({'code': 'receipt_chain_invalid',
+                                     'message': 'start_seq does not match the stored anchor'},
+                                    status_code=409)
+            claimed_head = payload.get('head_sha256')
+            if claimed_head is not None and str(claimed_head) != str(anchor['head_sha256']):
+                return JSONResponse({'code': 'receipt_chain_invalid',
+                                     'message': 'head_sha256 does not match the stored anchor'},
+                                    status_code=409)
             accepted = owner_merge(events, origin, keys,
-                                   int(payload.get('start_seq') or anchor['head_seq']),
-                                   payload.get('head_sha256') or anchor['head_sha256'])
+                                   int(anchor['head_seq']), str(anchor['head_sha256']))
             anchor = history.merge(run_id, accepted)
         except (ReceiptError, RunHistoryError) as error:
             code = getattr(error, 'code', 'receipt_invalid')

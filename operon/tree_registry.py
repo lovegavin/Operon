@@ -135,14 +135,6 @@ class TreeRegistry:
         self._save(entries)
         return self.tree(tree_fp)
 
-    def set_state(self, tree_fp, state):
-        entries = self._load()
-        if tree_fp not in entries:
-            raise TreeRegistryError("tree_unknown", str(tree_fp))
-        entries[tree_fp]["state"] = state
-        self._save(entries)
-        return self.tree(tree_fp)
-
     def _tree_path(self, tree_fp, entry):
         raw = str(entry.get("path") or "")
         if raw:
@@ -186,7 +178,7 @@ class TreeRegistry:
     def _ensure_deletable(self, tree_fp, entry):
         """Only a retired tree, outside the caller's own run, may be deleted."""
         if str(entry.get("state") or "") != "retired":
-            raise TreeRegistryError("tree_not_retired", tree_fp)
+            raise TreeRegistryError("tree_active", tree_fp + " is not retired")
         path = Path(entry.get("path") or "")
         try:
             resolved = path.resolve()
@@ -239,6 +231,15 @@ class TreeRegistry:
             "state": "active",
             "endpoint": None,
         })
+        if not str(entry.get("path") or ""):
+            versions = self.root / "versions"
+            matches = [item for item in versions.glob("*-" + tree_fp) if item.is_dir()] if versions.is_dir() else []
+            if len(matches) != 1:
+                raise TreeRegistryError("tree_path_invalid",
+                                        "cannot derive a unique tree directory for " + tree_fp)
+            entry["path"] = str(matches[0])
+            if not entry.get("version"):
+                entry["version"] = matches[0].name.rsplit("-" + tree_fp, 1)[0]
         entry["endpoint"] = endpoint
         self._save(entries)
         run = self.root / "run"

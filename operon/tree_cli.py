@@ -70,23 +70,9 @@ def retire(root: Path, tree: str) -> dict:
 
 
 def forget(root: Path, tree: str, delete: bool = False) -> dict:
-    record = _record(root, tree)
-    if delete:
-        if record["state"] != "retired":
-            raise TreeRegistryError("tree_active", "refusing to delete a non-retired tree")
-        endpoint = Path(root) / "run" / (tree + ".json")
-        if endpoint.exists():
-            raise TreeRegistryError("tree_running", "stop the tree before --delete")
-        target = Path(record.get("path") or "").resolve()
-        versions = (Path(root) / "versions").resolve()
-        if versions not in target.parents:
-            raise TreeRegistryError("tree_path_rejected", str(target))
-        if target.exists():
-            shutil.rmtree(target)
-        registry(root).forget(tree)
-        return {"tree_fp": tree, "deleted": True}
-    registry(root).forget(tree)
-    return {"tree_fp": tree, "deleted": False}
+    _record(root, tree)
+    registry(root).forget(tree, delete=delete)
+    return {"tree_fp": tree, "deleted": bool(delete)}
 
 
 def main(argv: list[str] | None = None) -> int:

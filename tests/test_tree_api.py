@@ -46,7 +46,7 @@ def keypair():
 def event(private, seq=1, prev=ZERO):
     return sign_event({
         "v": 1, "seq": seq, "ts": "2026-12-10T00:00:00Z", "epoch": 1,
-        "origin": OWNER, "executor": EXECUTOR, "node_id": "n1", "holder": EXECUTOR,
+        "origin": EXECUTOR, "executor": EXECUTOR, "node_id": "n1", "holder": EXECUTOR,
         "sandbox_id": SANDBOX, "step_id": "step", "attempt": 1,
         "state": "completed", "executed_by": EXECUTOR,
         "input_sha256": "1" * 64, "output_sha256": "2" * 64,
@@ -74,7 +74,7 @@ def test_tree_lifecycle_and_receipt_delta(tmp_path):
 
         signed = event(private)
         response = client.post("/api/v1/receipts/delta", json={
-            "origin": OWNER, "run_id": "run-r18", "events": [signed]})
+            "origin": EXECUTOR, "run_id": "run-r18", "events": [signed]})
         assert response.status_code == 200, response.text
         applied = response.json()
         assert applied["applied"] == 1
@@ -85,7 +85,7 @@ def test_tree_lifecycle_and_receipt_delta(tmp_path):
         tampered = dict(signed)
         tampered["state"] = "failed"
         response = client.post("/api/v1/receipts/delta", json={
-            "origin": OWNER, "run_id": "run-r18", "events": [tampered]})
+            "origin": EXECUTOR, "run_id": "run-r18", "events": [tampered]})
         assert response.status_code == 409
         assert response.json()["code"] == "receipt_signature_invalid"
 
@@ -107,7 +107,7 @@ def test_tree_delete_requires_retired_and_quiet(tmp_path):
         response = client.post("/api/v1/trees/" + EXECUTOR + "/forget",
                                json={"delete": True, "confirm": EXECUTOR})
         assert response.status_code == 409
-        assert response.json()["code"] == "tree_not_retired"
+        assert response.json()["code"] == "tree_active"
 
         client.post("/api/v1/trees/" + EXECUTOR + "/state", json={"state": "retired"})
         (tmp_path / "run").mkdir(exist_ok=True)

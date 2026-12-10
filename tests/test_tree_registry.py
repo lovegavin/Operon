@@ -55,11 +55,14 @@ def test_add_without_tree_directory_is_refused(tmp_path):
 
 def test_endpoint_publish_and_unpublish(tmp_path):
     registry = TreeRegistry(tmp_path)
-    payload = registry.publish("tf-" + "1" * 32, 50123, {"backend": "python", "ui": True},
+    fp = compute_tree_fp(machine_id(tmp_path), "u1")
+    os.makedirs(tmp_path / "versions" / tree_name("6.0.0", fp))
+    assert registry.add("6.0.0", "a" * 64, "u1") == fp
+    payload = registry.publish(fp, 50123, {"backend": "python", "ui": True},
                                [4, 8192, 8], pid=42)
     assert payload["port"] == 50123
-    assert registry.endpoints()[0]["tree_fp"] == "tf-" + "1" * 32
-    registry.unpublish("tf-" + "1" * 32)
+    assert registry.endpoints()[0]["tree_fp"] == fp
+    registry.unpublish(fp)
     assert registry.endpoints() == []
 
 
