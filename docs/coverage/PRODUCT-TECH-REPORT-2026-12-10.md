@@ -1,6 +1,6 @@
 # Operon 6.0.0 产品技术报告（算子库与应用全细节）
 
-日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：approval commit `de03ea08ac02`、design commit `5e389bd5095f`）· 代码基线：`5e389bd5095f`（内容提交 `545f7a8d0`：多树并发、per-tree 租约、卸载只删调用树；本报告在其上更新）
+日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：审批提交与设计提交由门禁按当前 HEAD 实时校验）· 代码基线：本轮 2.5 内容提交（多树并发、per-tree 租约、卸载只删调用树、provider 版本模型）
 方法：算子库与应用的每个数量、路径、字段都用命令在当前 checkout 实测；没有实测的能力（例如真实双端 E2E、远端安装）在文中明确标为“未验证”，不把设计目标写成已实现。
 
 ---
@@ -204,6 +204,32 @@ Reader 与算子共享 `Step` 的声明协议（`kind: reader`），区别是 `r
 ## 9.1 两种交付形式：整库 ZIP 与 provider wheel
 
 算子库落地有两种交付物，构建、安装和生效范围不同。**整库**是“集装箱”，**wheel** 是“发行单元”。
+
+**绑定粒度：算子级，不是路线级。** 路线/图里的每个算子步骤独立绑定 `provider` + `operator`
+（例如 `acme-sc` 的 `roc-auc`），不同步骤可以来自不同 provider；`version` 可省略，
+构建或运行时按已安装版本解析并记入 capsule。不存在“整条路线绑定一个算子库”的字段。
+
+**whl 构建前的源码形态（以 `acme-sc` 为例）：**
+
+```
+acme-sc/                         # 源码目录；构建后才有 dist/*.whl
+├── pyproject.toml               # name = "acme-sc", version = "0.3.1"
+└── acme_sc/
+    ├── operon.json              # provider 清单（name/version/operators）
+    ├── roc_auc.py               # @operon 定义，operator id = "roc-auc"
+    └── train.py                 # @operon 定义，operator id = "train"
+```
+
+```json
+{"schema": "operon.provider/1", "name": "acme-sc", "version": "0.3.1",
+ "operators": [
+   {"id": "roc-auc", "definition": "acme_sc.roc_auc:roc_auc"},
+   {"id": "train",   "definition": "acme_sc.train:train"}]}
+```
+
+`operon plugin build acme-sc/` 生成 `dist/acme_sc-0.3.1-py3-none-any.whl`；安装后落在
+`providers/acme-sc/0.3.1/`（只读、按 digest 记 generation）。`.oproute` 是同一源码树的
+zip + 路线定义，`operators/<id>/operator.json` 逐个带 `provider`/`version`。
 
 | 维度 | 整库 `.operon-library.zip` | provider wheel `.whl` |
 | --- | --- | --- |
@@ -616,7 +642,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 | 审计 | doc/plan/test/code 四类子代理审计 + 每轮修复 | r12–r17 共 20 余份（doc/plan/test/code；plan 线 r16 报告缺失，r17 已补齐），全部按「0 P0 且 0 P1」标准判定；r15/r16 的 P1 正在按本报告 §27.1 关闭，报告名见 `docs/coverage/audit-*-r1[2-6]-2026-12-10.md` |
 | 变异证据 | 删 `paths.py` 保留名分支 → 路径测试变红；删 restore 路由 → guard_api 变红 | 已执行 |
 
-- 用例口径：`docs/design/test-spec-desktop.md` 126 条（其中 §3.24 E2E 8 条；TC-DSK-338 在 §3.23.1；§3.25 pool broker 3 条）；`docs/design/test-spec-sandbox.md` 112 个用例。
+- 用例口径：`docs/design/test-spec-desktop.md` 126 条 = 114 功能/契约 + 8 E2E（TC-DSK-330..337，§3.24）+ 1 E2E（TC-DSK-338，§3.23.1）+ 3 pool broker（§3.25）；`docs/design/test-spec-sandbox.md` 112 个用例 = 90 功能 + 22 回归/安全。
 
 ## 26. 已知缺口与风险（诚实清单）
 
@@ -642,12 +668,13 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 ## 27. 路线图（与冻结 D15 一致）
 
 - **6.0.0（当前，截至 `5e389bd5095f` + 本轮树/回执端点）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器。M1 资产仓库、M2 胶囊构建、M2.5 安装器与 2.5 多树并发模型（per-tree 租约、安装/升级不停服务、旧树标 `retired` 永不删除、卸载只删调用树、`tree forget --delete`）已提交于 `8109fbc17`；`receipt_delta` 合并、`env_score_query`、`run/<tree_fp>.json` 端点已接入 Python 侧，HTTP 路由接线见 §26/§10.1。四类审计仍各有 P1 在关闭中（§27.1），E2E 只有本机平台接口取证，九例全部 `not_run`；6.0.0 不能发。
-- **6.0.1**：M3 槽运行时/Receipt、M4 能力面、M5 远端增量（按 D15 拆分）。
+- **6.0.1**：M3 槽运行时/Receipt、M4 能力面（M5 不在 6.0.1 内）。
+- **6.1.0**：M5 远端增量（按 D15 拆分）。
 - **6.1.0**：远端 capsule 执行、F4/F6 故障注入、双端 E2E 全量。
 
 ### 27.1 2026-12-10 16:00 审计与 E2E 实况
 
-- 门禁：`check_protocol_status.py` PASS（2.5，approval `de03ea08ac02`，design `5e389bd5095f`）；`check_version_consistency.py --strict` 一致；`guard_api` PASS（133 条声明路由）；native 安装器 `106 native installer checks` PASS。
+- 门禁：`check_protocol_status.py` PASS（2.5；审批/设计提交由门禁实时校验）；`check_version_consistency.py --strict` 一致；`guard_api` PASS（133 条声明路由）；native 安装器 `106 native installer checks` PASS。
 - 2.5 并发模型已提交 `545f7a8d0`：`operon/run_lease.py` 为 per-tree 锁（同树重复启动报 `tree_instance_running`）；`scripts/install_maintenance.prune_versions` 只清 `.install-*`/`.prune-*`；安装器 `PrepareReplacement` 对 6.0 直接返回，`RegisterTree` 只把被替换的 current 标 `retired`；卸载只删调用树。
 - 审计：r15/r16 的 doc/plan/test/code 四类均判 FAIL（无 P0 或少量 P0）；已在 `545f7a8d0`/`78c594dbf` 修掉 spec 机械损坏、计数 107→112、D19 卸载语义、`slot_state` 发明、SBX-100 路由、产物报告陈旧断言等。
 - r17 审计已按当前 HEAD 派发并仍在运行（doc/plan/test/code），本轮修复（树/回执端点、schema 统一、spec 词修复）待其结论后统一提交并复审。
@@ -771,7 +798,7 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 | 单元/契约 | `python3 -m pytest tests/test_assets_*.py tests/test_capsule_*.py tests/test_receipt_chain.py tests/test_scheduling.py tests/test_tree_registry.py tests/test_pool_runtime.py -q` | 目标套件全绿 |
 | 安装器 | `dotnet run --project tests/native_setup -c Release -- <fresh-dir>` | PASS 106（`tests/native_setup/last-run.json`，installer_sha256 `5d6402e9…`，2026-12-10T08:29Z） |
 | 安装冒烟 | 启动 desktop shell + `/api/v1/version` | 200 / 6.0.0 |
-| E2E | 8 例 TC-DSK-330..337（§3.24）+ TC-DSK-338（§3.23.1） | 驱动未实现，`not_run` |
+| E2E | 9 例 TC-DSK-330..338（§3.24 的 8 例 + §3.23.1 的 TC-DSK-338） | 驱动未实现，全部 `not_run`；仅本机平台接口取证 |
 | Guard | `guard_api.py` / `guard_adversarial.py` / `guard_release.py` | 前两者 PASS；release 需 approval 已提交 |
 
 ## 32. 风险登记册（6.0.0 当前）

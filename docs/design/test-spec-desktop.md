@@ -72,7 +72,7 @@ CLI `operon`), version/build identity, and the release artifacts (`scripts/build
 
 ### 1.2 Out of scope (and where it is covered instead)
 
-Sandbox capsule runtime, slot ABI and asset store (`operon/assets/` does not exist yet;
+Sandbox capsule runtime, slot ABI and asset store (`operon/assets/` exists as M1;
 `sandbox-capsule.md` §19 milestone M1), remote-cluster fleet behaviour beyond one remote
 (`H§7.3`), macOS, scientific correctness of operator results (`H§7.2` covers T118), Windows
 Authenticode signing (no signing step exists in `installer/` or `scripts/build_setup.py`).
@@ -142,6 +142,7 @@ capability today; a surface absent from the code is marked `—`.
 | C-DSK-21 | Network proxy settings and effective config | `operon/control_api.py` `settings/network`, `src/web/update_api.py` | HTTP | 210–213 |
 | C-DSK-22 | Same-version update 6.0.0 → 6.0.0 from the GitHub release, through the proxy | `operon/control_api.py` `updates/check`, `updates/apply`; `scripts/package_release.py` | HTTP, GitHub | 220–225 |
 | C-DSK-24 | End-to-end 6.0.0 through platform interfaces only | §3.24 | platform interfaces | 330–338 |
+| C-DSK-25 | Pool broker (D21) | §3.25 | `/api/v1/pool/*` | 339–341 |
 
 ## 3. Test cases
 
@@ -624,7 +625,7 @@ evidence.
 | F5 library restore | route exists since the 6.0.0 installer work (`POST /api/v1/libraries/restore`); the case is `not_run` until a platform run proves DELETE → restore | platform run artifacts (API-P0-7 fixed) |
 | F4 desktop half | F4 text is written in remote terms; the desktop `--force` path exists but stable-root survival was never asserted end-to-end | `blocked` until automation; a hash-manifest run may be attached as evidence but the case stays `blocked` |
 | Installer GUI pages | no UI automation dependency in the repo (FlaUI/WinAppDriver absent) | `blocked`; screenshots plus an `Inspect.exe` control-tree dump may be attached, status stays `blocked` |
-| Sandbox capsule, slot ABI, asset store | `operon/assets/` does not exist; `sandbox-capsule.md` §19 M1 not started | spec-level only; CF-1/CF-8/CF-9 cannot be claimed |
+| Sandbox capsule, slot ABI, asset store | `operon/assets/` 已实现 M1；`operon/capsule/` 实现 M2；CF-1/CF-8/CF-9 由 assets/capsule 套件覆盖 | 6.0.0 已交付 |
 | `environment.lock.json` generation lock | documented (`sandbox-capsule.md:175`) but not implemented; the implemented model is `.operon-install.lock` plus `operon-environment.json` | TC-102 asserts the implemented model; gap recorded for the M1 gate |
 | macOS | no build pipeline in `installer/` | out of scope, stated in §1.2 |
 | Authenticode signing | no signing step in `scripts/build_setup.py` or `scripts/package_release.py` | SmartScreen behaviour recorded manually; no case asserts a signature |

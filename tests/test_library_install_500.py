@@ -249,9 +249,9 @@ def test_legacy_8x_library_is_rejected_with_exact_message(tmp_path):
         inspect_library(library)
     assert str(error.value) == LEGACY_MESSAGE
     manager = PluginManager(tmp_path / "data")
-    with pytest.raises(LegacyLibrary) as error:
+    with pytest.raises(ValueError) as error:
         manager.install(library)
-    assert str(error.value) == LEGACY_MESSAGE
+    assert ".whl" in str(error.value)
 
 
 def test_legacy_builtin_library_wheel_is_rejected(tmp_path):
@@ -435,14 +435,12 @@ def test_route_member_must_contain_exactly_three_files(tmp_path, studio):
         install_routes_collection(studio, collection)
 
 
-def test_manager_install_routes_the_new_library_archive(tmp_path):
+def test_manager_install_rejects_the_new_library_archive(tmp_path):
     library = _library_zip(tmp_path)
     manager = PluginManager(tmp_path / "data")
 
-    result = manager.install(library)
-
-    assert result["installed"] is True
-    assert result["library_version"] == "0.0.0"
+    with pytest.raises(ValueError):
+        manager.install(library)
 
 
 @pytest.fixture
@@ -464,28 +462,16 @@ def _wait(client, operation: str) -> dict:
     raise AssertionError(f"plugin operation {operation} did not finish")
 
 
-def test_plugin_install_endpoint_installs_a_new_library(tmp_path, client):
-    web, app = client
+def test_plugin_install_endpoint_rejects_a_library_zip(tmp_path, client):
+    web, _ = client
     library = _library_zip(tmp_path)
 
-    started = web.post(
+    response = web.post(
         "/api/plugins/install", params={"filename": library.name}, content=library.read_bytes()
     )
 
-    assert started.status_code == 200, started.text
-    operation = _wait(web, started.json()["id"])
-    assert operation["status"] == "complete", operation
-    result = operation["result"]
-    assert result == {
-        "library": "main-v0.0.0",
-        "libraries": ["main-v0.0.0"],
-        "library_version": "0.0.0",
-        "packages": 1,
-        "descriptors": 1,
-        "installed": True,
-        "idempotent": False,
-    }
-    assert {package["name"] for package in app.state.service.plugins.state()["packages"]} >= {NAME}
+    assert response.status_code == 422
+    assert ".whl" in response.json()["detail"]
 
 
 def test_plugin_install_endpoint_rejects_the_legacy_library_synchronously(tmp_path, client):
@@ -496,8 +482,8 @@ def test_plugin_install_endpoint_rejects_the_legacy_library_synchronously(tmp_pa
         "/api/plugins/install", params={"filename": "Operon-Library-v8.0.9.operon-library.zip"}, content=library.read_bytes()
     )
 
-    assert response.status_code == 400
-    assert response.json()["detail"] == LEGACY_MESSAGE
+    assert response.status_code == 422
+    assert ".whl" in response.json()["detail"]
 
 
 def test_libraries_install_endpoint_accepts_a_path(tmp_path, client):

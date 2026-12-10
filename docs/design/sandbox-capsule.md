@@ -390,12 +390,25 @@ It never executes tasks and its own interpreter runs only management logic.
 
 ### 7.5 Packages, capsules and admission
 
-**Package/provider.** A provider is a directory of operators, readers and routes with a
-unique name (`^[a-z0-9][a-z0-9._-]{1,63}$`, `operon/*` reserved) and no user-visible
-version. Each publish adds an immutable content generation under `providers/<name>/` and
-atomically switches its `active.json`; operator ids are unique within the provider and may
-be repeated across providers. A capsule records `provider` and `operator` as provenance
-only.
+**Package/provider.** A provider is a package of operators, readers and routes with a
+unique name (`^[a-z0-9][a-z0-9._-]{1,63}$`, `operon/*` reserved) and a version independent
+of that name (PEP 440, like a Python distribution: `numpy` 2.1 and 2.2 are different
+versions of the same name). Installing a name+version adds an immutable entry under
+`providers/<name>/<version>/`; several versions coexist, one version is selectable by a
+capsule requirement, and operator ids are unique within `(provider, version)` and may be
+repeated across providers. A capsule records `provider`, `operator` and the selected
+`version` as provenance; the version is part of the requirement it verifies.
+
+**Route library (`.oproute`).** A route library is a zip container with
+`operon-route.json` (schema 1, `provider` required, no library version) and
+`operators/<id>/operator.json` (id, `version`, `kind: route`, entry) plus each saved
+route graph, parameters and documentation. Import flattens every route operator under its
+provider; inside one provider `id + version` is unique (same id may have several
+versions), and a conflict fails with the provider, operator id, version and source file.
+Route operators are saved graphs, not provider wheels, and a workflow that references a
+route operator records its `provider`, `operator` and `version` the same way a capsule
+does. Each step of a route graph binds its provider/operator individually; there is no
+route-level library field.
 
 **Requirements.** Capsule build derives three declarations from operator definitions and
 the environment lock: `required_slots` (slot ABI and minimum slot version per operator),
@@ -917,9 +930,9 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   dependency or resource is usable in this fixed root (returning the missing entries). The
   broker never executes tasks.
 
-- D22 Packages, capsules and admission (decided 2.5, owner-approved 2026-12-10): a *provider*
-  is a publishing unit with a unique name and a content digests per generation (no semantic
-  version); operator ids are unique inside a provider and may repeat across providers, and
+- D22 Packages, capsules and admission (decided 2.5, owner-approved 2026-12-10; versioning
+  amended by D23): a *provider* is a publishing unit with a unique name; operator ids are
+  unique inside a provider and may repeat across providers, and
   every reference outside a provider is qualified `provider/operator`. A capsule is
   self-contained: building it writes the operator sources, params, dependency lock and the
   declared `required_slots`, `required_dependencies` and `required_resources` into the plan
@@ -931,3 +944,13 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   `dependency_missing` or `resource_unavailable`. The lifecycle is
   prepared(owner) -> submitted -> admitted|rejected(executor) -> running; once admitted a run
   uses the admitted snapshot and never re-resolves a provider.
+- D23 Provider and route versions (decided 2.5, owner-approved 2026-12-10): provider
+  *name* and *version* are independent, as with Python distributions; several provider
+  versions coexist, each immutable, and a capsule requirement selects `name + version`
+  (exact or a PEP 440 range) at build time, recording the selected version as provenance.
+  A route library has no library version: `.oproute` flattens its route operators under
+  the provider and every route operator carries its own `version`; inside one provider
+  `id + version` is unique (same id may have multiple versions), and a conflict reports
+  provider, id, version and source file. Before a sandbox build or run, the installed
+  libraries are checked against the capsule/workflow requirements and every missing
+  `provider/operator/version` is reported by name.

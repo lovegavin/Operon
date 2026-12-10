@@ -406,12 +406,11 @@ class PluginManager:
         return self._catalog(self.snapshot(graph), base)
 
     def install(self, wheel, *, remove=None):
-        """Install a wheel or a 5.0.0 library archive transactionally."""
+        """Install a wheel transactionally (library zip archives are no longer accepted)."""
         if remove:
             return self.manage(canonicalize_name(remove), "remove")
-        from operon.library_install import install_library, is_library_archive
-        if is_library_archive(wheel):
-            return install_library(self, wheel)
+        if str(wheel).lower().endswith('.zip'):
+            raise ValueError("算子库 zip 安装已取消，请构建并使用 wheel（.whl）。")
         return self.install_many([wheel])
 
     @property

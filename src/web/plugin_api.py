@@ -132,11 +132,10 @@ def mount_plugins(app, service):
 
     @app.post("/api/plugins/install")
     async def install(request: Request, filename: str):
-        from operon.library_install import LegacyLibrary, is_library_archive, library_preflight
         check_idle()
         if (Path(filename).name != filename or any(c in filename for c in '\\/:*?"<>|')
-                or not (filename.lower().endswith('.whl') or is_library_archive(filename))):
-            raise HTTPException(422, "请选择 .whl 或 .operon-library.zip 算子库包。")
+                or not filename.lower().endswith('.whl')):
+            raise HTTPException(422, "请选择 .whl 算子库包；.operon-library.zip 安装已取消。")
         key = uuid.uuid4().hex
         active.add(key)
         temporary = service.plugins.directory / "incoming" / key
@@ -152,11 +151,6 @@ def mount_plugins(app, service):
                     output.write(chunk)
             if not size:
                 raise HTTPException(422, "插件包为空。")
-            if is_library_archive(filename):
-                try:
-                    await asyncio.to_thread(library_preflight, target)
-                except LegacyLibrary as exc:
-                    raise HTTPException(400, str(exc)) from exc
             return start(key, wheel=target, temporary=temporary)
         except BaseException:
             active.discard(key)
