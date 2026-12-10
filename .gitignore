@@ -100,3 +100,5 @@ library/release.json
 /workspace/
 library/snapshots/
 library/seed/.registry-state.json
+.audit-r17/
+.audit-head/

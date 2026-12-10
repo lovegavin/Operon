@@ -1,6 +1,6 @@
 # Operon 6.0.0 产品技术报告（算子库与应用全细节）
 
-日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：approval commit `78c594dbfd19`、design commit `8117b88f3443`）· 代码基线：`3a588dc92`（内容提交 `545f7a8d0`：多树并发、per-tree 租约、卸载只删调用树；本报告在其上更新）
+日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：approval commit `b7596ac0fc15`、design commit `8117b88f3443`）· 代码基线：`3a588dc92`（内容提交 `545f7a8d0`：多树并发、per-tree 租约、卸载只删调用树；本报告在其上更新）
 方法：算子库与应用的每个数量、路径、字段都用命令在当前 checkout 实测；没有实测的能力（例如真实双端 E2E、远端安装）在文中明确标为“未验证”，不把设计目标写成已实现。
 
 ---
@@ -636,7 +636,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 ### 27.1 2026-12-10 16:00 审计与 E2E 实况
 
-- 门禁：`check_protocol_status.py` PASS（2.5，approval `78c594dbf`，design `8117b88f3`）；`check_version_consistency.py --strict` 一致；`guard_api` PASS（129 条声明路由）；native 安装器 `106 native installer checks` PASS。
+- 门禁：`check_protocol_status.py` PASS（2.5，approval `b7596ac0f`，design `8117b88f3`）；`check_version_consistency.py --strict` 一致；`guard_api` PASS（129 条声明路由）；native 安装器 `106 native installer checks` PASS。
 - 2.5 并发模型已提交 `545f7a8d0`：`operon/run_lease.py` 为 per-tree 锁（同树重复启动报 `tree_instance_running`）；`scripts/install_maintenance.prune_versions` 只清 `.install-*`/`.prune-*`；安装器 `PrepareReplacement` 对 6.0 直接返回，`RegisterTree` 只把被替换的 current 标 `retired`；卸载只删调用树。
 - 审计：r15/r16 的 doc/plan/test/code 四类均判 FAIL（无 P0 或少量 P0）；已在 `545f7a8d0`/`78c594dbf` 修掉 spec 机械损坏、计数 107→112、D19 卸载语义、`slot_state` 发明、SBX-100 路由、产物报告陈旧断言等。
 - r17 审计已按当前 HEAD 派发并仍在运行（doc/plan/test/code），本轮修复（树/回执端点、schema 统一、spec 词修复）待其结论后统一提交并复审。
