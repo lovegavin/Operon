@@ -250,6 +250,15 @@ SBX-042 | C-SBX-11 | security | old holder keeps running after the epoch bump | 
 SBX-043 | C-SBX-11 | security | two processes, same epoch and same token, same capsule | both attempt to append | exactly one acquires the lease; the loser writes nothing; seq is never interleaved or duplicated | two logs; lease owner; seq listing | RECEIPT 5; CF-16 | new
 SBX-044 | C-SBX-11 | security | valid receipt chain copied from a different capsule; no anchor for this capsule | resume this capsule | `receipt_unauthenticated`; resume refuses; no copied step is treated as succeeded | error; unaffected output tree | RECEIPT 3, 6; CF-14 | new
 
+**2.5 amendment (receipt visibility).** 2.5 keeps the local chain rules above for the
+**executor tree only**: the receipt file is read/written by the executor that owns the
+sandbox; the owner tree never opens it across the network. The owner receives
+`signed receipt_delta` + `slot_state` from the executor's network manager, verifies the
+signature, filters by `origin` and updates its own history (`operon/capsule/receipt.py`,
+`owner_merge`; `tests/test_receipt_chain.py::test_owner_view_is_signed_and_filtered_by_origin`).
+SBX-040..044 therefore run on the executor tree; the owner-side cases are covered by
+`tests/test_receipt_chain.py` and TC-DSK-075 (origin filtering).
+
 ### C-SBX-12 Resume after kill at every transition (SBX-045..050)
 
 ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target (path::test or "new")
@@ -675,7 +684,7 @@ why a case can be correct while the seam is absent.
 | Gap | Evidence | Effect on this specification |
 | --- | --- | --- |
 | Capsule module exists since M2 | `operon/capsule/` (`paths`, `digest`, `identity`, `encoding`, `inputs`, `build`, `verify`) with `tests/test_capsule_*.py`; archive rejection lives in `operon/remote/provision.py` and is green | capsule cases name concrete targets; archive cases are green |
-| Protocols frozen at 2.4 (owner sign-off 2026-12-10) | five protocols frozen; section numbers are stable | each case cites section title and number |
+| Protocols frozen at 2.5 (owner sign-off 2026-12-10) | five protocols frozen; section numbers are stable | each case cites section title and number |
 | Version single source exists | `operon/version.py` (M1); `scripts/check_version_consistency.py --strict` guards it | SBX-076 and slot selection are unblocked for M1/M3 |
 | Design section 7 lists states but not transitions | `design` 7 enumerates states; RECEIPT 3 supplies predecessor and terminal rules | receipt cases cite RECEIPT 3, not the state list |
 | Registry example is illustrative | `design` 16 shows one JSON object, not a normative argument schema | SBX-082 asserts parity across adapters, not one argument list |
@@ -685,7 +694,7 @@ why a case can be correct while the seam is absent.
 | Remote client requires exact protocol and build | `operon/remote/client.py:126-141` raises `handshake_incompatible` on protocol/capability mismatch and `stale_build` on build mismatch | SBX-074 and SBX-075 replace it with the compatibility matrix |
 | Protocol fixtures exist for M1 | `tests/fixtures/protocols/` (14 CF dirs: CF-1/2/4/5/8/9/10/11/12/13/18/19/21/22; no V1–V5 vector files yet) | SBX-014 has inline vectors; remaining CFs land with their milestones |
 | Signature verification exists | `operon/assets/manifest.py` (Ed25519 via `cryptography`) and `tests/test_assets_manifest.py` key fixtures | ASSET manifest cases are executable at M1 |
-| Design frozen at 2.4 | `design` is 668 lines; approval 2026-12-10 | re-read sections before sign-off; section numbers are stable |
+| Design frozen at 2.5 | `design` is 788 lines; approval 2026-12-10 | re-read sections before sign-off; section numbers are stable |
 
 ### 8.2 Traceability rule
 

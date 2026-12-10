@@ -735,7 +735,7 @@ round is exactly what the gate prevents.
 - D6 Protocol freeze (resolved 2.4): five protocols — CAPSULE-MANIFEST-v1,
   RECEIPT-STATE-v1, SLOT-ABI-v1, REMOTE-CAPSULE-v1, ASSET-MANIFEST-v1 — are the first M1
   deliverable (M0). Owner approval for revision 2.4 is recorded in
-  `protocols/APPROVAL-2.4.json`; any content change invalidates it.
+  `protocols/APPROVAL-2.5.json`; any content change invalidates it.
 - D7 SDK slice (superseded by D11).
 - D8 Asset store naming (resolved 2.4): store `Operon-assets/`, HTTP `assets`, MCP
   `operon_assets_*`; compute scheduler keeps `/api/pool` and `operon_pool_*`.
@@ -758,7 +758,7 @@ round is exactly what the gate prevents.
 - D15 Release scope (decided 2.4, owner-approved 2026-12-10): 6.0.0 = M0+M1+M2+M2.5
   (F1/F2/F3/F5); 6.0.1 = M3+M4; M5 = remote execution in 6.1.0;
   F4/F6 are 6.1.0 gates and are recorded red for 6.0.0. The approval record is
-  HANDOVER §2 plus `APPROVAL-2.4.json` (attestation, not a cryptographic signature);
+  HANDOVER §2 plus `APPROVAL-2.5.json` (attestation, not a cryptographic signature);
   a narrower scope requires re-baselining §19 by explicit owner decision.
 - D16 Workspace relocation (decided 2.4): workspace is a sibling of `APP_ROOT`; existing
   `data/workspace` is moved by the installer with backup, marker, retry and rollback

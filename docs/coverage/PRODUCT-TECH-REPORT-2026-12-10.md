@@ -22,7 +22,7 @@ library/seed/operator_index.json   1073 条算子索引
 library/seed/reader_index.json      108 条 Reader 索引
 library/seed/src/task/step/steps    1079 个 *.md、1079 个 *.parameters.json、1238 个 *.py
 library/seed/src/reader/readers     111 个 *.md、120 个 *.py
-library/seed/routes                 79 个模板目录、192 个 JSON 文件（route.json/task.yaml/parameters.json）
+library/seed/routes                 79 个模板目录（79 `route.json`、74 `parameters.json`、39 `meta.json`；79 个 `task.yaml` 是 YAML，另有 55 个 README）
 library/seed/operon/environments.json          20 个命名环境
 library/seed/operon/builtin_packages.json      7 个内置包（protocol_version 3）
 ```
@@ -259,21 +259,21 @@ Reader 与算子共享 `Step` 的声明协议（`kind: reader`），区别是 `r
 | --- | --- | --- |
 | `versions/<APP_VERSION>-<tree_fp>/` | 一棵树：代码、槽、私有解释器、`installation.json`、卸载器 | 安装新增；永不自动删除 |
 | `current` | 指向当前树（junction/switch） | 升级时切换 |
-| `trees.json` | 树注册表：tree_fp、版本、payload sha、状态、端口、capabilities、headroom | 安装/退役/激活/forget |
+| `trees.json` | 树注册表：tree_fp、version、payload_sha256、install_uuid、state(active/retired/revoked)、exposed_port、capabilities、node_ids、installed_at/last_used_at | 安装/退役/激活/forget |
 | `run/<tree_fp>.json` | 运行中树的端点（动态端口、状态、能力、余量） | 进程启动写、退出删 |
 | `data/` | 固定根级数据：设置、日志、历史、初始化标记 | 跨树共享，升级不变 |
 | `assets/` | 资产仓库（解释器、依赖集合、资源、索引） | 跨树共享 |
 | `pool/logs/`、`pool/state/` | 池解释器运行日志、环境安装状态/进度 | 池服务写，所有树只读 |
 | `workspace/` | 用户工作区（sandboxes、`.studio/`） | 不属于任何树 |
 
-`tree_fp = SHA256("tree-v1\\n" + version + "\\n" + payload_sha256 + "\\n" + machine_id)`；
+`tree_fp = "tf-" + sha256(machine_id + install_uuid)[:32]`（install_uuid 每次安装新生成；因此同版本重装也是一棵新树）；
 目录名为 `<APP_VERSION>-<tree_fp>`，解析器读 `installation.json`，不依赖目录名。`machine_id`
 在固定根创建时生成并跨重装保留。
 
 树的生命周期：`active`（可运行，发布端点）→ `retired`（升级成功后的旧树；不删、可
 re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree forget --delete <tree_fp>` 是
-唯一删除路径，且要求该树无活动租约。安装/升级只新增树，**不删除**任何旧树；卸载只删除
-当前树（卸载器在树内），其它树与数据保留。
+唯一删除路径，且要求该树无活动租约。安装/升级只新增树，**不删除**任何旧树；卸载默认保留
+全部树与数据（只有 `tree forget --delete` 删树），其它树与数据保留。
 
 回执与执行者：沙箱回执 `events.log` 只有 executor 树可读写；每行带
 `origin/executor/node_id/signature`，链式 `prev_sha256`。owner 树（包括同一固定根下的
@@ -454,7 +454,7 @@ MCP 与 CLI、前端同用 HTTP API；工具调用带 actor 权限（context/run
 
 ## 19. CLI
 
-`operon` 入口（`pyproject` scripts）有 27 个子命令：
+`operon` 入口（`pyproject` scripts）有 32 个子命令：
 
 ```text
 help/guide  serve  service  migrate  registry  sessions  context  operators  workflow
@@ -466,7 +466,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 ## 20. 安装、更新与卸载（2.5）
 
-入口：`installer/OperonSetup.cs` 的 `InstallEngine`。安装先从固定根候选（默认
+入口：`installer/InstallEngine.cs` 的 `InstallEngine`。安装先从固定根候选（默认
 `%LOCALAPPDATA%\\Programs\\Operon Studio`，`--install-dir` 可改）读取或创建
 `data/machine_id`，再计算 `tree_fp`，把 payload 解包到暂存目录、校验
 `SHA256SUMS`/包清单，随后写入 `versions/<version>-<tree_fp>/`：
@@ -479,7 +479,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
    workspace；`--purge-data` 只对显式卸载生效。
 5. 注册卸载器（树内 `Operon_Uninstall.exe`）与开始菜单快捷方式；每个快捷方式固定
    `--profile-dir`。
-6. 写 `trees.json` 与 `run/<tree_fp>.json`；同一固定根允许多棵树同时运行，无主机级互斥。
+6. 在 `trees.json` 注册该树（schema `operon-trees/1`，含 install_uuid 与 active 状态）；服务启动时写 `run/<tree_fp>.json` 端点。同一固定根允许多棵树同时运行，无主机级互斥；升级/卸载都不删除树（旧树标 retired，`tree forget --delete` 才删除）。
 
 失败语义：暂存区、半安装树与新增注册项全部回滚；旧树、旧 `current`、旧 locator 保持不变。
 升级成功后的旧树仅标 `retired`。卸载只针对被调用的树：停该树的进程/租约、迁移共享数据、
@@ -527,13 +527,13 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 - **并发**：引擎有 pool/worker 准入（`admission_limits`、`pool_api`）；桌面默认按 CPU/内存并发，可在 `ConcurrencySettings` 调整。
 - **内存估算**：算子 `estimate_memory` + `resources.memory_modes`；`full` 模式算子仍需声明工作集，调度器据此准入。
 - **大文件**：磁盘输入/流式输出、紧急落盘；上传/下载分块（`remote/transfers.py`）。
-- **容量结论**：设计文档声称 4.7 万与 1 亿规模账户可运行（5000 万级池），这是**文档口径**；本报告未重新压测，标为未验证。
+- **容量结论**：本报告不做账户规模承诺；可验证的是自适应传输阈值（单流 <32 MiB 或带宽 <4 MiB/s 或 RTT >300 ms）与池/队列的准入约束。早期版本引用的账户规模数字没有 Operon 文档来源，已删除；账户规模压测未做（未验证）。
 
 ## 25. 测试与质量体系
 
 | 层 | 内容 | 当前证据 |
 | --- | --- | --- |
-| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 最近一次定向套件 129 passed（9 个测试文件，2026-12-10） |
+| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 本报告提交前定向套件 28 passed（`tree_registry`/`receipt`/`scheduling`/`pool_runtime`/`plan_contract`/`version_consistency`，2026-12-10）；仓库共 1,070 个 `test_*.py`、5,792 个 `def test_`，全树 pytest 需联网依赖，未全量收集 |
 | Guard | `scripts/guard_api.py`（124 路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
 | 原生 | `tests/native_setup`（安装/升级/卸载检查） | 106 项 PASS |
 | 前端 | 46 个 vitest 测试文件 | 未在本次报告运行（环境依赖 npm） |
@@ -554,7 +554,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 ## 27. 路线图（与冻结 D15 一致）
 
-- **6.0.0（当前）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器；M1 资产仓库、M2 胶囊构建、M2.5 安装器改造已实现并提交（`7d6dc3139` r10；r11 代码修复 `96b7ce6e4`）。
+- **6.0.0（当前）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器。M1 资产仓库与 M2 胶囊构建已提交（`c65d223e6` 之前）。2.5 的多树命名/`trees.json`/回执验签/评分/`operon tree` CLI 在本工作树实现但**尚未提交**；本报告描述的验收以“2.5 修复提交”为基线，而当前提交 `5108218da` 的安装器仍是 2.4 删除语义（审计 P0 项）。
 - **6.0.1**：M3 槽运行时/Receipt、M4 能力面、M5 远端增量（按 D15 拆分）。
 - **6.1.0**：远端 capsule 执行、F4/F6 故障注入、双端 E2E 全量。
 
@@ -585,14 +585,14 @@ dotnet build installer/OperonSetup.csproj -c Release
 - 远端/集群：`operon/remote/`、`operon/cluster/`
 - 桌面/前端：`desktop/`、`frontend/src/`
 - 安装器：`installer/`、`tests/native_setup/`
-- 设计/协议：`docs/design/`、`docs/design/protocols/`、`docs/design/architecture/`
+- 设计/协议：`docs/design/`、`docs/design/protocols/`
 
 ## 29. 协议冻结、审批与门禁
 
 五份 normatives 在 2.5：`CAPSULE-MANIFEST-v1`（胶囊/身份/五摘要）、`RECEIPT-STATE-v1`
 （回执/租约/恢复）、`SLOT-ABI-v1`（槽 ABI 与 SDK 切片）、`REMOTE-CAPSULE-v1`（握手/预留/传输/
 查询）、`ASSET-MANIFEST-v1`（签名清单/降级/吊销）。审批记录 `APPROVAL-2.5.json` 保存
-design sha256、五协议 sha256、owner/时间与 D15/D19/D20 决策；`freeze.json` 保存同一组哈希。
+design sha256、五协议 sha256、owner/时间与 D15 决策（D19/D20 记录在 HANDOVER §2 与设计 §7.4/§14）；`freeze.json` 保存同一组哈希。
 
 门禁命令（任一失败即不得发布）：
 
@@ -622,7 +622,7 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 | 1,304 | `operon/library_install.py` | 算子库安装/恢复/归档 |
 | 1,296 | `operon/pool_service.py` | 池准入、下载、槽位 |
 | 1,182 | `operon/control_api.py` | `/api/v1` 路由与兼容层 |
-| 1,041 | `operon/cli.py` | 27 个 CLI 子命令 |
+| 1,041 | `operon/cli.py` | 32 个 CLI 子命令（含 `tree`） |
 | 911 | `operon/planning/invocation_lowering.py` | 图→调用计划 |
 | 879 | `operon/github_release.py` | Release 检查/下载/校验 |
 
@@ -631,16 +631,16 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 `retention.py`(268)、`channels.py`(371)、`executor.py`(355)、`admission_limits.py`(84) 等。
 应用层：`src/web/service.py`(2400)、`resource_api.py`(2225)、`execution.py`(1335)、
 `remote_service.py`(1252)、`environment_api.py`(986)、`api.py`(611)、`execution_plan.py`(559)、
-`admission.py`(366)。桌面壳 C# 23 个文件、`src/web` 63 个、`frontend/src` 131 个
+`admission.py`(366)。桌面壳 C# 13 个文件、`src/web` 32 个（11,832 行）、`frontend/src` 117 个源文件（68 tsx + 49 ts）
 （React 19 + Vite 7 + Tailwind 4 + XYFlow），`frontend` 46 个测试。
 
-对外面：`/api/v1` 124 条路由；MCP 151 工具；CLI 27 个子命令；算子索引 1,073 个算子、
+对外面：`/api/v1` 124 条路由；MCP 151 工具；CLI 32 个子命令；算子索引 1,073 个算子、
 43 个分类（Statistics 277、Machine Learning 255、Omics 93、Structure 60…）；Reader 索引
 108 个；路线模板 79 个；内置环境 20 个；随包算子包 7 个。
 
 ## 31. 文档与测试证据
 
-文档：`docs/` 1,488 个 md，其中 `docs/operators/` 1,064、`docs/design/` 53、
+文档：`docs/` 1,379 个 md，其中 `docs/design/` 与 `docs/coverage/` 为主，
 `docs/ops-sop/` 52、`docs/releases/` 32、`docs/verification/` 16、`docs/frontend/` 9。
 规范文档：`docs/design/sandbox-capsule.md`（2.5）、五协议、`test-spec-desktop.md`（123 用例）、
 `test-spec-sandbox.md`（107 用例）、`HANDOVER-2026-12-10.md`、本报告、
@@ -702,3 +702,14 @@ python3 - <<'PY'  # 代码行数
 PY
 python3 -c "import json;d=json.load(open('library/seed/operator_index.json'));print(len(d['operators']))"
 ```
+
+---
+
+## 修订说明（报告审计后）
+
+本版修正了报告审计（audit-report-r12）指出的五类问题：tree_fp 公式改为 `tf-<sha256(machine_id+install_uuid)[:32]>`；
+卸载语义改为“默认保留全部树、data、assets、workspace，只有 `tree forget --delete` 删文件”；
+`operon tree` CLI 已补（32 个子命令）；删除了无来源的账户规模数字；
+§20 明确“2.5 改造在工作树、未提交；基线 5108218da 仍是 2.4 删除语义”，不再把目标写成已实现；
+计数（route JSON、CLI、规模、文档数、测试数）按 2026-12-10 实测重算，并删除了不存在的
+`docs/design/architecture/` 与 `docs/coverage/verification/` 引用。
