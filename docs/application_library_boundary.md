@@ -1,5 +1,6 @@
 # Application and operator library
 
+**Answers:** which products exist and which repository path belongs to each.
 `main` is the integrated source branch for the current application and operator
 library. The application and the library remain independently versioned
 products: application releases use `vX.Y.Z`; library releases use
@@ -45,7 +46,7 @@ an explicitly installed library.
 To publish operator changes, edit the library sources, adjacent parameter JSON
 and Markdown, run `operon registry build` and `scripts/build_operator_docs.py`,
 then update `library/release.json` and `library/pyproject.toml`. Use the existing
-library build/verification commands in [Library releases](library_releases.md).
+library build/verification commands in `Library releases`.
 The native bundle can be installed through Studio's library manager or the CLI.
 The seed wheel is for administrators building a new installation or updating its
 factory templates/isolated-environment recipes. It does not replace profile-owned

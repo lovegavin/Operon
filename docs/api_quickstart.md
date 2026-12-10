@@ -1,5 +1,6 @@
 # Connect an application to Operon: a practical API tutorial
 
+**Answers:** how an external application drives Operon over the HTTP API.
 Two integration directions use the same API:
 
 1. **An application drives Operon**: prepare/validate a workflow, submit a task,
@@ -12,7 +13,7 @@ For example, IGV uses native genome tracks; R/Python plotting can consume suitab
 tables; illustration tools can open retained PDF/SVG. Check the target tool's
 supported formats. Operon does not remotely control arbitrary applications.
 
-For an implemented desktop-first handoff, see [result viewers](result_viewers.md):
+For an implemented desktop-first handoff, see `result viewers`:
 discover compatible installed apps, configure their executable once, and open a
 retained file through `/api/v1/jobs/{job}/artifacts/{id}/open-viewer`. This tutorial
 still applies to third-party clients that prefer to fetch files themselves.
@@ -76,7 +77,7 @@ spec = client.request("/v1/operators/describe", {
 
 For an existing saved route use GET `/v1/workflows` and `/v1/workflows/{id}`.
 Prefer its frozen values over the library's current defaults. For a new route,
-the [installed workflow guide](../operon/guides/workflow.md) includes a minimal
+the `installed workflow guide` includes a minimal
 CSV-to-summary graph. `operon schema graph` returns the exact graph JSON schema.
 
 For the runnable example, create `project/input.csv` containing:
@@ -155,7 +156,7 @@ client.download(report["href"].removeprefix("/api"), Path("handoff/summary.json"
 Remote jobs retain computation/data on the server; requesting a local native file
 explicitly transfers that selected output. Never put a token in a query string or
 shareable handoff file. A generic numeric NPY tensor lacks genome coordinate
-semantics: use the [IGV exporter and acceptance example](../examples/igv_handoff/README.md)
+semantics: use the `IGV exporter and acceptance example`
 to obtain BED/bedGraph/provenance, then open the session or tracks in IGV. This
 tutorial's summary JSON demonstrates transport, not a genome-track conversion.
 
@@ -173,7 +174,7 @@ The first command prepares, validates and runs. The second only reads the existi
 task. The third copies a selected retained output. `--role` selects a native file
 role. The script emits no credentials, never stops a shared service, and returns
 124 on a timed-out wait, 1 on failed/cancelled/interrupted tasks, 0 otherwise.
-See [the example source](../examples/api_client/run_workflow.py).
+See `the example source`.
 
 ## Non-Python clients and the reference schema
 
@@ -203,5 +204,5 @@ loopback API to the network. No global permission change is needed for the examp
 | Wait timeout / lost connection | Reconnect to the known job; do not assume cancellation |
 | Missing retained file | Report it; do not silently recompute or guess a disk path |
 
-For the endpoint reference see [Application API](headless_api.md); for model-driven
-use see [the three-layer agent guide](agent_operations.md).
+For the endpoint reference see `Application API`; for model-driven
+use see `the three-layer agent guide`.

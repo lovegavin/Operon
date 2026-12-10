@@ -1,5 +1,6 @@
 # Agent guide: repairing the environment and provisioning resources
 
+**本文回答**：宿主机缺依赖或缺资源时，按什么顺序修复、如何验证，以及什么不算完成。
 This page is written for an agent that receives a task, discovers a missing
 dependency or a missing weight/database, and has to repair the host before the
 task can run. It is deliberately command-oriented: every step below is a
@@ -8,40 +9,14 @@ command the agent can execute and verify.
 ## 安装规模与耗时
 
 首次托管的 Linux 安装会下载完整的 Python 依赖（PyTorch、科学计算栈、模型封装
-等），**下载量约 8–12 GB**。在服务器上行 1–3 MB/s 时通常需要 1–2 小时；桌面端
-断线不会丢失进度，重连或重跑安装会复用 `~/.cache/pip` 缓存。
+等），**下载量约 8–12 GB**；服务器上行 1–3 MB/s 时通常需要 1–2 小时。桌面端断线
+不会丢失进度，重连或重跑安装会复用 `~/.cache/pip` 缓存。
 
 - 进度看缓存增长：`du -sh ~/.cache/pip`（目标环境 `site-packages` 在下载阶段
   结束后才快速增长）。
-- ### Removing superseded server installs
-
-Every time a server installation is replaced, delete the old copies instead of
-leaving them behind. Keep exactly one current snapshot pair per installation
-root:
-
-```bash
-managed=~/Operon/managed-v1
-python3 - <<'PY'
-import json, pathlib
-root = pathlib.Path.home() / 'Operon' / 'managed-v1'
-state = json.loads((pathlib.Path.home() / 'Operon' / 'server.json').read_text())
-keep = {pathlib.Path(state['app_dir']).name, pathlib.Path(state['python']).parent.parent.name}
-for entry in root.iterdir():
-    if entry.is_dir() and (entry.name.startswith('code-') or entry.name.startswith('env-')):
-        if entry.name not in keep:
-            print('remove', entry)
-PY
-```
-
-Then remove the stale `setup-*.log` files, temporary workspaces, admission
-directories and any process still running from a deleted directory. Leftover
-snapshots keep answering on old ports with an old version, which makes the
-desktop report a version that does not match the current install.
-
-
-不要清理 `~/.cache/pip` 或 `managed-v1/mamba-cache`，否则重装会从头下载。
-- 需要更快时，可在桌面端用离线方式预置 wheel 目录（`--from-dir`），或让服务器
-  管理员提供内网 PyPI 镜像，然后在安装器里替换 `-i` 索引地址。
+- 不要清理 `~/.cache/pip` 或 `managed-v1/mamba-cache`，否则重装会从头下载。
+- 需要更快时，用离线 wheel 目录（`--from-dir`）预置，或让管理员提供内网 PyPI
+  镜像并替换安装器的 `-i` 索引地址。
 - 安装完成后 `env-*/` 约 6–9 GB（含 CUDA 版 PyTorch）。
 
 ## 快速检查：服务器能否连上并安装
@@ -120,45 +95,35 @@ python -c "from operon import environment_install as e; e.prepare('openmm81')"
 
 安装位置是安装根下的 `environments/openmm81/`（4.1.8 起从版本目录移到安装根，升级不会删除），成功后写 `receipt.json`。
 
-### 桌面端
+## 桌面端与 MCP
 
-**算子库管理 → 依赖 → 修复依赖** 或运行状态面板里的环境进度会创建缺失环境。
-进度每 2 秒写入 `<install root>/environments/.operon-environment-progress`，包含
-`phase`、`detail`、`bytes`、`files`、`pid`。首次需要下载 conda-forge 的
-repodata（约 400–500 MB），可能持续 20 分钟以上，属于正常现象。
-
-### MCP
+桌面端通过 **算子库管理 → 依赖 → 修复依赖** 或运行状态面板的环境进度创建缺失环境；
+进度每 2 秒写入 `<install root>/environments/.operon-environment-progress`（`phase`、
+`detail`、`bytes`、`files`、`pid`）。首次下载 conda-forge repodata（约 400–500 MB）
+可能持续 20 分钟以上，属于正常现象。
 
 ```python
 operon_environments(profile_id="srv")                 # 只读：计划、状态、进度
 operon_environments_prepare(names=["openmm81"], profile_id="srv", dependencies=True)
 ```
 
-不带 `profile_id` 时只作用于本机；带 `profile_id` 时在指定服务器的安装根下准备，
-接口立即返回，安装继续在服务器后台运行。
+不带 `profile_id` 只作用于本机；带 `profile_id` 在指定服务器安装根下准备，接口立即返回，
+安装继续在服务器后台运行。
 
 ### 安装失败时
 
-失败不会删除现场：staging 目录会改名为
-`environments/.failed-openmm81-<id>/`，错误写入
+失败不删除现场：staging 改名为 `environments/.failed-openmm81-<id>/`，错误写入
 `environments/.operon-environment-errors/openmm81.json`，日志在
-`<workspace>/.studio/environments/openmm81.log`。用 `progress.pid` 可以判断安装
-进程是否还在运行。
+`<workspace>/.studio/environments/openmm81.log`；`progress.pid` 可判断安装进程是否还在。
 
-常见报错：
-
-- `No module named 'pkg_resources'`：环境缺 setuptools，或旧环境的
-  setuptools 已损坏（81 起不再提供 `pkg_resources`）。环境安装器现在无论是否
-  共享宿主解释器，都会先在环境内安装 `setuptools>=68,<81` 与 `wheel`，并在探测时
-  导入 `pkg_resources`；旧 receipt 会自动视为 stale 并重建一次。如果重装后仍报错，
-  先删除安装根下的 `environments/openmm81/` 强制清除旧环境，再执行
-  `operon_environments_prepare(names=["openmm81"], dependencies=True)`
-  （或桌面端 **修复依赖**）重新安装。
-- `No matching distribution found for pdbfixer`：pdbfixer 不在 PyPI，只发
-  conda-forge 或 GitHub tarball。清单已改用 tarball，不要手动改回 PyPI。
-- `The isolated environment 'openmm81' is not installed`：环境尚未准备，按上面的
-  方式触发安装。不要在共享解释器里补装 `openmm`，那会污染主运行时并重现
-  NumPy ABI 冲突。
+- `No module named pkg_resources`：环境缺 setuptools。安装器现在总会先装
+  `setuptools>=68,<81` 与 `wheel` 并探测 `pkg_resources`，旧 receipt 视为 stale 重建一次；
+  仍失败时删除 `environments/openmm81/` 后重新执行
+  `operon_environments_prepare(names=["openmm81"], dependencies=True)`。
+- `No matching distribution found for pdbfixer`：pdbfixer 只发 conda-forge 或 GitHub
+  tarball，清单已用 tarball，不要改回 PyPI。
+- `The isolated environment openmm81 is not installed`：环境尚未准备，按上面的方式触发
+  安装；不要在共享解释器里补装 `openmm`，那会污染主运行时并重现 NumPy ABI 冲突。
 
 ## Decision tree
 
@@ -214,20 +179,17 @@ Rules the provisioner enforces:
 
 ## Slow or unstable server uplink
 
-Downloading multi-GB weights directly onto a server with a bad uplink is the
-most common source of "the agent hung". Prefer moving the bytes once:
+多 GB 权重直接下到上行很差的服务器，是“智能体卡住”的常见原因。优先一次性搬字节：
 
-1. On a machine with good bandwidth (or with an already provisioned cache),
-   provision into a staging directory:
-   `python scripts/provision_resources.py --root ~/operon-staging --only boltz`.
-2. Transfer the staging directory with a resumable transfer
-   (`rsync -avP --partial`, or `scp -C`), which survives disconnects.
-3. On the server, copy from the staged tree and verify:
-   `python scripts/provision_resources.py --root /data/operon-resources --from-dir ~/operon-staging --offline`.
-   `--from-dir` re-checks size and SHA-256 before renaming each file.
+1. 在带宽好的机器（或已有缓存的机器）上暂存：
+   `python scripts/provision_resources.py --root ~/operon-staging --only boltz`。
+2. 用可恢复传输搬运暂存目录：`rsync -avP --partial` 或 `scp -C`。
+3. 在服务器上从暂存目录落地并校验：
+   `python scripts/provision_resources.py --root /data/operon-resources --from-dir ~/operon-staging --offline`；
+   `--from-dir` 在改名落地前复核大小与 SHA-256。
 
-If a mirror is acceptable, `--mirror https://hf-mirror.com` rewrites
-`huggingface.co` URLs; `--rewrite OLD=NEW` handles any other prefix.
+镜像可用 `--mirror https://hf-mirror.com` 改写 `huggingface.co`，`--rewrite OLD=NEW`
+改写其它前缀。
 
 ## Environment repair commands
 
@@ -264,4 +226,4 @@ After provisioning, record in the task report:
 - do not write new defaults or absolute local paths into operator JSON; use the
   resource manifest (`src/task/step/steps/resources.json`) and environment variables;
 - do not claim a resource works until a minimal real run succeeded; otherwise
-  report it as gated, as `docs/design/hard_capability_status.md` does.
+  report it as gated instead of claiming success.

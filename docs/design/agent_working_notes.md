@@ -1,5 +1,6 @@
 # Agent working notes
 
+**Answers:** which process rules an agent follows when changing this repository.
 Practical rules for agents that extend Operon, debug remote installs or run the
 release loop. These are process rules, not API documentation.
 
@@ -36,9 +37,8 @@ release loop. These are process rules, not API documentation.
    `python -m operon registry check`; the check must report `errors []`.
 3. Tests: hand-computed case plus an authoritative oracle or a fake runner that
    asserts the exact command line and parsed output.
-4. Version bump in `pyproject.toml`, `operon/__init__.py`, `README.md`,
-   `docs/UNIFIED_MAIN.md`, `docs/package_protocol.md`,
-   `docs/backend_versioning.md`, plus `docs/releases/vX.Y.Z.md`.
+4. Version bump in `pyproject.toml`, `operon/__init__.py` and `README.md`;
+   the tag carries the release note (no versioned note file in the tree).
 5. Run focused tests, then the six packaging tests, then commit with
    `Backend version: X.Y.Z (operators N, Readers 101)` in the body, annotated
    tag, push, sync `<Operon-directory>` when the user asks for it.

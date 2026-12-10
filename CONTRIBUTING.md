@@ -1,10 +1,11 @@
 # Contributing to Operon
 
-Operator/Reader-only updates follow [independent library releases](docs/library_releases.md).
+**Answers:** how to contribute an application change, an operator change or a release.
+Operator/Reader-only updates follow `independent library releases`.
 Use a `library-v…` tag and update `library/release.json`; do not bump the Studio
 application or rebuild an EXE unless new engine/SDK behavior is required.
 
-Read [the documentation index](docs/README.md), then search the existing catalog
+Read `the documentation index`, then search the existing catalog
 before adding another operator. The current source lives on `main`; historical
 release branches and the legacy archive are not alternative authoring protocols.
 
@@ -29,8 +30,8 @@ files start with `_`. Run `python scripts/build_operator_docs.py` and
 `python -m operon registry build`, then `python -m operon registry check`.
 Maintenance reads static declarations; startup does not execute every module.
 
-See the [SDK guide](docs/sdk_quickstart.md), [Reader guide](docs/reader_extensions.md),
-[Step guide](docs/step_extensions.md) and [protocol](docs/operator_protocol.md).
+See the `SDK guide`, `Reader guide`,
+`Step guide` and `protocol`.
 The parameter schema is the machine-readable authority; Markdown explains its
 scientific meaning. Do not maintain a second handwritten schema in the guide.
 

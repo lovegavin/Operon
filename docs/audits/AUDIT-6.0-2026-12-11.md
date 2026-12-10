@@ -1,5 +1,6 @@
 # Operon 6.0 审计汇总（2026-12-11）
 
+**本文回答**：6.0 审计发现了哪些缺口、每项如何处置。文中路径按 2026-12-11 清理前的树记录，已移除的页面只存在于 git 历史。
 六路只读静态审计，基线 `2b6e998f0` + 工作树改动；实测计数：`operon/control_api.py` 133 唯一路由装饰器、
 `operon/mcp_server.py` 151 `@server.tool`（全带 `operon_` 前缀）、`operon/cli.py` 32 个 `add_parser`
 + 1 个隐藏 `operon tree`（`operon/cli.py:989`）。本文件是处置工作清单；审计结论为只读推断，未经运行验证。

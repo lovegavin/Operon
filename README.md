@@ -2,12 +2,9 @@
 
 **Contract-first bioinformatics workflows — visual, scriptable and agent-operable.**
 
-**One sentence. One platform. A few tokens.** Describe the analysis in plain
-language; an agent composes it from validated operators, Operon checks it before
-anything runs, and the same engine records what produced each result. Context
-goes to the steps in play, not to the catalogue.
-
-Operon Studio 6.0.0 · Operator Library 2.1.3 · Apache-2.0
+Describe the analysis in plain language; an agent composes it from validated
+operators, Operon checks it before anything runs, and the same engine records
+what produced each result. Context goes to the steps in play, not the catalogue.
 
 [中文说明](README.zh.md) · [中文快速开始](QUICKSTART.zh.md) · [Quick start](QUICKSTART.md) · [Documentation](docs/README.md) · [Releases](https://github.com/lovegavin/Operon/releases) · [License](LICENSE)
 
@@ -15,162 +12,95 @@ Operon Studio 6.0.0 · Operator Library 2.1.3 · Apache-2.0
 
 ## Why Operon exists
 
-Most bioinformatics analyses are assembled from shell scripts, notebooks and one-off
-Python. That works until someone has to re-run the pipeline a year later, hand it to a
-collaborator, or explain to a reviewer exactly which tool version produced a figure.
-
-Operon treats an analysis as **data, not code**. A workflow is a graph of typed steps
-with explicit inputs, outputs, parameters and runtime requirements. Each step comes
-from a validated operator whose contract is declared once and checked when the library
-is built.
-
-That gives four properties that ad-hoc scripts do not have:
-
-- **Nothing generated to trust.** You compose declared operators; you do not review
-  model-written code before it touches your data.
-- **Reproducible by construction.** Parameter values, library generation, environment
-  receipts and artifact hashes are snapshotted with every run.
-- **One engine, several surfaces.** The desktop canvas, the CLI, the HTTP API and the
-  MCP server all drive the same workflow store, scheduler, memory admission and
-  execution environment — not four reimplementations.
-- **Cheap to drive from an agent.** Discovery is three bounded layers — one guide
-  topic, operator summaries, then the schema of the operators actually chosen — so
-  the token cost of a request scales with the workflow, not with the library.
-
-The operator library is the product. The interface is how you reach it.
+Most bioinformatics analyses are assembled from shell scripts, notebooks and
+one-off Python, which works until the pipeline has to be re-run a year later,
+handed to a collaborator, or explained to a reviewer. Operon treats an analysis
+as **data, not code**: a workflow is a graph of typed steps with declared
+inputs, outputs, parameters and runtime requirements, and each step is a
+validated operator whose contract is checked when the library is built.
+Every surface drives the same engine, and an agent pays only for the steps in
+play.
 
 ## What you get
 
 | Area | What it does |
 | --- | --- |
-| **Visual canvas** | Compose workflows by connecting operator cards; edit parameters, inspect schemas, save revisions and undo as one transaction. |
-| **Operator library** | 1,000+ validated operators and 100+ Readers covering statistics, machine learning, sequences and omics, structures, genomes and epigenomes, quality control, phylogenetics, proteomics, metabolomics, single cell, Hi-C, microbiome, docking, causal inference and visualization. |
-| **Workflow routes** | 79 ready-made route templates (alignment QC, ATAC/ChIP pipelines, assembly QC, codon design and usage, annotation, ML baselines, and more) that you can open, adapt and save. |
-| **Execution** | Local environment, explicit dependency preparation, memory admission, disk/stream resource protocols, resumable transfers, SSH servers and Slurm clusters with capacity-aware node placement. |
-| **Results** | Run history, retained output tables, native result viewers, publication figures and static plots. |
-| **Portable export** | Freeze a run plan into a standalone package that runs on a machine without Operon installed. |
-| **Automation** | Versioned HTTP API, scriptable CLI and MCP tools with progressive documentation, workspace files and job reporting. |
+| **Visual canvas** | Compose workflows by connecting operator cards; edit parameters, inspect schemas, save revisions, undo as one transaction. |
+| **Operator library** | Validated operators and Readers for statistics, machine learning, sequences and omics, structures, genomes, quality control, phylogenetics, proteomics, single cell, Hi-C, microbiome, docking and visualization. |
+| **Workflow routes** | Ready-made templates (alignment QC, ATAC/ChIP, assembly QC, codon design, annotation, ML baselines) to open, adapt and save. |
+| **Execution** | Local environments, explicit dependency preparation, memory admission, disk/stream protocols, resumable transfers, SSH and Slurm. |
+| **Automation** | Run history, retained tables, native viewers and publication figures, plus a versioned HTTP API, scriptable CLI, MCP tools and portable export of a frozen run plan. |
 
 ## Four surfaces, one service
 
 | Surface | Reach it with | Best for |
 | --- | --- | --- |
-| Desktop Studio | Windows installer or `operon serve` in a browser | Building, inspecting and debugging analyses |
+| Desktop Studio | Windows installer or `operon serve` | Building and debugging analyses |
 | CLI | `python -m operon …` | Batch jobs, servers, reproducible commands |
-| HTTP API | `operon serve`, `/api/v1/openapi.json` | Web front ends, LIMS and pipeline integration |
+| HTTP API | `operon serve`, `/api/v1/openapi.json` | Web front ends, LIMS, pipelines |
 | MCP | `operon mcp` | Agents that compose and run workflows |
 
-MCP is a protocol bridge, not an AI provider: Operon never calls a model. Connect any
-MCP-capable client, grant `--allow-run` only when execution is intended, and use
-`--read-only` for inspection-only sessions.
-
-Discovery is deliberately cheapest for machines: `operon_guide` returns one topic
-and caches it by sha256, `operon_operator_search` returns summaries rather than
-implementations, and `operon_operator_describe` returns the schema of the
-operators in play.
+MCP is a protocol bridge, not an AI provider: Operon never calls a model. Grant
+`--allow-run` only when execution is intended and use `--read-only` for
+inspection-only sessions. Discovery is three bounded layers: `operon_guide`
+returns one cached topic, `operon_operator_search` summaries, and
+`operon_operator_describe` the schema of the operators in play.
 
 ## Install
 
 | Target | How |
 | --- | --- |
-| Windows desktop | Run `Operon_Setup.exe`. It ships its own relocatable CPython runtime, isolates the app profile and uses a signature-verified WebView2 bootstrapper. |
-| Linux / headless server | Unpack `Operon-<version>-Server.zip` and run `install.sh --prefix <dir>` (see [command_line_installation.md](docs/command_line_installation.md#linux-server)), or `pip install . ./library`. |
-| Source checkout | `python -m pip install '.[agent]'` (Python 3.11+) — add the `agent` extra for MCP. |
-| Agent client | Start `operon mcp` from your MCP client configuration; see [agent_operations.md](docs/agent_operations.md) and the paste-ready prompt in [docs/roles/agent.md](docs/roles/agent.md). |
-
-Verify any installation:
+| Windows desktop | Run `Operon_Setup.exe`; it ships its own relocatable CPython runtime, isolates the app profile and uses a signature-verified WebView2 bootstrapper. |
+| Linux / headless server | Unpack `Operon-<version>-Server.zip` and run `install.sh --prefix <dir>`, or `pip install . ./library`. |
+| Source checkout | `python -m pip install -e ".[agent]"` (Python 3.11+); the `agent` extra enables MCP. |
+| Agent client | Start `operon mcp` from the MCP client configuration. |
 
 ```text
-operon --version        # Operon 6.0.0
-operon capabilities     # API version, protocol version and capability list
-operon registry check   # operator, Reader, package and route counts for this library
+operon --version        # installed application version
+operon capabilities     # API version, protocol version, capability list
+operon registry check   # operator, Reader, package and route counts
 ```
 
-Windows installs keep the workspace under the install directory and the shared
-profile in `%USERPROFILE%\.operon`; Linux and macOS use `~/.operon`. Large model
-weights, databases, external tools and dedicated environments are prepared on demand
-and are never implied by an installer.
+Windows keeps the workspace under the install directory and the shared profile
+in `%USERPROFILE%\.operon`; Linux and macOS use `~/.operon`. Weights, databases
+and external tools are prepared on demand, never by the installer.
 
-## First run: desktop (5 minutes)
+## First run
 
-1. Launch Operon and open the canvas.
-2. Drag in a Reader and point it at a table — for example `CsvReader` with
-   `matrix.csv`, dimensions `sample,feature`, sample labels `auto` and column labels
-   from the header row.
-3. Add an operator such as `PCA`, connect the Reader output to it, set the dimension
-   to `feature` and the component count to `2`.
-4. Open the execution settings, check the environment and prepare any missing
-   dependencies.
-5. Run. Follow the task in the task manager; an environment preparation step is
-   explicit, never implicit.
-6. Open the result viewer, then inspect the run history for parameters, logs and
-   retained outputs.
-
-Viewers are configured under **Settings → Output and viewers**. Sub-graphs can be
-collapsed, single operators bypassed, and the whole canvas edited as one undoable
-transaction; starting a job is always a separate action.
-
-## First run: headless
+Open the canvas, drag in a Reader (`CsvReader` with a matrix file and
+`sample,feature` dimensions), connect an operator such as `PCA`, check the
+environment, run, then inspect the viewer and run history. Viewers are configured
+under **Settings → Output and viewers**; sub-graphs collapse, single operators
+bypass, and the whole canvas edits as one undoable transaction.
 
 ```text
 python -m pip install . ./library
-operon --version
-operon serve --port 8765     # then open http://127.0.0.1:8765
-```
-
-Or drive the same service from the CLI without a browser:
-
-```text
-operon operators search "differential expression"
-operon operators describe pca --view schema
-operon workflow lint examples/workflows/script_pipeline/workflow.yaml
+operon serve --port 8765              # headless: then open http://127.0.0.1:8765
 operon environment check examples/workflows/script_pipeline/workflow.yaml --require-files
 operon run examples/workflows/script_pipeline/workflow.yaml --progress --request-id demo-001
-operon jobs list
 ```
 
-`environment check` validates declarations and input files; `environment prepare`
-explicitly authorizes installation. Preparation and validation never install.
-
-## How a run is composed
-
-1. **Graph** — steps, ports and tags define the computation; saved workflows carry
-   their own frozen parameter values.
-2. **Readiness** — contracts, parameters and input files are validated before
-   submission; a missing kernel or file fails early with a diagnostic.
-3. **Environment** — the declared environment is checked and prepared explicitly,
-   then recorded as a receipt with the run.
-4. **Execution** — the scheduler runs steps locally, over SSH or on a Slurm node,
-   enforcing memory admission, resource modes and spill limits.
-5. **Artifacts** — outputs are indexed with representation, size and SHA-256, then
-   displayed through result viewers or exported.
-6. **Export** — the frozen plan can be packaged with its verified environment to run
-   without Operon on the destination.
+`environment check` validates declarations and input files; `environment
+prepare` explicitly authorizes installation. Neither ever installs silently.
 
 ## Operator library
 
-The bundled library is versioned separately from the application. This source tree
-declares application **5.11.2** and library **2.1.3** (minimum application 5.11.2).
-
-Operators and Readers use **SDK protocol v3**: a literal class declaration, a separate
-parameter schema, adjacent Markdown documentation, declared ports and a content-hashed
-implementation. The registry rejects a declaration that does not compile, that reads
-parameters it never declared, or whose route references a missing operator.
-
-Inspect what you have instead of trusting a number in a README:
+The library is versioned separately from the application; this repository carries
+the application sources and the factory seed. Operators and Readers use **SDK
+protocol v3**: a literal class declaration, a separate parameter schema, adjacent
+Markdown documentation, declared ports and a content-hashed implementation. The
+registry rejects declarations that do not compile, read undeclared parameters, or
+reference a missing operator from a route.
 
 ```text
 operon registry check
 operon operators list --kind reader
-operon operators describe <id> --view docs
+python scripts/check_protocol_status.py   # prints PASS protocol status 2.5
 ```
 
-Third-party operators live in packages. Build one with `operon plugin init/check/test/build`,
-hot-load a single module through **Library Management → Refresh library**, or install a
-signed library with `operon library install`. See
-[library_extensions.md](docs/library_extensions.md) and
-[application_library_boundary.md](docs/application_library_boundary.md) for the
-application / library split.
+Third-party operators live in packages: `operon plugin init/check/test/build`, a
+hot reload through **Library Management → Refresh library**, or
+`operon library install` for a signed library.
 
 ## Repository layout
 
@@ -178,81 +108,51 @@ application / library split.
 | --- | --- |
 | `operon/` | Application: service, CLI, HTTP API, MCP server, execution engine, environments, remote coordinator, storage and pool. |
 | `operon_sdk/` | Public SDK for protocol v3 Steps and Readers. |
-| `src/` | Implementation package the bundled library imports from: `src/task/step/steps/`, `src/reader/readers/`, shared contracts in `src/core/`, server helpers in `src/web/`. |
-| `library/seed/` | Generated library: registry indexes, documentation, route templates and package manifest. |
+| `src/` | Implementation package the bundled library imports from: `src/task/step/steps/`, `src/reader/readers/`, `src/core/`, `src/web/`. |
+| `library/seed/` | Generated library: registry indexes, operator documentation, routes and package manifest. |
 | `frontend/` | React 19 + Vite canvas UI. |
 | `desktop/`, `installer/` | Windows desktop host and installer. |
 | `docs/` | Documentation; start at [docs/README.md](docs/README.md). |
 | `examples/` | Protocol v3 examples and an example workflow. |
-| `tests/`, `scripts/`, `verification/` | Test suite, build and release tooling, acceptance evidence. |
-
-## Documentation
-
-| I want to… | Read |
-| --- | --- |
-| Get running | [quickstart.md](docs/quickstart.md), [installation.md](docs/installation.md), [windows_setup.md](docs/windows_setup.md), [desktop.md](docs/desktop.md), [command_line_installation.md](docs/command_line_installation.md) |
-| Author workflows | [workflow_yaml_v3.md](docs/workflow_yaml_v3.md), [workflow_parameters.md](docs/workflow_parameters.md), [data_formats.md](docs/data_formats.md), [readiness.md](docs/readiness.md) |
-| Control execution | [EXECUTION_ENVIRONMENTS.md](docs/EXECUTION_ENVIRONMENTS.md), [resource_runtime.md](docs/resource_runtime.md), [server_cli.md](docs/server_cli.md) |
-| Run remotely | [REMOTE_EXECUTION.md](docs/REMOTE_EXECUTION.md), [SERVER_HANDSHAKE.md](docs/SERVER_HANDSHAKE.md), [SERVER_INSTALL_REPAIR.md](docs/SERVER_INSTALL_REPAIR.md) |
-| Ship a result | [result_viewers.md](docs/result_viewers.md), [PUBLICATION_FIGURES.md](docs/PUBLICATION_FIGURES.md), [automatic_portable_export.md](docs/automatic_portable_export.md), [portable_packages_v3.md](docs/portable_packages_v3.md) |
-| Integrate or automate | [headless_api.md](docs/headless_api.md), [api_quickstart.md](docs/api_quickstart.md), [agent_operations.md](docs/agent_operations.md), [roles/agent.md](docs/roles/agent.md), [canvas_collaboration.md](docs/canvas_collaboration.md) |
-| Extend the library | [operator_protocol.md](docs/operator_protocol.md), [sdk_quickstart.md](docs/sdk_quickstart.md), [sdk_reference.md](docs/sdk_reference.md), [plugins.md](docs/plugins.md), [library_release_standard.md](docs/library_release_standard.md) |
-| Follow changes | [docs/releases/](docs/releases/) |
-| Understand the design | [docs/design/](docs/design/), [five-layer-test-standard.md](docs/verification/five-layer-test-standard.md) |
-
-Full index: [docs/README.md](docs/README.md).
+| `tests/`, `scripts/` | Test suite, build and release tooling. |
 
 ## Development
 
-The packaged desktop application needs no Node.js, .NET or Python installation:
-it bundles its own CPython runtime and a signature-verified WebView2 bootstrapper.
-Node.js is only required for building the canvas bundle from source, and it is
-**not** installed by the installer -- install Node.js 20 LTS or newer yourself
-(`npm` ships with it) before running the frontend build below.
+The packaged application needs no Node.js, .NET or Python installation. Node.js
+is only required to build the canvas bundle from source (**not** installed by the
+installer; install Node.js 20 LTS or newer):
 
 ```text
-python -m pip install -e '.[dev]'
+python -m pip install -e ".[dev]"
 python -m pytest -q                          # full suite
-python -m pytest tests/test_contracts.py -q  # focused
 cd frontend && npm ci && npm run build       # canvas bundle
-python -m operon registry check              # library consistency
-```
-
-Rebuild the static registry and operator documentation whenever authoring metadata
-changes ([registry_maintenance.md](docs/registry_maintenance.md)):
-
-```text
-python -m operon registry build
-python scripts/build_operator_docs.py
+python -m operon registry build              # rebuild registry after authoring changes
+python scripts/build_operator_docs.py        # regenerate operator documentation
 ```
 
 Documentation-only changes must not change execution identity or force users to
-re-pin workflows. Keep product paths portable and technical documentation in English.
+re-pin workflows. Keep product paths portable and documentation in English.
 
 ## Release model
 
-`main` integrates the application and the bundled library. They release on separate
-semantic versions and tags:
-
-- application releases use `v<major>.<minor>.<patch>`;
-- library releases use `library-v<major>.<minor>.<patch>`.
-
-Each application release records the exact library sources it was built with, and each
-library declares the minimum application that can load it. Published tags and installers
-are immutable. Rebuilding the library is a deliberate, versioned operation — a
-documentation or packaging fix in the application does not silently rewrite the seed.
+`main` integrates the application and the bundled library, released on separate
+semantic versions and tags: application `v<major>.<minor>.<patch>`, library
+`library-v<major>.<minor>.<patch>`. Each application release records the exact
+library sources it was built with, and each library declares the minimum
+application that can load it. Published tags and installers are immutable, so an
+application fix never silently rewrites the seed.
 
 ## Status
 
-Operon releases with acceptance evidence rather than claims here. The evidence
-standards live in [five-layer-test-standard.md](docs/verification/five-layer-test-standard.md)
-and the per-release audit reports in [docs/verification/](docs/verification/). Counts,
-platform support and coverage vary by release and by the library you have installed;
-`operon registry check` and `operon capabilities` report the truth for your tree.
+Operon releases with acceptance evidence rather than claims here; the test
+standard, the acceptance audit and the current handover are listed in
+[docs/README.md](docs/README.md). Counts, platform support and coverage vary by
+release and by the library installed; `operon registry check` and `operon
+capabilities` report the truth for your tree.
 
 ## Open source
 
-Operon is released under the [Apache License 2.0](LICENSE), Copyright 2026 Haojian Li.
-Keep `LICENSE` and `NOTICE` with any distribution and review
-[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for bundled components. Contributions are
-welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+Operon is released under the [Apache License 2.0](LICENSE), Copyright 2026
+Haojian Li. Keep `LICENSE` and `NOTICE` with any distribution and review
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for bundled components. Contributions
+are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).

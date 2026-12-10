@@ -1,12 +1,13 @@
 # Operon quick start
 
+**Answers:** how to create a first workflow and where it runs.
 Create a workflow, choose where it runs, and inspect its saved results. You can
 use the Windows canvas or run the same workflow from a terminal. An AI account
 is optional. The examples below use synthetic data, not biological findings.
 
 For a deliberately short, click-by-click version, use
-[中文快速开始](../QUICKSTART.zh.md) or
-[English quick start](../QUICKSTART.md). The rest of this page explains the
+`中文快速开始` or
+`English quick start`. The rest of this page explains the
 same flow with more detail.
 
 ## 1. Choose your installation
@@ -80,7 +81,7 @@ bash install.sh --prefix "$HOME/apps/operon" --result "$PWD/server-install.json"
 Use a writable installation directory. On Linux x86_64, the installer can
 bootstrap private Python when Python 3.11+ is absent; this needs networking,
 `curl` or `wget`, `tar` and `sha256sum`, but no `sudo`. Other architectures need
-a compatible supplied Python. See [installation options](command_line_installation.md#linux-server).
+a compatible supplied Python. See `installation options`.
 
 The result JSON prints the actual `install_dir`, `workspace`, `command` and log
 path. If the chosen directory was already occupied, use those returned paths
@@ -150,7 +151,7 @@ Both hosts must be upgraded to use their current scheduling behavior. Since
 3.1.1, each host/account automatically starts or reconnects to its shared resource
 pool. No pool address or manual service command is needed. Accepted pool workers
 survive client disconnects; stages not yet submitted by a closed workflow
-orchestrator resume on reopening/retry. See [server CLI and lifecycle](server_cli.md).
+orchestrator resume on reopening/retry. See `server CLI and lifecycle`.
 
 ## 6. Connect your own agent (optional)
 
@@ -169,7 +170,7 @@ with `operon help` or the MCP `operon_guide` tool, then retrieve only relevant
 operators and documentation. Tool IDs keep the `operon_` compatibility prefix.
 In the desktop, selected nodes provide context; an agent can submit a batch of
 canvas edits that the user can undo together. Running a task is a separate action.
-See [agent guide](agent_operations.md) and [third-party HTTP API tutorial](api_quickstart.md).
+See `agent guide` and `third-party HTTP API tutorial`.
 
 ## If something stops the first run
 
@@ -185,4 +186,4 @@ See [agent guide](agent_operations.md) and [third-party HTTP API tutorial](api_q
 Report reproducible problems through [GitHub Issues](https://github.com/lovegavin/Operon/issues),
 including the application version, execution OS and relevant logs. Do not attach
 credentials or private research data. Operon is licensed under
-[Apache-2.0](../LICENSE); bundled/external third-party components keep their own licenses.
+`Apache-2.0`; bundled/external third-party components keep their own licenses.

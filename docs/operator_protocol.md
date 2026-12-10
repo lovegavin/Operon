@@ -1,5 +1,6 @@
 # Operator protocol v3 with SDK 3.7
 
+**Answers:** how to write a protocol v3 operator and what the registry checks.
 The current SDK is 3.7.0. The wire major remains protocol 3. Operator IDs, numerical kernels,
 Form contracts and resource protocols retain their existing meaning.
 
@@ -8,9 +9,9 @@ New declarations use `protocol_revision: "3.7"` and must declare both
 for Readers' inputs and report-only operators' outputs. Logical types and physical
 representations remain separate. Existing v3/v3.5/v3.6 declarations keep their
 previous contract behavior; they do not silently opt into conversions. See
-[data formats](data_formats.md) and [static migration](format_migration_v37.md).
+`data formats` and `static migration`.
 Workflow-local scripts can start without sidecar files and be promoted into this
-ordinary package protocol; see [script authoring](script_operators_v3.md).
+ordinary package protocol; see `script authoring`.
 
 ## Authoring unit: code + its own parameter JSON + Markdown
 
@@ -30,13 +31,13 @@ When omitted, the filename is `<module>.parameters.json` (`parameters.json` for
 There is no centrally edited parameter document for the whole library. Markdown
 explains scientific purpose, assumptions, parameter choices and interpretation;
 parameter tables and contracts are generated from the descriptor. Existing v3
-providers without Markdown remain valid. See [operator documentation](operator_documentation.md).
+providers without Markdown remain valid. See `operator documentation`.
 
 This authoring JSON is a **schema**, not a workflow's mutable value file. Saving a
 route freezes effective values for each node into its own parameter JSON; each job
 also records its actual values separately. Defaults changed later apply to new or
 otherwise unspecified values, not to an already saved route. See
-[workflow parameter values](workflow_parameters.md) for storage and execution rules.
+`workflow parameter values` for storage and execution rules.
 
 The parameter JSON is the only authoring source for parameter types, defaults,
 validation limits and UI field hints. Do not duplicate `parameters_schema` or
@@ -45,7 +46,7 @@ validation limits and UI field hints. Do not duplicate `parameters_schema` or
 validates parameters and supplies defaults before dispatch. A default is not a
 required parameter; add a name to the schema's `required` array to require input.
 
-See the complete [Step](step_extensions.md) and [Reader](reader_extensions.md)
+See the complete `Step` and `Reader`
 examples. `operon plugin init` creates these files and an executable test.
 
 ## Optional v3.5 language pack
@@ -57,7 +58,7 @@ adding a language pack does not downgrade the format contract. Existing v3 decla
 without this field remain valid and display their original language. Do not set
 `protocol_version` to a float or a string: it remains the integer `3`.
 
-See [localization and library management](localization.md) for the complete format,
+See `localization and library management` for the complete format,
 fallback rules, package-data requirements and an executable example. Language
 packs may describe names, explanations and enum labels, never parameter defaults
 or execution contracts.
@@ -99,7 +100,7 @@ Use literal PEP 508 requirements in `definition.dependencies` and optional impor
 names in `definition.dependency_imports`. Package-wide requirements apply to every
 entry. Keep conflicting requirements on their respective operators. The loader
 uses one Python executable: compatible entries share dependencies; conflicts use
-private directories and subprocesses. See [dependency isolation](dependency_isolation.md).
+private directories and subprocesses. See `dependency isolation`.
 
 ## One generated index, several consumers
 
@@ -177,12 +178,12 @@ This is conservative static checking, not proof about arbitrary Python execution
 One maintenance transaction shares each source namespace's code identity and
 rechecks it before publication; it does not rescan the entire implementation tree
 for every descriptor. Runtime code verification remains independent.
-CI runs registry drift checking and tests. See [migration](migration_v2.md) before
+CI runs registry drift checking and tests. See `migration` before
 using a v1/v2 profile or extension with this development version.
 
 ## Static plotting and R adapters
 
 Protocol v3 now supports the public figure-artifact SDK and optional validated
 `resources.r` declarations. Multiple figures retain distinct IDs across local and
-SSH result viewing. See [Static plotting adapters](static_plotting.md) for the
+SSH result viewing. See `Static plotting adapters` for the
 API, dependency lifecycle, frozen JSON parameters, memory limits and examples.

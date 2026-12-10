@@ -1,5 +1,6 @@
 # Installation and dependency versions
 
+**Answers:** which Python and dependency versions each install mode ships with.
 ## Bundled Windows runtime
 
 The full desktop packaging recipe supplies a clean, relocatable CPython 3.11 x64
@@ -80,7 +81,7 @@ registers its verified declarations. Use **Check execution environment** on the
 current workflow; it checks the chosen targets without installing packages.
 Explicitly choose **Install dependencies for this workflow** to repair missing
 requirements. The Run action performs a read-only check if needed and refuses a
-blocked environment. See [readiness](readiness.md).
+blocked environment. See `readiness`.
 Checks run outside the UI process. States are `unchecked`, `checking`, `installing`,
 `passed` and `failed`. Successful checks are held in memory until shutdown, not
 loaded as trusted results from disk on the next launch. Validation and explicit
@@ -92,7 +93,7 @@ Compatible operators share one dependency set. A declared version conflict selec
 an immutable private dependency directory and an independent subprocess using the
 same Python executable. Running jobs retain their frozen paths and descriptors;
 existing compatible operators are not moved into child processes. Installation
-and import failures remain visible. See [selective dependency isolation](dependency_isolation.md)
+and import failures remain visible. See `selective dependency isolation`
 for resolution, memory accounting, streaming and limitations.
 
 `dependencies` accepts PEP 508 names, extras, version ranges and markers, but not

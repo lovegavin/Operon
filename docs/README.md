@@ -1,118 +1,93 @@
 # Operon documentation
 
-Start with the page for the reader you are. Each role page is written for one
-level of depth and links only what that reader needs; the reference list below
-is the complete set of hand-written pages, grouped by task.
+This page answers "which document should I read for this question?" and is the
+only index; every other page keeps a single relative link back here.
 
-The installed build is the authority: `operon help`, `operon_guide` and
-`operon capabilities` describe what you actually have. These pages describe
-`main`.
+Operon is an operator platform: an application that composes, validates and
+runs typed operator graphs, and an operator library that supplies those
+operators. The two halves ship and version independently, so read the half you
+are changing.
 
-## 接手 / Handover
+## 1. Understand the product first
 
-新对话或新维护者先读 [HANDOVER/HANDOVER-2026-12-11.md](HANDOVER/HANDOVER-2026-12-11.md)：当前状态、清理规则、
-文档配额与互链政策、验证命令。
-
-## 6.0.0 设计集（当前权威）
-
-| 文档 | 用途 | 状态 |
-| --- | --- | --- |
-| [DESIGN-2026-12-10.md](DESIGN-2026-12-10.md) | 6.0 设计与协议现状（唯一实现依据） | 定稿草案 |
-| [DESIGN-DECISIONS-2026-12-10.md](DESIGN-DECISIONS-2026-12-10.md) | 22 条裁决（D28–D49）与 2.6 重签清单（十三处） | 定稿草案 |
-| [OPERON_TECH_REPORT.md](OPERON_TECH_REPORT.md) | 自包含技术报告：设计、裁决、5 份协议 + 行为规范、测试规格、当前状态 | 对外版 |
-| [design/TEST-SPEC-6.0.md](design/TEST-SPEC-6.0.md) | 测试规格：五层测试、必测用例、CF-1…22 表、门禁映射 | 执行中 |
-| [audits/AUDIT-6.0-2026-12-11.md](audits/AUDIT-6.0-2026-12-11.md) | 六路审计证据与处置状态 | 已归档 |
-| [design/protocols/PROTOCOL-STATUS.md](design/protocols/PROTOCOL-STATUS.md) | 冻结协议状态与重签流程 | 门禁 PASS 2.5（2026-12-11 重签） |
-
-下表及以下各页是 5.x 参考；与上表冲突时以上表为准，6.0.0 发布时再统一。
-
-## Choose your role
-
-| You are | Start here | Depth |
-| --- | --- | --- |
-| An AI agent connected over MCP | [roles/agent.md](roles/agent.md) | Rules, first calls, a paste-ready prompt |
-| An end user running analyses | [roles/user.md](roles/user.md) | Install, first analysis, results |
-| A power user composing workflows | [roles/power-user.md](roles/power-user.md) | Authoring, freezing, hosts, export |
-| A contributor to operators or the engine | [roles/contributor.md](roles/contributor.md) | Contracts, seed layout, validation |
-| A maintainer cutting releases | [roles/maintainer.md](roles/maintainer.md) | Versioning, checklists, known debts |
-
-## Reference
-
-Install and run — [quickstart.md](quickstart.md),
-[installation.md](installation.md), [windows_setup.md](windows_setup.md),
-[desktop.md](desktop.md), [command_line_installation.md](command_line_installation.md),
-[server_cli.md](server_cli.md).
-
-Execution environments — [EXECUTION_ENVIRONMENTS.md](EXECUTION_ENVIRONMENTS.md),
-[readiness.md](readiness.md), [dependency_isolation.md](dependency_isolation.md),
-[stage_cache.md](stage_cache.md), [index_catalog.md](index_catalog.md), [resource_runtime.md](resource_runtime.md),
-[large_resources.md](large_resources.md), [workflow_parameters.md](workflow_parameters.md).
-
-Remote and servers — [REMOTE_EXECUTION.md](REMOTE_EXECUTION.md),
-[SERVER_HANDSHAKE.md](SERVER_HANDSHAKE.md),
-[SERVER_INSTALL_REPAIR.md](SERVER_INSTALL_REPAIR.md).
-
-Data, results and export — [input_formats.md](input_formats.md),
-[data_formats.md](data_formats.md), [data_contracts.md](data_contracts.md),
-[result_viewers.md](result_viewers.md), [PUBLICATION_FIGURES.md](PUBLICATION_FIGURES.md),
-[static_plotting.md](static_plotting.md),
-[automatic_portable_export.md](automatic_portable_export.md),
-[portable_packages_v3.md](portable_packages_v3.md).
-
-Authoring workflows — [workflow_yaml_v3.md](workflow_yaml_v3.md),
-[route_operators.md](route_operators.md), [workflow_parameters.md](workflow_parameters.md),
-[script_operators_v3.md](script_operators_v3.md).
-
-Authoring operators and Readers — [operator_protocol.md](operator_protocol.md),
-[sdk_quickstart.md](sdk_quickstart.md), [sdk_reference.md](sdk_reference.md),
-[operator_documentation.md](operator_documentation.md),
-[reader_extensions.md](reader_extensions.md), [step_extensions.md](step_extensions.md),
-[library_extensions.md](library_extensions.md), [package_protocol.md](package_protocol.md),
-[plugins.md](plugins.md).
-
-Automation and agents — [headless_api.md](headless_api.md),
-[mcp_bootstrap.md](mcp_bootstrap.md),
-[api_quickstart.md](api_quickstart.md), [agent_operations.md](agent_operations.md),
-[agent_api.md](agent_api.md), [agent_environment_repair.md](agent_environment_repair.md),
-[canvas_collaboration.md](canvas_collaboration.md).
-
-Library and releases — [application_library_boundary.md](application_library_boundary.md),
-[registry_maintenance.md](registry_maintenance.md),
-[library_releases.md](library_releases.md),
-[library_release_standard.md](library_release_standard.md),
-[library_import_compatibility.md](library_import_compatibility.md),
-[backend_versioning.md](backend_versioning.md), [localization.md](localization.md).
-
-Product and release planning — [design/prd-5.12.73-full-toolkit.md](design/prd-5.12.73-full-toolkit.md),
-[design/backlog-5.12.73.json](design/backlog-5.12.73.json).
-
-Migration — [migration_v2.md](migration_v2.md),
-[format_migration_v37.md](format_migration_v37.md).
-
-Domain notes — [HIC.md](HIC.md), [microbiome.md](microbiome.md).
-
-Candidate acceptance — [OPERON_3_TEST_ACCEPTANCE.md](OPERON_3_TEST_ACCEPTANCE.md),
-[OPERON_3_TEST_INSTRUCTIONS_ZH.md](OPERON_3_TEST_INSTRUCTIONS_ZH.md) (packaging
-inputs, not history).
-
-## Directories
-
-| Directory | What it is |
+| Question | Page |
 | --- | --- |
-| [roles/](roles/) | The five reader-specific entry pages |
-| [design/](design/README.md) | Architecture notes and design ledgers |
-| [releases/](releases/README.md) | Release notes for the current line |
-| [verification/](verification/README.md) | Surviving evidence and its standard |
-| [operators/](operators/README.md) | Generated per-operator documentation |
-| [audits/](audits/AUDIT-6.0-2026-12-11.md) | 6.0 六路审计证据（按轮次追加，只增不改） |
-| [archive/](archive/README.md) | 冻结历史：被取代的技术报告与 5.x 证据 |
+| What is Operon, and what is in the repository? | [`../README.md`](../README.md) |
+| How is the engine built and what are its contracts? | [`OPERON_TECH_REPORT.md`](OPERON_TECH_REPORT.md) |
+| How do I run a first real workflow? | [`quickstart.md`](quickstart.md) |
 
-## Conventions
+## 2. Install and operate
 
-- Links are relative and never point into `library/seed/`.
-- A page describes `main`; the installed build wins when they disagree.
-- Counts are point-in-time. Re-run `operon registry check` for today's numbers.
-- Historical notes are frozen. Older release notes live in the git history, not
-  in this tree.
-- 已被取代的整篇文档移入 `archive/` 并在其 README 登记；`coverage/` 只作为被引用的
-  历史证据保留，不更新。
+| Question | Page |
+| --- | --- |
+| How do I install Operon on Windows or Linux? | [`installation.md`](installation.md) |
+| How does an agent drive Operon through MCP? | [`agent_operations.md`](agent_operations.md) |
+| How do I call the HTTP API or the Python client? | [`api_quickstart.md`](api_quickstart.md) |
+
+## 3. Application and library
+
+| Question | Page |
+| --- | --- |
+| Where is the boundary between the application and the operator library? | [`application_library_boundary.md`](application_library_boundary.md) |
+| How do I author an operator? (SDK protocol v3) | [`operator_protocol.md`](operator_protocol.md) |
+| How do I repair or move a development environment? | [`agent_environment_repair.md`](agent_environment_repair.md) |
+
+Operator and Reader documentation is generated next to the code it describes:
+`library/seed/src/**/<Operator.md>` companions, indexed by
+`library/seed/operator_index.json` and `library/seed/reader_index.json`. Do not
+copy those pages into this directory.
+
+## 4. Frozen protocol (the only authority for capsule and remote internals)
+
+These bytes are frozen at revision 2.5 and are signed as one set. Editing any
+of them requires a new revision and a new owner signature.
+
+| Question | Page |
+| --- | --- |
+| What is the sandbox capsule design? | [`design/sandbox-capsule.md`](design/sandbox-capsule.md) |
+| What does a capsule manifest contain? | [`design/protocols/CAPSULE-MANIFEST-v1.md`](design/protocols/CAPSULE-MANIFEST-v1.md) |
+| How are receipts and run states recorded? | [`design/protocols/RECEIPT-STATE-v1.md`](design/protocols/RECEIPT-STATE-v1.md) |
+| What is the slot ABI between owner and executor? | [`design/protocols/SLOT-ABI-v1.md`](design/protocols/SLOT-ABI-v1.md) |
+| How does a remote capsule travel and verify? | [`design/protocols/REMOTE-CAPSULE-v1.md`](design/protocols/REMOTE-CAPSULE-v1.md) |
+| What does an asset manifest declare? | [`design/protocols/ASSET-MANIFEST-v1.md`](design/protocols/ASSET-MANIFEST-v1.md) |
+
+Gate: `python scripts/check_protocol_status.py` must print `PASS protocol
+status 2.5`. It compares the design and protocol hashes against
+[`freeze.json`](design/protocols/freeze.json), the signed hashes in
+[`APPROVAL-2.5.json`](design/protocols/APPROVAL-2.5.json), and the pinned row in
+[`PROTOCOL-STATUS.md`](design/protocols/PROTOCOL-STATUS.md).
+
+## 5. Evidence and history
+
+| Question | Page |
+| --- | --- |
+| What did the 6.0 acceptance round check? | [`audits/AUDIT-6.0-2026-12-11.md`](audits/AUDIT-6.0-2026-12-11.md) |
+| What is frozen history, and why is it kept? | [`archive/README.md`](archive/README.md) |
+| What did the last working session hand over? | [`HANDOVER/HANDOVER-2026-12-11.md`](HANDOVER/HANDOVER-2026-12-11.md) |
+
+Per-operator audit tables, coverage ledgers and round handovers from the 5.x
+line lived in `verification/` and `docs/coverage/`; they were removed from the
+tree in the 6.0 cleanup and remain in git history.
+
+## 6. Verification
+
+| Question | Page |
+| --- | --- |
+| What must a 6.0 release prove, layer by layer? | [`design/TEST-SPEC-6.0.md`](design/TEST-SPEC-6.0.md) |
+| How should an agent work in this repository? | [`design/agent_working_notes.md`](design/agent_working_notes.md) |
+
+Run the evidence the pages describe with `python -m pytest tests/`,
+`python -m operon registry check`, and `python scripts/check_protocol_status.py`.
+A page may describe a procedure; only the command output is evidence.
+
+## 7. How these pages are kept
+
+One page answers one question, and the first sentence after its title says
+which question. Do not pin operator counts, coverage percentages or release
+numbers in prose; `operon capabilities`, the registry and the release page are
+the sources for those. Keep relative links to one per page, back to this hub;
+the only exceptions are this hub and the repository README.
+
+Archived pages are frozen: add a dated row to
+[`archive/README.md`](archive/README.md) and never edit archived content to match
+a newer decision. Supersede it with a current page instead.

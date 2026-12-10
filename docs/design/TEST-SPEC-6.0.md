@@ -1,7 +1,8 @@
 # Operon 6.0 测试规格
 
 版本：2026-12-11。本文定义 6.0 的测试分层、夹具、门禁映射与必须新增的用例。
-设计见 `docs/DESIGN-2026-12-10.md`；审计发现的缺口见 `docs/audits/AUDIT-6.0-2026-12-11.md`。
+
+**本文回答**：6.0 的每一层由什么证明、用哪些夹具与门禁。设计见 `docs/OPERON_TECH_REPORT.md` 与 `docs/design/sandbox-capsule.md`；审计发现的缺口见 `docs/audits/AUDIT-6.0-2026-12-11.md`。
 
 ## 1. 分层与运行
 
@@ -135,7 +136,7 @@
 
 ## 4. CF-1…CF-22 验收用例表
 
-编号的唯一来源是 `docs/design/test-spec-sandbox.md` §7.6 的 Design guard map；本表是 6.0 的
+编号的唯一来源是 6.0 设计 guard map（原 `docs/design/test-spec-sandbox.md` §7.6，该页已随 5.x 文档清理移除，见 git 历史）；本表是 6.0 的
 验收落点：每个 CF 必须在 §3 有同名用例并在测试里可追溯，缺 fixture 的记 `not_run`，不得记为 PASS。
 
 | CF | 名称（guard） | 6.0 验收用例 / 落点 | 里程碑 |

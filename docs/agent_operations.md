@@ -1,5 +1,6 @@
 # Operating Operon with an agent
 
+**Answers:** how an agent discovers, prepares and runs Operon through MCP, CLI and HTTP.
 Operon exposes one engine through MCP, CLI and HTTP. These operating guides are
 for **using** the software; SDK/protocol documentation is for writing extensions.
 No model, desktop window or source checkout is required to retrieve a guide.
@@ -149,7 +150,7 @@ Each run is bound to its registered workspace root, principal, frozen graph,
 parameter JSON and plugin lock.  Closing a client session does not stop the pool
 or another workspace's work.  A token is local access control, not a
 multi-tenant security boundary; do not use one OS account as an untrusted-user
-boundary.  See [multi-workspace resource pool](design/pool_service.md).  Drain
+boundary.  See `multi-workspace resource pool`.  Drain
 legacy launchers before starting the pool; older binaries that do not honor the
 admission ownership record must not be run concurrently.
 
@@ -215,8 +216,8 @@ to the workspace service and is not a substitute for environment generations.
 Generated operator pages are explicitly labelled; they are not scientifically
 validated examples. Operator authors should provide purpose, input assumptions,
 parameter choices, a tested example, interpretation and limitations alongside
-their code/parameter JSON. See [operator documentation](operator_documentation.md).
+their code/parameter JSON. See `operator documentation`.
 
-See [canvas operations](agent_api.md), [headless execution](headless_api.md), and
-[third-party API tutorial](api_quickstart.md). Lower payload size is measurable;
+See `canvas operations`, `headless execution`, and
+`third-party API tutorial`. Lower payload size is measurable;
 actual monetary cost also depends on the client, model, retries and usage pricing.
