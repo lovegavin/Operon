@@ -28,11 +28,11 @@
 ```
 <fixed-root>/
   trees.json                    # 树注册表（唯一权威）
-  current -> versions/<name>    # junction / symlink，便于查找，不是身份
+  current -> versions/<name>    # junction / symlink，便于查找，不是身份
   versions/<app_version>-<tree_fp>/   # 每棵树一份完整应用（不可变，升级新增）
   assets/                       # 发行资产：算子包 wheel 缓存、解释器构建、清单、内置种子
   data/                         # 所有树共享的稳定数据根（安装/升级不替换）
-    installation.json           # {schema, app_version, install_uuid, tree_fp, machine_id}
+    (本树安装记录见 versions/<name>/installation.json)
     library/                    # 已安装的 operator provider（wheel 安装结果）
     slots/<slot_id>/operon_sdk/ # 槽：operon_sdk 包 + slot.json {abi, version, digest}
     environments/<env_id>/      # 依赖：venv + environment.lock.json + interpreter.json
@@ -47,8 +47,8 @@
 
 - 同一固定根下所有树共享 `data/`；因此依赖、资源、槽是**根级**的，不是每棵树各一份。
   要隔离就使用另一个固定根（另一份安装），而不是在树内再建 `data/`。
-- `versions/<name>` 只放代码与发行资产，`data/` 是安装/升级绝不替换的部分。
-- 安装器探测固定根：存在 `trees.json`、`data/installation.json` 或 locator 才视为已存在；
+- `versions/<name>` 只放代码与发行资产，`data/` 是安装/升级绝不替换的部分。
+- 安装器探测固定根：存在 `trees.json`、`ersions/<name>/installation.json` 或 locator 才视为已存在；
   缺失则创建上表默认结构，并把 payload 内置资产（算子库种子、资产清单、解释器清单）落到
   `assets/`，然后才启动第一棵树。服务启动做同样的 probe/create，`data/` 缺失时补齐空目录。
 - locator `<APP_ROOT>/operon-install.json` 只写 `{schema_version:1, isolated:true,
@@ -57,7 +57,7 @@
 ## 2. 树身份
 
 `machine_id` 在固定根创建时生成并持久化；`install_uuid` 每次安装生成，写入该树的
-`data/installation.json`（注意：是根级 data 里的 installation.json，记录“本次安装”）。
+`ersions/<name>/installation.json`（注意：是根级 data 里的 installation.json，记录“本次安装”）。
 
 `tree_fp = "tf-" + sha256("tree-v1\n" + machine_id + "\n" + install_uuid)[:32]`
 
@@ -81,14 +81,14 @@
 ## 4. 安装、升级、卸载
 
 - **安装**：探测/创建固定根 → 建 `data/` 结构 → 写 payload 到
-  `assets/` → 解压到 `versions/<name>` → 生成 `install_uuid` 与 `tree_fp` → 写根级
-  `data/installation.json` → 注册到 `trees.json` → 切 `current`。不启动、不杀任何进程。
+  `assets/` → 解压到 `versions/<name>` → 生成 `install_uuid` 与 `tree_fp` → 写根级
+  `ersions/<name>/installation.json` → 注册到 `trees.json` → 切 `current`。不启动、不杀任何进程。
 - **升级**：同上新增一棵树；旧树标 `retired`，目录保留；`current` 指向新树。运行中的树
   不受影响（D19）。
-- **卸载**：只删除“调用它的那棵树”——终止该树 `versions/<name>` 下的进程，删该树目录、
+- **卸载**：只删除“调用它的那棵树”——终止该树 `versions/<name>` 下的进程，删该树目录、
   `trees.json` 条目、其 shortcuts/注册表项；`data/`、其它树、`assets/` 不动。
 - **删除旧树**：`tree forget --delete <tree_fp>` 是唯一入口，要求 `state=retired`、路径在
-  `versions/<name>`、非 current、无 endpoint/lease、无运行进程；否则 409/404。
+  `versions/<name>`、非 current、无 endpoint/lease、无运行进程；否则 409/404。
 - 并发：每棵树独立启动；同一棵树重复启动被 `run/<tree_fp>.lock` 拒绝
   （`tree_instance_running`）。没有机器级锁。
 
