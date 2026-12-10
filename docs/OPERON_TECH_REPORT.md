@@ -40,8 +40,8 @@ Operon 是"算子在哪儿跑、跑完留下什么"的运行时。6.0 把 5.x �
 
 | 入口 | 位置 | 适合 |
 | --- | --- | --- |
-| CLI | `operon …` | 安装、运维、脚本；本机全能力，远程经 SSH |
-| HTTP | `operon serve`，`/api/v1/*` | 桌面 UI、外部集成、查询与资产写（D48） |
+| CLI | `operon …` | 安装、运维、脚本；本机全能力；远程 SSH 未实现（§6） |
+| HTTP | `operon serve`，`/api/v1/*` | 桌面 UI、外部集成、查询；资产写路由未实现（§6） |
 | MCP | stdio（`operon mcp`；HTTP 传输未实现） | Agent 客户端 |
 | UI | 桌面壳 | 人看图、看结果、点操作 |
 
@@ -59,7 +59,7 @@ Operon 是"算子在哪儿跑、跑完留下什么"的运行时。6.0 把 5.x �
    `pool/staging/<dispatch_id>.part`，解包临时在 `<workspace>/.staging/<dispatch_id>/`，校验通过后原子 rename 到
    `workspace/capsules/<capsule_id>/`。
 3. **执行**：网关通知目标树；执行器确认 readiness（槽、环境锁、资源、资产），拿 lease 与 `epoch`，启动 slot。
-   slot 的 `cwd` 就是胶囊目录，把结果写进 `runs/<run_id>/<NN>-<op>/outputs/`；每完成一步追加一行回执（链式 `prev_sha256`、
+   slot 的 `cwd` 就是胶囊目录，把结果写进 `runs/<dispatch_id>/<run_id>/<NN>-<op>/outputs/`；每完成一步追加一行回执（链式 `prev_sha256`、
    `epoch`、`holder`、`signature`），写前校验 `event.epoch == anchor.epoch`，旧 epoch 返回 `receipt_stale_epoch`。
 4. **取结果**：本机 `GET /api/v1/receipts/<run_id>`；跨机 `GET /api/v1/pool/receipts/<dispatch_id>`（网关代拉）；胶囊本身留在原树，可 `capsule import` 取回。
 5. **失败与恢复**：网关重启后从 `pool/state.json` 的 `staging` 续传（offset + `.part`），`epoch` 自增使旧令牌失效；
@@ -84,7 +84,7 @@ Operon 是"算子在哪儿跑、跑完留下什么"的运行时。6.0 把 5.x �
 以下来自 2026-12-11 的六路审计，按"能否宣称支持"分：
 
 - **不能宣称已支持**：树 install/activate/remove、卸载整根、胶囊 create/dispatch/cancel/import/export、
-  资产 plan/install/status/gc、池 readiness/dispatch/transfer、远程 SSH 六件套、自检、settings/network 的 CLI/MCP 入口。
+  资产 plan/install/status/gc、池 readiness/dispatch/transfer、远程 SSH 的 upgrade/remove-tree/assets/selfcheck、自检、settings/network 的 CLI/MCP 入口。
   这些在文档里有设计、代码里没有落点（`docs/audits/AUDIT-6.0-2026-12-11.md` §6）。
 - **会毁数据的问题**：`gc` 可删整个资产库根；`/api/agent/connect` 可按调用方自选的 `scopes` 放大权限；
   `created_at` 进 plan 摘要导致同 plan 两次构建 id 不同；环境指针与 GC 竞态导致 `environment_corrupt` 不可恢复；
@@ -100,7 +100,7 @@ Operon 是"算子在哪儿跑、跑完留下什么"的运行时。6.0 把 5.x �
 - 6.0 破坏性变更（有迁移或已明确取舍）：`data/` → `root/`；`slots` 只存在于 `versions/<name>/`；
   history 路径 → `root/history/<tree_fp>/<run_id>/`；`installation.json` 拆成根级存储记录与树级身份记录；
   capsule id `cap1_`；沙箱/胶囊统一叫胶囊。全部登记在 `docs/DESIGN-DECISIONS-2026-12-10.md`。
-- 库版本唯一来源：`library/release.json`；`library/pyproject.toml`（2.6.19）与两份 README 尚未同步，6.0.0 前修（见 §6）。
+- 库版本唯一来源：`library/release.json`；`library/pyproject.toml`（2.6.19）与两份 README 尚未同步，6.0.0 前修。
 
 ## 8. 路线图
 

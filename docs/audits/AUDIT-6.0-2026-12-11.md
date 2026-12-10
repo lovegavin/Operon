@@ -131,3 +131,31 @@
 已修：冻结门禁陈述、回执字段表、anchor/control 字段、错误码收敛、D28–D49、D34/D46/D47 取代标记、
 DESIGN 路由/权限矛盾、baseline `data/slots`、报告 caps/grants 与符号链接、报告 D 范围与"九处"。
 待办见 `docs/DESIGN-2026-12-10.md` §2.16（实现差距）与 §2.17（能力地图），以及 §14 重签清单。
+
+## 9. 复审计次（2026-12-11 00:30–00:50，第四、五轮）
+
+审计循环的规则：每轮只报"仍阻断"的条目，修完再跑，直到六路全 PASS。
+
+### 9.1 第三轮（协议/文档/覆盖/可行性/数据）
+- 协议：run 映射（`runs/<dispatch_id>/<run_id>/` + `run.json` 精确匹配 `run_not_found`）、复用比较用
+  `identity.archive_sha256`（缺 identity → `capsule_untrusted`）、trust 单调 `min()`、plan 摘要改协议 §6 原文、
+  preimage 小写 hex、TEST-SPEC 为 CF 权威——已改。
+- 文档：卸载用例口径（不要求空根）、归因"十二处"、REPORT 悬挂引用与两行能力措辞、资产库路径与 fixture、
+  `next_cursor`、runs 路径含 `dispatch_id`、跨机层改 pytest——已改。
+- 覆盖：能力地图 8 行按现实改写，A21/A22 入 §2.16，TEST-SPEC 补 settings PUT/update→upgrade/UI 清单/自检触发/
+  503/401/续传——已改。
+- 可行性：lease 移出根历史、`.part` 与 staging、网关→树回环触发、`receipt_url`、reservation 字段与全局锁扣减、
+  `env_state`→`root/environments/`、采样归网关、`pool_gateway.py` 落点——已改。
+- 数据：plan 摘要、run_id 全局 UUIDv7、`tree_identity_conflict`、references schema、Windows ACL、UNC、machine_id——已改。
+
+### 9.2 第四轮（新引入矛盾）
+- 协议 6 条（gate 未签、网关解包无 identity、自执行无 dispatch_id、DECISIONS 第 12 项自相矛盾、
+  反向路由未入重签范围、摘要表旧排序）——5 条已改；gate 需按 §14 四步签 2.6，属发布动作，非文档缺陷。
+- 安全 3 条（D46 旧"网络只读"残留、"共享库合法"与 0700 冲突、不存在的 owner 判据）——已改：
+  §2.9.1 共享同账户、§2.9.2 只做 EACCES 预检不做 uid 白名单、loopback token 落点与 reservation 断言。
+- 可行性 2 P0 + 5 P1（identity 写入、lease 路径/接管、反向路由登记与去重、stopped 树采样、reservation 释放、
+  网关落点、回执本地读例外）——全部已改，见 §2.8/§2.4/§2.6。
+
+### 9.3 第五轮
+只做确认：六路复核后回 PASS 或剩余条目。若仍有条目，只在其为"文档内部矛盾"时修改；
+"需要签协议/需要实现"的条目不属文档问题，登记在 §2.16 与 §14。

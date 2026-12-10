@@ -99,6 +99,8 @@ inputs, not history).
 | [releases/](releases/README.md) | Release notes for the current line |
 | [verification/](verification/README.md) | Surviving evidence and its standard |
 | [operators/](operators/README.md) | Generated per-operator documentation |
+| [audits/](audits/AUDIT-6.0-2026-12-11.md) | 6.0 六路审计证据（按轮次追加，只增不改） |
+| [archive/](archive/README.md) | 冻结历史：被取代的技术报告与 5.x 证据 |
 
 ## Conventions
 
@@ -107,3 +109,5 @@ inputs, not history).
 - Counts are point-in-time. Re-run `operon registry check` for today's numbers.
 - Historical notes are frozen. Older release notes live in the git history, not
   in this tree.
+- 已被取代的整篇文档移入 `archive/` 并在其 README 登记；`coverage/` 只作为被引用的
+  历史证据保留，不更新。

@@ -34,7 +34,7 @@
 | D49 | 池改为派发网关 | 池是安装根唯一的远端入口：接 capsule → 选树 → 唤起已装的树 → 收字节 → 安全解压进共享 `workspace/capsules/` → 通知执行；owner 不再选树、不再直连树投递胶囊 | 是（`REMOTE_PROTOCOL` 入口与 dispatch/transfer 消息） |
 
 除 D29/D30/D31/D39/D40/D41/D42/D45/D46/D48 外，其余裁决都能在 2.5 协议**不重签**的前提下先把代码与基线文档对齐；
-上述十条各是一处冻结语义变化；D49 另占两处（§14 第 11、12 项），合计十二处（D40 落到 7 行路径字符串，D41/D42 落到 capsule 的 `state`、§14 与删除措辞），
+共十二处，覆盖 D29/D30/D31/D35/D39/D40/D41/D42/D45/D46/D48/D49（D30、D31 各占两行，D49 是 §14 第 9 项），D40 落到 7 行路径字符串、D41/D42 落到 capsule 的 `state`、§14 与删除措辞，
 汇总成一次 2.6 重签，见 §14。D43（自检）与 D44（余量/同树自执行）只动应用侧，不触及冻结协议，无需重签。
 
 ---
@@ -408,16 +408,16 @@ capsule §4.6/§7.2 的 `origin` 是**操作位置**语义（`{tree_fp,root}`）
 | --- | --- | --- | --- |
 | 1 | `sandbox-capsule.md` §4.6（约 214–216 行） | `environment_score` 参与选择排序 | 准入为布尔过滤（槽/依赖/资源），排序只用 `compute_score`；删除 `environment_score` |
 | 2 | `sandbox-capsule.md` §6（第 430 行） | "`data/slots/` 找到" | "`versions/<name>/slots/` 找到" |
-| 3 | `CAPSULE-MANIFEST-v1.md` §7、`sandbox-capsule.md` §13/§14 错误表 | `needs_slot`/`dependency_not_available`/`resource_unavailable` 三套并存 | 删旧名，统一四码：`slot_missing`/`dependency_missing`/`resource_missing`/`compute_insufficient`（`409`，各带 `missing_slots[]`/`missing_dependencies[]`/`missing_resources[]`/`missing_compute[]`） |
+| 3 | `CAPSULE-MANIFEST-v1.md` §7、`sandbox-capsule.md` §13/§14 错误表 | `needs_slot`/`dependency_not_available`/`resource_unavailable` 三套并存 | 删旧名，统一四码：`slot_missing`/`dependency_missing`/`resource_missing`/`compute_insufficient`（`409`，各带 `missing_slots[]`/`missing_dependencies[]`/`missing_resources[]`/`missing_compute[]`）；再加 `capsule_untrusted`（identity 缺失或不可解析，2.6 前用 `capsule_identity_mismatch`） |
 | 4 | `sandbox-capsule.md` §7.4 | probe 读 `data/installation.json` | probe 读 `root/installation.json`；默认结构 `data/{library,slots,environments,resources,workspace,history}` 改为 `root/{...}`（不含 `slots`） |
 | 5 | `sandbox-capsule.md` §1/§4/§6/§7.2（4 处）、`RECEIPT-STATE-v1.md` §1（2 处）、`CAPSULE-MANIFEST-v1.md` §1（1 处） | 回执路径 `…/data/history/runs/<run_id>/` | `…/root/history/<tree_fp>/<run_id>/`；归属写进目录名 |
 | 6 | `sandbox-capsule.md` §4.5、§4.6、§14 | `state` 的 `active`/`retired`；"uninstall never deletes a tree it did not install"；§14 标题 `Install, upgrade, uninstall` | `state ∈ installed\|revoked` + `current` 指针；§14 改为"删树 / 卸载清整根"两个不同动作，卸载确实删所有树 |
 | 7 | `sandbox-capsule.md` §1/§6/§7.2、`RECEIPT-STATE-v1.md`、`CAPSULE-MANIFEST-v1.md` §1、`REMOTE-CAPSULE-v1.md` 等 | `sandbox` / `sandbox_id` / `sandboxes/` / `sbx1_` / `SANDBOX_SCHEMA` / `/api/v1/sandboxes` | `capsule` / `capsule_id` / `capsules/` / `cap1_` / `CAPSULE_SCHEMA` / `/api/v1/capsules`；文件改名 `sandbox-capsule.md`→`capsule-spec.md`、`test-spec-sandbox.md`→`test-spec-capsule.md` |
 | 8 | `ASSET-MANIFEST-v1.md` §3（link 模型）与 §1（库位置） | 资源 symlink 必须落在库根内，逃逸报 `asset_link_escape`；库位置写死为 `Operon-assets/`（推荐）；§3 有两处同名编号 | 取消逃逸审查与 realpath 限制（保留 sha256 校验、不删宿主文件）；位置在初始化安装根时显式指定，无默认值；修正重复编号并把 `links[]` 补进 entry schema |
-| 9 | `REMOTE_PROTOCOL`（`sandbox-capsule.md` §6、`REMOTE-CAPSULE-v1.md` 的入口与握手） | owner 直连树 endpoint 投递胶囊；§53 排序含 `env_score`；§145 写"executor 推回执" | owner 只连 `<install-root>/pool`：`POST pool/dispatch` 选树并唤起，`POST pool/transfer/<id>` 上传；新增 `pool/receipts/<dispatch_id>` 代拉；排序删 `env_score`；§145 改为"executor 不推，owner 或网关拉"；同时删 `REMOTE-CAPSULE-v1.md` §2 accept 响应 `env_score`、§3 树列表 `env_score`、§10 整节（`env_score_query`/`answer`/`env_score_unsupported`），`sandbox-capsule.md` §6 提交段改为"提交给网关，网关选树"（行为而不只是引用） |
-| 10 | `RECEIPT-STATE-v1.md` §1–§2（行 schema 与链规则） | 行内无 `run_id`；§2 的 sha256 预像按字段逐一枚举（缺 `run_id`）；`seq starts at 1 and is contiguous` 未定分配者 | 行 schema 与预像枚举同步增加 `run_id`（DESIGN §2.7 字段表已加）；明写"`seq` 由 anchor 持有者（executor）唯一分配、run 内全局递增"。per-origin 计数是代码缺陷（A8），不在协议里改 |
+| 9 | `REMOTE_PROTOCOL`（`sandbox-capsule.md` §6、`REMOTE-CAPSULE-v1.md` 的入口与握手） | owner 直连树 endpoint 投递胶囊；§53 排序含 `env_score`；§145 写"executor 推回执" | owner 只连 `<install-root>/pool`：`POST pool/dispatch` 选树并唤起，`POST pool/transfer/<id>` 上传；新增 `pool/receipts/<dispatch_id>` 代拉；排序删 `env_score`；§145 改为"executor 不推，owner 或网关拉"；同时删 `REMOTE-CAPSULE-v1.md` §2 accept 响应 `env_score`、§3 树列表 `env_score`、§10 整节（`env_score_query`/`answer`/`env_score_unsupported`），`sandbox-capsule.md` §6 提交段改为"提交给网关，网关选树"（行为而不只是引用）；REMOTE §1 增加网关→树 `POST /api/v1/runs`（loopback token，唯一反向例外） |
+| 10 | `RECEIPT-STATE-v1.md` §1–§2（行 schema 与链规则） | 行内无 `run_id`；§2 的 sha256 预像按字段逐一枚举（缺 `run_id`）；`seq starts at 1 and is contiguous` 未定分配者 | 行 schema 与预像枚举同步增加 `run_id`（DESIGN §2.7 字段表已加）；明写"`seq` 由 anchor 持有者（executor）唯一分配、run 内全局递增"。预像按 UTF-8 串接、`prev_sha256` 为 64 字符小写 hex、输出小写 hex；per-origin 计数是代码缺陷（A8），不在协议里改 |
 | 11 | `CAPSULE-MANIFEST-v1.md` §2 的三个 `required_*` | `required_dependencies` 是字符串 id 列表，`required_slots:[{slot_abi,min_slot_version,platform}]`、`required_resources:["<id>"]` | 三者全部对象化并对齐 DESIGN §2.5：`required_dependencies:[{name, version_spec, wheel_sha256}]`、`required_slots:[{abi,min_version,sdk_sha256}]`、`required_resources:[{resource_id,digest,bytes}]`；§2 的推导说明同步（`required_dependencies` 由 lock 推导） |
-| 12 | `sandbox-capsule.md` §380 行 | 引 `env_score_query (REMOTE §6)` | 指向 `REMOTE-CAPSULE-v1.md` §10（该节实际位置） |
+| 12 | `sandbox-capsule.md` §380 行 | 引 `env_score_query (REMOTE §6)` | 该句随 §10 整节一并删除（见第 9 项），不另指新章节 |
 
 签署产物（四步，缺一 `check_protocol_status.py` 不会 PASS 2.6）：① 五份协议状态行 `frozen at 2.5` → `frozen at 2.6`；
 ② `PROTOCOL-STATUS.md` 加 `| 2.6 |` 行；③ 新建 `APPROVAL-2.6.json`；④ 脚本 `VERSION` 改 `2.6` 后 `--write` 刷新
@@ -589,7 +589,7 @@ did not install" 与新语义相反——卸载现在删**所有**树。§14 标
 ## 21. D44 余量是查询期采样，同树自执行与跨树同源
 
 **余量不落盘。** CPU/内存/GPU/磁盘/并行余量是动态测量，不是树的状态。因此 `trees.json` 的树记录
-与 `run/trees/<tree_fp>.json` 的运行记录都不含 `compute`/`headroom`；owner 发起查询时，目标树
+与 `run/trees/<tree_fp>.json` 的运行记录都不含 `compute`/`headroom`；readiness 查询由网关对目标树
 现场采样一次（`/proc`、cgroup、`nvidia-smi`、磁盘用量），结果带 `sampled_at` 只用于本次选型，
 不写回任何文件、不跨请求缓存。理由：落盘的余量在下一次读取时必然过期，会同时污染选择与审计；
 瞬时值只属于发起查询的那一刻。
@@ -656,7 +656,7 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
 6. **清单来源**：算子只声明 `dependencies`/`dependency_imports`/`resources.json`，发布流水线编译成签名清单并
    对算子做 AST import 扫描（import 了却没声明即构建失败）；装算子库只查表，缺条目报"需更新到 seq N"。
 7. **本机预装**：`assets plan` 看缺口、`assets install` 装库，都是库 owner 在目标机上的本机动作；运行期永不
-   下载，缺资产即 `needs_assets` + 精确清单 + 可复制命令；网络会话只读；本地索引 `asset-index/1` 写
+   下载，缺资产即 `needs_assets` + 精确清单 + 可复制命令；网络会话与本地会话能力一致（D48），能否装库只取决于该账户的文件权限；本地索引 `asset-index/1` 写
    `root/`，应用自身依赖发行前打包、安装即用。
 8. **链接不审逃逸**：删除 `asset_link_escape` 与 realpath 限制——能读到说明本来就有权限，OS 权限即边界；
    保留物化时的 sha256 校验（`asset_link_invalid`）与"解除链接不删宿主文件"。

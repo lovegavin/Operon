@@ -12,7 +12,7 @@
 | 契约 | `tests/test_guard*.py`、`tests/test_protocols.py` | 同上 | 路由/工具/命令计数与冻结文本一致 |
 | 集成 | `tests/test_integration_*.py` | 同上 | 起真实安装根，跑真进程 |
 | E2E | `tests/e2e/` | `pytest -q tests/e2e` | 桌面壳 + HTTP + MCP 三条路径 |
-| 跨机 | 手工或 CI 两台 | `operon remote selfcheck --host` | SSH 装树/升级/删树全绿 |
+| 跨机 | 手工或 CI 两台 | `pytest tests/test_remote*.py`（`operon remote` 子命令 M5 前不存在） | SSH 装树/升级/删树全绿 |
 
 基线（2026-12-11 实测）：单元 146 passed、native 106、guard 133；E2E 未运行；`check_protocol_status.py` FAIL（已知，见 §5）。
 
@@ -37,8 +37,8 @@
 
 ### 胶囊与执行
 
-- `test_capsule_id_deterministic`：同一 plan 构建两次 `capsule_id` 相同；plan 树成员按 §2.4「plan tree 成员」定义，`capsule.{created_at,created_by,tool_version}` 与时间戳不入摘要（A6）。
-- `test_capsule_identity_required`：无 identity 时 `capsule_untrusted`，不再默认 `built-local`（A14）。
+- `test_capsule_id_deterministic`：同一 plan 构建两次 `capsule_id` 相同；plan 树成员按 CAPSULE-MANIFEST-v1 §1（含 `manifest.json`，不含 `smoke.py`）；易变字段构建期不写入被摘要的字节（A6）。
+- `test_capsule_identity_required`：无 identity 时 `capsule_untrusted`（2.6 前 `capsule_identity_mismatch` 亦可），不再默认 `built-local`（A14）。
 - `test_extract_capsule_atomic`：解压中途失败 → 目标目录不存在，`staging` 保留 `.part`，重试成功（A13）。
 - `test_extract_rejects_traversal`：`..`、绝对路径、链接、设备节点、PAX 覆盖全部 `capsule_path_rejected`。
 - `test_extract_limits`：成员数、单成员、总解压三上限，超限即拒且不落盘。
@@ -64,7 +64,7 @@
 ### 树与注册表
 
 - `test_machine_id_required`：`machine_id` 缺失即拒绝启动，不静默重建（A9）。
-- `test_copied_root_collides_detected`：整根拷贝后 `tree_fp` 相同（`machine_id` 随根走）；以 `trees.json` 记录的 `public_key` 指纹判身份，不一致即 `tree_identity_conflict`。
+- `test_copied_root_collides_detected`：整根拷贝后 `tree_fp` 相同（`machine_id` 随根走）；握手与 `pool/dispatch` 都带 `{tree_fp, public_key_b64}`，与 `trees.json` 记录比对，不一致即 `tree_identity_conflict`。
 - `test_current_resolves_after_remove`：移除 `current` 后按 elect 规则重指最新最高版本（D41）。
 - `test_remove_last_tree_no_ask`：删最后一棵树不询问、`current=null`、安装根保留（D41/D42）；`tree state` 显示 `current` 为空。
 
@@ -100,16 +100,18 @@
 ### 树生命周期与卸载（D41/D42）
 
 - `test_tree_activate_elect`：`activate` 不满足 elect 规则时拒绝（`tree_activation_rejected`），满足则 `current` 指向它。
-- `test_uninstall_requires_empty`：卸载在有树运行时拒绝（`root_not_empty`）；空根才执行删除。
+- `test_uninstall_clears_root`：D42——卸载**不要求**空根（已装未运行的树允许）；有运行中树 → `tree_busy`；无树 → `already_uninstalled`；删后根不在、资产库与 `--keep-workspace` 保留。
 - `test_uninstall_concurrent_two_trees`：两棵树同时 uninstall，锁串行，只有一个执行删除，另一个返回 `already_uninstalled`。
-- `test_uninstall_keeps_assets`：卸载后 `<app>/../Operon-assets` 与共享库完好，审计留 `uninstall.json`。
-- `test_remote_tree_ops`：`remote install`/`install-tree`/`update --apply`/`remove-tree` 四个动作经 SSH 执行且参数符合 §2.8；`remote uninstall` 在 CLI 与 MCP 中都不存在。
+- `test_uninstall_keeps_assets`：卸载后 fixture 注入的 `<assets-root>`（非默认名）与共享库完好，审计留 `uninstall.json`。
+- `test_remote_tree_ops`：`remote install`/`install-tree`/`upgrade`/`remove-tree` 四个动作经 SSH 执行且参数符合 §2.8；`remote uninstall` 在 CLI 与 MCP 中都不存在。
 
 ### 胶囊传输与导入导出
 
 - `test_capsule_export_deterministic`：同一胶囊两次 export，归档字节相同（固定 mtime、顺序、权限）。
 - `test_capsule_import_roundtrip`：export→import 得同 `capsule_id`，`trust=imported`，identity 记录不回降。
 - `test_capsule_trust_monotonic`：先 imported 后本地重建同 plan，identity 不得变回 `built-local`（A14）。
+- `test_receipt_cross_tree_401`：非授权树读别的 `root/history/<tree_fp>/` 回执 → 401。
+- `test_pool_transfer_chunked`：分段上传、`transfer_plan_invalid`，网关重启后按 `archive_key` 认领续传。
 
 ### 自检（§2.12）
 
@@ -117,16 +119,19 @@
 - `test_selfcheck_orphan_history`：`tree_fp` 已不在 `trees.json` 时 `root/history/<tree_fp>/` 报 `orphan_history` 且 `repairable:true`。
 - `test_selfcheck_pool_rebuild`：`pool/state.json` 损坏时重建或终止网关，不静默清空树状态。
 - `test_selfcheck_journal_reconcile`：中断的资产写残留 journal 被补账或回滚，配额计数一致。
+- `test_selfcheck_triggers`：安装/删树/卸载/启动/HTTP 首请求/MCP `initialize` 六个触发点各跑一次快检，结果写 `selfcheck.last.json`。
+- `test_install_root_corrupt_refuses_http_503`：`broken` 时启动拒绝、HTTP 首请求 503 `install_root_corrupt`、MCP 会话被拒。
 
 ### 配置与更新
 
-- `test_settings_network_git_policy`：`GET/PATCH /api/v1/settings/network` 校验 `git-deny`/`git-allow` 枚举，写审计。
+- `test_settings_network_git_policy`：`GET/PUT /api/v1/settings/network` 校验 `git-deny`/`git-allow` 枚举，写审计。
 - `test_updates_check_states`：`GET /api/v1/updates/check` 覆盖无更新/需升级/缺依赖三态；有作业时 `apply` 被拒。
 
 ### UI 面板（M2.5）
 
 - §2.17 中 UI 列为 `ui:*` 的条目必须有面板级用例：一次点击 → 一次对应 HTTP 调用 → 返回体渲染，错误态显示错误码。
-  参数化写法：`@pytest.mark.parametrize("capability_id", UI_CAPABILITIES)`，缺失即失败。
+  参数化写法：`@pytest.mark.parametrize("capability_id", UI_CAPABILITIES)`，缺失即失败；`UI_CAPABILITIES` 取
+  `capabilities/index.json` 中 `ui != pending` 的 id（A15 是该用例的前置）。
 
 ## 4. 门禁映射
 
