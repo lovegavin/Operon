@@ -597,14 +597,18 @@ management logic only, and execution always happens in the executor tree's inter
 Owner history records `sandbox_id`, `origin`, `executor`, `node_id`, start/end times, final
 state and the last acknowledged receipt sequence.
 
-**Pool control for connected applications.** A connection is directed: the connecting
-side gains pool control over the target's fixed-root pool and may submit sandboxes to it
-for execution. It may call `status`, `query` and `admit` for the sandboxes it owns or will
-run, so it can ensure the target's pool satisfies the capsule's requirements before
-submission. The target gains no corresponding rights on the connecting side through that
-link. Pool control grants no identity, no receipt access and no data-plane read; the broker
-still downloads, admits and queues on its own fixed root, never executes tasks, and every
-admission names the sandbox's `origin`. Disconnecting revokes the control.
+**The boundary of a connection.** A connection has one direction of initiative: the
+connecting side (owner) opens it toward one target (executor). The owner may, on that link:
+
+- operate the target's pool for its own sandboxes: `status`, `query`, `admit`, `prepare`
+  (download missing assets), `lease`, `release` and `gc`;
+- submit capsules, start or cancel runs, and query progress.
+
+The target answers on the same link — admission decisions, `receipt_delta` events, run
+state, logs and the produced artifacts — and never gains the reverse initiative: it cannot
+operate the owner's pool, list or modify the owner's trees, sandboxes or receipts, or read
+its data. Results and receipts are signed by the executor and verified by the owner;
+artifacts travel back only as run outputs. Closing the link revokes the control.
 
 ## 14. Install, upgrade, uninstall
 
@@ -928,11 +932,12 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   dependency or resource is usable in this fixed root (returning the missing entries). The
   broker never executes tasks.
 
-- D21a Directed pool control and sandbox submission: a connection is one-way. The
-  connecting side gains control of the target's pool (`status`, `query`, `admit` for its own
-  sandboxes) and may submit sandboxes for execution there; the target gains no rights on the
-  connecting side. No identity, receipts or data-plane access is transferred, and the broker
-  never executes tasks. Disconnecting revokes the control.
+- D21a The boundary of a connection: one direction of initiative (owner toward one
+  executor). Forward the owner runs pool operations for its own sandboxes (`status`,
+  `query`, `admit`, `prepare`/download, `lease`, `release`, `gc`) and submits/starts/cancels
+  runs; backward the executor only answers — admission, `receipt_delta`, state, logs and
+  artifacts. The executor gains no initiative on the owner's pool, trees or data; closing
+  the link revokes the control.
 
 - D22 Packages, capsules and admission (decided 2.5, owner-approved 2026-12-10; versioning
   amended by D23): a *provider* is a publishing unit with a unique name; operator ids are
