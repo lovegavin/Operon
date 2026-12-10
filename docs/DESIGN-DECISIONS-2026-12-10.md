@@ -679,12 +679,12 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
 **矛盾。** §2.8 的远端只覆盖"把 capsule 送到远端执行"，没定义"在远端装一棵树"；§2.9 的资产库模型又要求
 目标机自己联网预装。用户决定：远程安装与升级都由本机资产推送完成，远端不承担下载。
 
-**证据。** `operon/executors/ssh.py` 已有固定 host key 的 SFTP 与命令执行；`version_key()` 是 D41 选
+**证据。** `operon/remote/client.py` 已有固定 host key 的 SFTP 与命令执行（`operon/remote/`，5.x 现状）；`version_key()` 是 D41 选
 `current` 用的版本比较；安装器侧已有整树 payload、`SHA256SUMS` 与签名。全部是应用侧，无冻结协议改动。
 
 **裁决。**
 
-1. **通道只有 SSH**：复用 `operon/executors/ssh.py`，不新增网络协议；HTTP 与 MCP over HTTP 的读写能力与 CLI 一致（D48 取代旧“只读”口径）。
+1. **通道只有 SSH**：复用 `operon/remote/client.py` 与 `operon/remote/transfers.py`，不新增网络协议；HTTP 与 MCP over HTTP 的读写能力与 CLI 一致（D48 取代旧“只读”口径）。
 2. **本机是唯一的源，但只推树**：解析上游 URL 的是本机，远端不解析清单。材料 = 整树 payload（`SHA256SUMS` +
    签名）；**资产库不推送、不复制、不同步**——那是每台机器自己的库（D46），由目标机 `assets install` 装。
 3. **一次一棵、可装多棵**：每条命令装一棵；不带 `--tree-version` 时在本机可推送的树里用
@@ -705,7 +705,7 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
    **不提供卸载**（删整个安装根），卸载只在目标机本地做（D42）。
 
 **落点。** DESIGN §2.8 新增「SSH 传输面」、§2.9.5 补跨机一条、§2.11 能力注册表加 `ssh` 键（该能力在远程 SSH 目标上是否可用）与
-`remote install|upgrade|install-tree|remove-tree|status|selfcheck` 子命令。代码：复用 `operon/executors/ssh.py`，新增 `operon/remote/`（probe/plan/transfer/install）与
+`remote install|upgrade|install-tree|remove-tree|status|selfcheck` 子命令。代码：复用 `operon/remote/client.py`、`operon/remote/transfers.py`，在 `operon/remote/` 新增 probe/plan/install 模块，`operon/cli.py` 加 `remote …` 子命令与
 `operon/capabilities/index.json` 条目。
 
 **影响 / 重签。** 不重签：`REMOTE_PROTOCOL` 不变（远端执行仍走它），`ASSET-MANIFEST` 不变（bundle 只是打包
@@ -773,7 +773,7 @@ identity 记录又在 `<workspace>/.studio/capsules/<capsule_id>/`。
 
 **落点。** `operon/pool_gateway.py`（新建：`dispatch`、`transfer`、`wake`、`staging`、`receipts`，state 含
 `warm`/`staging`/`reservations`）、`operon/control_api.py`（`/api/v1/pool/dispatch|transfer/<id>|status|receipts/<dispatch_id>`）、
-`operon/remote_transport.py`（目的地改成网关）、`operon/cli.py`（`pool dispatch|status|receipts`）、
+`operon/remote/transfers.py`（目的地改成网关）、`operon/cli.py`（`pool dispatch|status|receipts`）、
 `desktop/OperonStudio`（"运行"只填服务器地址，不再选树）。
 
 **影响/重签。** 冻结文本的 `REMOTE_PROTOCOL` 入口与握手（`sandbox-capsule.md` §6、

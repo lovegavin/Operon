@@ -13,7 +13,7 @@ The installed build is the authority: `operon help`, `operon_guide` and
 | 文档 | 用途 | 状态 |
 | --- | --- | --- |
 | [DESIGN-2026-12-10.md](DESIGN-2026-12-10.md) | 6.0 设计与协议现状（唯一实现依据） | 定稿草案 |
-| [DESIGN-DECISIONS-2026-12-10.md](DESIGN-DECISIONS-2026-12-10.md) | 22 条裁决（D28–D49）与 2.6 重签清单（十二项） | 定稿草案 |
+| [DESIGN-DECISIONS-2026-12-10.md](DESIGN-DECISIONS-2026-12-10.md) | 22 条裁决（D28–D49）与 2.6 重签清单（十三处） | 定稿草案 |
 | [OPERON_TECH_REPORT.md](OPERON_TECH_REPORT.md) | 对外技术报告：部署、入口、一次计算、限制、路线图 | 对外版 |
 | [design/TEST-SPEC-6.0.md](design/TEST-SPEC-6.0.md) | 测试规格：五层测试、必测用例、门禁映射 | 执行中 |
 | [audits/AUDIT-6.0-2026-12-11.md](audits/AUDIT-6.0-2026-12-11.md) | 六路审计证据与处置状态 | 已归档 |
