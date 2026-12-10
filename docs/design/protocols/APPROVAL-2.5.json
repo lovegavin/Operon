@@ -9,17 +9,18 @@
     "D19": "multi-tree fixed root; versions never deleted; uninstall removes only the calling tree and its registry entry",
     "D20": "owner/executor split; executor-local receipts verified by owner over the network; env score is a query; compute score is momentary headroom",
     "D21": "D21 one fixed-root pool broker is the only writer of pool/ (status/query/admit/lease/release/gc).",
-    "D22": "Packages are unique-named providers with content-digest generations and no semantic version; operator ids are unique inside a provider. A capsule is self-contained and records its requirements. Owner-side sandbox initialisation never checks availability; the executor validates slots, dependencies and resources on submission."
+    "D22": "Packages are unique-named providers with content-digest generations and no semantic version; operator ids are unique inside a provider. A capsule is self-contained and records its requirements. Owner-side sandbox initialisation never checks availability; the executor validates slots, dependencies and resources on submission.",
+    "D24": "Every tree runs the same application and state machine; installation machine and path imply no role; capabilities are host facts published on a heartbeat, and an OS-limited capability (for example ui on headless Linux) is unavailable, not a different mode."
   },
-  "design_sha256": "716a8ea2a2a1c7a586aaa2db0f66e24826cfb8f892cf543a6e419fd6d5c54fd2",
+  "design_sha256": "4acd6b8dc579ede53b6fda19519523524280f88bead337ce1b824e906b964154",
   "protocols": {
-    "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
     "CAPSULE-MANIFEST-v1.md": "96799b855695e09d67ea3e6296c65546a3f1e197afbc371ab1bd48d439f1c6a6",
     "RECEIPT-STATE-v1.md": "4b2aa336c43dbc19eae6972c938a64a5111bdc5ccc5a644eb1ce804fc979555c",
+    "SLOT-ABI-v1.md": "46209815e5bb52976c2c30797f6f69175cd020d116826b95bde4090389f39ab0",
     "REMOTE-CAPSULE-v1.md": "bd46547e3b23919f00ba8fc868960e3c2f080691ed7709e542cd78cc1d261f44",
-    "SLOT-ABI-v1.md": "46209815e5bb52976c2c30797f6f69175cd020d116826b95bde4090389f39ab0"
+    "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f"
   },
-  "recorded_at": "2026-12-10T18:05:00+08:00",
+  "recorded_at": "2026-12-10T18:06:07+08:00",
   "revision": "2.5",
   "revision_note": "2.5; D22 amended, D23 requires a PEP 440 provider range for every operator binding",
   "schema": "operon.protocol-approval/1"
