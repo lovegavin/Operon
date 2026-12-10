@@ -63,6 +63,7 @@ Gate: run `python scripts/check_protocol_status.py`; it must print
 | --- | --- |
 | What did the 6.0 acceptance round check? | `docs/audits/AUDIT-6.0-2026-12-11.md` |
 | What did the cleanup session hand over? | `docs/HANDOVER/HANDOVER-2026-12-11.md` |
+| What ships in 6.0.0? | `docs/releases/6.0.0.md` |
 
 Frozen history lives in `docs/archive/` (index: `docs/archive/README.md`).
 Coverage ledgers, round handovers, release pages and generated operator/SOP
