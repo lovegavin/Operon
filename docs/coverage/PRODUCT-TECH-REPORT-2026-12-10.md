@@ -1,6 +1,6 @@
 # Operon 6.0.0 产品技术报告（算子库与应用全细节）
 
-日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：approval commit `b7596ac0fc15`、design commit `8117b88f3443`）· 代码基线：`3a588dc92`（内容提交 `545f7a8d0`：多树并发、per-tree 租约、卸载只删调用树；本报告在其上更新）
+日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：approval commit `e125135b3594`、design commit `8109fbc17685`）· 代码基线：`8109fbc17`（内容提交 `545f7a8d0`：多树并发、per-tree 租约、卸载只删调用树；本报告在其上更新）
 方法：算子库与应用的每个数量、路径、字段都用命令在当前 checkout 实测；没有实测的能力（例如真实双端 E2E、远端安装）在文中明确标为“未验证”，不把设计目标写成已实现。
 
 ---
@@ -235,8 +235,8 @@ Reader 与算子共享 `Step` 的声明协议（`kind: reader`），区别是 `r
 | --- | --- | --- |
 | `versions/<APP_VERSION>-<tree_fp>/` | 一棵树：代码、槽、私有解释器、`.operon-install.json` | 安装新增；永不自动删除 |
 | `current` | 指向当前树（junction/switch） | 升级时切换 |
-| `trees.json` | 树注册表：tree_fp、version、payload_sha256、install_uuid、state(active/retired/revoked)、exposed_port、capabilities、node_ids、installed_at/last_used_at | 安装器已写 `active`；升级把被替换树标 `retired`（`RegisterTree`，`installer/InstallEngine.cs:1640`）；`forget --delete` 仅 Python CLI 有 |
-| `run/<tree_fp>.json` | 运行中树的端点（动态端口、状态、能力、余量） | 设计：进程启动写、退出删；已提交代码无写入方 |
+| `trees.json` | 树注册表：tree_fp、version、payload_sha256、install_uuid、state(active/retired/revoked)、exposed_port、capabilities、node_ids、installed_at/last_used_at | 安装器已写 `active`；升级把被替换树标 `retired`（`RegisterTree` 定义 `installer/InstallEngine.cs:1700`，退休循环 `:1724-1736`，调用 `:621`）；`tree forget --delete` 在 `operon/tree_cli.py` |
+| `run/<tree_fp>.json` | 运行中树的端点（动态端口、状态、能力、余量） | `TreeRegistry.publish` 写/删（`operon/tree_registry.py:150-175`，`tree_cli.py:55/:59` 调用）；桌面 `serve` 尚未接入 |
 | `data/` | 固定根级数据：设置、日志、历史、初始化标记、安装回执 `installation.json` | 跨树共享，升级不变 |
 | `assets/` | 资产仓库（解释器、依赖集合、资源、索引） | 跨树共享 |
 | `pool/logs/`、`pool/state/` | 池解释器运行日志、环境安装状态/进度 | 设计路径；代码中无写入方 |
@@ -282,7 +282,7 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 | 维度 | 2.4 / 5.x | 2.5 / 6.0.0 |
 | --- | --- | --- |
 | 安装 | 单树，替换旧版本 | 多树共存，新增树 + 切 current |
-| 旧版本 | 升级成功后删除 | 标记 `retired`，永不删除（安装器 `RegisterTree` 已写，`installer/InstallEngine.cs:1693`） |
+| 旧版本 | 升级成功后删除 | 标记 `retired`，永不删除（`RegisterTree` 退休循环，`installer/InstallEngine.cs:1724-1736`） |
 | 单实例 | 机器级租约 | 无机器级租约，仅 per-sandbox lease；桌面保留 per-profile 单实例互斥（`desktop/Program.cs:70`），同一固定根并发多树需非桌面 `serve` + 不同端口（未验证） |
 | 回执 | owner 与 executor 共读 | executor 私有，owner 走签名流 |
 | 评分 | 静态能力 | env 查询 + 动态余量 |
@@ -292,12 +292,12 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 
 | 机制 | 设计（D19） | 已提交代码 | 状态 |
 | --- | --- | --- | --- |
-| 安装/升级 | 新增树、切 `current`、旧树标 `retired`、永不删除 | `RegisterTree` 写新条目并把被替换的 current 标 `retired`（`installer/InstallEngine.cs:1660-1700`） | 已实现（native 106 PASS） |
+| 安装/升级 | 新增树、切 `current`、旧树标 `retired`、永不删除 | `RegisterTree` 写新条目并把被替换的 current 标 `retired`（`installer/InstallEngine.cs:1700/1724-1736`） | 已实现（native 106 PASS） |
 | 卸载 | 删被卸载树；其他树与数据全保留；`tree forget --delete` 可删指定树 | `Uninstall` 先迁移环境，再 `RemoveInstalledTree(root, receipt)` 删除 `current` 指向的树并 `UnregisterTree` 从 `trees.json` 移除条目；快捷方式/注册项/uninstaller/locator 清理；`--purge-data` 才删 `data/` | 已实现（native 106 PASS） |
 | 回执 | executor 私有，owner 走签名流合并 | `operon/capsule/receipt.py` 有 executor-only 读取与 `owner_merge`；无运行时调用方 | 模块已实现，未接入 |
 | 评分 | `env_score_query` + `compute_score` 排序 | `operon/scheduling.py` 纯函数 + 单测；有 `env_score_query`(:99)，无运行时调用方、无 `choose_proxy` 调用方 | 未接入 |
 | 端点 | 进程启动写 `run/<tree_fp>.json`、退出删 | `tree_cli activate` 调 `TreeRegistry.publish` 写/删端点；桌面 `serve` 尚未调用 | 部分 |
-| 树注册表 | 双读兼容 | 安装器写 `operon-trees/1`、Python 写 `trees/1`；Python 两种都能读并共用嵌套 map；`tree_fp` 公式一致 | 已统一（写侧 schema 名仍各用各的） |
+| 树注册表 | 双读兼容 | 安装器与 Python 都写 `operon-trees/1` 嵌套 map；Python 兼容旧 list/flat map；`tree_fp` 公式一致 | 已统一（写侧 schema 名仍各用各的） |
 | `tree` CLI | `tree forget --delete` | `operon/tree_cli.py` 提供 `tree forget --delete`（`tests/test_tree_cli.py` 10 passed） | 已实现 |
 
 ## 10.2 树网络：树与树怎么说话（设计 vs 代码）
@@ -484,7 +484,7 @@ MCP 与 CLI、前端同用 HTTP API；工具调用带 actor 权限（context/run
 
 ## 19. CLI
 
-`operon` 入口（`pyproject` scripts）有 47 个子命令（`operon --help` 实测，无 `tree`）：
+`operon` 入口（`pyproject` scripts）有 32 个可见子命令（另含隐藏 `tree`；`cli.py:986-988`）：
 
 ```text
 help/guide  bootstrap  serve  service  migrate  registry  sessions  context  operators  workflow
@@ -505,12 +505,12 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
    `.operon-install.json`（`:482`）；回执**不在**版本树内。
 2. 补丁/重建 `current` junction（失败回滚旧 current）；首次安装创建稳定 workspace 的兄弟目录并写
    根 locator `operon-install.json`（`:108`）。
-3. `RegisterTree`（`:1636–1678`）在 `trees.json` 追加一条 `active` 条目（schema
+3. `RegisterTree`（定义 `:1700`，退休循环 `:1724-1736`）在 `trees.json` 追加一条 `active` 条目（schema
    `operon-trees/1`，字段 tree_fp/version/payload_sha256/install_uuid/app_root/installed_at/
    last_used_at/exposed_port/capabilities/node_ids）；**把被替换的 current 条目标 `retired`**（旧条目保留、可 re-activate）。
 4. 注册根卸载器 `%ROOT%\Operon_Uninstall.exe`（`:582`，不是树内）、开始菜单/桌面快捷方式
    （每个快捷方式固定 `--profile-dir`）与卸载注册项。
-5. 设计中的 `run/<tree_fp>.json` 端点由服务在进程启动时写、退出时删；**已提交代码没有写入方**
+5. `run/<tree_fp>.json` 由 `TreeRegistry.publish` 在 `tree_cli activate/stop` 写/删；桌面 `serve` 尚未调用（`operon/tree_registry.py:150-175`）
    （`TreeRegistry._publish_endpoint` 只在注册时调用，且无运行时 importer）。
 6. 已提交安装器**不删除**任何旧树：升级新增树并切 `current`，被替换的 current 条目标 `retired`；旧树文件保留、可 re-activate。
 
@@ -592,7 +592,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 8. **`tree_fp`/schema 已统一**：安装器与 `operon/tree_registry.py` 都是
    `tf-`+`sha256("tree-v1" + machine_id + install_uuid)[:32]`；两边统一写
-   `operon-trees/1` 嵌套 map，Python 另外兼容旧 `trees/1` list 与扁平 map。
+   `operon-trees/1` 嵌套 map；Python 只读时兼容旧 list/flat map，写侧统一 `operon-trees/1`。
 9. **安装器卸载保留已验**：已删除 `RemoveManagedVersions` 调用；`dotnet build` 0 警告 0 错误，
    native 106 项 PASS（`PASS: 106 native installer checks`），卸载不再删除 `versions/`、`trees.json`、`data/`。
 10. **树间 HTTP 部分接线**：`/api/v1/trees`、`/trees/{fp}`、`/trees/{fp}/state`、
@@ -603,7 +603,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 ## 27. 路线图（与冻结 D15 一致）
 
-- **6.0.0（当前，截至 `545f7a8d0` + 本轮树/回执端点）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器。M1 资产仓库、M2 胶囊构建、M2.5 安装器与 2.5 多树并发模型（per-tree 租约、安装/升级不停止运行中的树、旧树标 `retired` 永不删除、卸载只删调用树、`tree forget --delete`）已提交；`receipt_delta` 合并、`env_score_query`、`run/<tree_fp>.json` 端点已接入 Python 侧，HTTP 路由接线见 §26/§10.1。四类审计仍各有 P1 在关闭中（§27.1），E2E 只有本机平台接口取证，九例全部 `not_run`；6.0.0 不能发。
+- **6.0.0（当前，截至 `8109fbc17` + 本轮树/回执端点）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器。M1 资产仓库、M2 胶囊构建、M2.5 安装器与 2.5 多树并发模型（per-tree 租约、安装/升级不停服务、旧树标 `retired` 永不删除、卸载只删调用树、`tree forget --delete`）已提交于 `8109fbc17`；`receipt_delta` 合并、`env_score_query`、`run/<tree_fp>.json` 端点已接入 Python 侧，HTTP 路由接线见 §26/§10.1。四类审计仍各有 P1 在关闭中（§27.1），E2E 只有本机平台接口取证，九例全部 `not_run`；6.0.0 不能发。
 - **6.0.1**：M3 槽运行时/Receipt、M4 能力面、M5 远端增量（按 D15 拆分）。
 - **6.1.0**：远端 capsule 执行、F4/F6 故障注入、双端 E2E 全量。
 
@@ -724,7 +724,7 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 | 协议冻结 | `python3 scripts/check_protocol_status.py` | PASS 2.5（approval/design 双提交） |
 | 版本一致性 | `python3 scripts/check_version_consistency.py --strict` | 6.0.0 / 2.5 / 五哈希 / 槽集合 |
 | 单元/契约 | `python3 -m pytest tests/test_assets_*.py tests/test_capsule_*.py tests/test_receipt_chain.py tests/test_scheduling.py tests/test_tree_registry.py tests/test_pool_runtime.py -q` | 目标套件全绿 |
-| 安装器 | `dotnet run --project tests/native_setup -c Release -- <fresh-dir>` | 未复跑（未验证） |
+| 安装器 | `dotnet run --project tests/native_setup -c Release -- <fresh-dir>` | PASS 106（`tests/native_setup/last-run.json`，installer_sha256 `5d6402e9…`，2026-12-10T08:29Z） |
 | 安装冒烟 | 启动 desktop shell + `/api/v1/version` | 200 / 6.0.0 |
 | E2E | 8 例 TC-DSK-330..337（§3.24）+ TC-DSK-338（§3.23.1） | 驱动未实现，`not_run` |
 | Guard | `guard_api.py` / `guard_adversarial.py` / `guard_release.py` | 前两者 PASS；release 需 approval 已提交 |
