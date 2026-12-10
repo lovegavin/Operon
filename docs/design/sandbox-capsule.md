@@ -350,7 +350,7 @@ next contact. If the holder is gone, the application writes `superseded` instead
 **Probe and create.** The installer probes the fixed root before writing: it looks for
 `trees.json`, `data/installation.json` and the locator, and treats only a root carrying one of
 them as an existing root. A missing root is created with the default structure — `versions/`,
-`current`, `trees.json` (`operon-trees/1`, empty `trees` map), `data/{library,environments,workspace}`,
+`current`, `trees.json` (`operon-trees/1`, empty `trees` map), `data/{library,slots,environments,resources,workspace,history}`,
 `assets/`, `pool/`, `run/` — and the bundled default assets (operator-library seed, asset
 manifests, interpreter manifests) are materialized from the payload into `assets/` before the
 first tree starts. The same probe/create runs at service start, so a root whose `data/` was
@@ -368,15 +368,14 @@ distinct trees with distinct `tree_fp`s.
 
 ```
 {schema:"operon-trees/1", host_id, fixed_root, machine_id,
- trees:{<tree_fp>:{tree_fp, path, version, state,
-  platforms:[], interpreters:[], dependencies:[], resources:[],
-  node_ids:[], headroom:[free_cpu, free_mem_mb, max_parallel],
-  public_key_b64, exposed_port, updated_at, last_used_at}}}
+ trees:{<tree_fp>:{tree_fp, path, version, state, os, arch,
+  compute:{free_cpu, free_mem_mb, gpu_count, disk_free_mb, max_parallel},
+  node_ids:[], public_key_b64, exposed_port, updated_at, last_used_at}}}
 ```
 
 `state` is `active`, `retired`, `revoked` or `unregistered`. Installation location, machine and path imply nothing: every tree is equivalent and runs the same application with the same state machine. **There are no capability flags at all.** Owning sandboxes, executing capsules, serving the pool and running the desktop shell are all the same application; whether a piece of code can run on a host is discovered by attempting it, and a platform that lacks it (a Linux host without a display, for example) produces an ordinary platform error at the call site — not a capability, not a different mode, and not a pre-declared flag. `platforms`, `interpreters`, `dependencies` and resource headroom remain environment facts reported on the heartbeat so `env_score` can answer questions; they do not gate code paths. Some Linux systems do have a UI and some Windows sessions do not: the tree's behaviour is the same, only the run result differs (D26).
 
-`compute_score` is the momentary headroom sample `min(headroom)` refreshed on every publish; it is a snapshot of free capacity, not a static capability. Resources also carry their own group headroom; `env_score` is **not published** and is never a ranking key — the queried tree computes it at query time from the sandbox's declared environment requirement.
+`compute_score` is the only score: `100 * min(free_cpu/required_cpu, free_mem_mb/required_mem_mb, gpu_free/required_gpu, free_parallel/required_parallel)`, saturated to 0-100 and refreshed on every publish; it measures computing resources only. Dependencies, business resources and slots are **admission facts**, never scores: a tree that cannot satisfy the capsule's required_slots, required_dependencies or required_resources is not a candidate at all, so it cannot be ranked.
 
 Submission: any tree may submit; the submitter names `executor_tree_fp` explicitly and optionally `node_id`. If it does not, it sends an `env_score_query` (REMOTE-CAPSULE-v1 §6) with the sandbox requirement to each reachable candidate, skips candidates that cannot satisfy it, then prefers the highest `compute_score` and the most recent successful run; the submitter itself is a valid candidate. "Owner" and "executor" below denote only the submitting and executing tree for one request; they are not product roles.
 
@@ -410,8 +409,9 @@ route-level library field.
 
 **Requirements.** Capsule build derives three declarations from operator definitions and
 the environment lock: `required_slots` (slot ABI and minimum slot version per operator),
-`required_dependencies` (assets and their digests) and `required_resources` (cpu, memory,
-concurrency and bytes). They are recorded in the capsule metadata and returned by sandbox
+`required_dependencies` (Python package name, version range and wheel digest),
+`required_resources` (business-data id, digest and bytes) and `required_compute` (cpu,
+memory, gpu, concurrency). They are recorded in the capsule metadata and returned by sandbox
 status; they are a contract, not a gate.
 
 **Owner initialisation.** `POST /api/v1/sandboxes` materialises the capsule, creates its
@@ -419,12 +419,22 @@ run tree, and publishes the requirements. It MUST NOT verify slots, dependencies
 resources: the owner may be unable to run the capsule, and its absence of a slot is not an
 error. The resulting state is `prepared`.
 
-**Executor admission.** Submitting a prepared sandbox to an executor validates, in order,
-that every `required_slots` entry has a matching slot ABI and minimum version, that every
-dependency digest is resolvable locally, and that resources are available at the requested
-concurrency. A failure rejects the submission before any download or queueing with
-`slot_missing`, `operator_abi_unsupported`, `dependency_missing` or
-`resource_unavailable`, naming the operator and requirement. Admission is all-or-nothing
+**Dependency and resource.** `required_dependencies` are Python packages (name, version
+range, wheel digest) satisfied by a materialised environment under
+`<fixed-root>/data/environments/<env_id>/`; `required_resources` are business data
+objects (database files, model weights, reference data; id and digest) under
+`<fixed-root>/data/resources/<resource_id>/`. Neither is scored.
+
+**Executor admission.** Submitting a prepared sandbox to an executor validates, in fixed
+order: (1) every `required_slots` entry has a matching slot ABI and minimum version under
+`data/slots/`; (2) every `required_dependencies` entry is satisfied by a local
+environment lock with matching wheel digests; (3) every `required_resources` entry exists
+with a matching digest; (4) `required_compute` does not exceed current headroom. A failure
+rejects the whole submission before any download or queueing with 409 and four arrays:
+`missing_slots`, `missing_dependencies`, `missing_resources`, `compute`, naming the
+missing item. A tree missing any of the first three is not an eligible executor and is
+never silently replaced: the user prepares the designated executor's fixed root through
+`POST /api/v1/executor/prepare/{slots,environments,resources}` and resubmits. Admission is all-or-nothing
 for the capsule and records the admitted slot/dependency snapshot; the run phase never
 re-resolves or downgrades it (it may re-assert the snapshot cheaply before start).
 
