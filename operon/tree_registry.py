@@ -154,18 +154,6 @@ class TreeRegistry:
             raise TreeRegistryError("tree_path_invalid", str(path))
         return path
 
-    def forget(self, tree_fp, delete=False):
-        entries = self._load()
-        entry = entries.pop(tree_fp, None)
-        if entry is None:
-            return None
-        if delete:
-            path = self._tree_path(tree_fp, entry)
-            if path.is_dir():
-                shutil.rmtree(path)
-        self._save(entries)
-        return dict(entry, tree_fp=tree_fp)
-
     def set_state(self, tree_fp, state):
         entries = self._load()
         if tree_fp not in entries:
@@ -180,8 +168,7 @@ class TreeRegistry:
         if entry is None:
             raise TreeRegistryError("tree_unknown", str(tree_fp))
         if delete:
-            self._ensure_deletable(tree_fp, entry)
-            path = Path(entry.get("path") or "")
+            path = self._ensure_deletable(tree_fp, entry)
             if path.is_dir():
                 shutil.rmtree(path)
             endpoint = self._endpoint_path(tree_fp)
@@ -206,7 +193,8 @@ class TreeRegistry:
             root = self.root.resolve()
         except OSError as exc:
             raise TreeRegistryError("tree_path_invalid", str(exc)) from exc
-        if resolved == root or root not in resolved.parents:
+        versions = (root / "versions").resolve()
+        if resolved == versions or versions not in resolved.parents:
             raise TreeRegistryError("tree_path_invalid", str(resolved))
         current = root / "current"
         try:
@@ -229,6 +217,7 @@ class TreeRegistry:
                 raise TreeRegistryError("tree_instance_running", tree_fp)
             except OSError as exc:
                 raise TreeRegistryError("tree_instance_running", tree_fp) from exc
+        return resolved
 
     def publish(self, tree_fp, port, capabilities, headroom, pid=None):
         entries = self._load()

@@ -47,7 +47,7 @@ def native_evidence():
     digest = hashlib.sha256()
     for item in sorted((ROOT / "installer").glob("*.cs")) + sorted((ROOT / "installer").glob("*.csproj")):
         digest.update(item.name.encode())
-        digest.update(item.read_text(encoding="utf-8").replace("\r\n", "\n").encode())
+        digest.update(item.read_text(encoding="utf-8-sig").replace("\r\n", "\n").encode())
     if data.get("installer_sha256") != digest.hexdigest():
         return "native evidence is stale: installer sources changed since the recorded run"
     return None
