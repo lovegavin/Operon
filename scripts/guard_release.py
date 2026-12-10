@@ -2,6 +2,8 @@
 """Release guard: one command that proves the 6.0.0 gates that can run locally."""
 from pathlib import Path
 import shutil
+import hashlib
+import json
 import subprocess
 import sys
 

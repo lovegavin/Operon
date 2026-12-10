@@ -102,3 +102,15 @@ def test_protocol_fixtures_have_contract_fields():
         assert isinstance(expected, str), path
         kind, _, code = expected.partition(":")
         assert kind in {"protocol", "os"} and code, path
+
+
+def test_gate_commands_execute():
+    """The M0/M1 gate commands must really run, not just be mentioned."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    for args in (["scripts/check_protocol_status.py"], ["scripts/check_version_consistency.py", "--strict"]):
+        result = subprocess.run([sys.executable, *args], cwd=root, capture_output=True, text=True)
+        assert result.returncode == 0, (args, result.stdout[-600:], result.stderr[-400:])

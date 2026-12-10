@@ -218,4 +218,21 @@ var runningBlocked = false;
 try { InstallUpgrade.CheckDataTasks(poolCheck); } catch (InvalidOperationException) { runningBlocked = true; }
 Check(runningBlocked, "running remote job did not block replacement");
 await PromotionTests.Run(root, Check);
-Console.WriteLine($"PASS: {checks} native installer checks");
+var output = $"PASS: {checks} native installer checks";
+var installerDirectory = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "installer");
+using var stream = new MemoryStream();
+foreach (var file in Directory.EnumerateFiles(installerDirectory, "*.cs")
+             .OrderBy(item => Path.GetFileName(item), StringComparer.Ordinal)
+             .Concat(Directory.EnumerateFiles(installerDirectory, "*.csproj")
+                 .OrderBy(item => Path.GetFileName(item), StringComparer.Ordinal)))
+{
+    stream.Write(System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(file)));
+    stream.Write(File.ReadAllBytes(file));
+}
+stream.Position = 0;
+var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
+var evidence = Environment.GetEnvironmentVariable("OPERON_NATIVE_EVIDENCE")
+    ?? Path.Combine(root, "native-setup-last-run.json");
+File.WriteAllText(evidence,
+    $"{{\"output\":\"{output}\",\"installer_sha256\":\"{hash}\",\"recorded_at\":\"{DateTime.UtcNow:O}\"}}");
+Console.WriteLine(output);

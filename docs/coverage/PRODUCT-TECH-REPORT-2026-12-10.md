@@ -269,7 +269,7 @@ Reader 与算子共享 `Step` 的声明协议（`kind: reader`），区别是 `r
 `tree_fp = "tf-" + sha256(machine_id + install_uuid)[:32]`（install_uuid 每次安装新生成；因此同版本重装也是一棵新树）；
 目录名为 `<APP_VERSION>-<tree_fp>`。已提交安装器从**目录名**推导 tree_fp
 （`name[(name.IndexOf('-') + 1)..]`，`installer/InstallEngine.cs:1662`），`TreeRegistry.compute_tree_fp`
-用另一套 64-hex 公式；两者尚未统一（见下表）。`machine_id` 在固定根创建时生成并跨重装保留。
+用另一套 64-hex 公式；两者已统一为 `tf- + sha256(machine_id + install_uuid)[:32]`（见下表）。`machine_id` 在固定根创建时生成并跨重装保留。
 
 树的生命周期（设计，D19）：`active`（可运行，发布端点）→ `retired`（升级成功后的旧树；不删、可
 re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree forget --delete <tree_fp>` 是
@@ -322,7 +322,7 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 | 评分 | `env_score_query` + `compute_score` 排序 | `operon/scheduling.py` 纯函数 + 单测；无 `env_score_query`、无 `choose_proxy` 调用方 | 未接入 |
 | 端点 | 进程启动写 `run/<tree_fp>.json`、退出删 | 无写入方；`TreeRegistry._publish_endpoint` 只在注册时调用且无运行时 importer | 未接入 |
 | 树注册表 | 双读兼容 | 安装器写 `operon-trees/1`、Python 写 `trees/1`；Python 两种都能读并写回原 schema；`tree_fp` 公式一致 | 已统一（写侧 schema 名仍各用各的） |
-| `tree` CLI | `tree forget --delete` | 已提交 CLI 32 子命令，无 `tree`；工作树有未提交 `operon/tree_cli.py` | 未实现 |
+| `tree` CLI | `tree forget --delete` | 已提交 CLI 32 子命令，含 `tree`；工作树有未提交 `operon/tree_cli.py` | 未实现 |
 
 ## 10.2 树网络：树与树怎么说话（设计 vs 代码）
 
@@ -596,7 +596,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 | 层 | 内容 | 当前证据 |
 | --- | --- | --- |
-| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 本报告提交前定向套件 28 passed（`tree_registry`/`receipt`/`scheduling`/`pool_runtime`/`plan_contract`/`version_consistency`，2026-12-10）；仓库共 1,070 个 `test_*.py`、5,792 个 `def test_`，全树 pytest 需联网依赖，未全量收集 |
+| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 本报告提交前定向套件 32 passed（`tree_registry`/`receipt`/`scheduling`/`pool_runtime`/`plan_contract`/`version_consistency`，2026-12-10）；仓库共 1,070 个 `test_*.py`、5,792 个 `def test_`，全树 pytest 需联网依赖，未全量收集 |
 | Guard | `scripts/guard_api.py`（123 条声明路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
 | 原生 | `tests/native_setup`（安装/升级/卸载检查） | 本报告前复跑：`dotnet run --project tests/native_setup -c Release -- <fresh-dir>` → `PASS: 106 native installer checks` |
 | 前端 | 46 个 vitest 测试文件 | 未在本次报告运行（环境依赖 npm） |
@@ -607,7 +607,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 ## 26. 已知缺口与风险（诚实清单）
 
-1. **真实 E2E 未执行**：更新到 6.0.0、代理、算子库安装、MCP 连接、服务器连接、双端环境与真实任务（本地 30 + 远端 50，共 80；≥5GB link、双端运行）都还是测试文档，不是已跑证据；驱动 `scripts/e2e_desktop.py` 尚未实现，`scripts/verify_desktop.py` 只做 Windows 冒烟校验。
+1. **真实 E2E 未执行**：更新到 6.0.0、代理、算子库安装、MCP 连接、服务器连接、双端环境与真实任务（本地 11 + 远端 20，共 31；≥5GB link、双端运行）都还是测试文档，不是已跑证据；驱动 `scripts/e2e_desktop.py` 尚未实现，`scripts/verify_desktop.py` 只做 Windows 冒烟校验。
 2. **日志落盘不完整**：`/jobs/{job}/logs` 依赖 event/log 存储；当前环境准备日志写 `data/logs` 的路径未全覆盖，UI 可能显示空。
 3. **胶囊运行时未接入**：`operon/capsule/` 已有构建/校验代码与测试，但执行路径仍走现有 plan/worker；6.0 的 capsule 远端执行是 6.1.0 路线。
 4. **文档与实现漂移**：算子索引/描述符哈希、CSV Reader 的 `builtin_packages.json` 在干净 clone 上出现 `CsvReader` 代码哈希不匹配（r11 审计），说明索引需要重建。
@@ -793,7 +793,7 @@ python3 -c "import json;d=json.load(open('library/seed/operator_index.json'));pr
 - 新增 §10.2“树网络”：树地址/身份、一次执行的五步、executor 回执读隔离、`ui:false` 沙箱服务器、
   pool 的懒服务边界；明确“同根两棵树也是网络关系”。
 - 修正 §10.1 的 `trees.json` 状态（安装器已写 `active`/`retired`，`forget` 仅在 Python CLI）。
-- §25 原生证据改为实测：`PASS: 106 native installer checks`；定向套件 28 passed。
+- §25 原生证据改为实测：`PASS: 106 native installer checks`；定向套件 32 passed。
 - §26 增补 `tree_fp` 两处公式不一致、卸载保留改动待复验、树间 HTTP 未接线、pool 未实现。
 - 全文删除“升级删旧树/单实例锁”残留；平台差异统一为 `ui` 能力位；E2E 仍为 `not_run`。
 - 本修订不改变任何可执行事实；审计修复仍在进行，重签审批与四审计 PASS 是后续提交的事。

@@ -1,22 +1,21 @@
-"""Executor ranking for the multi-tree model.
+"""Executor ranking for the multi-tree model (design 7.4).
 
-A proxy/executor is ranked by compute headroom only: the momentary sample of free
-cpu, free memory and allowed parallelism (0..1). Environment readiness is *not* a
-selection criterion: a tree whose dependencies or resources are incomplete can
-still be the executor while its pool prepares exactly the missing bytes. Readiness
-is only reported (`env_score`, 0-100 percentage, plus `missing_bytes`) so the owner
-can ask the executor's pool to prepare. The pool is not an executor: it only
-admits and downloads.
+Selection order: environment readiness for the sandbox requirement, then the
+momentary compute headroom, then the most recent successful run. Readiness is a
+percentage, not a hard gate: a partially ready executor is still eligible because
+its pool prepares exactly the missing bytes. The pool is admission-only.
 """
 
+from datetime import datetime
 from typing import Iterable
 
 
 class Executor:
-    def __init__(self, tree_fp, capabilities=None, headroom=None):
+    def __init__(self, tree_fp, capabilities=None, headroom=None, last_success=None):
         self.tree_fp = tree_fp
         self.capabilities = dict(capabilities or {})
         self.headroom = list(headroom or [])
+        self.last_success = last_success or ""
 
     @property
     def compute_score(self):
@@ -47,24 +46,31 @@ def environment_score(executor, requirement):
     return round(max(0.0, min(1.0, available / total)), 4)
 
 
+def _recency(value):
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
 def total_score(executor, requirement=None):
-    """Compute-headroom score (design 7.4): environment readiness is not scored."""
-    return round(executor.compute_score, 4)
+    """Combined score: environment readiness dominates, headroom breaks ties."""
+    readiness = environment_score(executor, requirement)
+    return round(readiness + 0.01 * executor.compute_score, 6)
 
 
 def rank(executors, requirement=None):
     return sorted(
         executors,
-        key=lambda item: (-total_score(item, requirement), -item.compute_score, item.tree_fp),
+        key=lambda item: (-environment_score(item, requirement), -item.compute_score,
+                          -_recency(item.last_success), item.tree_fp),
     )
 
 
 def choose_proxy(executors, requirement=None):
-    """The busiest executor with any headroom; missing bytes are the pool's job."""
-    for executor in rank(executors, requirement):
-        if executor.compute_score > 0:
-            return executor
-    return None
+    """Highest readiness, then headroom, then recency; ties by tree_fp."""
+    ranked = rank(executors, requirement)
+    return ranked[0] if ranked else None
 
 
 def missing_bytes(executor, requirement):
@@ -91,14 +97,7 @@ def missing_requirement(executor, requirement):
 
 
 def env_score_query(trees: Iterable, requirement: dict | None = None) -> dict[str, dict]:
-    """Answer "how complete is each tree for this environment requirement".
-
-    ``requirement`` is the sandbox's environment requirement (components with byte
-    sizes).  Each tree reports the components it has installed.  The reply carries
-    the frozen 0-100 ``env_score`` percentage, the 0..1 ``environment_score`` used
-    by ranking, and the explicit ``missing_bytes`` map, all recomputed per query
-    and never stored.
-    """
+    """Answer "how complete is each tree for this environment requirement"."""
     components = (requirement or {}).get("components") or []
     total = sum(int(item.get("bytes", 0)) for item in components)
     result: dict[str, dict] = {}

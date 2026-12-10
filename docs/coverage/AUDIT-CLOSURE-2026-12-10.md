@@ -15,7 +15,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-3 CF catalogue | FIXED | design §17 CF-1…22; sandbox §7.6 rewritten to the same 22 rows |
 | P0-4 transfer arithmetic | FIXED | REMOTE §3 formula; design §3 |
 | P0-5 asset naming | FIXED | ASSET-MANIFEST-v1; `Operon-assets/`, `operon/assets/`, `needs_assets` |
-| P1-3 stale counts | FIXED | handover §5 states desktop 123 cases, sandbox 107 cases |
+| P1-3 stale counts | FIXED | handover §5 states desktop 123 cases, sandbox 112 cases |
 | P1-4 SBX-100…112 | FIXED | handover §5 enumerates the real IDs |
 | P1-6 snapshot identity | FIXED | handover §0 + `protocols/freeze.json`; file does not hash itself |
 | P1-14 desktop dangling refs | FIXED | CF → §17, §27 → §19, proxy → §16, restore → API-P0-7 |
@@ -61,7 +61,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | P0-2 update route | FIXED | TC-DSK-220/224 now `GET /api/v1/updates/check` (`control_api.py:1069`) |
 | P1 CF map rows | FIXED | CF-3 → SBX-120 (planned), CF-10 → SBX-121 (planned), CF-11 → SBX-010/013/064 |
 | P1 §18 strict-build row | FIXED | SBX-122 added |
-| P1 sandbox counts/IDs | FIXED | 107 rows; IDs `SBX-100/101, SBX-110…114, SBX-120…125` in handover §5 and §3.21 text |
+| P1 sandbox counts/IDs | FIXED | 112 rows; IDs `SBX-100/101, SBX-110…114, SBX-120…125` in handover §5 and §3.21 text |
 | P1 F4 softening | FIXED | D-4 note: remote-unavailable = `blocked`, never `pass` |
 | P2 HANDOVER counts | FIXED | handover §5 rewritten |
 | P2 CF section ref | FIXED | desktop `CF-n` footer points at §17 |
@@ -87,7 +87,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | --- | --- | --- |
 | P0-1 M2.5 gate self-proving | RED-BY-DESIGN | TC-DSK-072 now expects the sibling contract; `tests/test_stable_roots.py::test_sibling_workspace_resolves` fails today, so the gate cannot pass before M2.5 |
 | P1-1 "three expected XFAIL" | FIXED | five red rejection tests, no xfail; handover §0 corrected |
-| P1-2 sandbox 90 vs 106 | FIXED | sandbox §5/handover §5: 107 rows |
+| P1-2 sandbox 90 vs 106 | FIXED | sandbox §5/handover §5: 112 rows |
 | P1-3 SBX ID ranges | FIXED | handover §5 + sandbox §3.21 text |
 | P1-4 freeze cannot verify signature | FIXED wording | PROTOCOL-STATUS + handover §0 say the gate compares hashes; signature is a human step |
 | P1-5 uninstall APP_ROOT vs environments | FIXED spec | design §14: keeps `data/library`, `data/environments`, workspace sibling, assets |
@@ -120,7 +120,7 @@ implementation is an explicit milestone deliverable; the red result is the expec
 
 | Decision | State |
 | --- | --- |
-| D15 6.0.0 scope (`M0+M1+M2+M2.5` default) | APPROVED 2026-12-10 (m05731) — `APPROVAL-2.5.json` `decisions.D15`（2.5 批准提交 `5ed101f9f`；`APPROVAL-2.4.json` 仅作历史）, HANDOVER §2 |
+| D15 6.0.0 scope (`M0+M1+M2+M2.5` default) | APPROVED 2026-12-10 (m05731) — `APPROVAL-2.5.json` `decisions.D15`（2.5 批准提交 `08427cd65`；`APPROVAL-2.4.json` 仅作历史）, HANDOVER §2 |
 | Release tag (v6.0.0 was moved; D18) | OWNER |
 | Product technical report and handover cross-links | linked in both docs; r12/r13 复审计完成，修复后待再审计（见 §10） |
 
@@ -149,22 +149,22 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | r10 | `d8024faa3a51673cb1d505892348bdb1c83cbf12` | REJECT 0 P0/9 P1 | FAIL 6 P0/10 P1 | REJECT 0 P0/9 P1 | REJECT 0 P0/7 P1 | 六列表、M0、guard 入 gate、E2E 表；报告提交即 d8024faa3 |
 | r11 | `39658fa417969277eab43bf26a0405aa3350f010` | REJECT 0 P0/11 P1 | FAIL 1 P0/10 P1 | REJECT 0 P0/11 P1 | REJECT 0 P0/6 P1 | 审计目标；doc/plan/test 报告随 `396a01dd6` 提交，code 报告随后随 `f5765fb4b` 入库；代码修复在 `96b7ce6e4` |
 | r12 | `5108218da42ae1afe0ba39de2f45a6f48ab58527` | `audit-doc-r12-2026-12-10.md` REJECT 0 P0/8 P1/11 P2 | `audit-plan-r12-2026-12-10.md` FAIL 2 P0/5 P1/5 P2 | `audit-test-r12-2026-12-10.md` FAIL 0 P0/4 P1/9 P2 | `audit-code-r12-2026-12-10.md` FAIL 1 P0/5 P1/6 P2 | 四份随 `f5765fb4b` 提交；修复线 `9cb6cd20d` |
-| r13 | `9cb6cd20d89b3f942947c9ebf23d3cdc87488c99` | `audit-doc-r13-2026-12-10.md` REJECT 0 P0/7 P1 | `audit-plan-r13-2026-12-10.md` FAIL 5 P0/6 P1 | `audit-test-r13-2026-12-10.md` REJECT 0 P0/5 P1 | `audit-code-r13-2026-12-10.md` REJECT 0 P0/9 P1 | 五份（含 `audit-report-r13-2026-12-10.md` REJECT 4 P0/6 P1）已产出但均未跟踪；本轮目标 |
+| r13 | `9cb6cd20d89b3f942947c9ebf23d3cdc87488c99` | `audit-doc-r13-2026-12-10.md` REJECT 0 P0/7 P1 | `audit-plan-r13-2026-12-10.md` FAIL 5 P0/6 P1 | `audit-test-r13-2026-12-10.md` REJECT 0 P0/5 P1 | `audit-code-r13-2026-12-10.md` REJECT 0 P0/9 P1 | 五份（含 `audit-report-r13-2026-12-10.md` REJECT 4 P0/6 P1）已产出但均已跟踪（r14 起纳入提交）；本轮目标 |
 
 规则：每轮四份报告都写“对哪个 commit 审计”的完整 40 位 sha；对同一 commit 全 PASS 才冻结交付；
 有 P0 时不得把同一行改称 FIXED，必须换成下一轮 commit 并留旧行。
 r11 的 code 报告随后随 `f5765fb4b` 入库；r12 四份随 `f5765fb4b` 提交；r13 五份（doc/plan/test/code/
-report）已产出但均未跟踪（`git status` 为 `??`）。下一轮审计目标是本次文档修复提交，其 sha 由提交后的
+report）已产出但均已跟踪（r14 起纳入提交）（`git status` 为 `??`）。下一轮审计目标是本次文档修复提交，其 sha 由提交后的
 `git rev-parse HEAD` 给出，不能写进文件自身。
 
 ## 11. r11 文档审计 P1 处置（`audit-doc-r11-2026-12-10.md`，历史记录；r12/r13 见 §10）
 
 | ID | 处置 | 证据 |
 | --- | --- | --- |
-| P1-1 "Audited baseline" | FIXED（r13 重写） | r13 后 HANDOVER §0/PRODUCT 头改为 2.5 design `f5765fb4b…`、approval `5ed101f9f…`、代码 `9cb6cd20d…`；本行保留 r11 历史（当时写的 `396a01dd6` 是文档提交，不是 design） |
+| P1-1 "Audited baseline" | FIXED（r13 重写） | r13 后 HANDOVER §0/PRODUCT 头改为 2.5 design `f5765fb4b…`、approval `08427cd65…`、代码 `9cb6cd20d…`；本行保留 r11 历史（当时写的 `396a01dd6` 是文档提交，不是 design） |
 | P1-2 D15 仅散文 | PARTIAL（批准提交） | `decisions.D15` 已结构化、`recorded_at` 12:45:10 早于批准提交 12:45:14（c65d223e6）；note 仍写 "Hash list regenerated mechanically by the gate after this owner record."，修正必须在批准文件上提交——未提交的 approval 会让 `check_protocol_status.py` 报 “approval and design must be committed”，故留给 owner/lead 的批准提交 |
 | P1-3 过期红态 | FIXED | HANDOVER §4.2/§12 与 PRODUCT 的“已知缺口”表只保留当前仍红的 F4/F6、E2E、REL-F2b；历史红例指向本文件 §10 |
-| P1-4 数量 | FIXED（r13 更正口径） | 桌面 123 条（114 条功能/契约 + 8 条 E2E；TC-DSK-338 在 §3.23.1，不在 §3.24）；sandbox 107 条；§1 计数行同步为 123/107 |
+| P1-4 数量 | FIXED（r13 更正口径） | 桌面 123 条（114 条功能/契约 + 8 条 E2E；TC-DSK-338 在 §3.23.1，不在 §3.24）；sandbox 112 条；§1 计数行同步为 123/112 |
 | P1-5 fixtures 未入库 | FIXED | HANDOVER §4.2：14 个 CF 目录、17 个 CF 文件，加 `capsule-path-v1.json` 共 18 个文件，`git ls-tree` 87 条 |
 | P1-6 台账 | FIXED | 本文件 §10 每行 40 位、可解析；r9 `53d873aa7…`、r10 `d8024faa3…`、r11 `39658fa41…`；下一行由提交后的 HEAD 生成 |
 | P1-7 译文 | FIXED | HANDOVER §7 明确 `sandbox-capsule.zh-CN.md` 是“非规范导读，非译文” |

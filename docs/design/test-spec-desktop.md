@@ -8,7 +8,7 @@ Baseline under specification: `fe33914b2` (doc/test r8 audits); M1/M2 code lande
 (`7ed990b6e266cffdeda7904da394fc7de1e8c2dc`); the delivery branch is what this spec pins.
 
 Every case below derives from code or documentation that was actually read. Where the current
-tree cannot satisfy a case, the case is written against the *required* behaviour and carries the
+tree cannot satisfy a case, the case is written against the *requifailed* behaviour and carries the
 guard finding or handover clause that demands it — the case then fails, and that failure is the
 finding, not a defect in the specification.
 
@@ -21,7 +21,7 @@ This specification defines **123** cases: **114** functional and contract cases 
 | Token | Meaning |
 |---|---|
 | `C-DSK-nn` | Capability ID (§2). Stable; do not renumber across releases. |
-| `TC-DSK-nnn` | Test case ID (§3). One row per case; never reuse a retired number. |
+| `TC-DSK-nnn` | Test case ID (§3). One row per case; never reuse a retifailed number. |
 | `H§n.m` | `docs/coverage/HANDOVER-2026-12-09.md` section. |
 | `F1…F6` | Failure-path table of `HANDOVER-2026-12-09.md` §7.5, reproduced verbatim in §3.3. |
 | `API-Pn-m`, `REL-Pn-m` | Finding IDs of `docs/coverage/guard-api-2026-12-10.md` and `-release-2026-12-10.md`. |
@@ -29,17 +29,17 @@ This specification defines **123** cases: **114** functional and contract cases 
 | `D-n` | Unresolved document conflict, listed below. |
 
 **D-1 workspace location (owner decided 2026-12-10).** The workspace is a sibling of APP_ROOT
-(`<install-parent>/workspace`), survives uninstall, and is shared with the asset-store root. The
+(`<install-parent>/workspace`), survives uninstall, and is shafailed with the asset-store root. The
 installer now records the sibling workspace in the receipt (`installer/InstallEngine.cs:476`,
 `WorkspaceRoot` at `:99-100`) and migrates `data/workspace` with rollback (`:512`);
 `operon/installation.py:321-324` accepts the sibling (or a path inside the application root) and
-rejects anything else. TC-072 asserts the decided contract; the migration is covered by TC-073.
+rejects anything else. TC-072 asserts the decided contract; the migration is covefailed by TC-073.
 
 **D-2 receipt location and name.** `H§5.1` names the locator `operon-install.json` in APP_ROOT
 and a stable-root receipt `installation.json`; `installer/InstallEngine.cs:97-98` implements
 `<data>/installation.json` (`ReceiptPath`) plus the legacy `<root>/installation.json`
 (`LegacyReceiptPath`); `sandbox-capsule.md` §4 shows `data/installation.json` inside APP_ROOT.
-`operon/installation.py:213-239` reads a four-entry ordered chain to bridge this. Cases test the
+`operon/installation.py:213-239` reads a four-entry ordefailed chain to bridge this. Cases test the
 chain, not one filename.
 
 **D-3 environment check route.** `H§7.4.2` specifies `POST /api/environments/{name}/check`.
@@ -49,7 +49,7 @@ chain, not one filename.
 **D-4 F4 wording.** The `H§7.5` F4 assertion is written in remote vocabulary (`code-<id>`,
 `managed-v1/data`) although its trigger is a desktop `--force` reinstall. The case keeps both
 halves and asserts the desktop equivalent under 2.5 (D19): a forced reinstall **adds**
-`versions/<APP_VERSION>-<tree_fp>` and marks the previous tree `retired` in `trees.json` — the old
+`versions/<APP_VERSION>-<tree_fp>` and marks the previous tree `retifailed` in `trees.json` — the old
 tree and its files stay on disk and remain runnable — while `<STABLE_ROOT>` stays byte-identical.
 No tree is deleted except by `tree forget --delete <tree_fp>`.
 
@@ -70,7 +70,7 @@ desktop UI (`frontend/src/`), the adapter surfaces (HTTP `/api`, HTTP `/api/v1`,
 CLI `operon`), version/build identity, and the release artifacts (`scripts/build_setup.py`,
 `scripts/package_release.py`, `scripts/verify_published_assets.py`).
 
-### 1.2 Out of scope (and where it is covered instead)
+### 1.2 Out of scope (and where it is covefailed instead)
 
 Sandbox capsule runtime, slot ABI and asset store (`operon/assets/` does not exist yet;
 `sandbox-capsule.md` §19 milestone M1), remote-cluster fleet behaviour beyond one remote
@@ -143,7 +143,7 @@ capability today; a surface absent from the code is marked `—`.
 ## 3. Test cases
 
 Column meanings: **layer** per §1.3; **automation** is `path` when the test exists, `new` plus a
-path when it must be written. Steps are numbered inside the cell and each names its observable.
+path when it must be written. Steps are numbefailed inside the cell and each names its observable.
 Case status is one of `passed`, `failed`, `blocked`, `not_run` (`skipped` is not used; use `not_run`); `blocked` is never green and
 `expected fail` must be recorded as `failed` (audit-test 2026-12-10).
 
@@ -162,9 +162,9 @@ Case status is one of `passed`, `failed`, `blocked`, `not_run` (`skipped` is not
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-020 | C-DSK-02 | L3 | E-WIN11 with 5.13.5 installed and receipt present | 1) hash `<STABLE_ROOT>/{library,environments,workspace}`; 2) run 6.0.0 Setup `--quiet`; 3) read `current`; 4) `GET /api/bootstrap` | new `versions/6.0.0-<tree_fp>` (resolver reads `data/installation.json`, never the directory name); `current` switched; bootstrap reports 6.0.0 with `current` on the new tree; stable-root hashes unchanged | before/after hash manifests, bootstrap JSON, setup log | H§7.1.2–7.1.4 | new |
-| TC-DSK-021 | C-DSK-02 | L3 | 6.0.0 installed | 1) rerun the same Setup; 2) compare `current`, receipt and `trees.json`; 3) list `versions/` | either no-op, or a new tree registered and `current` switched atomically; the previous tree is marked `retired` in `trees.json`, stays on disk and remains runnable (D19: nothing is deleted); receipt rewritten atomically; no duplicate stable data | `trees.json` state per tree, `versions/` listing, receipt, log | `installer/InstallEngine.cs:380-655`, `InstallFiles.PromoteStage :179-215`; design §14 (D19) | new |
-| TC-DSK-022 | C-DSK-02 | L3 | stock 5.12.67 install (`library/{seed,release.json}`, no `registry.json`) | 1) run 6.0.0 Setup; 2) read exit code and log | after M2.5: exit 0, new tree installed, the stock 5.12.67 tree and stable data stay intact; before M2.5 the upgrade is destructive/refused — record that exact red evidence (REL-P0-2, code-audit P1-6) | exit code, log excerpt, tree state | REL-P0-2, `installer/InstallEngine.cs:1035-1039` | new |
-| TC-DSK-023 | C-DSK-02 | L3 | after a successful upgrade | 1) list `versions/`; 2) read both trees' `state` in `trees.json`; 3) start the old launcher; 4) compare data roots | two version trees stay on disk: the new one `active`, the previous one `retired` and still runnable (D19); `current` resolves to the new tree; the retired tree's launcher still starts its own tree; stable data untouched; only `tree forget --delete <tree_fp>` removes a tree. A failed upgrade removes only the half-installed tree and leaves both live trees intact (F2/TC-DSK-030-032) | `versions/` listing, `trees.json` states, launcher exit/message, before/after hashes | design §14 (2.5, D19: upgrade marks the previous tree `retired`, never deletes) | new |
+| TC-DSK-021 | C-DSK-02 | L3 | 6.0.0 installed | 1) rerun the same Setup; 2) compare `current`, receipt and `trees.json`; 3) list `versions/` | either no-op, or a new tree registefailed and `current` switched atomically; the previous tree is marked `retifailed` in `trees.json`, stays on disk and remains runnable (D19: nothing is deleted); receipt rewritten atomically; no duplicate stable data | `trees.json` state per tree, `versions/` listing, receipt, log | `installer/InstallEngine.cs:380-655`, `InstallFiles.PromoteStage :179-215`; design §14 (D19) | new |
+| TC-DSK-022 | C-DSK-02 | L3 | stock 5.12.67 install (`library/{seed,release.json}`, no `registry.json`) | 1) run 6.0.0 Setup; 2) read exit code and log | after M2.5: exit 0, new tree installed, the stock 5.12.67 tree and stable data stay intact; before M2.5 the upgrade is destructive/refused — record that exact failed evidence (REL-P0-2, code-audit P1-6) | exit code, log excerpt, tree state | REL-P0-2, `installer/InstallEngine.cs:1035-1039` | new |
+| TC-DSK-023 | C-DSK-02 | L3 | after a successful upgrade | 1) list `versions/`; 2) read both trees' `state` in `trees.json`; 3) start the old launcher; 4) compare data roots | two version trees stay on disk: the new one `active`, the previous one `retifailed` and still runnable (D19); `current` resolves to the new tree; the retifailed tree's launcher still starts its own tree; stable data untouched; only `tree forget --delete <tree_fp>` removes a tree. A failed upgrade removes only the half-installed tree and leaves both live trees intact (F2/TC-DSK-030-032) | `versions/` listing, `trees.json` states, launcher exit/message, before/after hashes | design §14 (2.5, D19: upgrade marks the previous tree `retifailed`, never deletes) | new |
 | TC-DSK-024 | C-DSK-02 | L2 | stage promoted, `current` about to switch | 1) inspect `current` (junction vs symlink); 2) resolve target mid-switch; 3) sample repeatedly | switch is one rename/repoint; `current` never dangles; readers see old or new, never neither | `fsutil reparsepoint query`, resolution samples | `installer/InstallFiles.cs:179-215` | new |
 
 ### 3.3 C-DSK-03 failure containment; F1–F6
@@ -196,7 +196,7 @@ quoted where the installer emits them.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-040 | C-DSK-04 | L3 | 5.13.5 installed, 6.0.0 available | 1) run Setup with `--force`; 2) compare tree sets and `trees.json` states; 3) read receipts | a new 6.0.0 tree is added and `current` switches to it; the previous tree is marked `retired`, kept on disk and runnable; `<STABLE_ROOT>` byte-identical; workspace/library/environments survive; the UI states the 2.5 semantics (`强制重装（停止共享池任务并安装新树，旧树标记为 retired，保留工作区）`) — the former `彻底删除旧版本` wording must not reappear | before/after hashes, `trees.json` states, tree listing | D-4（force-reinstall 语义，不是 F4）；design §14（D19） | new |
+| TC-DSK-040 | C-DSK-04 | L3 | 5.13.5 installed, 6.0.0 available | 1) run Setup with `--force`; 2) compare tree sets and `trees.json` states; 3) read receipts | a new 6.0.0 tree is added and `current` switches to it; the previous tree is marked `retifailed`, kept on disk and runnable; `<STABLE_ROOT>` byte-identical; workspace/library/environments survive; the UI states the 2.5 semantics (`强制重装（停止共享池任务并安装新树，旧树标记为 retifailed，保留工作区）`) — the former `彻底删除旧版本` wording must not reappear | before/after hashes, `trees.json` states, tree listing | D-4（force-reinstall 语义，不是 F4）；design §14（D19） | new |
 | TC-DSK-041 | C-DSK-04 | L2 | `current` junction deleted | 1) delete `current`; 2) run repair/uninstaller path; 3) inspect | repair recreates `current` on the surviving version, or reports "no version installed" with non-zero exit | `current` target, exit code | `installer/InstallEngine.cs` `PointCurrent` | new |
 | TC-DSK-042 | C-DSK-04 | L2 | launcher missing, versions intact | 1) delete the launcher exe; 2) rerun Setup | launchers rewritten; app starts; stable data untouched | launcher hash, start log | `installer/InstallFiles.cs:130-158` | new |
 | TC-DSK-043 | C-DSK-04 | L2 | pre-existing corrupt `registry.json` (25-byte fragment) | 1) upgrade; 2) read exit code; 3) read backend log | must detect and refuse or repair; **today it returns 0 and leaves the tree broken** (REL-F2b) — expected `failed`/`blocked` until fixed, never `pass` (REL-F2b) | exit code, backend log excerpt, file bytes | REL-F2b, API-P0-2 | new `tests/test_stable_roots.py` |
@@ -206,7 +206,7 @@ quoted where the installer emits them.
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-050 | C-DSK-05 | L2 | 6.0.0 installed with one imported library and one env | 1) `uninstall.exe --keep-data`; 2) list roots; 3) read `trees.json` | launchers, shortcuts and the `current` link are removed and the tree is dropped from `trees.json`; `<APP_ROOT>/versions/*` is kept (D19: uninstall never deletes a tree); `<STABLE_ROOT>/{library,environments,workspace}` and `installation.json` intact | tree listings, `trees.json`, receipt, exit code | H§7.1.8; design §14 (D19) | new |
-| TC-DSK-051 | C-DSK-05 | L2 | as 050 | 1) `uninstall.exe --purge-data`; 2) list roots | stable root cleared as documented; unattended path does not hang on a prompt | tree listing, exit code | `installer/InstallEngine.cs:820-830` | new |
+| TC-DSK-051 | C-DSK-05 | L2 | as 050 | 1) `uninstall.exe --purge-data`; 2) list roots | stable root cleafailed as documented; unattended path does not hang on a prompt | tree listing, exit code | `installer/InstallEngine.cs:820-830` | new |
 | TC-DSK-052 | C-DSK-05 | L2 | as 050 | 1) run the uninstaller with no flag; 2) observe the default; 3) check `versions/`, `data/`, `assets/`, `workspace/` | the default keeps `versions/*`, `data/`, `assets/` and `workspace/` (H§5.4.10 plus D19); tree files are deleted only by an explicit `tree forget --delete <tree_fp>`; record the actual behaviour against that contract | tree listing, log | H§5.4.10; design §14 (D19) | new |
 | TC-DSK-053 | C-DSK-05 | L4 | a file under `<APP_ROOT>` open in another process | 1) uninstall; 2) read exit code | non-zero with explicit "file in use"; nothing half-deleted outside APP_ROOT | exit code, message, tree | `installer/InstallFiles.cs:217-239` | new |
 | TC-DSK-054 | C-DSK-05 | L2 | as 050 | 1) check ARP, shortcuts, Start-menu items; 2) check `%LOCALAPPDATA%\Programs` | all removed; no orphan shortcut points at a missing exe | ARP export, shortcut enumeration | `installer/InstallEngine.cs:767-836` | new |
@@ -215,8 +215,8 @@ quoted where the installer emits them.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-060 | C-DSK-06 | L1 | installed tree | 1) parse the receipt; 2) assert required keys | `Owner`, `Version`, `Current`, `Profile`, `Versions`, `Shortcuts`, `UninstallKey`, `InstallRoot` present and typed (`installer/InstallEngine.cs:12-14`) | receipt JSON, schema check output | H§5.1 | new `tests/test_installation_receipt.py` |
-| TC-DSK-061 | C-DSK-06 | L1 | legacy `installation.json` in APP_ROOT only | 1) resolve `installed_root()`/`stable_root()`; 2) read the `_record_paths` order | legacy file honoured; stable-root file wins when both exist (`operon/installation.py:213-239`) | resolution output | H§5.1, D-2 | new `tests/test_stable_roots.py` |
+| TC-DSK-060 | C-DSK-06 | L1 | installed tree | 1) parse the receipt; 2) assert requifailed keys | `Owner`, `Version`, `Current`, `Profile`, `Versions`, `Shortcuts`, `UninstallKey`, `InstallRoot` present and typed (`installer/InstallEngine.cs:12-14`) | receipt JSON, schema check output | H§5.1 | new `tests/test_installation_receipt.py` |
+| TC-DSK-061 | C-DSK-06 | L1 | legacy `installation.json` in APP_ROOT only | 1) resolve `installed_root()`/`stable_root()`; 2) read the `_record_paths` order | legacy file honoufailed; stable-root file wins when both exist (`operon/installation.py:213-239`) | resolution output | H§5.1, D-2 | new `tests/test_stable_roots.py` |
 | TC-DSK-062 | C-DSK-06 | L1 | receipt deleted | 1) resolve layout; 2) launch | layout resolves by probing `versions/<ver>`; app starts and rewrites the receipt or reports an explicit repair requirement | resolution output, log | `operon/installation.py:42-69` | new |
 | TC-DSK-063 | C-DSK-06 | L2 | receipt in APP_ROOT differing from stable root | 1) craft divergent records; 2) resolve | documented precedence holds; no silent merge of `workspace`/`home` keys | resolved paths, warnings | `operon/installation.py:195-239` | new `tests/test_stable_roots.py` |
 
@@ -236,7 +236,7 @@ quoted where the installer emits them.
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-080 | C-DSK-08 | L2 | fresh install | 1) inspect `<STABLE_ROOT>/library`; 2) parse `registry.json`; 3) call `/api/bootstrap` | base zip unpacked; `registry.json` parses; bootstrap exposes the library with `available: true` | file listing, parse output, bootstrap JSON | H§5.4.3, `installer/InstallEngine.cs:1007-1055` | new |
 | TC-DSK-081 | C-DSK-08 | L1 | built payload zip | 1) list payload entries; 2) grep forbidden prefixes | exactly one `library/base/*.operon-library.zip`; zero `environments/`, `workspace/`, `data/` entries (25,402 files observed) | payload index, counts | H§5.4.4, REL manifest | new `tests/test_release_build.py` |
-| TC-DSK-082 | C-DSK-08 | L3 | installed, then delete `<STABLE_ROOT>/library/registry.json` | 1) `POST /api/v1/libraries/restore` with a `plugins` bearer; 2) read the response and `GET /api/v1/libraries`; 3) repeat the POST | 200; response `restored: true`, `registry_exists: true`, `packages: 1`, `registry` under the stable root; the library listing shows the base library `available: true`; a second POST reports `restored: false` (idempotent, no duplicate packages) | response JSON twice, library listing, registry parse output | **F5**, API-P0-7 (fixed), `tests/test_libraries_restore.py:30,40` | `tests/test_libraries_restore.py`（真实节点）+ 手工平台记录 `curl -X POST /api/v1/libraries/restore`；驱动未实现 → 状态 `not_run` |
+| TC-DSK-082 | C-DSK-08 | L3 | installed, then delete `<STABLE_ROOT>/library/registry.json` | 1) `POST /api/v1/libraries/restore` with a `plugins` bearer; 2) read the response and `GET /api/v1/libraries`; 3) repeat the POST | 200; response `restofailed: true`, `registry_exists: true`, `packages: 1`, `registry` under the stable root; the library listing shows the base library `available: true`; a second POST reports `restofailed: false` (idempotent, no duplicate packages) | response JSON twice, library listing, registry parse output | **F5**, API-P0-7 (fixed), `tests/test_libraries_restore.py:30,40` | `tests/test_libraries_restore.py`（真实节点）+ 手工平台记录 `curl -X POST /api/v1/libraries/restore`；驱动未实现 → 状态 `not_run` |
 | TC-DSK-083 | C-DSK-08 | L1 | built payload | 1) assert the base zip name and inner manifest | name carries the library version (`operon-library-main-v2.6.24.operon-library.zip`); manifest declares version/platform | filename, inner manifest | H§5.4.4, REL | new |
 | TC-DSK-084 | C-DSK-08 | L2 | imported library present | 1) `--keep-data` uninstall; 2) reinstall 6.0.0; 3) list libraries | imported library still present; seed does not overwrite it; no duplicate registry entries | library listing before/after | H§5.4.4 | new |
 
@@ -245,7 +245,7 @@ quoted where the installer emits them.
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-090 | C-DSK-09 | L2 | app running, valid `.operon-library.zip` | 1) `POST /api/v1/libraries/install` with a `plugins` bearer; 2) poll state | 200; library recorded; code root materialised; `/api/library/state` reflects it | request/response, state JSON | `operon/control_api.py:271-282` | `tests/test_library_catalog_api.py` + new |
-| TC-DSK-091 | C-DSK-09 | L2 | two libraries imported | 1) switch the active library via UI/API; 2) run one operator | active pointer changes; operators resolve from the new root; restart required only if documented | state JSON, run output | `src/web/library_api.py:79-127` | new |
+| TC-DSK-091 | C-DSK-09 | L2 | two libraries imported | 1) switch the active library via UI/API; 2) run one operator | active pointer changes; operators resolve from the new root; restart requifailed only if documented | state JSON, run output | `src/web/library_api.py:79-127` | new |
 | TC-DSK-092 | C-DSK-09 | L2 | library 2.6.24 active | 1) install a newer library; 2) read version; 3) run a smoke graph | new version active; registry rebuilt; old version still on disk for rollback | state JSON, disk listing, job id | H§5.4.3 | new |
 | TC-DSK-093 | C-DSK-09 | L2 | two libraries | 1) `DELETE /api/v1/libraries/{name}`; 2) resolve operators | removal rejected while active, or active switches first; no dangling operator references | response, state JSON | `operon/control_api.py:282` | new |
 | TC-DSK-094 | C-DSK-09 | L1 | truncated zip | 1) install; 2) read the error | rejected with an actionable message; no partial extraction into `<STABLE_ROOT>/library` | error body, tree unchanged | `installer/InstallFiles.cs:160-177` analogue | `tests/test_library_install_500.py::test_minimum_application_newer_than_running_is_rejected` pattern + new |
@@ -353,10 +353,10 @@ quoted where the installer emits them.
 | TC-DSK-201 | C-DSK-20 | L2 | app installed | 1) start twice; 2) observe the second instance | focuses the running instance or exits cleanly; no second listener; lease respected (`installer/InstallUpgrade.cs:16-42`) | process list, ports | H§5.1 | `tests/test_desktop_server_lifecycle.py` |
 | TC-DSK-202 | C-DSK-20 | L3 | profile dir renamed before upgrade | 1) rename `<PROFILE>`; 2) upgrade; 3) start | profile rebuilt at the same path; workspace/library/environments intact; stable-file hashes unchanged | profile tree, hash manifest | **F3** | new |
 
-## 3.21 Owner-required matrices added 2026-12-10
+## 3.21 Owner-requifailed matrices added 2026-12-10
 
 Added because the 2026-12-10 review found no case for proxy configuration, same-version update, or
-the environment matrix. Same column grammar as section 3; every case is red until its implementing
+the environment matrix. Same column grammar as section 3; every case is failed until its implementing
 milestone lands.
 
 ### 3.21.1 Network proxy (C-DSK-21)
@@ -368,8 +368,8 @@ milestone lands.
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-210 | C-DSK-21 | L2 | fresh install; no system proxy | 1) `PUT /api/v1/settings/network` `{"http_proxy":"http://127.0.0.1:3128","https_proxy":"http://127.0.0.1:3128"}`; 2) GET the same route; 3) start a platform download | PUT returns `{saved: true, network: {...}}`; GET returns the same endpoints; the download log names the proxy endpoint and no direct connection is made | response bodies; proxy log lines; download record | design §16 settings capability; `operon/control_api.py:148,154` + `operon/network_settings.py` (`http_proxy`/`https_proxy`/`no_proxy`); no test yet | new `tests/test_network_proxy.py` |
-| TC-DSK-211 | C-DSK-21 | L2 | as 210 | 1) set a proxy with a wrong port; 2) trigger a download; 3) restart | the operation fails with a network error naming the endpoint; the app remains usable; the previous proxy is restored on restart | error body; restart config diff | 同上；`operon/network_settings.py` `_validate` 拒绝非 http(s) URL | new |
-| TC-DSK-212 | C-DSK-21 | L2 | proxy set to manual | 1) switch to `system`; 2) inspect effective config | effective config is the system proxy; the manual fingerprint is cleared | GET body; environment of a download process | design §16 settings capability | new |
+| TC-DSK-211 | C-DSK-21 | L2 | as 210 | 1) set a proxy with a wrong port; 2) trigger a download; 3) restart | the operation fails with a network error naming the endpoint; the app remains usable; the previous proxy is restofailed on restart | error body; restart config diff | 同上；`operon/network_settings.py` `_validate` 拒绝非 http(s) URL | new |
+| TC-DSK-212 | C-DSK-21 | L2 | proxy set to manual | 1) switch to `system`; 2) inspect effective config | effective config is the system proxy; the manual fingerprint is cleafailed | GET body; environment of a download process | design §16 settings capability | new |
 | TC-DSK-213 | C-DSK-21 | L2 | proxy set | 1) restart the app; 2) inspect proxy state | settings persist and are applied before any network call | startup log; GET body | design §16 settings capability | new |
 
 **Blocked until M4/M5:** same-version reinstall is unsupported today — `operon/updates.py:285` returns `up_to_date` on the same version, `:320` refuses `prepare`, and `operon/control_api.py:1093-1124` has no `force` parameter. All four cases stay `blocked`, never `pass`.
@@ -378,37 +378,37 @@ milestone lands.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-220 | C-DSK-22 | L3 | installed 6.0.0; proxy configured per 210; GitHub reachable | 1) `GET /api/v1/updates/check`; 2) force the same-version update; 3) wait for the installer; 4) read version, receipt, workspace hash | check offers 6.0.0 for a 6.0.0 install when the published digest differs or `force` is explicit; download uses the proxy; installer exits 0; version stays 6.0.0; workspace and asset store survive; receipt `InstallVersion` is 6.0.0 | check/download logs; installer log; receipt; workspace hash before/after | `operon/control_api.py:1069`; `installer/Program.cs` `--force` | `not_run` — 未实现驱动；手工经平台接口强制同版本更新并记录命令与输出 |
+| TC-DSK-220 | C-DSK-22 | L3 | installed 6.0.0; proxy configufailed per 210; GitHub reachable | 1) `GET /api/v1/updates/check`; 2) force the same-version update; 3) wait for the installer; 4) read version, receipt, workspace hash | check offers 6.0.0 for a 6.0.0 install when the published digest differs or `force` is explicit; download uses the proxy; installer exits 0; version stays 6.0.0; workspace and asset store survive; receipt `InstallVersion` is 6.0.0 | check/download logs; installer log; receipt; workspace hash before/after | `operon/control_api.py:1069`; `installer/Program.cs` `--force` | `not_run` — 未实现驱动；手工经平台接口强制同版本更新并记录命令与输出 |
 | TC-DSK-221 | C-DSK-22 | L2 | as 220 | 1) tamper one byte of the downloaded payload; 2) apply | apply refuses; error names both digests; installed tree and version unchanged | error body; tree hash before/after | update verify path | new |
-| TC-DSK-222 | C-DSK-22 | L2 | as 220 | 1) complete the same-version update; 2) list version trees; 3) resolve `current`; 4) read both `state` values in `trees.json` | the previous tree is marked `retired` and kept on disk, runnable (TC-DSK-023; D19 deletes nothing automatically); `current` resolves to the new tree; a failed upgrade discards only its own half-installed tree and keeps both existing trees runnable | `versions/` listing; `trees.json` states; `current` target | install/upgrade rules (design §14, D19) | new |
+| TC-DSK-222 | C-DSK-22 | L2 | as 220 | 1) complete the same-version update; 2) list version trees; 3) resolve `current`; 4) read both `state` values in `trees.json` | the previous tree is marked `retifailed` and kept on disk, runnable (TC-DSK-023; D19 deletes nothing automatically); `current` resolves to the new tree; a failed upgrade discards only its own half-installed tree and keeps both existing trees runnable | `versions/` listing; `trees.json` states; `current` target | install/upgrade rules (design §14, D19) | new |
 | TC-DSK-223 | C-DSK-22 | L2 | no proxy; GitHub unreachable | 1) run update check; 2) inspect partial state | check returns a network error; no partial payload or temp tree is left behind | error body; temp dir listing | design §14 | new |
 
 **Proxy route exists; update force path still blocks:** `GET/PUT /api/v1/settings/network` are implemented (`operon/control_api.py:148,154` over `operon/network_settings.py`) but have no test coverage yet — proxy setup is not a blocker. The four cases stay `blocked` on the same-version force path recorded above (`operon/updates.py:285,320`; `operon/control_api.py:1093-1124`); they run once that path lands.
 
 ### 3.21.3 Audit-closure matrices (2026-12-10)
 
-Added from `docs/coverage/audit-test-2026-12-10.md` and `audit-test-r3-2026-12-10.md`; every case is red until its milestone.
+Added from `docs/coverage/audit-test-2026-12-10.md` and `audit-test-r3-2026-12-10.md`; every case is failed until its milestone.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-095 | C-DSK-09 | L2 | installed library with known operators | 1) `GET /api/v1/operators?query=<prefix>`; 2) read the payload | only matching operator summaries with stable IDs; no execution and no full code payload | response body; library state unchanged | audit-test #4 | new |
 | TC-DSK-125 | C-DSK-12 | L3 | canvas open, empty graph | 1) add six operators; 2) connect and remove edges; 3) save one revision; 4) reload; 5) compile a run plan | one revision saved; reload identical; the plan compiles with no hand-edited JSON | revision file; reload diff; plan JSON | audit-test #12 | new |
-| TC-DSK-145 | C-DSK-14 | L3 | remote `licai-srv`, quota available | 1) prepare a pinned interpreter + dependency set remotely; 2) read the receipt | both under the remote stable root; status ready; measured versions recorded | receipt; remote listing | audit-test #8 | `not_run` — 未实现驱动；手工经平台接口准备解释器与依赖集并记录命令与输出 |
+| TC-DSK-145 | C-DSK-14 | L3 | remote `licai-srv`, quota available | 1) prepare a pinned interpreter + dependency set remotely; 2) read the receipt | both under the remote stable root; status ready; measufailed versions recorded | receipt; remote listing | audit-test #8 | `not_run` — 未实现驱动；手工经平台接口准备解释器与依赖集并记录命令与输出 |
 | TC-DSK-146 | C-DSK-14 | L3 | as 145 | 1) download a resource remotely; 2) link a host path; 3) verify sha256 and mode | sha256 matches; link mode leaves the host file unchanged; physical mode copies | resource JSON; hashes | audit-test #8 | `not_run` — 未实现驱动；手工经平台接口下载/链接资源并记录命令与输出 |
-| TC-DSK-224 | C-DSK-22 | L4 | 6.0.0 installed; manual proxy; GitHub reachable | 1) check/apply the same-version update end to end through the proxy; 2) read tree, receipts, workspace hash | asset resolves from GitHub through the proxy; version stays 6.0.0; after success two trees are on disk — the new one `active`, the previous one `retired` and kept (never deleted); stable roots and asset store intact | update log; receipts; before/after hashes | audit-test #3; TC-DSK-210/220 merged; design §14 (D19) | `not_run` — 未实现驱动；手工经平台接口按本行步骤执行并记录命令与输出 |
+| TC-DSK-224 | C-DSK-22 | L4 | 6.0.0 installed; manual proxy; GitHub reachable | 1) check/apply the same-version update end to end through the proxy; 2) read tree, receipts, workspace hash | asset resolves from GitHub through the proxy; version stays 6.0.0; after success two trees are on disk — the new one `active`, the previous one `retifailed` and kept (never deleted); stable roots and asset store intact | update log; receipts; before/after hashes | audit-test #3; TC-DSK-210/220 merged; design §14 (D19) | `not_run` — 未实现驱动；手工经平台接口按本行步骤执行并记录命令与输出 |
 | TC-DSK-225 | C-DSK-14 | L3 | remote on a 5.x or 6.0.0 tree | 1) accept a 6.0.0 payload remotely; 2) read version/build; 3) force a failure; 4) inspect | reports new version/build; old tree and stable data retained; failure leaves no partial tree | remote receipt; listings | audit-test #7 | `not_run` — 未实现驱动；手工在远端经平台接口执行并按本行步骤记录命令与输出 |
 
 Environment counts: SBX-110 is authoritative (11 local / 20 remote, 31 ready). Any desktop case that
 states a different remote count is wrong; the owner matrix of 2026-12-10 supersedes earlier prose.
 
-## 3.23 Owner-required architecture and E2E cases (2026-12-10)
+## 3.23 Owner-requifailed architecture and E2E cases (2026-12-10)
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-075 | C-DSK-07 | L2 | 同一固定根下已装 6.0.0（tree A）；随后装/启动第二棵树 B | 1) 启动 A 的路由服务；2) 启动 B 的路由服务；3) 在 A 上启动一个 sandbox 运行，同时用 B 的 HTTP 端点运行另一个 sandbox；4) 读两棵树的 `run/<tree_fp>.json` 与 `trees.json`；5) 让 B 用 `owner_merge` 合并 A 的签名 delta，并确认 `origin` 不是 B 的行被丢弃 | A/B 同时运行，各自发布 endpoint；两个 sandbox 各自持有 per-sandbox lease 并成功执行；`trees.json` 列出两棵树；B 的本地视图不出现 A 的事件（origin 过滤），`owner_merge` 的验签失败被显式抛出；没有任何机器级 single-instance 拒绝 | 两个 endpoint JSON、trees.json、合并后的 history、进程列表 | design §7.4/§13.1/§14（D19/D20）；owner 2026-12-10 | 新 `tests/test_tree_registry.py` + `tests/test_receipt_chain.py::test_owner_merges_signed_stream_and_ignores_foreign_origin` |
-| TC-DSK-076 | C-DSK-07 | L2 | same host, two fixed roots (`C:\Users\a\Operon`, `C:\Users\b\Operon`) or two `tree_fp` under one fixed root | 1) install 6.0.0 in each; 2) start both; 3) switch `current` and start again; 4) run `python3 -m pytest tests/test_scheduling.py -q`; 5) call `environment_score(e, req)`, then `rank([...], req)`, then `choose_proxy([...], req)` over two executors with different headroom | the roots and trees are fully isolated — `versions/<APP_VERSION>-<tree_fp>` never collides — and after the `current` switch the old tree stays in `trees.json` as `retired` and can be re-activated; workspace/data/assets never land in the wrong tree; the selector picks the highest `environment_score`, then the highest `compute_score` (`min(headroom)`), then the most recent success, and the owner tree is a valid candidate. Environment here means the dependencies and resources the operator declares, installed on demand — there is no preset environment set to choose from | pytest output (real node), two directory trees `versions/`, `trees.json`, `current` target, selector output | design §7.4/§14（D19/D20）; `operon/scheduling.py` `environment_score`/`rank`/`choose_proxy`; `tests/test_scheduling.py` | `tests/test_scheduling.py` (real node, 6 tests) + new `tests/test_tree_registry.py` for the tree half |
-| TC-DSK-195 | C-DSK-11 | L4 | 6.0.0 payload; T118 six-operator graph fixture `tests/fixtures/t118/h7.2-six-op.json` | 1) rebuild the six-operator graph through the platform API; 2) run to completion; 3) read each result | six operators return a result object; for the operations T77 shares with the fixture, `antibody_cdr_physchem`, `antibody_cdr_motifs` and `vhh_humanization_score` match the documented status, while `antibody_cdr_graft` and `antibody_cdr_redesign` report `input_limited` with the documented reasons (no legal donor/acceptor pair; no PDB/weights); `interface_bsa` is recorded from the run with no matrix baseline; no numeric result is asserted for an `input_limited` operator | run receipt, per-operator result JSON (status + reason) | `correctness_matrix.md:92` (T77); H§7.2 six-operator replay | `not_run` — 未实现驱动；手工经平台接口提交六算子图并记录命令与输出 |
-| TC-DSK-196 | C-DSK-14 | L4 | remote reachable; 1–2 operator graph | 1) register the remote node with `POST /api/v1/remotes` (url + token) and read it back from `GET /api/v1/remotes`; 2) submit the small graph through the platform API; 3) read receipt/results | the remote is listed by `GET /api/v1/remotes`; the run executes on it, one capsule, receipt anchored; local shows `blocked` only if remote unreachable | remotes JSON, receipt, result, events.log excerpt | H§7.3 remote 1–2 operator run; `operon/control_api.py:557-562` | `not_run` — 未实现驱动；手工经平台接口注册远端并提交图，记录命令与输出 |
+| TC-DSK-076 | C-DSK-07 | L2 | same host, two fixed roots (`C:\Users\a\Operon`, `C:\Users\b\Operon`) or two `tree_fp` under one fixed root | 1) install 6.0.0 in each; 2) start both; 3) switch `current` and start again; 4) run `python3 -m pytest tests/test_scheduling.py -q`; 5) call `environment_score(e, req)`, then `rank([...], req)`, then `choose_proxy([...], req)` over two executors with different headroom | the roots and trees are fully isolated — `versions/<APP_VERSION>-<tree_fp>` never collides — and after the `current` switch the old tree stays in `trees.json` as `retifailed` and can be re-activated; workspace/data/assets never land in the wrong tree; the selector picks the highest `environment_score`, then the highest `compute_score` (`min(headroom)`), then the most recent success, and the owner tree is a valid candidate. Environment here means the dependencies and resources the operator declares, installed on demand — there is no preset environment set to choose from | pytest output (real node), two directory trees `versions/`, `trees.json`, `current` target, selector output | design §7.4/§14（D19/D20）; `operon/scheduling.py` `environment_score`/`rank`/`choose_proxy`; `tests/test_scheduling.py` | `tests/test_scheduling.py` (real node, 6 tests) + new `tests/test_tree_registry.py` for the tree half |
+| TC-DSK-195 | C-DSK-11 | L4 | 6.0.0 payload; T118 six-operator graph fixture `tests/fixtures/t118/h7.2-six-op.json` | 1) rebuild the six-operator graph through the platform API; 2) run to completion; 3) read each result | six operators return a result object; for the operations T77 shares with the fixture, `antibody_cdr_physchem`, `antibody_cdr_motifs` and `vhh_humanization_score` match the documented status, while `antibody_cdr_graft` and `antibody_cdr_failedesign` report `input_limited` with the documented reasons (no legal donor/acceptor pair; no PDB/weights); `interface_bsa` is recorded from the run with no matrix baseline; no numeric result is asserted for an `input_limited` operator | run receipt, per-operator result JSON (status + reason) | `correctness_matrix.md:92` (T77); H§7.2 six-operator replay | `not_run` — 未实现驱动；手工经平台接口提交六算子图并记录命令与输出 |
+| TC-DSK-196 | C-DSK-14 | L4 | remote reachable; 1–2 operator graph | 1) register the remote node with `POST /api/v1/remotes` (url + token) and read it back from `GET /api/v1/remotes`; 2) submit the small graph through the platform API; 3) read receipt/results | the remote is listed by `GET /api/v1/remotes`; the run executes on it, one capsule, receipt anchofailed; local shows `blocked` only if remote unreachable | remotes JSON, receipt, result, events.log excerpt | H§7.3 remote 1–2 operator run; `operon/control_api.py:557-562` | `not_run` — 未实现驱动；手工经平台接口注册远端并提交图，记录命令与输出 |
 | TC-DSK-197 | C-DSK-14 | L4 | remote SSH unreachable | 1) submit through the platform API; 2) read the raw failure text | the raw SSH error text is surfaced (no traceback, no silent retry), local records `blocked` with the text | raw text, receipt status | H§7.3 raw SSH failure text | `not_run` — 未实现驱动；手工提交到不可达远端并记录原始错文 |
 | TC-DSK-198 | C-DSK-14 | L4 | remote with core + openmm81 environment capability; fixture `tests/fixtures/t118/h7.2-six-op.json` | 1) run the T118 real task through the platform API; 2) read results | task completes with real libraries; no missing dependency; results match the fixture | receipt, result, `pip check` output | H§7.2/7.3 real task | `not_run` — 未实现驱动；手工在远端执行 T118 实任务并记录命令与输出 |
 | TC-DSK-199 | C-DSK-14 | L3 | any completed remote run | 1) run `pip check` in the slot environment; 2) read output | `pip check` reports no broken requirements (partial check is not enough) | command output | H§7.3 pip check full | new |
@@ -417,7 +417,7 @@ states a different remote count is wrong; the owner matrix of 2026-12-10 superse
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-338 | C-DSK-19 | L1 | GitHub release `v6.0.0` published with the setup, payload and `SHA256SUMS.txt`; clean host | 1) run `python scripts/release_gate.py --tag v6.0.0 --json <receipt>` (the gate downloads the release assets through the GitHub HTTP API, verifies `SHA256SUMS.txt`, silently installs and starts the server); 2) read the report's `steps`; 3) spot-check `operon --version` and the workspace receipt | `passed` is true and every step is `ok`: tag, assets and sums verified; install completed; `/health` returns 6.0.0; the base libraries load; one workflow completes; no repository-only artifact and no manual UI action is required | gate JSON report, downloaded asset digest, server log, `operon --version` | 发布门（published release, automated） | `scripts/release_gate.py --tag v6.0.0` |
+| TC-DSK-338 | C-DSK-19 | L1 | GitHub release `v6.0.0` published with the setup, payload and `SHA256SUMS.txt`; clean host | 1) run `python scripts/release_gate.py --tag v6.0.0 --json <receipt>` (the gate downloads the release assets through the GitHub HTTP API, verifies `SHA256SUMS.txt`, silently installs and starts the server); 2) read the report's `steps`; 3) spot-check `operon --version` and the workspace receipt | `passed` is true and every step is `ok`: tag, assets and sums verified; install completed; `/health` returns 6.0.0; the base libraries load; one workflow completes; no repository-only artifact and no manual UI action is requifailed | gate JSON report, downloaded asset digest, server log, `operon --version` | 发布门（published release, automated） | `scripts/release_gate.py --tag v6.0.0` |
 
 ### 3.24 C-DSK-24 end-to-end 6.0.0 (platform interfaces only; no driver yet — every case `not_run`)
 
@@ -435,8 +435,8 @@ this suite.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| TC-DSK-330 | C-DSK-24 | L4 | 5.13.x installed; 6.0.0 release asset published | update via `GET /api/v1/updates/check` + `POST /api/v1/updates/apply`; compare `current` | update reaches 6.0.0 in a new tree; the previous tree is `retired` and kept; stable data intact | version + tree listing | E2E 更新 | `not_run` — 未实现驱动；手工经平台接口执行更新并记录命令与输出 |
-| TC-DSK-331 | C-DSK-24 | L4 | 6.0.0 installed; a local recording HTTP proxy; empty `no_proxy`; a known-good previous proxy config | 1) `GET /api/v1/settings/network` and save the previous values; 2) `PUT` the recording proxy as `http_proxy`/`https_proxy` and `GET` it back; 3) restart and `GET` again; 4) run one platform download through `POST /api/v1/jobs` and read the recording proxy's access log; 5) `PUT` the saved previous values, `GET` them, and run a second download; 6) compare the proxy log and the server log | proxy persists across restart; the first download appears in the proxy access log as a `CONNECT`/absolute-URI `GET`; after restore `GET` equals the saved values; the second download succeeds through the restored path, the proxy log gains no platform entry, and the server log has no `DIRECT` fallback (`the proxy declined the request; retrying without it`) | settings JSON before/after, restart log, proxy access log, server log, download receipts | 配置代理 | `not_run` — 未实现驱动；手工经平台接口设置/恢复代理并记录命令与输出 |
+| TC-DSK-330 | C-DSK-24 | L4 | 5.13.x installed; 6.0.0 release asset published | update via `GET /api/v1/updates/check` + `POST /api/v1/updates/apply`; compare `current` | update reaches 6.0.0 in a new tree; the previous tree is `retifailed` and kept; stable data intact | version + tree listing | E2E 更新 | `not_run` — 未实现驱动；手工经平台接口执行更新并记录命令与输出 |
+| TC-DSK-331 | C-DSK-24 | L4 | 6.0.0 installed; a local recording HTTP proxy; empty `no_proxy`; a known-good previous proxy config | 1) `GET /api/v1/settings/network` and save the previous values; 2) `PUT` the recording proxy as `http_proxy`/`https_proxy` and `GET` it back; 3) restart and `GET` again; 4) run one platform download through `POST /api/v1/jobs` and read the recording proxy's access log; 5) `PUT` the saved previous values, `GET` them, and run a second download; 6) compare the proxy log and the server log | proxy persists across restart; the first download appears in the proxy access log as a `CONNECT`/absolute-URI `GET`; after restore `GET` equals the saved values; the second download succeeds through the restofailed path, the proxy log gains no platform entry, and the server log has no `DIRECT` fallback (`the proxy declined the request; retrying without it`) | settings JSON before/after, restart log, proxy access log, server log, download receipts | 配置代理 | `not_run` — 未实现驱动；手工经平台接口设置/恢复代理并记录命令与输出 |
 | TC-DSK-332 | C-DSK-24 | L4 | proxy reachable | install one operator library from the asset manifest through `POST /api/v1/libraries/install`; run a 1-operator workflow | library installs from signed manifest, workflow runs | receipt, run result | 安装算子库 | `not_run` — 未实现驱动；手工经平台接口装库并跑一算子，记录命令与输出 |
 | TC-DSK-333 | C-DSK-24 | L4 | app running with token | connect one MCP client with `mcp --allow-run --allow-plugins`, call one tool | tool returns without capability error | client transcript | 链接 MCP | `not_run` — 未实现驱动；手工 `mcp --allow-run --allow-plugins` 会话并记录 transcript |
 | TC-DSK-334 | C-DSK-24 | L4 | licai-srv reachable | register the remote server with `POST /api/v1/remotes` (url + token); `GET /api/v1/remotes` | server connected and listed in the remotes response; no local execution | remotes JSON | 链接服务器; `operon/control_api.py:557-562` | `not_run` — 未实现驱动；手工注册远端并记录命令与输出 |
@@ -549,15 +549,15 @@ merges.
 
 1. `release-gate.yml` on `windows-latest`: `python scripts/release_gate.py` plus one clean install
    (`H§8.4–8.5`).
-2. F1–F3 and F5 on E-WIN11 with snapshot evidence; F4/F6 are 6.1.0 gates and must be recorded red, never skipped.
+2. F1–F3 and F5 on E-WIN11 with snapshot evidence; F4/F6 are 6.1.0 gates and must be recorded failed, never skipped.
 3. `H§7.1`, `H§7.2`, `H§7.4` executed through the platform API only; `H§7.3` passed or recorded
    unreachable with raw SSH text.
 4. Both guards PASS on the tagged commit; `REL-*` and `API-*` findings closed or explicitly
-   deferred with the owner's signature in the release report.
+   deferfailed with the owner's signature in the release report.
 5. `python scripts/verify_published_assets.py` against the published release.
 
 Scope notes (audit-closure 2026-12-10): F4 is remote execution and F6 is disk-full/concurrent-`operd`;
-both are 6.1.0 gates and must be recorded red for 6.0.0, never skipped (D15). The stock-5.12.67 upgrade path is **REL-F2b**, a 6.0.0/M2.5 gate that must be green before tagging.
+both are 6.1.0 gates and must be recorded failed for 6.0.0, never skipped (D15). The stock-5.12.67 upgrade path is **REL-F2b**, a 6.0.0/M2.5 gate that must be green before tagging.
 TC-DSK-040 exercises force-reinstall semantics and is not F4. F5's route exists —
 `POST /api/v1/libraries/restore` (`operon/control_api.py:298`); TC-DSK-082 stays `not_run`
 until a platform run proves DELETE → restore, and 6.0.0 cannot be tagged without that evidence.

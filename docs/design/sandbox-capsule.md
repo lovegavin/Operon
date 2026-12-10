@@ -208,9 +208,10 @@ remote peer — the protocol and the receipt semantics are identical in all thre
 **Selection and lifetime.** The owner queries published capabilities; `environment_score`
 is computed against the *sandbox's declared requirement* (the union of operator-dependency
 and resource bytes) as installed-bytes/required-bytes, and `compute_score` is the momentary
-headroom sample. A proxy is chosen only when `environment_score == 1.0` and
-`compute_score > 0`; otherwise the owner runs locally or requests the missing environment
-through the pool. Trees are added by install, switched by `current`, and never deleted by
+headroom sample. Selection is a total order: highest `environment_score`, then highest
+`compute_score`, then the most recent successful run; the owner itself is a candidate.
+A lower-readiness executor is still eligible because its pool prepares exactly the missing
+bytes (`missing_bytes`) — readiness is reported, not used as a hard gate. Trees are added by install, switched by `current`, and never deleted by
 install/upgrade/uninstall; a retired tree keeps its endpoint out of `run/` but stays
 runnable and re-activatable.
 
@@ -569,12 +570,13 @@ state and the last acknowledged receipt sequence.
   `current`. Upgrade does the same and marks the replaced tree `retired`; the old tree and
   its files stay on disk and remain runnable. A failed install or upgrade removes the
   half-installed tree and leaves `current`, the previous tree and every receipt untouched.
-- Uninstall removes registrations and services: it stops the tree's server and MCP
-  adapter, removes launchers, shortcuts and the `current` link, and drops the tree from
-  `trees.json`. By default it keeps `versions/*`, `data/`, `assets/` and `workspace/`, so an
-  uninstall never strands receipts, sandboxes, libraries or environments. Deleting files
-  requires an explicit `tree forget --delete <tree_fp>` (uninstall removes only the tree
-  directory and its state are removed).
+- Uninstall is scoped to the tree that invoked it: it stops that tree's server and MCP
+  adapter, removes its launchers, shortcuts, registration and endpoint, drops it from
+  `trees.json`, deletes only that tree's own version directory, and removes the `current`
+  link when it points at that tree. Every other tree, `data/`, `assets/`, `pool/` and
+  `workspace/` stay untouched, so an uninstall never strands receipts, sandboxes, libraries
+  or environments. Deleting any other tree requires an explicit
+  `tree forget --delete <tree_fp>`; uninstall never deletes a tree it did not install.
 - Because several trees may run on one host, each running tree publishes `run/<tree_fp>.json`
   with its endpoint; there is no machine-wide single-instance lease. Concurrent execution of
   the *same* sandbox is prevented by the per-sandbox lease in section 7.2, not by a host lock.
@@ -748,7 +750,7 @@ round is exactly what the gate prevents.
 3. **M2.5 desktop shell integration and installer.** Multi-tree layout and registry:
    `<version>-<tree_fp>` names, `trees.json`, no delete on upgrade, retired trees runnable,
    per-tree endpoints, uninstall keeps every other tree, explicit `tree forget --delete`
-   (TC-DSK-043), tree topology cases TC-DSK-075/076 updated to multi-tree coexistence and
+   (TC-DSK-076), tree topology cases TC-DSK-075/076 updated to multi-tree coexistence and
    proxy selection, `POST /api/v1/libraries/restore` (F5), workspace migration with
    rollback (TC-DSK-072), stock 5.12.67 non-destructive upgrade, `--keep-data` semantics,
    capability registry entries for assets, trees and restore. Gate: `TC-DSK-072`,
@@ -756,7 +758,7 @@ round is exactly what the gate prevents.
    `python3 scripts/desktop_fault_harness.py --scenario f1,f2,f2b,f3,f5` (harness committed
    with M2.5); REL-F2b is harness scenario `f2b` on the stock-5.12.67 host (non-destructive;
    a successful upgrade retires rather than deletes the replaced tree). The native installer
-   suite runs as `dotnet run --project tests/native_setup -c Release -- <fresh-host-dir>`;
+   suite runs as `dotnet run --project tests/native_setup -c Release -- <fresh-host-dir>` and must print `PASS: 106 native installer checks`;
    it proves promotion and upgrade lifecycle on synthetic `--upgrade-host` instances but has
    no stock-5.12.67 case. `python3 -m pytest tests/test_stable_roots.py
    tests/test_libraries_restore.py tests/test_receipt_chain.py -q`; `python3

@@ -5,8 +5,8 @@
   "content_revision_note": "Revision 2.5 records D19/D20: multi-tree fixed root, trees never deleted, executor-local run history instead of a fixed-root sandbox receipt, and no slot-state list.",
   "decision": "approved",
   "decisions": {
-    "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4+M5 increments; remote execution is a 6.1.0 gate (F4)",
-    "D19": "multi-tree fixed root; versions never deleted; uninstall keeps all trees and data",
+    "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4; M5 (remote execution) is a 6.1.0 increment.",
+    "D19": "Multi-tree fixed root: versions are never deleted by install/upgrade; uninstall removes only the tree that invoked it (its files, endpoint, registration and shortcuts) and keeps every other tree and all data; `tree forget --delete <tree_fp>` is the only path that deletes another tree.",
     "D20": "owner/executor split; receipts live in the executor tree's run history and only sandbox-filtered signed deltas reach the owner; env score is a query; compute score is momentary headroom"
   },
   "design_sha256": "c5bee635d90c03e59bdf36c8cac475e510f8754c506744566b6127184ac31743",
@@ -19,5 +19,6 @@
   },
   "recorded_at": "2026-12-10T15:22:43+08:00",
   "revision": "2.5",
-  "schema": "operon.protocol-approval/1"
+  "schema": "operon.protocol-approval/1",
+  "revision_note": "Revision 2.5 is substantive: tree_fp naming, multi-tree fixed root, uninstall scoped to the calling tree, historical run receipts owned by the executor tree, headroom-only selection."
 }
