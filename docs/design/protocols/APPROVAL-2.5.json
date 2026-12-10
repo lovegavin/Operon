@@ -14,7 +14,7 @@
     "D24": "Every tree runs the same application and state machine; installation machine and path imply no role; capabilities are host facts published on a heartbeat, and an OS-limited capability (for example ui on headless Linux) is unavailable, not a different mode.",
     "D25": "receipt pull: GET /api/v1/receipts/{run_id}?since_seq= returns signed batches; no executor callback, no receipt_delta push"
   },
-  "design_sha256": "6b1f5208e86af061e3344bceac968b33966004425cdcfee943b5772536c0c19a",
+  "design_sha256": "93be536c1c8c9af2340fbc2f75acf81c9c71bce9a5104f3aadfa7755086ed3c3",
   "protocols": {
     "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
     "CAPSULE-MANIFEST-v1.md": "f871b45d388e9a07e2bf203b01775e6df328c1d88eb72e492d4b33fbaff8116d",
@@ -22,7 +22,7 @@
     "REMOTE-CAPSULE-v1.md": "bd46547e3b23919f00ba8fc868960e3c2f080691ed7709e542cd78cc1d261f44",
     "SLOT-ABI-v1.md": "46209815e5bb52976c2c30797f6f69175cd020d116826b95bde4090389f39ab0"
   },
-  "recorded_at": "2026-12-10T10:53:49Z",
+  "recorded_at": "2026-12-10T10:54:17Z",
   "revision": "2.5",
   "revision_note": "2.5; D22 amended, D23 requires a PEP 440 provider range for every operator binding",
   "schema": "operon.protocol-approval/1"
