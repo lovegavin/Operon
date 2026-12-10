@@ -45,11 +45,11 @@ def _entry(kind, asset_id, version="1.0.0", requires=None, interpreter=None):
     return entry
 
 
-def _write_manifest(path: Path, entries, seq=7):
-    key = Ed25519PrivateKey.generate()
+def _write_manifest(path: Path, entries, seq=7, key=None, key_id=KEY_ID):
+    key = key or Ed25519PrivateKey.generate()
     document = {
         "schema": "asset-manifest/1",
-        "key_id": KEY_ID,
+        "key_id": key_id,
         "seq": seq,
         "issued_at": NOW.isoformat(),
         "expires_at": (NOW + timedelta(days=5)).isoformat(),
@@ -61,7 +61,7 @@ def _write_manifest(path: Path, entries, seq=7):
     path.write_text(json.dumps({**document, "signature": signature}), encoding="utf-8")
     keyring = Path(path.with_suffix(".keyring.json"))
     keyring.write_text(
-        json.dumps({"keys": {KEY_ID: base64.b64encode(key.public_key().public_bytes_raw()).decode()}}),
+        json.dumps({"keys": {key_id: base64.b64encode(key.public_key().public_bytes_raw()).decode()}}),
         encoding="utf-8",
     )
     return keyring
@@ -128,6 +128,14 @@ def test_cli_build_publish_list_show_prepare_remove(tmp_path):
     store_view = AssetStore(store)
     for entry in plan["entries"]:
         store_view.entry_path(entry).mkdir(parents=True, exist_ok=True)
+    still_pending = _run("assets", "plan", "prepare", plan["plan_id"], "--store", str(store),
+                         "--manifest", str(manifest), "--keyring", str(keyring),
+                         "--from-capsule", str(capsule), "--check")
+    assert still_pending.returncode == 3, still_pending.stderr
+    assert json.loads(still_pending.stdout)["status"] == "plan_missing"
+
+    for entry in plan["entries"]:
+        (store_view.entry_path(entry) / "payload.bin").write_bytes(b"x")
     ready = _run("assets", "plan", "prepare", plan["plan_id"], "--store", str(store),
                  "--manifest", str(manifest), "--keyring", str(keyring),
                  "--from-capsule", str(capsule), "--check")
@@ -219,8 +227,83 @@ def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_pa
 
     from operon.assets.store import AssetStore
 
-    AssetStore(store).entry_path(
-        {"kind": "resource", "id": "weights-a", "version": "1.0.0"}).mkdir(parents=True)
+    entry_dir = AssetStore(store).entry_path(
+        {"kind": "resource", "id": "weights-a", "version": "1.0.0"})
+    entry_dir.mkdir(parents=True)
+    still_pending = _run("assets", "plan", "prepare", plan_id, "--store", str(store), "--check")
+    assert still_pending.returncode == 3, still_pending.stderr
+    assert json.loads(still_pending.stdout)["status"] == "plan_missing"
+    (entry_dir / "payload.bin").write_bytes(b"x")
     ready = _run("assets", "plan", "prepare", plan_id, "--store", str(store), "--check")
     assert ready.returncode == 0, ready.stderr
     assert json.loads(ready.stdout)["status"] == "plan_ready"
+
+
+def test_cli_prepare_reports_stale_after_key_rotation_with_lock(tmp_path):
+    from operon.assets.lock import build_environment_lock
+    from operon.assets.manifest import load_keyring, load_manifest
+
+    entries = [
+        _entry("interpreter", "py", interpreter={"python": "3.11", "abi_tag": "cp311"}),
+        _entry("resource", "weights-a"),
+    ]
+    manifest = tmp_path / "manifest.json"
+    keyring = _write_manifest(manifest, entries)
+    loaded = load_manifest(manifest.read_text(encoding="utf-8"),
+                           load_keyring(keyring.read_text(encoding="utf-8")), now=NOW)
+    lock_file = tmp_path / "lock.json"
+    lock_file.write_text(json.dumps(
+        build_environment_lock(loaded, "py", resource_ids=["weights-a"])), encoding="utf-8")
+
+    store = tmp_path / "store"
+    built = _run("assets", "plan", "build", "--manifest", str(manifest),
+                 "--keyring", str(keyring), "--lock", str(lock_file),
+                 "--publish", "--store", str(store))
+    assert built.returncode == 0, built.stderr
+    plan = json.loads(built.stdout)["plan"]
+    assert plan["manifest"] == {"key_id": KEY_ID, "seq": 7}
+
+    rotated_key = Ed25519PrivateKey.generate()
+    rotated = _write_manifest(manifest, entries, seq=8, key=rotated_key,
+                              key_id="key-2027-01")
+    prepared = _run("assets", "plan", "prepare", plan["plan_id"], "--store", str(store),
+                    "--manifest", str(manifest), "--keyring", str(rotated),
+                    "--lock", str(lock_file), "--check")
+    assert prepared.returncode == 3, prepared.stderr
+    report = json.loads(prepared.stdout)
+    assert report["status"] == "plan_stale"
+    assert report["reason"] == "manifest key changed"
+
+
+def test_cli_verify_catalog_checks_environments_json(tmp_path):
+    entries = [_entry("resource", "weights-a")]
+    manifest = tmp_path / "manifest.json"
+    keyring = _write_manifest(manifest, entries)
+    catalog_dir = tmp_path / "library-seed"
+    catalog_dir.mkdir()
+    (catalog_dir / "resources.json").write_text(json.dumps({"resources": [
+        {"id": "weights-a", "downloads": [
+            {"path": "w/a.bin",
+             "url": ["https://example.invalid/weights-a-1.0.0.zip"],
+             "sha256": _sha("weights-a:1.0.0"), "bytes": 7}]}]}),
+        encoding="utf-8")
+    (catalog_dir / "environments.json").write_text(json.dumps({"environments": {"core": {
+        "resources": ["ghost-resource"],
+        "weights": [{"path": "w/b.bin",
+                     "url": ["https://example.invalid/weights-a-1.0.0.zip"],
+                     "sha256": _sha("weights-a:1.0.0"), "bytes": 7}]}}}),
+        encoding="utf-8")
+
+    result = _run("assets", "plan", "verify-catalog", "--manifest", str(manifest),
+                  "--keyring", str(keyring), "--catalog", str(catalog_dir))
+    assert result.returncode == 1, result.stderr
+    report = json.loads(result.stdout)
+    assert report["missing"] == ["ghost-resource"]
+    assert report["resources_checked"] == 1
+    assert report["environments_checked"] == 1
+    assert report["ok"] is False
+
+    as_file = _run("assets", "plan", "verify-catalog", "--manifest", str(manifest),
+                   "--keyring", str(keyring), "--catalog", str(catalog_dir / "resources.json"))
+    assert as_file.returncode == 1, as_file.stderr
+    assert json.loads(as_file.stdout)["environments_checked"] == 1

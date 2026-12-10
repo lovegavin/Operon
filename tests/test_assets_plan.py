@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
+import stat
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -15,7 +17,6 @@ from operon.assets.lock import build_environment_lock
 from operon.assets.manifest import Keyring, verify_manifest
 from operon.assets.plan import (
     STATUS_MISMATCH,
-    STATUS_MISSING,
     STATUS_MISSING,
     STATUS_READY,
     STATUS_STALE,
@@ -140,8 +141,13 @@ def test_publish_list_load_remove_roundtrip(tmp_path):
     path = publish_plan(tmp_path, plan)
     assert path == plan_path(tmp_path, plan["plan_id"])
     assert load_plan(path) == plan
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o444
     assert [item["plan_id"] for item in list_plans(tmp_path)] == [plan["plan_id"]]
     assert publish_plan(tmp_path, plan) == path
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o444
+    assert not list(path.parent.glob(".plan-*.json"))
 
     assert remove_plan(tmp_path, plan["plan_id"]) is True
     assert remove_plan(tmp_path, plan["plan_id"]) is False
@@ -263,8 +269,11 @@ def test_operator_plan_carries_urls_and_prepares_without_manifest(tmp_path):
     assert pending["entries"][0]["urls"] == ["https://example.invalid/weights-a.zip"]
     assert pending["hint"].startswith("upload the capsule's operator plans")
 
-    AssetStore(tmp_path).entry_path(
-        {"kind": "resource", "id": "weights-a", "version": "1.0.0"}).mkdir(parents=True)
+    entry_dir = AssetStore(tmp_path).entry_path(
+        {"kind": "resource", "id": "weights-a", "version": "1.0.0"})
+    entry_dir.mkdir(parents=True)
+    assert prepare_authored_plan(plan, tmp_path)["status"] == STATUS_MISSING
+    (entry_dir / "payload.bin").write_bytes(b"x")
     assert prepare_authored_plan(plan, tmp_path)["status"] == STATUS_READY
 
 
@@ -311,3 +320,156 @@ def test_import_operator_plans_rejects_conflicting_checksums(tmp_path):
     with pytest.raises(AssetError) as caught:
         import_operator_plans(tmp_path / "store", capsule)
     assert caught.value.code == "asset_plan_conflict"
+
+
+def test_publish_uses_readonly_mode_and_leaves_no_temporary(tmp_path):
+    manifest, _ = _manifest(_entries())
+    plan = build_plan_from_lock(_lock(manifest), manifest)
+
+    path = publish_plan(tmp_path, plan)
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o444
+    assert publish_plan(tmp_path, plan) == path
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o444
+    assert not list(path.parent.glob(".plan-*.json"))
+
+
+def test_plan_path_rejects_traversal_and_invalid_hex(tmp_path):
+    with pytest.raises(AssetError) as caught:
+        plan_path(tmp_path, "../../etc/passwd")
+    assert caught.value.code == "asset_schema_invalid"
+    with pytest.raises(AssetError):
+        plan_path(tmp_path, "A" * 64)
+    assert plan_path(tmp_path, "a" * 64).name == "a" * 64 + ".json"
+
+
+def test_list_plans_ignores_non_plan_json_files(tmp_path):
+    manifest, _ = _manifest(_entries())
+    plan = build_plan_from_lock(_lock(manifest), manifest)
+    path = publish_plan(tmp_path, plan)
+    payload = path.read_text(encoding="utf-8")
+    (path.parent / "copy.json").write_text(payload, encoding="utf-8")
+    (path.parent / ".plan-00000000.json").write_text(payload, encoding="utf-8")
+    assert [item["plan_id"] for item in list_plans(tmp_path)] == [plan["plan_id"]]
+
+
+def test_prepare_requires_non_empty_entry_directories(tmp_path):
+    from operon.assets.store import AssetStore
+
+    manifest, _ = _manifest(_entries())
+    plan = build_plan_from_lock(_lock(manifest), manifest)
+    store = AssetStore(tmp_path)
+    for entry in plan["entries"]:
+        store.entry_path(entry).mkdir(parents=True, exist_ok=True)
+
+    empty = prepare_plan(plan, manifest, store_root=tmp_path)
+    assert empty["status"] == STATUS_MISSING
+    assert set(empty["needs_assets"]) == {entry["id"] for entry in plan["entries"]}
+
+    for entry in plan["entries"]:
+        (store.entry_path(entry) / "payload.bin").write_bytes(b"x")
+    assert prepare_plan(plan, manifest, store_root=tmp_path)["status"] == STATUS_READY
+
+
+def test_prepare_stale_when_sequence_moves_backwards():
+    manifest, _ = _manifest(_entries(), seq=9)
+    plan = build_plan_from_lock(_lock(manifest), manifest)
+    older, _ = _manifest(_entries(), seq=8)
+    result = prepare_plan(plan, older)
+    assert result["status"] == STATUS_STALE
+    assert result["reason"] == "manifest sequence moved backwards"
+
+
+def test_check_legacy_catalog_reads_environments():
+    entries = _entries()
+    manifest, _ = _manifest(entries)
+    weights = next(entry for entry in entries if entry["id"] == "weights-a")
+    url = weights["urls"][0]["url"]
+
+    def environments(sha256=weights["sha256"], size=weights["size"]):
+        return {"environments": {"core": {
+            "resources": ["weights-a"],
+            "weights": [{"path": "w/a.bin", "url": [url],
+                         "sha256": sha256, "bytes": size}],
+        }}}
+
+    matched = check_legacy_catalog(manifest, None, environments())
+    assert matched["ok"] is True
+    assert matched["environments_checked"] == 1
+    assert matched["undigested_downloads"] == 0
+
+    digest_drift = check_legacy_catalog(manifest, None, environments(sha256="0" * 64))
+    assert digest_drift["ok"] is False
+    assert digest_drift["sha256_mismatches"]
+
+    size_drift = check_legacy_catalog(
+        manifest, None, environments(size=weights["size"] + 1))
+    assert size_drift["ok"] is False
+    assert size_drift["size_mismatches"][0]["manifest"] == weights["size"]
+
+
+def test_check_legacy_catalog_flags_undigested_and_missing_in_environments():
+    entries = _entries()
+    manifest, _ = _manifest(entries)
+    weights = next(entry for entry in entries if entry["id"] == "weights-a")
+    document = {"environments": {"core": {
+        "resources": ["ghost"],
+        "weights": [{"path": "w/a.bin", "url": [weights["urls"][0]["url"]]}],
+    }}}
+    result = check_legacy_catalog(manifest, None, document)
+    assert result["missing"] == ["ghost"]
+    assert result["undigested_downloads"] == 1
+    assert result["ok"] is False
+
+
+def test_check_legacy_catalog_compares_declared_bytes():
+    entries = _entries()
+    manifest, _ = _manifest(entries)
+    weights = next(entry for entry in entries if entry["id"] == "weights-a")
+    catalog = {"resources": [{"id": "weights-a", "downloads": [
+        {"path": "w/a.bin", "url": [weights["urls"][0]["url"]],
+         "bytes": weights["size"] + 1}]}]}
+    result = check_legacy_catalog(manifest, catalog)
+    assert result["ok"] is False
+    assert result["size_mismatches"][0]["declared"] == weights["size"] + 1
+    assert result["undigested_downloads"] == 0
+
+
+def test_check_legacy_catalog_accepts_platform_specific_entries():
+    entries = [_entry("resource", "winpack", platform="win-x64")]
+    manifest, _ = _manifest(entries)
+    win = entries[0]
+    catalog = {"resources": [{"id": "winpack", "downloads": [
+        {"path": "w/x.zip", "sha256": win["sha256"], "bytes": win["size"]}]}]}
+    result = check_legacy_catalog(manifest, catalog)
+    assert result["ok"] is True
+    assert result["missing"] == []
+
+    named = {"resources": [{"id": "winpack", "platform": "win-x64", "downloads": []}]}
+    assert check_legacy_catalog(manifest, named)["ok"] is True
+
+
+def test_check_legacy_catalog_requires_a_document():
+    manifest, _ = _manifest(_entries())
+    with pytest.raises(AssetError):
+        check_legacy_catalog(manifest)
+
+
+def test_host_platform_returns_only_manifest_tags(monkeypatch):
+    from operon.assets import plan as plan_module
+
+    monkeypatch.setattr(plan_module.platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(plan_module.sys, "platform", "win32")
+    assert plan_module._host_platform() == "win-x64"
+
+    monkeypatch.setattr(plan_module.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(plan_module.sys, "platform", "darwin")
+    assert plan_module._host_platform() == "darwin-arm64"
+
+    monkeypatch.setattr(plan_module.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(plan_module.sys, "platform", "linux")
+    with pytest.raises(AssetError) as caught:
+        plan_module._host_platform()
+    assert caught.value.code == "asset_platform_unsupported"
+    assert set(plan_module.MANIFEST_PLATFORMS) == {"win-x64", "linux-x64", "darwin-arm64"}

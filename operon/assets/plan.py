@@ -17,7 +17,10 @@ import contextlib
 import hashlib
 import json
 import os
+import platform
+import re
 import stat
+import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +44,8 @@ STATUS_MISMATCH = "plan_entry_mismatch"
 STATUS_STALE = "plan_stale"
 STATUSES = (STATUS_READY, STATUS_MISSING, STATUS_MISMATCH, STATUS_STALE)
 _HEX = set("0123456789abcdef")
+_PLAN_NAME = re.compile(r"[0-9a-f]{64}\.json")
+MANIFEST_PLATFORMS = ("win-x64", "linux-x64", "darwin-arm64")
 
 
 def _fail(message: str, code: str = "asset_schema_invalid") -> AssetError:
@@ -70,7 +75,7 @@ def _timestamp() -> str:
 
 
 def plan_path(assets_root: str | os.PathLike[str], plan_id: str) -> Path:
-    return Path(assets_root) / PLAN_DIR / f"{plan_id}.json"
+    return Path(assets_root) / PLAN_DIR / f"{_hex(plan_id, 'plan_id')}.json"
 
 
 @contextlib.contextmanager
@@ -123,16 +128,17 @@ def _selector(entry: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _host_platform() -> str:
-    """Return the manifest platform tag for the machine running the plan."""
-    import platform as _platform
-    import sys
-    machine = _platform.machine().lower()
-    arm = machine in {"arm64", "aarch64"}
-    if sys.platform == "win32":
-        return "win-arm64" if arm else "win-x64"
-    if sys.platform == "darwin":
-        return "darwin-arm64" if arm else "darwin-x64"
-    return "linux-arm64" if arm else "linux-x64"
+    machine = platform.machine().lower()
+    if sys.platform.startswith("win"):
+        tag = "win-arm64" if machine in {"arm64", "aarch64"} else "win-x64"
+    elif sys.platform == "darwin":
+        tag = "darwin-arm64" if machine in {"arm64", "aarch64"} else "darwin-x64"
+    else:
+        tag = "linux-arm64" if machine in {"arm64", "aarch64"} else "linux-x64"
+    if tag not in MANIFEST_PLATFORMS:
+        raise _fail(f"host platform {tag!r} has no signed manifest build",
+                    "asset_platform_unsupported")
+    return tag
 
 
 def _entries(manifest: AssetManifest, ids: Iterable[str], platform: str) -> list[dict[str, Any]]:
@@ -609,10 +615,17 @@ def publish_plan(assets_root: str | os.PathLike[str], plan: Mapping[str, Any]) -
                 stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.chmod(temporary, stat.S_IREAD)
+            os.chmod(temporary, 0o444)
+            if target.exists():
+                # Windows refuses to replace a read-only file; POSIX does not
+                # care, so clearing the bits first is safe on both platforms.
+                with contextlib.suppress(OSError):
+                    os.chmod(target, 0o666)
             os.replace(temporary, target)
-            os.chmod(target, stat.S_IREAD)
+            os.chmod(target, 0o444)
         except BaseException:
+            with contextlib.suppress(OSError):
+                os.chmod(temporary, 0o666)
             with contextlib.suppress(OSError):
                 os.unlink(temporary)
             raise
@@ -625,6 +638,8 @@ def list_plans(assets_root: str | os.PathLike[str]) -> list[dict[str, Any]]:
         return []
     plans = []
     for path in sorted(directory.glob("*.json")):
+        if _PLAN_NAME.fullmatch(path.name) is None:
+            continue
         try:
             plans.append(load_plan(path))
         except AssetError:
@@ -647,6 +662,24 @@ def remove_plan(assets_root: str | os.PathLike[str], plan_id: str) -> bool:
 # ---------------------------------------------------------------------------
 # Preparation (read-only check; never downloads)
 # ---------------------------------------------------------------------------
+def _installed_path(store_root: str | os.PathLike[str],
+                    entry: Mapping[str, Any]) -> tuple[bool, Path]:
+    """Return whether an entry is installed and the path that proves it."""
+
+    from .store import AssetStore
+
+    path = AssetStore(store_root).entry_path(entry)
+    if not path.is_dir():
+        return False, path
+    try:
+        for child in path.rglob("*"):
+            if child.is_file():
+                return True, path
+    except OSError:
+        return False, path
+    return False, path
+
+
 def prepare_plan(plan: Mapping[str, Any], manifest: AssetManifest,
                  store_root: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     plan = validate_plan(plan)
@@ -677,11 +710,10 @@ def prepare_plan(plan: Mapping[str, Any], manifest: AssetManifest,
             mismatched.append(entry["id"])
             continue
         if store_root is not None:
-            from .store import AssetStore
-
-            if not AssetStore(store_root).entry_path(current).exists():
+            installed, path = _installed_path(store_root, current)
+            if not installed:
                 checks.append({"id": entry["id"], "state": STATUS_MISSING,
-                               "path": str(AssetStore(store_root).entry_path(current))})
+                               "path": str(path)})
                 missing.append(entry["id"])
                 continue
         checks.append({"id": entry["id"], "state": STATUS_READY})
@@ -723,9 +755,7 @@ def prepare_authored_plan(plan: Mapping[str, Any],
             unaddressed.append(entry["id"])
             record["state"] = "no_urls"
         if store_root is not None:
-            from .store import AssetStore
-
-            installed = AssetStore(store_root).entry_path(entry).exists()
+            installed, _ = _installed_path(store_root, entry)
             record["installed"] = installed
             if not installed:
                 missing.append(entry["id"])
@@ -742,63 +772,253 @@ def prepare_authored_plan(plan: Mapping[str, Any],
 
 
 # ---------------------------------------------------------------------------
-# Legacy catalog consistency (resources.json versus the signed manifest)
+# Legacy catalog consistency (legacy catalogs versus the signed manifest)
 # ---------------------------------------------------------------------------
-def check_legacy_catalog(manifest: AssetManifest | Mapping[str, Any],
-                         catalog: Mapping[str, Any]) -> dict[str, Any]:
-    """Compare the library resource catalog with the signed manifest.
+def _legacy_urls(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if isinstance(item, str)]
+    return []
 
-    Resource ids must exist in the manifest. When both sides publish a sha256
-    for the same URL they must agree; entries without checksums are reported
-    as undigested drift, never silently trusted.
+
+def _legacy_downloads(value: Any) -> list[Mapping[str, Any]]:
+    if isinstance(value, Mapping):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if isinstance(item, Mapping)]
+    return []
+
+
+def _manifest_entries(manifest: AssetManifest | Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    document = _document_of(manifest)
+    return [entry for entry in document.get("entries", ()) if isinstance(entry, Mapping)]
+
+
+def _catalog_entry(entries: list[Mapping[str, Any]], asset_id: str,
+                   platform: str | None = None) -> Mapping[str, Any] | None:
+    """Pick the manifest entry a legacy record names, honouring its platform.
+
+    A legacy catalog usually records no platform, and a plan that names one
+    platform must not be reported missing just because ``select_entry`` with
+    ``"any"`` cannot see a platform-specific entry.
     """
 
-    resources = catalog.get("resources") if isinstance(catalog, Mapping) else None
-    if not isinstance(resources, list):
+    matches = [entry for entry in entries if entry.get("id") == asset_id]
+    if not matches:
+        return None
+    for candidate in (platform, "any"):
+        if not candidate:
+            continue
+        for entry in matches:
+            if entry.get("platform") == candidate:
+                return entry
+    if len({entry.get("platform") for entry in matches}) == 1:
+        return matches[0]
+    try:
+        host = _host_platform()
+    except AssetError:
+        host = None
+    if host is not None:
+        for entry in matches:
+            if entry.get("platform") == host:
+                return entry
+    return matches[0]
+
+
+def check_legacy_catalog(manifest: AssetManifest | Mapping[str, Any],
+                         catalog: Mapping[str, Any] | None = None,
+                         environments: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Compare the legacy resource and environment catalogs with the manifest.
+
+    Every id named by either legacy document must exist in the signed manifest,
+    and every declared download hash or byte count must agree with it. A
+    download that declares neither a digest nor a size is undigested drift,
+    never silently trusted, and ``ok`` requires all categories to be empty.
+    """
+
+    resources: Any = None
+    if catalog is not None:
+        if not isinstance(catalog, Mapping):
+            raise _fail("resource catalog must carry a resources list")
+        resources = catalog.get("resources")
+        if not isinstance(resources, list):
+            raise _fail("resource catalog must carry a resources list")
+    records: Mapping[str, Any] | None = None
+    if environments is not None:
+        if not isinstance(environments, Mapping):
+            raise _fail("environment catalog must carry an environments mapping")
+        candidate = environments.get("environments")
+        if not isinstance(candidate, Mapping):
+            raise _fail("environment catalog must carry an environments mapping")
+        records = candidate
+    if resources is None and records is None:
         raise _fail("resource catalog must carry a resources list")
-    indexed: dict[str, dict[str, Any]] = {}
-    for entry in _document_of(manifest).get("entries", ()):
+
+    entries = _manifest_entries(manifest)
+    by_url: dict[str, Mapping[str, Any]] = {}
+    for entry in entries:
         for url in entry.get("urls", ()):
-            indexed.setdefault(url.get("url"), entry)
+            if isinstance(url, Mapping) and isinstance(url.get("url"), str):
+                by_url.setdefault(url["url"], entry)
+
     missing: list[str] = []
+    seen_missing: set[str] = set()
     url_mismatches: list[dict[str, Any]] = []
     sha_mismatches: list[dict[str, Any]] = []
+    size_mismatches: list[dict[str, Any]] = []
     undigested = 0
-    for resource in resources:
+
+    def mark_missing(asset_id: str) -> None:
+        if asset_id not in seen_missing:
+            seen_missing.add(asset_id)
+            missing.append(asset_id)
+
+    def compare(asset_id: str, download: Mapping[str, Any]) -> None:
+        nonlocal undigested
+        urls = _legacy_urls(download.get("url"))
+        entry = next((by_url[url] for url in urls if url in by_url), None)
+        if entry is None:
+            entry = _catalog_entry(entries, asset_id, download.get("platform"))
+        if entry is None:
+            if urls:
+                url_mismatches.append({"id": asset_id, "path": download.get("path"),
+                                       "urls": urls})
+            else:
+                mark_missing(asset_id)
+            return
+        published = {item.get("url") for item in entry.get("urls", ())
+                     if isinstance(item, Mapping)}
+        if urls and not published.intersection(urls):
+            url_mismatches.append({"id": asset_id, "path": download.get("path"),
+                                   "urls": urls})
+        declared_sha = download.get("sha256")
+        declared_size = download.get("bytes")
+        if declared_size is None:
+            declared_size = download.get("size")
+        if not declared_sha and not isinstance(declared_size, int):
+            undigested += 1
+            return
+        if declared_sha:
+            expected = None
+            for item in entry.get("urls", ()):
+                if (isinstance(item, Mapping) and item.get("url") in urls
+                        and item.get("sha256")):
+                    expected = item["sha256"]
+                    break
+            expected = expected or entry.get("sha256")
+            if expected is not None and declared_sha != expected:
+                sha_mismatches.append({"id": asset_id, "path": download.get("path"),
+                                       "declared": declared_sha,
+                                       "manifest": expected})
+        if isinstance(declared_size, int) and entry.get("size") != declared_size:
+            size_mismatches.append({"id": asset_id, "path": download.get("path"),
+                                    "declared": declared_size,
+                                    "manifest": entry.get("size")})
+
+    checked = 0
+    for resource in resources or ():
+        if not isinstance(resource, Mapping):
+            continue
         asset_id = resource.get("id")
         if not isinstance(asset_id, str) or not asset_id:
             continue
-        try:
-            select_entry(manifest, asset_id, "any")
-        except AssetError:
-            missing.append(asset_id)
+        checked += 1
+        if _catalog_entry(entries, asset_id, resource.get("platform")) is None:
+            mark_missing(asset_id)
+        for download in _legacy_downloads(resource.get("downloads")):
+            compare(asset_id, download)
+    for name, record in sorted((records or {}).items()):
+        if not isinstance(name, str) or not name or not isinstance(record, Mapping):
             continue
-        for download in resource.get("downloads") or ():
-            urls = [url for url in (download.get("url") or ()) if isinstance(url, str)]
-            if not download.get("sha256"):
-                undigested += 1
-            matches = [indexed[url] for url in urls if url in indexed]
-            if not matches:
-                url_mismatches.append({"id": asset_id, "path": download.get("path"),
-                                       "urls": urls})
-                continue
-            if not any(url.get("sha256") == download.get("sha256") for url in matches[0].get("urls", ())
-                       if url.get("url") in urls):
-                if download.get("sha256"):
-                    sha_mismatches.append({"id": asset_id, "path": download.get("path")})
+        checked += 1
+        for download in _legacy_downloads(record.get("weights")):
+            compare(name, download)
+        references = record.get("resources")
+        if isinstance(references, str):
+            references = [references]
+        elif not isinstance(references, (list, tuple)):
+            references = ()
+        for resource_id in references:
+            if (isinstance(resource_id, str) and resource_id
+                    and _catalog_entry(entries, resource_id) is None):
+                mark_missing(resource_id)
     return {
-        "checked": len(resources),
+        "checked": checked,
+        "resources_checked": len(resources or ()),
+        "environments_checked": len(records or {}),
         "missing": missing,
         "url_mismatches": url_mismatches,
         "sha256_mismatches": sha_mismatches,
+        "size_mismatches": size_mismatches,
         "undigested_downloads": undigested,
-        "ok": not missing and not url_mismatches and not sha_mismatches,
+        "ok": not missing and not url_mismatches and not sha_mismatches
+              and not size_mismatches and undigested == 0,
     }
-
 
 # ---------------------------------------------------------------------------
 # Command line adapter (local, before any profile or application starts)
-# ---------------------------------------------------------------------------
+_CATALOG_SUBDIRS = (
+    Path(),
+    Path("src") / "task" / "step" / "steps",
+    Path("library") / "seed" / "src" / "task" / "step" / "steps",
+    Path("operon"),
+    Path("seed") / "operon",
+    Path("library") / "seed" / "operon",
+)
+
+
+def _catalog_documents(root: Path) -> tuple[Path | None, Path | None]:
+    """Locate the legacy resources and environments catalogs under ``root``."""
+
+    if root.is_file():
+        sibling_name = ("resources.json" if root.name == "environments.json"
+                        else "environments.json")
+        sibling = root.parent / sibling_name
+        found = sibling if sibling.is_file() and sibling != root else None
+        if root.name == "environments.json":
+            return found, root
+        return root, found
+
+    def find(name: str) -> Path | None:
+        for part in _CATALOG_SUBDIRS:
+            candidate = root / part / name
+            if candidate.is_file():
+                return candidate
+        return None
+
+    return find("resources.json"), find("environments.json")
+
+
+def _selection_changes(expected: Mapping[str, Any], plan: Mapping[str, Any]) -> list[str]:
+    """Compare a lock or capsule selection with a plan, ignoring identity.
+
+    A plan id legitimately moves when a key rotates or a manifest advances, so
+    only the selector fields are compared here; identity drift is reported by
+    ``prepare_plan`` as ``plan_stale``.
+    """
+
+    changed: list[str] = []
+    if expected.get("platform") != plan.get("platform"):
+        changed.append("platform")
+    if expected.get("bytes_total") != plan.get("bytes_total"):
+        changed.append("bytes_total")
+    wanted = {(entry["id"], entry["platform"], entry["version"]): entry
+              for entry in expected["entries"]}
+    current = {(entry["id"], entry["platform"], entry["version"]): entry
+               for entry in plan["entries"]}
+    for key in sorted(set(wanted) - set(current)):
+        changed.append("missing:" + "@".join(key))
+    for key in sorted(set(current) - set(wanted)):
+        changed.append("extra:" + "@".join(key))
+    for key in sorted(set(wanted) & set(current)):
+        left, right = wanted[key], current[key]
+        for field in ("kind", "sha256", "size", "unpack"):
+            if left.get(field) != right.get(field):
+                changed.append("%s@%s:%s" % (key[0], key[2], field))
+    return changed
+
+
 def execute_assets(args) -> int:
     """Run the local assets command group and print JSON receipts."""
 
@@ -878,16 +1098,17 @@ def execute_assets(args) -> int:
     if action == "verify-catalog":
         manifest = sources()
         catalog_root = Path(args.catalog)
-        if catalog_root.is_file():
-            resources = catalog_root
-        else:
-            candidates = (catalog_root / "resources.json",
-                          catalog_root / "src" / "task" / "step" / "steps" / "resources.json",
-                          catalog_root / "library" / "seed" / "src" / "task" / "step" / "steps" / "resources.json")
-            resources = next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
-        if not resources.is_file():
-            raise _fail(f"no resources.json under {catalog_root}", "asset_catalog_missing")
-        result = check_legacy_catalog(manifest, strict_loads(resources.read_text(encoding="utf-8")))
+        resources_doc, environments_doc = _catalog_documents(catalog_root)
+        if resources_doc is None and environments_doc is None:
+            raise _fail(f"no resources.json or environments.json under {catalog_root}",
+                        "asset_catalog_missing")
+        result = check_legacy_catalog(
+            manifest,
+            strict_loads(resources_doc.read_text(encoding="utf-8"))
+            if resources_doc is not None else None,
+            strict_loads(environments_doc.read_text(encoding="utf-8"))
+            if environments_doc is not None else None,
+        )
         print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
         raise SystemExit(0 if result["ok"] else 1)
     if action == "prepare":
@@ -900,21 +1121,21 @@ def execute_assets(args) -> int:
             raise SystemExit(0 if result["status"] == STATUS_READY else 3)
         manifest = sources()
         recorded = plan["manifest"]
+        expected = None
+        reason: str | None = None
         if args.lock is not None:
             lock = strict_loads(Path(args.lock).read_text(encoding="utf-8"))
             expected = build_plan_from_lock(lock, manifest, plan["platform"])
-            if expected["plan_id"] != plan["plan_id"]:
-                print(json.dumps({"status": STATUS_MISMATCH, "reason": "lock resolves to another plan",
-                                  "expected_plan_id": expected["plan_id"],
-                                  "plan_id": plan["plan_id"]}, indent=2))
-                raise SystemExit(3)
+            reason = "lock resolves to another selection"
         elif args.from_capsule is not None:
             capsule = strict_loads(Path(args.from_capsule).read_text(encoding="utf-8"))
             expected = build_plan_from_capsule(capsule, manifest, plan["platform"])
-            if expected["plan_id"] != plan["plan_id"]:
-                print(json.dumps({"status": STATUS_MISMATCH, "reason": "capsule resolves to another plan",
-                                  "expected_plan_id": expected["plan_id"],
-                                  "plan_id": plan["plan_id"]}, indent=2))
+            reason = "capsule resolves to another selection"
+        if expected is not None:
+            changed = _selection_changes(expected, plan)
+            if changed:
+                print(json.dumps({"status": STATUS_MISMATCH, "reason": reason,
+                                  "changed": changed, "plan_id": plan["plan_id"]}, indent=2))
                 raise SystemExit(3)
         result = prepare_plan(plan, manifest, Path(args.store))
         result["manifest_recorded"] = dict(recorded)
