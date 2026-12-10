@@ -201,9 +201,10 @@ Reader 与算子共享 `Step` 的声明协议（`kind: reader`），区别是 `r
 
 # 第二编 应用
 
-## 9.1 两种交付形式：整库 ZIP 与 provider wheel
+## 9.1 算子库交付：provider wheel（6.0.0 唯一安装形式）
 
-算子库落地有两种交付物，构建、安装和生效范围不同。**整库**是“集装箱”，**wheel** 是“发行单元”。
+6.0.0 移除了整库 ZIP 安装形式。算子库只以 **provider wheel** 交付：每个 wheel 是独立的 provider generation，
+安装/启用/禁用/移除都按 generation 生效；整库 `.operon-library.zip` 不再被 CLI、HTTP API 或安装器接受。
 
 **绑定粒度：算子级，不是路线级。** 路线/图里的每个算子步骤独立绑定 `provider` + `operator`
 （例如 `acme-sc` 的 `roc-auc`），不同步骤可以来自不同 provider；`version` 必填且必须是 PEP 440 范围（如 `>=0.3,<0.4`，精确锁定时写 `==0.3.1`），
@@ -229,17 +230,8 @@ acme-sc/                         # 源码目录；构建后才有 dist/*.whl
 ```
 
 `operon plugin build acme-sc/` 生成 `dist/acme_sc-0.3.1-py3-none-any.whl`；安装后落在
-`providers/acme-sc/0.3.1/`（只读、按 digest 记 generation）。`.oproute` 是同一源码树的
-zip + 路线定义，`operators/<id>/operator.json` 逐个带 `provider`/`version`。
-
-| 维度 | 整库 `.operon-library.zip` | provider wheel `.whl` |
-| --- | --- | --- |
-| 产物 | `library.json` + `wheels/*.whl` + 校验和 | 单个 wheel，内嵌 `operon.json` 清单 |
-| 构建 | `registry build` → `python -I scripts/release_library.py --source library/seed --output build/library --tag library-vX.Y.Z` | `operon plugin init` → 实现 → `operon plugin build` |
-| 内容 | 整个 catalogue（operators/readers/routes/packages） | 一个或一组 entry point |
-| 安装入口 | `POST /api/v1/libraries/install`（path/zip）、`operon plugin install <zip>` | `operon plugin install <whl>`（CLI/本地插件管理器；6.0.0 HTTP 面没有 wheel 路由） |
-| 安装语义 | 并列分支（equal-status branches），整库登记；operator/Reader id 全局唯一，与已装库重复抛 `LibraryConflict` 拒绝 | 追加一个 provider generation，可单库 enable/disable/remove |
-| 适用 | 部署方自持完整目录（官方库、离线镜像） | 第三方扩展、单算子/Reader 增量 |
+`providers/acme-sc/0.3.1/`（只读、按 digest 记 generation）。`.oproute` 是独立的路线包（6.0.0 的算子库安装不接受它），
+`operators/<id>/operator.json` 逐个带 `provider`/`version`。
 
 ### 9.1.1 provider wheel 的构建与安装（推荐给扩展作者）
 
@@ -251,20 +243,17 @@ zip + 路线定义，`operators/<id>/operator.json` 逐个带 `provider`/`versio
 
 约束：wheel 的 `dependencies` 必须声明兼容的 `operon-studio` 版本区间；构建用 `python -m build`，不需要安装器。6.0.0 的 HTTP API 只暴露库安装端点，wheel 安装走 CLI/本地插件管理器。
 
-### 9.1.2 整库的构建与安装
+### 9.1.2 整库 ZIP 已移除
 
-1. 在 seed 树准备 `operators/`、`readers/`、`routes/`、`packages/` 与 `library.json`，先跑 `registry build` 生成索引。
-2. 用**已安装的正式版本应用**执行 `python -I scripts/release_library.py --source library/seed --output build/library --tag library-vX.Y.Z`；脚本拒绝 editable 安装和不同引擎版本，并校验 `minimum_application` 是已发布版本。
-3. 产物经 `scripts/verify_library_release.py` 校验后分发；安装用 `POST /api/v1/libraries/install` 或 `operon plugin install <zip>`。
-4. 安装后库作为并列分支登记到 profile 的 library state；`operon plugin list` 可看到分支与来源。第三方整库只有在“自持整个 catalogue”时才建议使用，复用官方 id 会被冲突拒绝。
+6.0.0 不再提供整库 `.operon-library.zip` 的构建/安装入口：`POST /api/v1/libraries/install` 与 `operon plugin install` 只接受 `.whl`。官方目录随安装包或按 wheel 集合分发，不通过 ZIP 导入。
 
 ### 9.1.3 注册进指定库
-
-- 整库：注册发生在**安装**时（整库登记为分支），没有逐算子注册 API；库内 `id` 是全局命名空间，重复即拒绝。
+- 整库：6.0.0 不支持（无整库安装入口）。
 - wheel：注册发生在**安装 wheel** 时，entry point 生成 provider generation；启用/禁用/移除均按 generation 生效。
-- 两者都要求 `definition` 通过协议校验（`protocol_version`、`contracts`、`parameters_schema`、资源声明）；不通过则安装失败，不会留下半注册状态。
+- wheel：注册发生在**安装 wheel** 时，entry point 生成 provider generation；启用/禁用/移除均按 generation 生效。
+- wheel 要求 `definition` 通过协议校验（`protocol_version`、`contracts`、`parameters_schema`、资源声明）；不通过则安装失败，不会留下半注册状态。
 
-> 已知文档偏差：`docs/library_extensions.md §7` 仍写“整库替换”，与代码的并列分支 + 冲突拒绝不一致，已列入文档审计修复项。
+> 6.0.0 的算子库安装只认 provider wheel；`docs/library_extensions.md` 中整库 ZIP 的旧流程是 5.x 行为，不再适用。
 
 ## 10. 系统总览
 

@@ -248,11 +248,11 @@ quoted where the installer emits them.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-090 | C-DSK-09 | L2 | app running, valid `.operon-library.zip` | 1) `POST /api/v1/libraries/install` with a `plugins` bearer; 2) poll state | 200; library recorded; code root materialised; `/api/library/state` reflects it | request/response, state JSON | `operon/control_api.py:287-288` | `tests/test_library_catalog_api.py` + new |
+| TC-DSK-090 | C-DSK-09 | L2 | app running, valid provider `.whl` | 1) `POST /api/v1/libraries/install` with a `plugins` bearer; 2) poll state | 200; provider generation recorded; operators resolve from it | request/response, state JSON | `operon/control_api.py:287-288` | `tests/test_library_catalog_api.py` + new |
 | TC-DSK-091 | C-DSK-09 | L2 | two libraries imported | 1) switch the active library via UI/API; 2) run one operator | active pointer changes; operators resolve from the new root; restart required only if documented | state JSON, run output | `src/web/library_api.py:79-127` | new |
 | TC-DSK-092 | C-DSK-09 | L2 | library 2.6.24 active | 1) install a newer library; 2) read version; 3) run a smoke graph | new version active; registry rebuilt; old version still on disk for rollback | state JSON, disk listing, job id | H§5.4.3 | new |
 | TC-DSK-093 | C-DSK-09 | L2 | two libraries | 1) `DELETE /api/v1/libraries/{name}`; 2) resolve operators | removal rejected while active, or active switches first; no dangling operator references | response, state JSON | `operon/control_api.py:282` | new |
-| TC-DSK-094 | C-DSK-09 | L1 | truncated zip | 1) install; 2) read the error | rejected with an actionable message; no partial extraction into `<STABLE_ROOT>/library` | error body, tree unchanged | `installer/InstallFiles.cs:160-177` analogue | `tests/test_library_install_500.py::test_minimum_application_newer_than_running_is_rejected` pattern + new |
+| TC-DSK-094 | C-DSK-09 | L1 | truncated `.whl` | 1) install; 2) read the error | rejected with an actionable message; no partial provider generation | error body, tree unchanged | `installer/InstallFiles.cs:160-177` analogue | `tests/test_library_install_500.py::test_minimum_application_newer_than_running_is_rejected` pattern + new |
 
 ### 3.10 C-DSK-10 environments
 

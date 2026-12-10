@@ -400,7 +400,7 @@ repeated across providers. A capsule records `provider`, `operator` and the sele
 `version` as provenance; the requirement is a non-empty PEP 440 version range (an exact
 version is written `==x.y.z`), never an omitted version or an implicit latest.
 
-**Route library (`.oproute`).** A route library is a zip container with
+**Route library (`.oproute`).** A route library is a package file with
 `operon-route.json` (schema 1, `provider` required, no library version) and
 `operators/<id>/operator.json` (id, `version`, `kind: route`, entry) plus each saved
 route graph, parameters and documentation. Import flattens every route operator under its
