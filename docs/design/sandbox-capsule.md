@@ -347,7 +347,15 @@ next contact. If the holder is gone, the application writes `superseded` instead
 
 ### 7.4 Trees, registry, scoring and proxy selection
 
-The fixed root owns a machine identity and an install identity:
+**Probe and create.** The installer probes the fixed root before writing: it looks for
+`trees.json`, `data/installation.json` and the locator, and treats only a root carrying one of
+them as an existing root. A missing root is created with the default structure — `versions/`,
+`current`, `trees.json` (`operon-trees/1`, empty `trees` map), `data/{library,environments,workspace}`,
+`assets/`, `pool/`, `run/` — and the bundled default assets (operator-library seed, asset
+manifests, interpreter manifests) are materialized from the payload into `assets/` before the
+first tree starts. The same probe/create runs at service start, so a root whose `data/` was
+removed is repaired instead of failing. The fixed root owns a machine identity and an install
+identity:
 `machine_id` is generated when the fixed root is created and survives reinstalls;
 `install_uuid` is generated per tree install. The tree fingerprint is
 `tree_fp = "tf-" + sha256("tree-v1\n" + machine_id + "\n" + install_uuid)[:32]`, stored in the tree's
@@ -361,12 +369,13 @@ distinct trees with distinct `tree_fp`s.
 ```
 {schema:"operon-trees/1", host_id, fixed_root, machine_id,
  trees:{<tree_fp>:{tree_fp, path, version, state,
-  capabilities:{platforms:[], interpreters:[], dependencies:[], resources:[],
-                node_ids:[], headroom:[free_cpu, free_mem_mb, max_parallel]},
+  capabilities:{ui:true|false},
+  platforms:[], interpreters:[], dependencies:[], resources:[],
+  node_ids:[], headroom:[free_cpu, free_mem_mb, max_parallel],
   public_key_b64, exposed_port, updated_at, last_used_at}}}
 ```
 
-`state` is `active`, `retired`, `revoked` or `unregistered`. Installation location, machine and path imply nothing: every tree is equivalent and runs the same application with the same state machine. A tree's capabilities are facts about its host — `platforms`, `interpreters`, `dependencies`, resource headroom and whether a desktop shell is available — published on a heartbeat (write-then-rename into `trees.json`; the last writer wins per tree entry). No role is assigned and no tree is privileged; a capability the OS cannot provide (for example `ui` on a headless Linux host) is published as unavailable, never as a different mode.
+`state` is `active`, `retired`, `revoked` or `unregistered`. Installation location, machine and path imply nothing: every tree is equivalent and runs the same application with the same state machine. **The only capability flag is `ui`** (a desktop shell is available). Owning sandboxes, executing capsules and serving the pool are available to every tree; there is no `own`, `execute` or `serve-pool` flag. `platforms`, `interpreters`, `dependencies` and resource headroom are environment facts reported by the same heartbeat, not capabilities that gate code paths; they are what `env_score` answers about at query time. A host without a desktop shell reports `ui:false` and remains the same application in the same state (D26).
 
 `compute_score` is the momentary headroom sample `min(headroom)` refreshed on every publish; it is a snapshot of free capacity, not a static capability. Resources also carry their own group headroom; `env_score` is **not published** and is never a ranking key — the queried tree computes it at query time from the sandbox's declared environment requirement.
 
@@ -860,6 +869,13 @@ The 2.5 follow-up records the owner's simplification: receipts and progress are 
 into the executor tree's own run history (`data/history/`) instead of a fixed-root
 sandbox receipt; the slot-state list is removed. The owner reads only verified,
 sandbox-filtered deltas over the network.
+
+### D26 The only capability is `ui` (decided 2026-12-10, owner-approved)
+`trees.json` carries one capability flag, `ui`. Owning, executing and serving the pool are
+always available; hosts differ only in environment facts (platforms, interpreters,
+dependencies, resources) published on the heartbeat. Nothing in the API, installer or
+scheduler branches on an owner/executor role, and the installer probes the fixed root and
+creates it (with bundled assets) when absent.
 
 ## 22. Decisions
 
