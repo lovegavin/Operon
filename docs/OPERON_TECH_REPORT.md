@@ -1359,7 +1359,7 @@ installation.json"的判断。
 | `protocols/SLOT-ABI-v1.md:8`（冻结） | `versions/<ver>-<tree_fp>/slots/<slot_abi>/<slot_version>/` |
 | §3.6（原 :67,106）（冻结） | `versions/<APP_VERSION>-<tree_fp>/slots/<slot_abi>/<slot_version>/` |
 | §3.6（原 :430）（冻结） | 准入第 1 步"在 `data/slots/` 找到" |
-| 6.0 设计基线（历史稿）:13,37,114（基线） | `data/slots/`、`<install-root>/data/slots/<slot_id>/` |
+| 旧设计稿 :13,37,114（已被本报告取代） | `data/slots/`、`<install-root>/data/slots/<slot_id>/` |
 
 **裁决。** 槽属于**树**：`versions/<name>/slots/<slot_abi>/<slot_version>/`，全局只有这一处。
 `data/slots/` 的说法全部删除。
@@ -1368,7 +1368,7 @@ installation.json"的判断。
 放到共享 `data/` 会让一次安装改变旧树实际执行的 SDK——与 D19"安装不改变运行中的树"直接冲突。
 槽是纯 Python，按树重复的代价可以接受（`operon_sdk` 量级），换来的是每棵树自证其执行能力。
 
-**落点。** 6.0 设计基线（历史稿）:13,37,114 三处改写；§3.6（原 :430） 改一句（→ `versions/<name>/slots/`）；
+**落点。** 旧设计稿 :13,37,114 三处改写；§3.6（原 :430） 改一句（→ `versions/<name>/slots/`）；
 代码 `scripts/build_sdk_slice.py` 目标目录、准入检查读取路径同步。
 
 **影响 / 重签。** 冻结协议里 1 句（§3.6（原 :430））→ 入 2.6。DA 检查器可加断言：
