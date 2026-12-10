@@ -942,11 +942,16 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   artifact fetch) and `POST` (pool actions and run control) on the executor; the executor
   never initiates a connection to the owner, so its "POST" exists only as the response to an
   owner `GET`. The owner records every run it starts in its own history with `origin` = its
-  own tree (the owner is the initiator), polls `GET /api/v1/receipts/{run_id}?since_seq=` to
-  ingest signed events and show progress, and treats a quiet poll as the liveness signal; the
-  executor marks a run orphaned after the poll TTL. There are no executor callbacks, no
-  heartbeat push and no `receipt_delta` push. Closing the session stops polling and revokes
-  the run.
+  own tree (the owner is the initiator) and polls `GET /api/v1/receipts/{run_id}?since_seq=` to
+  ingest signed events and show progress. Task liveness is **not** inferred from the absence
+  of new receipts: a quiet poll only means no new events. The executor owns the authoritative
+  run state and reports it as an explicit heartbeat (`{run_id,state,last_seq,updated_at}`);
+  the owner treats a run as unknown only when the heartbeat is missing for more than three
+  advertised intervals, or when the transport fails, and never converts silence into
+  `failed`. A poll TTL on the executor only reclaims an orphaned run after the owner stops
+  polling; it is a reclamation policy, not the failure signal. There are no executor-initiated
+  callbacks, no `receipt_delta` push and no reverse `GET` from a peer. Closing the session
+  stops polling and revokes the run.
 
 - D22 Packages, capsules and admission (decided 2.5, owner-approved 2026-12-10; versioning
   amended by D23): a *provider* is a publishing unit with a unique name; operator ids are
