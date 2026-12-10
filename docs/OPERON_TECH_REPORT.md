@@ -8,11 +8,11 @@ corrected when it disagrees. Derived documents are listed in §15.
 
 - 本文件是 6.0 技术事实的唯一文本入口（single text entry point）：读者先读这里，再按 §15
   进入规范（协议/设计）、测试规范（test-spec）与交接（HANDOVER）。
-- 优先级：frozen protocols > `sandbox-capsule.md`（设计主体）> test-spec > 本报告 >
-  HANDOVER/PRODUCT。任何处矛盾，以协议为准，本报告是 bug。
-- 文档链：本报告 → 设计文档（设计主体、协议）→ 测试文档（test-spec-desktop /
-  test-spec-sandbox）→ 交接（HANDOVER）与产品报告（PRODUCT）。更新必须单向：先改本报告
-  对应章节，再改设计与测试文档，最后更新 HANDOVER 的身份与轮次。
+- 规范优先级：frozen protocols > `sandbox-capsule.md`（设计主体）> test-spec > 本报告。
+  本报告汇总并派生表述，不覆盖规范；发现矛盾以规范为准，本报告是 bug。
+- 派生方向：本报告 → 设计文档（表述与决策索引）→ 测试文档（test-spec-desktop /
+  test-spec-sandbox）→ 交接（HANDOVER）与产品报告（PRODUCT）。规范变化必须先经协议重签，
+  再回写本报告。
 
 ## 1. 单运行状态（D24）
 
@@ -140,7 +140,7 @@ corrected when it disagrees. Derived documents are listed in §15.
 
 ## 13. 测试与证据
 
-- Python：`pytest tests/test_*.py`；本轮 146 passed（另含 CF/协议夹具）。套件包括
+- Python：`pytest tests/test_*.py`；本轮协议/胶囊/资产/回执/树/池/安装/API 契约套件全绿（命令与摘要见本节记录）。套件包括
   capsule/assets/receipt/tree/pool/install/maintenance/API 契约；已知前置失败
   `test_desktop*`（构建产物）与 `test_isolated_install*`（StudioProfile）不计入 6.0 门禁。
 - native：`dotnet run --project tests/native_setup -c Release -- <fresh-dir>`；PASS 106；
