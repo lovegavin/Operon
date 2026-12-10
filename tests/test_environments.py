@@ -197,7 +197,7 @@ def test_bridge_publishes_the_plugin_lock_for_worker(monkeypatch, tmp_path):
     monkeypatch.setattr(operon.bytecode, 'executable_path', lambda value: value)
     monkeypatch.setattr(environments, 'worker_environment', lambda python, paths=(), tools=None: {})
 
-    lock = {'protocol_version': 3, 'packages': [], 'descriptors': [{'id': 'PdbReader'}]}
+    lock = {'protocol_version': 4, 'packages': [], 'descriptors': [{'id': 'PdbReader'}]}
     environments._run_step(tmp_path, {'entry_point': 'x:Y'}, [], {}, Path('python'),
                            timeout=30, lock=lock)
 
@@ -309,7 +309,7 @@ def test_proxy_step_forwards_the_lock_to_run_step(monkeypatch):
     descriptor = {'id': 'demo', 'entry_point': 'x:Y', 'version': '1.0.0', 'inputs_arity': 0,
                   'outputs': [], 'contracts': {'inputs': [], 'output': {}},
                   'resources': {'environment': 'demo'}}
-    lock = {'protocol_version': 3}
+    lock = {'protocol_version': 4}
     step = environments.proxy_step(descriptor, [], lock=lock)()
 
     class Ctx(dict):

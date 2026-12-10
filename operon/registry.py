@@ -68,7 +68,34 @@ def read_json(path, default):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else deepcopy(default)
 
 
-def scan_sources(root=ROOT, sources=None, warnings_out=None):
+def verify_operator_asset_plan(root, path, descriptor):
+    """Protocol 4.0 requires a sibling asset plan for every bundled operator."""
+
+    from operon.assets import plan as asset_plan
+    root = Path(root)
+    doc_path = Path(path).relative_to(root)
+    plan_path = asset_plan.operator_plan_path(root, doc_path)
+    operator_id = descriptor['id']
+    if not plan_path.is_file():
+        raise ValueError(
+            "missing protocol 4.0 asset plan {}; run scripts/build_builtin_packages.py --refresh".format(
+                plan_path.relative_to(root).as_posix()))
+    document = asset_plan.load_plan(plan_path)
+    owner = (document.get('source') or {}).get('operator')
+    if owner is not None and owner != operator_id:
+        raise ValueError(
+            "{} declares operator {} but the descriptor is {}".format(
+                plan_path.relative_to(root).as_posix(), owner, operator_id))
+    available = {entry.get('id') for entry in document.get('entries') or ()}
+    missing = [asset for asset in descriptor.get('required_assets') or () if asset not in available]
+    if missing:
+        raise ValueError(
+            "{} does not carry required_assets for {}".format(
+                plan_path.relative_to(root).as_posix(), operator_id))
+    return document
+
+
+def scan_sources(root=ROOT, sources=None, warnings_out=None, require_plans=False):
     """Read per-class definitions and parameter files without importing code."""
     from operon_sdk.declarations import DeclarationCompiler, source_declarations
     from operon_sdk.drift import check_source
@@ -88,6 +115,8 @@ def scan_sources(root=ROOT, sources=None, warnings_out=None):
                         raise ValueError('Duplicate extension ID: ' + declaration['id'])
                     seen.add(declaration['id'])
                     descriptor = compiler.compile(declaration)
+                    if descriptor['kind'] == 'operator' and require_plans:
+                        verify_operator_asset_plan(root, path, descriptor)
                     issues, warnings = check_source(path.read_text(encoding='utf-8'), descriptor)
                     issues = [*issues, *check_descriptor(descriptor)]
                     if warnings_out is not None:
@@ -428,7 +457,7 @@ def maintain(action="check", *, root=ROOT, route_roots=None, output_dir=None, sc
                     "route_errors": 0, "warnings": [], "written": []}
     previous = read_json(root / PACKAGE_INDEX, {"protocol_version": PROTOCOL_VERSION, "packages": []})
     warnings = []
-    descriptors, errors = scan_sources(root, warnings_out=warnings)
+    descriptors, errors = scan_sources(root, warnings_out=warnings, require_plans=True)
     if not errors:
         try:
             stamp_environments(descriptors, root)

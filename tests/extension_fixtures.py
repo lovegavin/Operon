@@ -19,7 +19,7 @@ def descriptor(attributes, classname, kind, module='fixture'):
                          stream_fixed_bytes=attributes.get('stream_fixed_bytes', 0))
     if attributes.get('supports_disk_read'):
         resources.update(memory_modes=['full', 'disk'], disk_protocol=attributes.get('disk_protocol'))
-    d = {'protocol_version': 3, 'id': attributes.get('name', classname), 'version': attributes.get('version', '1.0.0'),
+    d = {'protocol_version': 4, 'id': attributes.get('name', classname), 'version': attributes.get('version', '1.0.0'),
          'kind': kind, 'entry_point': module + ':' + classname, 'title': attributes.get('title', attributes.get('name', classname)),
          'parameters_schema': deepcopy(attributes.get('parameters_schema', {'type': 'object'})),
          'contracts': {'version': 1, 'inputs': attributes.get('input_contracts', []), 'output': attributes['output_contract']},

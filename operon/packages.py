@@ -27,7 +27,10 @@ def _manifest(stamp):
 def bundled_manifest():
     from .library_location import asset_path
     path = asset_path('operon/builtin_packages.json')
-    return _manifest(_stamp(path, content=True)) if path.is_file() else {"protocol_version": 3, "packages": []}
+    if path.is_file():
+        return _manifest(_stamp(path, content=True))
+    from operon_sdk.protocol import PROTOCOL_VERSION
+    return {"protocol_version": PROTOCOL_VERSION, "packages": []}
 
 
 def _provider_paths(root, package):

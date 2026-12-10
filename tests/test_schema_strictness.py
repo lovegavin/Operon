@@ -24,7 +24,7 @@ def test_all_reader_schemas_are_valid():
         check_schema(schema)
 
 
-def test_all_operator_schemas_are_valid_and_protocol_v3():
+def test_all_operator_schemas_are_valid_and_protocol_v4():
     for _, spec in bundled_entries('operator'):
         check_schema(spec['parameters_schema'])
-        assert spec['protocol_version'] == 3
+        assert spec['protocol_version'] == 4

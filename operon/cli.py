@@ -186,7 +186,7 @@ def parser():
     serve = commands.add_parser('serve', help='Run the application API without a desktop window')
     serve.add_argument('--port', type=int, default=0, help='Loopback port; 0 selects an available port')
     commands.add_parser('service').add_argument('action', choices=['start', 'status', 'stop'])
-    migrate = commands.add_parser("migrate", help="Preview explicit protocol v3 conversion; --apply backs up and writes")
+    migrate = commands.add_parser("migrate", help="Preview explicit protocol migration (v1/v2 graphs, v3 sources to 4.0); --apply backs up and writes")
     migrate.add_argument("path", nargs="?", type=Path, help="Graph/workspace JSON, task YAML, or extension Python; omit to migrate the selected profile")
     migrate.add_argument("--manifest", type=Path, help="Old descriptor JSON for Python source conversion")
     migrate.add_argument("--apply", action="store_true")

@@ -10,6 +10,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from operon_sdk.protocol import PROTOCOL_REVISION, PROTOCOL_VERSION
+
 from .identity import file_sha256
 from .wheel import distribution_name, wheel_filename
 
@@ -17,8 +19,6 @@ BUILDER_NAME = "operon-library-builder"
 BUILDER_VERSION = "1.0.0"
 LIBRARY_FORMAT = "operon.library"
 BUNDLE_FORMAT = 1
-PROTOCOL_VERSION = 3
-PROTOCOL_REVISION = "3.7"
 REQUIRED_FILES = (
     "library.json",
     "descriptors.json",

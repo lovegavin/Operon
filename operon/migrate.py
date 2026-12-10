@@ -1,4 +1,8 @@
-"""One-time v1/v2-to-v3 conversion at the desktop upgrade boundary or CLI.
+"""Explicit protocol migration at the desktop upgrade boundary or CLI.
+
+Graphs and profiles: v1/v2 to v3. Source files: v3 to protocol 4.0, which makes
+the mandatory asset plan and required_assets explicit.
+
 
 Preflight is read-only. --apply backs up every changed file before publishing;
 failed publication restores original bytes. Completed jobs and pinned snapshots
@@ -17,7 +21,7 @@ import uuid
 
 import yaml
 
-from operon_sdk.protocol import PROTOCOL_VERSION, validate_parameters
+from operon_sdk.protocol import PROTOCOL_REVISION, PROTOCOL_VERSION, validate_parameters
 
 
 def _json(value):
@@ -106,7 +110,7 @@ def convert_documents(value, catalog, *, implementations=None, changes=None):
         is_v3 = all(isinstance(before.get(k), str) and len(before[k]) == 64 for k in ('code_sha', 'declaration_sha'))
         if not is_v3 and current and before.get("package") == current.get("package") and before != current:
             result["plugin_lock"][key] = deepcopy(current)
-            changes.append({"operator": key, "before": before, "after": current, "reason": "Explicit protocol v3 migration"})
+            changes.append({"operator": key, "before": before, "after": current, "reason": "Explicit protocol 4.0 migration"})
     from src.web.models import Graph
     return Graph.model_validate(result).model_dump(mode="json")
 
@@ -151,6 +155,10 @@ def convert_source_parts(text, manifest, *, source_name=None):
         definition = {k: v for k, v in descriptor.items() if k in Descriptor.model_fields
                       and k not in {'parameters_schema', 'entry_point', 'code_sha', 'declaration_sha', 'icon_image'}}
         definition['protocol_version'] = PROTOCOL_VERSION
+        definition['protocol_revision'] = PROTOCOL_REVISION
+        definition.setdefault('required_assets', [])
+        if not definition.get('data_formats'):
+            definition['data_formats'] = _formats_for(definition)
         for node in cls.body:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
             names = {n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)}
@@ -168,9 +176,96 @@ def convert_source_parts(text, manifest, *, source_name=None):
     return result, parameters
 
 
+def _formats_for(definition):
+    """Project explicit format capabilities for a definition migrated from an old manifest."""
+    from operon_sdk.formats import effective_formats
+    projected = effective_formats(definition)
+    fallback = {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}
+    return {name: [dict(item) if isinstance(item, dict) else dict(fallback) for item in projected[name]]
+            for name in ('inputs', 'outputs')}
+
+
 def convert_source(text, manifest):
     return convert_source_parts(text, manifest)[0]
 
+
+def upgrade_source(source, revision=PROTOCOL_REVISION):
+    """Upgrade literal v3 definitions in one implementation file to protocol 4.0.
+
+    Only the ``protocol_version``/``protocol_revision`` literals are rewritten and
+    an explicit empty ``required_assets`` list is added to operators that lack it.
+    Implementation code and every other spelling stays byte-identical.
+    """
+    tree = ast.parse(source)
+    encoded = source.encode('utf-8')
+    lines = encoded.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+
+    def offset(node):
+        return starts[node.lineno - 1] + node.col_offset
+
+    def end_offset(node):
+        return starts[node.end_lineno - 1] + node.end_col_offset
+
+    def fields(value):
+        return {ast.literal_eval(key): item for key, item in zip(value.keys, value.values)}
+
+    edits, upgraded = [], 0
+
+    def upgrade_literal(value, label):
+        nonlocal upgraded
+        if not isinstance(value, ast.Dict):
+            return
+        items = fields(value)
+        version_node = items.get('protocol_version')
+        if version_node is None:
+            return
+        version = ast.literal_eval(version_node)
+        if version == 3:
+            edits.append((offset(version_node), end_offset(version_node), b'4'))
+            upgraded += 1
+        elif version != PROTOCOL_VERSION:
+            raise ValueError(f'{label}: cannot upgrade protocol_version {version!r}')
+        revision_node = items.get('protocol_revision')
+        anchor = revision_node or version_node
+        if revision_node is not None:
+            start = offset(revision_node)
+            quote = encoded[start:start + 1]
+            if quote not in (b"'", b'"'):
+                raise ValueError(f'{label}: protocol_revision must be a string literal')
+            if ast.literal_eval(revision_node) != revision:
+                edits.append((start, end_offset(revision_node), quote + revision.encode() + quote))
+        if 'required_assets' not in items:
+            insert_at = end_offset(anchor)
+            key = next(key for key, item in zip(value.keys, value.values) if item is anchor)
+            prefix = encoded[starts[key.lineno - 1]:offset(key)]
+            if value.lineno == value.end_lineno or prefix.strip():
+                edits.append((insert_at, insert_at, b", 'required_assets': []"))
+            else:
+                edits.append((insert_at, insert_at, b",\n" + prefix + b"'required_assets': []"))
+
+    for cls in [node for node in tree.body if isinstance(node, ast.ClassDef)]:
+        for statement in cls.body:
+            targets = (statement.targets if isinstance(statement, ast.Assign)
+                       else [statement.target] if isinstance(statement, ast.AnnAssign) else [])
+            if not any(isinstance(target, ast.Name) and target.id == 'definition' for target in targets):
+                continue
+            upgrade_literal(statement.value, cls.name)
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == 'definition':
+            for statement in node.body:
+                if isinstance(statement, ast.Return) and statement.value is not None:
+                    upgrade_literal(statement.value, node.name)
+    if not edits:
+        return source, 0
+    data = bytearray(encoded)
+    for start, end, replacement in sorted(edits, key=lambda item: (item[0], item[1]), reverse=True):
+        data[start:end] = replacement
+    result = data.decode('utf-8')
+    ast.parse(result)
+    return result, upgraded
 
 def _current():
     from operon.packages import bundled_state
@@ -190,7 +285,7 @@ def _profile_plan(directory, current):
             raise ValueError("Cannot migrate an unknown library protocol version")
         external = [p["name"] for p in old.get("packages", []) if p.get("origin") != "bundled"]
         if external and old.get("package_protocol_version") != PROTOCOL_VERSION:
-            raise ValueError("Rebuild old external providers for v3 before profile conversion: " + ", ".join(external) + ". Keep the old profile for v0.4.1; install rebuilt providers into a separate v3 profile and migrate exported workflows there.")
+            raise ValueError("Rebuild old external providers for protocol 4 before profile conversion: " + ", ".join(external) + ". Keep the old profile; install rebuilt providers into a separate profile and migrate exported workflows there.")
         if old.get("package_protocol_version") == PROTOCOL_VERSION:
             active = deepcopy(old)
         else:
@@ -291,11 +386,18 @@ def migrate(*, path=None, profile_dir=None, workspace=None, data_dir=None, manif
             raise ValueError("Migration path must be an existing .json, .yaml, .yml, or .py file")
         original = path.read_bytes()
         source = original.decode("utf-8-sig")
+        parameter_files = {}
         if path.suffix == ".py":
             if manifest is None:
-                raise ValueError("Source migration requires --manifest pointing to its old descriptor/registry JSON")
-            code, parameter_files = convert_source_parts(source, _read(manifest), source_name=path.stem)
-            result = code.encode("utf-8")
+                upgraded_source, upgraded = upgrade_source(source)
+                if not upgraded:
+                    raise ValueError("Source migration requires --manifest pointing to its old descriptor/registry JSON")
+                result = upgraded_source.encode("utf-8")
+            else:
+                if _read(manifest).get("protocol_version") == PROTOCOL_VERSION:
+                    raise ValueError("Source migration --manifest is only for v1/v2 descriptors; pass the v4 source alone")
+                code, parameter_files = convert_source_parts(source, _read(manifest), source_name=path.stem)
+                result = code.encode("utf-8")
         elif path.suffix.lower() in (".yaml", ".yml"):
             value = convert_task(yaml.safe_load(source), current["descriptors"])
             result = yaml.safe_dump(value, sort_keys=False, allow_unicode=True).encode("utf-8")

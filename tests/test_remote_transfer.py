@@ -61,7 +61,7 @@ def test_real_local_ssh_binary_upload_download_without_sftp(tmp_path):
                     if request['method'] == 'handshake':
                         from operon.remote.handshake import CAPABILITIES
                         result = {'protocol_version': 1, 'catalog': {'operators': [], 'readers': []},
-                                  'handshake': {'version': 1, 'operator_protocol': 3,
+                                  'handshake': {'version': 1, 'operator_protocol': 4,
                                                 'capabilities': list(CAPABILITIES), 'catalog_digest': 'test'}}
                     else:
                         result = store.dispatch(request['method'], request['params'])

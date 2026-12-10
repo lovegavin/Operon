@@ -182,7 +182,8 @@ def mount_control(app, application, bridge):
     @app.get('/api/v1/capabilities')
     def capabilities(request: Request):
         authorize(request)
-        return {'api_version': 1, 'operator_protocol': 3, 'headless': bool(getattr(app.state, 'headless', False)),
+        from operon_sdk.protocol import PROTOCOL_VERSION
+        return {'api_version': 1, 'operator_protocol': PROTOCOL_VERSION, 'headless': bool(getattr(app.state, 'headless', False)),
                 'capabilities': ['workflows', 'tasks', 'artifacts', 'operator-docs', 'canvas-sessions', 'agent-guides', 'brief-views', 'result-viewers', 'workflow-readiness', 'explicit-environment-preparation', 'transaction-diffs',
                                 'task-scaffolding', 'workspace-files', 'workspace-binary-files', 'workspace-stream-uploads',
         'job-report-figures',

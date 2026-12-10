@@ -39,7 +39,7 @@ def _library(directory: Path, *, name: str, module: str, operator: str,
     parameters = {"type": "object", "properties": {}, "additionalProperties": False}
     filename = f"{module}.py"
     descriptor = {
-        "protocol_version": 3,
+        "protocol_version": 4,
         "id": operator,
         "version": version,
         "kind": "operator",
@@ -74,7 +74,7 @@ def _library(directory: Path, *, name: str, module: str, operator: str,
         ).encode("utf-8"),
         f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/operon.json": json.dumps(
-            {"protocol_version": 3, "name": package, "version": version, "descriptors": [descriptor]},
+            {"protocol_version": 4, "name": package, "version": version, "descriptors": [descriptor]},
             indent=2,
         ).encode("utf-8"),
     }
@@ -90,7 +90,7 @@ def _library(directory: Path, *, name: str, module: str, operator: str,
         "format": "operon.library",
         "library_version": library_version,
         "bundle_format": 1,
-        "operator_protocol": {"version": 3, "revision": "3.7"},
+        "operator_protocol": {"version": 4, "revision": "4.0"},
         "minimum_application": operon.__version__,
         "builder": {"name": "tests", "version": "1.0.0"},
         "packages": [{

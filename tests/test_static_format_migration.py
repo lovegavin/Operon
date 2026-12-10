@@ -114,7 +114,7 @@ def test_scaffolds_keep_required_formats_with_localization(tmp_path):
         project = tmp_path / template
         scaffold(project, template)
         descriptor = check_source(project)['descriptors'][0]
-        assert descriptor['protocol_revision'] == '3.7'
+        assert descriptor['protocol_revision'] == '4.0'
         assert descriptor['data_formats']['outputs'][0]['representations'] == ['form']
         assert len(descriptor['data_formats']['inputs']) == (0 if template == 'reader' else 1)
 
@@ -147,7 +147,7 @@ def test_reader_scaffold_wheel_install_and_read(tmp_path):
     manager = PluginManager(tmp_path / 'profile', source_root=None)
     manager.install(wheel)
     descriptor = next(d for d in manager.state()['descriptors'] if d['id'] == 'example.reader_example')
-    assert descriptor['protocol_revision'] == '3.7'
+    assert descriptor['protocol_revision'] == '4.0'
     code = '''import json,sys,numpy as np
 from pathlib import Path
 from operon.targets import activate

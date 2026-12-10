@@ -233,6 +233,7 @@ def test_sdk37_requires_formats_and_preserves_legacy_model():
     from operon_sdk.protocol import Descriptor, validate_declaration
     descriptor = deepcopy(next(d for _, d in bundled_entries('operator') if d['id'] == 'pca'))
     Descriptor.model_validate(descriptor)
+    descriptor['protocol_version'] = 3
     descriptor['protocol_revision'] = '3.7'
     descriptor.pop('data_formats', None)
     with pytest.raises(ValueError, match='requires explicit'):
@@ -307,7 +308,7 @@ def test_sdk37_requires_both_arrays_even_for_report():
     from operon.packages import bundled_entries
     from operon_sdk.protocol import Descriptor
     descriptor = deepcopy(next(d for _, d in bundled_entries('operator') if d['id'] == 'pca'))
-    descriptor.update(protocol_revision='3.7', inputs_arity=0, outputs=[], output_parameter=None, data_formats={})
+    descriptor.update(protocol_version=3, protocol_revision='3.7', inputs_arity=0, outputs=[], output_parameter=None, data_formats={})
     with pytest.raises(ValueError, match='inputs and outputs'):
         Descriptor.model_validate(descriptor)
     descriptor['data_formats'] = {'inputs': [], 'outputs': []}

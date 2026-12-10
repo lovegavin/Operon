@@ -75,7 +75,7 @@ def build_bundle(root, output, version, minimum_application=None):
         staging = Path(temporary)
         source = staging / "sources"
         snapshot_sources(root, source)
-        records, errors = scan_sources(source)
+        records, errors = scan_sources(source, require_plans=True)
         if errors:
             raise ValueError(json.dumps(errors, ensure_ascii=False))
         manifest = package_manifest(records, read_json(source / "operon/builtin_packages.json", {}), source)
@@ -125,7 +125,7 @@ def unpack_bundle(path, destination):
                 raise ValueError(f"Invalid library archive path: {name}")
         document = json.loads(archive.read("library.json"))
         if document.get("format") != "operon.library" or document.get("protocol_version") != PROTOCOL_VERSION:
-            raise ValueError("A protocol v3 Operon library bundle is required; migrate old declarations first")
+            raise ValueError("A protocol v4 Operon library bundle is required; migrate old declarations first")
         Version(document['version'])
         if Version(__version__) < Version(document['minimum_application']):
             raise ValueError(f"Library requires Operon {document['minimum_application']} or newer")

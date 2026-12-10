@@ -10,10 +10,11 @@ from src.web.models import Graph
 
 
 def write_operator(root, name='example'):
-    definition = {'protocol_version': 3, 'id': 'lab.' + name, 'version': '1.0.0',
+    definition = {'protocol_version': 4, 'id': 'lab.' + name, 'version': '1.0.0',
                   'kind': 'operator', 'title': name, 'category': 'Plugins',
                   'contracts': {'version': 1, 'inputs': [], 'output': {'mode': 'report'}},
                   'resources': {'memory_modes': ['full'], 'supports_cuda': False},
+                  'required_assets': [],
                   'inputs_arity': 0, 'outputs': [], 'output_parameter': None}
     source = root / 'src/task/step/steps' / (name + '.py')
     source.write_text('from operon_sdk import Step\nclass Example(Step):\n'
@@ -142,7 +143,7 @@ def test_existing_profile_keeps_overlays_and_pins_on_manifest_only_transition(so
     overlay['title'] = 'Saved custom title'
     overlay['parameters_schema'] = {'type': 'object', 'properties': {
         'report_title': {'type': 'string', 'default': 'Saved report default'}}}
-    before = ordinary.update_declarations({'protocol_version': 3, 'descriptors': [overlay]})
+    before = ordinary.update_declarations({'protocol_version': 4, 'descriptors': [overlay]})
     pinned = ordinary.pin(graph())
     if not enabled:
         before = ordinary.manage('lab-example', 'disable')

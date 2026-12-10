@@ -54,7 +54,7 @@ def test_maintain_check_rescans_after_a_source_edit(monkeypatch, tmp_path: Path)
     (tmp_path / registry.REGISTRY_STATE).write_text(
         '{"schema_version": 1, "source": ' + __import__("json").dumps(registry.source_fingerprint(tmp_path))
         + ', "operators": 1, "readers": 1, "packages": 1, "routes": 1}', encoding="utf-8")
-    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None: ([], []))
+    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None, **kwargs: ([], []))
     monkeypatch.setattr(registry, "package_manifest", lambda descriptors, previous, root=None: {"schema_version": 1, "packages": [{"name": "x"}]})
     monkeypatch.setattr(registry, "build_routes", lambda root, catalog, previous, route_roots=None: ({"routes": [{"id": "r"}]}, []))
 
@@ -69,7 +69,7 @@ def test_build_writes_the_fingerprint_cache(monkeypatch, tmp_path: Path) -> None
     (tmp_path / "src/task/step/steps").mkdir(parents=True)
     (tmp_path / "src/reader/readers").mkdir(parents=True)
     monkeypatch.setattr(registry, "source_root", lambda root=None: tmp_path)
-    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None: ([], []))
+    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None, **kwargs: ([], []))
     monkeypatch.setattr(registry, "package_manifest", lambda descriptors, previous, root=None: {"schema_version": 1, "packages": []})
     monkeypatch.setattr(registry, "build_routes", lambda root, catalog, previous, route_roots=None: ({"routes": []}, []))
     report = registry.maintain(action="build", root=tmp_path, output_dir=tmp_path)

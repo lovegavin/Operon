@@ -27,7 +27,7 @@ def test_maintenance_lock_path_falls_back_to_destination(monkeypatch, tmp_path: 
 
 def test_single_bad_route_does_not_block_the_rest(monkeypatch, tmp_path: Path) -> None:
     route = {"id": "route_ok", "version": 1, "name": "OK", "graph": {}}
-    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None: ([], []))
+    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None, **kwargs: ([], []))
     monkeypatch.setattr(registry, "package_manifest", lambda descriptors, previous, root=None: {"schema_version": 1, "packages": []})
     monkeypatch.setattr(
         registry,
@@ -48,7 +48,7 @@ def test_package_errors_still_abort(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         registry,
         "scan_sources",
-        lambda root=registry.ROOT, sources=None, warnings_out=None: ([], [{"source": "x.py", "error": "bad"}]),
+        lambda root=registry.ROOT, sources=None, warnings_out=None, **kwargs: ([], [{"source": "x.py", "error": "bad"}]),
     )
     report = registry.maintain(action="build", root=tmp_path, output_dir=tmp_path, scope="packages")
     assert report["route_errors"] == 0
@@ -77,7 +77,7 @@ def test_desktop_server_autobuilds_only_when_asked():
 
 def test_route_errors_do_not_cache_the_source_fingerprint(monkeypatch, tmp_path: Path) -> None:
     """A cached fingerprint would hide a failed route from later checks."""
-    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None: ([], []))
+    monkeypatch.setattr(registry, "scan_sources", lambda root=registry.ROOT, sources=None, warnings_out=None, **kwargs: ([], []))
     monkeypatch.setattr(registry, "package_manifest", lambda descriptors, previous, root=None: {"schema_version": 1, "packages": []})
     monkeypatch.setattr(registry, "source_fingerprint", lambda root=registry.ROOT: "signature")
     monkeypatch.setattr(

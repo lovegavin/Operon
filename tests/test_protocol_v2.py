@@ -13,7 +13,7 @@ from operon.packages import bundled_state
 from operon.registry import stamp_environments
 from operon.plugins import PluginManager
 from operon_sdk.declarations import DeclarationCompiler, source_declarations
-from operon_sdk.protocol import Descriptor, PackageDescriptor, catalog_entry
+from operon_sdk.protocol import PROTOCOL_VERSION, Descriptor, PackageDescriptor, catalog_entry
 from src.web.models import Graph
 
 
@@ -70,7 +70,7 @@ def test_every_implementation_declares_schema_without_registry_injection(monkeyp
     compiler.verify()
     assert observed == set(expected)
     removed = {"name", "module", "parameters", "runtime_defaults", "input_type", "output_type", "memory_modes", "supports_cuda", "output_contract", "legacy_parameters"}
-    assert all(not (removed & d.keys()) and d["protocol_version"] == 3 for d in canonical)
+    assert all(not (removed & d.keys()) and d["protocol_version"] == PROTOCOL_VERSION for d in canonical)
 
 
 def test_execution_defaults_are_separate_from_new_node_presets():
@@ -151,7 +151,7 @@ def test_profile_migration_preserves_disabled_removed_and_historical_jobs(tmp_pa
     result = migrate(profile_dir=root, apply=True)
     assert result["backup"] and job.read_bytes() == originals[job]
     new = manager.state()
-    assert new["package_protocol_version"] == 3
+    assert new["package_protocol_version"] == PROTOCOL_VERSION
     assert removed not in {p["name"] for p in new["packages"]}
     assert not next(p for p in new["packages"] if p["name"] == "operon-genetics")["enabled"]
     assert json.loads(workspace.read_text(encoding="utf-8"))["documents"][0]["graph"]["schema_version"] == 2

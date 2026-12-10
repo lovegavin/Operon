@@ -72,7 +72,7 @@ def test_metadata_transaction_keeps_code_and_readiness(tmp_path):
     changed = deepcopy(original._declaration)
     changed['parameters_schema']['properties']['n_components']['x-ui-default'] = 5
     changed['title'] = 'Principal components'
-    state = manager.update_declarations({'protocol_version': 3, 'descriptors': [changed]})
+    state = manager.update_declarations({'protocol_version': 4, 'descriptors': [changed]})
     session.sync(state)
     assert session.entries['pca']['status'] == 'passed'
     assert state['generation'] != before['generation']
@@ -85,12 +85,12 @@ def test_metadata_transaction_keeps_code_and_readiness(tmp_path):
     assert load_class(d).parameters_schema == original.parameters_schema
     changed['resources']['memory_modes'].append('stream')
     with pytest.raises(ValueError, match='resources'):
-        manager.update_declarations({'protocol_version': 3, 'descriptors': [changed]})
+        manager.update_declarations({'protocol_version': 4, 'descriptors': [changed]})
     assert manager.state()['generation'] == state['generation']
     changed = deepcopy(new)
     changed['version'] = '2.0.0'
     with pytest.raises(ValueError, match='version changed'):
-        manager.update_declarations({'protocol_version': 3, 'descriptors': [changed]})
+        manager.update_declarations({'protocol_version': 4, 'descriptors': [changed]})
     assert manager.state()['generation'] == state['generation']
 
 
@@ -142,7 +142,7 @@ def test_scaffold_install_and_demo(tmp_path):
     manager.install(wheel)
     state = manager.state()
     descriptor = next(d for d in state['descriptors'] if d['id'] == 'example.demo_extension')
-    assert descriptor['protocol_version'] == 3
+    assert descriptor['protocol_version'] == 4
     code = manager.directory / state['code_paths'][0]
     assert list(code.rglob('*.pyc'))
     value = child('''import sys,json,numpy as np
@@ -240,7 +240,7 @@ def test_parameter_update_and_unrelated_install_preserve_metadata(tmp_path, monk
     declaration['parameters_schema']['properties']['n_components']['x-ui-default'] = 6
     with monkeypatch.context() as guard:
         guard.setattr(manager, '_install_many', lambda *a, **kw: pytest.fail('parameter edit must not install'))
-        manager.update_declarations({'protocol_version': 3, 'descriptors': [declaration]})
+        manager.update_declarations({'protocol_version': 4, 'descriptors': [declaration]})
     assert not (manager.directory / 'environments').exists()
     changed = next(d for d in manager.state()['descriptors'] if d['id'] == 'pca')
     assert changed['code_sha'] == original['code_sha']
@@ -260,7 +260,7 @@ def test_metadata_removal_and_dual_hash_checks(tmp_path):
     update = deepcopy(old)
     update.pop('icon', None)
     update.pop('icon_image', None)
-    state = manager.update_declarations({'protocol_version': 3, 'descriptors': [update]})
+    state = manager.update_declarations({'protocol_version': 4, 'descriptors': [update]})
     new = next(d for d in state['descriptors'] if d['id'] == 'pca')
     assert 'icon' not in new and 'icon_image' not in new
     bad = deepcopy(new)

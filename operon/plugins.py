@@ -243,6 +243,7 @@ class PluginManager:
                     value["library_release"] = None
                     value["library_detached"] = False
                     value["legacy_library_reset"] = True
+                    value["package_protocol_version"] = PROTOCOL_VERSION
                     for key in ("source_library", "library_source_pins", "library_pin_updates"):
                         value.pop(key, None)
                     self._publish(value)

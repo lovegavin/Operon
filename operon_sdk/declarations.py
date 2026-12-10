@@ -1,4 +1,4 @@
-"""Protocol v3 declarations: static authoring, content identities and binding.
+"""Protocol v3/v4 declarations: static authoring, content identities and binding.
 
 Only ``load_class`` imports implementation code. All other operations are data
 or source-byte inspection, safe for maintenance and the service process.
@@ -24,8 +24,8 @@ DECLARATION_ATTRIBUTES = {
 
 
 def definitions(document):
-    if document.get('protocol_version') != 3:
-        raise ValueError('Protocol v3 descriptors are required; run the explicit migration first')
+    if document.get('protocol_version') not in (3, 4):
+        raise ValueError('Protocol v3 or v4 descriptors are required; run the explicit migration first')
     return [d for p in document['packages'] for d in p['descriptors']] if 'packages' in document else document['descriptors']
 
 
@@ -55,7 +55,7 @@ def source_declarations(path, module):
         if 'definition' not in fields:
             bases = {ast.unparse(b).split('.')[-1] for b in cls.bases}
             if bases & base_names:
-                raise ValueError(f'{cls.name}: protocol v3 requires definition + a parameter JSON file; migrate the class declaration')
+                raise ValueError(f'{cls.name}: protocol v4 requires definition + a parameter JSON file; migrate the class declaration')
             continue
         value = fields['definition']
         if not isinstance(value, dict) or 'parameters_schema' in value:
@@ -167,10 +167,10 @@ def compile_declaration(value, root, *, _code_identity=None):
     if value.get('localization'):
         from .localization import compile_localization
         value['localization'] = compile_localization(source, value['localization'], value['parameters_schema'])
-        if value.get('protocol_revision') != '3.7':
+        if value.get('protocol_revision') not in ('3.7', '4.0'):
             value['protocol_revision'] = '3.6' if value.get('data_formats') else '3.5'
     if value.get('data_formats'):
-        if value.get('protocol_revision') != '3.7':
+        if value.get('protocol_revision') not in ('3.7', '4.0'):
             value['protocol_revision'] = '3.6'
     if is_image_icon(value.get('icon')):
         value['icon_image'] = image_data(icon_path(source.parent, value['icon']))

@@ -26,11 +26,12 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from operon.bytecode import filesystem_path
+from operon_sdk.protocol import PROTOCOL_VERSION
 from operon.engine.fs import atomic_json
 
 LIBRARY_FORMAT = "operon.library"
 BUNDLE_FORMAT = 1
-OPERATOR_PROTOCOL = 3
+OPERATOR_PROTOCOL = PROTOCOL_VERSION
 ROUTE_MEMBERS = {"graph.json", "parameters.json", "execution.json"}
 PIN_KEYS = ("package", "version", "code_sha")
 LIBRARY_SUFFIXES = (".operon-library.zip", ".biopipe-library.zip")
@@ -186,7 +187,7 @@ def _validate_library(document: dict, names: list[str]) -> None:
 
     protocol = document.get("operator_protocol")
     if not isinstance(protocol, dict) or protocol.get("version") != OPERATOR_PROTOCOL:
-        raise _invalid("library.json: operator_protocol.version must be 3")
+        raise _invalid(f"library.json: operator_protocol.version must be {OPERATOR_PROTOCOL}")
     _compare_application(document)
 
     packages = document.get("packages")

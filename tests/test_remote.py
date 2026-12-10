@@ -124,7 +124,7 @@ def test_real_local_ssh_host_trust_and_transport():
                     if request['method'] == 'handshake':
                         from operon.remote.handshake import CAPABILITIES
                         value = {'protocol_version': 1, 'catalog': {'operators': [], 'readers': []},
-                                 'handshake': {'version': 1, 'operator_protocol': 3,
+                                 'handshake': {'version': 1, 'operator_protocol': 4,
                                                'capabilities': list(CAPABILITIES), 'catalog_digest': 'test'}}
                     else:
                         value = request['params']

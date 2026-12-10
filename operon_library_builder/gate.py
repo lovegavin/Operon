@@ -10,7 +10,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from operon_sdk.declarations import verify_archive
-from operon_sdk.protocol import Descriptor, PackageDescriptor
+from operon_sdk.protocol import PROTOCOL_VERSION, Descriptor, PackageDescriptor
 
 from . import manifest
 from .identity import file_sha256
@@ -68,7 +68,7 @@ def _check_install_manifest(
     except (KeyError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
         raise manifest.BundleError(f"{wheel_path}: missing or invalid operon.json") from error
     expected = {
-        "protocol_version": 3,
+        "protocol_version": PROTOCOL_VERSION,
         "name": package["name"],
         "version": package["version"],
         "title": None,

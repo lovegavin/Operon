@@ -12,6 +12,8 @@ import json
 from hashlib import sha256
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from operon_sdk.protocol import PROTOCOL_VERSION
+
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
 
@@ -64,7 +66,7 @@ def _entry_points(descriptors: list[dict]) -> bytes:
 
 def _operon_manifest(name: str, version: str, descriptors: list[dict]) -> bytes:
     value = {
-        "protocol_version": 3,
+        "protocol_version": PROTOCOL_VERSION,
         "name": name,
         "version": version,
         "title": None,

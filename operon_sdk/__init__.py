@@ -1,11 +1,11 @@
-"""Operon SDK v3: stable imports for operators and readers.
+"""Operon SDK v4: stable imports for operators and readers.
 
 Implementations remain in the engine for compatibility with existing projects.
 Lazy exports keep plugin discovery independent of engine import order.
 """
 from importlib import import_module
 
-__version__ = "3.7.0"
+__version__ = "4.0.0"
 from .protocol import PROTOCOL_VERSION
 _EXPORTS = {
     "publication_style": ("operon_sdk.figures", "publication_style"),

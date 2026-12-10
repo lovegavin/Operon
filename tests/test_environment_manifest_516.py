@@ -36,7 +36,7 @@ def archives(tmp_path, monkeypatch):
         wheel_data = fixture._zip_bytes(files)
         wheel_name = f'wheels/operon_synthetic{suffix}-0.1.0-py3-none-any.whl'
         document = {'format': 'operon.library', 'bundle_format': 1, 'library_name': label,
-                    'library_version': version, 'operator_protocol': {'version': 3, 'revision': '3.7'},
+                    'library_version': version, 'operator_protocol': {'version': 4, 'revision': '4.0'},
                     'minimum_application': '5.0.0', 'packages': [{'name': manifest['name'],
                     'version': '0.1.0', 'wheel': wheel_name,
                     'wheel_sha256': hashlib.sha256(wheel_data).hexdigest(), 'code_sha': digest,

@@ -51,7 +51,7 @@ OPERATOR = "synthetic_scale"
 
 def _descriptor() -> dict:
     descriptor = {
-        "protocol_version": 3,
+        "protocol_version": 4,
         "id": OPERATOR,
         "version": VERSION,
         "kind": "operator",
@@ -102,7 +102,7 @@ def _wheel_bytes() -> bytes:
         ).encode("utf-8"),
         f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/operon.json": json.dumps(
-            {"protocol_version": 3, "name": NAME, "version": VERSION, "descriptors": [DESCRIPTOR]},
+            {"protocol_version": 4, "name": NAME, "version": VERSION, "descriptors": [DESCRIPTOR]},
             indent=2,
         ).encode("utf-8"),
     }
@@ -121,7 +121,7 @@ def _library_zip(directory: Path, *, minimum_application=None, bundle_format=1, 
     document = {
         "format": "operon.library",
         "library_version": library_version,
-        "operator_protocol": {"version": 3, "revision": "3.7"},
+        "operator_protocol": {"version": 4, "revision": "4.0"},
         "minimum_application": minimum_application or operon.__version__,
         "builder": {"name": "tests", "version": "1.0.0"},
         "packages": [{
@@ -552,7 +552,7 @@ def test_legacy_workspace_registry_is_reset_before_the_first_read(tmp_path, monk
     manager = PluginManager(tmp_path / "data")
     manager.directory.mkdir(parents=True)
     manager.registry.write_text(json.dumps({
-        "protocol_version": 3,
+        "protocol_version": 4,
         "package_protocol_version": 3,
         "packages": [{"name": "operon-core", "version": "1.0.0", "origin": "wheel"}],
         "descriptors": [{"id": "legacy_operator", "distribution": "operon-core"}],

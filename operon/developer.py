@@ -15,7 +15,8 @@ import zipfile
 
 from operon.plugins import run_process
 from operon import __version__
-from operon_sdk.protocol import describe_operator, describe_reader, validate_extension, PROTOCOL_VERSION
+from operon_sdk.protocol import (describe_operator, describe_reader, validate_extension,
+                                 PROTOCOL_REVISION, PROTOCOL_VERSION)
 
 
 def scaffold(path, template="operator"):
@@ -80,7 +81,7 @@ class ArrayReader(Reader):
 '''
     from src.core.contracts import port, reader_contract
     format_port = {'logical_type': 'form', 'representations': ['form']}
-    declaration = dict(protocol_version=3, protocol_revision='3.7',
+    declaration = dict(protocol_version=PROTOCOL_VERSION, protocol_revision=PROTOCOL_REVISION,
                        data_formats={'inputs': [] if reader else [format_port], 'outputs': [format_port]},
                        id=f'example.{module}', version='0.1.0',
                        kind='reader' if reader else 'operator', entry_point=f'{module}:{cls}',
@@ -91,6 +92,8 @@ class ArrayReader(Reader):
                                   'output': reader_contract() if reader else {'mode': 'transform', 'representation': 'scaled'}},
                        resources={'memory_modes': ['full'], 'supports_cuda': False},
                        **({'extensions': ['.npy']} if reader else {'inputs_arity': 1, 'output_parameter': 'output'}))
+    if not reader:
+        declaration['required_assets'] = []
     import pprint
     parameters = declaration.pop('parameters_schema')
     declaration.pop('entry_point')
@@ -135,8 +138,10 @@ Run `operon plugin test .` from this project. The executable example is in tests
 ''', encoding='utf-8')
     (path / 'README.md').write_text(f'''# {package}
 
-Operon SDK v3.7. Edit `{module}/parameters.json` for parameters and `{module}/__init__.md` for scientific guidance;
+Operon SDK v4.0. Edit `{module}/parameters.json` for parameters and `{module}/__init__.md` for scientific guidance;
 keep the operator definition with its implementation. Generated parameter tables come from JSON.
+Declare deployment asset ids in `required_assets`; bundled libraries must also ship the sibling
+`<module>.asset-plan.json` plan, while this standalone example declares an empty list.
 
 Run `operon plugin check .`, `operon plugin test .`, then `operon plugin build .`.
 Install the wheel or put the project in the operator inbox and refresh.

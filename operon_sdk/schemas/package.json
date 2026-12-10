@@ -30,7 +30,7 @@
           "if": {
             "properties": {
               "protocol_revision": {
-                "const": "3.7"
+                "const": "4.0"
               }
             },
             "required": [
@@ -56,8 +56,11 @@
       "description": "Canonical, versioned extension declaration; UI projections are separate.",
       "properties": {
         "protocol_version": {
-          "const": 3,
-          "default": 3,
+          "default": 4,
+          "enum": [
+            3,
+            4
+          ],
           "title": "Protocol Version",
           "type": "integer"
         },
@@ -67,7 +70,8 @@
               "enum": [
                 "3.5",
                 "3.6",
-                "3.7"
+                "3.7",
+                "4.0"
               ],
               "type": "string"
             },
@@ -77,6 +81,14 @@
           ],
           "default": null,
           "title": "Protocol Revision"
+        },
+        "required_assets": {
+          "description": "Asset ids this operator requires from its sibling <module>.asset-plan.json plan; protocol 4 operators must declare it explicitly.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Assets",
+          "type": "array"
         },
         "data_formats": {
           "anyOf": [
@@ -583,8 +595,11 @@
   "description": "One installation unit; operator identities remain independent of origin.",
   "properties": {
     "protocol_version": {
-      "const": 3,
-      "default": 3,
+      "default": 4,
+      "enum": [
+        3,
+        4
+      ],
       "title": "Protocol Version",
       "type": "integer"
     },
