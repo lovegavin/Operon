@@ -71,7 +71,7 @@ An installation bundles every ABI major it still supports, with the highest mino
 major. Within one major, slot changes are additive only; a capsule may pin a preferred
 minor for reproducibility, and a missing pinned minor is an error.
 
-All five protocol values live in one source (`operon/version.py`, planned for M1 and not present in this checkout, exposed through
+All five protocol values live in one source (`operon/version.py`, present since M1, exposed through
 `operon_version`). `scripts/check_version_consistency.py` covers five application places
 today; it gains the five protocol values, the slot set and the N/N-1 compatibility matrix in
 M1 (audit P1-07). `scripts/check_protocol_status.py` is the M1-0 gate for the freeze itself.
@@ -117,8 +117,8 @@ Trust model:
   run/<tree_fp>.json               endpoint of a running tree (dynamic port)
   workspace/                       user data, never touched by install/upgrade/uninstall
     sandboxes/<sandbox_id>/
-      receipts/                    append-only receipt chain
-      runs/ tmp/
+      runs/ tmp/                   (no receipts here: the executor tree owns them,
+                                    under its data/history/runs/<run_id>/)
     .studio/
 ```
 
@@ -257,10 +257,10 @@ materialized for every lock referenced by a step: `{lock_id, interpreter:{id, sh
 python}, dependencies:[{name, version, wheel_sha256}], resources:[{id, sha256}],
 platforms}`. There is no `sandbox.json` in 6.0.0; any document that still uses it is stale.
 
-A capsule never stores an expected hash of itself. The identity record (`identity.json`),
-`anchor.json`, `lease.json` and the local receipt shard live in
-`<workspace>/.studio/capsules/<capsule_id>/` (CAPSULE-MANIFEST-v1 §3,
-RECEIPT-STATE-v1 §1). The SDK is not capsule content: it ships inside the slot, and the
+A capsule never stores an expected hash of itself and never contains a receipt area.
+The `identity.json` record lives in `<workspace>/.studio/capsules/<capsule_id>/`;
+the signed `events.log`, `anchor.json` and `lease.json` live in the executor tree's
+`data/history/runs/<run_id>/` (CAPSULE-MANIFEST-v1 §1/§3, RECEIPT-STATE-v1 §1). The SDK is not capsule content: it ships inside the slot, and the
 capsule declares the exact SDK build it requires (sections 7 and 11).
 
 ## 7. Identity, receipt, lease and resume
@@ -370,13 +370,15 @@ distinct trees with distinct `tree_fp`s.
 `compute_score` is the momentary headroom sample `min(headroom)` refreshed on every publish;
 it is a snapshot of free capacity, not a static capability, so a later query may rank the
 same tree differently. Resources also carry their own group headroom;
-`env_score` is **not published** — it is computed by the queried executor when an owner
+`env_score` is **not published** and is never a ranking key — it is computed by the
+queried executor when an owner
 asks, from the sandbox's declared environment requirement.
 
 Proxy selection: the submitting tree (`owner`) names the executor explicitly when it wants
 one; otherwise it sends an `env_score_query` (REMOTE-CAPSULE-v1 §6) with the sandbox's
 environment requirement to each reachable candidate and prefers the highest returned
-`env_score`, then the highest `compute_score`, then the most recent successful run; the
+`env_score` as a capability filter (a requirement that is not fully satisfied is skipped),
+then the highest `compute_score`, then the most recent successful run; the
 owner itself is a valid candidate. A submit carries `executor_tree_fp` and an optional
 `node_id`, so an execution never depends on "whoever polls first".
 
@@ -819,7 +821,8 @@ sandbox-filtered deltas over the network.
   the M5 gate for enabling untrusted tenants.
 - D5 Default quotas: per-workspace 50 GB soft / 60 GB hard, global 200 GB, keep pinned plus
   last 20 completed capsules.
-- D6 Protocol freeze (resolved 2.4): five protocols — CAPSULE-MANIFEST-v1,
+- D6 Protocol freeze (resolved 2.5; the 2026-12-10 2.5 correction fixed the receipt paths/streams
+  without renumbering): five protocols — CAPSULE-MANIFEST-v1,
   RECEIPT-STATE-v1, SLOT-ABI-v1, REMOTE-CAPSULE-v1, ASSET-MANIFEST-v1 — are the first M1
   deliverable (M0). Owner approval for revision 2.4 is recorded in
   `protocols/APPROVAL-2.5.json`; any content change invalidates it.

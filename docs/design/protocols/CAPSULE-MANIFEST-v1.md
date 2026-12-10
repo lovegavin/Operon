@@ -14,8 +14,9 @@ A capsule has exactly two trees.
   Steps MUST NOT write here. The SDK is not part of the plan tree: it is slot-owned
   (SLOT-ABI-v1 section 1) and the manifest records only its required digest.
 - **Run tree (mutable).** `runs/**` (step outputs, step memory), `tmp/**`.
-- **Control area (not content).** `.operon/receipt/**`, `.operon/control.json`,
-  `.operon/locks/**`.
+- **Control area (not content).** `.operon/control.json`, `.operon/locks/**`. A capsule
+  MUST NOT contain a receipt area; signed receipts and their anchor live in the executing
+  tree's `data/history/runs/<run_id>/` (RECEIPT-STATE-v1 §1).
 
 ## 2. Digests (exactly five, with precedence)
 

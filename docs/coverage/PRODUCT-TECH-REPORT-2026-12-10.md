@@ -306,7 +306,7 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 | 维度 | 2.4 / 5.x | 2.5 / 6.0.0 |
 | --- | --- | --- |
 | 安装 | 单树，替换旧版本 | 多树共存，新增树 + 切 current |
-| 旧版本 | 升级成功后删除 | 设计：标 `retired`，永不删除；已提交安装器：新增树、旧条目保持 `active`，无 `retired` 写入 |
+| 旧版本 | 升级成功后删除 | 标记 `retired`，永不删除（安装器 `RegisterTree` 已写，`installer/InstallEngine.cs:1693`） |
 | 单实例 | 机器级租约 | 无机器级租约，仅 per-sandbox lease；桌面保留 per-profile 单实例互斥（`desktop/Program.cs:70`），同一固定根并发多树需非桌面 `serve` + 不同端口（未验证） |
 | 回执 | owner 与 executor 共读 | executor 私有，owner 走签名流 |
 | 评分 | 静态能力 | env 查询 + 动态余量 |
@@ -316,13 +316,13 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 
 | 机制 | 设计（D19） | 已提交代码 | 状态 |
 | --- | --- | --- | --- |
-| 安装/升级 | 新增树、切 `current`、旧树标 `retired`、永不删除 | `RegisterTree` 只写新条目 `active`（`installer/InstallEngine.cs:1636`）；旧条目不动；无 `retired` 写入 | 部分 |
+| 安装/升级 | 新增树、切 `current`、旧树标 `retired`、永不删除 | `RegisterTree` 写新条目并把被替换的 current 标 `retired`（`installer/InstallEngine.cs:1660-1700`） | 已实现（native 106 PASS） |
 | 卸载 | 删被卸载树；其他树与数据全保留；`tree forget --delete` 可删指定树 | `Uninstall` 先迁移环境，再 `RemoveInstalledTree(root, receipt)` 删除 `current` 指向的树并 `UnregisterTree` 从 `trees.json` 移除条目；快捷方式/注册项/uninstaller/locator 清理；`--purge-data` 才删 `data/` | 已实现（native 106 PASS） |
 | 回执 | executor 私有，owner 走签名流合并 | `operon/capsule/receipt.py` 有 executor-only 读取与 `owner_merge`；无运行时调用方 | 模块已实现，未接入 |
 | 评分 | `env_score_query` + `compute_score` 排序 | `operon/scheduling.py` 纯函数 + 单测；无 `env_score_query`、无 `choose_proxy` 调用方 | 未接入 |
-| 端点 | 进程启动写 `run/<tree_fp>.json`、退出删 | 无写入方；`TreeRegistry._publish_endpoint` 只在注册时调用且无运行时 importer | 未接入 |
+| 端点 | 进程启动写 `run/<tree_fp>.json`、退出删 | `tree_cli activate` 调 `TreeRegistry.publish` 写/删端点；桌面 `serve` 尚未调用 | 部分 |
 | 树注册表 | 双读兼容 | 安装器写 `operon-trees/1`、Python 写 `trees/1`；Python 两种都能读并写回原 schema；`tree_fp` 公式一致 | 已统一（写侧 schema 名仍各用各的） |
-| `tree` CLI | `tree forget --delete` | 已提交 CLI 32 子命令，含 `tree`；工作树有未提交 `operon/tree_cli.py` | 未实现 |
+| `tree` CLI | `tree forget --delete` | `operon/tree_cli.py` 提供 `tree forget --delete`（`tests/test_tree_cli.py` 10 passed） | 已实现 |
 
 ## 10.2 树网络：树与树怎么说话（设计 vs 代码）
 
@@ -543,7 +543,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 卸载（`:815–897`）：停该树进程；先把 library 与 environments 迁到稳定位置（失败即中止）；删快捷
 方式、卸载注册项、根卸载器与 locator；只有 `--purge-data` 才删 `data/`。`versions/` 全部保留，
 `trees.json` 条目也不删。日志写“用户档案、路线、数据和任务记录均已保留”。设计中的
-`tree forget --delete <tree_fp>` 由 `operon/tree_cli.py` 的 `forget` 实现（工作树，尚未提交）；
+`tree forget --delete <tree_fp>` 由 `operon/tree_cli.py` 的 `forget` 实现（已提交，`tests/test_tree_cli.py` 10 passed）；
 
 更新走 GitHub Release：`GET /api/v1/updates/check` 读 release 元数据与 `SHA256SUMS`，
 `POST /api/v1/updates/apply` 下载、校验、静默运行安装器（同一固定根新增树并切 current）；

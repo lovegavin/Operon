@@ -4,7 +4,7 @@ Status: frozen at 2.5 (owner sign-off 2026-12-10, D19/D20). Companion to CAPSULE
 
 ## 1. Files
 
-- `<fixed-root>/workspace/sandboxes/<id>/receipts/events.log` — append-only JSONL, written
+- `<executor tree>/data/history/runs/<run_id>/events.log` — append-only JSONL, written
   only by the executing tree, and **readable only by the executing tree**. The owner never
   opens this file; it consumes signed `receipt_delta` messages from the executor's network
   manager (REMOTE-CAPSULE-v1 §10).
@@ -95,8 +95,7 @@ re-executed automatically: resume returns `resume_unsafe_effect` and requires ex
 ## 4.1 Transport to the owner
 
 The executor's network manager sends `receipt_delta{origin, executor, node_id, from_seq,
-to_seq, events[]}` (only this sandbox's lines) after each acknowledgement batch; there is no slot-state stream. `slot_state{tree_fp, sandbox_id,
-state, active, updated_at}` on occupancy changes. `events[]` contains the same signed lines
+to_seq, events[]}` (only this sandbox's lines) after each acknowledgement batch; there is no slot-state stream. The same delta is the only occupancy signal; there is no separate `slot_state` message. `events[]` contains the same signed lines
 the executor stored. The owner applies a delta only if the executor's signature verifies and
 `origin` equals its own `tree_fp`; it records the acknowledged `to_seq` as its history
 cursor. A reconnect resumes at the owner's cursor; the executor replays from its own store.
