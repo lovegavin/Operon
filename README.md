@@ -87,7 +87,7 @@ prepare` explicitly authorizes installation. Neither ever installs silently.
 
 The library is versioned separately from the application; this repository carries
 the application sources and the factory seed. Operators and Readers use **SDK
-protocol v3**: a literal class declaration, a separate parameter schema, adjacent
+protocol v4**: a literal class declaration, a separate parameter schema, adjacent
 Markdown documentation, declared ports and a content-hashed implementation. The
 registry rejects declarations that do not compile, read undeclared parameters, or
 reference a missing operator from a route.
@@ -107,7 +107,7 @@ hot reload through **Library Management → Refresh library**, or
 | Path | Contents |
 | --- | --- |
 | `operon/` | Application: service, CLI, HTTP API, MCP server, execution engine, environments, remote coordinator, storage and pool. |
-| `operon_sdk/` | Public SDK for protocol v3 Steps and Readers. |
+| `operon_sdk/` | Public SDK for protocol v4 Steps and Readers. |
 | `src/` | Implementation package the bundled library imports from: `src/task/step/steps/`, `src/reader/readers/`, `src/core/`, `src/web/`. |
 | `library/seed/` | Generated library: registry indexes, operator documentation, routes and package manifest. |
 | `frontend/` | React 19 + Vite canvas UI. |

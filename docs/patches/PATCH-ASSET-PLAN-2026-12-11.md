@@ -1,6 +1,9 @@
 # 补丁：资产安装清单（D50 / M1c）
 
 状态：实现完成，待实机复验（库级并集）与审计。分支 `release/candidate`，不 push。
+2026-12-11 基线更新：算术子集进入 protocol 4.0 / library 3.0.0，1079 个算子的
+`<op>.asset-plan.json` 已纳入种子库并由 registry/构建强制；构建时生成的
+`library/seed/asset-plan.json` 并集计划沿用本补丁的 `asset-plan/1` 格式（`entries` 展平 + `operators` 归属表）。
 关联：主设计 `docs/OPERON_TECH_REPORT.md` §2.9.4–§2.9.5.1、§27（D50）、§5.3 缺口 6；
 审计报告 `docs/audits/AUDIT-ASSET-PLAN-2026-12-11.md`。
 

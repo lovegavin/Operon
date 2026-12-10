@@ -1,67 +1,58 @@
-# Operator protocol v3 with SDK 3.7
+# Operator protocol v4 with SDK 4.0
 
-**Answers:** how to write a protocol v3 operator and what the registry checks.
-The current SDK is 3.7.0. The wire major remains protocol 3. Operator IDs, numerical kernels,
-Form contracts and resource protocols retain their existing meaning.
+**Answers:** how to write a protocol v4 operator or Reader, and what the registry enforces.
+The current SDK is 4.0.0. The wire major is protocol 4. Protocol 3 declarations are
+historical: the bundled library ships no dual contract, and the installer rejects a
+protocol 3 package manifest with a migration error instead of reading it as v4.
 
-New declarations use `protocol_revision: "3.7"` and must declare both
-`data_formats.inputs` and `data_formats.outputs`, including explicit empty arrays
-for Readers' inputs and report-only operators' outputs. Logical types and physical
-representations remain separate. Existing v3/v3.5/v3.6 declarations keep their
-previous contract behavior; they do not silently opt into conversions. See
-`data formats` and `static migration`.
-Workflow-local scripts can start without sidecar files and be promoted into this
-ordinary package protocol; see `script authoring`.
+The breaking change against 3.7 is a **mandatory deployment asset plan** plus an explicit
+`required_assets` list on every operator declaration. Operator IDs, numerical kernels,
+Form contracts, resource protocols and graph pins keep their existing meaning. Migration
+is mechanical; see `migration` below.
 
-## Authoring unit: code + its own parameter JSON + Markdown
+New declarations use `protocol_version: 4`, `protocol_revision: "4.0"`, and must declare
+both `data_formats.inputs` and `data_formats.outputs`, including explicit empty arrays for
+Readers' inputs and report-only operators' outputs. Logical types and physical
+representations remain separate. The contract summary is
+[OPERATOR-SDK-v4.md](design/protocols/OPERATOR-SDK-v4.md); deployment asset checks are
+described in [PATCH-ASSET-PLAN-2026-12-11.md](patches/PATCH-ASSET-PLAN-2026-12-11.md).
 
-Each new operator or Reader owns three files, for example:
+## Asset plans are part of the operator
+
+A bundled operator owns four files:
 
 ```text
 pca.py
 pca.parameters.json
 pca.md
+pca.asset-plan.json
 ```
 
-The Python class contains a literal `definition` dictionary describing identity,
-ports, resource capabilities, dependencies and presentation, plus its execution
-methods. Its `parameters_file` points to a JSON Schema beside that module.
-When omitted, the filename is `<module>.parameters.json` (`parameters.json` for
-`__init__.py`). Multiple classes in one module must use distinct explicit filenames.
-There is no centrally edited parameter document for the whole library. Markdown
-explains scientific purpose, assumptions, parameter choices and interpretation;
-parameter tables and contracts are generated from the descriptor. Existing v3
-providers without Markdown remain valid. See `operator documentation`.
+The plan uses `schema: "asset-plan/1"` and records the operator source, platform,
+manifest hash or `null`, the entry list and the execution environment. An empty plan is
+valid and common for pure numerical operators. The store builds a library union plan from
+per-operator plans; its `entries` are the flattened non-empty assets and its `operators`
+map records which operator owns each asset.
 
-This authoring JSON is a **schema**, not a workflow's mutable value file. Saving a
-route freezes effective values for each node into its own parameter JSON; each job
-also records its actual values separately. Defaults changed later apply to new or
-otherwise unspecified values, not to an already saved route. See
-`workflow parameter values` for storage and execution rules.
+The registry refuses to compile an operator descriptor without a sibling plan, or whose
+`required_assets` names an asset the plan does not carry. `scripts/build_builtin_packages.py
+--refresh` verifies all plans before refreshing the static registry, so a missing plan is a
+build failure rather than a runtime surprise. Readers do not deploy assets; their
+`required_assets` is `[]` and they do not ship a plan.
 
-The parameter JSON is the only authoring source for parameter types, defaults,
-validation limits and UI field hints. Do not duplicate `parameters_schema` or
-`ui_defaults` on the implementation class. Use `params` in `Operator.compute`,
-`ctx.step_params` in `Step.run`, or normalized Reader keyword arguments. The engine
-validates parameters and supplies defaults before dispatch. A default is not a
-required parameter; add a name to the schema's `required` array to require input.
+## Authoring unit: code + parameter JSON + Markdown + asset plan
 
-See the complete `Step` and `Reader`
-examples. `operon plugin init` creates these files and an executable test.
+The Python class contains a literal `definition` dictionary describing identity, ports,
+resource capabilities, dependencies and presentation, plus its execution methods. Its
+`parameters_file` points to a JSON Schema beside that module. When omitted, the filename is
+`<module>.parameters.json` (`parameters.json` for `__init__.py`). Multiple classes in one
+module must use distinct explicit filenames. There is no centrally edited parameter document
+for the whole library. Markdown explains scientific purpose, assumptions, parameter choices
+and interpretation; parameter tables and contracts are generated from the descriptor.
 
-## Optional v3.5 language pack
-
-Add a literal `localization_file = "localization.json"` to the class. The SDK validates
-and embeds its display translations in the static registry, with
-`minimum_sdk: "3.5.0"`. New declarations retain `protocol_revision: "3.7"`;
-adding a language pack does not downgrade the format contract. Existing v3 declarations
-without this field remain valid and display their original language. Do not set
-`protocol_version` to a float or a string: it remains the integer `3`.
-
-See `localization and library management` for the complete format,
-fallback rules, package-data requirements and an executable example. Language
-packs may describe names, explanations and enum labels, never parameter defaults
-or execution contracts.
+`operon plugin init` creates a standalone example with `required_assets: []` and explains
+that libraries shipping compiled operators must add the sibling plan; external wheels
+declare only the ids they really need.
 
 ## Definition fields
 
@@ -70,7 +61,8 @@ Maintenance reads the Python AST and JSON; it never executes module top-level co
 
 | Field | Meaning |
 | --- | --- |
-| `protocol_version` | Exactly `3` |
+| `protocol_version` | Exactly `4` |
+| `required_assets` | Operators: list of unique non-empty asset ids, each present in the sibling plan; use `[]` for an empty plan. Readers: `[]`. Required key for v4 operators |
 | `id`, `version`, `kind`, `title` | Stable identity, semantic interface version, `operator`/`reader`, display title |
 | `contracts` | Contract version 1, `inputs` list and `output` rule |
 | `resources` | `memory_modes`, `supports_cuda`, optional stream/disk protocol |
@@ -78,112 +70,84 @@ Maintenance reads the Python AST and JSON; it never executes module top-level co
 | `extensions`, sibling/compression fields, `file_input` | Reader routing and input hints |
 | `dependencies`, `dependency_imports` | PEP 508 requirements and optional import checks |
 | `category`, `icon`, `preview`, title hints | Optional presentation; category supplies the default icon |
-| `documentation` | Optional SDK-generated Markdown metadata: relative path, content hash, summary and section index; requires SDK 3.1 |
+| `documentation` | Optional SDK-generated Markdown metadata: relative path, content hash, summary and section index |
+| `localization` | Optional language pack with `minimum_sdk: "3.5.0"`; newer declarations keep `protocol_revision: "4.0"` |
 
-Use namespaced IDs for external providers, such as `lab.scale`. A bundled provider
-can retain its existing IDs. `provider = "operon-core"` chooses ownership for a
-source-library implementation; updates cannot steal another provider's IDs.
-Entry points and hashes are generated, not written by authors.
+Use namespaced IDs for external providers, such as `lab.scale`. A bundled provider can
+retain its existing IDs. `provider = "operon-core"` chooses ownership for a source-library
+implementation; updates cannot steal another provider's IDs. Entry points and hashes are
+generated, not written by authors.
 
-## Operator categories and icons
+## Operator categories, icons and dependencies
 
 Use `quality_control`, `analysis`, `data`, `visualization`, or a custom category in
-`definition.category`. Package ownership does not determine the UI category.
-Set `definition.icon` to a Studio icon name or a module-relative image path.
-Relative PNG/JPEG/WebP/GIF/SVG icons remain supported. Include images and parameter
-JSON files in wheel package data. Omitted or unknown named icons use category
-artwork; a declared image path must exist and be included in the wheel.
+`definition.category`. Set `definition.icon` to a Studio icon name or a module-relative
+image path; include images and parameter JSON files in wheel package data.
 
-## Dependency declarations
+Use literal PEP 508 requirements in `definition.dependencies` and optional import names in
+`definition.dependency_imports`. Package-wide requirements apply to every entry. Keep
+conflicting requirements on their respective operators. See `dependency isolation`.
 
-Use literal PEP 508 requirements in `definition.dependencies` and optional import
-names in `definition.dependency_imports`. Package-wide requirements apply to every
-entry. Keep conflicting requirements on their respective operators. The loader
-uses one Python executable: compatible entries share dependencies; conflicts use
-private directories and subprocesses. See `dependency isolation`.
+## Migration from 3.7
+
+`operon migrate path/to/operator.py` previews the rewrite; `--apply` backs up the original
+into `.operon-migration-backups/` before publishing. Only the `protocol_version` and
+`protocol_revision` literals change and an explicit `required_assets` list is added when it
+is absent; implementation code and every other spelling stay byte-identical. A v1/v2
+descriptor still needs `--manifest` for the full parameter/contract conversion.
+
+Profiles accept `package_protocol_version` `null`, 1, 2 or 3 and convert them to 4 in one
+transaction; mixed old/new libraries in a working profile are refused rather than guessed.
+Completed jobs and pinned snapshots stay historical evidence and are outside migration.
 
 ## One generated index, several consumers
 
 `library/seed/operon/builtin_packages.json` and profile `plugins/registry.json` are generated
-indexes. They combine each class definition and its parameter JSON into a
-snapshot descriptor. The frontend, graph compiler, contract checker, memory
-planner, CLI and MCP consume that descriptor. Do not edit the generated index to
-change an operator: edit its own files and refresh/build the registry.
-
-The HTTP service imports no implementation modules. Workers lazily import only
-used Steps and Readers; Reader suffix and companion routing use metadata first.
-The loader creates a declaration-bound subclass, leaving other retained snapshots
-unchanged. It does not restore the removed v1/v2 class-field fallback.
+indexes. They combine each class definition and its parameter JSON into a snapshot
+descriptor. The frontend, graph compiler, contract checker, memory planner, CLI and MCP
+consume that descriptor. Do not edit the generated index to change an operator: edit its own
+files and refresh/build the registry.
 
 ## Identities and updates
 
-- `code_sha` hashes normalized implementation/helper Python source bytes. Parameter
-  JSON and icons are excluded. The bundled library currently hashes its two
-  implementation trees together, conservatively invalidating cross-module helpers.
+- `code_sha` hashes normalized implementation/helper Python source bytes. Parameter JSON,
+  icons and the asset plan are excluded. The bundled library hashes its implementation trees
+  together, conservatively invalidating cross-module helpers.
 - `declaration_sha` hashes the canonical descriptor excluding the two hashes and
   installed-state fields. It includes the parsed parameter JSON and frozen icon.
 - The wheel's package `sha256` is artifact provenance, separate from these identities.
-- New wheel pins additionally record `execution_sha`: all wheel bytes except
-  hash-verified declared Markdown and parameter JSON, their generated metadata
-  and RECORD checksums. Frozen workflow values own execution parameters.
-  Native libraries, executable code, resource declarations and other assets remain
-  part of this digest. Documentation-only updates reuse code/dependency targets
-  and match saved routes even in a new profile. Old pins without this field
-  retain exact-archive matching; no unverified compatibility is inferred.
+- New wheel pins additionally record `execution_sha`: all wheel bytes except hash-verified
+  declared Markdown and parameter JSON, their generated metadata and RECORD checksums.
+  Frozen workflow values own execution parameters. Documentation-only updates reuse
+  code/dependency targets and match saved routes even in a new profile.
 
-Graph pins match execution identity, not `declaration_sha`. The declaration hash
-remains an audit/integrity field in descriptors and locks:
+Graph pins match execution identity, not `declaration_sha`:
 
 | Provider | Graph matching fields |
 | --- | --- |
 | New installed wheel | Package, package version, `execution_sha`, `code_sha` |
 | Old wheel pin without `execution_sha` | Package, package version, exact archive `sha256`, `code_sha` |
-| Bundled v3 source | Package, package version, `code_sha` |
+| Bundled v4 source | Package, package version, `code_sha` |
 
-The bundled `sha256` fingerprints both the generated index and source bytes, so
-rebuilding after a default change alters it too. It remains a cache/provenance
-fingerprint but is not a graph compatibility key when `code_sha` is present.
-Nested graphs use the same matching rule. A declaration-only rebuild needs no old
-profile snapshots: portable routes keep their concrete values with the current
-compatible schema. Wheel artifacts remain strict even when Python code is equal.
-
-This is a compatibility contract, not automatic proof that arbitrary schema edits
-are safe. Incompatible schema/port changes require a major operator version and a
-package version bump before publication. A version change must go through the
-refresh/installation transaction, not the metadata-only update API. Known bundled
-code rebinding also refuses to cross operator or package versions. Parameter and
-data-contract validation still runs before and during execution.
-
-Frozen job locks are different from portable graph pins: workers verify both code
-and declaration integrity and execute the complete descriptor stored for that job.
-New graph resolution never rewrites old job locks, defaults or dependency paths.
-
-Parameter-only refresh publishes a new metadata snapshot and reuses code paths,
-dependency targets and bytecode. Changes to version, code, entry points, dependencies or
-resource hooks use the installation transaction. Successful dependency checks
-remain valid across parameter/presentation-only changes during the same session.
+This is a compatibility contract, not automatic proof that arbitrary schema edits are safe.
+Incompatible schema/port changes require a major operator version and a package version bump
+before publication. Frozen job locks verify both code and declaration integrity and execute
+the complete descriptor stored for that job.
 
 ## Compilation and checks
 
 Installation compiles code and dependency targets with the executing Python's
 `unchecked-hash` bytecode mode before publication. Workers disable bytecode writes.
-Full desktop packaging compiles sources with its bundled Python 3.11; Lite does
-not ship interpreter-specific application bytecode. Development source remains
-normal checked source; never precompile mutable development folders unchecked.
 
-`operon registry check` validates schemas/contracts, checks literal parameter reads
-against JSON properties, and compares the generated index. Unknown literal keys
-are errors; dynamic keys and parameters forwarded to helpers generate warnings.
-This is conservative static checking, not proof about arbitrary Python execution.
-One maintenance transaction shares each source namespace's code identity and
-rechecks it before publication; it does not rescan the entire implementation tree
-for every descriptor. Runtime code verification remains independent.
-CI runs registry drift checking and tests. See `migration` before
-using a v1/v2 profile or extension with this development version.
+`operon registry check` validates schemas/contracts, checks literal parameter reads against
+JSON properties, verifies each operator's sibling asset plan and compares the generated
+index. Unknown literal keys are errors; dynamic keys and parameters forwarded to helpers
+generate warnings. This is conservative static checking, not proof about arbitrary Python
+execution. CI runs registry drift checking, documentation link checks and tests.
 
 ## Static plotting and R adapters
 
-Protocol v3 now supports the public figure-artifact SDK and optional validated
-`resources.r` declarations. Multiple figures retain distinct IDs across local and
-SSH result viewing. See `Static plotting adapters` for the
-API, dependency lifecycle, frozen JSON parameters, memory limits and examples.
+Protocol v4 supports the public figure-artifact SDK and optional validated `resources.r`
+declarations. Multiple figures retain distinct IDs across local and SSH result viewing.
+See `Static plotting adapters` for the API, dependency lifecycle, frozen JSON parameters,
+memory limits and examples.

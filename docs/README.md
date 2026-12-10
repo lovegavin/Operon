@@ -28,7 +28,7 @@ The two halves ship and version independently; read the half you are changing.
 | Question | Page |
 | --- | --- |
 | Where is the boundary between application and operator library? | [application_library_boundary.md](application_library_boundary.md) |
-| How do I author an operator? (SDK protocol v3) | [operator_protocol.md](operator_protocol.md) |
+| How do I author an operator? (SDK protocol v4) | [operator_protocol.md](operator_protocol.md) |
 | How do I repair or move a development environment? | `docs/agent_environment_repair.md` |
 
 Operator and Reader documentation is generated next to the code it describes:
@@ -37,6 +37,11 @@ Operator and Reader documentation is generated next to the code it describes:
 copies under `docs/` were removed in the 6.0 cleanup; do not copy them back.
 
 ## 4. Frozen protocol
+
+The frozen *capsule* protocol below is revision 2.5 and is unrelated to the
+operator declaration protocol. The current declaration contract is SDK protocol
+4.0, owned by [operator_protocol.md](operator_protocol.md) and summarized in
+[design/protocols/OPERATOR-SDK-v4.md](design/protocols/OPERATOR-SDK-v4.md).
 
 The capsule and remote internals are frozen at revision 2.5 and signed as one
 set. Editing any byte requires a new revision and a new owner signature. The
@@ -64,6 +69,7 @@ Gate: run `python scripts/check_protocol_status.py`; it must print
 | What did the 6.0 acceptance round check? | `docs/audits/AUDIT-6.0-2026-12-11.md` |
 | What did the cleanup session hand over? | `docs/HANDOVER/HANDOVER-2026-12-11.md` |
 | What ships in 6.0.0? | `docs/releases/6.0.0.md` |
+| What changed in library 3.0.0? | [releases/library-3.0.0.md](releases/library-3.0.0.md) |
 
 Frozen history lives in `docs/archive/` (index: `docs/archive/README.md`).
 Coverage ledgers, round handovers, release pages and generated operator/SOP

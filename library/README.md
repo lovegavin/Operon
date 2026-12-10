@@ -2,7 +2,7 @@
 
 This directory is independently owned and versioned from the Operon application.
 
-**Operon Operator Library v5.0.0** keeps `export_results` as the single
+**Operon Operator Library v3.0.0** keeps `export_results` as the single
 parameterized output operator for intermediate branches, native-file reuse and
 CSV/TSV/NPY/FASTA/PDB/mmCIF exports. Structure predictors, Flye assembly, Vina
 poses, LigandMPNN packing and PDBQT preparation now register their original files;
@@ -11,7 +11,7 @@ FASTA forms and the FASTA Reader carry `info.sequences`. See the
 
 - `seed/src/task/step/steps/`: operator Python, parameter JSON, Markdown and assets.
 - `seed/src/reader/readers/`: Reader implementations and their sidecars.
-- `seed/operon/builtin_packages.json`: statically compiled v3 provider manifest.
+- `seed/operon/builtin_packages.json`: statically compiled v4 provider manifest.
 - `seed/operon/environments.json`: optional named-environment recipes.
 - `seed/routes/` and `seed/src/web/builtin_routes.json`: source and compiled routes.
 - `seed/operator_index.json`, `seed/reader_index.json`: documentation indexes.
