@@ -131,9 +131,12 @@ jobs:
           ( cd artifacts && sha256sum library-index.json ) >> artifacts/SHA256SUMS.txt
           sha256sum QUICKSTART.md QUICKSTART.zh.md install_dependencies.py install-dependencies.sh install-dependencies.ps1 >> artifacts/SHA256SUMS.txt
           gh release delete "$GITHUB_REF_NAME" --yes >/dev/null 2>&1 || true
+          notes=()
+          notes_file="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes_file" ]; then notes=(--notes-file "$notes_file"); else notes=(--generate-notes); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
             --title "Operon Operator Library v${GITHUB_REF_NAME#library-v}" \
-            --notes-file "docs/releases/${GITHUB_REF_NAME}.md" \
+            "${notes[@]}" \
             artifacts/*.operon-library.zip artifacts/*.whl artifacts/Operon-Routes-*.zip artifacts/Operon-Operator-Audit-*.zip artifacts/*Quickstart*.zip QUICKSTART.md QUICKSTART.zh.md install_dependencies.py install-dependencies.sh install-dependencies.ps1 artifacts/SHA256SUMS.txt artifacts/verification-*.json artifacts/library-index.json
 
       - name: Publish the rolling catalogue index
