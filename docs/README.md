@@ -10,7 +10,7 @@ The installed build is the authority: `operon help`, `operon_guide` and
 
 ## 接手 / Handover
 
-新对话或新维护者先读 [../HANDOVER.md](../HANDOVER.md)：当前状态、清理规则、
+新对话或新维护者先读 [HANDOVER/HANDOVER-2026-12-11.md](HANDOVER/HANDOVER-2026-12-11.md)：当前状态、清理规则、
 文档配额与互链政策、验证命令。
 
 ## 6.0.0 设计集（当前权威）
