@@ -369,13 +369,12 @@ distinct trees with distinct `tree_fp`s.
 ```
 {schema:"operon-trees/1", host_id, fixed_root, machine_id,
  trees:{<tree_fp>:{tree_fp, path, version, state,
-  capabilities:{ui:true|false},
   platforms:[], interpreters:[], dependencies:[], resources:[],
   node_ids:[], headroom:[free_cpu, free_mem_mb, max_parallel],
   public_key_b64, exposed_port, updated_at, last_used_at}}}
 ```
 
-`state` is `active`, `retired`, `revoked` or `unregistered`. Installation location, machine and path imply nothing: every tree is equivalent and runs the same application with the same state machine. **The only capability flag is `ui`** (a desktop shell is available). Owning sandboxes, executing capsules and serving the pool are available to every tree; there is no `own`, `execute` or `serve-pool` flag. `platforms`, `interpreters`, `dependencies` and resource headroom are environment facts reported by the same heartbeat, not capabilities that gate code paths; they are what `env_score` answers about at query time. A host without a desktop shell reports `ui:false` and remains the same application in the same state (D26).
+`state` is `active`, `retired`, `revoked` or `unregistered`. Installation location, machine and path imply nothing: every tree is equivalent and runs the same application with the same state machine. **There are no capability flags at all.** Owning sandboxes, executing capsules, serving the pool and running the desktop shell are all the same application; whether a piece of code can run on a host is discovered by attempting it, and a platform that lacks it (a Linux host without a display, for example) produces an ordinary platform error at the call site — not a capability, not a different mode, and not a pre-declared flag. `platforms`, `interpreters`, `dependencies` and resource headroom remain environment facts reported on the heartbeat so `env_score` can answer questions; they do not gate code paths. Some Linux systems do have a UI and some Windows sessions do not: the tree's behaviour is the same, only the run result differs (D26).
 
 `compute_score` is the momentary headroom sample `min(headroom)` refreshed on every publish; it is a snapshot of free capacity, not a static capability. Resources also carry their own group headroom; `env_score` is **not published** and is never a ranking key — the queried tree computes it at query time from the sandbox's declared environment requirement.
 
@@ -870,12 +869,13 @@ into the executor tree's own run history (`data/history/`) instead of a fixed-ro
 sandbox receipt; the slot-state list is removed. The owner reads only verified,
 sandbox-filtered deltas over the network.
 
-### D26 The only capability is `ui` (decided 2026-12-10, owner-approved)
-`trees.json` carries one capability flag, `ui`. Owning, executing and serving the pool are
-always available; hosts differ only in environment facts (platforms, interpreters,
-dependencies, resources) published on the heartbeat. Nothing in the API, installer or
-scheduler branches on an owner/executor role, and the installer probes the fixed root and
-creates it (with bundled assets) when absent.
+### D26 No capability flags (decided 2026-12-10, owner-approved)
+There is no capability declaration and no capability registry entry that gates behaviour:
+owning, executing, pool serving and the desktop shell are the same application, and platform
+availability is discovered at the call site (a missing display yields an ordinary platform
+error). `trees.json` publishes only environment facts (platforms, interpreters, dependencies,
+resources) for scheduling queries. The installer probes the fixed root and creates it, with
+the bundled assets, when absent.
 
 ## 22. Decisions
 

@@ -44,15 +44,14 @@
 
 ### 1.2 能力清单
 
-| 能力 | 含义 | 典型取值 |
-| --- | --- | --- |
-| `ui` | 有桌面 shell | Windows/macOS=true；headless Linux=false |
+**没有能力开关。** 同一份应用可以创建/调度 sandbox、接收执行 capsule、提供 pool 准入、
+运行桌面壳；某个平台能不能跑某段代码，是在调用点实际尝试后得到的结果（没有显示器的
+Linux 抛普通平台错误），不是预声明的能力，也不是另一种运行状态。Linux 也可能有 UI、
+Windows 会话也可能没有桌面，树的代码与状态机不变，只是运行结果不同。
 
-**只有 `ui` 一个能力**。创建/调度 sandbox、接收执行 capsule、提供 pool 准入，对所有树
-一律可用，没有 `own`/`execute`/`serve-pool` 开关。平台、解释器、依赖、资源余量是环境
-事实（heartbeat 发布的 `platforms/interpreters/dependencies/resources`），由 `env_score`
-查询时回答，不是限制代码路径的能力。安装器探测固定根，缺失时创建默认结构并落内置资产
-（算子库种子、资产清单、解释器清单）。
+tree 注册表只发布环境事实：`platforms`、`interpreters`、`dependencies`、资源余量，
+供 `env_score` 查询；它们不 gate 代码路径。安装器探测固定根，缺失时创建默认结构并落
+内置资产（算子库种子、资产清单、解释器清单）。
 
 ### 1.3 与「两个实例」的区别
 
