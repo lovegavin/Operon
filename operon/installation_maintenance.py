@@ -122,48 +122,40 @@ def maintenance_active(root):
         api.CloseHandle(handle)
 
 def prune_versions(root=None):
-    """Remove version trees superseded by the installed one.
+    """Remove only half-installed staging directories.
 
-    An in-place upgrade cannot delete the release whose backend is still
-    serving the request, so Setup retries and finally keeps it. The next start
-    has nothing running from that tree, which makes it the safe point to
-    finish the cleanup the installer had to abandon.
+    Design 2.5 keeps every installed tree: a replaced tree becomes `retired`
+    but stays runnable and is never deleted by startup. Only `.install-*`
+    staging directories from a crashed install and `.prune-*` leftovers of the
+    old 5.x cleanup are removed here.
     """
     import shutil
     base = Path(root) if root is not None else installation_root()
     versions = base / 'versions'
-    marker = base / 'data' / 'installation.json'
-    if not marker.is_file():
-        marker = base / 'installation.json'
-    if not versions.is_dir() or not marker.is_file():
-        return []
-    try:
-        record = json.loads(marker.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return []
-    current = Path(str(record.get('current') or '')).name
-    if not current:
+    if not versions.is_dir():
         return []
     removed, kept = [], []
     for entry in sorted(versions.iterdir()):
-        if not entry.is_dir() or entry.name == current:
+        if not entry.is_dir():
             continue
-        if entry.name.startswith('.prune-'):
-            try:
-                shutil.rmtree(entry)
-                removed.append(entry.name)
-            except OSError:
-                kept.append(entry.name)
-            continue
-        scratch = entry.with_name('.prune-' + entry.name)
-        try:
-            entry.rename(scratch)
-        except OSError:
+        staged = entry.name.startswith('.install-')
+        leftover = entry.name.startswith('.prune-')
+        if not (staged or leftover):
             kept.append(entry.name)
             continue
+        target = entry
+        if staged:
+            scratch = entry.with_name('.prune-' + entry.name)
+            try:
+                entry.rename(scratch)
+                target = scratch
+            except OSError:
+                kept.append(entry.name)
+                continue
         try:
-            shutil.rmtree(scratch)
+            shutil.rmtree(target)
             removed.append(entry.name)
         except OSError:
             kept.append(entry.name)
     return removed
+

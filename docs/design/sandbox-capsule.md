@@ -133,11 +133,12 @@ identity (section 7.4); the directory name is only a human-readable index. Versi
 additive: install and upgrade add a tree and atomically switch `current`, and **no tree is
 deleted by an upgrade**. A retired tree stays on disk, remains runnable and can be
 re-activated by switching `current`; deletion happens only through an explicit
-`tree forget --delete` (section 14). Several trees may be installed side by side, but
-**at most one application instance runs on a host at a time**: the running tree holds the
-host run lease (`run/host.lease`) and publishes its endpoint in `run/<tree_fp>.json`
-(dynamic port); a second start fails with `host_instance_running`. A desktop shell, its
-MCP adapter and proxy execution all run inside that one instance, not beside it.
+`tree forget --delete` (section 14). Different trees may be installed and **run concurrently**: each running tree holds its
+own lease (`run/trees/<tree_fp>.lock`) and publishes its endpoint in `run/<tree_fp>.json`
+(dynamic port); only the same tree started twice fails with `tree_instance_running`.
+Install and upgrade never stop, touch or kill a running tree, and uninstall removes only
+the tree that invoked it. A desktop shell, its MCP adapter and proxy execution run
+inside one of those instances, one per tree.
 
 ### 4.5 One application on every platform
 

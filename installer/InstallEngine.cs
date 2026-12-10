@@ -350,9 +350,14 @@ internal sealed class InstallEngine
 
     // Updating never keeps an old version around: every connection is closed,
     // the shared pool is emptied, and the previous install is deleted first.
-    private void PrepareReplacement(string root, InstallReceipt? old, bool force, Action<string> report)
+    private void PrepareReplacement(string root, InstallReceipt? old, bool legacy, bool force, Action<string> report)
     {
         BackupReceipt(root);
+        if (!legacy)
+        {
+            // 2.5: a running tree keeps its files, endpoints and pool tasks.
+            return;
+        }
         report("正在断开旧版本的全部连接…");
         if (old is not null) DisconnectAgents(old.Profile);
         else DisconnectAgents(null, everything: true);
@@ -422,12 +427,16 @@ internal sealed class InstallEngine
         string? workspaceOrigin = null;
         try
         {
+            var previousTreeRelative = old?.Current;
             var hadPrevious = old is not null || LooksLikeOperonRoot(root) || HasManagedArtifacts(root);
+            // Design 2.5: installing or upgrading adds a tree; running trees are
+            // never stopped. Only a pre-6.0 root without a receipt must be quiesced
+            // while its legacy application files are migrated and swept.
+            var legacyRoot = old is null && hadPrevious;
             if (hadPrevious)
             {
-                Report("正在准备完整更新：断开连接、清空共享池并删除旧版本…", 1);
-                PrepareReplacement(root, old, options.ForceReinstall, ReportText);
-                old = null;
+                Report(legacyRoot ? "正在迁移旧版本…" : "正在登记新版本…", 1);
+                PrepareReplacement(root, old, legacyRoot, options.ForceReinstall, ReportText);
 
                 Fault("after-prepare");
             }
@@ -596,6 +605,8 @@ internal sealed class InstallEngine
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord); key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
             var allVersions = old?.Versions.ToList() ?? [];
+            if (old?.Current is { } lastTreeRelative && !allVersions.Contains(lastTreeRelative!))
+                allVersions.Add(lastTreeRelative);
             allVersions.Add(relative);
             var receipt = new InstallReceipt(InstallFiles.Owner, spec.Version, relative, resolvedProfile, allVersions, shortcuts, registrationKey, root);
             InstallFiles.AtomicJson(ReceiptPath(root), receipt); committed = true; DropReceiptBackup(root);
@@ -607,7 +618,7 @@ internal sealed class InstallEngine
             // Design 2.5: every install/update adds a tree and switches `current`.
             // The replaced tree becomes `retired`, stays runnable and is never
             // deleted here; only an explicit `tree forget --delete` removes it.
-            RegisterTree(root, relative, spec, installUuid, old?.Current);
+            RegisterTree(root, relative, spec, installUuid, previousTreeRelative);
             if (old is null)
                 try { RemoveLegacyApplicationFiles(root); }
                 catch (Exception error) { Log("Legacy layout cleanup: " + error.Message); }
@@ -913,7 +924,7 @@ internal sealed class InstallEngine
                 catch (Exception error)
                 {
                     Log("Tree retained: " + error.Message);
-                    TerminateManagedProcesses(root, strict: false);
+                    TerminateManagedProcesses(path, strict: false);
                     Thread.Sleep(500);
                 }
             }
@@ -1425,13 +1436,9 @@ internal sealed class InstallEngine
             if (ownsMarker) try { if (File.Exists(foreignUninstaller)) File.Delete(foreignUninstaller); } catch (Exception) { }
             return;
         }
-        // Installing into an existing directory replaces the previous product
-        // in place. Stop only processes owned by that installation, then remove
-        // its managed versions and shell integration. Profiles, workspace data
-        // and analysis results stay outside this deletion.
+        // Installing into an existing directory adds a tree in 2.5: running
+        // trees and their processes are left alone.
         DisconnectAgents(receipt.Profile);
-        var stopped = TerminateManagedProcesses(root, strict: false);
-        if (stopped > 0) Log($"Stopped {stopped} process(es) from the previous installation.");
         // Agents of a version without the maintenance gate can be respawned by
         // their client while we hold the directory; 5.1.17 simply logged and let
         // RemoveVersionTrees retry. Keep the diagnostic, never abort the update.

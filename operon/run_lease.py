@@ -1,9 +1,8 @@
-"""Host run lease: at most one application instance per fixed root.
+"""Per-tree run lease: one process per installed tree, trees run concurrently.
 
-The lease is an OS advisory lock on ``<fixed root>/run/host.lease``. It is held
-for the lifetime of the serving process, so a crashed instance releases it
-automatically. Multiple trees may be installed and retained; only one of them
-may hold the lease at a time.
+The lock lives at ``<fixed root>/run/trees/<tree_fp>.lock``. Different trees
+may serve at the same time; only the same tree twice is refused. Install and
+upgrade add trees without touching running ones, so no host-wide lock exists.
 """
 
 import errno
@@ -11,48 +10,41 @@ import json
 import os
 import time
 
-LEASE_FILE = "host.lease"
 
-
-class HostInstanceRunning(Exception):
-    code = "host_instance_running"
-
-
-def _root(root):
-    return os.path.abspath(str(root))
+class TreeInstanceRunning(Exception):
+    code = "tree_instance_running"
 
 
 def _run_dir(root):
-    path = os.path.join(_root(root), "run")
+    path = os.path.join(os.path.abspath(str(root)), "run", "trees")
     os.makedirs(path, exist_ok=True)
     return path
 
 
-def lease_path(root):
-    return os.path.join(_run_dir(root), LEASE_FILE)
+def lease_path(root, tree_fp):
+    safe = "".join(ch for ch in str(tree_fp) if ch.isalnum() or ch in "-_.")
+    if not safe:
+        raise ValueError("tree_fp is required")
+    return os.path.join(_run_dir(root), safe + ".lock")
 
 
-def read_lease(root):
-    path = lease_path(root)
+def read_lease(root, tree_fp):
     try:
-        with open(path, encoding="utf-8") as handle:
+        with open(lease_path(root, tree_fp), encoding="utf-8") as handle:
             return json.load(handle)
     except (OSError, ValueError):
         return None
 
 
-class HostLease:
-    """Advisory exclusive lock; re-entrant release is safe."""
-
-    def __init__(self, root, tree_fp=None):
-        self.root = _root(root)
-        self.tree_fp = tree_fp
+class TreeLease:
+    def __init__(self, root, tree_fp):
+        self.root = os.path.abspath(str(root))
+        self.tree_fp = str(tree_fp)
         self._file = None
         self._pid = os.getpid()
 
     def acquire(self):
-        path = lease_path(self.root)
-        handle = open(path, "a+", encoding="utf-8")
+        handle = open(lease_path(self.root, self.tree_fp), "a+", encoding="utf-8")
         try:
             if os.name == "nt":
                 import msvcrt
@@ -66,19 +58,17 @@ class HostLease:
                     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError as error:
                     if error.errno in (errno.EACCES, errno.EAGAIN):
-                        raise HostInstanceRunning(
-                            "another Operon application instance already runs on this host"
-                        ) from error
+                        raise TreeInstanceRunning(
+                            f"tree {self.tree_fp} already runs on this host") from error
                     raise
         except Exception:
             handle.close()
             raise
         handle.seek(0)
         handle.truncate()
-        json.dump(
-            {"schema": "operon-host-lease/1", "pid": self._pid,
-             "tree_fp": self.tree_fp, "acquired_at": time.time()},
-            handle, sort_keys=True)
+        json.dump({"schema": "operon-tree-lease/1", "pid": self._pid,
+                   "tree_fp": self.tree_fp, "acquired_at": time.time()},
+                  handle, sort_keys=True)
         handle.flush()
         os.fsync(handle.fileno())
         self._file = handle
@@ -108,5 +98,5 @@ class HostLease:
         self.release()
 
 
-def acquire(root, tree_fp=None):
-    return HostLease(root, tree_fp).acquire()
+def acquire(root, tree_fp):
+    return TreeLease(root, tree_fp).acquire()
