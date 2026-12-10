@@ -1,5 +1,8 @@
 # Sandbox and Capsule Runtime Test Specification
 
+> 派生来源：docs/OPERON_TECH_REPORT.md §4–§7（信道/胶囊/执行器/回执）。
+> 规范优先级：协议 > 设计主体 > 本测试规范 > 技术报告。
+
 | Field | Value |
 | --- | --- |
 | Status | Draft for design review; specification only, no results |

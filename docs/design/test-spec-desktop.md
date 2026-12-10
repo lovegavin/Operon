@@ -1,5 +1,8 @@
 # Desktop, Installation and Platform-Surface Test Specification — Operon 6.0.0
 
+> 派生来源：docs/OPERON_TECH_REPORT.md §2（可执行面）、§3（安装）、§10（远端）、§11（权限矩阵）。
+> 规范优先级：协议 > 设计主体 > 本测试规范 > 技术报告。
+
 Status: **specification only**; case status is exactly `passed | failed | blocked | not_run`. No case in this document has been executed; nothing here is
 evidence of a passing build. Results, once produced, belong in a separate run report.
 
