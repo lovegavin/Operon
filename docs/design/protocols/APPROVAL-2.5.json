@@ -6,8 +6,8 @@
   "decision": "approved",
   "decisions": {
     "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4; M5 (remote execution) is a 6.1.0 increment.",
-    "D19": "multi-tree fixed root: each install/upgrade adds versions/<version>-<tree_fp>; upgrades never delete old trees (retired, runnable, forget --delete is explicit); uninstall removes only the tree that calls it; trees run concurrently and only the same tree twice is refused (per-tree lease)",
-    "D20": "owner/executor split: the executor tree writes its own signed event log; the owner merges deltas over the executor's network, filters by origin and keeps per-sandbox history; env score is a query against the sandbox requirement; compute score is the momentary free-capacity headroom; pool is a lazy admission service, not code"
+    "D19": "multi-tree fixed root: versions/<version>-<tree_fp>, trees.json registers every tree; install/upgrade add a tree, retire the replaced current and never delete it; uninstall removes only the tree it was invoked from; tree forget --delete removes one tree explicitly; several trees may run concurrently, each publishing run/<tree_fp>.json",
+    "D20": "owner/executor split: the executor's tree alone reads/writes its receipt file; the owner verifies the executor's signed receipt_delta stream, filters by origin and keeps its own history; env_score is a query-time answer; compute_score is momentary headroom; the pool is admission-only and pool logs/state are readable by every tree of the same fixed root"
   },
   "design_sha256": "bacdc3ffa692cb170a395286e82f2154211a5b0c9f6cabdcba291f9132df833b",
   "protocols": {
