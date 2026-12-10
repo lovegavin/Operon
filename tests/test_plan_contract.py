@@ -1,6 +1,6 @@
 """Milestone table contract: six fields, M0..M5, resolvable gates.
 
-`HANDOVER-2026-12-10.md` §4.1 is the milestone contract; this test parses it like a fresh
+`docs/archive/HANDOVER-2026-12-10.md` §4.1 is the milestone contract; this test parses it like a fresh
 agent would and fails when a field, the M0 row, or a gate reference cannot be resolved to a
 file/case in this tree.
 """
@@ -10,9 +10,9 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HANDOVER = ROOT / "docs" / "coverage" / "HANDOVER-2026-12-10.md"
-DESKTOP = ROOT / "docs" / "design" / "test-spec-desktop.md"
-SANDBOX = ROOT / "docs" / "design" / "test-spec-sandbox.md"
+HANDOVER = ROOT / "docs" / "archive" / "HANDOVER-2026-12-10.md"
+DESKTOP = ROOT / "docs" / "archive" / "test-spec-desktop.md"
+SANDBOX = ROOT / "docs" / "archive" / "test-spec-sandbox.md"
 
 TEST_NODE = re.compile(r"(tests/[\w/]+\.py)(?:::([\w\[\]\-]+))?")
 CASE_ID = re.compile(r"TC-DSK-(\d+)|SBX-(\d+)")

@@ -4,7 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md")), ROOT / "AGENTS.md"]
+DOCS = [path for path in sorted((ROOT / "docs").rglob("*.md"))
+        if "archive" not in path.parts]  # archived pages are frozen; old links may dangle
+FILES = [ROOT / "README.md", *DOCS, ROOT / "AGENTS.md"]
 
 
 def prose(path):

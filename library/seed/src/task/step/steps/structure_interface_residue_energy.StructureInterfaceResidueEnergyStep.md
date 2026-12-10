@@ -29,7 +29,7 @@ or statistical assumptions for a particular dataset.
 
 Declared Python requirements: `openmm==8.1.1`, `numpy==1.26.4`. Prepare them explicitly in the selected execution environment; registration and application startup do not install them.
 
-This operator executes in the dedicated `openmm81` interpreter; see docs/large_resources.md for resolution and overrides.
+This operator executes in the dedicated `openmm81` interpreter; see `docs/installation.md` (dedicated interpreters) for resolution and overrides.
 
 ## Limitations
 

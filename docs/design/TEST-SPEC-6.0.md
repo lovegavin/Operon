@@ -136,7 +136,7 @@
 
 ## 4. CF-1…CF-22 验收用例表
 
-编号的唯一来源是 6.0 设计 guard map（原 `docs/design/test-spec-sandbox.md` §7.6，该页已随 5.x 文档清理移除，见 git 历史）；本表是 6.0 的
+编号的唯一来源是 6.0 设计 guard map（原 `docs/archive/test-spec-sandbox.md` §7.6（2026-12-11 归档））；本表是 6.0 的
 验收落点：每个 CF 必须在 §3 有同名用例并在测试里可追溯，缺 fixture 的记 `not_run`，不得记为 PASS。
 
 | CF | 名称（guard） | 6.0 验收用例 / 落点 | 里程碑 |

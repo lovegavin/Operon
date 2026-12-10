@@ -255,10 +255,9 @@ Open saved PNG/PDF/SVG figures from run history or configured specialist viewers
 SSH connections reuse a registered server; installation is explicit maintenance.
 Computation, memory admission and streaming remain on the execution host.
 
-For supported scope, acceptance procedures and remaining roadmap work, read
-  docs/OPERON_3_TEST_ACCEPTANCE.md
-  docs/V3_IMPLEMENTATION.md
-  docs/rebranding.md
+For supported scope and the technical report, read
+  docs/README.md
+  docs/OPERON_TECH_REPORT.md
 The release page records the validation completed for this exact build.
 """, encoding='utf-8')
     audit = audit_files((p for p in destination.rglob('*') if p.is_file()

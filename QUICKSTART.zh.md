@@ -1,9 +1,8 @@
 # 快速开始
 
-本文件仅为发布产物与旧链接保留的指针。
+本文件只是指针，保留给发布产物与旧链接，不是完整指南。
 
-安装：`python -m pip install . ./library`；随后阅读
-[docs/quickstart.md](docs/quickstart.md) 完成第一个真实工作流，或从
-[docs/README.md](docs/README.md) 进入文档索引。
+安装：`python -m pip install . ./library`；随后阅读文档索引 `docs/README.md`
+与首个真实工作流指南 `docs/quickstart.md`。
 
-English quick start: [QUICKSTART.md](QUICKSTART.md)。
+English pointer: `QUICKSTART.md`.

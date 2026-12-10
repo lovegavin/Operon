@@ -344,7 +344,7 @@ capsule 不存自身期望哈希、不含回执区、不含 SDK：SDK 在 slot �
 | `step_sha256` | 单个 step 声明的输出 | receipt `output_sha256` | 恢复 |
 
 **plan tree 成员（以 CAPSULE-MANIFEST-v1 §1 为准）**：`manifest.json`、`graph.json`、`inputs/**`、`operators/**`、
-`environment.lock.json`、`params/**`——整棵树、不按字段排除；按 2.6 修订后的 CAPSULE-MANIFEST-v1 §7（DESIGN-DECISIONS §14 第 13 项），`manifest.json` 不再含 `capsule:{created_by, created_at, tool_version}` 段：`created_by`/`created_at` 记在 `identity.json`，`tool_version` 记在构建记录 `<workspace>/.studio/capsules/<id>/build.json`（纯信息、不进摘要、不承担身份），schema 校验不要求该段；`smoke.py` 归外部冒烟、不属于 plan tree（要纳入须先改协议 §1）；按
+`environment.lock.json`、`params/**`——整棵树、不按字段排除；按 2.6 修订后的 CAPSULE-MANIFEST-v1 §7（本报告 §14 第 13 项），`manifest.json` 不再含 `capsule:{created_by, created_at, tool_version}` 段：`created_by`/`created_at` 记在 `identity.json`，`tool_version` 记在构建记录 `<workspace>/.studio/capsules/<id>/build.json`（纯信息、不进摘要、不承担身份），schema 校验不要求该段；`smoke.py` 归外部冒烟、不属于 plan tree（要纳入须先改协议 §1）；按
 CAPSULE-MANIFEST-v1 §6 的摘要：`H("CAPSULE-MANIFEST-v1\n" ‖ ...)`，entries **按 path 字节序**排序，每条 `path\0type\0mode\0sha256(content)\n`（`type∈{f,d}`，`mode∈{0644,0755,0755d}`，目录条目 `d:<count>`）；小写排序只用于碰撞检测（`paths.py:check_collisions` 一致），`plan_sha256` 的定义权归该协议 §6。
 **排除**任何时间戳与日志（manifest 的易变字段在构建期就不进入被摘要的字节，见上）。因此 `plan_sha256`
 不含构建时间、构建者与工具版本：升级后重建、换账户重建，`capsule_id` 不变（A6 的根因是这条规则此前缺位，
@@ -354,7 +354,7 @@ CAPSULE-MANIFEST-v1 §6 的摘要：`H("CAPSULE-MANIFEST-v1\n" ‖ ...)`，entri
 打开 capsule 执行前、每个 step 前（重算 `operators/<pkg>`、`params/<step>`、`inputs/<step>` 与
 lock 内容的 plan 摘要）、`import_capsule` / `capsule.return` 之后。不匹配 →
 `capsule_identity_mismatch`；返回的 capsule 与发送方记录的 plan 摘要不同 →
-`capsule_content_violation` 并隔离为不可信；identity 缺失或不可解析 → `capsule_untrusted`（2.6 前暂用 `capsule_identity_mismatch`，与 DESIGN-DECISIONS §14 同源）。
+`capsule_content_violation` 并隔离为不可信；identity 缺失或不可解析 → `capsule_untrusted`（2.6 前暂用 `capsule_identity_mismatch`，与本报告 §14 同源）。
 
 `identity.json` 位于 `<workspace>/.studio/capsules/<capsule_id>/`：
 `{schema:"capsule-identity/1", capsule_id, plan_sha256, archive_sha256, size, created_at,
@@ -363,7 +363,7 @@ created_by, trust:"built-local"|"imported"|"returned", slot_abi}`；导入或返
 
 **identity 合并单调**：信任等级 `built-local=2 > imported=1 > returned=0`，写入取 `min(旧, 新)`（只降不升），
 已存在记录永远不回 `built-local`；`import_capsule` 先写 identity（staging + rename）再发布 capsule。校验函数分工：`verify_capsule_content(capsule_dir)` 只算内容摘要（不要求 identity，供 staging 导入与新建胶囊用）；`verify_capsule(capsule_dir, require_identity=True)` 才读 identity 判定身份，正常执行、回执与复用一律用它，仅导入途中允许 `require_identity=False`。identity 缺失或
-schema 不符 → `capsule_untrusted`（2.6 前暂用 `capsule_identity_mismatch`，列入 DESIGN-DECISIONS §14）。
+schema 不符 → `capsule_untrusted`（2.6 前暂用 `capsule_identity_mismatch`，列入本报告 §14）。
 
 **输入迁移**：对冻结图中每个 Reader 输入，按用户选定一次的 input root 解析路径，把文件或目录
 复制进 `inputs/<node>/`；符号链接按内容解析。复制时计算 sha256 并写 `inputs.json`
@@ -921,7 +921,7 @@ CF-1…CF-22 是本文档与两份 test-spec 唯一的编号，历史测试规�
 | D26 | 无能力声明、无能力开关；平台可用性在调用点发现；`trees.json` 只发布调度用环境事实 |
 | D27 | 术语与准入顺序：依赖=Python 包、资源=业务数据、计算资源=硬件；评分只算 `compute_score`；槽→依赖→资源→计算依次检查；缺项只能到指定代理的安装根准备 |
 
-> D28–D49 的逐条裁决（证据、落点、是否重签）见 `DESIGN-DECISIONS-2026-12-10.md`。
+> D28–D49 的逐条裁决（证据、落点、是否重签）见本报告 §2.15–§2.17（`DESIGN-DECISIONS-2026-12-10.md` 已按 §4.5 删除，git 历史可查）。
 
 #### 2.16 实现差距（文档与代码的已知距离）
 

@@ -54,7 +54,7 @@ reporting an exit timeout; an `installing` dependency entry alone does not locat
 the blocked operation.
 Vina's Python bindings require Linux/macOS; its separate Windows command-line
 executable does not provide those bindings. See the
-[upstream installation guide](https://autodock-vina.readthedocs.io/en/latest/installation.html).
+upstream installation guide.
 
 PDBFixer is built from a checksum-pinned official source release because it does
 not publish a PyPI wheel. Before building the complete runtime, run
@@ -164,8 +164,8 @@ access; the bundled lock records the exact result.
 A failed runtime build never produces a completion receipt or silently omits a
 Reader. The dependency manager reports unavailable or incompatible libraries.
 
-Sources: [standalone Python used by uv](https://docs.astral.sh/uv/concepts/python-versions/)
-and [Microsoft WebView2 distribution](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution).
+Sources: standalone Python used by uv
+and Microsoft WebView2 distribution.
 
 ## Source and existing environments
 
@@ -234,7 +234,7 @@ incompatible Python version or make conflicting requirements compatible.
 Use an isolated environment when another project already imposes conflicting
 requirements. If an install still fails, keep the command, Python version and
 final conflict error. Do not work around unresolved dependencies with `--no-deps`.
-See the [pip resolver documentation](https://pip.pypa.io/en/stable/topics/dependency-resolution/).
+See the pip resolver documentation.
 
 ## Updating the constraints
 

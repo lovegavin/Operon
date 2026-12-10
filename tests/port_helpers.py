@@ -6,7 +6,7 @@ tests passed the same data through a path parameter, which the port rule retires
 and FASTA ports, FileArtifact for file ports), registers them on the context and
 runs the real runner, so the operator sees the port it now declares.
 
-The map below is generated from docs/design/port_contract_inventory.md by
+The map below is generated from docs/archive/port-contract-inventory.md by
 scripts/gen_port_helpers.py (same table the registry checks use).
 """
 from __future__ import annotations

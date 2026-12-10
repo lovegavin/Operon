@@ -27,7 +27,7 @@ or statistical assumptions for a particular dataset.
 
 ## Runtime environment
 
-This operator executes in the dedicated `boltz` interpreter; see docs/large_resources.md for resolution and overrides.
+This operator executes in the dedicated `boltz` interpreter; see `docs/installation.md` (dedicated interpreters) for resolution and overrides.
 
 ## Limitations
 

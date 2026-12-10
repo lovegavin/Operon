@@ -23,7 +23,7 @@ def render(source, cls, declaration, module_doc=None):
     count = declaration.get('inputs_arity', 0)
     memory = ', '.join(declaration.get('resources', {}).get('memory_modes', ['full']))
     environment = declaration.get('resources', {}).get('environment')
-    environment = ('This operator executes in the dedicated `' + environment + '` interpreter; see docs/large_resources.md for resolution and overrides.'
+    environment = ('This operator executes in the dedicated `' + environment + '` interpreter; see `docs/installation.md` (dedicated interpreters) for resolution and overrides.'
                    if environment else 'Runs in the shared Operon interpreter.')
     requirements = declaration.get('dependencies', [])
     if requirements:

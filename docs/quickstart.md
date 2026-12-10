@@ -12,7 +12,7 @@ same flow with more detail.
 
 ## 1. Choose your installation
 
-Open [GitHub Releases](https://github.com/lovegavin/Operon/releases/latest) and
+Open GitHub Releases and
 choose the application release, not a separately versioned library release.
 
 | You want to… | Download / entry point |
@@ -183,7 +183,7 @@ See `agent guide` and `third-party HTTP API tutorial`.
 | A different Operon version owns the pool | Finish its tasks and close its clients before switching versions. |
 | Task fails | Open **Run logs**, or use `jobs logs JOB_ID`; retain the task ID and log when reporting the problem. |
 
-Report reproducible problems through [GitHub Issues](https://github.com/lovegavin/Operon/issues),
+Report reproducible problems through GitHub Issues,
 including the application version, execution OS and relevant logs. Do not attach
 credentials or private research data. Operon is licensed under
 `Apache-2.0`; bundled/external third-party components keep their own licenses.

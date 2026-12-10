@@ -2,7 +2,7 @@
 
 Reads every operator sidecar and its step module, classifies each ``*_path``
 parameter by role (data, tool, weights, resource, output), and writes
-``docs/design/port_contract_inventory.md``.  The document freezes the counts
+``docs/archive/port-contract-inventory.md``.  The document freezes the counts
 and name lists the registry checks are derived from; regenerate it instead of
 editing it by hand.
 
@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STEPS = ROOT / "library" / "seed" / "src" / "task" / "step" / "steps"
-DEFAULT_OUT = ROOT / "docs" / "design" / "port_contract_inventory.md"
+DEFAULT_OUT = ROOT / "docs" / "archive" / "port-contract-inventory.md"
 
 # Path parameters that name an external executable or its runner script.
 TOOL = {
@@ -190,7 +190,7 @@ def main() -> int:
     add("# Port contract inventory (application 5.8.2, library 1.2.1)")
     add("")
     add("Frozen inventory behind the 5.8.2 port rule. The rule itself is recorded in")
-    add("`HANDOVER-2026-11-25.md`: ports carry only `form` or `file_artifact`, and an")
+    add("`docs/archive/HANDOVER-2026-12-10.md`: ports carry only `form` or `file_artifact`, and an")
     add("operator must not transport run data through a bare path parameter. Tool,")
     add("weights, resource and output paths stay as parameters and are annotated with a")
     add("role instead of being rejected.")

@@ -9,6 +9,15 @@ import tomllib
 import zipfile
 
 
+def _acceptance(root, relative):
+    """Resolve a release input that may live in docs/ or docs/archive/."""
+    path = root / relative
+    if path.is_file():
+        return path
+    archived = root / "docs" / "archive" / Path(relative).name
+    return archived if archived.is_file() else path
+
+
 def digest(path):
     with Path(path).open('rb') as source:
         return hashlib.file_digest(source, 'sha256').hexdigest()
@@ -24,7 +33,7 @@ def package_candidate(root, setup, output, *, label, evidence=(), instructions=N
     if not instructions:
         required += ('docs/OPERON_3_TEST_ACCEPTANCE.md', 'docs/OPERON_3_TEST_INSTRUCTIONS_ZH.md')
     for relative in required:
-        if not (root / relative).is_file():
+        if not _acceptance(root, relative).is_file():
             raise ValueError('Missing acceptance material: ' + relative)
     expected = setup.with_suffix('.exe.sha256').read_text(encoding='utf-8').split()[0]
     if digest(setup) != expected:
@@ -47,11 +56,16 @@ def package_candidate(root, setup, output, *, label, evidence=(), instructions=N
         if helper.is_file():
             (bundle / 'scripts/acceptance').mkdir()
             shutil.copy2(helper, bundle / 'scripts/acceptance' / helper.name)
-        instruction_path = Path(instructions).resolve() if instructions else root / 'docs/OPERON_3_TEST_INSTRUCTIONS_ZH.md'
+        instruction_path = Path(instructions).resolve() if instructions else _acceptance(root, 'docs/OPERON_3_TEST_INSTRUCTIONS_ZH.md')
         instruction_text = instruction_path.read_text(encoding='utf-8')
         if instructions and version not in instruction_text:
             raise ValueError('Candidate instructions must identify the actual application version')
         instruction_text = instruction_text.replace('同包 `OPERON_3_TEST_ACCEPTANCE.md`', '同包 `docs/OPERON_3_TEST_ACCEPTANCE.md`')
+        if not instructions:
+            for name in ('OPERON_3_TEST_ACCEPTANCE.md', 'OPERON_3_TEST_INSTRUCTIONS_ZH.md'):
+                source = _acceptance(root, 'docs/' + name)
+                if source.is_file() and source.parent.name == 'archive':
+                    shutil.copy2(source, bundle / 'docs' / name)
         (bundle / 'FORWARD_TO_TESTER.txt').write_text(instruction_text, encoding='utf-8')
         (bundle / 'START_HERE.txt').write_text(
             f'Operon {version} {label} test candidate\n\n'

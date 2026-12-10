@@ -5,7 +5,7 @@
 用自然语言描述分析意图；智能体从已校验算子中组合流程，Operon 在运行前完成检查，
 同一引擎记录每个结果的来源。上下文只进入当前步骤，不进入整个算子目录。
 
-[English](README.md) · [English quick start](QUICKSTART.md) · [中文快速开始](QUICKSTART.zh.md) · [文档](docs/README.md) · [发布记录](https://github.com/lovegavin/Operon/releases) · [许可证](LICENSE)
+`README.md` · `QUICKSTART.md` · `QUICKSTART.zh.md` · `docs/README.md` · 发布记录 · `LICENSE`
 
 ---
 
@@ -102,7 +102,7 @@ python scripts/check_protocol_status.py   # 输出 PASS protocol status 2.5
 | `library/seed/` | 生成库：注册表索引、算子文档、路线模板与包清单。 |
 | `frontend/` | React 19 + Vite 画布界面。 |
 | `desktop/`、`installer/` | Windows 桌面宿主与安装程序。 |
-| `docs/` | 文档，从 [docs/README.md](docs/README.md) 开始。 |
+| `docs/` | 文档，从 `docs/README.md` 开始。 |
 | `examples/` | 协议 v3 示例与示例工作流。 |
 | `tests/`、`scripts/` | 测试套件、构建与发布工具。 |
 
@@ -131,11 +131,11 @@ python scripts/build_operator_docs.py        # 重新生成算子文档
 ## 状态
 
 Operon 以验收证据而非宣传口径发布：测试标准、验收审计与当前交接记录都列在
-[docs/README.md](docs/README.md)。数量、平台支持与覆盖率随版本和所安装的库变化；
+`docs/README.md`。数量、平台支持与覆盖率随版本和所安装的库变化；
 `operon registry check` 与 `operon capabilities` 才是当前环境的真实结果。
 
 ## 开源
 
-Operon 以 [Apache License 2.0](LICENSE) 发布，Copyright 2026 Haojian Li。分发时保留
-`LICENSE` 与 `NOTICE`，并阅读 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。欢迎贡献，
-见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+Operon 以 `LICENSE` 发布，Copyright 2026 Haojian Li。分发时保留
+`LICENSE` 与 `NOTICE`，并阅读 `THIRD_PARTY_NOTICES`。欢迎贡献，
+见 `CONTRIBUTING.md`。

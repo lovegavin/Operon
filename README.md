@@ -146,7 +146,7 @@ application fix never silently rewrites the seed.
 
 Operon releases with acceptance evidence rather than claims here; the test
 standard, the acceptance audit and the current handover are listed in
-[docs/README.md](docs/README.md). Counts, platform support and coverage vary by
+docs/README.md. Counts, platform support and coverage vary by
 release and by the library installed; `operon registry check` and `operon
 capabilities` report the truth for your tree.
 

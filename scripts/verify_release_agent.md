@@ -28,7 +28,7 @@ Lite/Full release reports remain historical; current Setup includes its runtime.
 ```
 
 Pass `--version 3.0.0` explicitly; the script retains a historical default. The
-complete Setup checklist is in [Operon 3.0 acceptance](../docs/OPERON_3_TEST_ACCEPTANCE.md).
+complete Setup checklist is in `docs/archive/OPERON_3_TEST_ACCEPTANCE.md`.
 
 The backend phase exercises real MCP stdio discovery and permission rejection,
 workflow preparation/save/version conflicts, a managed CSV → PCA + statistics →
