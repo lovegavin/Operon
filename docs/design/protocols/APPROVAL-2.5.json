@@ -9,7 +9,7 @@
     "D19": "multi-tree fixed root: each install/upgrade adds versions/<version>-<tree_fp>; upgrades never delete old trees (retired, runnable, forget --delete is explicit); uninstall removes only the tree that calls it; trees run concurrently and only the same tree twice is refused (per-tree lease)",
     "D20": "owner/executor split: the executor tree writes its own signed event log; the owner merges deltas over the executor's network, filters by origin and keeps per-sandbox history; env score is a query against the sandbox requirement; compute score is the momentary free-capacity headroom; pool is a lazy admission service, not code"
   },
-  "design_sha256": "98a2b5f66a9e1d1c1e6f7d7715346e278305a28955edef6e9d199cdcbf8f1bf6",
+  "design_sha256": "bacdc3ffa692cb170a395286e82f2154211a5b0c9f6cabdcba291f9132df833b",
   "protocols": {
     "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
     "CAPSULE-MANIFEST-v1.md": "3a023059cc1a39b5e82abffc0a4175ffb5645a95ee633d736c34dba80f38d868",
@@ -17,7 +17,7 @@
     "REMOTE-CAPSULE-v1.md": "42a54d3bf49d22b3741a32631372ebff66473806d7253b2f287d473ce1315ca6",
     "SLOT-ABI-v1.md": "9183f803b87c031fc55b83fb912bef10728e670d460306818df91d0651a5f978"
   },
-  "recorded_at": "2026-12-10T15:45:38+08:00",
+  "recorded_at": "2026-12-10T15:47:41+08:00",
   "revision": "2.5",
   "revision_note": "Revision 2.5 is substantive: tree_fp naming, multi-tree fixed root, uninstall scoped to the calling tree, historical run receipts owned by the executor tree, headroom-only selection.",
   "schema": "operon.protocol-approval/1"
