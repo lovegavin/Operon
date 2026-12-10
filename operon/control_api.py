@@ -1234,6 +1234,36 @@ def mount_control(app, application, bridge):
                                 status_code=status)
         return {'forgotten': tree_fp, 'deleted': delete, 'record': entry}
 
+    @app.get('/api/v1/pool/status')
+    def pool_status(request: Request):
+        authorize(request, 'read')
+        from . import pool_client
+        try:
+            return pool_client.call(str(_fixed_root()), 'status')
+        except pool_client.BrokerError as exc:
+            return JSONResponse({'code': exc.code, 'message': str(exc)}, status_code=503)
+
+    @app.post('/api/v1/pool/query')
+    def pool_query(request: Request, payload: dict):
+        authorize(request, 'read')
+        from . import pool_client
+        try:
+            return pool_client.call(str(_fixed_root()), 'query',
+                                    requirements=payload or {})
+        except pool_client.BrokerError as exc:
+            return JSONResponse({'code': exc.code, 'message': str(exc)}, status_code=503)
+
+    @app.post('/api/v1/pool/admit')
+    def pool_admit(request: Request, payload: dict):
+        authorize(request, 'edit')
+        from . import pool_client
+        try:
+            return pool_client.call(str(_fixed_root()), 'admit',
+                                    asset=payload.get('asset') or {})
+        except pool_client.BrokerError as exc:
+            status = 422 if exc.code == 'pool_invalid_request' else 503
+            return JSONResponse({'code': exc.code, 'message': str(exc)}, status_code=status)
+
     @app.post('/api/v1/receipts/delta')
     def receipts_delta(request: Request, payload: dict):
         authorize(request, 'run')

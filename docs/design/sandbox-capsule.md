@@ -385,6 +385,7 @@ owner itself is a valid candidate. A submit carries `executor_tree_fp` and an op
 
 The pool (section 13.1) is an admission service only: it validates capsules, schedules
 downloads and extraction *through the executor*, allocates slots/queues and answers status.
+Pool state is written by one broker process per fixed root (D21, `operon/pool_broker.py`); trees call `/api/v1/pool/{status,query,admit}` and never write `pool/` directly.
 It never executes tasks and its own interpreter runs only management logic.
 
 ## 8. Input migration
@@ -876,5 +877,13 @@ sandbox-filtered deltas over the network.
   executor signature and filtering by `origin`. `env_score` is a query-time answer to the
   sandbox's environment requirement; `compute_score` is derived from the published headroom
 sample (free cpu/mem/concurrency at publish time, never a static node count);
-  capabilities. The pool is lazy and triggered only by application tasks (section 13.1);
-  it never executes tasks.
+  capabilities are still checked before submit. The pool is lazy and triggered only by
+  application tasks (section 13.1); it never executes tasks.
+
+- D21 Pool broker (decided 2.5, owner-approved 2026-12-10): one broker process per fixed root is
+  the only writer of `pool/` (index, leases, logs). It is started on demand by any tree, holds a
+  single-instance lock and serves `status`, `query`, `admit`, `lease`, `release` and `gc` over a
+  local socket; trees reach it through `/api/v1/pool/*`. Admission is idempotent per content
+  digest, leases keep in-use assets from GC, and a query answers whether an operator,
+  dependency or resource is usable in this fixed root (returning the missing entries). The
+  broker never executes tasks.

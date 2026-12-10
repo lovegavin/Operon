@@ -14,7 +14,7 @@ finding, not a defect in the specification.
 
 **Testing rule: platform interfaces only.** Cases create, run and read state through the desktop platform API/MCP; hand-editing production state is a fault-injection only.
 
-This specification defines **123** cases: **114** functional and contract cases plus the **9** end-to-end cases TC-DSK-330–338. Any earlier text that quotes 114 describes the pre-E2E subset; 123 is the committed row count.
+This specification defines **126** cases: **117** functional and contract cases plus the **9** end-to-end cases TC-DSK-330–338. Any earlier text that quotes 114 describes the pre-E2E subset; 126 is the committed row count.
 
 ## 0. Reading conventions and unresolved conflicts
 
@@ -439,13 +439,21 @@ this suite.
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TC-DSK-330 | C-DSK-24 | L4 | 5.13.x installed; 6.0.0 release asset published | update via `GET /api/v1/updates/check` + `POST /api/v1/updates/apply`; compare `current` | update reaches 6.0.0 in a new tree; the previous tree is `retired` and kept; stable data intact | version + tree listing | E2E 更新 | `not_run` — 未实现驱动；手工经平台接口执行更新并记录命令与输出 |
-| TC-DSK-331 | C-DSK-24 | L4 | 6.0.0 installed; a local recording HTTP proxy; empty `no_proxy`; a known-good previous proxy config | 1) `GET /api/v1/settings/network` and save the previous values; 2) `PUT` the recording proxy as `http_proxy`/`https_proxy` and `GET` it back; 3) restart and `GET` again; 4) run one platform download through `POST /api/v1/jobs` and read the recording proxy's access log; 5) `PUT` the saved previous values, `GET` them, and run a second download; 6) compare the proxy log and the server log | proxy persists across restart; the first download appears in the proxy access log as a `CONNECT`/absolute-URI `GET`; after restore `GET` equals the saved values; the second download succeeds through the restored path, the proxy log gains no platform entry, and the server log has no `DIRECT` fallback (`the proxy declined the request; retrying without it`) | settings JSON before/after, restart log, proxy access log, server log, download receipts | 配置代理 | `not_run` — 未实现驱动；手工经平台接口设置/恢复代理并记录命令与输出 |
-| TC-DSK-332 | C-DSK-24 | L4 | proxy reachable | install one operator library from the asset manifest through `POST /api/v1/libraries/install`; run a 1-operator workflow | library installs from signed manifest, workflow runs | receipt, run result | 安装算子库 | `not_run` — 未实现驱动；手工经平台接口装库并跑一算子，记录命令与输出 |
-| TC-DSK-333 | C-DSK-24 | L4 | app running with token | connect one MCP client with `mcp --allow-run --allow-plugins`, call one tool | tool returns without capability error | client transcript | 链接 MCP | `not_run` — 未实现驱动；手工 `mcp --allow-run --allow-plugins` 会话并记录 transcript |
-| TC-DSK-334 | C-DSK-24 | L4 | licai-srv reachable | register the remote server with `POST /api/v1/remotes` (url + token); `GET /api/v1/remotes` | server connected and listed in the remotes response; no local execution | remotes JSON | 链接服务器; `operon/control_api.py:557-562` | `not_run` — 未实现驱动；手工注册远端并记录命令与输出 |
-| TC-DSK-335 | C-DSK-24 | L4 | 11 local + 20 remote environments defined | prepare each through the platform API; compare counts | 31 environments ready (11 local / 20 remote) | prepare receipts | 双端环境备齐 | `not_run` — 未实现驱动；手工经平台接口准备 31 个环境并记录命令与输出 |
-| TC-DSK-336 | C-DSK-24 | L4 | ≥5GB file available | link-mode import, sha256 first/last 1 MiB, then run | no silent copy; digest matches; run reads the link | link receipt, digests | ≥5GB 轻测后 link | `not_run` — 未实现驱动；手工 link 模式导入并记录命令与输出 |
-| TC-DSK-337 | C-DSK-24 | L4 | both ends ready | run one real graph locally and the same graph remotely; collect results | both complete with equal outputs | run receipts | 双端真实任务 | `not_run` — 未实现驱动；手工在本地与远端各跑一次并记录命令与输出 |
+| TC-DSK-331 | C-DSK-24 | L4 | 6.0.0 installed; a local recording HTTP proxy; empty `no_proxy`; a known-good previous proxy config | 1) `GET /api/v1/settings/network` and save the previous values; 2) `PUT` the recording proxy as `http_proxy`/`https_proxy` and `GET` it back; 3) restart and `GET` again; 4) run one platform download through `POST /api/v1/jobs` and read the recording proxy's access log; 5) `PUT` the saved previous values, `GET` them, and run a second download; 6) compare the proxy log and the server log | proxy persists across restart; the first download appears in the proxy access log as a `CONNECT`/absolute-URI `GET`; after restore `GET` equals the saved values; the second download succeeds through the restored path, the proxy log gains no platform entry, and the server log has no `DIRECT` fallback (`the proxy declined the request; retrying without it`) | settings JSON before/after, restart log, proxy access log, server log, download receipts | 配置代理 | `not_run` — 未实现驱动；经平台接口设置/恢复代理并记录命令与输出 |
+| TC-DSK-332 | C-DSK-24 | L4 | proxy reachable | install one operator library from the asset manifest through `POST /api/v1/libraries/install`; run a 1-operator workflow | library installs from signed manifest, workflow runs | receipt, run result | 安装算子库 | `not_run` — 未实现驱动；经平台接口装库并跑一算子，记录命令与输出 |
+| TC-DSK-333 | C-DSK-24 | L4 | app running with token | connect one MCP client with `mcp --allow-run --allow-plugins`, call one tool | tool returns without capability error | client transcript | 链接 MCP | `not_run` — 未实现驱动；经平台接口建立 MCP 会话并记录 transcript |
+| TC-DSK-334 | C-DSK-24 | L4 | licai-srv reachable | register the remote server with `POST /api/v1/remotes` (url + token); `GET /api/v1/remotes` | server connected and listed in the remotes response; no local execution | remotes JSON | 链接服务器; `operon/control_api.py:557-562` | `not_run` — 未实现驱动；经平台接口注册远端并记录命令与输出 |
+| TC-DSK-335 | C-DSK-24 | L4 | 11 local + 20 remote environments defined | prepare each through the platform API; compare counts | 31 environments ready (11 local / 20 remote) | prepare receipts | 双端环境备齐 | `not_run` — 未实现驱动；经平台接口准备 31 个环境并记录命令与输出 |
+| TC-DSK-336 | C-DSK-24 | L4 | ≥5GB file available | link-mode import, sha256 first/last 1 MiB, then run | no silent copy; digest matches; run reads the link | link receipt, digests | ≥5GB 轻测后 link | `not_run` — 未实现驱动；经平台接口 link 模式导入并记录命令与输出 |
+| TC-DSK-337 | C-DSK-24 | L4 | both ends ready | run one real graph locally and the same graph remotely; collect results | both complete with equal outputs | run receipts | 双端真实任务 | `not_run` — 未实现驱动；经平台接口在本地与远端各跑一次并记录命令与输出 |
+
+### 3.25 C-DSK-25 Pool broker (D21, TC-DSK-339..341)
+
+|
+|---|---|---|---|---|---|---|---|---|
+| TC-DSK-339 | C-DSK-25 | L2 | 6.0.0 running; empty pool | `GET /api/v1/pool/status`; `POST /api/v1/pool/query` with one operator | broker starts on demand; status returns `pool-broker/1`; query lists the operator as missing | status JSON; query JSON | 算子池入口; `operon/pool_broker.py` | `tests/test_pool_api.py` |
+| TC-DSK-340 | C-DSK-25 | L2 | empty pool | `POST /api/v1/pool/admit` twice with the same asset; query it | first admit reports `admitted=true`, the second `false` (idempotent); query reports it available | admit JSON twice; query JSON | 算子池入口; D21 | `tests/test_pool_api.py` |
+| TC-DSK-341 | C-DSK-25 | L3 | pool with one asset; one lease | `POST /api/v1/pool/query` while leased, then `gc` | leased asset is not evicted; status shows one active lease; after release `gc` frees it | status JSON; gc JSON | 算子池入口; D21 | `tests/test_pool_broker.py` |
 
 ## 4. Cross-cutting matrices
 
