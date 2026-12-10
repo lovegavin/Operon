@@ -1228,9 +1228,10 @@ def mount_control(app, application, bridge):
                                 status_code=422)
         try:
             entry = TreeRegistry(_fixed_root()).forget(tree_fp, delete=delete)
-        except TreeRegistryError:
-            return JSONResponse({'code': 'tree_unknown', 'tree_fp': tree_fp},
-                                status_code=404)
+        except TreeRegistryError as exc:
+            status = 404 if exc.code == 'tree_unknown' else 409
+            return JSONResponse({'code': exc.code, 'tree_fp': tree_fp},
+                                status_code=status)
         return {'forgotten': tree_fp, 'deleted': delete, 'record': entry}
 
     @app.post('/api/v1/receipts/delta')

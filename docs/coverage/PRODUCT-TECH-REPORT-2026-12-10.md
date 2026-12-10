@@ -201,6 +201,44 @@ Reader 与算子共享 `Step` 的声明协议（`kind: reader`），区别是 `r
 
 # 第二编 应用
 
+## 9.1 两种交付形式：整库 ZIP 与 provider wheel
+
+算子库落地有两种交付物，构建、安装和生效范围不同。**整库**是“集装箱”，**wheel** 是“发行单元”。
+
+| 维度 | 整库 `.operon-library.zip` | provider wheel `.whl` |
+| --- | --- | --- |
+| 产物 | `library.json` + `wheels/*.whl` + 校验和 | 单个 wheel，内嵌 `operon.json` 清单 |
+| 构建 | `registry build` → `python -I scripts/release_library.py --source library/seed --output build/library --tag library-vX.Y.Z` | `operon plugin init` → 实现 → `operon plugin build` |
+| 内容 | 整个 catalogue（operators/readers/routes/packages） | 一个或一组 entry point |
+| 安装入口 | `POST /api/v1/libraries/install`（path/zip）、`operon plugin install <zip>` | `operon plugin install <whl>`（CLI/本地插件管理器；6.0.0 HTTP 面没有 wheel 路由） |
+| 安装语义 | 并列分支（equal-status branches），整库登记；operator/Reader id 全局唯一，与已装库重复抛 `LibraryConflict` 拒绝 | 追加一个 provider generation，可单库 enable/disable/remove |
+| 适用 | 部署方自持完整目录（官方库、离线镜像） | 第三方扩展、单算子/Reader 增量 |
+
+### 9.1.1 provider wheel 的构建与安装（推荐给扩展作者）
+
+1. 生成骨架：`operon plugin init my-scale --template operator`（或 `--template reader`）。目录含 `pyproject.toml`（entry-point 指向 `operon.operators` / `operon.readers`）、模块 `__init__.py`（`definition`、`parameters_file`、`localization_file`、`compute()`）、`parameters.json`、`localization.json`、`__init__.md`。
+2. 实现 `compute(inputs, params, context)`，参数默认值改 `parameters.json`，文案改 `localization.json`，说明改 `__init__.md`；`definition` 的输入/输出契约就是注册时校验和运行时调度的依据。
+3. 静态检查：`operon plugin check <dir>`；跑自带测试：`operon plugin test <dir>`（等价 `pytest tests`）。
+4. 出包：`operon plugin build <dir>` → `dist/<package>-<version>-py3-none-any.whl`，同时把 `operon.json` 清单内嵌进 wheel（更新 RECORD 哈希）并在源码目录生成 `operon-plugin.json`。
+5. 安装：`operon plugin install dist/<package>-<version>-py3-none-any.whl`；之后 `operon plugin list` / `disable` / `remove` 管理 provider generation。
+
+约束：wheel 的 `dependencies` 必须声明兼容的 `operon-studio` 版本区间；构建用 `python -m build`，不需要安装器。6.0.0 的 HTTP API 只暴露库安装端点，wheel 安装走 CLI/本地插件管理器。
+
+### 9.1.2 整库的构建与安装
+
+1. 在 seed 树准备 `operators/`、`readers/`、`routes/`、`packages/` 与 `library.json`，先跑 `registry build` 生成索引。
+2. 用**已安装的正式版本应用**执行 `python -I scripts/release_library.py --source library/seed --output build/library --tag library-vX.Y.Z`；脚本拒绝 editable 安装和不同引擎版本，并校验 `minimum_application` 是已发布版本。
+3. 产物经 `scripts/verify_library_release.py` 校验后分发；安装用 `POST /api/v1/libraries/install` 或 `operon plugin install <zip>`。
+4. 安装后库作为并列分支登记到 profile 的 library state；`operon plugin list` 可看到分支与来源。第三方整库只有在“自持整个 catalogue”时才建议使用，复用官方 id 会被冲突拒绝。
+
+### 9.1.3 注册进指定库
+
+- 整库：注册发生在**安装**时（整库登记为分支），没有逐算子注册 API；库内 `id` 是全局命名空间，重复即拒绝。
+- wheel：注册发生在**安装 wheel** 时，entry point 生成 provider generation；启用/禁用/移除均按 generation 生效。
+- 两者都要求 `definition` 通过协议校验（`protocol_version`、`contracts`、`parameters_schema`、资源声明）；不通过则安装失败，不会留下半注册状态。
+
+> 已知文档偏差：`docs/library_extensions.md §7` 仍写“整库替换”，与代码的并列分支 + 冲突拒绝不一致，已列入文档审计修复项。
+
 ## 10. 系统总览
 
 ```

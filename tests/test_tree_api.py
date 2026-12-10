@@ -95,3 +95,39 @@ def test_tree_lifecycle_and_receipt_delta(tmp_path):
                                json={"delete": True, "confirm": EXECUTOR})
         assert response.status_code == 200
         assert not (tmp_path / "versions" / ("6.0.0-" + EXECUTOR)).exists()
+
+
+def test_tree_delete_requires_retired_and_quiet(tmp_path):
+    private, public = keypair()
+    write_registry(tmp_path, [make_tree(tmp_path, EXECUTOR, public)])
+    with TestClient(studio(tmp_path)) as client:
+        client.headers["X-Studio-Token"] = client.get("/api/bootstrap").json()["token"]
+        path = tmp_path / "versions" / ("6.0.0-" + EXECUTOR)
+
+        response = client.post("/api/v1/trees/" + EXECUTOR + "/forget",
+                               json={"delete": True, "confirm": EXECUTOR})
+        assert response.status_code == 409
+        assert response.json()["code"] == "tree_not_retired"
+
+        client.post("/api/v1/trees/" + EXECUTOR + "/state", json={"state": "retired"})
+        (tmp_path / "run").mkdir(exist_ok=True)
+        endpoint = tmp_path / "run" / (EXECUTOR + ".json")
+        endpoint.write_text("{}", encoding="utf-8")
+        response = client.post("/api/v1/trees/" + EXECUTOR + "/forget",
+                               json={"delete": True, "confirm": EXECUTOR})
+        assert response.status_code == 409
+        assert response.json()["code"] == "tree_instance_running"
+        endpoint.unlink()
+
+        current = tmp_path / "current"
+        current.symlink_to(path)
+        response = client.post("/api/v1/trees/" + EXECUTOR + "/forget",
+                               json={"delete": True, "confirm": EXECUTOR})
+        assert response.status_code == 409
+        assert response.json()["code"] == "tree_is_current"
+        current.unlink()
+
+        response = client.post("/api/v1/trees/" + EXECUTOR + "/forget",
+                               json={"delete": True, "confirm": EXECUTOR})
+        assert response.status_code == 200
+        assert not path.exists()

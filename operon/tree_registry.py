@@ -176,15 +176,59 @@ class TreeRegistry:
 
     def forget(self, tree_fp, delete=False):
         entries = self._load()
-        entry = entries.pop(tree_fp, None)
+        entry = entries.get(tree_fp)
         if entry is None:
             raise TreeRegistryError("tree_unknown", str(tree_fp))
         if delete:
+            self._ensure_deletable(tree_fp, entry)
             path = Path(entry.get("path") or "")
             if path.is_dir():
                 shutil.rmtree(path)
+            endpoint = self._endpoint_path(tree_fp)
+            try:
+                endpoint.unlink()
+            except FileNotFoundError:
+                pass
+        entries.pop(tree_fp, None)
         self._save(entries)
         return entry
+
+    def _endpoint_path(self, tree_fp):
+        return self.root / "run" / (tree_fp + ".json")
+
+    def _ensure_deletable(self, tree_fp, entry):
+        """Only a retired tree, outside the caller's own run, may be deleted."""
+        if str(entry.get("state") or "") != "retired":
+            raise TreeRegistryError("tree_not_retired", tree_fp)
+        path = Path(entry.get("path") or "")
+        try:
+            resolved = path.resolve()
+            root = self.root.resolve()
+        except OSError as exc:
+            raise TreeRegistryError("tree_path_invalid", str(exc)) from exc
+        if resolved == root or root not in resolved.parents:
+            raise TreeRegistryError("tree_path_invalid", str(resolved))
+        current = root / "current"
+        try:
+            if current.exists() and current.resolve() == resolved:
+                raise TreeRegistryError("tree_is_current", tree_fp)
+        except OSError:
+            pass
+        if self._endpoint_path(tree_fp).exists():
+            raise TreeRegistryError("tree_instance_running", tree_fp)
+        lease = root / "run" / "trees" / (tree_fp + ".lock")
+        if lease.exists():
+            try:
+                import fcntl
+                handle = lease.open("a+")
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    handle.close()
+            except ImportError:
+                raise TreeRegistryError("tree_instance_running", tree_fp)
+            except OSError as exc:
+                raise TreeRegistryError("tree_instance_running", tree_fp) from exc
 
     def publish(self, tree_fp, port, capabilities, headroom, pid=None):
         entries = self._load()
