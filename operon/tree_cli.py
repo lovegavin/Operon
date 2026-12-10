@@ -55,8 +55,9 @@ def list_trees(root: Path) -> dict:
 def activate(root: Path, tree: str) -> dict:
     record = _record(root, tree)
     registry(root).set_state(tree, "active")
-    registry(root).publish(tree, record.get("exposed_port") or 0,
-                           record.get("capabilities") or {}, record.get("headroom") or [])
+    endpoint = record.get("endpoint") or {}
+    registry(root).publish(tree, endpoint.get("port") or 0,
+                           endpoint.get("capabilities") or {}, endpoint.get("headroom") or [])
     return {"tree_fp": tree, "state": "active"}
 
 
@@ -76,7 +77,7 @@ def forget(root: Path, tree: str, delete: bool = False) -> dict:
         endpoint = Path(root) / "run" / (tree + ".json")
         if endpoint.exists():
             raise TreeRegistryError("tree_running", "stop the tree before --delete")
-        target = (Path(root) / "versions" / record["path"]).resolve()
+        target = Path(record.get("path") or "").resolve()
         versions = (Path(root) / "versions").resolve()
         if versions not in target.parents:
             raise TreeRegistryError("tree_path_rejected", str(target))

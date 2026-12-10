@@ -1,22 +1,26 @@
-"""Fixed-root tree registry and endpoint publication (design 2.5).
+"""Fixed-root tree registry (design 2.5, D19).
 
-One fixed root holds several installed trees under ``versions/<version>-<tree_fp>/``.
-``trees.json`` is the registry; ``run/<tree_fp>.json`` is the endpoint of a running
-tree.  ``tree_fp`` is ``tf-`` + ``sha256(machine_id + install_uuid)[:32]``, exactly
-as the Windows installer computes it, so Python and the installer agree on names.
-There is no host-wide single-instance lease: concurrency is bounded per sandbox by
-its lease, and any number of trees of any version may be active at once.
+One fixed root holds every installed tree under
+`versions/<APP_VERSION>-<tree_fp>/`; `trees.json` maps `<tree_fp>` to its
+record and `run/<tree_fp>.json` publishes a live tree's endpoint.
+
+The on-disk map is shared with the C# installer (`operon-trees/1`), so the
+Python reader accepts both that map and an older list document and always
+writes the map. Nothing deletes a tree except `forget(..., delete=True)`.
 """
+
+from __future__ import annotations
 
 import hashlib
 import json
 import os
+import shutil
 import time
+import uuid
+from pathlib import Path
+
 
 TREE_FP_PREFIX = "tf-"
-TREE_FP_CHARS = 32
-TREES_SCHEMA = "trees/1"
-TREE_STATES = frozenset({"active", "retired", "revoked"})
 
 
 class TreeRegistryError(Exception):
@@ -26,153 +30,153 @@ class TreeRegistryError(Exception):
 
 
 def machine_id(root):
-    """Stable per fixed root; the installer creates it first and Python reuses it."""
-    path = os.path.join(str(root), "data", "machine_id")
-    if os.path.isfile(path):
-        value = open(path, encoding="utf-8").read().strip()
-        if value:
-            return value
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    """Stable per fixed root, created once and kept across reinstalls."""
+    path = Path(root) / "data" / "machine_id"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        return path.read_text(encoding="utf-8").strip()
     value = hashlib.sha256(os.urandom(32)).hexdigest()
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(value + "\n")
+    path.write_text(value + "\n", encoding="utf-8")
     return value
 
 
-def compute_tree_fp(machine, install_uuid):
-    """``tf-`` + first 32 hex of sha256(machine_id + install_uuid)."""
-    if not machine or not install_uuid:
-        raise TreeRegistryError("tree_bad_identifier", "machine id and install uuid are required")
-    digest = hashlib.sha256((str(machine) + str(install_uuid)).encode("utf-8")).hexdigest()
-    return TREE_FP_PREFIX + digest[:TREE_FP_CHARS]
+machine_fingerprint = machine_id
+
+
+def compute_tree_fp(machine, install_uuid_value):
+    raw = "tree-v1\n" + str(machine) + "\n" + str(install_uuid_value)
+    return TREE_FP_PREFIX + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
 def tree_name(version, tree_fp):
-    """Directory name of one tree: ``<version>-<tree_fp>``."""
-    if not version or not str(tree_fp).startswith(TREE_FP_PREFIX):
-        raise TreeRegistryError("tree_bad_identifier", "version and tf- fingerprint are required")
     return f"{version}-{tree_fp}"
 
 
 def install_uuid():
-    return hashlib.sha256(os.urandom(32)).hexdigest()[:32]
+    return uuid.uuid4().hex
 
 
 class TreeRegistry:
     def __init__(self, root):
-        self.root = str(root)
-        self.data_root = os.path.join(self.root, "data")
-        self.versions_root = os.path.join(self.root, "versions")
-        self.run_root = os.path.join(self.root, "run")
-        self.registry_path = os.path.join(self.root, "trees.json")
+        self.root = Path(root).resolve()
+        self.path = self.root / "trees.json"
 
-    # -- files -----------------------------------------------------------
     def _load(self):
-        if not os.path.isfile(self.registry_path):
-            return {"schema": TREES_SCHEMA, "machine_id": machine_id(self.root), "trees": []}
-        document = json.load(open(self.registry_path, encoding="utf-8"))
-        document.setdefault("trees", [])
-        # The Windows installer writes the same registry as ``operon-trees/1``
-        # (flat entries with tree_fp/version/path/state); accept both schemas and
-        # never rewrite the schema tag, so Python additions keep the file readable
-        # by the installer.
-        if document.get("schema") not in (TREES_SCHEMA, "operon-trees/1"):
-            document["schema"] = TREES_SCHEMA
-        document.setdefault("machine_id", machine_id(self.root))
-        return document
+        if not self.path.is_file():
+            return {}
+        document = json.loads(self.path.read_text(encoding="utf-8"))
+        if not isinstance(document, dict):
+            raise TreeRegistryError("tree_registry_invalid", "trees.json is not an object")
+        if "trees" in document:
+            entries = {}
+            for entry in document.get("trees") or []:
+                tree_fp = entry.get("tree_fp") or entry.get("id")
+                if tree_fp:
+                    entries[tree_fp] = dict(entry)
+            return entries
+        return {key: value for key, value in document.items()
+                if key != "schema" and isinstance(value, dict)}
 
-    def _save(self, document):
-        os.makedirs(self.root, exist_ok=True)
-        temp = self.registry_path + ".new"
-        with open(temp, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(document, handle, ensure_ascii=False, indent=2, sort_keys=True)
-            handle.write("\n")
-        os.replace(temp, self.registry_path)
+    def _save(self, entries):
+        document = {"schema": "operon-trees/1"}
+        document.update(entries)
+        temporary = self.path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        temporary.replace(self.path)
 
-    # -- installation ----------------------------------------------------
     def add(self, version, payload_sha256, install_uuid_value, state="active",
-            exposed_port=None, capabilities=None):
+            app_root=None, install_path=None):
+        entries = self._load()
         tree_fp = compute_tree_fp(machine_id(self.root), install_uuid_value)
-        directory = tree_name(version, tree_fp)
-        path = os.path.join(self.root, "versions", directory)
-        if not os.path.isdir(path):
-            raise TreeRegistryError("tree_missing", f"version tree {directory} is not installed")
-        document = self._load()
-        if any(item["tree_fp"] == tree_fp for item in document["trees"]):
-            raise TreeRegistryError("tree_exists", f"tree {tree_fp} is already registered")
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        document["trees"].append({
-            "tree_fp": tree_fp, "version": version, "path": directory,
-            "payload_sha256": payload_sha256, "install_uuid": install_uuid_value,
-            "state": state, "platform": "windows-x86_64",
-            "exposed_port": exposed_port, "capabilities": capabilities or {},
-            "node_ids": [], "headroom": [], "registered_at": now, "last_used_at": None,
-        })
-        self._save(document)
+        if tree_fp in entries:
+            raise TreeRegistryError("tree_exists", tree_fp)
+        name = tree_name(version, tree_fp)
+        path = Path(install_path) if install_path else self.root / "versions" / name
+        if not path.is_dir():
+            raise TreeRegistryError("tree_missing", str(path))
+        entries[tree_fp] = {
+            "app_root": str(app_root or self.root),
+            "version": str(version),
+            "payload_sha256": str(payload_sha256),
+            "install_uuid": str(install_uuid_value),
+            "path": str(path),
+            "state": state,
+            "endpoint": None,
+        }
+        self._save(entries)
         return tree_fp
 
     def tree(self, tree_fp):
-        for item in self._load()["trees"]:
-            if item["tree_fp"] == tree_fp:
-                return dict(item)
-        raise TreeRegistryError("tree_unknown", f"tree {tree_fp} is not registered")
+        entry = self._load().get(tree_fp)
+        if entry is None:
+            raise TreeRegistryError("tree_unknown", str(tree_fp))
+        return dict(entry, tree_fp=tree_fp)
 
     def trees(self, state=None):
-        values = [dict(item) for item in self._load()["trees"]]
+        entries = self._load()
+        result = [dict(value, tree_fp=key) for key, value in entries.items()]
         if state is not None:
-            values = [item for item in values if item["state"] == state]
-        return values
+            result = [item for item in result if item.get("state") == state]
+        return sorted(result, key=lambda item: item["tree_fp"])
 
     def set_state(self, tree_fp, state):
-        if state not in TREE_STATES:
-            raise ValueError(f"unknown tree state {state}")
-        document = self._load()
-        found = False
-        for item in document["trees"]:
-            if item["tree_fp"] == tree_fp:
-                item["state"] = state
-                found = True
-        if not found:
-            raise TreeRegistryError("tree_unknown", f"tree {tree_fp} is not registered")
-        self._save(document)
+        entries = self._load()
+        if tree_fp not in entries:
+            raise TreeRegistryError("tree_unknown", str(tree_fp))
+        entries[tree_fp]["state"] = state
+        self._save(entries)
         return self.tree(tree_fp)
 
-    def forget(self, tree_fp):
-        document = self._load()
-        kept = [item for item in document["trees"] if item["tree_fp"] != tree_fp]
-        if len(kept) == len(document["trees"]):
-            raise TreeRegistryError("tree_unknown", f"tree {tree_fp} is not registered")
-        document["trees"] = kept
-        self._save(document)
+    def forget(self, tree_fp, delete=False):
+        entries = self._load()
+        entry = entries.pop(tree_fp, None)
+        if entry is None:
+            raise TreeRegistryError("tree_unknown", str(tree_fp))
+        if delete:
+            path = Path(entry.get("path") or "")
+            if path.is_dir():
+                shutil.rmtree(path)
+        self._save(entries)
+        return entry
 
-    # -- running endpoints ----------------------------------------------
     def publish(self, tree_fp, port, capabilities, headroom, pid=None):
-        os.makedirs(self.run_root, exist_ok=True)
-        path = os.path.join(self.run_root, tree_fp + ".json")
-        payload = {"tree_fp": tree_fp, "port": int(port), "pid": pid,
-                   "capabilities": capabilities, "headroom": list(headroom or []),
-                   "published_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        temp = path + ".new"
-        with open(temp, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
-            handle.write("\n")
-        os.replace(temp, path)
-        return payload
+        entries = self._load()
+        endpoint = {
+            "tree_fp": tree_fp,
+            "host": "127.0.0.1",
+            "port": int(port),
+            "capabilities": dict(capabilities or {}),
+            "headroom": list(headroom or []),
+            "pid": pid,
+            "updated_at": int(time.time()),
+        }
+        entry = entries.setdefault(tree_fp, {
+            "app_root": str(self.root),
+            "version": "",
+            "payload_sha256": "",
+            "install_uuid": "",
+            "path": "",
+            "state": "active",
+            "endpoint": None,
+        })
+        entry["endpoint"] = endpoint
+        self._save(entries)
+        run = self.root / "run"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / f"{tree_fp}.json").write_text(json.dumps(endpoint, indent=2) + "\n", encoding="utf-8")
+        return endpoint
 
     def unpublish(self, tree_fp):
-        path = os.path.join(self.run_root, tree_fp + ".json")
-        if os.path.isfile(path):
-            os.remove(path)
+        entries = self._load()
+        if tree_fp not in entries:
+            raise TreeRegistryError("tree_unknown", str(tree_fp))
+        entries[tree_fp]["endpoint"] = None
+        self._save(entries)
+        try:
+            (self.root / "run" / f"{tree_fp}.json").unlink()
+        except FileNotFoundError:
+            pass
 
     def endpoints(self):
-        if not os.path.isdir(self.run_root):
-            return []
-        values = []
-        for name in sorted(os.listdir(self.run_root)):
-            if not name.endswith(".json"):
-                continue
-            try:
-                values.append(json.load(open(os.path.join(self.run_root, name), encoding="utf-8")))
-            except (OSError, ValueError):
-                continue
-        return values
+        return [{"tree_fp": item["tree_fp"], **(item.get("endpoint") or {})}
+                for item in self.trees() if item.get("endpoint")]
