@@ -273,8 +273,7 @@ Reader 与算子共享 `Step` 的声明协议（`kind: reader`），区别是 `r
 
 树的生命周期（设计，D19）：`active`（可运行，发布端点）→ `retired`（升级成功后的旧树；不删、可
 re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree forget --delete <tree_fp>` 是
-设计上唯一的删除路径，且要求该树无活动租约。安装/升级只新增树，**不删除**任何旧树；卸载默认保留
-全部树与数据。
+设计上唯一的删除路径，且要求该树无活动租约。安装/升级只新增树，**不删除**任何旧树；卸载只删调用它的那棵树与注册条目，其他树与数据保留。
 
 并发模型已落地：`RegisterTree` 只写新条目 `active`，安装/升级不触碰旧树；升级/显式操作可把旧树标
 `retired`；`Uninstall` 只删调用它的树并清理该条目，其他树与数据保留；`tree forget --delete` 在
@@ -295,7 +294,7 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 `env_score` → `compute_score` → 最近成功运行；代理（向应用进程转发算子输入输出、在本机
 执行的执行者）必须是真实任务的目标。
 已提交的 `operon/scheduling.py` 只有纯函数 `environment_score`(:21)、`rank`(:38)、
-`choose_proxy`(:43) 与单测；`env_score_query` 不存在，`choose_proxy` 无调用方。
+`choose_proxy`(:43) 与单测；`env_score_query` 已定义（scheduling.py:99）、暂无运行时调用方，`choose_proxy` 无调用方。
 
 池（`operon/pool_service.py`）是固定根的服务，不是树：它只做下载、准入、出池挑选与环境静态
 组装测试，不执行算子本身；运行时把作业分派给 workspace 的 JobService（`pool_service.py:78`
@@ -320,7 +319,7 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 | 安装/升级 | 新增树、切 `current`、旧树标 `retired`、永不删除 | `RegisterTree` 写新条目并把被替换的 current 标 `retired`（`installer/InstallEngine.cs:1660-1700`） | 已实现（native 106 PASS） |
 | 卸载 | 删被卸载树；其他树与数据全保留；`tree forget --delete` 可删指定树 | `Uninstall` 先迁移环境，再 `RemoveInstalledTree(root, receipt)` 删除 `current` 指向的树并 `UnregisterTree` 从 `trees.json` 移除条目；快捷方式/注册项/uninstaller/locator 清理；`--purge-data` 才删 `data/` | 已实现（native 106 PASS） |
 | 回执 | executor 私有，owner 走签名流合并 | `operon/capsule/receipt.py` 有 executor-only 读取与 `owner_merge`；无运行时调用方 | 模块已实现，未接入 |
-| 评分 | `env_score_query` + `compute_score` 排序 | `operon/scheduling.py` 纯函数 + 单测；无 `env_score_query`、无 `choose_proxy` 调用方 | 未接入 |
+| 评分 | `env_score_query` + `compute_score` 排序 | `operon/scheduling.py` 纯函数 + 单测；有 `env_score_query`(:99)，无运行时调用方、无 `choose_proxy` 调用方 | 未接入 |
 | 端点 | 进程启动写 `run/<tree_fp>.json`、退出删 | `tree_cli activate` 调 `TreeRegistry.publish` 写/删端点；桌面 `serve` 尚未调用 | 部分 |
 | 树注册表 | 双读兼容 | 安装器写 `operon-trees/1`、Python 写 `trees/1`；Python 两种都能读并写回原 schema；`tree_fp` 公式一致 | 已统一（写侧 schema 名仍各用各的） |
 | `tree` CLI | `tree forget --delete` | `operon/tree_cli.py` 提供 `tree forget --delete`（`tests/test_tree_cli.py` 10 passed） | 已实现 |
@@ -396,7 +395,7 @@ started_at, capabilities, headroom, env_versions}`；owner 通过 `trees.json` +
 
 ## 13. 应用服务与 API
 
-`src/web` 32 个模块、11,832 行（`service.py` 2400、`resource_api.py` 2225、`execution.py` 1335、`remote_service.py` 1252、`environment_api.py` 986…），与 `operon/control_api.py`（`guard_api.py` 计 123 条声明路由）共同构成应用面。
+`src/web` 32 个模块、11,832 行（`service.py` 2400、`resource_api.py` 2225、`execution.py` 1335、`remote_service.py` 1252、`environment_api.py` 986…），与 `operon/control_api.py`（`guard_api.py` 计 129 条声明路由）共同构成应用面。
 
 路由分组（`/api/v1/*` 前缀计数，合计 129）：
 
@@ -509,7 +508,7 @@ MCP 与 CLI、前端同用 HTTP API；工具调用带 actor 权限（context/run
 
 ## 19. CLI
 
-`operon` 入口（`pyproject` scripts）有 32 个子命令（`operon --help` 实测，无 `tree`）：
+`operon` 入口（`pyproject` scripts）有 47 个子命令（`operon --help` 实测，无 `tree`）：
 
 ```text
 help/guide  bootstrap  serve  service  migrate  registry  sessions  context  operators  workflow
@@ -532,19 +531,17 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
    根 locator `operon-install.json`（`:108`）。
 3. `RegisterTree`（`:1636–1678`）在 `trees.json` 追加一条 `active` 条目（schema
    `operon-trees/1`，字段 tree_fp/version/payload_sha256/install_uuid/app_root/installed_at/
-   last_used_at/exposed_port/capabilities/node_ids）；**不读旧条目、不写 `retired`**。
+   last_used_at/exposed_port/capabilities/node_ids）；**把被替换的 current 条目标 `retired`**（旧条目保留、可 re-activate）。
 4. 注册根卸载器 `%ROOT%\Operon_Uninstall.exe`（`:582`，不是树内）、开始菜单/桌面快捷方式
    （每个快捷方式固定 `--profile-dir`）与卸载注册项。
 5. 设计中的 `run/<tree_fp>.json` 端点由服务在进程启动时写、退出时删；**已提交代码没有写入方**
    （`TreeRegistry._publish_endpoint` 只在注册时调用，且无运行时 importer）。
-6. 已提交安装器**不删除**任何旧树：升级只新增树并切 `current`，旧树条目保持 `active`（设计上应
-   标 `retired`，见 §10.1 状态表）。
+6. 已提交安装器**不删除**任何旧树：升级新增树并切 `current`，被替换的 current 条目标 `retired`；旧树文件保留、可 re-activate。
 
 失败语义：暂存区、半安装树与新增注册项全部回滚；旧树、旧 `current`、旧 locator 保持不变。
 
 卸载（`:815–897`）：停该树进程；先把 library 与 environments 迁到稳定位置（失败即中止）；删快捷
-方式、卸载注册项、根卸载器与 locator；只有 `--purge-data` 才删 `data/`。`versions/` 全部保留，
-`trees.json` 条目也不删。日志写“用户档案、路线、数据和任务记录均已保留”。设计中的
+方式、卸载注册项、根卸载器与 locator；只有 `--purge-data` 才删 `data/`。只删调用它的那棵树与 `trees.json` 条目，其他 `versions/` 目录与树条目保留。日志写“用户档案、路线、数据和任务记录均已保留”。设计中的
 `tree forget --delete <tree_fp>` 由 `operon/tree_cli.py` 的 `forget` 实现（已提交，`tests/test_tree_cli.py` 10 passed）；
 
 更新走 GitHub Release：`GET /api/v1/updates/check` 读 release 元数据与 `SHA256SUMS`，
@@ -599,13 +596,13 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 | 层 | 内容 | 当前证据 |
 | --- | --- | --- |
 | 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 2026-12-10 16:20 定向套件 **159 passed**（assets/capsule/CF/guards/tree/receipt/run_history/scheduling/pool/lease/plan_contract/version_consistency）；2 个 `environment_api` 用例在基线提交上同样失败，属预存在；全树 pytest 需联网依赖，未全量收集 |
-| Guard | `scripts/guard_api.py`（123 条声明路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
+| Guard | `scripts/guard_api.py`（129 条声明路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
 | 原生 | `tests/native_setup`（安装/升级/卸载检查） | 本报告前复跑：`dotnet run --project tests/native_setup -c Release -- <fresh-dir>` → `PASS: 106 native installer checks` |
 | 前端 | 46 个 vitest 测试文件 | 未在本次报告运行（环境依赖 npm） |
 | 审计 | doc/plan/test/code 四类子代理审计 + 每轮修复 | r12–r17 共 20 余份（doc/plan/test/code；plan 线 r16 报告缺失，r17 已补齐），全部按「0 P0 且 0 P1」标准判定；r15/r16 的 P1 正在按本报告 §27.1 关闭，报告名见 `docs/coverage/audit-*-r1[2-6]-2026-12-10.md` |
 | 变异证据 | 删 `paths.py` 保留名分支 → 路径测试变红；删 restore 路由 → guard_api 变红 | 已执行 |
 
-- 用例口径：`docs/design/test-spec-desktop.md` 123 条（其中 §3.24 E2E 8 条；TC-DSK-338 在 §3.23.1）；`docs/design/test-spec-sandbox.md` 107 个用例。
+- 用例口径：`docs/design/test-spec-desktop.md` 123 条（其中 §3.24 E2E 8 条；TC-DSK-338 在 §3.23.1）；`docs/design/test-spec-sandbox.md` 112 个用例。
 
 ## 26. 已知缺口与风险（诚实清单）
 
@@ -732,7 +729,7 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 `admission.py`(366)。桌面壳 C# 13 个文件、`src/web` 32 个（11,832 行）、`frontend/src` 117 个源文件（68 tsx + 49 ts）
 （React 19 + Vite 7 + Tailwind 4 + XYFlow），`frontend` 46 个测试。
 
-对外面：`/api/v1` 123 条声明路由；MCP 151 工具；CLI 32 个子命令；算子索引 1,073 个算子、
+对外面：`/api/v1` 129 条声明路由；MCP 151 工具；CLI 47 个子命令；算子索引 1,073 个算子、
 43 个分类（Statistics 277、Machine Learning 255、Omics 93、Structure 60…）；Reader 索引
 108 个；路线模板 79 个；内置环境 20 个；随包算子包 7 个。
 
