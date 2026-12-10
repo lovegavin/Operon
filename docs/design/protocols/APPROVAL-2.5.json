@@ -9,15 +9,15 @@
     "D19": "multi-tree fixed root; versions never deleted; uninstall removes only the calling tree and its registry entry",
     "D20": "owner/executor split; executor-local receipts verified by owner over the network; env score is a query; compute score is momentary headroom"
   },
-  "design_sha256": "bacdc3ffa692cb170a395286e82f2154211a5b0c9f6cabdcba291f9132df833b",
+  "design_sha256": "0f7ee5d2f251ce5e490be49843070a2cfa9b7ef716c1e467c23c352f90a37936",
   "protocols": {
     "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
     "CAPSULE-MANIFEST-v1.md": "96799b855695e09d67ea3e6296c65546a3f1e197afbc371ab1bd48d439f1c6a6",
     "RECEIPT-STATE-v1.md": "5bc038d7a50c938fb49d4bb8083fe67a90af80555fe3467ececa036c613bc6fa",
     "REMOTE-CAPSULE-v1.md": "bd46547e3b23919f00ba8fc868960e3c2f080691ed7709e542cd78cc1d261f44",
-    "SLOT-ABI-v1.md": "9183f803b87c031fc55b83fb912bef10728e670d460306818df91d0651a5f978"
+    "SLOT-ABI-v1.md": "46209815e5bb52976c2c30797f6f69175cd020d116826b95bde4090389f39ab0"
   },
-  "recorded_at": "2026-12-10T16:20:00+08:00",
+  "recorded_at": "2026-12-10T16:28:00+08:00",
   "revision": "2.5",
   "revision_note": "Revision 2.5 is substantive: tree_fp naming, multi-tree fixed root, uninstall scoped to the calling tree, historical run receipts owned by the executor tree, headroom-only selection.",
   "schema": "operon.protocol-approval/1"
