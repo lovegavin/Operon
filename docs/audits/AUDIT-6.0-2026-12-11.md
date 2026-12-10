@@ -50,7 +50,7 @@
 - `staging` 无 schema；`operon/remote/transfers.py:267-270` 的 token 只在内存（TTL 300s），重启即失效。
 - capsule 解压无入口（`operon/capsule/` 无 archive 模块），`build.py:86-87` 目标非空即拒绝 → 需
   `extract_capsule()` 落 `workspace/.staging/<dispatch_id>/` 再原子 rename，per-capsule FileLock。
-- dispatch 响应无 `run_id`，`receipt_url` 需由网关扫 `workspace/capsules/<capsule_id>/runs/` 取派发后最新 `run_id` 建立映射（无回调，D49）。
+- dispatch 响应无 `run_id`；网关按 `dispatch_id` 读 `workspace/capsules/<capsule_id>/runs/<dispatch_id>/<run_id>/run.json` 精确匹配建立映射（无回调，D49；缺 → `run_not_found`）。
 - `operon/run_history.py:87-104` append 无锁无 epoch 比对；`receipt_stale_epoch` 不存在；lease TTL 600s 无续租、
   `release_lease` 无条件删 → 需 `FileLock(events.lock)` + `(epoch, head_seq)` CAS + 旧 epoch 拒写。
 - readiness 与 `compute_score` 矛盾（一处"只展示"、一处"参与排序"）→ 定为：readiness 展示每树分数，
@@ -120,7 +120,7 @@
 ## 7. 文档结构
 - D34（§7）卸载语义已被 D42（§19）取代但无标记 → 已加取代标记并删旧卸载段。
 - D46-4/D47-1 的"HTTP 只读"被 D48 取代 → 已加 D48 取代标记，DESIGN 两处改为"同一套薄适配器"。
-- 裁决范围三套（D46/D48/D49）、重签数量三值（8/9/10）→ 统一 D28–D49、十二处（DECISIONS §14 为唯一清单）。
+- 裁决范围三套（D46/D48/D49）、重签数量三值（8/9/10）→ 统一 D28–D49、十三处（DECISIONS §14 为唯一清单）。
 - 报告两处与政策相反：`trees.json` 的 caps/grants（不存在）、"拒绝符号链接"（D46 已取消逃逸审查）→ 已改。
 - 库版本四个值（README `2.1.3`、`library/README.md` v5.0.0、`library/pyproject.toml` 2.6.19、`library/release.json` 2.6.24）
   → 以 `library/release.json` 为唯一来源。
@@ -132,7 +132,7 @@
 DESIGN 路由/权限矛盾、baseline `data/slots`、报告 caps/grants 与符号链接、报告 D 范围与"九处"。
 待办见 `docs/DESIGN-2026-12-10.md` §2.16（实现差距）与 §2.17（能力地图），以及 §14 重签清单。
 
-## 9. 复审计次（2026-12-11 00:30–00:50，第四、五轮）
+## 9. 复审计次（2026-12-11 00:30–00:52，第四至八轮）
 
 审计循环的规则：每轮只报"仍阻断"的条目，修完再跑，直到六路全 PASS。
 
@@ -157,5 +157,23 @@ DESIGN 路由/权限矛盾、baseline `data/slots`、报告 caps/grants 与符�
   网关落点、回执本地读例外）——全部已改，见 §2.8/§2.4/§2.6。
 
 ### 9.3 第五轮
-只做确认：六路复核后回 PASS 或剩余条目。若仍有条目，只在其为"文档内部矛盾"时修改；
-"需要签协议/需要实现"的条目不属文档问题，登记在 §2.16 与 §14。
+- 覆盖：仅回执路径（`GET` 为准）→ 已改，回 PASS。
+- 文档：2 P0（`run_id` 唯一性两文档相反、TEST-SPEC 扫描取最新）+ 1 P1（§14 归因枚举与十三行不一致）
+  → 统一 `run_id` 全局 UUIDv7、TEST-SPEC 改精确匹配、:36 改"除 §14 十三处所涉裁决外"。
+- 数据：3 条（plan tree 成员、`run_id` 唯一性、`capsule_untrusted` 双码）→ 已改并回 PASS。
+- 安全：PASS（`root/` 0700、网关独占 `pool/` 与回执、单账户 L1 已澄清）。
+- 可行性：FAIL 5 P1（容量字段、连接边界、token 落点、启动幂等/失败路径、staging 先验证后发布）→ 已改，待复核。
+- 协议：仍 FAIL——全部为 2.6 待签事项（gate 冻结文本），文档层已无其他阻断。
+
+### 9.4 第六至八轮（收口）
+- 文档：PASS（`run_id` 全局唯一、TEST-SPEC 精确匹配、§14 归因、反向例外唯一；§0 `:37` 的“覆盖”清单
+  仍列 D35/D48，已改“涉及”并删去两者，与 §14 十三行一致）。
+- 数据：PASS（plan tree 成员与 §14 第 13 项一致、`run_id` 三处全局唯一、`capsule_untrusted` 与
+  `capsule_identity_mismatch` 分工同源）。
+- 覆盖：PASS（回执路径改 `GET`）。
+- 安全：PASS（`root/` 0700、网关独占 `pool/` 与回执、单账户 L1）。
+- 可行性：第八轮 PASS（`verify_capsule_content` 与 `verify_capsule(require_identity=True)` 拆分、
+  安装时写 `capacity` + 无容量 stopped 树的确定性兜底、`.claim` 先分配 `run_id` 并回 `state:"starting"`）。
+- 协议：文档层 PASS；仅剩 2.6 重签（`scripts/check_protocol_status.py` 当前 FAIL 为冻结文本与
+  `freeze.json` 的既有漂移，需按 `PROTOCOL-STATUS.md` 流程随 2.6 一次解决，不是文档缺陷）。
+

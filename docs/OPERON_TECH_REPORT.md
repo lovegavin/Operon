@@ -89,7 +89,7 @@ Operon 是"算子在哪儿跑、跑完留下什么"的运行时。6.0 把 5.x �
 - **会毁数据的问题**：`gc` 可删整个资产库根；`/api/agent/connect` 可按调用方自选的 `scopes` 放大权限；
   `created_at` 进 plan 摘要导致同 plan 两次构建 id 不同；环境指针与 GC 竞态导致 `environment_corrupt` 不可恢复；
   回执 seq 两套语义导致两套校验器必有一方报错（同上 §3–§5）。
-- **协议未签**：`cap1_`、回执路径、逃逸审查、run 级全局 seq 等十二处与 2.5 冻结文本冲突，签署 2.6 之前实现必须按 2.5 输出
+- **协议未签**：`cap1_`、回执路径、逃逸审查、run 级全局 seq 等十三处与 2.5 冻结文本冲突，签署 2.6 之前实现必须按 2.5 输出
   （`docs/DESIGN-DECISIONS-2026-12-10.md` §14）。
 - **同账户前提**：胶囊与执行器同账户，恶意代码可改回执与索引；不要把回执当作对抗同机同账户的证据。
 - **Windows**：池 broker 与 remote server 目前是 POSIX-only（`fcntl`/`AF_UNIX`），Windows 只能做本机安装根。
@@ -104,7 +104,7 @@ Operon 是"算子在哪儿跑、跑完留下什么"的运行时。6.0 把 5.x �
 
 ## 8. 路线图
 
-- **M0 冻结（无代码）**：签 2.6（十二项重签），`check_protocol_status.py` 打印 PASS。
+- **M0 冻结（无代码）**：签 2.6（十三项重签），`check_protocol_status.py` 打印 PASS。
 - **M1 资产与锁（6.0.0）**：签名清单与 keyring、floor/吊销、配额/GC、解释器来自签名清单、环境锁唯一模型、
   资产库迁出 `APP_ROOT`、`build_sdk_slice.py`。
 - **M2 胶囊构建器（6.0.0）**：manifest/graph/environment.lock、算子切片、带 sha 的输入迁移、安全归档与解压、
@@ -119,7 +119,7 @@ Operon 是"算子在哪儿跑、跑完留下什么"的运行时。6.0 把 5.x �
 | 文档 | 内容 |
 | --- | --- |
 | `docs/DESIGN-2026-12-10.md` | 6.0 设计与协议现状（术语、布局、胶囊、执行、资产、环境、自检、里程碑） |
-| `docs/DESIGN-DECISIONS-2026-12-10.md` | 22 条裁决（D28–D49）、2.6 重签清单（十二项）、影响面 |
+| `docs/DESIGN-DECISIONS-2026-12-10.md` | 22 条裁决（D28–D49）、2.6 重签清单（十三项）、影响面 |
 | `docs/audits/AUDIT-6.0-2026-12-11.md` | 六路审计证据与处置状态 |
 | `docs/design/sandbox-capsule.md` | 2.5 冻结设计（现役，勿静默改） |
 | `docs/design/protocols/*` | 四份协议 + PROTOCOL-STATUS |

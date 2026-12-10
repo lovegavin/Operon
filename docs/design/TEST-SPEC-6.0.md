@@ -43,7 +43,7 @@
 - `test_extract_rejects_traversal`：`..`、绝对路径、链接、设备节点、PAX 覆盖全部 `capsule_path_rejected`。
 - `test_extract_limits`：成员数、单成员、总解压三上限，超限即拒且不落盘。
 - `test_dispatch_idempotent`：同 `dispatch_id` 重复上传返回同一 offset；完成后重复返回 `already_complete`。
-- `test_dispatch_run_dir_mapping`：网关不等待回调——树建 `workspace/capsules/<capsule_id>/runs/<run_id>/` 后，网关列该目录取最新 run 建立 `dispatch_id → run_id` 映射；无 run 目录时 `run_not_found`。
+- `test_dispatch_run_dir_mapping`：网关不等待回调——树建 `workspace/capsules/<capsule_id>/runs/<dispatch_id>/<run_id>/` 并写 `run.json {dispatch_id, run_id}`；网关按 `dispatch_id` 精确匹配，无需扫描或取最新；缺 `run.json` → `run_not_found`。
 - `test_dispatch_archive_key_resume`：断点续传以 `archive_key="<sha256>:<size>"` 为键，`dispatch_id` 重启后重用；`sha256` 不符即 `transfer_bad_bytes`。
 
 ### 回执与租约
