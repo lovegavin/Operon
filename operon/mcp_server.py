@@ -1449,8 +1449,10 @@ def create_server(client):
 
 def serve(args):
     from .installation_maintenance import require_idle
+    from .mcp_compat import require as require_mcp_sdk
     require_idle()
     require_installation()
+    require_mcp_sdk()
     scopes = ["context"]
     if not args.read_only:
         scopes.append("edit")
