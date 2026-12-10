@@ -1,0 +1,24 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "boltz_complex_confidence",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "boltz",
+    "python": "3.11",
+    "requirements": [
+      "pydantic>=2.7",
+      "psutil>=5.9",
+      "jsonschema>=4.0"
+    ],
+    "weights": []
+  },
+  "plan_id": "810586aa63e2e111946c6a23cee2d645a1acff8978cb9c5b8b95a710d82e4d05",
+  "created_at": "2026-12-10T19:06:09Z"
+}

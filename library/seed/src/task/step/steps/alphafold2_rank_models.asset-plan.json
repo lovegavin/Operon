@@ -1,0 +1,37 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "alphafold2_rank_models",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "alphafold2",
+    "python": "3.11",
+    "requirements": [
+      "biopython==1.79",
+      "jax==0.4.23",
+      "jaxlib==0.4.23; sys_platform == 'win32'",
+      "dm-haiku==0.0.10",
+      "dm-tree==0.1.8",
+      "ml-collections",
+      "absl-py",
+      "numpy==1.23.5",
+      "scipy",
+      "pandas>=1.5,<2",
+      "immutabledict",
+      "typing_extensions>=4",
+      "pydantic>=2.7",
+      "psutil>=5.9",
+      "tensorflow-cpu==2.15.1",
+      "h5py==3.10.0"
+    ],
+    "weights": []
+  },
+  "plan_id": "37bd82490fcdfbb368c0f17762fe16f6e2648db8a8d63c7d2ed5babe3cc283d6",
+  "created_at": "2026-12-10T19:06:09Z"
+}

@@ -186,3 +186,41 @@ def test_cli_verify_catalog_reports_legacy_drift(tmp_path):
     report = json.loads(result.stdout)
     assert report["missing"] == ["ghost"]
     assert report["ok"] is False
+
+
+def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_path):
+    from operon.assets.plan import build_operator_plan
+
+    sha = _sha("pkg.demo:weights-a")
+    plan = build_operator_plan("pkg.demo", [{
+        "id": "weights-a", "version": "1.0.0", "kind": "resource", "platform": "any",
+        "sha256": sha, "size": 5, "unpack": "zip",
+        "urls": [{"url": "https://example.invalid/weights-a.zip", "sha256": sha, "size": 5}],
+    }])
+    capsule = tmp_path / "capsule"
+    target = capsule / "operators" / "pkg.demo" / "asset-plan.json"
+    target.parent.mkdir(parents=True)
+    target.write_text(json.dumps(plan), encoding="utf-8")
+    store = tmp_path / "store"
+
+    imported = _run("assets", "plan", "import", "--from-capsule", str(capsule),
+                    "--store", str(store))
+    assert imported.returncode == 0, imported.stderr
+    receipts = json.loads(imported.stdout)["plans"]
+    assert receipts[0]["operator"] == "pkg.demo"
+    plan_id = receipts[0]["plan_id"]
+
+    pending = _run("assets", "plan", "prepare", plan_id, "--store", str(store), "--check")
+    assert pending.returncode == 3, pending.stderr
+    report = json.loads(pending.stdout)
+    assert report["status"] == "plan_missing"
+    assert report["entries"][0]["urls"] == ["https://example.invalid/weights-a.zip"]
+    assert report["hint"].startswith("upload the capsule's operator plans")
+
+    from operon.assets.store import AssetStore
+
+    AssetStore(store).entry_path(
+        {"kind": "resource", "id": "weights-a", "version": "1.0.0"}).mkdir(parents=True)
+    ready = _run("assets", "plan", "prepare", plan_id, "--store", str(store), "--check")
+    assert ready.returncode == 0, ready.stderr
+    assert json.loads(ready.stdout)["status"] == "plan_ready"

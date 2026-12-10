@@ -1,0 +1,27 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "interface_mmgbsa_delta",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "openmm81",
+    "python": "3.11",
+    "requirements": [
+      "openmm==8.1.1",
+      "numpy==1.26.4",
+      "setuptools>=68,<81",
+      "wheel",
+      "pydantic>=2.7",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "3037c04914d462bfcf752a827990e4d252a6d6c65d6bead427fcdfc22becab7a",
+  "created_at": "2026-12-10T19:06:09Z"
+}

@@ -744,6 +744,27 @@ HTTP 默认只绑回环，对外暴露是部署选择（D48）。
   `plans/cap-<capsule_digest>.json`（`capsule.accept` 请求里的 `required_assets[]` 是另一层字段，不进 plan）；
   不自动发现资源、不设 TTL，回收沿用 §2.9.8 的 LRU。
 
+###### 2.9.5.1 库级并集：每个算子一张计划，构建即校验
+
+每个算子随源码交付四份文件：`<op>.py`、`<op>.<Class>.md`、`<op>.<Class>.parameters.json`、
+`<op>.asset-plan.json`。计划只写作者自己负责的资产（下载地址、sha256、size、kind、unpack、
+requires、links）与所属环境（`environment.name/python/requirements/weights`），不写目标机路径。
+其中 `sha256` 与 `size` 由作者按需声明：**不写就视为"作者只给地址"，构建、合并与下载都接受
+（无 sha256 时下载不校验）**；由签名清单覆盖的资产始终以清单为准。
+
+- **构建期校验**：库构建（`build_builtin_packages.py --refresh`/`--library-version`）先跑
+  `verify_operator_plans`——索引里的每个算子必须有计划、可解析、`source.operator` 与 id 一致；
+  缺计划或计划无效**直接构建失败**（`asset_plan_incomplete`），不允许“有算子没计划”的库出包。
+- **库级并集**：校验通过后写 `<library>/asset-plan.json`（`source.type=library`），聚合
+  `operators`（算子→条目键）、`environments`（算子→环境记录）与去重后的 `entries`。同一 id/size/
+  kind/unpack 出现不同声明时构建失败（`asset_plan_conflict`）；`sha256`/`size` 一方缺省时取另一方
+已声明的值，只有双方都声明且不等才冲突；urls 取并集去重。
+- **单一入口**：UI/HTTP/MCP 只读库最上层的这一个 `asset-plan.json`，按它提前下载；计划里不存
+  URL 权威副本，`prepare` 仍按 §2.9.4 从已签名清单重取地址与校验值。
+- **CLI**：`operon assets plan sync --library-root <dir>`（为缺计划的算子生成声明骨架，不覆盖已有
+  文件）、`operon assets plan union --library-root <dir> [--out <file>]`、`assets plan prepare
+  <plan_id> --store <dir>` 支持库级计划。
+
 ##### 2.9.6 环境模型只有一套
 
 环境模型**只有一个**：EnvironmentStore generation lock（`operon/environment_store/service.py`），即
@@ -3951,7 +3972,8 @@ E2E 用例编号与判定条件见第四部分 §4（CF-1…CF-22 验收表）�
 4. **M5 跨机执行**：属于 6.1.0 增量，详见 §2.16 A14；6.0.1 的池只做数据面网关（D49）。
 5. **远程回执**：远端只写本地回执（`receipt_url` 为空），6.1.0 再补回传。
 6. **D50 部分实现**：本地部分已落地（`operon/assets/plan.py`、`assets` CLI 组、
-   `tests/test_assets_plan*.py`：build/publish/list/show/remove/prepare/verify-catalog）；未落地的是
+   `tests/test_assets_plan*.py`：build/publish/list/show/remove/prepare/verify-catalog）；库级并集已落地（§2.9.5.1：`<op>.asset-plan.json` 四件套、构建期 `asset_plan_incomplete`
+   校验、`<library>/asset-plan.json` 并集与 `assets plan sync|union`）。未落地的是
    `installation.json.assets_root` 记录/读取器与 `store.json` 认库（写命令暂用 `--store` 指定库根）、
    `floor.json` 持久化（`plan_stale` 首版按 `manifest.key_id`/`seq` 判定）、远端 `assets plan import` 与
    `remote assets plan publish`（M5/6.1.0）。

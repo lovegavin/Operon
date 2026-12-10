@@ -1,0 +1,24 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "amrfinder_plus",
+    "version": "1.0.1"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "antismash",
+    "python": "3.11",
+    "requirements": [
+      "pydantic>=2.7",
+      "numpy",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "30b6c6fb6a06c98d251efd9e90fdf86645d17eee478a15c16e44daf2616a68ac",
+  "created_at": "2026-12-10T19:06:09Z"
+}

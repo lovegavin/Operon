@@ -1,0 +1,33 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "esmfold_predict",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "esmfold",
+    "python": "3.11",
+    "requirements": [
+      "numpy==1.26.4",
+      "biopython==1.83",
+      "scipy==1.13.1",
+      "ml-collections",
+      "einops",
+      "omegaconf==2.3.0",
+      "pytorch-lightning",
+      "dm-tree",
+      "pydantic==2.14.3",
+      "jsonschema==4.26.0",
+      "pandas==2.2.3",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "3a99694ebfab0932c0a159c86468051ddc5018f4c7fadf8a3325eecab840f1e6",
+  "created_at": "2026-12-10T19:06:09Z"
+}

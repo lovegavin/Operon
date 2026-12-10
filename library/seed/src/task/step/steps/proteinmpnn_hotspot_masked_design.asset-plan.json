@@ -1,0 +1,28 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "proteinmpnn_hotspot_masked_design",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "proteinmpnn",
+    "python": "3.11",
+    "requirements": [
+      "torch==2.3.1",
+      "numpy==1.26.4",
+      "scipy==1.13.1",
+      "biopython==1.83",
+      "tqdm",
+      "pydantic>=2.7",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "fa1f4437a7a181fca934813b6c6a9ae371c5234266f96fa0ddcb27d6f9a9033f",
+  "created_at": "2026-12-10T19:06:10Z"
+}

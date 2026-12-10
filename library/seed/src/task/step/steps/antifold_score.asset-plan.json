@@ -1,0 +1,34 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "antifold_score",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "antifold",
+    "python": "3.11",
+    "requirements": [
+      "torch==2.3.1",
+      "numpy==1.26.4",
+      "pandas==2.2.3",
+      "tqdm",
+      "scipy==1.13.1",
+      "pydantic==2.14.3",
+      "jsonschema==4.26.0",
+      "psutil>=5.9"
+    ],
+    "weights": [
+      {
+        "path": "antifold/trained_models/model.pt",
+        "url": "https://opig.stats.ox.ac.uk/data/downloads/AntiFold/models/model.pt"
+      }
+    ]
+  },
+  "plan_id": "54269bf551f0f91f2bb58f4042eb7d67ec1a87973d5fe191b6e528e76151a3d2",
+  "created_at": "2026-12-10T19:06:09Z"
+}

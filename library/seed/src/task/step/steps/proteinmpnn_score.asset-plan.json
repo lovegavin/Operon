@@ -1,0 +1,28 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "proteinmpnn_score",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "proteinmpnn",
+    "python": "3.11",
+    "requirements": [
+      "torch==2.3.1",
+      "numpy==1.26.4",
+      "scipy==1.13.1",
+      "biopython==1.83",
+      "tqdm",
+      "pydantic>=2.7",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "3cdda6e105dc570f8557e2b769bad1f649c8b06d0aaf88549f34399c7dc2cc36",
+  "created_at": "2026-12-10T19:06:10Z"
+}

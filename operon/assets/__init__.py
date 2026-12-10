@@ -16,10 +16,12 @@ from .manifest import (
 )
 from .lock import build_environment_lock, validate_lock
 from .plan import (
+    build_operator_plan,
     build_plan_from_capsule,
     build_plan_from_lock,
     check_legacy_catalog,
     finalize_plan,
+    import_operator_plans,
     list_plans,
     load_plan,
     plan_path,
@@ -39,10 +41,12 @@ __all__ = [
     "verify_manifest",
     "build_environment_lock",
     "validate_lock",
+    "build_operator_plan",
     "build_plan_from_capsule",
     "build_plan_from_lock",
     "check_legacy_catalog",
     "finalize_plan",
+    "import_operator_plans",
     "list_plans",
     "load_plan",
     "plan_path",

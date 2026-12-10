@@ -1,0 +1,28 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "proteinmpnn_position_entropy",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "proteinmpnn",
+    "python": "3.11",
+    "requirements": [
+      "torch==2.3.1",
+      "numpy==1.26.4",
+      "scipy==1.13.1",
+      "biopython==1.83",
+      "tqdm",
+      "pydantic>=2.7",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "ac7926da7e82431d9c7663d3b6750d03bdd33455f23253a575c3533b63a3fc8d",
+  "created_at": "2026-12-10T19:06:10Z"
+}

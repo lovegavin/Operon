@@ -1,0 +1,33 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "openfold_predict",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "openfold",
+    "python": "3.11",
+    "requirements": [
+      "numpy==1.26.4",
+      "biopython==1.83",
+      "scipy==1.13.1",
+      "ml-collections==0.1.1",
+      "absl-py",
+      "pandas==2.2.3",
+      "dm-tree==0.1.8",
+      "modelcif",
+      "ihm",
+      "pydantic==2.14.3",
+      "jsonschema==4.26.0",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "913acd8538eb265967e31c68a93ab65fc3cc24de4bb92aa3a46852edc9adc508",
+  "created_at": "2026-12-10T19:06:09Z"
+}

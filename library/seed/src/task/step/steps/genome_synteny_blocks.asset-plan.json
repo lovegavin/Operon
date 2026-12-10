@@ -1,0 +1,23 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "genome_synteny_blocks",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "genomics",
+    "python": "3.11",
+    "requirements": [
+      "pydantic>=2.7",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "02cf5122f37fd57c8cc6fd5ebeecc0d92a8956174df3a85cc07ab1e444dd96b5",
+  "created_at": "2026-12-10T19:06:09Z"
+}

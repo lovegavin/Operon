@@ -1,0 +1,30 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "esm_if_redesign",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "esm2",
+    "python": "3.11",
+    "requirements": [
+      "torch==2.3.1",
+      "numpy==1.26.4",
+      "scipy==1.13.1",
+      "biopython==1.83",
+      "biotite==0.41.2",
+      "torch-geometric==2.6.1",
+      "pydantic>=2.7",
+      "psutil>=5.9",
+      "transformers==4.44.2"
+    ],
+    "weights": []
+  },
+  "plan_id": "bc26f21e29b60e55358c81e918d43cdaf05b47741d798eb5f0ee90f36552654f",
+  "created_at": "2026-12-10T19:06:09Z"
+}

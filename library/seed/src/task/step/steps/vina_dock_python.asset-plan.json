@@ -1,0 +1,24 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "vina_dock_python",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "vina310",
+    "python": "3.10",
+    "requirements": [
+      "numpy==1.23.5",
+      "pydantic>=2.7",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "8e779e0095e6b854a8242c90c0e70384af1562e1ff200ebeb0e62c3c8af54e55",
+  "created_at": "2026-12-10T19:06:10Z"
+}

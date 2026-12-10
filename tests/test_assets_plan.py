@@ -16,6 +16,7 @@ from operon.assets.manifest import Keyring, verify_manifest
 from operon.assets.plan import (
     STATUS_MISMATCH,
     STATUS_MISSING,
+    STATUS_MISSING,
     STATUS_READY,
     STATUS_STALE,
     build_plan_from_capsule,
@@ -120,7 +121,7 @@ def test_validation_rejects_addresses_and_tampering():
     plan = build_plan_from_lock(_lock(manifest), manifest)
 
     with_urls = {**plan, "entries": [{**plan["entries"][0], "urls": ["https://evil.invalid/x"]}]}
-    with pytest.raises(AssetError, match="selectors only"):
+    with pytest.raises(AssetError, match="each entry url must be an object"):
         validate_plan(with_urls)
 
     tampered = {**plan, "entries": [
@@ -231,3 +232,82 @@ def test_legacy_catalog_consistency_flags_drift():
     assert drifted["missing"] == ["ghost"]
     assert drifted["url_mismatches"]
     assert drifted["undigested_downloads"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Operator-authored plans (one asset plan, authored next to the operator)
+# ---------------------------------------------------------------------------
+def _author_plan(operator="pkg.demo", asset_id="weights-a", version="1.0.0", digest=None):
+    from operon.assets.plan import build_operator_plan
+
+    sha = digest or _sha(f"{operator}:{asset_id}")
+    return build_operator_plan(operator, [{
+        "id": asset_id, "version": version, "kind": "resource", "platform": "any",
+        "sha256": sha, "size": 5, "unpack": "zip",
+        "urls": [{"url": f"https://example.invalid/{asset_id}.zip", "sha256": sha, "size": 5}],
+    }])
+
+
+def test_operator_plan_carries_urls_and_prepares_without_manifest(tmp_path):
+    from operon.assets.plan import prepare_authored_plan
+    from operon.assets.store import AssetStore
+
+    plan = _author_plan()
+    assert validate_plan(plan)["source"] == {"type": "operator", "operator": "pkg.demo"}
+    assert plan["manifest"] is None
+    published = publish_plan(tmp_path, plan)
+    assert load_plan(published)["plan_id"] == plan["plan_id"]
+
+    pending = prepare_authored_plan(plan, tmp_path)
+    assert pending["status"] == STATUS_MISSING
+    assert pending["entries"][0]["urls"] == ["https://example.invalid/weights-a.zip"]
+    assert pending["hint"].startswith("upload the capsule's operator plans")
+
+    AssetStore(tmp_path).entry_path(
+        {"kind": "resource", "id": "weights-a", "version": "1.0.0"}).mkdir(parents=True)
+    assert prepare_authored_plan(plan, tmp_path)["status"] == STATUS_READY
+
+
+def test_operator_plan_rejects_non_http_addresses():
+    from operon.assets.plan import build_operator_plan
+
+    with pytest.raises(AssetError) as caught:
+        build_operator_plan("pkg.demo", [{
+            "id": "weights-a", "version": "1.0.0", "kind": "resource", "platform": "any",
+            "sha256": _sha("a"), "size": 5, "unpack": "zip",
+            "urls": [{"url": "ftp://example.invalid/a.zip"}],
+        }])
+    assert caught.value.code == "asset_schema_invalid"
+
+
+def test_import_operator_plans_from_capsule(tmp_path):
+    from operon.assets.plan import import_operator_plans
+
+    capsule = tmp_path / "capsule"
+    for operator, asset_id in (("pkg.one", "weights-a"), ("pkg.two", "weights-b")):
+        target = capsule / "operators" / operator / "asset-plan.json"
+        target.parent.mkdir(parents=True)
+        target.write_text(
+            __import__("json").dumps(_author_plan(operator, asset_id)), encoding="utf-8")
+
+    receipts = import_operator_plans(tmp_path / "store", capsule)
+    assert [receipt["operator"] for receipt in receipts] == ["pkg.one", "pkg.two"]
+    assert len(list_plans(tmp_path / "store")) == 2
+
+
+def test_import_operator_plans_rejects_conflicting_checksums(tmp_path):
+    from operon.assets.plan import import_operator_plans
+
+    capsule = tmp_path / "capsule"
+    first = capsule / "operators" / "pkg.one" / "asset-plan.json"
+    first.parent.mkdir(parents=True)
+    first.write_text(__import__("json").dumps(_author_plan("pkg.one", "weights-a")), encoding="utf-8")
+    second = capsule / "operators" / "pkg.two" / "asset-plan.json"
+    second.parent.mkdir(parents=True)
+    second.write_text(
+        __import__("json").dumps(_author_plan("pkg.two", "weights-a", digest=_sha("other"))),
+        encoding="utf-8")
+
+    with pytest.raises(AssetError) as caught:
+        import_operator_plans(tmp_path / "store", capsule)
+    assert caught.value.code == "asset_plan_conflict"

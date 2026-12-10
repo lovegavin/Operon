@@ -1,0 +1,23 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "trnascan_se",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "genomics",
+    "python": "3.11",
+    "requirements": [
+      "pydantic>=2.7",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "8ba1d659fcb5f8a9c6c6052e556bd13228df0e37f8a4001b6d9fb2fc4f8783e4",
+  "created_at": "2026-12-10T19:06:10Z"
+}

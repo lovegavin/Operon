@@ -1,0 +1,27 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "interface_alanine_scan",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "openmm81",
+    "python": "3.11",
+    "requirements": [
+      "openmm==8.1.1",
+      "numpy==1.26.4",
+      "setuptools>=68,<81",
+      "wheel",
+      "pydantic>=2.7",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "5763d3a500890e0699c2977fbc5ec98ac1bcd9d9d43a1f1347ac9fb58d2e4af1",
+  "created_at": "2026-12-10T19:06:09Z"
+}

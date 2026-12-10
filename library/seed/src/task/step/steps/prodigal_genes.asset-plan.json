@@ -1,0 +1,24 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "prodigal_genes",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "antismash",
+    "python": "3.11",
+    "requirements": [
+      "pydantic>=2.7",
+      "numpy",
+      "psutil>=5.9"
+    ],
+    "weights": []
+  },
+  "plan_id": "13fb5b5964fcbe1023fb97fde708db0f58a76c7d1feeea563c2868d2cea44454",
+  "created_at": "2026-12-10T19:06:10Z"
+}

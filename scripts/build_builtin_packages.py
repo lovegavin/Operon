@@ -28,6 +28,13 @@ def refresh():
     if report["errors"]:
         raise ValueError(json.dumps(report["errors"], ensure_ascii=False))
     from operon.packages import bundled_manifest, bundled_state
+    from operon.assets.plan import verify_operator_plans, write_library_plan
+
+    library_root = ROOT / "library" / "seed"
+    verify_operator_plans(library_root)
+    union = write_library_plan(library_root)
+    print(json.dumps({"library_plan": union["plan_id"], "entries": len(union["plan"]["entries"])},
+                     ensure_ascii=False))
     return bundled_manifest()
 
 
@@ -53,5 +60,10 @@ if __name__ == "__main__":
     if args.package:
         print(json.dumps(build_package(args.package, args.output), indent=2))
     if args.library_version:
+        from operon.assets.plan import verify_operator_plans, write_library_plan
         from operon.library_bundle import build_bundle
+
+        library_root = ROOT / "library" / "seed"
+        verify_operator_plans(library_root)
+        write_library_plan(library_root)
         print(json.dumps(build_bundle(ROOT, args.output, args.library_version), indent=2))

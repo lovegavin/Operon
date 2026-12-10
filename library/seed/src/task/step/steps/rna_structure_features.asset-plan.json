@@ -1,0 +1,25 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "rna_structure_features",
+    "version": "1.0.0"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "environment": {
+    "name": "rna",
+    "python": "3.11",
+    "requirements": [
+      "pydantic>=2.7",
+      "psutil>=5.9",
+      "numpy>=1.24",
+      "pandas>=2.0"
+    ],
+    "weights": []
+  },
+  "plan_id": "b5d0c091ad422cbb2fad87b6fa4a6acc64c692dfbd58e0b173e88d7c34365269",
+  "created_at": "2026-12-10T19:06:10Z"
+}
