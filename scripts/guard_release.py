@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Release guard: one command that proves the 6.0.0 gates that can run locally."""
 from pathlib import Path
+import shutil
 import subprocess
 import sys
-import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -11,6 +11,41 @@ ROOT = Path(__file__).resolve().parents[1]
 def run(script, *args):
     return subprocess.run([sys.executable, str(ROOT / "scripts" / script), *args],
                           cwd=ROOT, capture_output=True, text=True)
+
+
+CONTRACT_TESTS = [
+    "tests/test_receipt_chain.py",
+    "tests/test_pool_runtime.py",
+    "tests/test_scheduling.py",
+    "tests/test_tree_registry.py",
+    "tests/test_installer_build_identity.py",
+    "tests/test_plan_contract.py",
+]
+
+
+def pytest_contract():
+    tests = [name for name in CONTRACT_TESTS if (ROOT / name).is_file()]
+    if not tests:
+        return "no 2.5 contract tests found"
+    result = subprocess.run([sys.executable, "-m", "pytest", *tests, "-q"],
+                            cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        return "2.5 contract tests failed: " + result.stdout.strip()[-400:]
+    return None
+
+
+def native_setup():
+    dotnet = shutil.which("dotnet")
+    if not dotnet:
+        return "native installer suite not run: dotnet is not on PATH"
+    root = ROOT / "tests" / "native_setup"
+    if not root.is_dir():
+        return "native installer suite missing: tests/native_setup"
+    result = subprocess.run([dotnet, "run", "--project", "tests/native_setup", "-c", "Release",
+                             "--", "/tmp/operon-guard-native"], cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        return "native installer suite failed: " + (result.stdout + result.stderr).strip()[-400:]
+    return None
 
 
 def main() -> int:
@@ -27,6 +62,12 @@ def main() -> int:
     adversarial = run("guard_adversarial.py")
     if adversarial.returncode != 0:
         problems.append("guard_adversarial failed: " + adversarial.stdout.strip())
+    contract = pytest_contract()
+    if contract is not None:
+        problems.append(contract)
+    native = native_setup()
+    if native is not None:
+        problems.append(native)
     if problems:
         print("FAIL guard_release")
         for problem in problems:

@@ -13,6 +13,10 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from operon import version as product_version  # noqa: E402
+
 _VERSION = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
 _CSHARP_VERSION = re.compile(r'<Version>([^<]+)</Version>')
 
@@ -108,6 +112,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = Path(args.root)
     declared = read_pyproject_version(root)
+    if declared != product_version.APP_VERSION:
+        print(f"version mismatch: pyproject.toml={declared} operon.version={product_version.APP_VERSION}")
+        return 1
     sources: list[tuple[str, str]] = [
         ('pyproject.toml', declared),
         ('frontend/package.json', read_package_version(root)),
@@ -122,9 +129,22 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f'version consistent: {declared} ({", ".join(name for name, _ in sources)})')
     protocol_version, problems = read_protocol_status(root)
+    if product_version.PROTOCOL_REVISION != protocol_version:
+        problems.append(f"operon.version declares {product_version.PROTOCOL_REVISION}, protocols are {protocol_version}")
+    frozen = set(product_version.FROZEN_PROTOCOLS)
+    present = {path.name for path in (root / 'docs' / 'design' / 'protocols').glob('*-v1.md')}
+    if frozen != present:
+        problems.append(f"operon.version.FROZEN_PROTOCOLS {sorted(frozen)} != tree {sorted(present)}")
     if args.strict:
         _, strict_problems = read_freeze(root)
         problems.extend(strict_problems)
+        slot = (root / 'docs' / 'design' / 'protocols' / 'SLOT-ABI-v1.md').read_text(encoding='utf-8')
+        if f'slot_abi' not in slot:
+            problems.append('SLOT-ABI-v1.md lacks slot_abi')
+        if product_version.SLOT_ABI not in product_version.COMPATIBLE_SLOT_ABIS:
+            problems.append('SLOT_ABI is not in COMPATIBLE_SLOT_ABIS (N/N-1 would break)')
+        if not product_version.SLOT_MINORS.get(product_version.SLOT_ABI):
+            problems.append('SLOT_MINORS has no minor for the current slot major')
     if problems:
         print('protocol mismatch: ' + '; '.join(problems))
         return 1

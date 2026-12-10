@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -467,6 +467,7 @@ internal sealed class InstallEngine
             if (reuseProfile)
                 home = new DirectoryInfo(previousProfile!).Parent?.Parent?.Parent?.FullName ?? home;
             FaultProfile(previousProfile);
+            var installUuid = Guid.NewGuid().ToString("N");
             // The locator names the application root, not a version tree: it must
             // stay readable while a version is being replaced. The workspace is
             // derived from the stable root, so it is deliberately absent here.
@@ -480,14 +481,15 @@ internal sealed class InstallEngine
             // receipt is stale. Extraction only knew the owner and version.
             InstallFiles.AtomicJson(Path.Combine(stage, ".operon-install.json"),
                 new { owner = InstallFiles.Owner, version = spec.Version, profile_id = profileId,
-                      workspace = WorkspaceRoot(root), home = string.IsNullOrWhiteSpace(home) ? null : home });
+                      install_uuid = installUuid, workspace = WorkspaceRoot(root),
+                      home = string.IsNullOrWhiteSpace(home) ? null : home });
             Report("正在验证独立运行环境…", 82);
             var inspection = await Inspect(stage, token);
             resolvedProfile = inspection.GetProperty("profile").GetProperty("profile_dir").GetString()
                 ?? throw new InvalidDataException("用户档案路径无效。");
             if ((resolvedProfile.TrimEnd('\\') + "\\").StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("用户档案必须位于安装目录之外，以便升级和卸载时保留。");
-            profileLease = new InstallLease("Local\\OperonStudio-" + InstallLease.Identity(resolvedProfile));
+            profileLease = null; // 2.5: no host-wide instance lease; sandbox lease is per sandbox
             token.ThrowIfCancellationRequested();
             // A fresh profile is never populated from an old registry or target; an
             // update legitimately reuses the profile the previous version owned.
@@ -518,7 +520,7 @@ internal sealed class InstallEngine
             // The directory suffix is the build identity: deriving it from the payload
             // checksum keeps the same binary reproducible on every machine instead of
             // inventing a new identity per install (local/remote build mismatches).
-            var relative = "versions/" + spec.Version + "-" + spec.Sha256[..12].ToLowerInvariant();
+            var relative = "versions/" + spec.Version + "-" + TreeFingerprint(root, installUuid);
             installed = InstallFiles.Inside(root, relative);
             var sameBuild = old is not null && Directory.Exists(installed)
                 && string.Equals(old.Current.Replace('\\', '/'), relative, StringComparison.OrdinalIgnoreCase);
@@ -601,11 +603,10 @@ internal sealed class InstallEngine
             // version. Keep the new receipt only.
             try { if (File.Exists(LegacyReceiptPath(root))) File.Delete(LegacyReceiptPath(root)); }
             catch (Exception error) { Log("Legacy receipt retained: " + error.Message); }
-            // A successful upgrade keeps exactly the current tree: the replaced
-            // version is unreachable and must not accumulate (owner rule, M2.5).
-            // A failed install never reaches this point and leaves the old tree.
-            try { RemoveVersionTrees(root, Path.GetFileName(installed)); }
-            catch (Exception error) { Log("Superseded version cleanup: " + error.Message); }
+            // Design 2.5: every install/update adds a tree and switches `current`.
+            // The replaced tree becomes `retired`, stays runnable and is never
+            // deleted here; only an explicit `tree forget --delete` removes it.
+            RegisterTree(root, relative, spec, installUuid);
             if (old is null)
                 try { RemoveLegacyApplicationFiles(root); }
                 catch (Exception error) { Log("Legacy layout cleanup: " + error.Message); }
@@ -847,11 +848,18 @@ internal sealed class InstallEngine
             throw new InvalidDataException("库迁移失败：旧版本库尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
         if (!MigrateEnvironments(root))
             throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
-        foreach (var relative in receipt.Versions) CleanVersion(root, relative, Path.GetDirectoryName(receipt.Profile)!,
-            targets.FirstOrDefault(t => t.Directory == InstallFiles.Inside(root, relative))?.Profile, receipt.Profile);
-        RemoveAutostart();
-        foreach (var (path, hash) in receipt.Shortcuts)
-            if (File.Exists(path) && (InstallFiles.Hash(path) == hash || ShortcutIsStale(path, root))) File.Delete(path);
+        foreach (var path in receipt.Shortcuts.Keys)
+        {
+            if (!allowedLinks.Contains(path, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException("快捷方式记录无效。");
+            InstallFiles.NoLinks(path);
+        }
+        foreach (var path in receipt.Shortcuts.Keys)
+        {
+            var hash = receipt.Shortcuts[path];
+            try { if (File.Exists(path) && (InstallFiles.Hash(path) == hash || ShortcutIsStale(path, root))) File.Delete(path); }
+            catch (Exception error) { Log("Shortcut retained: " + error.Message); }
+        }
         RemovePinnedShortcut(root);
         if (receipt.UninstallKey is not null)
         {
@@ -869,7 +877,7 @@ internal sealed class InstallEngine
                 catch (UnauthorizedAccessException) { Thread.Sleep(250); }
             }
         }
-        RemoveRootExceptWorkspace(root);
+        // 2.5: keep every tree and its data; only `tree forget --delete` removes files.
         try { File.Delete(LocatorPath(root)); } catch (Exception error) { Log("Locator retained: " + error.Message); }
         // The stable root is kept by default; clearing it requires the explicit
         // --purge-data switch.
@@ -902,7 +910,7 @@ internal sealed class InstallEngine
             RemoveAutostart();
             if (!MigrateEnvironments(root))
                 throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止卸载以保留原始数据。详情见安装日志。");
-            RemoveRootExceptWorkspace(root);
+            // 2.5: keep every tree and its data; only `tree forget --delete` removes files.
             try { File.Delete(LocatorPath(root)); } catch (Exception error) { Log("Locator retained: " + error.Message); }
         }
         else
@@ -1347,7 +1355,7 @@ internal sealed class InstallEngine
             if (!MigrateEnvironments(root))
                 throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止更新以保留原始数据。详情见安装日志。");
             RemoveManagedVersions(root);
-            RemoveVersionTrees(root);
+            // Design 2.5: never delete trees on install/uninstall.
             RemoveAutostart();
             RemovePinnedShortcut(root);
             RemoveManagedRegistration(root);
@@ -1387,7 +1395,9 @@ internal sealed class InstallEngine
         RemovePinnedShortcut(root);
         if (!MigrateEnvironments(root))
             throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止更新以保留原始数据。详情见安装日志。");
-        RemoveVersionTrees(root);
+        // Design 2.5: files and trees survive uninstall; only shell integration
+        // (shortcuts, registration, launchers) is removed. `tree forget --delete`
+        // is the only path that deletes a tree.
         if (receipt.UninstallKey is not null)
             try { Registry.CurrentUser.DeleteSubKeyTree(receipt.UninstallKey, false); }
             catch (Exception error) { Log("Old registration retained: " + error.Message); }
@@ -1597,6 +1607,75 @@ internal sealed class InstallEngine
             if (string.Equals(name, wanted, StringComparison.Ordinal)) return false;
         }
         return true;
+    }
+
+
+    /// <summary>Design 2.5: tree_fp = "tf-" + sha256(machine_id + install_uuid)[:32].</summary>
+    private static string TreeFingerprint(string root, string installUuid)
+    {
+        var raw = MachineId(root) + installUuid;
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
+        return "tf-" + digest[..32];
+    }
+
+    private static string MachineId(string root)
+    {
+        var data = Path.Combine(root, "data");
+        Directory.CreateDirectory(data);
+        var path = Path.Combine(data, "machine_id");
+        if (File.Exists(path))
+        {
+            var existing = File.ReadAllText(path).Trim();
+            if (existing.Length > 0) return existing;
+        }
+        var value = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        File.WriteAllText(path, value + System.Environment.NewLine);
+        return value;
+    }
+
+    private static void RegisterTree(string root, string relative, PayloadSpec spec, string installUuid)
+    {
+        var path = Path.Combine(root, "trees.json");
+        var document = new Dictionary<string, object?>
+        {
+            ["schema"] = "operon-trees/1",
+            ["fixed_root"] = root,
+            ["machine_id"] = MachineId(root),
+            ["trees"] = new Dictionary<string, object?>(StringComparer.Ordinal),
+        };
+        if (File.Exists(path))
+        {
+            try
+            {
+                using var existing = JsonDocument.Parse(File.ReadAllText(path));
+                if (existing.RootElement.TryGetProperty("trees", out var trees) && trees.ValueKind == JsonValueKind.Object)
+                {
+                    var copy = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    foreach (var item in trees.EnumerateObject()) copy[item.Name] = item.Value.Clone();
+                    document["trees"] = copy;
+                }
+                if (existing.RootElement.TryGetProperty("machine_id", out var mid)) document["machine_id"] = mid.GetString();
+            }
+            catch (Exception) { }
+        }
+        var name = Path.GetFileName(relative);
+        var treeFp = name[(name.IndexOf('-') + 1)..];
+        var stamp = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        ((Dictionary<string, object?>)document["trees"]!)[treeFp] = new Dictionary<string, object?>
+        {
+            ["tree_fp"] = treeFp,
+            ["version"] = spec.Version,
+            ["payload_sha256"] = spec.Sha256,
+            ["install_uuid"] = installUuid,
+            ["app_root"] = Path.Combine(root, relative),
+            ["state"] = "active",
+            ["installed_at"] = stamp,
+            ["last_used_at"] = stamp,
+            ["exposed_port"] = 0,
+            ["capabilities"] = new Dictionary<string, object?>(),
+            ["node_ids"] = Array.Empty<string>(),
+        };
+        InstallFiles.AtomicJson(path, document);
     }
 
     private void RemoveVersionTrees(string root, string? keep = null)

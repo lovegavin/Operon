@@ -70,7 +70,8 @@ def test_version_script_also_guards_the_protocol_vector():
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "protocols consistent: 2.5 (5 frozen)" in result.stdout
+    import operon.version as version
+    assert f"protocols consistent: {version.PROTOCOL_REVISION} (5 frozen)" in result.stdout
 
 
 def test_strict_mode_verifies_freeze_hashes():
@@ -95,8 +96,8 @@ def test_version_module_is_the_single_source_for_protocol_and_slot():
 
     pyproject = re.search(r'^version = "([^"]+)"', _text(ROOT / "pyproject.toml"), re.M).group(1)
     assert version.APP_VERSION == pyproject
-    assert version.PROTOCOL_REVISION == "2.4"
-    assert "2.4" in _text(STATUS)
+    assert version.PROTOCOL_REVISION == "2.5"
+    assert version.PROTOCOL_REVISION in _text(STATUS)
     assert version.SLOT_ABI == 1
     assert version.SLOT_MINORS[version.SLOT_ABI]
     assert version.SLOT_ABI in version.COMPATIBLE_SLOT_ABIS
