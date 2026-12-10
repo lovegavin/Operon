@@ -133,7 +133,37 @@
   参数化写法：`@pytest.mark.parametrize("capability_id", UI_CAPABILITIES)`，缺失即失败；`UI_CAPABILITIES` 取
   `capabilities/index.json` 中 `ui != pending` 的 id（A15 是该用例的前置）。
 
-## 4. 门禁映射
+## 4. CF-1…CF-22 验收用例表
+
+编号的唯一来源是 `docs/design/test-spec-sandbox.md` §7.6 的 Design guard map；本表是 6.0 的
+验收落点：每个 CF 必须在 §3 有同名用例并在测试里可追溯，缺 fixture 的记 `not_run`，不得记为 PASS。
+
+| CF | 名称（guard） | 6.0 验收用例 / 落点 | 里程碑 |
+| --- | --- | --- | --- |
+| CF-1 | tampered capsule | `test_capsule_id_deterministic`、`test_capsule_identity_required` | M2 |
+| CF-2 | untrusted signature | 资产签名校验（`test_materialize_mismatch`、`index.json` 签名负例） | M1 |
+| CF-3 | token replay | `test_peer_token_not_in_query`、`test_pool_socket_peercred` | M1 |
+| CF-4 | extraction attack | `test_extract_rejects_traversal`、`test_extract_limits`、`test_extract_capsule_atomic` | M2 |
+| CF-5 | disk full | 传输/解包/回执写入的 ENOSPC 负例（`test_dispatch_archive_key_resume`） | M1 |
+| CF-6 | crash resume | `test_dispatch_idempotent`、`test_dispatch_archive_key_resume` | M3 |
+| CF-7 | split-brain writer | `test_lease_renew_and_takeover`、`test_receipt_rejects_stale_epoch` | M3 |
+| CF-8 | asset pollution | `test_gc_only_blob_shapes`、`test_index_concurrent_update` | M1 |
+| CF-9 | downgrade | `test_updates_check_states` + 版本回退负例 | M1 |
+| CF-10 | revoked artifact | 撤销列表负例（`tests/test_assets_cf.py` 既有） | M1 |
+| CF-11 | link escape | `test_link_escape_allowed_by_design`（允许链接、拒绝越权读） | M1 |
+| CF-12 | quota exhaustion | 配额记账负例（GC/传输/自检 journal 对账） | M1 |
+| CF-13 | forged identity | `test_machine_id_required`、握手 `tree_identity_conflict` 用例 | M2 |
+| CF-14 | forged or replayed receipt | `test_receipt_run_level_seq`、`test_receipt_cross_tree_401` | M3 |
+| CF-15 | external-effect window | `test_cancel_sets_control`、`test_append_locked` | M3 |
+| CF-16 | dual writer | `test_append_locked`、`test_lease_renew_and_takeover` | M3 |
+| CF-17 | remote extraction matrix | `test_remote_provision_atomic`、`test_remote_tree_ops` | M5 |
+| CF-18 | manifest replay | 仓库索引/计划新鲜度负例（`ready` 判定） | M1 |
+| CF-19 | `.pth` cross-step pollution | `test_capsule_trust_monotonic`、环境锁 `.pth` 负例 | M1/M3 |
+| CF-20 | uninstall/GC with a live lease | `test_uninstall_clears_root`、`test_uninstall_concurrent_two_trees`、`test_gc_refuses_store_root` | M4 |
+| CF-21 | locked installation / tampered manifest | 锁定依赖安装门禁（`CF-21` 既有） | M1 |
+| CF-22 | uv or network install during a run | 运行期网络/安装门禁（`CF-22` 既有） | M1 |
+
+## 5. 门禁映射
 
 | 里程碑 | 必须通过的用例组 | 附加 |
 | --- | --- | --- |
@@ -145,7 +175,7 @@
 | M4 | 能力/池/UI（capability_*、gateway_*、readiness_*） | CF-20、能力 parity |
 | M5 | 跨机（remote_*、dispatch 远端、传输） | F4 |
 
-## 5. 已知红项与处理
+## 6. 已知红项与处理
 
 - `check_protocol_status.py` FAIL：被保护设计文件摘要漂移（`docs/audits/AUDIT-6.0-2026-12-11.md` §0）。
   处理：owner 更新 `APPROVAL-2.5.json` 的 `design_sha256` 并重签，再 `--write`。在此之前 M0 不宣称通过。
