@@ -616,7 +616,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 | 审计 | doc/plan/test/code 四类子代理审计 + 每轮修复 | r12–r17 共 20 余份（doc/plan/test/code；plan 线 r16 报告缺失，r17 已补齐），全部按「0 P0 且 0 P1」标准判定；r15/r16 的 P1 正在按本报告 §27.1 关闭，报告名见 `docs/coverage/audit-*-r1[2-6]-2026-12-10.md` |
 | 变异证据 | 删 `paths.py` 保留名分支 → 路径测试变红；删 restore 路由 → guard_api 变红 | 已执行 |
 
-- 用例口径：`docs/design/test-spec-desktop.md` 123 条（其中 §3.24 E2E 8 条；TC-DSK-338 在 §3.23.1）；`docs/design/test-spec-sandbox.md` 112 个用例。
+- 用例口径：`docs/design/test-spec-desktop.md` 126 条（其中 §3.24 E2E 8 条；TC-DSK-338 在 §3.23.1；§3.25 pool broker 3 条）；`docs/design/test-spec-sandbox.md` 112 个用例。
 
 ## 26. 已知缺口与风险（诚实清单）
 
@@ -751,7 +751,7 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 
 文档：`docs/` 1,379 个 md，其中 `docs/design/` 与 `docs/coverage/` 为主，
 `docs/ops-sop/` 52、`docs/releases/` 32、`docs/verification/` 16 个顶层（含 `failure-analysis/` 共 18）、`docs/frontend/` 9。
-规范文档：`docs/design/sandbox-capsule.md`（2.5）、五协议、`test-spec-desktop.md`（123 用例）、
+规范文档：`docs/design/sandbox-capsule.md`（2.5）、五协议、`test-spec-desktop.md`（126 用例）、
 `test-spec-sandbox.md`（112 用例）、`HANDOVER-2026-12-10.md`、本报告、
 `AUDIT-CLOSURE-2026-12-10.md`。
 

@@ -388,6 +388,35 @@ downloads and extraction *through the executor*, allocates slots/queues and answ
 Pool state is written by one broker process per fixed root (D21, `operon/pool_broker.py`); trees call `/api/v1/pool/{status,query,admit}` and never write `pool/` directly.
 It never executes tasks and its own interpreter runs only management logic.
 
+### 7.5 Packages, capsules and admission
+
+**Package/provider.** A provider is a directory of operators, readers and routes with a
+unique name (`^[a-z0-9][a-z0-9._-]{1,63}$`, `operon/*` reserved) and no user-visible
+version. Each publish adds an immutable content generation under `providers/<name>/` and
+atomically switches its `active.json`; operator ids are unique within the provider and may
+be repeated across providers. A capsule records `provider` and `operator` as provenance
+only.
+
+**Requirements.** Capsule build derives three declarations from operator definitions and
+the environment lock: `required_slots` (slot ABI and minimum slot version per operator),
+`required_dependencies` (assets and their digests) and `required_resources` (cpu, memory,
+concurrency and bytes). They are recorded in the capsule metadata and returned by sandbox
+status; they are a contract, not a gate.
+
+**Owner initialisation.** `POST /api/v1/sandboxes` materialises the capsule, creates its
+run tree, and publishes the requirements. It MUST NOT verify slots, dependencies or
+resources: the owner may be unable to run the capsule, and its absence of a slot is not an
+error. The resulting state is `prepared`.
+
+**Executor admission.** Submitting a prepared sandbox to an executor validates, in order,
+that every `required_slots` entry has a matching slot ABI and minimum version, that every
+dependency digest is resolvable locally, and that resources are available at the requested
+concurrency. A failure rejects the submission before any download or queueing with
+`slot_missing`, `operator_abi_unsupported`, `dependency_missing` or
+`resource_unavailable`, naming the operator and requirement. Admission is all-or-nothing
+for the capsule and records the admitted slot/dependency snapshot; the run phase never
+re-resolves or downgrades it (it may re-assert the snapshot cheaply before start).
+
 ## 8. Input migration
 
 For every Reader input in the frozen graph, the shell resolves the path against the input
@@ -887,3 +916,18 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   digest, leases keep in-use assets from GC, and a query answers whether an operator,
   dependency or resource is usable in this fixed root (returning the missing entries). The
   broker never executes tasks.
+
+- D22 Packages, capsules and admission (decided 2.5, owner-approved 2026-12-10): a *provider*
+  is a publishing unit with a unique name and a content digests per generation (no semantic
+  version); operator ids are unique inside a provider and may repeat across providers, and
+  every reference outside a provider is qualified `provider/operator`. A capsule is
+  self-contained: building it writes the operator sources, params, dependency lock and the
+  declared `required_slots`, `required_dependencies` and `required_resources` into the plan
+  tree; the provider is recorded only as provenance and is never resolved at runtime.
+  Sandbox initialisation is an owner action and MUST NOT check availability (the owner need
+  not be able to run the capsule); it materialises the tree and publishes the requirements.
+  The executor validates them on submission, before download or queue: slot ABI, dependency
+  and resource availability, failing with `slot_missing`, `operator_abi_unsupported`,
+  `dependency_missing` or `resource_unavailable`. The lifecycle is
+  prepared(owner) -> submitted -> admitted|rejected(executor) -> running; once admitted a run
+  uses the admitted snapshot and never re-resolves a provider.

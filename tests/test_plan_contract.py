@@ -53,7 +53,7 @@ def test_every_gate_reference_resolves():
     for row in _rows():
         gate = row[4]
         refs = TEST_NODE.findall(gate)
-        if not refs and not CASE_ID.search(gate) and "PASS" not in gate and "red" not in gate:
+        if not refs and not CASE_ID.search(gate):
             problems.append(f"{row[0]}: gate has no resolvable reference: {gate[:80]}")
         for path, name in refs:
             target = ROOT / path

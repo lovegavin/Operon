@@ -104,3 +104,7 @@ library/seed/.registry-state.json
 .audit-head/
 
 .audit-tree/
+
+# Fixed-root runtime state (pool endpoints, leases, histories)
+/run/
+.audit-scratch/
