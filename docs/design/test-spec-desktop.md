@@ -62,7 +62,7 @@ No tree is deleted except by `tree forget --delete <tree_fp>`.
 
 所有树运行同一个应用、同一个状态机；安装路径、机器、桌面/服务器身份都不改变产品形态。能力（ui、own、execute、serve-pool）由宿主事实决定并在心跳中发布：headless Linux 发布 ui=false，Windows 桌面发布 ui=true。用例只断言能力值与端点可用性，不引入 owner/executor 角色开关；单次执行的提交方/执行方由请求参数指定。
 
-池控制权不随连接自动授予：对端需显式 `pool:control`，仅能对自身沙箱执行 `status/query/admit`；缺授权必须返回 `pool_control_denied`（未实现前相关断言标 not_run）。
+应用建立连接后双方即可对对方 pool 执行 `status/query/admit`，仅限自身所有/将运行的沙箱；不获得身份/回执/数据面访问，池仍不执行任务，断开连接即撤销（未实现前相关断言标 not_run）。
 
 ## 1. Scope, layers, and where each layer runs
 
