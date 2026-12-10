@@ -8,7 +8,7 @@ Status: frozen at 2.5 (owner sign-off 2026-12-10, D19/D20). Companion to CAPSULE
   only by the executing tree, and **readable only by the executing tree**. The owner never
   opens this file; it consumes signed `receipt_delta` messages from the executor's network
   manager (REMOTE-CAPSULE-v1 §10).
-- `<fixed-root>/workspace/sandboxes/<id>/control.json` — written by the owning application
+- `<fixed-root>/workspace/sandboxes/<id>/.operon/control.json` — written by the owning application
   only: `{cancel_requested, epoch, reason, updated_at}`. Replaced atomically.
 - `<executor tree>/data/history/runs/<run_id>/anchor.json` `{capsule_id, epoch, head_seq,
   head_sha256, holder, updated_at}`. The sandbox keeps only `control.json`. The

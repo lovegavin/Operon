@@ -349,7 +349,7 @@ SBX-078 | C-SBX-19 | security | capsule written with a sandbox_schema newer than
 ### C-SBX-20 Install, upgrade, uninstall and GC with a live lease (SBX-079..081)
 
 ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target (path::test or "new")
-SBX-079 | C-SBX-20 | system | 一棵树内有运行中的 per-sandbox lease，且该 sandbox 属主安装树已被标记 retired | 卸载（不 purge）与 `tree forget --delete <tree_fp>` | 卸载保留全部树与数据；`--delete` 被拒绝并指名活动 lease；运行中的 sandbox/胶囊/tree 保持完整 | 拒绝输出；目录列表；lease 文件 | design §14（D19）；CF-20 | new
+SBX-079 | C-SBX-20 | system | 一棵树内有运行中的 per-sandbox lease，且该 sandbox 属主安装树已被标记 retired | 卸载（不 purge）与 `tree forget --delete <tree_fp>` | 卸载只删调用它的树（本树），其他树与数据保留；`--delete` 对非 retired/活动/当前树被拒绝并指名 lease；运行中的 sandbox/胶囊/tree 保持完整 | 拒绝输出；目录列表；lease 文件 | design §14（D19）；CF-20 | new
 SBX-080 | C-SBX-20 | system | run in progress during an upgrade | switch current to the new version | current points at the new tree; the previous tree is retained; the running slot path and its receipt executed_by are unchanged | current link; two version trees; receipt | design 4, 14; operon/installation.py:38-94 (layout roots only, no version switch) | new
 SBX-081 | C-SBX-20 | system | environment referenced by a running lease; zero-ref environment older than retention; zero-ref environment newer than retention | run GC | the referenced environment is kept; the old zero-ref environment is collected; the new zero-ref environment is kept; liveness is decided by reference, not by timestamp | environment index before and after; GC record | ASSET 5; operon/environment_store/service.py:259-268 | new
 

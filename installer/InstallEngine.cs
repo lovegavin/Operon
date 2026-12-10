@@ -881,7 +881,7 @@ internal sealed class InstallEngine
         RemoveShortcutsUnder(root);
         // Design 2.5: uninstall removes only the tree that called the uninstaller
         // (the product the user uninstalled); every other tree and all data stay.
-        RemoveInstalledTree(root, receipt);
+        RemoveInstalledTree(root, receipt, TreeRelative(root, installDir));
         var uninstaller = Path.Combine(root,"Operon_Uninstall.exe");
         if (File.Exists(uninstaller) && !string.Equals(uninstaller, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -910,9 +910,12 @@ internal sealed class InstallEngine
         return new("uninstalled", root, null, receipt.Profile, LogPath);
     }
 
-    private void RemoveInstalledTree(string root, InstallReceipt receipt)
+    private void RemoveInstalledTree(string root, InstallReceipt receipt, string? invokingTree = null)
     {
-        var relative = receipt.Current;
+        // Design 2.5: only the tree that invoked the uninstaller is removed. When
+        // the uninstaller runs from a version tree its own directory is that
+        // tree; otherwise fall back to the tree recorded for the current link.
+        var relative = invokingTree ?? receipt.Current;
         if (string.IsNullOrWhiteSpace(relative)) return;
         var path = InstallFiles.Inside(root, relative);
         if (Directory.Exists(path))
@@ -930,6 +933,19 @@ internal sealed class InstallEngine
             }
         }
         UnregisterTree(root, path);
+        // The live endpoint belongs to this tree; remove it with the tree so a
+        // dead port is never advertised to other trees.
+        try
+        {
+            var treeName = Path.GetFileName(path);
+            var marker = treeName.IndexOf("-tf-", StringComparison.Ordinal);
+            if (marker >= 0)
+            {
+                var endpoint = Path.Combine(root, "run", treeName[(marker + 1)..] + ".json");
+                if (File.Exists(endpoint)) File.Delete(endpoint);
+            }
+        }
+        catch (Exception error) { Log("endpoint retained: " + error.Message); }
         try
         {
             if (CurrentTarget(root) is { } target &&
@@ -941,6 +957,18 @@ internal sealed class InstallEngine
         catch (Exception error) { Log("current retained: " + error.Message); }
     }
 
+    private static string? TreeRelative(string root, string installDir)
+    {
+        try
+        {
+            var full = Path.GetFullPath(installDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var versions = Path.Combine(root, "versions");
+            if (!string.Equals(Path.GetDirectoryName(full), versions, StringComparison.OrdinalIgnoreCase)) return null;
+            return Directory.Exists(full) ? Path.GetFileName(full) : null;
+        }
+        catch { return null; }
+    }
+
     private void UnregisterTree(string root, string path)
     {
         try
@@ -948,14 +976,29 @@ internal sealed class InstallEngine
             var registry = Path.Combine(root, "trees.json");
             if (!File.Exists(registry)) return;
             var document = JsonNode.Parse(File.ReadAllText(registry))?.AsObject();
-            if (document?["trees"] is not JsonObject trees) return;
+            if (document is null) return;
             var wanted = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            foreach (var item in trees.ToList())
+            if (document["trees"] is JsonObject trees)
             {
-                if (item.Value?["app_root"]?.GetValue<string>() is not { } appRoot) continue;
-                if (string.Equals(Path.GetFullPath(appRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                        wanted, StringComparison.OrdinalIgnoreCase))
-                    trees.Remove(item.Key);
+                foreach (var item in trees.ToList())
+                {
+                    var appRoot = item.Value?["app_root"]?.GetValue<string>() ?? item.Value?["path"]?.GetValue<string>();
+                    if (appRoot is null) continue;
+                    if (string.Equals(Path.GetFullPath(appRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                            wanted, StringComparison.OrdinalIgnoreCase))
+                        trees.Remove(item.Key);
+                }
+            }
+            else if (document["trees"] is JsonArray array)
+            {
+                for (var index = array.Count - 1; index >= 0; index--)
+                {
+                    var appRoot = array[index]?["app_root"]?.GetValue<string>() ?? array[index]?["path"]?.GetValue<string>();
+                    if (appRoot is null) continue;
+                    if (string.Equals(Path.GetFullPath(appRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                            wanted, StringComparison.OrdinalIgnoreCase))
+                        array.RemoveAt(index);
+                }
             }
             InstallFiles.AtomicJson(registry, document);
         }

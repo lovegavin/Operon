@@ -92,9 +92,14 @@ class PoolBroker:
         asset_id = str((asset or {}).get("asset_id") or "").strip()
         if not asset_id:
             raise BrokerError("pool_invalid_request", "asset_id is required")
+        digest = str(asset.get("digest") or "")
         index = self._index()
         if asset_id in index["assets"]:
-            return {"schema": SCHEMA, "admitted": False, "asset_id": asset_id}
+            existing = index["assets"][asset_id]
+            if existing.get("digest") and digest and existing["digest"] != digest:
+                raise BrokerError("pool_asset_conflict",
+                                  "asset %s is already admitted with a different digest" % asset_id)
+            return {"schema": SCHEMA, "admitted": True, "reused": True, "asset_id": asset_id}
         index["assets"][asset_id] = {
             "asset_id": asset_id,
             "kind": str(asset.get("kind") or "operator"),
@@ -152,8 +157,10 @@ class PoolBroker:
         before = len(leases["leases"])
         self._expire(leases)
         _write_json(self.leases_path, leases)
+        protected = sorted({asset for lease in leases["leases"].values()
+                            for asset in lease.get("assets", [])})
         return {"schema": SCHEMA, "expired_leases": before - len(leases["leases"]),
-                "active_leases": len(leases["leases"])}
+                "active_leases": len(leases["leases"]), "protected_assets": protected}
 
     def status(self):
         return {"schema": SCHEMA, "root": self.root,

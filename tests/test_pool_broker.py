@@ -12,7 +12,8 @@ def test_admission_is_idempotent_and_query_reports_missing(tmp_path):
     broker = PoolBroker(tmp_path)
     assert broker.query({"operators": ["Scale"]})["missing"] == ["operator:Scale"]
     assert broker.admit({"asset_id": "Scale", "kind": "operator", "digest": "ab"})["admitted"] is True
-    assert broker.admit({"asset_id": "Scale", "kind": "operator", "digest": "ab"})["admitted"] is False
+    second = broker.admit({"asset_id": "Scale", "kind": "operator", "digest": "ab"})
+    assert second["admitted"] is True and second["reused"] is True
     answer = broker.query({"operators": ["Scale"], "resources": ["gpu"]})
     assert answer["available"] is False
     assert answer["missing"] == ["resource:gpu"]

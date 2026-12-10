@@ -49,16 +49,36 @@ class RunHistory:
             return {"head_seq": 0, "head_sha256": "0" * 64}
         return json.loads(path.read_text(encoding="utf-8"))
 
-    def _write_anchor(self, run_id, head_seq, head_sha256):
+    def _write_anchor(self, run_id, head_seq, head_sha256, capsule_id=None,
+                      epoch=0, holder=None):
         path = self._anchor_path(run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps({
-            "run_id": run_id, "head_seq": head_seq, "head_sha256": head_sha256,
+            "capsule_id": capsule_id or "", "epoch": int(epoch),
+            "head_seq": head_seq, "head_sha256": head_sha256,
+            "holder": holder or "", "run_id": run_id,
             "updated_at": int(time.time())}, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(temporary, path)
 
-    def append(self, run_id, event, private_key):
+    def lease(self, run_id, holder, ttl=600):
+        path = self.run_dir(run_id) / "lease.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        document = {"run_id": run_id, "holder": str(holder),
+                    "epoch": int(self.anchor(run_id).get("epoch") or 0),
+                    "expires_at": int(time.time()) + max(1, int(ttl))}
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(document, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+        return document
+
+    def release_lease(self, run_id):
+        try:
+            (self.run_dir(run_id) / "lease.json").unlink()
+        except FileNotFoundError:
+            pass
+
+    def append(self, run_id, event, private_key, capsule_id=None, epoch=0, holder=None):
         directory = self.run_dir(run_id)
         directory.mkdir(parents=True, exist_ok=True)
         record = dict(event)
@@ -73,7 +93,8 @@ class RunHistory:
             handle.write(json.dumps(signed, ensure_ascii=False, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
-        self._write_anchor(run_id, signed["seq"], signed["sha256"])
+        self._write_anchor(run_id, signed["seq"], signed["sha256"],
+                           capsule_id=capsule_id, epoch=epoch, holder=holder)
         return signed
 
     def merge(self, run_id, events):
