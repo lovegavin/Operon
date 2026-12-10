@@ -511,7 +511,7 @@ def test_workspace_spec_round_trips_library_root(tmp_path):
     assert WorkspaceSpec(**data).library_root == str(library)
 
 
-def test_workspace_restore_infers_version_scoped_library(tmp_path):
+def test_workspace_restore_uses_the_stable_data_root(tmp_path):
     version = tmp_path / 'versions' / '5.0.1'
     code = version / 'runtime/python/Lib/site-packages'
     code.mkdir(parents=True)
@@ -523,7 +523,7 @@ def test_workspace_restore_infers_version_scoped_library(tmp_path):
         code_root=code, capacity_bytes=64 * MIB, cpu_threads=1)
     try:
         restored = service.workspaces[str(workspace.resolve())]
-        assert restored.settings.library_root == version / 'library'
+        assert restored.settings.library_root == tmp_path / 'data' / 'library'
         assert restored.settings.manifest_only_registry is False
         assert restored.plugins.manifest_only is False
     finally:

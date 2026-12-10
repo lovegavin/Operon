@@ -132,7 +132,7 @@ capability today; a surface absent from the code is marked `—`.
 | C-DSK-11 | Resource manifest, download, link | `src/web/resource_api.py:62-65,2168-2193` | UI, `/api` | 110–114 |
 | C-DSK-12 | Desktop UI pages and actions | `frontend/src/App.tsx`, `LibrarySection*`, `LibraryCatalog*`, `RemotePanel*`, `ExecutionSettings*` | UI | 120–124 |
 | C-DSK-13 | Desktop HTTP `/api` with studio token | `src/web/api.py:53,90-100,142-187`, `src/web/update_api.py:40-75` | HTTP | 130–133 |
-| C-DSK-14 | Platform `/api/v1` with bridge scopes | `operon/control_api.py:116-282,530,1069-1093`, `operon/bridge.py:51-70` | HTTP | 140–144 |
+| C-DSK-14 | Platform `/api/v1` with bridge scopes | `operon/control_api.py:116-282,530,1096-1120`, `operon/bridge.py:51-70` | HTTP | 140–144 |
 | C-DSK-15 | MCP tool surface | `operon/mcp_server.py` `create_server`, `scripts/mcp_e2e.py` | MCP stdio | 150–153 |
 | C-DSK-16 | CLI | `operon/cli.py:179-383,628-642` | CLI | 160–163 |
 | C-DSK-17 | Launcher, runtime isolation, build identity | `installer/InstallFiles.cs:130-158`, `operon/installation.py:326-347` | exe, file | 170–173 |
@@ -247,7 +247,7 @@ quoted where the installer emits them.
 
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
-| TC-DSK-090 | C-DSK-09 | L2 | app running, valid `.operon-library.zip` | 1) `POST /api/v1/libraries/install` with a `plugins` bearer; 2) poll state | 200; library recorded; code root materialised; `/api/library/state` reflects it | request/response, state JSON | `operon/control_api.py:271-282` | `tests/test_library_catalog_api.py` + new |
+| TC-DSK-090 | C-DSK-09 | L2 | app running, valid `.operon-library.zip` | 1) `POST /api/v1/libraries/install` with a `plugins` bearer; 2) poll state | 200; library recorded; code root materialised; `/api/library/state` reflects it | request/response, state JSON | `operon/control_api.py:287-288` | `tests/test_library_catalog_api.py` + new |
 | TC-DSK-091 | C-DSK-09 | L2 | two libraries imported | 1) switch the active library via UI/API; 2) run one operator | active pointer changes; operators resolve from the new root; restart required only if documented | state JSON, run output | `src/web/library_api.py:79-127` | new |
 | TC-DSK-092 | C-DSK-09 | L2 | library 2.6.24 active | 1) install a newer library; 2) read version; 3) run a smoke graph | new version active; registry rebuilt; old version still on disk for rollback | state JSON, disk listing, job id | H§5.4.3 | new |
 | TC-DSK-093 | C-DSK-09 | L2 | two libraries | 1) `DELETE /api/v1/libraries/{name}`; 2) resolve operators | removal rejected while active, or active switches first; no dangling operator references | response, state JSON | `operon/control_api.py:282` | new |
@@ -298,7 +298,7 @@ quoted where the installer emits them.
 | ID | capability | layer | preconditions | steps | expected result | evidence to capture | traceability | automation target |
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-140 | C-DSK-14 | L2 | app running, bridge token with `plugins` | 1) `GET /api/v1/libraries`; 2) repeat without bearer | 200 with token; 403 with guidance text without it | responses | `operon/control_api.py:265`, `operon/bridge.py:51-65` | `tests/test_control_api_updates.py` + new |
-| TC-DSK-141 | C-DSK-14 | L2 | token with `plugins` | 1) `GET /api/v1/updates/check`; 2) `POST /api/v1/updates/apply` | check 200; apply is the only automated upgrade entry and must not accept an `installer` field | responses | H§7, `operon/control_api.py:1069-1093` | new |
+| TC-DSK-141 | C-DSK-14 | L2 | token with `plugins` | 1) `GET /api/v1/updates/check`; 2) `POST /api/v1/updates/apply` | check 200; apply is the only automated upgrade entry and must not accept an `installer` field | responses | H§7, `operon/control_api.py:1096-1097`, `:1119-1120` | new |
 | TC-DSK-142 | C-DSK-14 | L2 | bridge token without scope | 1) call a `plugins` route; 2) call a `run` route | 403 naming the missing capability; no state change | responses | `operon/bridge.py:51-65` | new |
 | TC-DSK-143 | C-DSK-14 | L3 | remote `licai-srv` | 1) connect/register; 2) `ensure`; 3) read fields | 200 with `server_id`, `version`, `build`, `workspace_root`, `library_root` as real paths (no `{managed}` placeholder); 20 remote environments and 11 local environment classes; base plus ≥1 package | response JSON, remote `find` | H§7.3 | `not_run` — 未实现驱动；手工经平台接口按本行步骤执行并记录命令与输出 |
 | TC-DSK-144 | C-DSK-14 | L2 | app running | 1) `GET /api/agent/identity` without `x-operon-bridge`; 2) with it | 403 without the secret; 200 with | responses | `operon/bridge.py:67-73` | new |
@@ -449,11 +449,11 @@ this suite.
 
 ### 3.25 C-DSK-25 Pool broker (D21, TC-DSK-339..341)
 
-|
+| ID | Contract | Layer | Preconditions | Steps | Expected | Evidence | Anchor | Status |
 |---|---|---|---|---|---|---|---|---|
 | TC-DSK-339 | C-DSK-25 | L2 | 6.0.0 running; empty pool | `GET /api/v1/pool/status`; `POST /api/v1/pool/query` with one operator | broker starts on demand; status returns `pool-broker/1`; query lists the operator as missing | status JSON; query JSON | 算子池入口; `operon/pool_broker.py` | `tests/test_pool_api.py` |
 | TC-DSK-340 | C-DSK-25 | L2 | empty pool | `POST /api/v1/pool/admit` twice with the same asset; query it | first admit reports `admitted=true`, the second `false` (idempotent); query reports it available | admit JSON twice; query JSON | 算子池入口; D21 | `tests/test_pool_api.py` |
-| TC-DSK-341 | C-DSK-25 | L3 | pool with one asset; one lease | `POST /api/v1/pool/query` while leased, then `gc` | leased asset is not evicted; status shows one active lease; after release `gc` frees it | status JSON; gc JSON | 算子池入口; D21 | `tests/test_pool_broker.py` |
+| TC-DSK-341 | C-DSK-25 | L3 | pool with one admitted asset | `POST /api/v1/pool/admit`, then `GET /api/v1/pool/status` and `query` | status reports the asset as available and zero active leases; lease/release/gc HTTP routes remain `not_run` (D21 broker `gc` only expires leases; asset eviction is not implemented) | admit JSON; status JSON | 算子池入口; D21 | `not_run` |
 
 ## 4. Cross-cutting matrices
 

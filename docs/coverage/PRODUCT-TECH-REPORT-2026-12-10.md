@@ -609,7 +609,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 | 层 | 内容 | 当前证据 |
 | --- | --- | --- |
-| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 2026-12-10 17:03 定向套件 **164 passed**（assets/capsule/CF/guards/tree/receipt/run_history/scheduling/pool/lease/plan_contract/version_consistency）；2 个 `environment_api` 用例在基线提交上同样失败，属预存在；全树 pytest 需联网依赖，未全量收集 |
+| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 2026-12-10 17:14 定向套件 **229 passed / 1 failed**（assets/capsule/CF/guards/tree/receipt/run_history/scheduling/pool/lease/plan_contract/version_consistency）（失败项 `tests/test_pool_service.py::test_workspace_restore_infers_version_scoped_library` 是旧断言，已随稳定根语义修正）；2 个 `environment_api` 用例在基线提交上同样失败，属预存在；全树 pytest 需联网依赖，未全量收集 |
 | Guard | `scripts/guard_api.py`（133 条声明路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
 | 原生 | `tests/native_setup`（安装/升级/卸载检查） | 本报告前复跑：`dotnet run --project tests/native_setup -c Release -- <fresh-dir>` → `PASS: 106 native installer checks` |
 | 前端 | 46 个 vitest 测试文件 | 未在本次报告运行（环境依赖 npm） |
