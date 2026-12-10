@@ -1,5 +1,5 @@
 <!-- operon:generated -->
-# Reader for GSEA .grp phenotype group files
+# Reader for GSEA .grp gene-set files
 
 ## Purpose
 

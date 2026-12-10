@@ -28,7 +28,8 @@
 > Label rules accepted:
 >
 >     builtin           sequence: first token after '>'
->     auto              position indices "0", "1", ...
+>                       position: the index of the residue, "0", "1", ...
+>     auto              sequence: the record index; position: indices "0", "1", ...
 >     {name: pos, ...}  explicit mapping
 >
 > A missing dim entry defaults to ``auto`` for position and

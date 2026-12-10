@@ -8,7 +8,7 @@
 ## Inputs and outputs
 
 Kind: `operator`. Operator ID: `structure_ligand_redock_qc`.
-Input count: `0`.
+Input count: `3`.
 Read the structured `contracts` section before connecting nodes. It includes
 the accepted data types, dimension constraints and output propagation rule.
 

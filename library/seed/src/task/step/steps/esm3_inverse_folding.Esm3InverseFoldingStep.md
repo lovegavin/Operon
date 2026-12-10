@@ -8,7 +8,7 @@
 ## Inputs and outputs
 
 Kind: `operator`. Operator ID: `esm3_inverse_folding`.
-Input count: `0`.
+Input count: `1`.
 Read the structured `contracts` section before connecting nodes. It includes
 the accepted data types, dimension constraints and output propagation rule.
 

@@ -27,7 +27,7 @@ or statistical assumptions for a particular dataset.
 
 ## Runtime environment
 
-Runs in the shared Operon interpreter.
+This operator executes in the dedicated `dssp` interpreter; see docs/large_resources.md for resolution and overrides.
 
 ## Limitations
 

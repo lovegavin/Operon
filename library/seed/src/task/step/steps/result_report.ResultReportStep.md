@@ -1,4 +1,3 @@
-<!-- operon:generated -->
 # result_report
 
 ## Purpose

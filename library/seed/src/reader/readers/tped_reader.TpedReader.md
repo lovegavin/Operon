@@ -8,9 +8,14 @@
 > Reader for PLINK 1.9 transposed genotype files.
 >
 > Each ``.tped`` row is ``chrom id cm pos`` followed by two allele codes
-> per sample; ``.tfam`` lists the samples. Codes are ``0`` (missing),
-> ``1`` (first allele) and ``2`` (second allele); the value stored for a
-> call is the count of the first allele, so heterozygous calls are ``1``.
+> per sample; ``.tfam`` lists the samples.
+>
+> PLINK writes either nucleotide codes (``A``/``C``/``G``/``T``) or the
+> numeric ``1``/``2`` codes; ``0`` always means missing.  For nucleotide
+> input the two alleles of a variant are numbered in order of first
+> appearance in the file, and the stored value is the count of allele
+> ``1`` (so ``A/A`` -> 2, ``A/G`` -> 1, ``G/G`` -> 0).  ``info.coding``
+> records which convention was used.
 
 ## Inputs and outputs
 

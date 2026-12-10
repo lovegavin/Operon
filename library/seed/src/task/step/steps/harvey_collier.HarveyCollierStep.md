@@ -4,6 +4,21 @@
 ## Purpose
 
 > Harvey-Collier linearity test for an OLS regression.
+>
+> Fixed 2026-12-01: statsmodels' ``linear_harvey_collier`` slices the recursive
+> residual array with a hard-coded ``[3:]``.  The recursive residuals start after
+> ``skip`` observations, where ``skip`` equals the number of estimated parameters,
+> so the hard-coded slice leaves NaN values in the test sample as soon as the model
+> has four or more parameters (e.g. three or more predictors plus the intercept).
+> statsmodels then returns NaN for the statistic and the p-value, and the operator's
+> ``int(test.df)`` raised ``ValueError: cannot convert float NaN to integer``.
+>
+> The operator now uses exactly the out-of-sample recursive residuals (positions
+> ``skip`` .. ``nobs - 1``).  Position ``skip - 1`` is the in-sample residual of the
+> initial fit, which is structurally zero because the initial OLS is exactly
+> identified, and the hard-coded ``[3:]`` slice keeps it for models with more than
+> three parameters.  The operator therefore matches a from-scratch expanding-window
+> recursion instead of reproducing that quirk.
 
 ## Inputs and outputs
 

@@ -1,4 +1,3 @@
-<!-- operon:generated -->
 # prs_af_filter
 
 ## Purpose

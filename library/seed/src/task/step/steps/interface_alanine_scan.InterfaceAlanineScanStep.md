@@ -1,4 +1,3 @@
-<!-- operon:generated -->
 # Interface alanine scan
 
 ## Purpose

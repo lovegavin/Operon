@@ -8,7 +8,7 @@
 ## Inputs and outputs
 
 Kind: `operator`. Operator ID: `structure_md_hbond_lifetime`.
-Input count: `0`.
+Input count: `2`.
 Read the structured `contracts` section before connecting nodes. It includes
 the accepted data types, dimension constraints and output propagation rule.
 

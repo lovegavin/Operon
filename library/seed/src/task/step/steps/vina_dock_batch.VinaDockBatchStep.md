@@ -10,7 +10,7 @@
 ## Inputs and outputs
 
 Kind: `operator`. Operator ID: `vina_dock_batch`.
-Input count: `0`.
+Input count: `1`.
 Read the structured `contracts` section before connecting nodes. It includes
 the accepted data types, dimension constraints and output propagation rule.
 

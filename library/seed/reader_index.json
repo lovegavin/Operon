@@ -64,7 +64,7 @@
     "kind": "reader",
     "title": "Reader for 4-column bedGraph files; output is region x field",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Reader for 4-column bedGraph files; output is region x field.",
     "doc": "src/reader/readers/bedgraph_reader.BedGraphReader.md",
     "status": "generated"
@@ -104,7 +104,7 @@
     "kind": "reader",
     "title": "BgenReader",
     "category": null,
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "",
     "doc": "src/reader/readers/bgen_reader.BgenReader.md",
     "status": "generated"
@@ -144,7 +144,7 @@
     "kind": "reader",
     "title": "BLAST outfmt 6 reader",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "BLAST outfmt 6 reader.",
     "doc": "src/reader/readers/blast_tabular_reader.BlastTabularReader.md",
     "status": "generated"
@@ -194,7 +194,7 @@
     "kind": "reader",
     "title": "Reader for .aln / .clustal block alignments",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.2",
     "description": "Reader for .aln / .clustal block alignments.",
     "doc": "src/reader/readers/clustal_reader.ClustalReader.md",
     "status": "generated"
@@ -234,7 +234,7 @@
     "kind": "reader",
     "title": "Cytogenetic band reader",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Cytogenetic band reader.",
     "doc": "src/reader/readers/cytoband_reader.CytobandReader.md",
     "status": "generated"
@@ -244,7 +244,7 @@
     "kind": "reader",
     "title": "EMBL flat-file reader",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "EMBL flat-file reader.",
     "doc": "src/reader/readers/embl_reader.EmblReader.md",
     "status": "generated"
@@ -318,6 +318,16 @@
     "description": "Reader for .fcs flow-cytometry files.",
     "doc": "src/reader/readers/fcs_reader.FcsReader.md",
     "status": "generated"
+  },
+  {
+    "id": "FileReader",
+    "kind": "reader",
+    "title": "FileReader",
+    "category": "Data",
+    "version": "1.0.0",
+    "description": "Reference any supported file as a file artifact without decoding it, for operators that declare a file port.",
+    "doc": "src/reader/readers/file_reader.FileReader.md",
+    "status": "authored"
   },
   {
     "id": "GafReader",
@@ -422,10 +432,10 @@
   {
     "id": "GrpReader",
     "kind": "reader",
-    "title": "Reader for GSEA .grp phenotype group files",
+    "title": "Reader for GSEA .grp gene-set files",
     "category": "Data",
-    "version": "1.0.0",
-    "description": "Reader for GSEA .grp phenotype group files.\n\n    The layout is the same as CLS: counts, a ``#`` class-name line, then\n    one class index per sample. Output is ``[sample, feature]`` with one\n    encoded phenotype column.",
+    "version": "1.0.1",
+    "description": "Reader for GSEA .grp files: a gene-set list (first line is the set name, remaining lines are gene symbols) or a CLS-style phenotype file (first line \"<n> <k>\").\n\n    The layout is the same as CLS: counts, a ``#`` class-name line, then\n    one class index per sample. Output is ``[sample, feature]`` with one\n    encoded phenotype column.",
     "doc": "src/reader/readers/grp_reader.GrpReader.md",
     "status": "generated"
   },
@@ -464,7 +474,7 @@
     "kind": "reader",
     "title": "MuData multimodal HDF5 reader",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.2",
     "description": "Reads one modality from a MuData .h5mu container into a sample-by-feature matrix.",
     "doc": "src/reader/readers/h5mu_reader.H5muReader.md",
     "status": "generated"
@@ -474,7 +484,7 @@
     "kind": "reader",
     "title": "HapMap genotype table, returned as variant x sample dosage",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.2",
     "description": "HapMap genotype table, returned as variant x sample dosage.",
     "doc": "src/reader/readers/hapmap_reader.HapmapReader.md",
     "status": "generated"
@@ -514,7 +524,7 @@
     "kind": "reader",
     "title": "InterProScan tabular output reader",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "InterProScan tabular output reader.",
     "doc": "src/reader/readers/interproscan_reader.InterProScanReader.md",
     "status": "generated"
@@ -554,7 +564,7 @@
     "kind": "reader",
     "title": "Reader for the four-column PLINK .map format",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Reader for the four-column PLINK .map format.",
     "doc": "src/reader/readers/map_reader.MapReader.md",
     "status": "generated"
@@ -624,7 +634,7 @@
     "kind": "reader",
     "title": "MzdataReader",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Reads .mzdata files.",
     "doc": "src/reader/readers/mzdata_reader.MzdataReader.md",
     "status": "generated"
@@ -694,7 +704,7 @@
     "kind": "reader",
     "title": "Reader for .nex / .nexus alignments",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.2",
     "description": "Reader for .nex / .nexus alignments.",
     "doc": "src/reader/readers/nexus_reader.NexusReader.md",
     "status": "generated"
@@ -890,6 +900,16 @@
     "status": "generated"
   },
   {
+    "id": "PngReader",
+    "kind": "reader",
+    "title": "Reader for PNG raster images",
+    "category": "Data",
+    "version": "1.0.0",
+    "description": "Read a PNG image as a rows by columns matrix of pixel intensities. Colour images are converted to 8-bit luminance; 8-bit and 16-bit greyscale values are kept.",
+    "doc": "src/reader/readers/png_reader.PngReader.md",
+    "status": "generated"
+  },
+  {
     "id": "ProtxmlReader",
     "kind": "reader",
     "title": "ProtxmlReader",
@@ -994,7 +1014,7 @@
     "kind": "reader",
     "title": "PLINK .tped genotype reader",
     "category": "Data",
-    "version": "1.0.0",
+    "version": "1.0.2",
     "description": "PLINK 1.9 .tped/.tfam hard-call genotypes.",
     "doc": "src/reader/readers/tped_reader.TpedReader.md",
     "status": "generated"
@@ -1028,6 +1048,16 @@
     "description": "",
     "doc": "src/reader/readers/txt_reader.TxtReader.md",
     "status": "generated"
+  },
+  {
+    "id": "ValuesReader",
+    "kind": "reader",
+    "title": "Reader for a single column of numbers",
+    "category": "Data",
+    "version": "1.0.0",
+    "description": "Reader for a single column of numbers.\n\n    Returns a one-dimensional numeric form, which is what operators\n    that measure a single vector (diversity, Gini coefficient) expect.\n    A header line and \"#\" comments are optional; blank lines are ignored.",
+    "doc": "src/reader/readers/values_reader.md",
+    "status": "authored"
   },
   {
     "id": "VcfFileReader",

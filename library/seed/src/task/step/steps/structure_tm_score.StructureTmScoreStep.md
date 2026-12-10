@@ -8,7 +8,7 @@
 ## Inputs and outputs
 
 Kind: `operator`. Operator ID: `structure_tm_score`.
-Input count: `1`.
+Input count: `*`.
 Read the structured `contracts` section before connecting nodes. It includes
 the accepted data types, dimension constraints and output propagation rule.
 

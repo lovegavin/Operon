@@ -1,4 +1,3 @@
-<!-- operon:generated -->
 # CRISPR array detection
 
 ## Purpose

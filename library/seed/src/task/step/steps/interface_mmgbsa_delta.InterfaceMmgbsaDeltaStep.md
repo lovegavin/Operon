@@ -1,4 +1,3 @@
-<!-- operon:generated -->
 # MM/GBSA binding energy
 
 ## Purpose
