@@ -281,7 +281,7 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 
 回执与执行者（设计）：沙箱回执 `events.log` 只有 executor 树可读写；每行带
 `origin/executor/node_id/signature`，链式 `prev_sha256`。owner 树（包括同一固定根下的
-另一棵树）不直接读该文件，而是通过 executor 网络管理器取 `receipt_delta`+`slot_state`，
+另一棵树）不直接读该文件；executor 把回执写进自己应用树的 `data/history/runs/<run_id>/`，owner 只取按沙箱过滤的 `receipt_delta`；
 用登记过的 executor 公钥验签，再按 `origin` 过滤、合并进自己的历史。回执字段、状态机、
 租约与恢复算法在 `protocols/RECEIPT-STATE-v1.md` §2–§6。
 已提交的 `operon/capsule/receipt.py` 实现了 executor-only 读取（`read_executor_receipts`，:82）

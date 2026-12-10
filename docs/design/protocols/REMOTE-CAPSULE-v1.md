@@ -142,8 +142,8 @@ negotiated set is returned and recorded.
 answer from its own asset store at query time; the owner never caches it and never treats a
 stale answer as a capability.
 
-`receipt_delta{origin, executor, node_id, from_seq, to_seq, events[], slot_state}` is pushed
-by the executor after each acknowledged batch; `slot_state{tree_fp, sandbox_id, state,
+`receipt_delta{origin, executor, node_id, from_seq, to_seq, events[]}` is pushed
+by the executor after each acknowledged batch; `(removed) slot_state{tree_fp, sandbox_id, state,
 active, updated_at}` is pushed on occupancy changes. The owner verifies `signature` on every
 event, keeps only `origin == owner.tree_fp`, records `to_seq` as its history cursor and
 never reads the executor's receipt file.

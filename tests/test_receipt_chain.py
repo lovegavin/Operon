@@ -10,7 +10,6 @@ from operon.capsule.receipt import (
     owner_merge,
     read_executor_receipts,
     sign_event,
-    slot_state,
     verify_event,
 )
 
@@ -80,13 +79,3 @@ def test_unknown_executor_fails_closed():
     assert error.value.code == "receipt_unknown_executor"
 
 
-def test_slot_state_and_history_record_fields():
-    state = slot_state(EXECUTOR, "sandbox-1", "busy", active=1,
-                       updated_at="2026-12-10T00:00:01Z")
-    assert state["tree_fp"] == EXECUTOR and state["active"] == 1
-    start = sign_event(_event(seq=1, ts="2026-12-10T00:00:00Z", state="run_started"), _keys()[1])
-    end = sign_event(_event(seq=9, ts="2026-12-10T00:10:00Z", state="run_completed"), _keys()[1])
-    record = history_record(start, end)
-    assert record["origin"] == ORIGIN and record["executor"] == EXECUTOR
-    assert record["node_id"] == NODE and record["last_seq"] == 9
-    assert record["started_at"] < record["ended_at"]

@@ -10,8 +10,8 @@ Status: frozen at 2.5 (owner sign-off 2026-12-10, D19/D20). Companion to CAPSULE
   manager (REMOTE-CAPSULE-v1 §10).
 - `<fixed-root>/workspace/sandboxes/<id>/control.json` — written by the owning application
   only: `{cancel_requested, epoch, reason, updated_at}`. Replaced atomically.
-- `<fixed-root>/workspace/sandboxes/<id>/anchor.json` `{capsule_id, epoch, head_seq,
-  head_sha256, holder, updated_at}` and `identity.json` (CAPSULE-MANIFEST-v1); same
+- `<executor tree>/data/history/runs/<run_id>/anchor.json` `{capsule_id, epoch, head_seq,
+  head_sha256, holder, updated_at}`; the sandbox keeps only `control.json`, and `identity.json` (CAPSULE-MANIFEST-v1); same
   directory. Executor public keys live in `<fixed-root>/trees.json`.
 
 ## 2. Line schema
@@ -95,7 +95,7 @@ re-executed automatically: resume returns `resume_unsafe_effect` and requires ex
 ## 4.1 Transport to the owner
 
 The executor's network manager sends `receipt_delta{origin, executor, node_id, from_seq,
-to_seq, events[]}` after each acknowledgement batch and `slot_state{tree_fp, sandbox_id,
+to_seq, events[]}` (only this sandbox's lines) after each acknowledgement batch; there is no slot-state stream. `slot_state{tree_fp, sandbox_id,
 state, active, updated_at}` on occupancy changes. `events[]` contains the same signed lines
 the executor stored. The owner applies a delta only if the executor's signature verifies and
 `origin` equals its own `tree_fp`; it records the acknowledged `to_seq` as its history
@@ -107,7 +107,7 @@ times, final state and the last acknowledged `seq`.
 
 Leases are issued by the executor application, never by the holder process:
 `{capsule_id, epoch, holder_id, executor_tree_fp, issued_at, ttl_seconds, control_epoch}`
-persisted in `<fixed-root>/workspace/sandboxes/<id>/lease.json`. A lease is per sandbox,
+persisted in the executor tree's run history (`lease.json` next to `events.log`). A lease is per sandbox,
 not per machine: different trees run different sandboxes concurrently. Takeover increments
 `epoch` (atomic replace under a lock file) and is only legal for an `interrupted` lease
 whose holder is gone. Every line carries the epoch; readers MUST reject any line whose

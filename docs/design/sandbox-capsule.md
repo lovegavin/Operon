@@ -45,7 +45,7 @@ Five protocol specifications are normative and signed together with this documen
 | Operator library | Independently released operator packages, sidecars and declarations. |
 | Sandbox / capsule | Directory tree holding one graph's frozen inputs, parameters, operator sources, environment lock and outputs; a capsule is its portable archive. |
 | Plan tree | Immutable capsule content: `manifest.json`, `graph.json`, `inputs/**`, `operators/**`, `environment.lock.json`, `params/**`. |
-| Receipt | `.operon/receipt/events.log`: the only progress channel. |
+| Receipt | the executor tree's run history (`data/history/runs/<run_id>/events.log`): the only progress channel; the capsule keeps only `control.json`. |
 | Environment lock | The exact interpreter, dependencies and resources for one step. |
 | Asset store | Content-addressed store of interpreters, dependency sets and resources shared by capsules. |
 | Trust domain | The set of parties allowed to exchange sandboxes. Default: one operator; multi-tenant requires L2 isolation (section 17). |
@@ -189,10 +189,10 @@ receipt file; the shared root only carries data that must outlive one tree.
 it locally or dispatch it to another tree (`executor = tree B`) — same fixed root, another
 fixed root on the host, or a remote fixed root. The wire is the ordinary authenticated
 `/api/v1` HTTP surface plus the REMOTE-CAPSULE protocol: capability/score queries, capsule
-transfer, `execution.start`, `receipt_delta`, `slot_state`, cancel and resume. The executor
+transfer, `execution.start`, `receipt_delta`, cancel and resume. No slot-state list is
 writes its own `events.log`; the owner never reads that file. The owner receives signed
 `receipt_delta` frames, verifies the executor's key and the chain, keeps only events whose
-`origin` is its own, merges `slot_state`, and projects the merged stream into its run
+`origin` is its own and projects the merged stream into its run history; there is no
 history. Every frame carries `origin`, `executor`, optional `node_id` and `signature`; the
 only shared, read-only cross-tree data is the pool's environment state/logs and the
 published endpoints in `run/`.
@@ -234,7 +234,7 @@ sandboxes/<sandbox_id>/
   inputs/<node>/         Reader inputs copied at build time + inputs.json
   runs/<NN>-<op>/        outputs/, result.json, memory.json
   tmp/
-  .operon/receipt/       events.log (append-only; the only progress truth)
+  .operon/               control.json only; progress/receipts live in the executor tree's history
   .operon/control.json   cancel_requested, epoch (written by the application only)
 ```
 
@@ -292,11 +292,11 @@ slot's `sdk/` tree hash must equal `manifest.sdk.required_sdk_sha256`; otherwise
 
 ### 7.2 Receipt, states, lease, fencing
 
-Receipt: `<fixed-root>/workspace/sandboxes/<sandbox_id>/receipts/events.log`, append-only,
+Receipt: `<executor tree>/data/history/runs/<run_id>/events.log`, append-only,
 one event per line, chained by `prev_sha256`; `control.json` carries `cancel_requested` and
 the current `epoch`. It is executor-local state: **only the executing tree reads or writes
 it**. The owner tree never mounts or reads this file, even when it shares the same fixed
-root; it receives the executor's signed event stream through the network manager (section
+root; it receives the executor's signed event stream (filtered by `sandbox_id`, section
 7.4, REMOTE-CAPSULE-v1 §6). Every line records both identities: `origin` is the owner
 `tree_fp` (the tree that submitted the sandbox) and `executor` is the executing tree's
 `tree_fp`, with an optional `node_id` when a compute node is selected. Line schema, digest
@@ -306,7 +306,7 @@ formula and signature are RECEIPT-STATE-v1 §2; step states are RECEIPT-STATE-v1
 
 Every line is signed by the executor's tree key (Ed25519, generated at tree install time;
 RECEIPT-STATE-v1 §2). The executor's network manager forwards `receipt_delta` messages with
-new lines plus the executor's `slot_state` snapshot; the owner verifies each executor
+new lines; the owner verifies each executor
 signature against `trees.json`, accepts only lines whose `origin` equals its own `tree_fp`,
 and applies them to its own history and anchors. An invalid signature is
 `receipt_signature_invalid` and never advances state; a line for another origin is dropped.
@@ -541,7 +541,7 @@ A tree may execute a sandbox for another tree (proxy execution):
    capsule (`needs_slot`, `needs_assets`, `incompatible` as in section 13) using its own
    slots and interpreters; the owner never supplies them.
 3. The executor writes receipts with `origin=B.tree_fp`, `executor=its own tree_fp`, and
-   ships signed `receipt_delta` plus `slot_state` messages to the owner's network manager.
+   ships signed `receipt_delta` (this sandbox only) to the owner's network manager.
    B verifies the executor signature, keeps only `origin == B.tree_fp`, and applies the
    state; the receipt file itself is read by the executor only. A malformed or forged line
    is rejected and surfaced.
@@ -797,6 +797,11 @@ round is exactly what the gate prevents.
 - Signed receipt headers/anchors beyond the M3/M5 minimum.
 - `sandbox export --embed-sdk` (deleted in 2.4; the slot owns the SDK).
 
+The 2.5 follow-up records the owner's simplification: receipts and progress are written
+into the executor tree's own run history (`data/history/`) instead of a fixed-root
+sandbox receipt; the slot-state list is removed. The owner reads only verified,
+sandbox-filtered deltas over the network.
+
 ## 22. Decisions
 
 - D1 Asset store location (resolved 2.4): `Operon-assets/` next to `APP_ROOT`; survives
@@ -858,7 +863,7 @@ round is exactly what the gate prevents.
 - D20 Owner/executor/proxy, receipts and queries (decided 2.5, owner-approved 2026-12-10):
   the owner submits with `executor_tree_fp` (+ optional `node_id`); the executor uses its
   own slots and interpreter; receipts are readable only by the executor, and the owner
-  receives signed `receipt_delta` + `slot_state` through the network manager, verifying the
+  receives the signed `receipt_delta` (this sandbox only) through the network manager, verifying the
   executor signature and filtering by `origin`. `env_score` is a query-time answer to the
   sandbox's environment requirement; `compute_score` is derived from the published headroom
 sample (free cpu/mem/concurrency at publish time, never a static node count);

@@ -204,18 +204,6 @@ def owner_merge(events: Iterable[dict], origin: str,
     return verify_chain(accepted)
 
 
-def slot_state(tree_fp: str, sandbox_id: str, state: str, *,
-               active: int = 0, updated_at: str = "") -> dict:
-    return {
-        "schema": "slot-state/1",
-        "tree_fp": tree_fp,
-        "sandbox_id": sandbox_id,
-        "state": state,
-        "active": int(active),
-        "updated_at": updated_at,
-    }
-
-
 def history_record(start: dict, end: dict | None = None) -> dict:
     """Project signed events into the owner's run history record."""
     end = end or start
