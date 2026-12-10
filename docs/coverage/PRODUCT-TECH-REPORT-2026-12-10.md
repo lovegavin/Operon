@@ -253,7 +253,7 @@ acme-sc/                         # 源码目录；构建后才有 dist/*.whl
 - wheel：注册发生在**安装 wheel** 时，entry point 生成 provider generation；启用/禁用/移除均按 generation 生效。
 - wheel 要求 `definition` 通过协议校验（`protocol_version`、`contracts`、`parameters_schema`、资源声明）；不通过则安装失败，不会留下半注册状态。
 
-> 6.0.0 的算子库安装只认 provider wheel；`docs/library_extensions.md` 中整库 ZIP 的旧流程是 5.x 行为，不再适用。
+> 6.0.0 的算子库安装只认 provider wheel；`docs/library_extensions.md` 中整库 ZIP 的流程不再适用。
 
 ## 10. 系统总览
 
@@ -331,16 +331,7 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 `MultiWorkspaceExecutor`），由外部树的任务触发。`pool/logs/`、`pool/state/` 在代码中没有写入方，
 是设计路径。
 
-与 2.4 的差异（迁移时必读）：
-
-| 维度 | 2.4 / 5.x | 2.5 / 6.0.0 |
-| --- | --- | --- |
-| 安装 | 单树，替换旧版本 | 多树共存，新增树 + 切 current |
-| 旧版本 | 升级成功后删除 | 标记 `retired`，永不删除（`RegisterTree` 退休循环，`installer/InstallEngine.cs:1724-1736`） |
-| 单实例 | 机器级租约 | 无机器级租约，仅 per-sandbox lease；桌面保留 per-profile 单实例互斥（`desktop/Program.cs:70`），同一固定根并发多树需非桌面 `serve` + 不同端口（未验证） |
-| 回执 | owner 与 executor 共读 | executor 私有，owner 走签名流 |
-| 评分 | 静态能力 | env 查询 + 动态余量 |
-| 池 | 执行者 | 只准入/下载，不执行 |
+**单运行状态。** 任何机器、任何路径安装的 Operon 都是同一个应用、同一套路由与状态机；不存在 owner/executor 两种运行形态。差异只来自宿主事实与 OS 能力：例如 headless Linux 没有桌面壳，`ui` 能力为 `unavailable`，其余能力（执行、池、提交）仍在。能力在心跳中发布，调用方对单次请求指定执行树；"owner"/"executor" 只是请求内称谓（D24）。
 
 **2.5 设计 vs 已提交代码（`3a588dc92`）**
 

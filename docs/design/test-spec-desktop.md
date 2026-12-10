@@ -58,6 +58,10 @@ No tree is deleted except by `tree forget --delete <tree_fp>`.
 `scripts/verify_published_assets.py`, `scripts/release_gate.py`,
 `scripts/verify_release_agent.py`). Cases reference the files that exist.
 
+### 0.3 单一运行状态与能力
+
+所有树运行同一个应用、同一个状态机；安装路径、机器、桌面/服务器身份都不改变产品形态。能力（ui、own、execute、serve-pool）由宿主事实决定并在心跳中发布：headless Linux 发布 ui=false，Windows 桌面发布 ui=true。用例只断言能力值与端点可用性，不引入 owner/executor 角色开关；单次执行的提交方/执行方由请求参数指定。
+
 ## 1. Scope, layers, and where each layer runs
 
 ### 1.1 In scope

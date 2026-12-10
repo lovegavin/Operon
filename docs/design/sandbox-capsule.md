@@ -365,23 +365,11 @@ distinct trees with distinct `tree_fp`s.
   public_key_b64, exposed_port, updated_at, last_used_at}}}
 ```
 
-`state` is `active`, `retired`, `revoked` or `unregistered`. A tree publishes its
-**capabilities** (not a mutable score) on a heartbeat (write-then-rename into
-`trees.json`; the last writer wins per tree entry):
-`compute_score` is the momentary headroom sample `min(headroom)` refreshed on every publish;
-it is a snapshot of free capacity, not a static capability, so a later query may rank the
-same tree differently. Resources also carry their own group headroom;
-`env_score` is **not published** and is never a ranking key — it is computed by the
-queried executor when an owner
-asks, from the sandbox's declared environment requirement.
+`state` is `active`, `retired`, `revoked` or `unregistered`. Installation location, machine and path imply nothing: every tree is equivalent and runs the same application with the same state machine. A tree's capabilities are facts about its host — `platforms`, `interpreters`, `dependencies`, resource headroom and whether a desktop shell is available — published on a heartbeat (write-then-rename into `trees.json`; the last writer wins per tree entry). No role is assigned and no tree is privileged; a capability the OS cannot provide (for example `ui` on a headless Linux host) is published as unavailable, never as a different mode.
 
-Proxy selection: the submitting tree (`owner`) names the executor explicitly when it wants
-one; otherwise it sends an `env_score_query` (REMOTE-CAPSULE-v1 §6) with the sandbox's
-environment requirement to each reachable candidate and prefers the highest returned
-`env_score` as a capability filter (a requirement that is not fully satisfied is skipped),
-then the highest `compute_score`, then the most recent successful run; the
-owner itself is a valid candidate. A submit carries `executor_tree_fp` and an optional
-`node_id`, so an execution never depends on "whoever polls first".
+`compute_score` is the momentary headroom sample `min(headroom)` refreshed on every publish; it is a snapshot of free capacity, not a static capability. Resources also carry their own group headroom; `env_score` is **not published** and is never a ranking key — the queried tree computes it at query time from the sandbox's declared environment requirement.
+
+Submission: any tree may submit; the submitter names `executor_tree_fp` explicitly and optionally `node_id`. If it does not, it sends an `env_score_query` (REMOTE-CAPSULE-v1 §6) with the sandbox requirement to each reachable candidate, skips candidates that cannot satisfy it, then prefers the highest `compute_score` and the most recent successful run; the submitter itself is a valid candidate. "Owner" and "executor" below denote only the submitting and executing tree for one request; they are not product roles.
 
 The pool (section 13.1) is an admission service only: it validates capsules, schedules
 downloads and extraction *through the executor*, allocates slots/queues and answers status.
@@ -958,3 +946,11 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   provider, id, version and source file. Before a sandbox build or run, the installed
   libraries are checked against the capsule/workflow requirements and every missing
   `provider/operator/version` is reported by name.
+
+- D24 Single running state (decided 2.5, owner-approved 2026-12-10): every installation,
+  on any machine and at any path, runs the same application and the same state machine;
+  there is no owner build, executor build or role flag. Capabilities are host facts
+  discovered at publish time (platforms, interpreters, dependencies, resource headroom,
+  presence of a desktop shell) and may be unavailable because of the OS (for example `ui`
+  on headless Linux). A missing capability is reported as a capability, never as a
+  different mode; all trees are otherwise equivalent peers.
