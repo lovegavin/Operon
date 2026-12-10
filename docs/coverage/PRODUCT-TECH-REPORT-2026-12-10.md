@@ -1,6 +1,6 @@
 # Operon 6.0.0 产品技术报告（算子库与应用全细节）
 
-日期：2026-12-10 · 协议基线：2.5（设计在 r13/r14 审计中继续修订；`APPROVAL`/`freeze` 需在本修订提交后重签，见 §29）· 代码基线：`9cb6cd20d89b3f942947c9ebf23d3cdc87488c99` + 本报告随后未提交的修订（改动清单见 `AUDIT-CLOSURE` §10）
+日期：2026-12-10 · 协议基线：2.5（`check_protocol_status.py` PASS：approval commit `78c594dbfd19`、design commit `8117b88f3443`）· 代码基线：`3a588dc92`（内容提交 `545f7a8d0`：多树并发、per-tree 租约、卸载只删调用树；本报告在其上更新）
 方法：算子库与应用的每个数量、路径、字段都用命令在当前 checkout 实测；没有实测的能力（例如真实双端 E2E、远端安装）在文中明确标为“未验证”，不把设计目标写成已实现。
 
 ---
@@ -276,8 +276,9 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 设计上唯一的删除路径，且要求该树无活动租约。安装/升级只新增树，**不删除**任何旧树；卸载默认保留
 全部树与数据。
 
-已提交代码只走了一半：`RegisterTree` 只写新条目 `active`，不读旧条目、不写 `retired`；`Uninstall`
-保留全部树与 `trees.json` 条目；`tree forget` 在已提交 CLI 里不存在。逐项状态见下表。
+并发模型已落地：`RegisterTree` 只写新条目 `active`，安装/升级不触碰旧树；升级/显式操作可把旧树标
+`retired`；`Uninstall` 只删调用它的树并清理该条目，其他树与数据保留；`tree forget --delete` 在
+`operon/tree_cli.py`（`tests/test_tree_cli.py` 10 passed）。逐项状态见下表。
 
 回执与执行者（设计）：沙箱回执 `events.log` 只有 executor 树可读写；每行带
 `origin/executor/node_id/signature`，链式 `prev_sha256`。owner 树（包括同一固定根下的
@@ -312,7 +313,7 @@ re-activate、仍可运行旧沙箱）→ `revoked`（仅显式操作）。`tree
 | 评分 | 静态能力 | env 查询 + 动态余量 |
 | 池 | 执行者 | 只准入/下载，不执行 |
 
-**2.5 设计 vs 已提交代码（`9cb6cd20d`）**
+**2.5 设计 vs 已提交代码（`3a588dc92`）**
 
 | 机制 | 设计（D19） | 已提交代码 | 状态 |
 | --- | --- | --- | --- |
@@ -335,7 +336,7 @@ started_at, capabilities, headroom, env_versions}`；owner 通过 `trees.json` +
 `environment_score`（byte 覆盖率）并采样 `compute_score`，`total=env×compute`；②选中的 executor
 或其代理收到 `capsule.transfer` 与 `execution.start{origin, executor_tree_fp, node_id?}`；
 ③executor 用自己槽里的 SDK/解释器跑，事件写自己的 `events.log`（`executed_by`=tree_fp），并推
-`receipt_delta{origin, executor, lines, signature}` + `slot_state`；④owner 验签、验链、只接受
+`receipt_delta{origin, executor, lines, signature}`；④owner 验签、验链、只接受
 `origin=自己` 的行并合并到本树历史；⑤代理只做转发，但它自己也执行时同样写自己的回执。
 
 **读隔离。** executor 的 `events.log` 只有 executor 可读（`capsule.receipt.read_executor_receipts`
@@ -600,7 +601,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 | Guard | `scripts/guard_api.py`（123 条声明路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
 | 原生 | `tests/native_setup`（安装/升级/卸载检查） | 本报告前复跑：`dotnet run --project tests/native_setup -c Release -- <fresh-dir>` → `PASS: 106 native installer checks` |
 | 前端 | 46 个 vitest 测试文件 | 未在本次报告运行（环境依赖 npm） |
-| 审计 | doc/plan/test/code 四类子代理审计 + 每轮修复 | r12 四份（doc 0/8、plan 2/5、test 0/4、code 1/5，目标 `5108218da`）与 r13 五份（doc 0/7、plan 5/6、test 0/5、code 0/9、report 4/6，目标 `9cb6cd20d`）；报告名见 `docs/coverage/audit-*-r1[23]-2026-12-10.md`，code/report r13 已产出未提交 |
+| 审计 | doc/plan/test/code 四类子代理审计 + 每轮修复 | r12–r16 共 20 余份（doc/plan/test/code），全部按「0 P0 且 0 P1」标准判定；r15/r16 的 P1 正在按本报告 §27.1 关闭，报告名见 `docs/coverage/audit-*-r1[2-6]-2026-12-10.md` |
 | 变异证据 | 删 `paths.py` 保留名分支 → 路径测试变红；删 restore 路由 → guard_api 变红 | 已执行 |
 
 - 用例口径：`docs/design/test-spec-desktop.md` 123 条（其中 §3.24 E2E 8 条；TC-DSK-338 在 §3.23.1）；`docs/design/test-spec-sandbox.md` 107 个用例。
@@ -625,9 +626,17 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 ## 27. 路线图（与冻结 D15 一致）
 
-- **6.0.0（当前，截至 `9cb6cd20d`）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器。M1 资产仓库、M2 胶囊构建与 M2.5 安装器脚手架（`c317a118c` 起）已提交。2.5 的回执合并、`env_score_query`、`run/<tree_fp>.json` 端点与 `tree forget` **尚未接入**，逐项状态见 §10.1；工作树另有未提交的 `operon/tree_cli.py`、`TreeRegistry` 的 `retired` 写入与 installer 的 `retired` 分支，不计入本报告基线。
+- **6.0.0（当前，截至 `3a588dc92`）**：现有算子库 + 桌面/服务/引擎/远端/集群/MCP + 安装器。M1 资产仓库、M2 胶囊构建、M2.5 安装器与 2.5 多树并发模型（per-tree 租约、安装/升级不停止运行中的树、旧树标 `retired` 永不删除、卸载只删调用树、`tree forget --delete`）已提交；`receipt_delta` 合并、`env_score_query`、`run/<tree_fp>.json` 端点已接入 Python 侧，HTTP 路由接线见 §26/§10.1。四类审计仍各有 P1 在关闭中（§27.1），E2E 只有本机平台接口取证，九例全部 `not_run`；6.0.0 不能发。
 - **6.0.1**：M3 槽运行时/Receipt、M4 能力面、M5 远端增量（按 D15 拆分）。
 - **6.1.0**：远端 capsule 执行、F4/F6 故障注入、双端 E2E 全量。
+
+### 27.1 2026-12-10 16:00 审计与 E2E 实况
+
+- 门禁：`check_protocol_status.py` PASS（2.5，approval `78c594dbf`，design `8117b88f3`）；`check_version_consistency.py --strict` 一致；native 安装器 `106 native installer checks` PASS。
+- 2.5 并发模型已提交 `545f7a8d0`：`operon/run_lease.py` 为 per-tree 锁（同树重复启动报 `tree_instance_running`）；`scripts/install_maintenance.prune_versions` 只清 `.install-*`/`.prune-*`；安装器 `PrepareReplacement` 对 6.0 直接返回，`RegisterTree` 只把被替换的 current 标 `retired`；卸载只删调用树。
+- 审计：r15/r16 的 doc/plan/test/code 四类均判 FAIL（无 P0 或少量 P0），P1 集中于 §0 身份、回执签名/截断/delta、`trees.json` 两种 schema、spec 行号与 CF 映射、§4.1 表；已在 `545f7a8d0`/`78c594dbf` 修掉 spec 机械损坏、计数 107→112、D19 卸载语义、`slot_state` 发明、SBX-100 路由、产物报告陈旧断言等，剩余项在跑完测试后继续。
+- 真实 E2E 取证（Windows 宿主 `C:\OperonE2E\app`，6.0.0 本地服务）：`GET /api/v1/version` → 6.0.0、routes `adb456a5`；`updates/check` → GitHub 最新 5.13.5（无 v6.0.0 release）；算子库 `main-v2.2.5` 已装（1079 operators/110 readers/19 env，环境全 `missing`）；`PUT /api/v1/settings/network` 保存/回显成功；`ssh srv` 可达（CentOS 7）但无 python3。九例 E2E 仍全部 `not_run`。
+- 结论不变：6.0.0 发布前提是四审计 0 P0/0 P1 且九例 E2E 有真实成功记录；当前均未满足，不得包装为已完成。
 
 ## 28. 附录：证据与复核命令
 
