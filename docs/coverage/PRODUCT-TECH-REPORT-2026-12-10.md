@@ -409,9 +409,9 @@ started_at, capabilities, headroom, env_versions}`；owner 通过 `trees.json` +
 
 ## 13. 应用服务与 API
 
-`src/web` 32 个模块、11,832 行（`service.py` 2400、`resource_api.py` 2225、`execution.py` 1335、`remote_service.py` 1252、`environment_api.py` 986…），与 `operon/control_api.py`（`guard_api.py` 计 129 条声明路由）共同构成应用面。
+`src/web` 32 个模块、11,832 行（`service.py` 2400、`resource_api.py` 2225、`execution.py` 1335、`remote_service.py` 1252、`environment_api.py` 986…），与 `operon/control_api.py`（`guard_api.py` 计 133 条声明路由）共同构成应用面。
 
-路由分组（`/api/v1/*` 前缀计数，合计 129）：
+路由分组（`/api/v1/*` 前缀计数，合计 133）：
 
 | 前缀 | 数量 | 作用 |
 | --- | ---: | --- |
@@ -609,8 +609,8 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 | 层 | 内容 | 当前证据 |
 | --- | --- | --- |
-| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 2026-12-10 16:20 定向套件 **159 passed**（assets/capsule/CF/guards/tree/receipt/run_history/scheduling/pool/lease/plan_contract/version_consistency）；2 个 `environment_api` 用例在基线提交上同样失败，属预存在；全树 pytest 需联网依赖，未全量收集 |
-| Guard | `scripts/guard_api.py`（129 条声明路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
+| 单元/契约 | `tests/test_*.py`（协议、路径、CF fixture、SDK slice、版本一致性、libraries restore、archive） | 2026-12-10 17:03 定向套件 **164 passed**（assets/capsule/CF/guards/tree/receipt/run_history/scheduling/pool/lease/plan_contract/version_consistency）；2 个 `environment_api` 用例在基线提交上同样失败，属预存在；全树 pytest 需联网依赖，未全量收集 |
+| Guard | `scripts/guard_api.py`（133 条声明路由）、`guard_adversarial.py`（CF 夹具/拒绝套件）、`guard_release.py` | 三道 guard PASS |
 | 原生 | `tests/native_setup`（安装/升级/卸载检查） | 本报告前复跑：`dotnet run --project tests/native_setup -c Release -- <fresh-dir>` → `PASS: 106 native installer checks` |
 | 前端 | 46 个 vitest 测试文件 | 未在本次报告运行（环境依赖 npm） |
 | 审计 | doc/plan/test/code 四类子代理审计 + 每轮修复 | r12–r17 共 20 余份（doc/plan/test/code；plan 线 r16 报告缺失，r17 已补齐），全部按「0 P0 且 0 P1」标准判定；r15/r16 的 P1 正在按本报告 §27.1 关闭，报告名见 `docs/coverage/audit-*-r1[2-6]-2026-12-10.md` |
@@ -647,7 +647,7 @@ CLI 是“无 GUI 的操作面”：`serve` 起服务；`run/plan` 提交作业�
 
 ### 27.1 2026-12-10 16:00 审计与 E2E 实况
 
-- 门禁：`check_protocol_status.py` PASS（2.5，approval `b7596ac0f`，design `8117b88f3`）；`check_version_consistency.py --strict` 一致；`guard_api` PASS（129 条声明路由）；native 安装器 `106 native installer checks` PASS。
+- 门禁：`check_protocol_status.py` PASS（2.5，approval `219f0adadfb8`，design `dd26a7dbe741`）；`check_version_consistency.py --strict` 一致；`guard_api` PASS（133 条声明路由）；native 安装器 `106 native installer checks` PASS。
 - 2.5 并发模型已提交 `545f7a8d0`：`operon/run_lease.py` 为 per-tree 锁（同树重复启动报 `tree_instance_running`）；`scripts/install_maintenance.prune_versions` 只清 `.install-*`/`.prune-*`；安装器 `PrepareReplacement` 对 6.0 直接返回，`RegisterTree` 只把被替换的 current 标 `retired`；卸载只删调用树。
 - 审计：r15/r16 的 doc/plan/test/code 四类均判 FAIL（无 P0 或少量 P0）；已在 `545f7a8d0`/`78c594dbf` 修掉 spec 机械损坏、计数 107→112、D19 卸载语义、`slot_state` 发明、SBX-100 路由、产物报告陈旧断言等。
 - r17 审计已按当前 HEAD 派发并仍在运行（doc/plan/test/code），本轮修复（树/回执端点、schema 统一、spec 词修复）待其结论后统一提交并复审。
@@ -743,7 +743,7 @@ commit，且 approvals 的哈希必须等于当前文件。D15 规定 6.0.0 = M0
 `admission.py`(366)。桌面壳 C# 13 个文件、`src/web` 32 个（11,832 行）、`frontend/src` 117 个源文件（68 tsx + 49 ts）
 （React 19 + Vite 7 + Tailwind 4 + XYFlow），`frontend` 46 个测试。
 
-对外面：`/api/v1` 129 条声明路由；MCP 151 工具；CLI 47 个子命令；算子索引 1,073 个算子、
+对外面：`/api/v1` 133 条声明路由；MCP 151 工具；CLI 47 个子命令；算子索引 1,073 个算子、
 43 个分类（Statistics 277、Machine Learning 255、Omics 93、Structure 60…）；Reader 索引
 108 个；路线模板 79 个；内置环境 20 个；随包算子包 7 个。
 
