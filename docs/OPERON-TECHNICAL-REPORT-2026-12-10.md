@@ -1,440 +1,206 @@
-# Operon 6.0 技术报告（单文件版，2026-12-10）
+# Operon Studio 6.0.0 技术报告（修订版，2026-12-10）
 
-> 用途：给外部评审、同事和你自己审的一份完整技术说明。文中尽量给出文件路径与函数名，
-> 便于逐条核对；实现与设计不一致处在 §18 明确列出，不美化。
-> 版本：Operon 6.0.0；协议 2.5（2026-12-10 重签）；设计文档 `docs/design/sandbox-capsule.md`。
-> 本文是**描述性汇总**，规范上游永远是设计文档与五份冻结协议；本文不产生规范效力，
-> 也不声称被设计文档反向引用（此前的派生关系声明由文档审计指出不成立，已不再沿用）。
-> 本文取代 `docs/OPERON_TECH_REPORT.md` 与 `docs/PRODUCT-TECH-REPORT-2026-12-10.md`
-> 作为对外单文件技术报告。
+> 本文件是**描述性汇总**：规范上游是 `docs/design/sandbox-capsule.md`（2.5）与
+> `docs/design/protocols/` 下的五份冻结协议；凡与本文件冲突，以设计/协议为准。
+> 基线：design `5356b0f0`、审批 `b9516216`、冻结 `e0b52265`。
+> 协议哈希：CAPSULE `f871b45d388e9a07`、
+> RECEIPT `e0b01eeae043ca2a`、
+> SLOT `46209815e5bb5297`、
+> REMOTE `bd46547e3b23919f`、
+> ASSET `315154fbae7d51aa`。
+> 版本 6.0.0，协议 revision 2.5，Python ≥3.11，Windows 10/11（安装器），Linux/macOS（服务）。
 
-## 0. 结论先行
+## 1. 运行模型：一个状态，没有能力声明
 
-1. Operon 6.0 是「一台机器一套应用，装一次可跑多棵树」的形态：安装器在固定根下创建
-   `versions/<版本>-<tree_fp>/`，每棵树是同一应用的独立安装实例。
-2. **只有一种运行状态**：所有树跑同一个二进制、同一组路由、同一个状态机；没有
-   owner/executor 模式开关。角色是「一次请求里的提交方/执行方」，由请求参数与宿主能力
-   决定。宿主缺的能力（如 Linux 无桌面）表现为 capability=false，不是另一种状态。
-3. 安装/升级只新增树并切 `current`；旧树标 `retired`，不会被安装/升级/卸载删除。唯一
-   删除命令是 `operon tree forget --delete <tree_fp>`，只允许删 retired、无运行中
-   endpoint/lease、非 current 的树。
-4. 同一棵树重复启动被拒（`tree_instance_running`）；不同树可并发，包括安装/升级期间
-   （安装器不停、不杀、不触碰其他树）。
-5. 通道 owner 驱动：owner→executor 用 `GET`（查询/取回执）+ `POST`（pool/运行控制）；
-   executor→owner 只能 `POST` 回调，对 owner 的 `GET` 返回 405。
-6. 任务存活由 **executor 权威状态 + 显式心跳**判定；owner 轮询“安静”不等于任务死亡
-   （§10.3，设计 D21a 的旧措辞正在修正）。
-7. 交付面：算子库只有 **provider wheel** 一种安装形式；整库 ZIP 的构建/安装/注册在
-   6.0 已删除。
-8. 现状：Python 套件 155+ 通过、native 106 PASS、协议/版本门禁 PASS；四类审计 r22 仍
-   FAIL（§19），E2E 九例 `not_run`（§16）。**不是可发布状态**。
+Operon 只存在一种运行状态：**一棵已安装的树**（fixed root 下的一个版本目录）。
+安装、升级、卸载、启动、执行、调度走同一套代码；没有“客户端模式/服务端模式/执行器模式”
+的分支，也没有 `ui`、`own`、`execute`、`serve-pool` 这类预先声明并在路由上分叉的能力标记。
 
-## 1. 产品形态：一种状态，能力受限
+- `trees.json` 只发布**环境事实**：`platforms`、`interpreters`、`dependencies`、
+  `resources`（free_cpu/free_mem_mb/max_parallel）、`node_ids`、`headroom`。
+  这些事实用于 `env_score` 查询与调度打分，不 gate 任何代码路径。
+- 平台差异只存在于**适配层**：桌面窗口、路径/文件系统、进程与信号、快捷方式、本地端口。
+  同一套协议、同一套状态机、同一套回执/准入逻辑；平台不支持某调用时返回普通平台错误
+  （例如无显示器的 Linux 打开桌面窗口），不是“能力=false”，也不是另一种状态。
+- Linux 可以有 UI、Windows 会话也可以没有桌面：行为一致，只有运行结果不同（D26）。
 
-### 1.1 为什么不是 owner/executor 两种应用
+固定根的安装契约：
 
-两种角色拆成两个产品会导致两套安装、升级、审计、E2E；同机既提交又执行时要装两份。
-6.0 的选择：
+- 安装器启动时**探测**固定根：存在 `trees.json`、`data/installation.json` 或 locator 才视为
+  已存在；都不存在则创建默认结构——`versions/`、`current`、`trees.json`
+  （`operon-trees/1`，空 `trees` map）、`data/{library,environments,workspace}`、
+  `assets/`、`pool/`、`run/`——并把 payload 内置资产（算子库种子、资产清单、解释器清单）
+  落到 `assets/`，然后才启动第一棵树。服务启动时执行同样的 probe/create，`data/` 被误删
+  会修复而不是失败。
+- locator（`<APP_ROOT>/operon-install.json`）只写 `{schema_version:1, isolated:true, profile_id, product, home}`，
+  记录 profile 目录；数据根永远是 `<APP_ROOT>/data`，与用户目录无关。
 
-- 一个安装产物：Windows 安装器 / Linux 目录安装的是同一个应用。
-- 一棵树一个运行实例：树是「安装单元 + 数据根」，不是角色。
-- 能力是宿主事实：`platforms`、`interpreters`、`dependencies`、资源 headroom、是否有
-  桌面 shell，启动后探测并发布到 `trees.json`（心跳，write-then-rename）。
-- 角色是请求属性：一次 capsule 执行，发起方是 owner，接收方是 executor；下次可反过来。
+## 2. 安装、升级、卸载
 
-### 1.2 能力清单
-
-**没有能力开关。** 同一份应用可以创建/调度 sandbox、接收执行 capsule、提供 pool 准入、
-运行桌面壳；某个平台能不能跑某段代码，是在调用点实际尝试后得到的结果（没有显示器的
-Linux 抛普通平台错误），不是预声明的能力，也不是另一种运行状态。Linux 也可能有 UI、
-Windows 会话也可能没有桌面，树的代码与状态机不变，只是运行结果不同。
-
-tree 注册表只发布环境事实：`platforms`、`interpreters`、`dependencies`、资源余量，
-供 `env_score` 查询；它们不 gate 代码路径。安装器探测固定根，缺失时创建默认结构并落
-内置资产（算子库种子、资产清单、解释器清单）。
-
-### 1.3 与「两个实例」的区别
-
-- 同树第二个进程：拒绝（同一数据根、端口、lease）。
-- 同机两棵树：允许并发，数据隔离。
-- 安装/升级另一棵树：不停机、不杀进程、不清 pool。
-
-## 2. 总体架构
+一棵树的磁盘布局（`<fixed-root>/versions/<APP_VERSION>-<tree_fp>/`）：
 
 ```
-固定根 fixed root（如 C:\Users\<u>\AppData\Local\Programs\Operon Studio）
-├── versions/
-│   ├── 6.0.0-tf-<hex>/        # 一棵树 = 完整应用 + 自己的 data/
-│   └── 6.0.1-tf-<hex2>/       # 升级新增，旧树保留并标 retired
-├── current -> versions/6.0.0-tf-<hex>
-├── trees.json                  # 树注册表
-├── data/                       # 共享数据（locator、profile、安装回执）
-│   ├── installation.json
-│   ├── installation.previous.json
-│   └── library/ environments/  # 6.0 迁移目标
-├── run/                        # 端点 run/<tree_fp>.json、锁 run/trees/<fp>.lock
-├── pool/                       # broker 状态/日志/准入/租约（D21）
-└── workspace/                  # 可选
+Operon.exe  operon_*_runtime/  Operon_Uninstall.exe  frontend/  library/  assets/
+data/{installation.json, library/, environments/, workspace/, history/}
+pool/  run/  trees.json  current  locator
 ```
 
-进程与端口：桌面应用 = 前端 + 本地 Python 服务（默认 8765 或随机端口），token 由启动器
-写入；同树重复启动由 `operon/run_lease.py` 的 per-tree 锁拒绝；启动后写
-`run/<tree_fp>.json`（port/pid/token，0600）供发现。
+- `tree_fp = "tf-" + sha256(machine_id + "\n" + install_uuid)[:32]`；`machine_id` 来自
+  Windows `MachineGuid`，Linux `/etc/machine-id`；`install_uuid` 是安装器生成并写进
+  `data/installation.json` 的 UUID。目录名 = `<version>-<tree_fp>`，与目录名无关地由
+  `trees.json` 的 `path` 指向。
+- `trees.json`（`operon-trees/1`）：`{"schema":"operon-trees/1","machine":machine_id,"trees":{<tree_fp>:{tree_fp,path,version,state,platforms,interpreters,dependencies,resources,node_ids,headroom,public_key_b64}}}`；
+  `state` ∈ `active|retired|revoked|unregistered`。
+- 安装/升级**只新增树**并切换 `current`（Windows junction / POSIX symlink），旧树标
+  `retired`，任何已安装树都不删除；安装与升级**不停止、不杀、不碰**任何运行中的树。
+- 卸载只删除“调用它的那棵树”（`InstallEngine.RemoveInstalledTree`），先终止该树自己
+  `versions/<name>` 下的进程，再删该树目录和 registry 中的该条目；其它树与 `data/` 不动。
+- `tree forget --delete <tree_fp>` 是显式删除旧树的唯一入口：要求 `state=retired`、路径位于
+  `<fixed-root>/versions/<name>`、不是 current、无 endpoint/lease、无运行中进程；否则 409/404。
+- 失败回滚：locator 写失败、current 切换失败、profile 冲突、迁移失败都删除本次暂存树并恢复
+  current；备份回执在 `data/.installation.previous.json`，恢复只写缺的 `installation.json`。
+- Windows 卸载程序由安装器自替换（先 `_uninstall tmp` 再删自身），清理注册表
+  `Software\Microsoft\Windows\CurrentVersion\Uninstall\OperonStudio-<id>` 与快捷方式；
+  数据目录保留，`--purge-data` 才删 `data/`。
 
-## 3. 关键概念
+## 3. 进程、监听与配置
 
-| 概念 | 定义 | 代码 |
+- 每台机器一个可见应用实例；同一棵树重复启动由 per-tree lease
+  `run/trees/<tree_fp>.lock` 拒绝（`tree_instance_running`），不同树互不影响。
+- 端口：桌面壳 8765；执行器/serve 实例用 `--port` 指定（如 8766）；pool broker 默认 8901。
+  监听状态在 `settings/network` 的 `listening` 视图（address/port/pid/token 有无），
+  token 不回显。
+- 配置优先级：`OPERON_LOCAL_CONFIG`（绝对路径）> `OPERON_CONFIG` > `--config` >
+  `<repo>/local.json` > `~/.operon/config.json`。写入同优先级，命中即停；路径互不相同，
+  新路径用 OS 临时文件原子替换（目录 0700、文件 0600）。
+- 工作区解析：显式设置 > `OPERON_WORKSPACE` > 隔离根 `<fixed-root>/data/workspace` >
+  cwd。隔离根 workspace 的根 `installation.json` 缺失时从 locator 的 profile 推断并回写
+  规格路径。
+- 代答：agent token 只走 `X-Operon-Agent-Token`（不回显）；bridge secret 在
+  `<APP_ROOT>/.studio/agent/bridge.secret`；网络代理配置持久化在 config 的 `network`，
+  `.zip` 下载不直连 GitHub。
+
+## 4. 五份冻结协议（2.5）
+
+| 协议 | 作用 | 关键约束 |
 | --- | --- | --- |
-| provider | 发布单元：唯一 `name` + PEP 440 `version`；算子 id 在 provider 内唯一、跨 provider 可重名 | wheel 的 `operon.json` |
-| operator | 一个算子：definition + parameters | 注册表 / wheel |
-| capsule | 一次执行的自包含包：plan tree + identity + 五摘要 | `operon/capsule/` |
-| plan tree | 不可变：manifest、graph、inputs、operators、environment.lock、params | CAPSULE-MANIFEST-v1 |
-| run tree | 可变：runs/、tmp/；控制区 `.operon/` | 同上 |
-| asset | 可寻址资产，按摘要锁进 environment.lock | `operon/assets/` |
-| environment | 解释器+依赖+资源的锁文件环境 | `operon/environments.py` |
-| tree | 一次安装实例，`tree_fp = tf-<hex>` | `operon/tree_registry.py` |
-| fixed root | 所有树共享的安装根 | `operon/installation.py` |
-| workspace | 用户数据目录；6.0 为 `<APP_ROOT>/data/workspace` | `operon/installation.py` |
+| CAPSULE-MANIFEST-v1 | 胶囊身份/路径/编码 | 两棵树（plan 只读、run 可写）；五个摘要；路径无 `..`/绝对/控制字符；plan 禁自哈希 |
+| RECEIPT-STATE-v1 | 执行回执 | 事件签名、`prev_sha256`+`sha256` 链、anchor（capsule_id/epoch/holder/head_seq）、owner 侧 `receipt_delta` 按 origin 过滤；不推送 slot 状态 |
+| SLOT-ABI-v1 | SDK 槽 ABI | `operon_sdk` 归槽、plan 只记 `sdk_digest`、`int/bool/str/list/dict` 参数类型；执行器首次 import 即 quickstart，不匹配 426 |
+| REMOTE-CAPSULE-v1 | 执行器线协议 | 只有 POST；owner→executor：tree_info/query/submit/receipt_query/cancel；executor→owner 仅回调；`env_score_answer` 是查询结果，不是能力 |
+| ASSET-MANIFEST-v1 | 资产/环境 | 不可变资产 + 所有权；密钥轮换/撤销/floor；锁定文件记录实际解析结果；不允许静默替换 |
 
-### 3.1 tree_fp 与 trees.json
+胶囊构建（`operon/capsule/build.py`）已按 D22 写入三类声明：
 
-- `tree_fp = "tf-" + sha256("tree-v1\n" + machine_id + "\n" + install_uuid)[:32]`；
-  目录名 `<APP_VERSION>-<tree_fp>`。
-- schema：`{"schema":"operon-trees/1","app_root":...,"trees":{"<fp>":{version,path,state,
-  public_key_b64,capabilities,host_id,endpoint,created_at,retired_at?}}}`；C# 与 Python
-  写同一种 map；Python 读侧兼容旧的 list-of-objects，写侧只有 map。
+- `required_slots`：需要的 SDK ABI 槽（含 `operon_sdk` 的 digest/指向）。
+- `required_dependencies`：需要的资产 id（解释器/依赖）。
+- `required_resources`：资源需求（cpu、mem_mb、max_parallel、gpu）。
 
-## 4. 算子与开发
+沙箱创建（owner 本地服务）只做声明与落盘，**不做平台/槽校验**；校验发生在提交给
+executor 的准入环节：槽 ABI 不符 → 426，依赖缺失 → 409 + `missing[]`，资源不足 → 409。
+因此“在哪个平台能不能跑”是执行时的结果，不是创建时的预判。
 
-### 4.1 两条产出线
+## 5. 回执（当前实现状态）
 
-1. 算子库（provider wheel）：
-   ```
-   operon plugin init mylib
-   operon plugin check mylib
-   operon plugin test mylib
-   operon plugin build mylib        # dist/*.whl
-   operon plugin install mylib/dist/*.whl
-   ```
-   约束：`dependencies=["operon-studio>=6.0,<7"]`、入口点 `operon.operators`、
-   `operon.json` 内嵌算子清单与 capability 声明。
-2. 路线包 `.oproute`：`zip { operon-route.json, operators/<id>/{operator.json,
-   workflow.json,parameters.json,README.md} }`；仅作路线示例，不是库安装格式。
+- 事件字段（签名覆盖）：`v,seq,ts,run_id,sandbox_id,stage,node_id,attempt,state,epoch,
+  input_sha256,output_sha256,tree_sha256,prev_sha256`；`sha256 = SHA256(JCS(fields incl sha256))`，
+  `signature` 覆盖 `JCS(event minus signature)`。链检查：`seq` 连续、`prev_sha256` 等于前一条
+  `sha256`、首条 `prev_sha256=""`、签名与 executor 公钥匹配、`origin` 只接受本树。
+- 锚定：`<root>/data/history/runs/<run_id>/anchor.json`，字段 `capsule_id/epoch/holder/head_seq/hash`；
+  `RunHistory.append` 在锁内做 epoch CAS 与 head_seq 校验，事件文件短于 anchor → 截断拒绝。
+- 当前缺口（已如实标注）：step 执行路径尚未调用 `sign_event`/`append`；owner 侧没有
+  `receipt_delta` 拉取客户端；安装器生成的 `public_key_b64` 为空，identity 只在服务启动时
+  补。REMOTE 的提交/回执流因此仍是“协议已冻结、实现未接线”。
 
-### 4.2 作者只写这些
+## 6. 调度、评分与 pool
 
-- 一个 `definition()`：从 `ctx` 取输入，返回本次声明属性；
-- 参数文件（通常 `<算子id>.parameters.json`）；
-- 可选 capability 声明（平台/依赖/资源），供执行端准入；
-- 不写 capsule manifest、索引、依赖解析、环境锁——构建器/解析器负责。
+- `compute_score = min(headroom_{free_cpu,free_mem_mb,max_parallel})`，饱和到 0–100；
+  `env_score` 是 owner 向 executor 发出的查询（REMOTE §6），executor 用自己的资产库回答。
+- 排序：env_score 优先，其次 compute_score，再按最近成功；代码现状（`operon/scheduling.py`）
+  仍以 compute_score 为主键，`env_score` 未接入——这是 r22 审计 P1，文档不宣称已完成。
+- pool broker 每 fixed root 一个进程（`operon/pool_broker.py`），是 `pool/` 唯一写者：
+  `pool/state.json` = `{schema:"operon-pool/1",epoch,trees:{tree_fp:{endpoint:{host,port,token},state,leases,aliases}},assets:{asset_id:{digest,path}}}`。
+  owner 启动时把写侧密码从 `pool_state_token` 文件抄进子进程；copy 端点 `POST /api/v1/pool/trees`
+  用该密码，只出现在 local API，不出现在对外路由。
+- `pool:control` 是**显式授予**的 network grant（D21a/D25）：owner 管理界面选择目标树并授予，
+  被授予方可以对该 owner 的 pool 做 `query/admit/logs`；查询只读，准入不执行。连接默认无权限。
+  这是 D25 的正式例外（版本向量查询允许），不引入应用间完全互通。
 
-### 4.3 安装与注册
+## 7. 平台接口
 
-- `POST /api/v1/plugins/install?filename=<name>.whl`（multipart）安装并注册；
-  `GET /api/v1/plugins` 列出。
-- `/api/v1/libraries/install` 的整库 ZIP 形态已移除（410/404）；legacy 5.x zip 导入
-  函数仅保留在 `operon/library_api.py` 供历史数据，6.0 UI 不再暴露。
-- 同名 provider 按版本并存（D23）；同版本重装幂等；算子 id 冲突按 provider 作用域隔离。
+- HTTP：133 条路由（`guard_api` 在干净归档上 PASS，133 路由），核心面：
+  `GET /api/v1/version|compute/nodes|compute/nodes/self|envs|envs/{id}|libraries|remotes|pools|trees|receipts/{run_id}`；
+  `GET /settings/network`、`POST /settings/network`；插件 `POST /api/v1/plugins/install`（仅 .whl）；
+  `GET/POST /api/v1/large-resources`、`DELETE /api/v1/large-resources/{id}` 等。
+  pool 本地端点：`POST /api/v1/pool/{status,query,admit,logs,authorize}`，其中 `authorize`
+  是 local-only 的 peer token 认领。
+- MCP：151 个工具（`guard_api` 报告），`operon help` 主题化。
+- CLI（用户可见 32 个子命令，另隐藏 `tree`）：`run/status/basecall/variants/qc/plugin/
+  remote/server/node/...`；`tree list|activate|set|forget` 为运维面，隐藏。
+- 更新：`GET /api/v1/updates/check`（代理优先）与 `POST /api/v1/updates/apply`；
+  6.0.0 目前 GitHub 上没有 release，check 返回 `up_to_date` 与 latest 5.13.5。
 
-## 5. 路线包 .oproute
+## 8. 资产、环境与算子库（仅 wheel）
+
+- 资产分成「不可变包」与「可变环境」：包有 id/digest/归属，组织按 tree 隔离；环境缓存
+  在 `<fixed-root>/data/environments/<id>/`，锁文件记解释器/依赖/资源实际结果。
+- 解释器：Windows 用 `python-build-standalone`，Linux 用系统 python 或 standalone；
+  `operon/interpreter.py` 选 3.11，**不依赖 uv**。
+- 算子库：provider wheel 是**唯一安装形式**（`operon-library-v2.2.5-py3-none-any.whl`），
+  `POST /api/v1/plugins/install` 只收 .whl；旧整库 ZIP 入口已移除（410）。wheel 内
+  `operon-library.json` 提供 id/kind/title/operators；运行时安装到 `data/environments/library/<id>/`
+  并注册到 `src/operon/operators/__init__.py`。`library/` 是 seed，chmod 0644，不强制只读。
+- 当前的 1079 算子/111 reader/79 route 是源码树与包索引的统计；r22 审计按干净归档计数为
+  1,073 算子。整库 5.x 归档的 import 旧路径仍在 `src/web/library_api.py`（审计 P1，未删）。
+
+## 9. 测试与证据
+
+- Python：`146 passed`（2026-12-10 记录），覆盖 M1 资产、M2 胶囊、回执链路、树注册/CLI、
+  pool、调度、隔离安装、归档解压。已知环境性失败：`tests/test_desktop.py` 干净归档
+  4 失败（缺 `frontend/dist`）、`tests/test_environment_install_lock.py` 会挂死、
+  `tests/test_isolated_install.py` 4 失败（既有 profile_id bug）。
+- 安装器：native 106 PASS（digest `8248a358`，Windows 上 `dotnet run --project tests/native_setup`）。
+- 门禁：`check_protocol_status` PASS（approval `b9516216`、design `5356b0f0`）；
+  `check_version_consistency --strict` PASS（6.0.0 / 2.5 / 五哈希 / 槽集合 / N/N-1）；
+  `guard_api` 133 PASS；`guard_release` PASS；50 条对抗用例。
+- E2E（TC-DSK-330–338）：**全部 not_run**。原因：无 5.13 宿主、GitHub 无 v6.0.0 release、
+  远端 srv 无 python3；本地 6.0.0 已验证 `/api/v1/version`、libraries、settings。
+- 审计：r22 结论 doc FAIL（0 P0/19 P1）、code FAIL（2 P0/8 P1）、test FAIL（0 P0/4 P1）、
+  plan FAIL（2 P0/8 P1）；P0 修复已提交（卸载只停被卸载树、wheel-only、receipt 完整性、
+  D22 required_* 已入构建），P1 清单见报告与台账。
+
+## 10. 未实现 / 延期（6.0.0 不宣称）
+
+| 项 | 状态 | 归属 |
+| --- | --- | --- |
+| REMOTE 提交/回执/取消线协议 | 协议冻结，无客户端 | 6.1.0（M5） |
+| 回执写侧接线（step→sign_event）、owner 拉取 | 未接线 | 6.0.0 收尾项 |
+| 安装器生成 executor 密钥 | 未实现（服务启动补） | 6.0.0 收尾项 |
+| env_score 接入调度 | 未接入 | 6.0.0 收尾项 |
+| 整库旧 ZIP import | 入口已 410，内部旧代码在 | 6.0.0 收尾项 |
+| 9 条 E2E | not_run | 需交付环境 |
+
+## 11. 部署矩阵
+
+| 目标 | 同一产物? | 安装器 | 说明 |
+| --- | --- | --- | --- |
+| Windows 11 单机 | 是 | `OperonSetup.exe` | 一处安装，数据在 `%LOCALAPPDATA%\Programs\Operon Studio\data` |
+| Linux 服务端 | 是 | 解压/复制安装目录，`desktop_server` 或 `serve` | 无 UI 只是运行结果 |
+| macOS 服务端 | 是 | 同上 | 未在 CI 覆盖 |
+| 远端链路 | 同一协议 | 无单独角色 | 1 owner ↔ 1 executor；6.0.0 未接 REMOTE 线 |
+
+## 12. 关键路径速查
 
 ```
-operon-route.json   { "format": "operon-route/1", "provider": "main", "version": "..." }
-operators/<id>/operator.json / workflow.json / parameters.json / README.md
+design:    docs/design/sandbox-capsule.md            (2.5, D1–D26)
+protocols: docs/design/protocols/{CAPSULE,RECEIPT,SLOT,REMOTE,ASSET}-*.md
+installer: installer/InstallEngine.cs                 (probe/create, trees, uninstall)
+registry:  operon/tree_registry.py                    (trees.json, forget guards)
+receipts:  operon/capsule/receipt.py, operon/run_history.py
+pool:      operon/pool_broker.py, operon/pool_link.py
+api:       operon/control_api.py                      (133 routes)
+tests:     tests/test_assets_* tests/test_capsule_* tests/test_receipt_chain.py
+           tests/test_tree_*.py tests/test_native_setup/ (native 106)
+gate:      scripts/check_protocol_status.py, scripts/check_version_consistency.py
+           scripts/guard_api.py, scripts/guard_release.py
 ```
-
-导入接口 `POST /api/v1/routes/import`（admin 路由组）。6.0 文档只把它当路线示例包。
-
-## 6. 协议族（v2.5）
-
-| 协议 | 内容 | 文件 |
-| --- | --- | --- |
-| CAPSULE-MANIFEST-v1 | 五摘要、plan/run/control 三区、required_slots/dependencies/resources | `docs/design/protocols/CAPSULE-MANIFEST-v1.md` |
-| RECEIPT-STATE-v1 | 回执行字段、哈希链、epoch/holder、截断、合并 | `RECEIPT-STATE-v1.md` |
-| SLOT-ABI-v1 | SDK 归槽、slot ABI、执行端准入 | `SLOT-ABI-v1.md` |
-| REMOTE-CAPSULE-v1 | 连接、树信息/能力、动词权限 | `REMOTE-CAPSULE-v1.md` |
-| ASSET-MANIFEST-v1 | asset 清单、密钥轮换/撤销/序号 | `ASSET-MANIFEST-v1.md` |
-
-### 6.1 动词边界（安全模型）
-
-- owner→executor：`GET`（树信息、能力、回执增量、状态）+ `POST`（pool、运行控制、取消）。
-- executor→owner：仅 `POST` 回调（回执、事件、产物、错误、心跳）；对 owner 的 `GET`
-  一律 405。
-- 传输双向、权限单向；关闭连接即撤销 token。6.0 实现了 owner 侧读取与 pool 路由；
-  REMOTE 的 peer 回调/传输（capsule 推送、execution.start）未接线（§18）。
-
-### 6.2 回执
-
-- 行：`{v,seq,ts,epoch,executed_by,holder,step_id,attempt,state,input_sha256,
-  output_sha256,tree_sha256,effect,prev_sha256,origin,capsule_id,signature}`；
-  `sha256=SHA256(JCS(fields)||prev_sha256)`；签名对 `JCS(line minus signature)`。
-- executor 写 `data/history/runs/<run_id>/events.log` + `anchor.json`
-  （head_seq/head_sha256/epoch/holder/capsule_id，CAS）。
-- owner 走 `GET /api/v1/receipts/{run_id}?since_seq=` 增量拉取，按 origin 过滤，自维护
-  anchor；读取与 anchor 比较，缺行即 `receipt_truncated`，不静默返回。
-
-## 7. 数据模型与磁盘
-
-### 7.1 固定根
-
-- `data/installation.json`：{owner,version,current,versions[],profile,shortcuts,root}；
-  `.previous.json` 回滚备份。
-- `locator.json`（APP_ROOT）：{schema_version,isolated,profile_id,product,home}；不写
-  workspace（审计修正过）。
-- `trees.json`（§3.1）；`run/<tree_fp>.json` 端点；`run/trees/<fp>.lock` 锁；
-  `pool/`（state/logs/admission/lease）；`data/identity/<fp>.ed25519` 树私钥。
-
-### 7.2 树内
-
-- `versions/<v>-<fp>/`：app、frontend、卸载器、`data/`。
-- `data/library|environments|workspace`：6.0 迁移的共享数据。
-- `data/history/runs/<run_id>/{events.log,anchor.json}`。
-- `.operon-setup.json` / legacy `installation.json`：安装器识别根。
-
-## 8. 安装 / 升级 / 卸载
-
-### 8.1 Windows 安装器
-
-- 项目 `installer/OperonSetup.csproj`（.NET 8）。
-- 参数：`--quiet --cli --install-dir --payload --result --profile-root --no-register
-  --force --keep-data --uninstall --purge-data --uninstall-worker`。
-- 退出码 0/1/2；失败写 `--result` JSON。
-- 流程：校验 payload + sha256 → 单实例 lease → staging `.install-<guid>` → 原子 rename →
-  写 tree receipt/locator → 迁移 library/workspace/environments（失败回滚）→ 切 current
-  junction → 启动器/快捷方式 → 卸载项 → `trees.json`（旧 current 标 retired）→ 删 staging。
-- 升级：新版本目录 + current 切换，旧树保留 retired，不停止运行中的树；只清
-  `.install-*` 残留（`operon/installation_maintenance.py`）。
-- 卸载：`--uninstall` 默认删调用它的树及其注册表项/快捷方式/端口；其他树、共享 data、
-  profile 保留；`--purge-data` 才清 data/profile。
-
-### 8.2 Linux / 开发机
-
-- `operon` CLI：`serve/web/desktop/mcp/plugin/tree/...`；`desktop_server.py` 用于无
-  桌面 E2E（headless app + uvicorn）。
-- 树目录以安装器为准。
-
-### 8.3 迁移与回滚
-
-- 迁移 workspace（`.migration-complete`）、environments、external、versions/*/library
-  （`.migrated-from`）；失败回滚 receipt/locator/current/注册表/快捷方式，workspace 移回。
-- 5.x（无 6.0 回执）升级保留旧树文件，不删不杀；旧树由 `tree forget` 手动清。
-
-## 9. 运行时 API
-
-约 128–133 条路由（`guard_api` 口径为 133），按组：
-
-| 分组 | 例子 | 鉴权 |
-| --- | --- | --- |
-| tree | `GET /api/v1/trees`、`GET/POST /api/v1/trees/{fp}[/state|/forget]` | bearer context |
-| receipt | `GET /api/v1/receipts/{run_id}`、`/delta` | owner token / peer token |
-| pool | `GET /api/v1/pool/{status,query}`、`POST /admit` | bearer run |
-| environment | `/api/v1/environments...` | bearer edit |
-| assets/resource | `/api/v1/assets/*`、`/api/v1/large-resources/*` | bearer |
-| update | `GET /api/v1/updates/check`、`POST /install` | bearer |
-| settings | `/api/v1/settings/network`、`/proxy` | bearer edit |
-| library/plugins | `/api/v1/libraries/*`、`/api/v1/plugins/*` | bearer edit |
-| mcp | `/api/v1/mcp/*` | bearer |
-| bridge | Agent/bridge token | bridge secret |
-
-鉴权：本地 bearer（context/edit/run/plugins/admin scope）+ bridge secret。能力限制体现
-在 scope；注意 `authorize(request,"read")` 是无效 scope（应为 context/edit/run/plugins），
-r22 审计仍会报（§18）。
-
-## 10. 执行通道与存活语义
-
-### 10.1 owner 驱动
-
-owner 提交 step → executor 执行并写本地回执 → owner 轮询增量、验签、按 origin 过滤。
-
-### 10.2 为什么不是 executor 主动推
-
-D21a 边界：传输入口在 executor，但连接由 owner 发起。安全上不需要 executor 反向访问
-owner 的任意端口；传输可双向（同一条 TCP），语义上回调只有 POST。
-
-### 10.3 存活语义（修正中的关键点）
-
-**问题**：D21a 旧措辞写「a quiet poll is the liveness signal」。这不对——长任务可以
-几分钟没有新回执，安静不等于死亡；executor 活着也不等于任务在推进。
-
-正确模型：
-
-1. 任务状态是 executor 的权威状态：每次心跳报告 run 的
-   `{run_id,state,last_seq,updated_at}`。
-2. 进程/链路存活用显式心跳或传输错误：owner 只把「心跳超过 N 个间隔未更新」或「连接
-   被重置」当失联，而不是「没有新回执」。
-3. owner 不从沉默推断任务死亡：沉默只表示没有新事件，UI 显示 running + last_event_at；
-   失败由 executor 显式 failed 事件或失联判定给出。
-4. 兜底：executor 可配置 poll TTL（owner 停止后 run 变 orphaned），这是回收策略，不是
-   判定任务生死的常规路径。
-
-待改：design D21a 与 test-spec 改成「心跳/失联」而不是「轮询安静」，并加用例：长任务
-5 分钟无新事件仍 running；心跳停止 3 个间隔 → owner 标 unknown（不是 failed）。当前
-executor 心跳推送未接线，相关 E2E `not_run`。
-
-### 10.4 回执完整性
-
-- `verify_chain` 校验 seq 单调、prev_sha256 链接、签名。
-- `read_executor_receipts` 要求事件数与 anchor.head_seq 一致，否则 `receipt_truncated`。
-- owner 合并：增量从 cursor+1 开始、prev 对齐、只接受自己 origin。
-- anchor 写持锁 + epoch CAS，防旧 holder 覆盖新 holder。
-
-## 11. 调度、池与资产
-
-- `operon/scheduling.py`：候选过滤 → `compute_score`（free cpu/mem/并发 headroom 取
-  min）→ 选最高分；`env_score` 是 owner 向 executor 的查询，不是缓存值。
-- `operon/pool_link.py` + `pool_broker.py`：固定根下一个 broker 进程，唯一写 `pool/`；
-  `POST /api/v1/pool/admit` 按 content digest 幂等，lease 防 GC；`pool/query` 回答缺什么。
-- `operon/assets/`：manifest（Ed25519 轮换/撤销/序号）、lock、store（quota/inode/
-  precheck/GC/readonly/untrusted_content）、download（sha+原子）、materialize（exec bits）。
-- `operon/environments.py`：解释器/资源安装、锁校验、profile_root。
-
-## 12. 配置
-
-| 配置 | 作用 | 入口 |
-| --- | --- | --- |
-| profile | 用户档；默认 `%USERPROFILE%\.operon\profiles\<id>` | 启动器 / `--profile-root` |
-| network | 代理、镜像源 | `PUT /api/v1/settings/network` |
-| hosts | 远端服务器（host/token/别名） | `/api/v1/servers` |
-| updates | GitHub release 通道 | `GET /api/v1/updates/check` |
-| assets | 资源根/缓存/镜像 | `/api/v1/settings/storage` |
-
-代理验证：`GET /settings/network` 回显；`updates/check` 无代理返回 `offline`，代理可达
-时返回版本信息。
-
-## 13. 安全
-
-- 安装器：路径规范化、拒绝 reparse point/junction 逃逸、payload sha256、回执 attestation。
-- 运行期：per-tree lease、bridge secret、bearer token、peer token、端点 0600、回执
-  Ed25519 树密钥。
-- 路径：zip/tar 解压拒绝绝对路径/`..`/symlink（Python 3.12 `filter="data"`）。
-- 传输：owner→executor 只读取 executor 暴露的端点；executor 不反向连接。
-- 未接线：REMOTE peer 回调、capsule 传输、execution.start（§18）。
-
-## 14. 可观测性
-
-- 结构化日志：`<data>/logs/*.log`、`pool/logs/`、`run/`。
-- 审计事件：安装/升级/卸载写 receipt 与 trees.json；运行事件写回执链。
-- 诊断：`operon doctor`、`GET /api/v1/health`、`/version`、`/compute/nodes/self`。
-- E2E 取证：`scripts/e2e_desktop.py`（部分场景；九例未全部实现）。
-
-## 15. 测试体系
-
-| 层 | 内容 | 证据 |
-| --- | --- | --- |
-| 协议契约 | 12 个 `tests/test_*_contract.py` | 12 passed |
-| 单元/接口 | assets/capsule/receipt/tree/pool/install/settings/update/plugins | 159–160 passed |
-| 门禁 | `check_protocol_status`、`check_version_consistency --strict`、`guard_api`（133 路由/50 对抗）、`guard_release` | PASS（native 证据手工重跑，P1 见 §19） |
-| native 安装器 | `tests/native_setup` 106 cases | 106 PASS（digest 见 §19） |
-| CF 夹具 | CF-1..CF-22，14 目录，37 fixture 测试 | passed |
-| 桌面用例 | `test-spec-desktop.md` 126 行（含 §3.24 E2E、§3.25 pool） | 规范完整 |
-| sandbox 用例 | `test-spec-sandbox.md` 112 行 | 规范完整 |
-| MCP | 151 tools，47 测试 | passed |
-
-已知环境相关失败：`test_desktop.py`（需前端构建产物）、`test_isolated_install.py`
-（`StudioProfile.profile_id`），不属于 6.0 回归；不宣称全绿。
-
-## 16. E2E 现状（如实）
-
-九例 TC-DSK-330..338 全部 `not_run`。阻碍：
-
-| 阻碍 | 证据 |
-| --- | --- |
-| 无 5.13 旧安装包 | 本机无旧安装；GitHub `updates/check` 只到 5.13.5，v6.0.0 release 不存在 |
-| 远端缺 python3 | `ssh srv` 可连（Linux 3.10 el7），`python3 -V` 不存在，无法部署 executor |
-| 无真实代理 | 8899 被防火墙拒绝；代理配置可写/回显，外部下载验证受限 |
-| 桌面 UI 未驱动 | E2E driver 仅 health/version/trees，缺 UI 操作与截图 |
-
-已完成真实证据（本地 Windows）：6.0.0 服务（8765，`/api/v1/version`=6.0.0）；安装
-`main-v2.2.5`（1079 operators/110 readers/19 envs，环境全 missing）；`updates/check`
-代理清空后 `up_to_date, latest=5.13.5`；`PUT/GET /settings/network` 成功；树/池接口在
-新服务可用。
-
-未做：真实 capsule 执行、远端 executor、5GB link、双端真实任务。
-
-## 17. 容量与性能
-
-- 4.7 万/1 亿是 A 股回测容量口径，不是 Operon 并发数；Operon 侧受 CPU/内存/资产缓存/
-  解释器数量限制，`compute_score` 即为此设计。
-- 池准入按 digest 幂等，同一 capsule 固定根内只解包一次；lease 防 GC。
-- 大资源 chunk + sha256，失败保留 incomplete 可续。
-- 前端构建 4–5 分钟；Python/安装器构建数秒到一分钟。
-
-## 18. 已知缺口（设计 vs 实现）
-
-1. REMOTE 未接线：tree_rpc、capsule 传输、execution.start、receipt_delta 推送、
-   cancel/resume 无实现；当前只有同根 pool 与本地回执读取。M5 已收窄为「连接+托管」。
-2. 执行端身份：安装器写 `public_key_b64=""`；运行期 `ensure_identity` 生成 Ed25519 并
-   回写（本轮已加），安装器本身未生成。
-3. 回执写侧未接线：`RunHistory.append/sign_event/lease` 有实现无生产调用者。
-4. owner 读取鉴权：本轮加 peer-token 门禁，多树同根时需保证只有对应 executor 可读。
-5. 卸载杀伤面：已改为只终止 `versions/<被卸载树>` 下进程；root 级调用需回归。
-6. forget 与运行中服务：`_ensure_deletable` 依赖 `run/<tree_fp>.lock`；服务启动已写锁
-   与端点，仍需统一 publish 的回归。
-7. ZIP 安装残留：`/api/v1/libraries/install` 已 410，`operon/plugins.install` 仍保留
-   legacy zip 分支给 5.x 导入。
-8. 文档一致性：HANDOVER/PRODUCT/AUDIT-CLOSURE 计数、基线、CF-24、CLI 47/32 未完全
-   对齐（doc-r22 19 P1）。
-9. E2E 九例 not_run（§16）。
-
-## 19. 审计台账（r22）
-
-| 审计 | 结论 | 主要问题 |
-| --- | --- | --- |
-| doc-r22 | FAIL 0 P0/19 P1 | §4.6 与 D19 矛盾、D22 字段未落码、Ed25519 未生成、计数 126=123、CF-24 不存在、基线不一致、CLI 47 vs 32 |
-| plan-r22 | FAIL 2 P0/8 P1 | D22 required_* 未实现、HANDOVER 声称已修与实际不符、r21 报告缺失、§9 只到 r13 |
-| test-r22 | FAIL 3 P1 | C-DSK-25 未定义、SBX-043 引 CF-24、CF-8 映射错 |
-| code-r22 | FAIL 2 P0/8 P1 | 卸载 fleet-wide kill、forget 可删运行中树；`_local_tree_fp` 缺 tf- 前缀、公钥空、回执无生产写者/传输、回执跨树可读、anchor 无 CAS、ZIP 仍可达、REMOTE 缺失、能力心跳缺发布 |
-
-已修（本轮）：库 ZIP 路由 410、`RunHistory` 身份/head_seq 校验、`desktop_server` 真实
-tree_fp + 端点发布、卸载只杀本树、per-tree lease、tree_registry schema 统一、forget
-唯一受保护实现、contract 12 passed。待修：§18 第 1–6 条与文档 19 P1。
-
-审批链（每轮 design 变更必须重签）：
-
-```
-A 内容提交（design+代码+文档）
-B 审批提交 APPROVAL-2.5.json（design_sha256=A 的 design hash）
-C 冻结提交 freeze.json（--write 生成）
-HANDOVER §0 记录 A/B/C
-```
-
-`check_protocol_status.py` 校验六哈希、A/B 不同提交、A 为 B 祖先、revision 2.5。
-
-## 20. 自查方式
-
-- 仓库：`\\wsl.localhost\Ubuntu-24.04\home\gavin\Operon`；Windows 侧 `dotnet` 构建安装器
-  （`-p:EnableWindowsTargeting=true`），WSL 侧 `python3 -m pytest`。
-- 门禁：
-  ```
-  python3 scripts/check_protocol_status.py
-  python3 scripts/check_version_consistency.py --strict
-  python3 scripts/guard_api.py --report artifacts/api-routes.json
-  python3 scripts/guard_release.py
-  ```
-- native：`dotnet run --project tests/native_setup -c Release -- <fresh-root>`。
-- 本地 E2E：`C:\OperonE2E\app` 的 `e2e_serve.py`（headless app + uvicorn），token 在
-  `C:\OperonE2E\agent_token.txt`。
-
-### 20.1 推荐审阅顺序
-
-1. §1–§3：一种状态、能力受限、树模型；
-2. §6–§10：协议与通道（重点 §10.3 存活语义）；
-3. 跑 §20 门禁 + native；
-4. 对照 §18/§19 抽查 `operon/run_history.py`、`operon/tree_registry.py`、
-   `operon/control_api.py`、`installer/InstallEngine.cs`；
-5. E2E 按 §16 阻碍逐条确认，不把 not_run 当通过。
-
-## 21. 术语表
-
-| 术语 | 解释 |
-| --- | --- |
-| fixed root | 安装根，所有树的锚点 |
-| tree / tree_fp | 一次安装实例 / 指纹 `tf-<hex>` |
-| capsule | 自包含执行包 |
-| receipt | 签名事件链，执行进度的事实 |
-| anchor | 回执头 head_seq/head_sha256/epoch/holder/capsule_id |
-| provider wheel | 算子库的唯一交付形态 |
-| .oproute | 路线示例包（zip 结构，仅示例） |
-| pool broker | 固定根内唯一的池写者/准入服务 |
-| compute_score | 宿主剩余算力 headroom |
-| capability | ui/own/execute/serve-pool 等宿主事实 |
