@@ -597,18 +597,22 @@ management logic only, and execution always happens in the executor tree's inter
 Owner history records `sandbox_id`, `origin`, `executor`, `node_id`, start/end times, final
 state and the last acknowledged receipt sequence.
 
-**The boundary of a connection.** A connection has one direction of initiative: the
-connecting side (owner) opens it toward one target (executor). The owner may, on that link:
+**The boundary of a connection.** Each side exposes a small API to the other, and the
+allowed verbs define the direction of authority:
 
-- operate the target's pool for its own sandboxes: `status`, `query`, `admit`, `prepare`
-  (download missing assets), `lease`, `release` and `gc`;
-- submit capsules, start or cancel runs, and query progress.
+- Owner to executor: `GET` for queries (`/pool/status`, `/pool/query`, run state,
+  capabilities) and `POST` for actions (`/pool/admit`, `/pool/prepare`, `/pool/lease`,
+  `/pool/release`, `/pool/gc`, `/runs`, `/runs/{id}/start|cancel`).
+- Executor to owner: `POST` only, to the owner's callback endpoints (`/peer/receipts`,
+  `/peer/runs/{id}/events`, `/peer/runs/{id}/artifacts`, `/peer/runs/{id}/error`,
+  `/peer/heartbeat`). A `GET` there is rejected with 405, and the owner exposes no other
+  read surface to the executor.
 
-The target answers on the same link — admission decisions, `receipt_delta` events, run
-state, logs and the produced artifacts — and never gains the reverse initiative: it cannot
-operate the owner's pool, list or modify the owner's trees, sandboxes or receipts, or read
-its data. Results and receipts are signed by the executor and verified by the owner;
-artifacts travel back only as run outputs. Closing the link revokes the control.
+A verb is authority, not transport: the executor's POSTs must reach the owner over the same
+session (or an authenticated reverse stream), so the connection itself is bidirectional.
+Executor POSTs carry signed receipts, run state and artifacts for the owner's sandboxes
+only; they never gain the owner's pool, trees or data. Closing the session revokes both
+directions.
 
 ## 14. Install, upgrade, uninstall
 
@@ -932,12 +936,11 @@ sample (free cpu/mem/concurrency at publish time, never a static node count);
   dependency or resource is usable in this fixed root (returning the missing entries). The
   broker never executes tasks.
 
-- D21a The boundary of a connection: one direction of initiative (owner toward one
-  executor). Forward the owner runs pool operations for its own sandboxes (`status`,
-  `query`, `admit`, `prepare`/download, `lease`, `release`, `gc`) and submits/starts/cancels
-  runs; backward the executor only answers — admission, `receipt_delta`, state, logs and
-  artifacts. The executor gains no initiative on the owner's pool, trees or data; closing
-  the link revokes the control.
+- D21a The boundary of a connection is defined by verbs: owner to executor uses `GET`
+  (queries) and `POST` (pool actions and run control); executor to owner uses `POST` only
+  (receipts, run events, artifacts, errors, heartbeat), with `GET` rejected as 405. The
+  transport is still bidirectional (the callbacks must reach the owner); authority is not.
+  Closing the session revokes both directions.
 
 - D22 Packages, capsules and admission (decided 2.5, owner-approved 2026-12-10; versioning
   amended by D23): a *provider* is a publishing unit with a unique name; operator ids are

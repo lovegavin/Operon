@@ -62,7 +62,7 @@ No tree is deleted except by `tree forget --delete <tree_fp>`.
 
 所有树运行同一个应用、同一个状态机；安装路径、机器、桌面/服务器身份都不改变产品形态。能力（ui、own、execute、serve-pool）由宿主事实决定并在心跳中发布：headless Linux 发布 ui=false，Windows 桌面发布 ui=true。用例只断言能力值与端点可用性，不引入 owner/executor 角色开关；单次执行的提交方/执行方由请求参数指定。
 
-单向信道边界：发起侧（owner）对目标（executor）可做池全操作（status/query/admit/prepare 下载/lease/release/gc，限自身沙箱）并提交/启停/查询运行；目标只能在同一链路应答（准入、`receipt_delta`、状态、日志、产物），不能反向操作发起方 pool/树/数据；关闭链路即撤销（未实现前相关断言标 not_run）。
+信道边界按动词：owner→executor `GET` 查询 + `POST` pool 动作/运行控制；executor→owner 只允许 `POST` 回调（回执、运行事件、产物、错误、心跳），`GET` 返回 405；传输双向、权限单向，关闭会话即撤销（未实现前相关断言标 not_run）。
 
 ## 1. Scope, layers, and where each layer runs
 
