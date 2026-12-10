@@ -23,6 +23,9 @@ def write_operator(root, name='example'):
                       '    def run(self, ctx, inputs): pass\n'
                       '    def export(self, ctx): return {"value": 1}\n', encoding='utf-8')
     source.with_suffix('.parameters.json').write_text('{"type": "object"}', encoding='utf-8')
+    from operon.assets.plan import build_operator_plan
+    plan = build_operator_plan(definition['id'], [], created_at='2026-12-10T00:00:00Z')
+    source.with_suffix('.asset-plan.json').write_text(json.dumps(plan), encoding='utf-8')
     return source
 
 

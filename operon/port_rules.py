@@ -53,6 +53,7 @@ FILE_EMITTER_REASONS: dict[str, str] = {
     "alphafold2_rank_models": "ranked copies of the same PDB bundle; no PDB writer on export",
     "alphafold2_msa_search": "A3M alignment is the deliverable for external AF2/ColabFold tooling; insertion columns have no numeric form encoding",
     "alphafold2_batch_predict": "heterogeneous summary table (names, status, paths, error text) over a prediction tree; no lossless numeric form",
+    "export_results": "the deliverable is an on-disk native file (CSV/TSV/NPY/FASTA/PDB/mmCIF/Hi-C and others); its format and path are chosen per request",
 }
 # Emitters that no longer declare a file output.  Kept explicit so a converted
 # operator cannot quietly start emitting files again.

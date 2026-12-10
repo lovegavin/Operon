@@ -126,7 +126,10 @@ class ExportResultsStep(Step):
     parameters_file = 'export_results.parameters.json'
     definition = {
         'protocol_version': 4,
+        'protocol_revision': '4.0',
         'required_assets': [], 'id': 'export_results', 'version': '1.0.0',
+        'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form', 'file_artifact'], 'metadata': {}}],
+                         'outputs': [{'logical_type': 'file_artifact', 'representations': ['file_artifact'], 'metadata': {}}]},
         'kind': 'operator', 'title': 'Export results', 'category': 'data',
         'description': 'Export native files or convert annotated data to contact maps, sequences, genome tracks, networks and trees while other branches continue. Accepts any number of inputs and exports every one of them.',
         'inputs_arity': '*', 'outputs': [], 'output_parameter': 'output',

@@ -166,7 +166,7 @@ def main():
         (handoff / 'load-and-snapshot.bat.txt').write_text(batch, encoding='utf-8', newline='\n')
         evidence = {'status': 'computation-and-native-files-passed', 'igv_visual_status': 'pending',
                     'job_id': key, 'workflow_id': saved['id'], 'artifact_id': retained['artifact_id'],
-                    'worker_python': sys.executable, 'protocol_version': 3,
+                    'worker_python': sys.executable, 'protocol_version': 4,
                     'assembly': provenance['assembly'], 'coordinate_system': provenance['coordinate_system'],
                     'input_intervals': len(INTERVALS), 'output_intervals': len(actual), 'expected': EXPECTED,
                     'memory': parameters['memory'], 'allocation': job['allocation'],

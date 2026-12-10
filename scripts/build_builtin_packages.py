@@ -26,6 +26,11 @@ def refresh():
         else:
             os.environ["OPERON_REGISTRY_MAINTENANCE"] = previous
     if report["errors"]:
+        from operon.assets.errors import AssetError
+        plan_errors = [item for item in report["errors"] if item.get("code") == "asset_plan_incomplete"]
+        if plan_errors:
+            raise AssetError("asset_plan_incomplete",
+                             json.dumps(plan_errors, ensure_ascii=False))
         raise ValueError(json.dumps(report["errors"], ensure_ascii=False))
     from operon.packages import bundled_manifest, bundled_state
     from operon.assets.plan import verify_operator_plans, write_library_plan

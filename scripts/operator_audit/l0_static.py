@@ -11,8 +11,9 @@ Checks per descriptor in the frozen builtin manifest:
   * dims bindings name declared string parameters; logical_type is valid
   * adjacent Markdown hash matches the frozen documentation hash
 
-Legacy shapes (plain string dims, absent protocol_revision, polymorphic
-operators) are recorded as warnings instead of failures.
+Protocol 4 declarations are required: ``protocol_version`` 4,
+``protocol_revision`` 4.0, explicit ``data_formats`` for every port and
+``required_assets`` on operators. Legacy v3 shapes are failures.
 """
 from __future__ import annotations
 
@@ -30,7 +31,6 @@ REPO = Path(__file__).resolve().parents[2]
 ROOT = Path(__file__).resolve().parents[2]
 SEED = ROOT / "library" / "seed"
 LOGICAL = re.compile(r"^[a-z][a-z0-9_.-]{0,79}$")
-LEGACY_POLYMORPHIC = {"analyze_contacts", "export_results", "order_axis", "select", "sequence_stats"}
 RUNTIME_ONLY = {"code_sha", "declaration_sha", "documentation", "parameters_schema",
                 "dependencies", "dependency_imports", "provider", "resources", "entry_point"}
 
@@ -118,8 +118,6 @@ def audit_one(descriptor: dict) -> dict:
     warnings: list[str] = []
     checks: dict[str, object] = {}
     module_name, _, class_name = entry.partition(":")
-    if oid in LEGACY_POLYMORPHIC:
-        warnings.append("documented polymorphic legacy operator")
     if not module_name or not class_name:
         return record(descriptor, ["invalid entry_point"], warnings, checks)
 
@@ -168,13 +166,15 @@ def audit_one(descriptor: dict) -> dict:
     for key in ("id", "kind", "protocol_version"):
         if key not in definition:
             errors.append(f"definition missing {key}")
-    if definition.get("protocol_version") != 3:
-        errors.append("protocol_version is not 3")
+    if definition.get("protocol_version") != 4:
+        errors.append("protocol_version is not 4")
     revision = str(definition.get("protocol_revision", ""))
-    if revision and not re.match(r"^3\.[0-9]+$", revision):
-        errors.append(f"invalid protocol_revision {revision!r}")
-    if not revision:
-        warnings.append("protocol_revision absent (pre-3.7 metadata)")
+    if revision != "4.0":
+        errors.append(f"protocol_revision is {revision!r}, expected '4.0'")
+    if kind == "operator":
+        required = definition.get("required_assets")
+        if not isinstance(required, list):
+            errors.append("required_assets must be a list")
     if definition.get("kind") != kind:
         errors.append(f"kind mismatch {definition.get('kind')} != {kind}")
 
@@ -206,17 +206,15 @@ def audit_one(descriptor: dict) -> dict:
     elif not outputs:
         warnings.append("definition.outputs empty")
 
-    formats = definition.get("data_formats") or {}
-    fin, fout = formats.get("inputs"), formats.get("outputs")
+    formats = definition.get("data_formats")
+    fin = formats.get("inputs") if isinstance(formats, dict) else None
+    fout = formats.get("outputs") if isinstance(formats, dict) else None
     if not isinstance(fin, list) or not isinstance(fout, list):
-        if revision.startswith("3.7"):
-            errors.append("data_formats must contain inputs/outputs lists")
-        else:
-            warnings.append("data_formats missing (legacy)")
+        errors.append("data_formats must contain inputs/outputs lists")
         fin, fout = [], []
-    if revision.startswith("3.7") and len(fin) != len(inputs):
+    if len(fin) != len(inputs):
         errors.append(f"data_formats.inputs {len(fin)} != contracts.inputs {len(inputs)}")
-    if revision.startswith("3.7") and not fout:
+    if not fout:
         warnings.append("data_formats.outputs empty (pass-through, plot or streaming output)")
     for label, entries in (("input", fin), ("output", fout)):
         for index, item in enumerate(entries):

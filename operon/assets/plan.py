@@ -347,7 +347,7 @@ def build_library_plan(library_root, created_at=None):
         environment = plan.get("environment")
         if isinstance(environment, Mapping) and environment.get("name"):
             environments[operator] = {
-                "environment": environment.get("name"),
+                "name": environment.get("name"),
                 "python": environment.get("python"),
                 "requirements": list(environment.get("requirements") or ()),
                 "weights": list(environment.get("weights") or ()),

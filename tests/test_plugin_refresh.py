@@ -35,6 +35,21 @@ class Hello(Step):
 '''
 
 
+def test_single_file_dropin_manifest_upgrades_legacy_descriptor(tmp_path):
+    source = tmp_path / 'legacy.py'
+    write_extension(source, "OPERON_PLUGIN = {'name': 'lab-legacy'}\n" + REPORT)
+    wheel = single_file_wheel(source, tmp_path / 'wheels')
+    with zipfile.ZipFile(wheel) as archive:
+        manifest_name = next(name for name in archive.namelist() if name.endswith('.dist-info/operon.json'))
+        manifest = json.loads(archive.read(manifest_name))
+    assert manifest['protocol_version'] == 4
+    descriptor = manifest['descriptors'][0]
+    assert descriptor['protocol_version'] == 4
+    assert descriptor['protocol_revision'] == '4.0'
+    assert descriptor['required_assets'] == []
+    assert descriptor['data_formats'] == {'inputs': [], 'outputs': []}
+
+
 def test_probe_transport_preserves_unicode_and_failure_details(monkeypatch):
     monkeypatch.setenv('PYTHONIOENCODING', 'ascii')
     script = 'print(chr(0x4e2d) + chr(0xb2))'

@@ -72,30 +72,34 @@ def verify_operator_asset_plan(root, path, descriptor):
     """Protocol 4.0 requires a sibling asset plan for every bundled operator."""
 
     from operon.assets import plan as asset_plan
+    from operon.assets.errors import AssetError
     root = Path(root)
     doc_path = Path(path).relative_to(root)
     plan_path = asset_plan.operator_plan_path(root, doc_path)
     operator_id = descriptor['id']
     if not plan_path.is_file():
-        raise ValueError(
+        raise AssetError(
+            "asset_plan_incomplete",
             "missing protocol 4.0 asset plan {}; run scripts/build_builtin_packages.py --refresh".format(
                 plan_path.relative_to(root).as_posix()))
     document = asset_plan.load_plan(plan_path)
     owner = (document.get('source') or {}).get('operator')
     if owner is not None and owner != operator_id:
-        raise ValueError(
+        raise AssetError(
+            "asset_plan_incomplete",
             "{} declares operator {} but the descriptor is {}".format(
                 plan_path.relative_to(root).as_posix(), owner, operator_id))
     available = {entry.get('id') for entry in document.get('entries') or ()}
     missing = [asset for asset in descriptor.get('required_assets') or () if asset not in available]
     if missing:
-        raise ValueError(
+        raise AssetError(
+            "asset_plan_incomplete",
             "{} does not carry required_assets for {}".format(
                 plan_path.relative_to(root).as_posix(), operator_id))
     return document
 
 
-def scan_sources(root=ROOT, sources=None, warnings_out=None, require_plans=False):
+def scan_sources(root=ROOT, sources=None, warnings_out=None, require_plans=True):
     """Read per-class definitions and parameter files without importing code."""
     from operon_sdk.declarations import DeclarationCompiler, source_declarations
     from operon_sdk.drift import check_source
@@ -125,7 +129,11 @@ def scan_sources(root=ROOT, sources=None, warnings_out=None, require_plans=False
                         raise ValueError('; '.join(issues))
                     descriptors.append((descriptor, declaration.get('provider'), source))
             except Exception as exc:
-                errors.append({'source': source, 'error': str(exc)})
+                error = {'source': source, 'error': str(exc)}
+                code = getattr(exc, 'code', None)
+                if isinstance(code, str) and code:
+                    error['code'] = code
+                errors.append(error)
     try:
         compiler.verify()
     except (OSError, ValueError) as exc:

@@ -1,4 +1,12 @@
-"""Explicit drop-folder snapshots, converted to ordinary immutable plugin wheels."""
+"""Explicit drop-folder snapshots, converted to ordinary immutable plugin wheels.
+
+Single-file drop-ins are a compatibility authoring path for existing user
+extensions. They are not part of the bundled library and carry no asset plan;
+the generator projects legacy v3 declarations into the packaged protocol 4
+shape. New extensions should author protocol 4 and use
+`operon plugin build` with a sibling asset plan when they need
+deployment assets.
+"""
 from __future__ import annotations
 
 import ast
@@ -22,8 +30,34 @@ from operon_sdk.icons import icon_path, is_image_icon
 from operon.plugins import run_process
 from operon.bytecode import io_path
 
+PROTOCOL_VERSION = 4
+# Compatibility alias for callers which still use the pre-upgrade name.
+LEGACY_PROTOCOL_VERSION = PROTOCOL_VERSION
+
 IGNORED = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
            ".ruff_cache", "build", "dist", "node_modules"}
+
+
+def _protocol4_descriptor(descriptor):
+    """Project a legacy v3 single-file declaration into the packaged v4 shape.
+
+    Drop-ins stay an authoring convenience, not a library source: they have no
+    sibling asset plan, so they declare an empty asset set and derive explicit
+    format capabilities from their legacy contracts.
+    """
+    if descriptor.get('protocol_version') == PROTOCOL_VERSION:
+        return descriptor
+    from operon_sdk.formats import effective_formats
+    descriptor['protocol_version'] = PROTOCOL_VERSION
+    descriptor['protocol_revision'] = '4.0'
+    descriptor.setdefault('required_assets', [])
+    if not descriptor.get('data_formats'):
+        fallback = {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}
+        projected = effective_formats(descriptor)
+        descriptor['data_formats'] = {
+            name: [dict(item) if isinstance(item, dict) else dict(fallback) for item in projected[name]]
+            for name in ('inputs', 'outputs')}
+    return descriptor
 
 
 def source_files(path):
@@ -127,17 +161,20 @@ def single_file_wheel(source, output):
         errors, warnings = check_source(content.decode('utf-8'), d)
         if errors:
             raise ValueError('; '.join(errors))
+        d = _protocol4_descriptor(d)
         d['entry_point'] = module + ':' + d['entry_point'].split(':')[1]
         d['code_sha'] = code_sha
         d['declaration_sha'] = declaration_hash(d)
+        from operon_sdk.protocol import Descriptor
+        Descriptor.model_validate(d)
         records.append(d)
     if not records:
-        raise ValueError('No v3 operator or Reader definitions')
+        raise ValueError('No operator or Reader definitions')
     entries = []
     for kind, group in [('operator', 'operators'), ('reader', 'readers')]:
         entries += [f'[operon.{group}]', *[f"{d['id']} = {d['entry_point']}" for d in records if d['kind'] == kind], '']
     files[f'{info}/entry_points.txt'] = '\n'.join(entries).encode()
-    files[f'{info}/operon.json'] = json.dumps({'protocol_version': 3, 'name': name, 'version': version, 'descriptors': records}).encode()
+    files[f'{info}/operon.json'] = json.dumps({'protocol_version': PROTOCOL_VERSION, 'name': name, 'version': version, 'descriptors': records}).encode()
     return write_wheel(files, name, version, dependencies, output)
 
 

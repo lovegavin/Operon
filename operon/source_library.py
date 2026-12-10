@@ -144,7 +144,7 @@ def prepare(manager, current, temporary):
     staged = Path(filesystem_path(temporary / "source", resolve=False))
     fingerprint = snapshot_sources(root, staged)
     from operon.registry import scan_sources, package_manifest, read_json
-    records, errors = scan_sources(staged)
+    records, errors = scan_sources(staged, require_plans=True)
     if errors:
         raise ValueError('; '.join(f"{e['source']}: {e['error']}" for e in errors))
     manifest = package_manifest(records, read_json(staged / 'operon/builtin_packages.json', {'packages': []}), staged)

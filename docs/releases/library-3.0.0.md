@@ -22,14 +22,21 @@ declaration protocol to 4.0. Published tags and artifacts are immutable.
 - Application 6.0.0 and later supports protocol 4. A profile containing protocol 3
   declarations must run `operon migrate --apply` before it can compile; mixing old and new
   declarations in one profile is rejected.
-- Workflows pinned to library 5.0.0 continue to build from their recorded artifacts; they
+- Workflows pinned to library 2.x continue to build from their recorded artifacts; they
   are not rewritten to protocol 4.
 - The application version does not change for library-only releases.
 
 ## Artifacts
 
-- `<library>-3.0.0-py3-none-any.whl` with a sibling `<module>.asset-plan.json` for
-  each operator inside the package data; the library-wide union plan is written to
-  `library/seed/asset-plan.json` when the registry is refreshed.
-- `library-manifest.json` with protocol version 4 and the same version string.
+- `Operon-Library-v3.0.0.operon-library.zip`, built with
+  `python scripts/build_builtin_packages.py --library-version 3.0.0 --output .tmp/library`.
+  It carries the seven provider wheels plus `sources/`, a sibling
+  `<module>.asset-plan.json` for each operator and the library-wide union plan.
+- `library.json` inside the bundle, recording protocol version 4, version 3.0.0 and
+  the minimum application.
 - Release notes and the SDK contract in `docs/design/protocols/OPERATOR-SDK-v4.md`.
+
+This complete bundle is not a 5.0.0 named-library archive: `operon library install`
+accepts only the 5.0.0 contract and rejects this archive. Verify or install 3.0.0
+through `operon.library_bundle` — `unpack_bundle` to validate and extract,
+`install_bundle` to install transactionally into a managed profile.

@@ -2,6 +2,11 @@
 
 Inspection never imports the script. The runtime deliberately refuses to infer
 scientific meaning or turn a full-memory program into a streaming implementation.
+
+Generated workflow-local and exported script operators use the current protocol 4
+descriptor shape. They declare no required deployment assets beyond the frozen
+script itself; reusable operators that need environment assets should use an
+explicit protocol 4 package with an asset plan.
 """
 import ast
 from copy import deepcopy
@@ -18,6 +23,11 @@ import uuid
 
 LANGUAGES = {'.py': 'python', '.r': 'r', '.c': 'c', '.cpp': 'cpp', '.cc': 'cpp'}
 PREFIX = 'operon.script.'
+PROTOCOL_VERSION = 4
+PROTOCOL_REVISION = '4.0'
+# Compatibility aliases for callers which still use the pre-upgrade names.
+LEGACY_PROTOCOL_VERSION = PROTOCOL_VERSION
+LEGACY_PROTOCOL_REVISION = PROTOCOL_REVISION
 
 
 def inspect_script(path):
@@ -285,7 +295,8 @@ def prepare_script_graph(graph, catalog):
         # file conversion or semantic type is invented here.
         output = next(iter(script['outputs'].values()))
         descriptor = {'id': name, 'title': node.title or script['filename'], 'description': 'Workflow-local script',
-                      'protocol_revision': '3.7', 'data_formats': _script_formats(script),
+                      'protocol_version': PROTOCOL_VERSION, 'protocol_revision': PROTOCOL_REVISION,
+                      'data_formats': _script_formats(script), 'required_assets': [],
                       'runtime_defaults': {},
                       'inputs_arity': len(script['inputs']), 'outputs': [], 'output_parameter': 'output',
                       'parameters_schema': {'type': 'object', 'properties': {'script': {'type': 'object'}, 'values': script['parameters_schema']}, 'required': ['script', 'values'], 'additionalProperties': False},
@@ -330,7 +341,8 @@ def script_step_class(name, snapshot):
             return self.result
     ScriptStep.name = name
     ScriptStep._declaration = {
-        'protocol_version': 3, 'protocol_revision': '3.7', 'data_formats': _script_formats(snapshot),
+        'protocol_version': PROTOCOL_VERSION, 'protocol_revision': PROTOCOL_REVISION,
+        'data_formats': _script_formats(snapshot), 'required_assets': [],
         'id': name, 'version': '1.0.0', 'kind': 'operator',
         'entry_point': __name__ + ':ScriptStep', 'title': snapshot['filename'],
         'description': 'Workflow-local file script', 'category': 'data',
@@ -392,7 +404,8 @@ def export_script_package(snapshot, directory, *, operator_id, title, category='
     module = 'operon_user_' + operator_id.replace('.', '_')
     package = module.replace('_', '-')
     output = next(iter(snapshot['outputs'].values()))
-    definition = {'protocol_version': 3, 'protocol_revision': '3.7', 'data_formats': _script_formats(snapshot),
+    definition = {'protocol_version': PROTOCOL_VERSION, 'protocol_revision': PROTOCOL_REVISION,
+                  'data_formats': _script_formats(snapshot), 'required_assets': [],
                   'id': operator_id, 'version': version, 'kind': 'operator',
                   'title': title.strip(), 'description': 'User-authored file script', 'category': category,
                   'contracts': {'version': 1, 'inputs': [_file_contract(p['format']) for p in snapshot['inputs'].values()],
@@ -400,7 +413,7 @@ def export_script_package(snapshot, directory, *, operator_id, title, category='
                   'resources': {'memory_modes': ['full'], 'supports_cuda': False},
                   'inputs_arity': len(snapshot['inputs']), 'outputs': [], 'output_parameter': 'output',
                   'dependencies': snapshot['dependencies']}
-    # Schema belongs to the v3 JSON declaration, not the immutable implementation.
+    # Schema belongs to the JSON declaration, not the immutable implementation.
     frozen = deepcopy(snapshot)
     frozen.pop('parameters_schema')
     source = ('from operon_sdk import Step\n'

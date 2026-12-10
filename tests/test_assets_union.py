@@ -66,7 +66,7 @@ def test_union_records_operators_and_environments(tmp_path):
     document = json.loads((root / "asset-plan.json").read_text(encoding="utf-8"))
     assert document["source"]["type"] == "library"
     assert set(document["operators"]) == {"acf", "ada_boost"}
-    assert document["environments"]["acf"]["environment"] == "acf"
+    assert document["environments"]["acf"]["name"] == "acf"
     assert union["plan_id"] == document["plan_id"]
 
 

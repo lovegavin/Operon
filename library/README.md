@@ -18,6 +18,12 @@ FASTA forms and the FASTA Reader carry `info.sequences`. See the
 - `release.json`: library version and compatible released build application.
 - `pyproject.toml`: separately installable factory seed distribution.
 
+`operon library install` manages 5.0.0 named-library archives only. The complete
+protocol 4 bundle (`Operon-Library-v<version>.operon-library.zip`, built with
+`python scripts/build_builtin_packages.py --library-version <version>`) is verified
+and installed through `operon.library_bundle` (`unpack_bundle`/`install_bundle`),
+not `operon library install`. The 3.0.0 line ships in that complete-bundle format.
+
 From the repository root, run `python -m operon registry build` after editing
 declarations. Run `python scripts/build_operator_docs.py` to maintain generated
 documentation; authored pages are preserved. No operator module is imported by

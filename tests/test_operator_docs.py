@@ -31,6 +31,9 @@ def extension(tmp_path, *, unsafe=False):
     write_extension(path, ('raise AssertionError("must not import")\n' if unsafe else '') + SOURCE)
     markdown = path.with_suffix('.md')
     markdown.write_text('# Answer\n\n## Purpose\n\nReturn a configured answer.\n\n## Examples\n\nUse answer=7.\n', encoding='utf-8')
+    from operon.assets.plan import build_operator_plan
+    plan = build_operator_plan('lab.documented', [], created_at='2026-12-10T00:00:00Z')
+    path.with_suffix('.asset-plan.json').write_text(json.dumps(plan), encoding='utf-8')
     return path, markdown
 
 
