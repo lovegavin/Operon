@@ -8,9 +8,10 @@
     "D15": "6.0.0 = M0+M1+M2+M2.5; 6.0.1 adds M3+M4; M5 (remote execution) is a 6.1.0 increment.",
     "D19": "multi-tree fixed root; versions never deleted; uninstall removes only the calling tree and its registry entry",
     "D20": "owner/executor split; executor-local receipts verified by owner over the network; env score is a query; compute score is momentary headroom",
-    "D21": "D21 one fixed-root pool broker is the only writer of pool/ (status/query/admit/lease/release/gc)."
+    "D21": "D21 one fixed-root pool broker is the only writer of pool/ (status/query/admit/lease/release/gc).",
+    "D22": "Packages are unique-named providers with content-digest generations and no semantic version; operator ids are unique inside a provider. A capsule is self-contained and records its requirements. Owner-side sandbox initialisation never checks availability; the executor validates slots, dependencies and resources on submission."
   },
-  "design_sha256": "f09b84787995eca35e86ee205903dacdd5b4fc9a9e77be12fff0c7168ca0932f",
+  "design_sha256": "b6c477d6f874b380c55329e3bba732a5d9216ef438a1eee07a946fee8b3f50ae",
   "protocols": {
     "ASSET-MANIFEST-v1.md": "315154fbae7d51aa31fdcc7d6235a35c6ae574e2135d38d38ef572bcf393488f",
     "CAPSULE-MANIFEST-v1.md": "96799b855695e09d67ea3e6296c65546a3f1e197afbc371ab1bd48d439f1c6a6",
@@ -18,7 +19,7 @@
     "REMOTE-CAPSULE-v1.md": "bd46547e3b23919f00ba8fc868960e3c2f080691ed7709e542cd78cc1d261f44",
     "SLOT-ABI-v1.md": "46209815e5bb52976c2c30797f6f69175cd020d116826b95bde4090389f39ab0"
   },
-  "recorded_at": "2026-12-10T09:03:10Z",
+  "recorded_at": "2026-12-10T17:22:47+08:00",
   "revision": "2.5",
   "revision_note": "Revision 2.5 is substantive: tree_fp naming, multi-tree fixed root, uninstall scoped to the calling tree, historical run receipts owned by the executor tree, headroom-only selection.",
   "schema": "operon.protocol-approval/1"
