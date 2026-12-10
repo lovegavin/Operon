@@ -32,7 +32,7 @@ def _event(**overrides):
         "origin": ORIGIN, "executor": EXECUTOR, "node_id": NODE,
         "holder": EXECUTOR, "step_id": "s1", "attempt": 1, "state": "succeeded",
         "input_sha256": "", "output_sha256": "b" * 64, "tree_sha256": "c" * 64,
-        "effect": "pure", "prev_sha256": "0" * 64,
+        "effect": "pure", "executed_by": EXECUTOR, "prev_sha256": "0" * 64,
     }
     event.update(overrides)
     return event
@@ -68,13 +68,13 @@ def test_owner_merges_signed_stream_and_ignores_foreign_origin():
     owner, executor, owner_pub, exec_pub = _keys()
     keys = {EXECUTOR: exec_pub}
     good = sign_event(_event(seq=1), executor)
-    foreign = sign_event(_event(seq=2, origin="someoneelse", executor="x"), executor)
+    foreign = sign_event(_event(seq=2, origin="someoneelse", executor="x", executed_by="x"), executor)
     assert [event["seq"] for event in owner_merge([good, foreign], ORIGIN, keys)] == [1]
 
 
 def test_unknown_executor_fails_closed():
     _, executor, _, _ = _keys()
-    unknown = sign_event(_event(executor="unknown"), executor)
+    unknown = sign_event(_event(executor="unknown", executed_by="unknown"), executor)
     with pytest.raises(ReceiptError) as error:
         owner_merge([unknown], ORIGIN, {})
     assert error.value.code == "receipt_unknown_executor"

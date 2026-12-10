@@ -137,6 +137,83 @@ re-activated by switching `current`; deletion happens only through an explicit
 endpoint in `run/<tree_fp>.json` (dynamic port), so a desktop shell, its MCP adapter and a
 proxy executor do not require the machine to be single-instance.
 
+### 4.5 One application on every platform
+
+The application tree is identical on every platform: the same `operon` package, the
+same `/api/v1` HTTP surface, the same MCP server, the same fixed-root layout
+(`versions/<APP_VERSION>-<tree_fp>/`, `data/`, `assets/`, `pool/`, `run/`,
+`workspace/`) and the same protocol revisions. There is no "server build" and no
+platform fork of the engine.
+
+Platform differences are declared as tree capabilities, never as different code:
+
+| Capability | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| `ui` | true (WebView2 shell + frontend) | false (headless; same HTTP/MCP) | false |
+| `installer` | `OperonSetup.exe` | tar/zip tree + `operon setup` | tar/zip tree + `operon setup` |
+| `service` | per-user launcher | systemd user unit (optional) | launchd (optional) |
+
+A Linux tree is therefore the same application with `ui: false`: every operator,
+sandbox, capsule, environment, receipt, proxy and pool behaviour is available; the
+operator library ships unchanged. `operon mcp serve`, `operon tree`, `operon run`
+and the HTTP API are the platform-neutral entry points. The desktop shell is a
+consumer of the `ui` capability, not a separate product.
+
+### 4.6 The tree network
+
+A fixed root is a **host**, not an application: it owns the shared data plane
+(`data/`, `assets/`, `pool/`, `run/`, `workspace/`, `trees.json`). Every tree under
+`versions/<APP_VERSION>-<tree_fp>/` is an **independent application** with its own code,
+its own interpreter, its own slots, its own HTTP/MCP endpoint and its own lifecycle state
+(`active` or `retired`). No tree loads another tree's modules or touches another tree's
+receipt file; the shared root only carries data that must outlive one tree.
+
+```
+                       fixed root  (host, shared data plane)
+   ┌──────────────────────────────────────────────────────────────┐
+   │ trees.json   data/   assets/   pool/   run/<tree_fp>.json     │
+   │ workspace/sandboxes/<sandbox_id>/  ← capsule lives here       │
+   └───────▲──────────────────────▲───────────────────▲───────────┘
+           │ run endpoint         │ run endpoint      │ pool state/logs
+   ┌───────┴───────┐      ┌───────┴───────┐    ┌──────┴──────────┐
+   │ tree A        │      │ tree B        │    │ pool service    │
+   │ owner +       │◄────►│ executor /    │    │ admission only  │
+   │ executor      │ HTTP │ proxy         │    │ (no tasks)      │
+   │ ui:true       │      │ ui:false      │    └─────────────────┘
+   └───────┬───────┘      └───────┬───────┘
+           │  capsule transfer    │  remote peer (1:1 per owner)
+           └──────────► remote fixed root / peer tree
+```
+
+**Tree-to-tree communication.** A tree that owns a submission (`origin = tree A`) may run
+it locally or dispatch it to another tree (`executor = tree B`) — same fixed root, another
+fixed root on the host, or a remote fixed root. The wire is the ordinary authenticated
+`/api/v1` HTTP surface plus the REMOTE-CAPSULE protocol: capability/score queries, capsule
+transfer, `execution.start`, `receipt_delta`, `slot_state`, cancel and resume. The executor
+writes its own `events.log`; the owner never reads that file. The owner receives signed
+`receipt_delta` frames, verifies the executor's key and the chain, keeps only events whose
+`origin` is its own, merges `slot_state`, and projects the merged stream into its run
+history. Every frame carries `origin`, `executor`, optional `node_id` and `signature`; the
+only shared, read-only cross-tree data is the pool's environment state/logs and the
+published endpoints in `run/`.
+
+**Sandbox server relationship.** "Sandbox server" is not a second product: it is the HTTP
+surface of an executing tree (`ui:false` on Linux is the same tree without the desktop
+shell). The *sandbox* is a capsule directory under `workspace/sandboxes/<sandbox_id>/`;
+the *server* is whichever tree the owner selected as executor. The executor supplies the
+interpreter, the slot ABI, the operator slice and the per-sandbox lease; the pool never
+executes a task. The owner may be its own executor (local run), another local tree, or a
+remote peer — the protocol and the receipt semantics are identical in all three cases.
+
+**Selection and lifetime.** The owner queries published capabilities; `environment_score`
+is computed against the *sandbox's declared requirement* (the union of operator-dependency
+and resource bytes) as installed-bytes/required-bytes, and `compute_score` is the momentary
+headroom sample. A proxy is chosen only when `environment_score == 1.0` and
+`compute_score > 0`; otherwise the owner runs locally or requests the missing environment
+through the pool. Trees are added by install, switched by `current`, and never deleted by
+install/upgrade/uninstall; a retired tree keeps its endpoint out of `run/` but stays
+runnable and re-activatable.
+
 ## 5. Workspace and sandbox
 
 The workspace is the user-visible working area and the home of `.studio/` (jobs,
@@ -496,7 +573,7 @@ state and the last acknowledged receipt sequence.
   adapter, removes launchers, shortcuts and the `current` link, and drops the tree from
   `trees.json`. By default it keeps `versions/*`, `data/`, `assets/` and `workspace/`, so an
   uninstall never strands receipts, sandboxes, libraries or environments. Deleting files
-  requires explicit `tree forget --delete <tree_fp>` (then, and only then, the tree
+  requires an explicit `tree forget --delete <tree_fp>` (uninstall removes only the tree
   directory and its state are removed).
 - Because several trees may run on one host, each running tree publishes `run/<tree_fp>.json`
   with its endpoint; there is no machine-wide single-instance lease. Concurrent execution of
@@ -670,7 +747,7 @@ round is exactly what the gate prevents.
    and `tests/test_archive_extraction.py` (green).
 3. **M2.5 desktop shell integration and installer.** Multi-tree layout and registry:
    `<version>-<tree_fp>` names, `trees.json`, no delete on upgrade, retired trees runnable,
-   per-tree endpoints, uninstall keeps files, explicit `tree forget --delete`
+   per-tree endpoints, uninstall keeps every other tree, explicit `tree forget --delete`
    (TC-DSK-043), tree topology cases TC-DSK-075/076 updated to multi-tree coexistence and
    proxy selection, `POST /api/v1/libraries/restore` (F5), workspace migration with
    rollback (TC-DSK-072), stock 5.12.67 non-destructive upgrade, `--keep-data` semantics,
@@ -773,7 +850,8 @@ round is exactly what the gate prevents.
 
 - D19 Multi-tree layout (decided 2.5, owner-approved 2026-12-10): one fixed root holds a
   registry of trees named `<APP_VERSION>-<tree_fp>`; installs and upgrades add trees and
-  never delete them; uninstall keeps files unless `tree forget --delete` is explicit.
+  never delete them; uninstall removes only the tree that called the uninstaller and
+  keeps the other trees and their data. `tree forget --delete` removes one tree from the CLI.
   Several trees may run on one host, each published at `run/<tree_fp>.json`. This replaces
   the 2.4 single-instance rule; the per-sandbox lease (section 7.2) is the only mutual
   exclusion.

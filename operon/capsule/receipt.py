@@ -2,14 +2,15 @@
 
 A receipt file is executor-local: only the executing tree opens it. Owner trees
 receive signed ``receipt_delta`` messages through the executor's network manager,
-verify the executor signature and apply the lines to their own history; they
-never read the executor's file.
+verify the executor signature, check the chain and apply the lines to their own
+history; they never read the executor's file.
 """
 
 from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 from pathlib import Path
 from typing import Iterable
@@ -23,10 +24,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from operon.assets.canonical import canonical_bytes
 
 SCHEMA = "receipt-event/1"
+ZERO = "0" * 64
 SIGNED_FIELDS = (
     "v", "seq", "ts", "epoch", "origin", "executor", "node_id", "holder",
-    "step_id", "attempt", "state", "input_sha256", "output_sha256",
-    "tree_sha256", "effect", "prev_sha256",
+    "sandbox_id", "step_id", "attempt", "state", "executed_by", "input_sha256",
+    "output_sha256", "tree_sha256", "effect", "prev_sha256",
 )
 
 
@@ -36,11 +38,26 @@ class ReceiptError(RuntimeError):
         self.code = code
 
 
-def _signed_payload(event: dict) -> bytes:
+def _body(event: dict) -> bytes:
     body = {key: event.get(key, "") for key in SIGNED_FIELDS}
     body["v"] = event.get("v", 1)
     body["attempt"] = event.get("attempt", 0)
+    body["node_id"] = event.get("node_id", "")
     return canonical_bytes(body)
+
+
+def _chain_payload(event: dict) -> bytes:
+    return _body(event) + str(event.get("prev_sha256", ZERO)).encode()
+
+
+def _signed_payload(event: dict) -> bytes:
+    # The signature covers the chain hash as well as the body and prev pointer, so
+    # changing sha256 without re-signing is detected.
+    return _chain_payload(event) + str(event.get("sha256", "")).encode()
+
+
+def compute_sha256(event: dict) -> str:
+    return hashlib.sha256(_chain_payload(event)).hexdigest()
 
 
 def _private_key(value) -> Ed25519PrivateKey:
@@ -56,11 +73,14 @@ def _public_key(value) -> Ed25519PublicKey:
 
 
 def sign_event(event: dict, private_key) -> dict:
-    """Return a copy of ``event`` with a base64 Ed25519 ``signature``."""
+    """Return a copy of ``event`` with chain hash and base64 Ed25519 signature."""
     if "origin" not in event or "executor" not in event:
         raise ReceiptError("receipt_event_invalid", "origin and executor are required")
+    if not event.get("executed_by"):
+        raise ReceiptError("receipt_event_invalid", "executed_by is required")
     out = copy.deepcopy(event)
     out["schema"] = SCHEMA
+    out["sha256"] = compute_sha256(out)
     out["signature"] = ""
     out["signature"] = base64.b64encode(
         _private_key(private_key).sign(_signed_payload(out))).decode("ascii")
@@ -79,14 +99,37 @@ def verify_event(event: dict, public_key) -> None:
                            "event signature does not verify") from error
 
 
-def read_executor_receipts(receipt_dir, tree_fp: str) -> list[dict]:
-    """Read the local receipt file as its executor; any other tree is refused."""
+def verify_chain(events: Iterable[dict]) -> list[dict]:
+    """Check seq contiguity, prev_sha256 and the recomputed sha256 per origin."""
+    heads: dict[str, dict] = {}
+    for event in events:
+        origin = event.get("origin", "")
+        previous = heads.get(origin)
+        expected = 1 if previous is None else int(previous.get("seq", 0)) + 1
+        if event.get("seq") != expected:
+            raise ReceiptError("receipt_chain_invalid", "receipt is not contiguous")
+        if expected > 1 and event.get("prev_sha256") != previous.get("sha256"):
+            raise ReceiptError("receipt_chain_invalid", "prev_sha256 does not chain")
+        if event.get("sha256") and event["sha256"] != compute_sha256(event):
+            raise ReceiptError("receipt_chain_invalid", "sha256 does not verify")
+        heads[origin] = event
+    return list(events)
+
+
+def read_executor_receipts(receipt_dir, tree_fp: str, *,
+                           public_key=None, anchor: dict | None = None) -> list[dict]:
+    """Read the local receipt file as its executor; any other tree is refused.
+
+    With ``public_key`` every event must carry a valid signature; with ``anchor``
+    the file must cover the anchor head and must not extend past it (truncation or
+    replay is refused).
+    """
     path = Path(receipt_dir) / "events.log"
     if not path.is_file():
         return []
     events: list[dict] = []
     expected = 1
-    previous_sha = "0" * 64
+    previous_sha = ZERO
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not raw.strip():
             continue
@@ -100,22 +143,54 @@ def read_executor_receipts(receipt_dir, tree_fp: str) -> list[dict]:
             raise ReceiptError(
                 "receipt_reader_not_executor",
                 f"tree {tree_fp} is not this receipt's executor ({executor})")
+        if not event.get("signature"):
+            raise ReceiptError("receipt_signature_missing",
+                               f"line {number} is unsigned")
+        if public_key is not None:
+            verify_event(event, public_key)
         if event.get("seq") != expected:
             raise ReceiptError("receipt_chain_invalid", "receipt is not contiguous")
         if expected > 1 and event.get("prev_sha256") != previous_sha:
             raise ReceiptError("receipt_chain_invalid", "prev_sha256 does not chain")
+        if event.get("sha256") and event["sha256"] != compute_sha256(event):
+            raise ReceiptError("receipt_chain_invalid", "sha256 does not verify")
         events.append(event)
         previous_sha = event.get("sha256") or previous_sha
         expected += 1
+    if anchor is not None:
+        head = int(anchor.get("head_seq", 0) or 0)
+        if events and events[-1].get("seq") != head:
+            raise ReceiptError("receipt_truncated",
+                               "receipt does not match the anchor head")
+        epoch = anchor.get("epoch")
+        if epoch is not None and events and events[-1].get("epoch") != epoch:
+            raise ReceiptError("receipt_epoch_conflict",
+                               "receipt epoch does not match the anchor")
     return events
 
 
+def executor_stream(events: Iterable[dict], sandbox_id: str) -> list[dict]:
+    """Exactly the events of one sandbox, ready to send to its owner.
+
+    The executor never ships another sandbox's lines: the stream is filtered by
+    ``sandbox_id`` before it leaves this tree.
+    """
+    return [dict(event) for event in events
+            if str(event.get("sandbox_id", "")) == sandbox_id]
+
+
 def owner_merge(events: Iterable[dict], origin: str,
-                keys: dict[str, object]) -> list[dict]:
-    """Apply a signed executor stream: own origin only, signature verified."""
-    result = []
+                keys: dict[str, object], sandbox_id: str | None = None) -> list[dict]:
+    """Apply a signed executor stream: own origin (and sandbox) only.
+
+    Signature and chain are verified; events for another sandbox are dropped even
+    when they are validly signed, so one sandbox never exposes another.
+    """
+    accepted = []
     for event in events:
         if event.get("origin") != origin:
+            continue
+        if sandbox_id is not None and str(event.get("sandbox_id", "")) != sandbox_id:
             continue
         executor = event.get("executor")
         key = keys.get(executor)
@@ -123,8 +198,10 @@ def owner_merge(events: Iterable[dict], origin: str,
             raise ReceiptError("receipt_unknown_executor",
                                f"no public key for executor {executor}")
         verify_event(event, key)
-        result.append(event)
-    return result
+        if event.get("sha256") and event["sha256"] != compute_sha256(event):
+            raise ReceiptError("receipt_chain_invalid", "sha256 does not verify")
+        accepted.append(event)
+    return verify_chain(accepted)
 
 
 def slot_state(tree_fp: str, sandbox_id: str, state: str, *,

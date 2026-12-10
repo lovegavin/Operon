@@ -5,7 +5,7 @@
 | Status | Draft for design review; specification only, no results |
 | Target | Operon 6.0.0 sandbox, capsule, asset store and remote handoff |
 | Date | 2026-12-10 |
-| Design input | `docs/design/sandbox-capsule.md` (revision 2.4, frozen; cite section titles, line counts drift) |
+| Design input | `docs/design/sandbox-capsule.md` (revision 2.5, frozen; cite section titles, line counts drift) |
 | Protocol inputs | `docs/design/protocols/CAPSULE-MANIFEST-v1.md`, `RECEIPT-STATE-v1.md`, `SLOT-ABI-v1.md`, `REMOTE-CAPSULE-v1.md`, `ASSET-MANIFEST-v1.md` |
 | Review inputs | `docs/coverage/arch-review-{adversary,impl,protocol}-v21-2026-12-10.md` |
 
@@ -20,12 +20,12 @@ protocol section or to a concrete code path in this checkout.
 
 | Shorthand | Source | Status in this checkout |
 | --- | --- | --- |
-| `design` | `docs/design/sandbox-capsule.md` | Revision 2.4, frozen as M0; read it there, do not edit here |
-| `CAPSULE` | `docs/design/protocols/CAPSULE-MANIFEST-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
-| `RECEIPT` | `docs/design/protocols/RECEIPT-STATE-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
-| `SLOT` | `docs/design/protocols/SLOT-ABI-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
-| `REMOTE` | `docs/design/protocols/REMOTE-CAPSULE-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
-| `ASSET` | `docs/design/protocols/ASSET-MANIFEST-v1.md` | Frozen at 2.4 (owner sign-off 2026-12-10) |
+| `design` | `docs/design/sandbox-capsule.md` | Revision 2.5, frozen as M0; read it there, do not edit here |
+| `CAPSULE` | `docs/design/protocols/CAPSULE-MANIFEST-v1.md` | Frozen at 2.5 (owner sign-off 2026-12-10) |
+| `RECEIPT` | `docs/design/protocols/RECEIPT-STATE-v1.md` | Frozen at 2.5 (owner sign-off 2026-12-10) |
+| `SLOT` | `docs/design/protocols/SLOT-ABI-v1.md` | Frozen at 2.5 (owner sign-off 2026-12-10) |
+| `REMOTE` | `docs/design/protocols/REMOTE-CAPSULE-v1.md` | Frozen at 2.5 (owner sign-off 2026-12-10) |
+| `ASSET` | `docs/design/protocols/ASSET-MANIFEST-v1.md` | Frozen at 2.5 (owner sign-off 2026-12-10) |
 | `CF-n` | `design` section 17 | CF-1..CF-22, one catalogue, no review-only criteria |
 
 A section reference such as `CAPSULE 5` means section 5 of that protocol
@@ -36,7 +36,7 @@ to prove that the seam does not exist yet.
 ### 0.2 Keywords and field tokens
 
 `MUST`, `MUST NOT`, `SHOULD` are used as in RFC 2119 and are copied from the
-normative frozen protocol (2.4)s, not invented here. `Layer` is exactly one of
+normative frozen protocol (2.5)s, not invented here. `Layer` is exactly one of
 `unit`, `component`, `integration`, `system`, `fault`, `security`, `perf`,
 `cross-platform`. `fault` means deliberate process death, disconnect, disk
 exhaustion or clock movement; `security` means an adversary controls bytes,
@@ -50,8 +50,8 @@ real file.
 
 ### 0.3 What this specification is not
 
-It does not define a second protocol. Where the frozen design (2.4) and a frozen protocol
-(2.4) disagree, the protocol is the traceability source and the case
+It does not define a second protocol. Where the frozen design (2.5) and a frozen protocol
+(2.5) disagree, the protocol is the traceability source and the case
 expects the protocol; the disagreement itself is recorded in section 8 so
 the reviewer can resolve it rather than have the test encode a guess.
 
@@ -73,9 +73,15 @@ the reviewer can resolve it rather than have the test encode a guess.
 - Cross-platform behaviour on Windows 11, Ubuntu 24.04 and macOS 14 (arm64)
   where the platform matrix says a step is servable.
 
-Out of scope: correctness of biological operators, the compute scheduler
-(operon/pool_service.py and the `/api/pool` endpoints), L2/L3 OS isolation
+Out of scope: correctness of biological operators, the compute scheduler API
+(`operon/pool_service.py` and the `/api/pool` endpoints), L2/L3 OS isolation
 mechanisms, and any protocol not listed in 0.1.
+
+Not out of scope (2.5, D20): the pool as a **service of the fixed root**. Its read-only surface —
+`<fixed root>/pool/state/<env>.json` and `<fixed root>/pool/logs/`, both visible to every tree — and
+the rule that the pool admits, downloads and queues but **never executes tasks** are cross-tree
+contracts, so they are covered by SBX-128..130 (`design` §4 layout, §7.4, §13.1). Only the
+scheduling policy behind `/api/pool` stays excluded.
 
 ### 1.2 Layers
 
@@ -119,7 +125,11 @@ the platform token and is not counted as green.
 
 Capability IDs are stable. Adding a case to an existing capability does not
 renumber it. A capability whose seam is absent is still testable from its
-frozen protocol (2.4); the seam column proves what the implementation must grow.
+frozen protocol (2.5); the seam column proves what the implementation must grow.
+
+SBX-126..130 were added under the 2.5 design (D19/D20): C-SBX-29 is the owner-side receipt view and
+C-SBX-30 is pool visibility plus the admission-only rule. They raise the row count from 107 to 112;
+no earlier ID is renumbered or removed.
 
 | ID | Capability | Invariant | Normative source | Implementation seam | Cases |
 | --- | --- | --- | --- | --- | --- |
@@ -151,13 +161,15 @@ frozen protocol (2.4); the seam column proves what the implementation must grow.
 | C-SBX-26 | 20-remote / 11-local environment matrix | I3, I4 | design 10; REMOTE 2 | `operon/resources.py:34-84`, `environment_install.py:910,1109` | SBX-110..114 |
 | C-SBX-27 | Sandbox init through the platform API | I1, I5 | design 5.2; CAPSULE 3 | no sandbox init route; `operon/control_api.py:265-291` | SBX-113..114 |
 | C-SBX-28 | Asset store security: signed manifest, tamper, uv ban | I1, I2 | ASSET 2, 4; CF-21, CF-22 | no Ed25519 store; `src/web/api.py:410-426` | SBX-123..124 |
+| C-SBX-29 | Owner-side signed receipt view (`origin`, `receipt_delta`, `slot_state`, resync) | I1, I3 | RECEIPT 4.1; design §13.1; D20 | `operon/capsule/receipt.py:113` `owner_merge`, `:130` `slot_state` — module and unit tests exist, no runtime caller (`grep -rn 'owner_merge' --include='*.py' operon src` finds only the module) | SBX-126..127 |
+| C-SBX-30 | Pool read-only visibility and admission-only rule | I5 | design §4 layout, §7.4, §13.1; D20 | no writer of `pool/state/<env>.json` or `pool/logs/` exists in the checkout; `operon/pool_service.py` is the excluded compute scheduler | SBX-128..130 |
 
 
 ## 3. Test cases
 
 The case grammar is fixed by section 0.2. Each block below repeats the header
 and then one row per case. An expected result names a protocol error code in
-backticks only where a frozen protocol (2.4) enumerates that code; otherwise the
+backticks only where a frozen protocol (2.5) enumerates that code; otherwise the
 expectation is the observable refusal plus the field or file that must be
 named. The evidence column names artifacts a run must keep, not artifacts this
 document claims exist.
@@ -244,20 +256,30 @@ SBX-039 | C-SBX-10 | integration | operator records os.environ and sys.path at s
 ### C-SBX-11 Receipt, lease, fencing and takeover (SBX-040..044)
 
 ID | capability | layer | preconditions | steps | expected result | evidence | traceability (CF-n / architecture §) | automation target (path::test or "new")
-SBX-040 | C-SBX-11 | unit | held lease with three step events appended | verify the chain | seq starts at 1 and is contiguous; each sha256 equals the RECEIPT 2 formula over the line without sha256 plus prev_sha256; changing one field breaks verification at that line | events.log; computed sha256 per line | RECEIPT 2 | new
-SBX-041 | C-SBX-11 | security | lease at epoch 1; takeover raises epoch to 2; old writer appends | attempt the old append | `receipt_epoch_conflict`; zero bytes appended; anchor head unchanged | error; byte count; anchor.json | RECEIPT 4, 5; CF-16 | new
-SBX-042 | C-SBX-11 | security | old holder keeps running after the epoch bump | old holder appends; reader parses | the reader rejects the stale line with `receipt_stale_epoch`; the new holder appends at epoch 2 | reader error; line epoch values | RECEIPT 5; CF-16 | new
-SBX-043 | C-SBX-11 | security | two processes, same epoch and same token, same capsule | both attempt to append | exactly one acquires the lease; the loser writes nothing; seq is never interleaved or duplicated | two logs; lease owner; seq listing | RECEIPT 5; CF-16 | new
-SBX-044 | C-SBX-11 | security | valid receipt chain copied from a different capsule; no anchor for this capsule | resume this capsule | `receipt_unauthenticated`; resume refuses; no copied step is treated as succeeded | error; unaffected output tree | RECEIPT 3, 6; CF-14 | new
+SBX-040 | C-SBX-11 | unit | executor tree E runs a sandbox whose `origin` is owner tree O; three step events already appended by E | verify the chain on E; recompute one line after changing `origin`; then after changing `executor` | `seq` starts at 1 and is contiguous; each `sha256` equals the RECEIPT 2 formula over the line minus `sha256` plus `prev_sha256`; every line carries `origin=O.tree_fp`, `executor=E.tree_fp`, `executor_tree_fp=E.tree_fp` and a non-empty `signature`; changing `origin` or `executor` breaks verification at that line and nowhere earlier | `events.log`; per-line computed sha256; `origin`/`executor`/`signature` per line | RECEIPT 2, 4.1; design §13.1 step 3 | `tests/test_receipt_chain.py::test_executor_signs_and_owner_verifies` |
+SBX-041 | C-SBX-11 | security | per-sandbox lease held by E at epoch 1 (`lease.json` carries `executor_tree_fp=E.tree_fp`, never a machine token); takeover raises the epoch to 2; the epoch-1 writer appends | attempt the old append; list the lease files of the other sandboxes on the same host | `receipt_epoch_conflict`; zero bytes appended; `anchor.json` head unchanged; the leases of the other sandboxes are untouched (a lease is per sandbox, not per machine) | error; byte count; `anchor.json`; the other `lease.json` files | RECEIPT 5; CF-16; design §7.2, §14 D19 | new |
+SBX-042 | C-SBX-11 | security | old holder keeps running after the epoch bump | old holder appends; a reader parses | the reader rejects the stale line with `receipt_stale_epoch`; the new holder appends at epoch 2; no line mixes holder ids | reader error; per-line epoch and holder | RECEIPT 5; CF-16 | new |
+SBX-043 | C-SBX-11 | security | two executors accept the same capsule with the same epoch and the same accept token; both were told `executor_tree_fp=E` | both attempt to append; then the owner tree O tries to read `events.log` | exactly one executor acquires the lease; the loser writes nothing; `seq` is never interleaved or duplicated; O's read fails with `receipt_reader_not_executor`, so the owner must consume `receipt_delta` instead | two logs; lease owner; seq listing; reader error | RECEIPT 4.1, 5; CF-16, CF-24; design §13.1 step 3 | `tests/test_receipt_chain.py::test_only_the_executor_reads_its_receipt_file` |
+SBX-044 | C-SBX-11 | security | valid receipt chain copied from a different capsule; no anchor for this capsule; plus a chain whose line was signed by a key absent from `trees.json` | resume this capsule; then merge the copied/forged stream as the owner | `receipt_unauthenticated` at resume, and `receipt_signature_invalid` (or `receipt_unknown_executor` when the key is simply absent) when the copied or forged line is merged; resume refuses; no copied step is treated as succeeded | errors; unaffected output tree; `trees.json` keys | RECEIPT 3, 6; CF-14 | `tests/test_receipt_chain.py::test_tampered_event_fails_closed`, `::test_unknown_executor_fails_closed` |
 
-**2.5 amendment (receipt visibility).** 2.5 keeps the local chain rules above for the
-**executor tree only**: the receipt file is read/written by the executor that owns the
-sandbox; the owner tree never opens it across the network. The owner receives
-`signed receipt_delta` + `slot_state` from the executor's network manager, verifies the
-signature, filters by `origin` and updates its own history (`operon/capsule/receipt.py`,
-`owner_merge`; `tests/test_receipt_chain.py::test_owner_view_is_signed_and_filtered_by_origin`).
-SBX-040..044 therefore run on the executor tree; the owner-side cases are covered by
-`tests/test_receipt_chain.py` and TC-DSK-075 (origin filtering).
+**2.5 scope of this block (D20).** The five rows above are **executor-local**: the receipt
+file is written and read only by the tree that executes the sandbox (`executor`), and the owner
+tree never opens it across the network — the module enforces that with
+`receipt_reader_not_executor` (`operon/capsule/receipt.py:82` `read_executor_receipts`). The lease
+is **per sandbox**, not machine-wide (`lease.json` carries `executor_tree_fp`), which is why two
+trees run two sandboxes concurrently with no machine-level single-instance rule.
+
+The owner side is C-SBX-29 (SBX-126..127): the owner applies the signed `receipt_delta` +
+`slot_state` sent by the executor's network manager, verifies the signature against the executor
+key published in `trees.json`, keeps only `origin == owner.tree_fp`, and never opens the executor's
+file (`operon/capsule/receipt.py:113` `owner_merge`, `:130` `slot_state`). The real nodes are in
+`tests/test_receipt_chain.py` — six tests, including
+`::test_executor_signs_and_owner_verifies`,
+`::test_owner_merges_signed_stream_and_ignores_foreign_origin` (`:67`),
+`::test_only_the_executor_reads_its_receipt_file`,
+`::test_unknown_executor_fails_closed`,
+`::test_slot_state_and_history_record_fields` and `::test_tampered_event_fails_closed`. TC-DSK-075
+covers the two-tree half (origin filtering across two trees on one fixed root).
 
 ### C-SBX-12 Resume after kill at every transition (SBX-045..050)
 
@@ -383,6 +405,36 @@ the 20-remote / 11-local environment matrix. All are red until M1-M4 land.
 | SBX-121 | C-SBX-19 | security | signed manifest from a revoked key | import it | import refused with `manifest_key_unknown`; no store mutation | error; store listing | ASSET 4 | new |
 | SBX-122 | C-SBX-19 | component | repo checkout | run `python scripts/check_version_consistency.py --strict` | exit 0 and every protocol/slot value equals the source of truth; drift exits non-zero | output | design section 18 | existing script |
 
+### 3.23 C-SBX-29 Owner-side signed receipt view (SBX-126..127)
+
+2.5 (D20) splits receipt visibility along `origin`/`executor`: the executor tree reads and writes
+`receipts/events.log`, the owner never opens it, and the owner applies the signed `receipt_delta` +
+`slot_state` messages sent by the executor's network manager (`design` §13.1 step 3, `RECEIPT` §4.1).
+The merge primitives are real — `operon/capsule/receipt.py:113` `owner_merge`, `:130` `slot_state`,
+`:82` `read_executor_receipts` — and so is the test file (`tests/test_receipt_chain.py`, six tests).
+What is missing is any runtime caller, so both rows below are `new` at the service seam while their
+unit-level oracle already exists.
+
+| ID | capability | layer | preconditions | steps | expected result | evidence | traceability | automation target |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SBX-126 | C-SBX-29 | security | owner tree O submitted with `executor_tree_fp=E`; E acknowledged nothing yet; a delta carrying O-origin lines plus one line with `origin=X` | 1) apply the stream through `owner_merge(events, O.tree_fp, {E: exec_pub})`; 2) apply the `slot_state` from the same message; 3) read O's history record; 4) try `read_executor_receipts(E_dir, O.tree_fp)` | O's view holds exactly the O-origin lines in `seq` order and zero X-origin lines; a delta whose header `origin` is not `O.tree_fp` is refused with `receipt_origin_mismatch`; `slot_state` (`tree_fp`, `sandbox_id`, `state`, `active`, `updated_at`) comes from the delta, never from a machine-global token; the history record carries `sandbox_id`, `origin`, `executor`, `node_id`, start/end and the last acknowledged `seq`; O's attempt to read E's file fails with `receipt_reader_not_executor` | merged view; `slot_state` dict; history record; reader error | design §13.1 step 3; D20; RECEIPT §4.1 | `tests/test_receipt_chain.py::test_owner_merges_signed_stream_and_ignores_foreign_origin`, `::test_slot_state_and_history_record_fields`, `::test_only_the_executor_reads_its_receipt_file` |
+| SBX-127 | C-SBX-29 | security | as SBX-126; then a delta whose line was signed by a key absent from `trees.json`, and a delta whose `from_seq` is greater than the owner's acknowledged cursor + 1 | 1) merge the forged delta; 2) merge the gapped delta; 3) read the cursor | the forged delta is refused with `receipt_signature_invalid` (`receipt_unknown_executor` when the key is simply absent); no line reaches O's history and the cursor does not move; the gapped delta is refused with `receipt_delta_truncated` and the owner reports `needs_resync` against E while keeping the last acknowledged `seq` — a gap never silently advances the cursor and never marks a step succeeded | two errors; cursor before/after; the `needs_resync` record | design §13.1 step 3; RECEIPT §4.1 (reconnect resumes at the cursor); CF-14 | new — `receipt_delta_truncated` and `needs_resync` do not exist yet; today only the local-file `receipt_truncated` (`operon/capsule/receipt.py:96`) is implemented |
+
+### 3.24 C-SBX-30 Pool visibility and admission-only rule (SBX-128..130)
+
+2.5 makes the pool a service of the fixed root, not a tree. It writes its runtime log to
+`<fixed root>/pool/logs/` and the live install state of every environment to
+`<fixed root>/pool/state/<env>.json`; any tree may read both **read-only**, and the pool never
+executes tasks (`design` §4 layout `:114-116`, §7.4 `:302-304`, §13.1 `:474-479`; D20). Section 1.1
+excludes only the compute scheduler API, so this read-only surface and the admission-only rule are
+in scope here.
+
+| ID | capability | layer | preconditions | steps | expected result | evidence | traceability | automation target |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SBX-128 | C-SBX-30 | integration | fixed root with two trees A and B; the pool installed one environment and is installing a second; one pool task log written | read `pool/state/<env>.json` for both environments and `pool/logs/<task>.log` from A, then the same from B | both trees see the same bytes; the installing environment reports a non-ready state with progress, the installed one reports ready; none of the reads mutates the file (mtime and sha256 unchanged) | state JSON read twice; log excerpt; mtime/sha256 before and after | design §4 layout, §13.1; D20 | new |
+| SBX-129 | C-SBX-30 | security | as SBX-128 | 1) attempt to write `pool/state/<env>.json` and `pool/logs/<task>.log` from A; 2) ask the pool to admit a capsule; 3) inspect processes and receipts | writes from a tree are refused (the surface is read-only); the pool admits, downloads, evicts and queues but starts no step process — no `receipts/events.log` line and no operator process originates from the pool, and the execution appears only in the executor tree's interpreter | error on write; admission record; process list; executor receipt | design §13.1 (the pool never executes tasks); §7.4 | new |
+| SBX-130 | C-SBX-30 | integration | environment ready per SBX-128; one tree that never asked the pool | 1) read `pool/state/` from every tree; 2) trigger a fresh install through the platform API; 3) read the state file before the requesting tree reports ready | the install is visible to all trees in `pool/state/<env>.json` and `pool/logs/` before the requesting tree is ready; no tree needs its own pool registration; the pool does no work for an environment nobody asked for (its state file is absent) — it is lazy and only application tasks trigger it | directory listing; state JSON; request timing | design §13.1 (lazy, triggered only by application tasks) | new |
+
 ## 4. Security test matrix
 
 The adversary controls capsule bytes, archive entry names, the returned
@@ -394,6 +446,7 @@ release-blocking.
 | Attack | Fixture | Cases | Rejection point that must hold | Invariant |
 | --- | --- | --- | --- | --- |
 | Forged receipt | valid chain copied from another capsule | SBX-044, SBX-088 | before any step is treated as succeeded | I1, I3 |
+| Forged or foreign receipt delta | delta signed by a key absent from `trees.json`, or a delta whose header `origin` is not the owner's | SBX-126, SBX-127 | at owner merge, before the history cursor moves | I1, I3 |
 | Truncated receipt | tail lines removed, anchor intact | SBX-048, SBX-087, SBX-089 | before resume selects a step | I3 |
 | Epoch replay | old writer after takeover | SBX-041, SBX-042 | at append and at read | I1, I3 |
 | Two writers | same epoch and token, two processes | SBX-043 | one lease winner, zero loser bytes | I3 |
@@ -506,7 +559,7 @@ python -m pytest -q \
   tests/test_capsule_paths.py tests/test_capsule_manifest.py \
   tests/test_capsule_identity.py tests/test_slot_abi.py \
   tests/test_asset_manifest.py tests/test_remote_capsule.py \
-  tests/test_sandbox_receipt.py tests/test_capability_parity.py
+  tests/test_receipt_chain.py tests/test_capability_parity.py
 
 # Nightly full
 python -m pytest -q tests/test_sandbox_integration.py \
@@ -556,8 +609,8 @@ This mapping is derived from design 19 and does not change any milestone gate.
 | M1 assets and locks | C-SBX-08, C-SBX-09, C-SBX-22; SBX-026..033, SBX-085..087 |
 | M2 builder | C-SBX-01..07; SBX-001..025 |
 | M3 slot and receipt | C-SBX-10..13; SBX-034..054 |
-| M4 local shell | C-SBX-20, C-SBX-21; SBX-079..084 |
-| M5 remote | C-SBX-14..19, C-SBX-23; SBX-055..078, SBX-088..090 |
+| M4 local shell | C-SBX-20, C-SBX-21, C-SBX-30; SBX-079..084, SBX-128..130 |
+| M5 remote | C-SBX-14..19, C-SBX-23, C-SBX-29; SBX-055..078, SBX-088..090, SBX-126..127 |
 
 ## 7. Evidence format and the definition of green
 
@@ -676,7 +729,7 @@ Row CF-3 points at planned case SBX-120; planned cases are red by definition, no
 
 ## 8. Known gaps and traceability notes
 
-### 8.1 Gaps between the frozen design (2.4) and this checkout
+### 8.1 Gaps between the frozen design (2.5) and this checkout
 
 These gaps do not weaken the cases; they explain why many targets are `new` and
 why a case can be correct while the seam is absent.

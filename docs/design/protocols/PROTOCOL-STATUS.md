@@ -8,6 +8,11 @@ edit to one of them requires a new freeze version and a new signature.
 | --- | --- | --- | --- | --- | --- | --- |
 | 2.5 | sandbox-capsule.md | CAPSULE-MANIFEST-v1.md | RECEIPT-STATE-v1.md | SLOT-ABI-v1.md | REMOTE-CAPSULE-v1.md | ASSET-MANIFEST-v1.md |
 
+> Erratum (documented 2026-12-10, no design change): the design D6 wording still says revision
+> "2.4" in two sentences; those sentences refer to the signed revision **2.5**. The design bytes
+> are unchanged and remain covered by `APPROVAL-2.5.json` and `freeze.json`; this note is not a
+> hash input and does not alter the freeze.
+
 ## Gate
 
 `python scripts/check_protocol_status.py` must print `PASS protocol status 2.5` before M1 code
@@ -15,7 +20,7 @@ starts. It checks:
 
 1. the design header states revision 2.5;
 2. every protocol's status line says `frozen at 2.5`;
-3. this file pins the 2.4 row;
+3. this file pins the 2.5 row;
 4. every sha256 equals `docs/design/protocols/freeze.json`.
 
 `--write` only recomputes `freeze.json` hashes. Signatures are a human step: a refresh without a

@@ -1,7 +1,8 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Win32;
 using System.ComponentModel;
 
@@ -606,7 +607,7 @@ internal sealed class InstallEngine
             // Design 2.5: every install/update adds a tree and switches `current`.
             // The replaced tree becomes `retired`, stays runnable and is never
             // deleted here; only an explicit `tree forget --delete` removes it.
-            RegisterTree(root, relative, spec, installUuid);
+            RegisterTree(root, relative, spec, installUuid, old?.Current);
             if (old is null)
                 try { RemoveLegacyApplicationFiles(root); }
                 catch (Exception error) { Log("Legacy layout cleanup: " + error.Message); }
@@ -867,6 +868,9 @@ internal sealed class InstallEngine
         }
         RemoveRegistrationsUnder(root);
         RemoveShortcutsUnder(root);
+        // Design 2.5: uninstall removes only the tree that called the uninstaller
+        // (the product the user uninstalled); every other tree and all data stay.
+        RemoveInstalledTree(root, receipt);
         var uninstaller = Path.Combine(root,"Operon_Uninstall.exe");
         if (File.Exists(uninstaller) && !string.Equals(uninstaller, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -893,6 +897,58 @@ internal sealed class InstallEngine
         Log(purgeData ? "Uninstall root and data removed." : "Uninstall root cleaned; data preserved.");
         Report("已卸载 Operon；用户档案、路线、数据和任务记录均已保留。",100);
         return new("uninstalled", root, null, receipt.Profile, LogPath);
+    }
+
+    private void RemoveInstalledTree(string root, InstallReceipt receipt)
+    {
+        var relative = receipt.Current;
+        if (string.IsNullOrWhiteSpace(relative)) return;
+        var path = InstallFiles.Inside(root, relative);
+        if (Directory.Exists(path))
+        {
+            var deleted = false;
+            for (var attempt = 0; attempt < 10 && !deleted; attempt++)
+            {
+                try { ClearReadOnly(path); Directory.Delete(path, true); deleted = true; }
+                catch (Exception error)
+                {
+                    Log("Tree retained: " + error.Message);
+                    TerminateManagedProcesses(root, strict: false);
+                    Thread.Sleep(500);
+                }
+            }
+        }
+        UnregisterTree(root, path);
+        try
+        {
+            if (CurrentTarget(root) is { } target &&
+                string.Equals(Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    StringComparison.OrdinalIgnoreCase))
+                RemoveLink(Path.Combine(root, "current"));
+        }
+        catch (Exception error) { Log("current retained: " + error.Message); }
+    }
+
+    private void UnregisterTree(string root, string path)
+    {
+        try
+        {
+            var registry = Path.Combine(root, "trees.json");
+            if (!File.Exists(registry)) return;
+            var document = JsonNode.Parse(File.ReadAllText(registry))?.AsObject();
+            if (document?["trees"] is not JsonObject trees) return;
+            var wanted = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            foreach (var item in trees.ToList())
+            {
+                if (item.Value?["app_root"]?.GetValue<string>() is not { } appRoot) continue;
+                if (string.Equals(Path.GetFullPath(appRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        wanted, StringComparison.OrdinalIgnoreCase))
+                    trees.Remove(item.Key);
+            }
+            InstallFiles.AtomicJson(registry, document);
+        }
+        catch (Exception error) { Log("Tree registration retained: " + error.Message); }
     }
 
     private InstallResult UninstallManagedOnly(string root)
@@ -1354,7 +1410,8 @@ internal sealed class InstallEngine
             if (foreignStopped > 0) Log($"Stopped {foreignStopped} owned process(es).");
             if (!MigrateEnvironments(root))
                 throw new InvalidDataException("环境迁移失败：旧版本环境尚未完整迁移到稳定目录，已中止更新以保留原始数据。详情见安装日志。");
-            RemoveManagedVersions(root);
+            // Design 2.5: uninstall removes shell integration only; every tree is
+            // kept for `tree activate`/`tree forget --delete`.
             // Design 2.5: never delete trees on install/uninstall.
             RemoveAutostart();
             RemovePinnedShortcut(root);
@@ -1633,35 +1690,45 @@ internal sealed class InstallEngine
         return value;
     }
 
-    private static void RegisterTree(string root, string relative, PayloadSpec spec, string installUuid)
+    private static void RegisterTree(string root, string relative, PayloadSpec spec,
+        string installUuid, string? previousRelative = null)
     {
         var path = Path.Combine(root, "trees.json");
-        var document = new Dictionary<string, object?>
-        {
-            ["schema"] = "operon-trees/1",
-            ["fixed_root"] = root,
-            ["machine_id"] = MachineId(root),
-            ["trees"] = new Dictionary<string, object?>(StringComparer.Ordinal),
-        };
+        JsonObject document;
         if (File.Exists(path))
         {
-            try
-            {
-                using var existing = JsonDocument.Parse(File.ReadAllText(path));
-                if (existing.RootElement.TryGetProperty("trees", out var trees) && trees.ValueKind == JsonValueKind.Object)
-                {
-                    var copy = new Dictionary<string, object?>(StringComparer.Ordinal);
-                    foreach (var item in trees.EnumerateObject()) copy[item.Name] = item.Value.Clone();
-                    document["trees"] = copy;
-                }
-                if (existing.RootElement.TryGetProperty("machine_id", out var mid)) document["machine_id"] = mid.GetString();
-            }
-            catch (Exception) { }
+            try { document = JsonNode.Parse(File.ReadAllText(path))!.AsObject(); }
+            catch (Exception) { document = new JsonObject(); }
+        }
+        else document = new JsonObject();
+        if (!document.ContainsKey("schema")) document["schema"] = "operon-trees/1";
+        if (!document.ContainsKey("fixed_root")) document["fixed_root"] = root;
+        if (!document.ContainsKey("machine_id")) document["machine_id"] = MachineId(root);
+        if (document["trees"] is not JsonObject trees)
+        {
+            trees = new JsonObject();
+            document["trees"] = trees;
         }
         var name = Path.GetFileName(relative);
         var treeFp = name[(name.IndexOf('-') + 1)..];
         var stamp = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
-        ((Dictionary<string, object?>)document["trees"]!)[treeFp] = new Dictionary<string, object?>
+        // Design 2.5: the tree that `current` pointed to before this install is
+        // retired, not deleted. Other side-by-side trees are untouched.
+        if (!string.IsNullOrWhiteSpace(previousRelative))
+        {
+            var previousRoot = Path.GetFullPath(Path.Combine(root, previousRelative)).TrimEnd('\\', '/');
+            foreach (var item in trees)
+            {
+                if (item.Key == treeFp || item.Value is not JsonObject prior) continue;
+                if (prior["app_root"]?.GetValue<string>() is not { } appRoot) continue;
+                if (!string.Equals(Path.GetFullPath(appRoot).TrimEnd('\\', '/'), previousRoot,
+                        StringComparison.OrdinalIgnoreCase)) continue;
+                prior["state"] = "retired";
+                prior["retired_at"] = stamp;
+                prior["last_used_at"] = stamp;
+            }
+        }
+        trees[treeFp] = new JsonObject
         {
             ["tree_fp"] = treeFp,
             ["version"] = spec.Version,
@@ -1672,8 +1739,6 @@ internal sealed class InstallEngine
             ["installed_at"] = stamp,
             ["last_used_at"] = stamp,
             ["exposed_port"] = 0,
-            ["capabilities"] = new Dictionary<string, object?>(),
-            ["node_ids"] = Array.Empty<string>(),
         };
         InstallFiles.AtomicJson(path, document);
     }

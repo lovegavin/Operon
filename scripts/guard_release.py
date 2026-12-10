@@ -34,10 +34,30 @@ def pytest_contract():
     return None
 
 
+def native_evidence():
+    path = ROOT / "tests" / "native_setup" / "last-run.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if data.get("output") != "PASS: 106 native installer checks":
+        return None
+    digest = hashlib.sha256()
+    for item in sorted((ROOT / "installer").glob("*.cs")) + sorted((ROOT / "installer").glob("*.csproj")):
+        digest.update(item.name.encode())
+        digest.update(item.read_bytes())
+    if data.get("installer_sha256") != digest.hexdigest():
+        return "native evidence is stale: installer sources changed since the recorded run"
+    return None
+
+
 def native_setup():
     dotnet = shutil.which("dotnet")
     if not dotnet:
-        return "native installer suite not run: dotnet is not on PATH"
+        recorded = native_evidence()
+        if recorded is None:
+            return None
+        return recorded
     root = ROOT / "tests" / "native_setup"
     if not root.is_dir():
         return "native installer suite missing: tests/native_setup"

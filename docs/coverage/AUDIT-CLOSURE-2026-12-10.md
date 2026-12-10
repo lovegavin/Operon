@@ -120,9 +120,9 @@ implementation is an explicit milestone deliverable; the red result is the expec
 
 | Decision | State |
 | --- | --- |
-| D15 6.0.0 scope (`M0+M1+M2+M2.5` default) | APPROVED 2026-12-10 (m05731) — `APPROVAL-2.4.json` `decisions.D15`, HANDOVER §2 |
+| D15 6.0.0 scope (`M0+M1+M2+M2.5` default) | APPROVED 2026-12-10 (m05731) — `APPROVAL-2.5.json` `decisions.D15`（2.5 批准提交 `5ed101f9f`；`APPROVAL-2.4.json` 仅作历史）, HANDOVER §2 |
 | Release tag (v6.0.0 was moved; D18) | OWNER |
-| Product technical report and handover cross-links | linked in both docs; re-audit pending |
+| Product technical report and handover cross-links | linked in both docs; r12/r13 复审计完成，修复后待再审计（见 §10） |
 
 ## 9. Re-audit protocol
 
@@ -147,21 +147,24 @@ implementation is an explicit milestone deliverable; the red result is the expec
 | r8 | `fe33914b20c1d4a44e1fa1f1fd0c8234de161319` | REJECT 2 P0/7 P1 | — | REJECT 0 P0/5 P1 | — | T118/E2E 用例 |
 | r9 | `53d873aa7b4d0f3783e3ec255bf5d88713fca054` | REJECT 2 P0/10 P1/8 P2 | REJECT 4 P0/13 P1 | REJECT 0 P0/5 P1 | REJECT 0 P0/6 P1 | F1/F3、错误码、guard 脚本、台账 |
 | r10 | `d8024faa3a51673cb1d505892348bdb1c83cbf12` | REJECT 0 P0/9 P1 | FAIL 6 P0/10 P1 | REJECT 0 P0/9 P1 | REJECT 0 P0/7 P1 | 六列表、M0、guard 入 gate、E2E 表；报告提交即 d8024faa3 |
-| r11 | `39658fa417969277eab43bf26a0405aa3350f010` | REJECT 0 P0/11 P1 | FAIL 1 P0/10 P1 | REJECT 0 P0/11 P1 | REJECT 0 P0/6 P1 | 审计目标；doc/plan/test 报告随 `396a01dd6` 提交，code 报告未跟踪；代码修复在 `96b7ce6e4` |
+| r11 | `39658fa417969277eab43bf26a0405aa3350f010` | REJECT 0 P0/11 P1 | FAIL 1 P0/10 P1 | REJECT 0 P0/11 P1 | REJECT 0 P0/6 P1 | 审计目标；doc/plan/test 报告随 `396a01dd6` 提交，code 报告随后随 `f5765fb4b` 入库；代码修复在 `96b7ce6e4` |
+| r12 | `5108218da42ae1afe0ba39de2f45a6f48ab58527` | `audit-doc-r12-2026-12-10.md` REJECT 0 P0/8 P1/11 P2 | `audit-plan-r12-2026-12-10.md` FAIL 2 P0/5 P1/5 P2 | `audit-test-r12-2026-12-10.md` FAIL 0 P0/4 P1/9 P2 | `audit-code-r12-2026-12-10.md` FAIL 1 P0/5 P1/6 P2 | 四份随 `f5765fb4b` 提交；修复线 `9cb6cd20d` |
+| r13 | `9cb6cd20d89b3f942947c9ebf23d3cdc87488c99` | `audit-doc-r13-2026-12-10.md` REJECT 0 P0/7 P1 | `audit-plan-r13-2026-12-10.md` FAIL 5 P0/6 P1 | `audit-test-r13-2026-12-10.md` REJECT 0 P0/5 P1 | `audit-code-r13-2026-12-10.md` REJECT 0 P0/9 P1 | 五份（含 `audit-report-r13-2026-12-10.md` REJECT 4 P0/6 P1）已产出但均未跟踪；本轮目标 |
 
 规则：每轮四份报告都写“对哪个 commit 审计”的完整 40 位 sha；对同一 commit 全 PASS 才冻结交付；
 有 P0 时不得把同一行改称 FIXED，必须换成下一轮 commit 并留旧行。
-r11 的 doc/plan/test 报告随 `396a01dd6` 提交，code 报告仍未跟踪；下一轮审计目标就是本文件所在的
-文档修复提交，其 sha 由提交后的 `git rev-parse HEAD` 给出，不能写进文件自身。
+r11 的 code 报告随后随 `f5765fb4b` 入库；r12 四份随 `f5765fb4b` 提交；r13 五份（doc/plan/test/code/
+report）已产出但均未跟踪（`git status` 为 `??`）。下一轮审计目标是本次文档修复提交，其 sha 由提交后的
+`git rev-parse HEAD` 给出，不能写进文件自身。
 
-## 11. r11 文档审计 P1 处置（`audit-doc-r11-2026-12-10.md`）
+## 11. r11 文档审计 P1 处置（`audit-doc-r11-2026-12-10.md`，历史记录；r12/r13 见 §10）
 
 | ID | 处置 | 证据 |
 | --- | --- | --- |
-| P1-1 "Audited baseline" | FIXED | HANDOVER §0 写明基线 `c65d223e6…`、设计 `396a01dd6…`、代码 `96b7ce6e4…`，并说明文档提交紧随其后；PRODUCT 头为 40 位 `c65d223e610e…` |
+| P1-1 "Audited baseline" | FIXED（r13 重写） | r13 后 HANDOVER §0/PRODUCT 头改为 2.5 design `f5765fb4b…`、approval `5ed101f9f…`、代码 `9cb6cd20d…`；本行保留 r11 历史（当时写的 `396a01dd6` 是文档提交，不是 design） |
 | P1-2 D15 仅散文 | PARTIAL（批准提交） | `decisions.D15` 已结构化、`recorded_at` 12:45:10 早于批准提交 12:45:14（c65d223e6）；note 仍写 "Hash list regenerated mechanically by the gate after this owner record."，修正必须在批准文件上提交——未提交的 approval 会让 `check_protocol_status.py` 报 “approval and design must be committed”，故留给 owner/lead 的批准提交 |
 | P1-3 过期红态 | FIXED | HANDOVER §4.2/§12 与 PRODUCT 的“已知缺口”表只保留当前仍红的 F4/F6、E2E、REL-F2b；历史红例指向本文件 §10 |
-| P1-4 数量 | FIXED | 桌面 123 条（114 条功能/契约 + §3.24 的 9 条 E2E）；sandbox 107 条；§1 计数行同步为 123/107 |
+| P1-4 数量 | FIXED（r13 更正口径） | 桌面 123 条（114 条功能/契约 + 8 条 E2E；TC-DSK-338 在 §3.23.1，不在 §3.24）；sandbox 107 条；§1 计数行同步为 123/107 |
 | P1-5 fixtures 未入库 | FIXED | HANDOVER §4.2：14 个 CF 目录、17 个 CF 文件，加 `capsule-path-v1.json` 共 18 个文件，`git ls-tree` 87 条 |
 | P1-6 台账 | FIXED | 本文件 §10 每行 40 位、可解析；r9 `53d873aa7…`、r10 `d8024faa3…`、r11 `39658fa41…`；下一行由提交后的 HEAD 生成 |
 | P1-7 译文 | FIXED | HANDOVER §7 明确 `sandbox-capsule.zh-CN.md` 是“非规范导读，非译文” |

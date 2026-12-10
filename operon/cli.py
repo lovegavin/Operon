@@ -984,6 +984,10 @@ def execute(args):
 
 
 def main(argv=None):
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw[:1] == ["tree"]:
+        from .tree_cli import main as tree_main
+        return tree_main(raw[1:])
     from .installation_maintenance import require_idle
     require_idle()
     from .installation import configure_environment

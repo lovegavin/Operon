@@ -176,10 +176,17 @@ def scenario_f2b(installer: Path, payload: Path | None, work: Path) -> list[str]
     if result.returncode != 0:
         return [f"F2b: upgrade over stock 5.12.67 failed: {result.stderr[-1200:]}"]
     versions = version_dirs(app)
-    if any(name.startswith("5.12.67") for name in versions):
-        problems.append("F2b: replaced 5.12.67 tree still present after successful upgrade")
+    if not any(name.startswith("5.12.67") for name in versions):
+        problems.append("F2b: retired 5.12.67 tree was deleted; design 2.5 keeps every tree")
     if not versions:
         problems.append("F2b: no version tree after upgrade")
+    try:
+        registry = json.loads((app / "trees.json").read_text(encoding="utf-8"))
+        states = {item.get("state") for item in (registry.get("trees") or {}).values()}
+        if "retired" not in states:
+            problems.append("F2b: the replaced tree is not marked retired in trees.json")
+    except (OSError, ValueError):
+        problems.append("F2b: trees.json missing or invalid after upgrade")
     if not (app / "data" / "installation.json").exists():
         problems.append("F2b: receipt missing after upgrade")
     if not (work / "workspace" / "marker.txt").exists():
