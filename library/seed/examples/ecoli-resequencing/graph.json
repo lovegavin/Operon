@@ -1,0 +1,316 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "E. coli resequencing coverage, insert size, variants and consensus",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/ecoli_resequencing",
+    "nodes": [
+      {
+        "id": "bam",
+        "kind": "source",
+        "title": "bam",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "BamFileReader",
+          "path": "input/alignment.bam",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "reference",
+        "kind": "source",
+        "title": "reference",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaFileReader",
+          "path": "input/ecoli.fasta",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "alignment_coverage_1",
+        "kind": "operator",
+        "operator": "alignment_coverage",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "alignment_coverage",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_mapq": 0,
+          "max_records": 0,
+          "output": "coverage"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "alignment_coverage",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "alignment_insert_size_3",
+        "kind": "operator",
+        "operator": "alignment_insert_size",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "alignment_insert_size",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_mapq": 0,
+          "max_records": 0,
+          "output": "insert_size"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "alignment_insert_size",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "pileup_variants_5",
+        "kind": "operator",
+        "operator": "pileup_variants",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "pileup_variants",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "min_depth": 5,
+          "min_base_quality": 20,
+          "min_alt_fraction": 0.8,
+          "min_alt_count": 2,
+          "min_mapq": 0,
+          "max_records": 0,
+          "output": "variants"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "native",
+          "filename": "consensus_variants",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "consensus_sequence_7",
+        "kind": "operator",
+        "operator": "consensus_sequence",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "consensus_sequence",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "min_depth": 5,
+          "min_base_quality": 20,
+          "min_fraction": 0.6,
+          "min_mapq": 0,
+          "max_records": 0,
+          "output": "consensus"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_8",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "native",
+          "filename": "consensus_genome",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_7"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "bam",
+        "target": "alignment_coverage_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "alignment_coverage_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "bam",
+        "target": "alignment_insert_size_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "alignment_insert_size_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "bam",
+        "target": "pileup_variants_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "reference",
+        "target": "pileup_variants_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_7",
+        "source": "pileup_variants_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "bam",
+        "target": "consensus_sequence_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "reference",
+        "target": "consensus_sequence_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_10",
+        "source": "consensus_sequence_7",
+        "target": "export_results_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": true,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "01af9056c4901cf90f115d40770f18429c281250f86943f7c5ebbe2a9d9f3171"
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "single-cell-loom",
+  "title": "single_cell_loom",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:single_cell_loom",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "f230ddc4b8eddfe0a15731e36562f6c0b7b3e5ea0d38e36f0de14f2fbc9881b1",
+  "plan_id": "261801ab711098937fa1f3cab0aaef8f9b4b0de0fe4514a58fa26a89336eadcd",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 8,
+  "node_count": 14,
+  "edge_count": 13,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

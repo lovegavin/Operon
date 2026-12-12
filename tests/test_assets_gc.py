@@ -76,5 +76,104 @@ def test_quota_inodes_are_enforced(tmp_path):
     store.precheck([], inodes=1)
 
 
+def _register_path(store: AssetStore, entry: dict, path: Path) -> str:
+    key = f"{entry['kind']}:{entry['id']}:{entry['version']}:{entry['platform']}"
+    document = store.load_index()
+    document["entries"][key] = {
+        **{field: entry[field] for field in ("kind", "id", "version", "platform", "sha256", "size")},
+        "path": str(path),
+        "tree_sha256": None,
+        "references": [],
+        "last_used_at": "2026-01-01T00:00:00+00:00",
+    }
+    store.save_index(document)
+    return key
+
+
+def test_gc_never_deletes_store_root_or_its_ancestors(tmp_path):
+    store = AssetStore(tmp_path / "Operon-assets")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    store.root.mkdir(parents=True)
+    keys = {
+        _register_path(store, _entry("r0"), store.root): "store_root",
+        _register_path(store, _entry("a0"), tmp_path): "store_root_ancestor",
+        _register_path(store, _entry("o0"), outside): "outside_store",
+    }
+
+    result = store.gc(keep_recent=0)
+
+    assert result["removed"] == []
+    assert store.root.is_dir()
+    assert outside.is_dir()
+    assert {row["key"]: row["skipped_reason"] for row in result["skipped"]} == keys
+    assert set(store.load_index()["entries"]) == set(keys)
+
+
+def test_gc_skips_relative_and_absolute_traversal(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep").write_text("keep")
+    store = AssetStore(tmp_path / "Operon-assets")
+    keys = {
+        _register_path(store, _entry("rel"), Path("../victim")),
+        _register_path(store, _entry("abs"), store.root / "resources" / ".." / ".." / "victim"),
+    }
+
+    result = store.gc(keep_recent=0)
+
+    assert result["removed"] == []
+    assert (victim / "keep").read_text() == "keep"
+    assert {row["key"]: row["skipped_reason"] for row in result["skipped"]} == {key: "outside_store" for key in keys}
+    assert set(store.load_index()["entries"]) == set(keys)
+
+
+def test_gc_skips_symlinks_instead_of_following_them(tmp_path):
+    store = AssetStore(tmp_path / "Operon-assets")
+    (store.root / "resources").mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep").write_text("keep")
+    escaping = store.root / "resources" / "s1-1.0.0"
+    escaping.symlink_to(victim, target_is_directory=True)
+    target = store.root / "resources" / "t1-1.0.0"
+    target.mkdir()
+    (target / "data").write_text("data")
+    inside = store.root / "resources" / "s2-1.0.0"
+    inside.symlink_to(target, target_is_directory=True)
+    keys = {
+        _register_path(store, _entry("s1"), escaping): "outside_store",
+        _register_path(store, _entry("s2"), inside): "symlink",
+    }
+
+    result = store.gc(keep_recent=0)
+
+    assert result["removed"] == []
+    assert (victim / "keep").read_text() == "keep"
+    assert escaping.is_symlink()
+    assert (target / "data").read_text() == "data"
+    assert inside.is_symlink()
+    assert {row["key"]: row["skipped_reason"] for row in result["skipped"]} == keys
+    assert set(store.load_index()["entries"]) == set(keys)
+
+
+def test_gc_skips_missing_or_malformed_paths(tmp_path):
+    store = AssetStore(tmp_path / "Operon-assets")
+    document = store.load_index()
+    document["entries"]["resource:m0:1.0.0:any"] = {
+        "kind": "resource", "id": "m0", "version": "1.0.0", "platform": "any",
+        "sha256": "m" * 64, "size": 0, "path": "", "references": [],
+        "last_used_at": "2026-01-01T00:00:00+00:00",
+    }
+    store.save_index(document)
+
+    result = store.gc(keep_recent=0)
+
+    assert result["removed"] == []
+    assert result["skipped"][0]["skipped_reason"] == "path_missing"
+    assert "resource:m0:1.0.0:any" in store.load_index()["entries"]
+
+
 def test_default_root_is_sibling_of_app_root():
     assert AssetStore.default_root("/opt/Operon Studio/Operon") == Path("/opt/Operon Studio/Operon-assets")

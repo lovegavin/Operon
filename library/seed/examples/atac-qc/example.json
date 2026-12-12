@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "atac-qc",
+  "title": "GM12878 ATAC-seq fragment, TSS and peak quality",
+  "description": "Bulk ATAC-seq quality control on a real ENCODE experiment: fragment-size distribution, TSS enrichment and peak/FRiP summary.",
+  "tags": [],
+  "version": 1,
+  "source": "route:atac_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "f00d7a461653da0d4c99b3e60d55e767474d50d830caad61f78ae82fcca428da",
+  "plan_id": "8b166efa04df096aed7aa3e1078a8dcdf12a9e70cc83537077e3f94b1a70c7a3",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:55+00:00",
+  "operator_count": 4,
+  "node_count": 9,
+  "edge_count": 8,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

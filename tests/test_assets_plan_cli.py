@@ -108,7 +108,9 @@ def test_cli_build_publish_list_show_prepare_remove(tmp_path):
     assert plan["source"]["type"] == "capsule"
     assert {entry["id"] for entry in plan["entries"]} == {"numpy-wheel", "weights-a"}
     assert json.loads(built.stdout)["out"] == str(plan_file)
-    assert (store / "plans" / f"{plan['plan_id']}.json").is_file()
+    origin = plan.get("origin") or {"kind": "capsule", "name": capsule.stem}
+    published = "{0}-{1}-{2}.json".format(origin["kind"], origin["name"], plan["plan_id"][:16])
+    assert (store / "asset-plans" / published).is_file()
 
     listed = json.loads(_run("assets", "plan", "list", "--store", str(store)).stdout)
     assert [item["plan_id"] for item in listed["plans"]] == [plan["plan_id"]]
@@ -222,8 +224,8 @@ def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_pa
     assert pending.returncode == 3, pending.stderr
     report = json.loads(pending.stdout)
     assert report["status"] == "plan_missing"
-    assert report["entries"][0]["urls"] == ["https://example.invalid/weights-a.zip"]
-    assert report["hint"].startswith("upload the capsule's operator plans")
+    assert report["entries"][0]["state"] == "plan_missing"
+    assert report["hint"].startswith("install the missing bytes")
 
     from operon.assets.store import AssetStore
 
@@ -234,6 +236,12 @@ def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_pa
     assert still_pending.returncode == 3, still_pending.stderr
     assert json.loads(still_pending.stdout)["status"] == "plan_missing"
     (entry_dir / "payload.bin").write_bytes(b"x")
+    from operon.assets.materialize import tree_sha256
+
+    AssetStore(store).register(
+        {"kind": "resource", "id": "weights-a", "version": "1.0.0",
+         "platform": "any", "sha256": sha, "size": 5, "unpack": "zip"},
+        tree_sha256(entry_dir))
     ready = _run("assets", "plan", "prepare", plan_id, "--store", str(store), "--check")
     assert ready.returncode == 0, ready.stderr
     assert json.loads(ready.stdout)["status"] == "plan_ready"
@@ -307,3 +315,26 @@ def test_cli_verify_catalog_checks_environments_json(tmp_path):
                    "--keyring", str(keyring), "--catalog", str(catalog_dir / "resources.json"))
     assert as_file.returncode == 1, as_file.stderr
     assert json.loads(as_file.stdout)["environments_checked"] == 1
+
+
+def test_cli_import_plan_file_marks_external_and_is_idempotent(tmp_path):
+    from operon.assets.plan import build_operator_plan
+
+    plan = build_operator_plan("pkg.demo", [])
+    source = tmp_path / "incoming.json"
+    source.write_text(json.dumps(plan), encoding="utf-8")
+    store = tmp_path / "store"
+
+    first = _run("assets", "plan", "import", str(source), "--store", str(store))
+    assert first.returncode == 0, first.stderr
+    receipt = json.loads(first.stdout)["plans"][0]
+    published = Path(receipt["path"])
+    assert published.parent.name == "asset-plans"
+    assert published.name.startswith("external-incoming-")
+    document = json.loads(published.read_text(encoding="utf-8"))
+    assert document["origin"]["kind"] == "external"
+    assert document["origin"]["name"] == "incoming"
+
+    second = _run("assets", "plan", "import", str(source), "--store", str(store))
+    assert second.returncode == 0, second.stderr
+    assert json.loads(second.stdout)["plans"][0]["path"] == str(published)

@@ -1,0 +1,246 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Codon usage bias of Escherichia coli K-12",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/codon_usage_bias",
+    "nodes": [
+      {
+        "id": "cds",
+        "kind": "source",
+        "title": "cds",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/ecoli_cds.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "reference",
+        "kind": "source",
+        "title": "reference",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/ribosomal_reference.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "codon_usage_bias_1",
+        "kind": "operator",
+        "operator": "codon_usage_bias",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Codon usage bias",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "output": "bias"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "codon_usage_bias",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "codon_adaptation_3",
+        "kind": "operator",
+        "operator": "codon_adaptation",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Codon adaptation index",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "output": "adaptation"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "codon_adaptation",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "rscu_table_5",
+        "kind": "operator",
+        "operator": "rscu_table",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Relative synonymous codon usage",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "output": "rscu"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "rscu_table",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "cds",
+        "target": "codon_usage_bias_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "codon_usage_bias_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "cds",
+        "target": "codon_adaptation_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "reference",
+        "target": "codon_adaptation_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_5",
+        "source": "codon_adaptation_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "cds",
+        "target": "rscu_table_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "rscu_table_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "df3d269fe309e1476782e6970b3d9cef9daa61e357b5a04149de0d10692867e1"
+}

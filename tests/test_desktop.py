@@ -96,7 +96,8 @@ main()
 ''', encoding='utf-8')
     environment = dict(os.environ, OPERON_DEPENDENCY_SCOPE='esm_embedding',
                        OPERON_RUNTIME_CONFIG=str(tmp_path / 'runtime.json'),
-                       OPERON_ADMISSION_DIR=str(tmp_path / 'admission'), PYTHONUTF8='1')
+                       OPERON_ADMISSION_DIR=str(tmp_path / 'admission'), PYTHONUTF8='1',
+                       OPERON_ROOT=str(tmp_path / 'operon-root'))
     log_path = tmp_path / 'shutdown.log'
     with log_path.open('w', encoding='utf-8') as log:
         process = subprocess.Popen([sys.executable, '-u', str(bootstrap), '--workspace',
@@ -106,19 +107,22 @@ main()
             process.stdin.write('start\n')
             process.stdin.flush()
             deadline = time.monotonic() + 30
-            url = None
+            url = ui_token = None
             while not url and time.monotonic() < deadline:
                 assert process.poll() is None, log_path.read_text(encoding='utf-8')
                 for line in log_path.read_text(encoding='utf-8').splitlines():
                     if line.startswith('OPERON_READY '):
-                        url = json.loads(line.split(' ', 1)[1])['url']
+                        ready = json.loads(line.split(' ', 1)[1])
+                        url, ui_token = ready['url'], ready.get('uiToken')
                 if not url:
                     time.sleep(.05)
             assert url, log_path.read_text(encoding='utf-8')
             # 3.0 startup must not install. Exercise cancellation only after an
             # explicit preparation request through the real desktop endpoint.
             assert not pid_file.exists()
+            assert ui_token, log_path.read_text(encoding='utf-8')
             with httpx.Client(base_url=url, trust_env=False, timeout=10) as client:
+                client.headers['Authorization'] = 'Bearer ' + ui_token
                 token = client.get('/api/bootstrap').json()['token']
                 requested = client.post('/api/plugins/dependencies', headers={'X-Studio-Token': token})
                 assert requested.status_code == 200, requested.text
@@ -215,7 +219,8 @@ def test_desktop_server_owns_port_and_exits_with_host(tmp_path, exit_mode):
             [sys.executable, "-u", str(ROOT / "scripts/desktop_server.py"), "--workspace", str(workspace),
              "--port", str(occupied.getsockname()[1]), "--wait-for-host"],
             cwd=tmp_path, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-            text=True, encoding="utf-8", env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+            text=True, encoding="utf-8",
+            env=dict(os.environ, PYTHONIOENCODING="utf-8", OPERON_ROOT=str(tmp_path / "operon-root")),
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         def collect():
@@ -226,7 +231,7 @@ def test_desktop_server_owns_port_and_exits_with_host(tmp_path, exit_mode):
             process.stdin.write("start\n")
             process.stdin.flush()
             deadline = time.monotonic() + 45
-            url = None
+            url = ui_token = None
             while time.monotonic() < deadline:
                 try:
                     line = lines.get(timeout=.2)
@@ -234,10 +239,13 @@ def test_desktop_server_owns_port_and_exits_with_host(tmp_path, exit_mode):
                     assert process.poll() is None, (tmp_path / "server.log").read_text(encoding="utf-8")
                     continue
                 if line.startswith("OPERON_READY "):
-                    url = json.loads(line.removeprefix("OPERON_READY "))["url"]
+                    ready = json.loads(line.removeprefix("OPERON_READY "))
+                    url, ui_token = ready["url"], ready.get("uiToken")
                     break
             assert url and not url.endswith(":" + str(occupied.getsockname()[1]))
+            assert ui_token, (tmp_path / "server.log").read_text(encoding="utf-8")
             with httpx.Client(trust_env=False) as client:
+                client.headers["Authorization"] = "Bearer " + ui_token
                 assert client.get(url + "/ready").json()["status"] == "ok"
                 assert client.get(url).status_code == 200
                 bootstrap = client.get(url + "/api/bootstrap").json()

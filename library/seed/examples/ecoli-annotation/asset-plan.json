@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:ecoli-annotation"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "ed894a7962fa4d92b2d2cd6ee3cd81a38ba57a91cb0587a4897b6fcb1d62939c",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

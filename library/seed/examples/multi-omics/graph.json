@@ -1,0 +1,466 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "multi_omics",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/multi_omics",
+    "nodes": [
+      {
+        "id": "protein",
+        "kind": "source",
+        "title": "protein",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "TenxH5Reader",
+          "path": "input/cite_seq_pbmc.h5",
+          "dims": [
+            "protein",
+            "cell"
+          ],
+          "labels": {
+            "cell": "builtin",
+            "protein": "builtin"
+          },
+          "args": {
+            "feature_id_field": "name",
+            "feature_type": "Antibody Capture"
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "rna",
+        "kind": "source",
+        "title": "rna",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "TenxH5Reader",
+          "path": "input/cite_seq_pbmc.h5",
+          "dims": [
+            "gene",
+            "cell"
+          ],
+          "labels": {
+            "cell": "builtin",
+            "gene": "builtin"
+          },
+          "args": {
+            "feature_id_field": "name",
+            "feature_type": "Gene Expression"
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "normalize_1",
+        "kind": "operator",
+        "operator": "normalize",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "归一化",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "target_sum": 1000000.0,
+          "dim": "cell",
+          "method": "cpm",
+          "output": "rna_cpm"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "log_transform_2",
+        "kind": "operator",
+        "operator": "log_transform",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "Log",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "base": 2,
+          "pseudocount": 1,
+          "output": "rna_log"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "rank_axis_3",
+        "kind": "operator",
+        "operator": "rank_axis",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Rank features",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "keep_ties": false,
+          "descending": true,
+          "by": "variance",
+          "dim": "gene",
+          "output": "rna_hvg",
+          "top_n": 2000
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "reduce_4",
+        "kind": "operator",
+        "operator": "reduce",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "PCA / PCoA / UMAP / t-SNE",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "method": "pca",
+          "standardize": true,
+          "random_state": 0,
+          "dim": "gene",
+          "n_components": 20,
+          "output": "rna_pcs"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_5",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "normalize_6",
+        "kind": "operator",
+        "operator": "normalize",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "归一化",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "target_sum": 1000000.0,
+          "dim": "cell",
+          "method": "total",
+          "output": "protein_norm"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "log_transform_7",
+        "kind": "operator",
+        "operator": "log_transform",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "Log",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "base": 2,
+          "pseudocount": 1,
+          "output": "protein_log"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "reduce_8",
+        "kind": "operator",
+        "operator": "reduce",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "PCA / PCoA / UMAP / t-SNE",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "method": "pca",
+          "standardize": true,
+          "random_state": 0,
+          "dim": "protein",
+          "n_components": 20,
+          "output": "protein_pcs"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_9",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "join_10",
+        "kind": "operator",
+        "operator": "join",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Join",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {
+          "columns": "all",
+          "how": "inner",
+          "prefix": "prot_",
+          "dim": "cell",
+          "output": "joint_pcs"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "describe_11",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 640.0,
+          "y": 700.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "rank_axis_12",
+        "kind": "operator",
+        "operator": "rank_axis",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Rank features",
+        "position": {
+          "x": 920.0,
+          "y": 700.0
+        },
+        "params": {
+          "keep_ties": false,
+          "descending": true,
+          "by": "variance",
+          "dim": "cell",
+          "output": "protein_var",
+          "top_n": 500
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "correlation_13",
+        "kind": "operator",
+        "operator": "correlation",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Correlation",
+        "position": {
+          "x": 360.0,
+          "y": 900.0
+        },
+        "params": {
+          "metric": "pearson",
+          "min_valid": 3,
+          "max_positions": null,
+          "dim": "cell",
+          "output": "protein_corr"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "heatmap_14",
+        "kind": "operator",
+        "operator": "heatmap",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "Heatmap",
+        "position": {
+          "x": 640.0,
+          "y": 900.0
+        },
+        "params": {
+          "dim": "cell",
+          "other_dim": "cell_b",
+          "select": "all",
+          "standardize": "none",
+          "cmap": "RdBu_r",
+          "nan_color": "#DDDDDD",
+          "top_n": 50,
+          "cluster_rows": false,
+          "cluster_cols": false,
+          "show_row_labels": false,
+          "show_col_labels": true,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "protein_cell_correlation.png",
+          "title": "Cell-cell correlation across 32 surface proteins"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "rna",
+        "target": "normalize_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "normalize_1",
+        "target": "log_transform_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "log_transform_2",
+        "target": "rank_axis_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "rank_axis_3",
+        "target": "reduce_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "reduce_4",
+        "target": "describe_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "protein",
+        "target": "normalize_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "normalize_6",
+        "target": "log_transform_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "log_transform_7",
+        "target": "reduce_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "reduce_8",
+        "target": "describe_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "reduce_4",
+        "target": "join_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_11",
+        "source": "reduce_8",
+        "target": "join_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_12",
+        "source": "join_10",
+        "target": "describe_11",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_13",
+        "source": "log_transform_7",
+        "target": "rank_axis_12",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_14",
+        "source": "rank_axis_12",
+        "target": "correlation_13",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_15",
+        "source": "correlation_13",
+        "target": "heatmap_14",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "6fba777f6425a02a42658b0f0e1b07f7e3950ba1cee5d628d5f962608131a416"
+}

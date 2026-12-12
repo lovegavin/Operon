@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "bam-alignment-qc",
+  "title": "BAM alignment quality control",
+  "description": "Alignment-level QC on a BAM file: mapping-quality distribution, observed read-length distribution and a compact alignment summary.",
+  "tags": [],
+  "version": 1,
+  "source": "route:bam_alignment_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "788e490d5a8451c082796b97a7270c35576150362379e96b8bd9316ef16b72b1",
+  "plan_id": "5a0e9f3d48cdb2661c5414733ff23d9fc3240319609bb3d7a3c37ff1aec43965",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:55+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

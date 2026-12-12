@@ -1,14 +1,28 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "ligandmpnn_active_site_design",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "ligandmpnn",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/dauparas/LigandMPNN"
+        }
+      ],
+      "sources": [
+        {
+          "size": 10541943,
+          "type": "http",
+          "url": "https://files.ipd.uw.edu/pub/ligandmpnn/ligandmpnn_v_32_010_25.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "a76cbf53f0f3"
+    }
+  ],
   "environment": {
     "name": "ligandmpnn",
     "python": "3.11",
@@ -29,6 +43,13 @@
     ],
     "weights": []
   },
-  "plan_id": "df0a704896eb1f66d01c2b371138b4b99251e724b9f7bbe7016aa5d29d540725",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "1d1103ec7d29112e0d6d8635fa1c616b9130ec3e3d69ea39ea028b50cc86e3e0",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "ligandmpnn_active_site_design",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

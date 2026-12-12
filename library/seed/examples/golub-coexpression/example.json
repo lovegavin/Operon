@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "golub-coexpression",
+  "title": "Golub leukemia co-expression network: soft threshold, modules, eigengenes and traits",
+  "description": "WGCNA-style co-expression network on the Golub (1999) acute leukemia cohort: soft-threshold fit, TOM-based module detection, module eigengenes and module-trait correlation.",
+  "tags": [],
+  "version": 1,
+  "source": "route:golub_coexpression",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "dd06d54c6c99256ea8770c925b327eb2bcd653198d6937ef35695251c9d15929",
+  "plan_id": "7cd9b52391c325608350a84cb9dd7232f502c11bde4426bbaba7fc9546973024",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 5,
+  "node_count": 10,
+  "edge_count": 10,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

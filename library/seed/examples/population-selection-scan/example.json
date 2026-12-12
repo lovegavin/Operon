@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "population-selection-scan",
+  "title": "Population selection scan",
+  "description": "Effective population size, LD haplotype blocks and iHS selection statistics on a small genotype panel.",
+  "tags": [],
+  "version": 1,
+  "source": "route:population_selection_scan",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "07bb5c2c52a76be4ab8d30c0672d9a8798ce1861169575fd64d9dbd9eb389c05",
+  "plan_id": "6ac4fdbb1e77f4b5021973389a47cba7b30f23683583cf012ca30b69e98c556e",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 6,
+  "node_count": 15,
+  "edge_count": 10,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

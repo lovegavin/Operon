@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:ssu-phylogeny"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "54a0203e6b1e6759a5fa8b2fb7d12dc474ae25cea047b38d773872a1a6422bcc",
+  "created_at": "2026-12-11T03:03:58+00:00"
+}

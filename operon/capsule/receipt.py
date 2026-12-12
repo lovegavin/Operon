@@ -27,8 +27,12 @@ ZERO = "0" * 64
 SIGNED_FIELDS = (
     "v", "seq", "ts", "epoch", "origin", "executor", "node_id", "executed_by",
     "holder", "step_id", "attempt", "state", "input_sha256", "output_sha256",
-    "tree_sha256", "effect", "prev_sha256",
+    "tree_sha256", "effect", "capsule_id", "prev_sha256",
 )
+
+# v1 additive states: unknown states are ignored by the reducer and preserved by
+# the exporter, so a newer writer never breaks an older owner.
+KNOWN_STATES = ("run_started", "succeeded", "failed", "cancelled", "withdrawn")
 
 
 class ReceiptError(RuntimeError):
@@ -42,6 +46,11 @@ def _body(event: dict) -> bytes:
     body["v"] = event.get("v", 1)
     body["attempt"] = event.get("attempt", 0)
     body["node_id"] = event.get("node_id", "")
+    body["capsule_id"] = event.get("capsule_id", "")
+    # Signature-covered additive fields (only present on withdraw events).
+    for key in ("target_seq", "reason"):
+        if key in event:
+            body[key] = event[key]
     return canonical_bytes(body)
 
 
@@ -52,11 +61,19 @@ def _chain_payload(event: dict) -> bytes:
 ALL_FIELDS = SIGNED_FIELDS + ("sha256",)
 
 
+ADDITIVE_FIELDS = ("run_id", "target_seq", "reason")
+
+
 def _signed_payload(event: dict) -> bytes:
     # RECEIPT-STATE-v1 section 2: the signature covers JCS(line minus signature),
     # including the chain hash. Signing the chain hash means a changed sha256 cannot
-    # be replaced without the executor's key.
-    return canonical_bytes({key: event.get(key, "") for key in ALL_FIELDS})
+    # be replaced without the executor's key. Additive v1 fields (withdraw target
+    # and reason) are covered when present so they cannot be rewritten either.
+    payload = {key: event.get(key, "") for key in ALL_FIELDS}
+    for key in ADDITIVE_FIELDS:
+        if key in event:
+            payload[key] = event[key]
+    return canonical_bytes(payload)
 
 
 def compute_sha256(event: dict) -> str:
@@ -82,6 +99,9 @@ def sign_event(event: dict, private_key) -> dict:
     if not event.get("executed_by"):
         raise ReceiptError("receipt_event_invalid", "executed_by is required")
     out = {key: event.get(key, "") for key in SIGNED_FIELDS}
+    for key in ADDITIVE_FIELDS:
+        if key in event:
+            out[key] = event[key]
     out["v"] = event.get("v", 1)
     out["attempt"] = event.get("attempt", 0)
     out["node_id"] = event.get("node_id", "")
@@ -105,20 +125,20 @@ def verify_event(event: dict, public_key) -> None:
 
 
 def verify_chain(events: Iterable[dict]) -> list[dict]:
-    """Check seq contiguity, prev_sha256 and the recomputed sha256 per origin."""
-    heads: dict[str, dict] = {}
+    """Check the single receipt ledger: global seq, prev_sha256 and sha256."""
+    events = list(events)
+    expected = 1
+    previous_sha = ZERO
     for event in events:
-        origin = event.get("origin", "")
-        previous = heads.get(origin)
-        expected = 1 if previous is None else int(previous.get("seq", 0)) + 1
         if event.get("seq") != expected:
             raise ReceiptError("receipt_chain_invalid", "receipt is not contiguous")
-        if expected > 1 and event.get("prev_sha256") != previous.get("sha256"):
+        if expected > 1 and event.get("prev_sha256") != previous_sha:
             raise ReceiptError("receipt_chain_invalid", "prev_sha256 does not chain")
         if event.get("sha256") and event["sha256"] != compute_sha256(event):
             raise ReceiptError("receipt_chain_invalid", "sha256 does not verify")
-        heads[origin] = event
-    return list(events)
+        previous_sha = event.get("sha256") or previous_sha
+        expected += 1
+    return events
 
 
 def read_executor_receipts(receipt_dir, tree_fp: str, *,
@@ -249,3 +269,130 @@ def history_record(start: dict, end: dict | None = None) -> dict:
         "state": end.get("state", ""),
         "last_seq": int(end.get("seq", 0) or 0),
     }
+
+
+# ---------------------------------------------------------------------------
+# v1 writers and reducer (additive; unknown events stay exportable)
+
+
+def _event(*, state: str, origin: str, executor: str, executed_by: str,
+           capsule_id: str = "", node_id: str = "", holder: str = "",
+           step_id: str = "", epoch: int = 0, effect: str = "pure",
+           input_sha256: str = "", output_sha256: str = "",
+           tree_sha256: str = "", attempt: int = 1, ts: str | None = None,
+           **extra) -> dict:
+    import time
+
+    event = {
+        "v": 1, "seq": 0, "ts": ts or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "epoch": int(epoch), "origin": origin, "executor": executor,
+        "node_id": node_id, "executed_by": executed_by, "holder": holder or executor,
+        "step_id": step_id, "attempt": int(attempt), "state": state,
+        "input_sha256": input_sha256, "output_sha256": output_sha256,
+        "tree_sha256": tree_sha256, "effect": effect, "capsule_id": capsule_id,
+        "prev_sha256": ZERO,
+    }
+    for key, value in extra.items():
+        if value is not None:
+            event[key] = value
+    return event
+
+
+def run_started(*, origin: str, executor: str, executed_by: str, capsule_id: str,
+                run_id: str = "", **kwargs) -> dict:
+    """The writer the executor uses to open a run's ledger (state ``run_started``)."""
+    return _event(state="run_started", origin=origin, executor=executor,
+                  executed_by=executed_by, capsule_id=capsule_id,
+                  run_id=run_id, **kwargs)
+
+
+def succeeded(*, origin: str, executor: str, executed_by: str, capsule_id: str,
+              run_id: str = "", **kwargs) -> dict:
+    """Close a run's ledger after success (paired with :func:`run_started`)."""
+    return _event(state="succeeded", origin=origin, executor=executor,
+                  executed_by=executed_by, capsule_id=capsule_id,
+                  run_id=run_id, **kwargs)
+
+
+def failed(*, origin: str, executor: str, executed_by: str, capsule_id: str,
+           run_id: str = "", **kwargs) -> dict:
+    """Close a run's ledger after a failure (paired with :func:`run_started`)."""
+    return _event(state="failed", origin=origin, executor=executor,
+                  executed_by=executed_by, capsule_id=capsule_id,
+                  run_id=run_id, **kwargs)
+
+
+def interrupted(*, origin: str, executor: str, executed_by: str, capsule_id: str,
+                run_id: str = "", **kwargs) -> dict:
+    """Mark a run whose executor disappeared as interrupted (resumable)."""
+    return _event(state="interrupted", origin=origin, executor=executor,
+                  executed_by=executed_by, capsule_id=capsule_id,
+                  run_id=run_id, **kwargs)
+
+
+def withdrawn(*, origin: str, executor: str, executed_by: str, capsule_id: str,
+              target_seq: int, reason: str, **kwargs) -> dict:
+    """Withdraw an earlier line by target seq (additive alongside failed/cancelled)."""
+    if int(target_seq) < 1:
+        raise ReceiptError("receipt_event_invalid", "target_seq must be positive")
+    return _event(state="withdrawn", origin=origin, executor=executor,
+                  executed_by=executed_by, capsule_id=capsule_id,
+                  target_seq=int(target_seq), reason=str(reason), **kwargs)
+
+
+def append_event(path, event: dict, private_key, *, capsule_id: str = "") -> dict:
+    """Append one event with the ledger's next seq/prev and a real signature."""
+    from pathlib import Path as _Path
+
+    target = _Path(path)
+    existing = []
+    if target.is_file():
+        for raw in target.read_text(encoding="utf-8").splitlines():
+            if raw.strip():
+                existing.append(json.loads(raw))
+    verify_chain(existing)
+    record = dict(event)
+    record["seq"] = len(existing) + 1
+    record["prev_sha256"] = (existing[-1].get("sha256") or ZERO) if existing else ZERO
+    if capsule_id:
+        record.setdefault("capsule_id", capsule_id)
+    signed = sign_event(record, private_key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(signed, ensure_ascii=False, sort_keys=True) + "\n")
+        handle.flush()
+    return signed
+
+
+def reduce_events(events: Iterable[dict]) -> dict:
+    """Fold a v1 ledger into its state; unknown events are ignored, not dropped."""
+    ledger = {
+        "capsule_id": "", "run_id": "", "state": "", "last_seq": 0,
+        "started": None, "ended": None, "withdrawn": {}, "unknown": [], "events": 0,
+    }
+    events = list(events)
+    for event in events:
+        ledger["events"] += 1
+        ledger["last_seq"] = max(ledger["last_seq"], int(event.get("seq") or 0))
+        ledger["capsule_id"] = ledger["capsule_id"] or str(event.get("capsule_id") or "")
+        ledger["run_id"] = ledger["run_id"] or str(event.get("run_id") or "")
+        state = str(event.get("state") or "")
+        if state == "run_started":
+            ledger["started"] = event
+            if ledger["state"] in ("", "run_started"):
+                ledger["state"] = "running"
+        elif state == "withdrawn":
+            target = int(event.get("target_seq") or 0)
+            if target:
+                ledger["withdrawn"][target] = str(event.get("reason") or "")
+        elif state in ("succeeded", "failed", "cancelled"):
+            ledger["state"] = state
+            ledger["ended"] = event
+        elif state not in KNOWN_STATES:
+            ledger["unknown"].append(state)
+    return ledger
+
+
+def export_receipt(events: Iterable[dict]) -> list[dict]:
+    """Export every line verbatim, including states this build does not know."""
+    return [copy.deepcopy(dict(event)) for event in events]

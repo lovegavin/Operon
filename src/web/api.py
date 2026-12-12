@@ -1,13 +1,11 @@
 import asyncio
 from contextlib import asynccontextmanager
-import hmac
 import json
 import logging
 import os
 from pathlib import Path
 from typing import Literal
 import secrets
-from urllib.parse import urlparse
 import uuid
 
 from fastapi import FastAPI, Request, HTTPException
@@ -24,12 +22,17 @@ from .graph import GraphError, compile_graph, import_manifest, project_path, rel
 from .models import Graph, ManifestImport, SaveWorkflow, RegisterRoutes, Workspace, LibraryAction
 from .routes import prepare_interface
 from .parameters import freeze_graph, export_bundle, import_bundle
+from operon.libraries.binding import BindingError, backfill_graph, ensure_bindings_present
 from .contracts import analyze_graph
 from .service import JobService, Settings, read_json, safe_json
 from .assets import AssetImports, accepted_extensions
+from .access import AccessPolicy, admit
+from operon.accounts import AccountsError
+from .ui_auth import (EXEMPT_AGENT_PATHS, EXEMPT_PATHS, EXEMPT_PREFIXES, UiAuth, accounts_for,
+                      bind_internal_token, login_error, token_from_request, unauthorized)
 
 
-def create_app(settings=None):
+def create_app(settings=None, *, auth_required=None, accounts=None):
     root = Path(__file__).resolve().parents[2]
     if settings is None:
         from .profile import make_settings
@@ -39,19 +42,43 @@ def create_app(settings=None):
     service = application.service
     imports = AssetImports(service)
     token = secrets.token_urlsafe(32)
+    if auth_required is None:
+        # In-process fixtures (Settings.testing) predate account sessions; the
+        # real desktop and ``operon serve`` paths always require a session.
+        auth_required = not settings.testing
+    auth_required = bool(auth_required)
+    if accounts is None and auth_required:
+        accounts = accounts_for(settings)
+    if auth_required and accounts is None:
+        raise RuntimeError("UI authentication requires an account store")
+    ui_auth = UiAuth(accounts) if accounts is not None else None
+    policy = AccessPolicy.from_settings(settings)
     # Admission owns the one host snapshot. UI and workers use that same value.
     automatic_memory_budget = service.resources().get('capacity_bytes') or None
+    remote_runtime = None
     @asynccontextmanager
     async def lifespan(app):
         bridge.publish(getattr(app.state, "instance_url", None) or settings.instance_url)
         if not settings.testing:
             from operon.runtime import remember_runtime
             remember_runtime()
+            if remote_runtime is not None:
+                remote_runtime.start()
+        from operon import processes as managed
+        tree_root, tree_fp = managed.resolve_tree_identity()
+        if tree_root is not None and tree_fp:
+            managed.sweep(tree_fp, root=tree_root)
         yield
+        if remote_runtime is not None:
+            remote_runtime.stop()
         bridge.close()
         application.shutdown()
+        if tree_root is not None and tree_fp:
+            managed.terminate_tree(tree_fp, root=tree_root, reason="app_shutdown")
     app = FastAPI(title="Operon Studio", version=__version__, lifespan=lifespan)
     app.state.service, app.state.token = service, token
+    app.state.accounts, app.state.ui_auth = accounts, ui_auth
+    app.state.auth_required = auth_required
     app.state.application = application
     from operon.bridge import Bridge
     bridge = Bridge(app, service, token)
@@ -60,20 +87,42 @@ def create_app(settings=None):
     mount_plugins(app, service)
     from .library_api import mount_library
     mount_library(app, service)
+    from .asset_plan_api import mount_asset_plans
+    mount_asset_plans(app, service)
+    from .studio_api import mount_studio
+    mount_studio(app, service)
     from .update_api import mount_updates
     mount_updates(app, service)
     from .resource_api import mount_resources
     mount_resources(app, service)
     from .pool_api import mount_pool
     mount_pool(app, service)
+    from .pool_plan_api import mount_pool_plans
+    mount_pool_plans(app, service)
     from .environment_api import mount_environments
     mount_environments(app, service)
     from .script_api import mount_scripts
     mount_scripts(app, service)
     from .preferences import mount_preferences
     mount_preferences(app, service)
+    from .examples_api import mount_examples
+    mount_examples(app, service)
     from .remote_api import mount_remote
     remote_events, remote_console = mount_remote(app, service)
+    from .capsule_api import mount_capsules
+    mount_capsules(app, application, bridge)
+    from .remote_capsule_api import mount_remote_capsules
+    mount_remote_capsules(app, application, bridge)
+    from operon.remote.runtime import RemoteJobLedger, RemoteRuntime, ledger_path, poll_seconds
+    from .capsule_api import _capsule_service as _local_capsules
+    from .remote_capsule_api import _manager as _remote_manager
+    remote_runtime = RemoteRuntime(
+        _remote_manager(application),
+        ledger=RemoteJobLedger(ledger_path(settings)),
+        capsule_service=lambda: _local_capsules(application),
+        interval=poll_seconds(settings),
+    )
+    app.state.remote_runtime = remote_runtime
     from .nodes_api import mount_nodes
     mount_nodes(app, service)
     executions = application.executions
@@ -94,14 +143,9 @@ def create_app(settings=None):
     @app.middleware("http")
     async def local_boundary(request, call_next):
         request_id = uuid.uuid4().hex[:12]
-        host = request.url.hostname
-        origin = request.headers.get("origin")
-        if not settings.testing and (host not in ("localhost", "127.0.0.1") or
-                                    (origin and urlparse(origin).hostname not in ("localhost", "127.0.0.1"))):
-            return JSONResponse({"message": "此服务仅允许本地访问。"}, status_code=403)
-        if request.method not in ("GET", "HEAD", "OPTIONS") and not request.url.path.startswith(("/api/agent/", "/api/v1/")):
-            if not hmac.compare_digest(request.headers.get("x-studio-token", ""), token):
-                return JSONResponse({"message": "本地会话已更新，请刷新页面。"}, status_code=403)
+        rejection = admit(request, policy, token=token, enforce_csrf=True)
+        if rejection is not None:
+            return rejection.response()
         try:
             service.request_catalog_refresh()
             response = await call_next(request)
@@ -122,9 +166,33 @@ def create_app(settings=None):
         response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api") else "no-cache"
         return response
 
+    @app.middleware("http")
+    async def ui_session(request, call_next):
+        if ui_auth is None:
+            return await call_next(request)
+        path = request.url.path
+        if (not path.startswith("/api") or path in EXEMPT_PATHS or path in EXEMPT_AGENT_PATHS
+                or path.startswith(EXEMPT_PREFIXES) or request.method == "OPTIONS"):
+            return await call_next(request)
+        value = token_from_request(request)
+        account = ui_auth.account(value)
+        if account is None:
+            return unauthorized()
+        request.state.account = account
+        request.state.session_token = value
+        bind_internal_token(request, token)
+        return await call_next(request)
+
     @app.exception_handler(GraphError)
     async def graph_error(request, exc):
-        return JSONResponse({"message": str(exc), "node_id": exc.node_id}, status_code=422)
+        payload = {"message": str(exc), "node_id": exc.node_id}
+        code = getattr(exc, "code", None)
+        details = getattr(exc, "details", None)
+        if code:
+            payload["code"] = code
+        if details:
+            payload["details"] = details
+        return JSONResponse(payload, status_code=422)
 
     @app.exception_handler(ManifestError)
     async def manifest_error(request, exc):
@@ -138,6 +206,35 @@ def create_app(settings=None):
     async def invalid_value(request, exc):
         return JSONResponse({"code": getattr(exc, "code", "invalid_request"), "message": str(exc),
                              "details": getattr(exc, "details", None)}, status_code=422)
+
+    @app.post("/api/login")
+    def login(payload: dict):
+        if ui_auth is None:
+            return JSONResponse({"error": "unavailable", "code": "authentication_disabled"},
+                                status_code=503)
+        username = payload.get("username") if isinstance(payload, dict) else None
+        password = payload.get("password") if isinstance(payload, dict) else None
+        if not isinstance(username, str) or not isinstance(password, str) or not username or not password:
+            return JSONResponse({"error": "bad_request", "code": "credentials_required"},
+                                status_code=400)
+        try:
+            return ui_auth.login(username, password)
+        except AccountsError as error:
+            return login_error(error)
+
+    @app.get("/api/session")
+    def session(request: Request):
+        account = getattr(request.state, "account", None)
+        if account is None:
+            return unauthorized()
+        return {"authenticated": True, "account": account}
+
+    @app.post("/api/logout")
+    def logout(request: Request):
+        value = getattr(request.state, "session_token", "")
+        if ui_auth is not None and value:
+            ui_auth.logout(value)
+        return {"ok": True}
 
     @app.get("/health")
     @app.get("/ready")
@@ -218,7 +315,10 @@ def create_app(settings=None):
                 staging = service.directory / 'staging'
                 staging.mkdir(exist_ok=True)
                 return import_archive(data, staging, settings.root)
-            return import_bundle(data).model_dump(mode="json")
+            # Import keeps the bare-graph contract (callers validate the response
+            # as a Graph); bindings are filled in on the nodes themselves.
+            graph, _backfilled, _unresolved = backfill_graph(import_bundle(data))
+            return graph.model_dump(mode="json")
         except ValueError as exc:
             raise GraphError(str(exc)) from exc
 
@@ -235,7 +335,7 @@ def create_app(settings=None):
         from operon.pins import strip_pins
         for name, content in members:
             try:
-                graph = import_bundle(content)
+                graph, _backfilled, _unresolved = backfill_graph(import_bundle(content))
                 # Routes resolve operators by id against the installed library;
                 # the pins a bundle was built with are provenance, not a gate.
                 pins = strip_pins(graph)
@@ -258,8 +358,13 @@ def create_app(settings=None):
     @app.post("/api/workflows/save")
     def save_workflow(payload: SaveWorkflow):
         from operon.documents import CommandError
+        filled, backfilled, unresolved = backfill_graph(payload.graph)
         try:
-            return application.workflows.save(payload.graph, workflow_id=payload.id, expected_version=payload.expected_version)
+            ensure_bindings_present(filled)
+            result = application.workflows.save(filled, workflow_id=payload.id, expected_version=payload.expected_version)
+            return {**result, "bindings_backfilled": backfilled, "bindings_unresolved": unresolved}
+        except BindingError as error:
+            raise GraphError(str(error), code=error.code, details=error.details) from error
         except CommandError as error:
             if error.code == 'revision_conflict':
                 # Preserve the desktop endpoint's established error contract;
@@ -269,7 +374,14 @@ def create_app(settings=None):
 
     @app.get("/api/workflows/{key}")
     def get_workflow(key: str):
-        return service.routes.get(key)
+        item = service.routes.get(key)
+        graph, backfilled, unresolved = backfill_graph(item["graph"])
+        item = {**item, "graph": graph.model_dump(mode="json")}
+        if backfilled:
+            item["bindings_backfilled"] = backfilled
+        if unresolved:
+            item["bindings_unresolved"] = unresolved
+        return item
 
     @app.get("/api/routes")
     def routes():
@@ -351,6 +463,9 @@ def create_app(settings=None):
 
     @app.post("/api/validate")
     def validate(graph: Graph):
+        # Validation is a read/compile path for old canvases: backfill unique
+        # bindings first and only reject what remains unresolvable.
+        graph, _backfilled, _unresolved = backfill_graph(graph)
         return application.validate(graph, require_files=True)
 
     @app.post('/api/prepare-environment')
@@ -480,8 +595,8 @@ def create_app(settings=None):
         return sorted(local + parents, key=lambda job: job['created_at'], reverse=True)[:60]
 
     @app.post("/api/jobs", status_code=202)
-    def run_job(graph: Graph):
-        return application.jobs.launch(graph)
+    def run_job(graph: Graph, allow_version_mismatch: bool = False):
+        return application.jobs.launch(graph, allow_version_mismatch=allow_version_mismatch)
 
     @app.get("/api/jobs/{key}")
     def details(key: str, request: Request):

@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "assembly-qc",
+  "title": "Yeast and E. coli assembly contiguity and gap statistics",
+  "description": "Assembly-level quality control on two real public genomes: the 17-sequence *Saccharomyces cerevisiae* S288C reference (multi-contig case) and the single-contig *Escherichia coli* K-12 MG1655 reference (zero-gap control).",
+  "tags": [],
+  "version": 1,
+  "source": "route:assembly_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "9c41eaa82f0981cf7a7bc448e2255a1acd8c7f21e4163f7f7b470006e5e7023d",
+  "plan_id": "86cf8d771f8173b6a247b28298fdb4a129dda65f387bdef13e916477a8b517a4",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:55+00:00",
+  "operator_count": 4,
+  "node_count": 12,
+  "edge_count": 10,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

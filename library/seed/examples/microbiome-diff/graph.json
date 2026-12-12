@@ -1,0 +1,317 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "microbiome_diff",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/microbiome_diff",
+    "nodes": [
+      {
+        "id": "meta",
+        "kind": "source",
+        "title": "meta",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/meta.csv",
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "labels": {
+            "feature": "builtin",
+            "sample": {
+              "feature": 0
+            }
+          },
+          "args": {
+            "header": true
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "table",
+        "kind": "source",
+        "title": "table",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "BiomReader",
+          "path": "input/table.biom",
+          "dims": [
+            "sample",
+            "taxon"
+          ],
+          "labels": {
+            "sample": "builtin",
+            "taxon": "builtin"
+          },
+          "args": {
+            "taxonomy": false
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "filter_min_1",
+        "kind": "operator",
+        "operator": "filter_min",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "低表达过滤",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_value": 1,
+          "min_samples": 2,
+          "dim": "taxon",
+          "output": "filtered"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "normalize_2",
+        "kind": "operator",
+        "operator": "normalize",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "归一化",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "target_sum": 1000000.0,
+          "dim": "sample",
+          "method": "total",
+          "output": "relative"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "ancom_bc_3",
+        "kind": "operator",
+        "operator": "ancom_bc",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Log-ratio differential abundance",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "sample_dim": "sample",
+          "taxon_dim": "taxon",
+          "pseudocount": 1.0,
+          "correction": "fdr",
+          "group_a": "ctrl",
+          "group_b": "case",
+          "group_label": "group",
+          "output": "ancom"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "aldex2_4",
+        "kind": "operator",
+        "operator": "aldex2",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Compositional differential abundance",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "sample_dim": "sample",
+          "taxon_dim": "taxon",
+          "n_mc": 32,
+          "seed": 3,
+          "pseudocount": 0.5,
+          "monte_carlo": true,
+          "correction": "fdr",
+          "group_a": "ctrl",
+          "group_b": "case",
+          "group_label": "group",
+          "output": "aldex"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "describe_5",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_6",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "transpose_7",
+        "kind": "operator",
+        "operator": "transpose",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "维度转置",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "order": [
+            "taxon",
+            "sample"
+          ],
+          "output": "taxa_by_sample"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "barplot_8",
+        "kind": "operator",
+        "operator": "barplot",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Composition barplot",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "top_n": 10,
+          "other_label": "Other",
+          "normalize": true,
+          "cmap": "tab20",
+          "legend": true,
+          "legend_ncol": 3,
+          "rotate_labels": true,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "dim": "taxon",
+          "filename": "composition.png",
+          "sample_dim": "sample"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "table",
+        "target": "filter_min_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "filter_min_1",
+        "target": "normalize_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "normalize_2",
+        "target": "ancom_bc_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "meta",
+        "target": "ancom_bc_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_5",
+        "source": "normalize_2",
+        "target": "aldex2_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "meta",
+        "target": "aldex2_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_7",
+        "source": "ancom_bc_3",
+        "target": "describe_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "aldex2_4",
+        "target": "describe_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "normalize_2",
+        "target": "transpose_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "transpose_7",
+        "target": "barplot_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "a698ada440f5ac17f1fc6fafd37551e4edadaa63b27469a92bcd130788eb0d2a"
+}

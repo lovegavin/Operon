@@ -1,0 +1,424 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "ml_classification",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/ml_classification",
+    "nodes": [
+      {
+        "id": "clinical",
+        "kind": "source",
+        "title": "clinical",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "TxtReader",
+          "path": "input/clinical_raw.txt",
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "labels": {
+            "feature": "builtin",
+            "sample": {
+              "feature": 0
+            }
+          },
+          "args": {
+            "header": true,
+            "reader": "csv",
+            "sep": "\t"
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "proteins",
+        "kind": "source",
+        "title": "proteins",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "TxtReader",
+          "path": "input/proteomics_raw.txt",
+          "dims": [
+            "protein",
+            "sample"
+          ],
+          "labels": {
+            "protein": {
+              "sample": 0
+            },
+            "sample": "builtin"
+          },
+          "args": {
+            "header": true,
+            "reader": "csv",
+            "sep": "\t"
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "missing_1",
+        "kind": "operator",
+        "operator": "missing",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "缺失值过滤",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "threshold": 0.5,
+          "dim": "protein",
+          "output": "prot_filtered"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "impute_2",
+        "kind": "operator",
+        "operator": "impute",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "缺失值填补",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_scale": 1.0,
+          "dim": "protein",
+          "method": "min",
+          "output": "prot_imputed"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "normalize_3",
+        "kind": "operator",
+        "operator": "normalize",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "归一化",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "target_sum": 1000000.0,
+          "dim": "sample",
+          "method": "quantile",
+          "output": "prot_qn"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "log_transform_4",
+        "kind": "operator",
+        "operator": "log_transform",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "Log",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "base": 2,
+          "pseudocount": 1,
+          "output": "prot_log"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "transpose_5",
+        "kind": "operator",
+        "operator": "transpose",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "维度转置",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "order": [
+            "sample",
+            "protein"
+          ],
+          "output": "samples_by_protein"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "logistic_regression_6",
+        "kind": "operator",
+        "operator": "logistic_regression",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Logistic regression",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "sample_dim": "sample",
+          "feature_dim": "protein",
+          "label_dim": "feature",
+          "test_size": 0.25,
+          "cv_folds": 3,
+          "random_state": 42,
+          "scale": true,
+          "C": 100.0,
+          "penalty": "l2",
+          "class_weight": "balanced",
+          "output": "logistic",
+          "target_label": "Stage",
+          "valid_labels": [
+            "Stage I",
+            "Stage II",
+            "Stage III"
+          ]
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "random_forest_classifier_7",
+        "kind": "operator",
+        "operator": "random_forest_classifier",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Random Forest classifier",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "sample_dim": "sample",
+          "feature_dim": "protein",
+          "label_dim": "feature",
+          "test_size": 0.25,
+          "cv_folds": 3,
+          "random_state": 42,
+          "scale": true,
+          "n_estimators": 200,
+          "max_depth": null,
+          "class_weight": "balanced",
+          "output": "rf",
+          "target_label": "Stage",
+          "valid_labels": [
+            "Stage I",
+            "Stage II",
+            "Stage III"
+          ]
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "gradient_boosting_classifier_8",
+        "kind": "operator",
+        "operator": "gradient_boosting_classifier",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Gradient Boosting classifier",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "sample_dim": "sample",
+          "feature_dim": "protein",
+          "label_dim": "feature",
+          "test_size": 0.25,
+          "cv_folds": 3,
+          "random_state": 42,
+          "scale": true,
+          "n_estimators": 100,
+          "learning_rate": 0.1,
+          "max_depth": 3,
+          "output": "gb",
+          "target_label": "Stage",
+          "valid_labels": [
+            "Stage I",
+            "Stage II",
+            "Stage III"
+          ]
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "describe_9",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_10",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_11",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 640.0,
+          "y": 700.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "proteins",
+        "target": "missing_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "missing_1",
+        "target": "impute_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "impute_2",
+        "target": "normalize_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "normalize_3",
+        "target": "log_transform_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "log_transform_4",
+        "target": "transpose_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "transpose_5",
+        "target": "logistic_regression_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "clinical",
+        "target": "logistic_regression_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_8",
+        "source": "transpose_5",
+        "target": "random_forest_classifier_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "clinical",
+        "target": "random_forest_classifier_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_10",
+        "source": "transpose_5",
+        "target": "gradient_boosting_classifier_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_11",
+        "source": "clinical",
+        "target": "gradient_boosting_classifier_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_12",
+        "source": "logistic_regression_6",
+        "target": "describe_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_13",
+        "source": "random_forest_classifier_7",
+        "target": "describe_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_14",
+        "source": "gradient_boosting_classifier_8",
+        "target": "describe_11",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "b30ceccae7b1c23608e92e86d0eb87407c6faf51339721e72fd6126beac780b3"
+}

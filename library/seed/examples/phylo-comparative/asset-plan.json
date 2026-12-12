@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:phylo-comparative"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "7e3dc8b521baee8ef4a7e97a76929a3da9c829ce6e8e808ebb4cf1d93cce76d0",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

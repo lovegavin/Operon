@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:atac-peak-calling"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "d95a0b8d6a619d8b0f449162ed8e81f999dd76d808c4a63c802dc0e2cc1ee44b",
+  "created_at": "2026-12-11T03:03:55+00:00"
+}

@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:structure-rg-metagenome"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "8976d4b29c1ae984dd7e1cf21eb5b496471cf8a247163256d695fd254d240e10",
+  "created_at": "2026-12-11T03:03:59+00:00"
+}

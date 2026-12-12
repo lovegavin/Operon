@@ -1,14 +1,33 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "openfold_predict",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "openfold",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/aqlaboratory/openfold"
+        }
+      ],
+      "sources": [
+        {
+          "size": 374586533,
+          "type": "http",
+          "url": "https://hf-mirror.com/nz/OpenFold/resolve/main/finetuning_2.pt"
+        },
+        {
+          "size": 374586533,
+          "type": "http",
+          "url": "https://huggingface.co/nz/OpenFold/resolve/main/finetuning_2.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "607183d48b3d"
+    }
+  ],
   "environment": {
     "name": "openfold",
     "python": "3.11",
@@ -28,6 +47,13 @@
     ],
     "weights": []
   },
-  "plan_id": "913acd8538eb265967e31c68a93ab65fc3cc24de4bb92aa3a46852edc9adc508",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "2e858c38bd5477dcf0938def63f9a031f8f6e03300e84f2895ce9f39f6e6d4dd",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "openfold_predict",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "hic-pairs",
+  "title": "Hi-C from PAIRS",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:hic_pairs",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "baf201bbf22606754dad3aa4cc7d8fd9c0c6a4bd4b997905690476c1ee2fdc86",
+  "plan_id": "c9f695d9ea225f760a56ab2d61e582c0500eb9eeb52eed305c2ecb5999bcf341",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 4,
+  "node_count": 6,
+  "edge_count": 5,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-hic",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

@@ -47,7 +47,7 @@ def require_current_state(value):
     if value.get("package_protocol_version") != PROTOCOL_VERSION:
         raise ValueError("This library uses an older protocol. Close Studio and run `operon migrate --profile-dir <profile> --apply`; old wheels must be rebuilt for v3.")
     if "bundled_seen" not in value:
-        raise ValueError("Incomplete protocol v3 library: missing bundled_seen receipt")
+        raise ValueError("incomplete legacy library: missing bundled_seen receipt")
     if any(d.get("protocol_version") != PROTOCOL_VERSION for d in value.get("descriptors", [])):
         raise ValueError("Library contains old descriptors; migrate it before loading")
 
@@ -334,8 +334,12 @@ class PluginManager:
         if cache is not None and cache[0] == state.get("generation") and cache[1] is catalog:
             return cache[2]
         value = {**catalog, "operators": [], "readers": []}
+        versions = {package["name"]: package.get("version") for package in state.get("packages", [])}
         for descriptor in active_descriptors(state):
-            value["operators" if descriptor["kind"] == "operator" else "readers"].append(catalog_entry(descriptor))
+            entry = catalog_entry(descriptor)
+            entry["library"] = descriptor.get("distribution")
+            entry["library_version"] = versions.get(descriptor.get("distribution"))
+            value["operators" if descriptor["kind"] == "operator" else "readers"].append(entry)
         value["plugin_generation"] = state["generation"]
         # Keep a strong reference to the catalog object: identity is the cache
         # key, so the entry must not survive long enough for its id() to be

@@ -5,7 +5,432 @@
   },
   "platform": "any",
   "manifest": null,
-  "entries": [],
+  "entries": [
+    {
+      "id": "alphafold2",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar"
+        },
+        {
+          "size": 87723921386,
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/uniref/uniref90/uniref90.fasta.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://wwwuser.gwdg.de/~compbiol/uniclust/2023_02/UniRef30_2023_02_hhsuite.tar.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://storage.googleapis.com/alphafold-databases/reduced_dbs/bfd-first_non_consensus_sequences.fasta.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/metagenomics/peptide_database/2022_05/mgy_clusters.fa.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://wwwuser.gwdg.de/~compbiol/data/hhsuite/databases/hhsuite_dbs/pdb70_from_mmcif_latest.tar.gz"
+        },
+        {
+          "size": 284922899,
+          "type": "http",
+          "url": "https://files.wwpdb.org/pub/pdb/derived_data/pdb_seqres.txt.gz"
+        },
+        {
+          "size": 284812502,
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.fasta.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "af0a17b840d8"
+    },
+    {
+      "id": "alphafold2_code",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://github.com/google-deepmind/alphafold"
+        }
+      ],
+      "unpack": "none",
+      "version": "33dc2c21e9fb"
+    },
+    {
+      "id": "amrfinder",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 4732322,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/AMRProt.fa"
+        },
+        {
+          "size": 109693661,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/AMR.LIB"
+        },
+        {
+          "size": 207256,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/AMRProt-mutation.tsv"
+        },
+        {
+          "size": 11229150,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/AMR_CDS.fa"
+        },
+        {
+          "size": 13,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/version.txt"
+        }
+      ],
+      "unpack": "none",
+      "version": "a1ba41cf6f29"
+    },
+    {
+      "id": "antifold",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 566838063,
+          "type": "http",
+          "url": "https://opig.stats.ox.ac.uk/data/downloads/AntiFold/models/model.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "c90edc6879cc"
+    },
+    {
+      "id": "antismash",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "sha256": "4a83153df89ae754533ad7701c7407fc5d4b50fd09fae3654e52cc14e43aa202",
+          "size": 28300,
+          "type": "http",
+          "url": "https://dl.secondarymetabolites.org/releases/mite/mite_1.3.tar.xz"
+        },
+        {
+          "type": "http",
+          "url": "https://dl.secondarymetabolites.org/releases/resfams/Resfams.hmm.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://dl.secondarymetabolites.org/releases/tigrfam/TIGRFam.hmm.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "51449414b9bd"
+    },
+    {
+      "id": "boltz",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 345859128,
+          "type": "http",
+          "url": "https://hf-mirror.com/boltz-community/boltz-1/resolve/main/ccd.pkl"
+        },
+        {
+          "size": 345859128,
+          "type": "http",
+          "url": "https://huggingface.co/boltz-community/boltz-1/resolve/main/ccd.pkl"
+        },
+        {
+          "size": 3595352714,
+          "type": "http",
+          "url": "https://hf-mirror.com/boltz-community/boltz-1/resolve/main/boltz1_conf.ckpt"
+        },
+        {
+          "size": 3595352714,
+          "type": "http",
+          "url": "https://huggingface.co/boltz-community/boltz-1/resolve/main/boltz1_conf.ckpt"
+        }
+      ],
+      "unpack": "none",
+      "version": "28a53fd57850"
+    },
+    {
+      "id": "ccd",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 527378519,
+          "type": "http",
+          "url": "https://files.wwpdb.org/pub/pdb/data/monomers/components.cif"
+        }
+      ],
+      "unpack": "none",
+      "version": "fa326f11e74a"
+    },
+    {
+      "id": "colabfold",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/sokrypton/ColabFold"
+        }
+      ],
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://github.com/sokrypton/ColabFold"
+        }
+      ],
+      "unpack": "none",
+      "version": "3156d69df1d0"
+    },
+    {
+      "id": "colabfold_msa",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 102918187842,
+          "type": "http",
+          "url": "https://opendata.mmseqs.org/colabfold/uniref30_2302.tar.gz"
+        },
+        {
+          "size": 117965643010,
+          "type": "http",
+          "url": "https://opendata.mmseqs.org/colabfold/colabfold_envdb_202108.tar.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "b623711c391b"
+    },
+    {
+      "id": "esm2",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 30099493,
+          "type": "http",
+          "url": "https://dl.fbaipublicfiles.com/fair-esm/models/esm2_t6_8M_UR50D.pt"
+        },
+        {
+          "size": 1511,
+          "type": "http",
+          "url": "https://dl.fbaipublicfiles.com/fair-esm/regression/esm2_t6_8M_UR50D-contact-regression.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "27771f58c899"
+    },
+    {
+      "id": "esmfold",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 2771653574,
+          "type": "http",
+          "url": "https://dl.fbaipublicfiles.com/fair-esm/models/esmfold_3B_v1.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "73ff98cbeabb"
+    },
+    {
+      "id": "ligandmpnn",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/dauparas/LigandMPNN"
+        }
+      ],
+      "sources": [
+        {
+          "size": 10541943,
+          "type": "http",
+          "url": "https://files.ipd.uw.edu/pub/ligandmpnn/ligandmpnn_v_32_010_25.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "a76cbf53f0f3"
+    },
+    {
+      "id": "openfold",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/aqlaboratory/openfold"
+        }
+      ],
+      "sources": [
+        {
+          "size": 374586533,
+          "type": "http",
+          "url": "https://hf-mirror.com/nz/OpenFold/resolve/main/finetuning_2.pt"
+        },
+        {
+          "size": 374586533,
+          "type": "http",
+          "url": "https://huggingface.co/nz/OpenFold/resolve/main/finetuning_2.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "607183d48b3d"
+    },
+    {
+      "id": "pfam",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "40e769cf78f2"
+    },
+    {
+      "id": "prodigal",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/hyattpd/Prodigal"
+        }
+      ],
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://github.com/hyattpd/Prodigal"
+        }
+      ],
+      "unpack": "none",
+      "version": "529b40aa28bb"
+    },
+    {
+      "id": "proteinmpnn",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://ghproxy.net/https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt"
+        },
+        {
+          "type": "http",
+          "url": "https://cdn.jsdelivr.net/gh/dauparas/ProteinMPNN@main/vanilla_model_weights/v_48_020.pt"
+        },
+        {
+          "type": "http",
+          "url": "https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt"
+        },
+        {
+          "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
+          "size": 29312,
+          "type": "http",
+          "url": "https://ghproxy.net/https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/protein_mpnn_run.py"
+        },
+        {
+          "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
+          "size": 29312,
+          "type": "http",
+          "url": "https://cdn.jsdelivr.net/gh/dauparas/ProteinMPNN@main/protein_mpnn_run.py"
+        },
+        {
+          "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
+          "size": 29312,
+          "type": "http",
+          "url": "https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/protein_mpnn_run.py"
+        }
+      ],
+      "unpack": "none",
+      "version": "78bc9577a363"
+    },
+    {
+      "id": "rfam",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 45753387,
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/Rfam/15.1/Rfam.cm.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "5779bfb42a53"
+    },
+    {
+      "id": "rfdiffusion",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/RosettaCommons/RFdiffusion"
+        }
+      ],
+      "sources": [
+        {
+          "size": 483616107,
+          "type": "http",
+          "url": "https://files.ipd.uw.edu/pub/RFdiffusion/6f5902ac237024bdd0c176cb93063dc4/Base_ckpt.pt"
+        },
+        {
+          "size": 483380617,
+          "type": "http",
+          "url": "https://files.ipd.uw.edu/pub/RFdiffusion/f572d396fae9206628714fb2ce00f72e/Complex_beta_ckpt.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "89f44840bef4"
+    },
+    {
+      "id": "vina",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 4089576,
+          "type": "http",
+          "url": "https://github.com/ccsb-scripps/AutoDock-Vina/releases/download/v1.2.5/vina_1.2.5_linux_x86_64"
+        }
+      ],
+      "unpack": "none",
+      "version": "aed76f4a5102"
+    },
+    {
+      "id": "weights-model-2052170b",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://opig.stats.ox.ac.uk/data/downloads/AntiFold/models/model.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "1.0.0"
+    }
+  ],
   "bytes_total": 0,
   "operators": {
     "acf": [],
@@ -27,12 +452,23 @@
     "alignment_coverage": [],
     "alignment_insert_size": [],
     "allele_specific_methylation": [],
-    "alphafold2_batch_predict": [],
-    "alphafold2_msa_search": [],
-    "alphafold2_predict": [],
-    "alphafold2_rank_models": [],
+    "alphafold2_batch_predict": [
+      "alphafold2@any@af0a17b840d8"
+    ],
+    "alphafold2_msa_search": [
+      "alphafold2@any@af0a17b840d8"
+    ],
+    "alphafold2_predict": [
+      "alphafold2@any@af0a17b840d8",
+      "alphafold2_code@any@33dc2c21e9fb"
+    ],
+    "alphafold2_rank_models": [
+      "alphafold2@any@af0a17b840d8"
+    ],
     "alternative_polyadenylation": [],
-    "amrfinder_plus": [],
+    "amrfinder_plus": [
+      "amrfinder@any@a1ba41cf6f29"
+    ],
     "analyze_contacts": [],
     "ancom_bc": [],
     "anderson_darling": [],
@@ -53,13 +489,25 @@
     "antibody_cdr_length_profile": [],
     "antibody_cdr_motifs": [],
     "antibody_cdr_physchem": [],
-    "antibody_cdr_redesign": [],
+    "antibody_cdr_redesign": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
     "antibody_developability": [],
     "antibody_numbering_imgt": [],
     "antibody_numbering_kabat": [],
-    "antifold_design": [],
-    "antifold_score": [],
-    "antismash_bgc": [],
+    "antifold_design": [
+      "antifold@any@c90edc6879cc",
+      "weights-model-2052170b@any@1.0.0"
+    ],
+    "antifold_score": [
+      "antifold@any@c90edc6879cc",
+      "weights-model-2052170b@any@1.0.0"
+    ],
+    "antismash_bgc": [
+      "antismash@any@51449414b9bd",
+      "pfam@any@40e769cf78f2",
+      "prodigal@any@529b40aa28bb"
+    ],
     "approx_entropy": [],
     "arch_lm": [],
     "arch_test": [],
@@ -104,9 +552,15 @@
     "birch": [],
     "bisulfite_conversion_rate": [],
     "bland_altman": [],
-    "boltz_affinity_summary": [],
-    "boltz_complex_confidence": [],
-    "boltz_predict": [],
+    "boltz_affinity_summary": [
+      "boltz@any@28a53fd57850"
+    ],
+    "boltz_complex_confidence": [
+      "boltz@any@28a53fd57850"
+    ],
+    "boltz_predict": [
+      "boltz@any@28a53fd57850"
+    ],
     "bonett_seier": [],
     "bonferroni": [],
     "bootstrap_ci": [],
@@ -165,7 +619,11 @@
     "cohens_d": [],
     "cohens_h": [],
     "cohens_kappa": [],
-    "colabfold_predict": [],
+    "colabfold_predict": [
+      "alphafold2@any@af0a17b840d8",
+      "colabfold@any@3156d69df1d0",
+      "colabfold_msa@any@b623711c391b"
+    ],
     "combat": [],
     "compare_groups": [],
     "complement_nb_classifier": [],
@@ -251,7 +709,9 @@
     "epitope_conservation": [],
     "esm3_embedding": [],
     "esm3_fold": [],
-    "esm3_inverse_folding": [],
+    "esm3_inverse_folding": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
     "esm3_sasa_prediction": [],
     "esm3_secondary_structure": [],
     "esm3_sequence_generation": [],
@@ -279,7 +739,9 @@
     "esm_masked_marginal": [],
     "esm_pseudo_likelihood": [],
     "esm_variant_effect": [],
-    "esmfold_predict": [],
+    "esmfold_predict": [
+      "esmfold@any@73ff98cbeabb"
+    ],
     "eta_squared": [],
     "event_study": [],
     "ewma_chart": [],
@@ -391,7 +853,9 @@
     "hierarchical_clustering": [],
     "histogram": [],
     "hmm_baum_welch": [],
-    "hmmer_domains": [],
+    "hmmer_domains": [
+      "pfam@any@40e769cf78f2"
+    ],
     "holm_adjust": [],
     "homogeneity_completeness_v_measure": [],
     "hosmer_lemeshow": [],
@@ -485,12 +949,22 @@
     "ligand_molecular_formula": [],
     "ligand_nitrogen_rule": [],
     "ligand_pdbqt_flexible": [],
-    "ligand_pdbqt_prepare": [],
+    "ligand_pdbqt_prepare": [
+      "vina@any@aed76f4a5102"
+    ],
     "ligand_rgroup_decomposition": [],
-    "ligandmpnn_active_site_design": [],
-    "ligandmpnn_design": [],
-    "ligandmpnn_score": [],
-    "ligandmpnn_side_chain_packing": [],
+    "ligandmpnn_active_site_design": [
+      "ligandmpnn@any@a76cbf53f0f3"
+    ],
+    "ligandmpnn_design": [
+      "ligandmpnn@any@a76cbf53f0f3"
+    ],
+    "ligandmpnn_score": [
+      "ligandmpnn@any@a76cbf53f0f3"
+    ],
+    "ligandmpnn_side_chain_packing": [
+      "ligandmpnn@any@a76cbf53f0f3"
+    ],
     "lightgbm_classifier": [],
     "lillie_test": [],
     "lilliefors_test": [],
@@ -591,11 +1065,17 @@
     "normaltest": [],
     "nucleosome_positioning": [],
     "nucleotide_diversity": [],
-    "nucleotide_transformer_embedding": [],
-    "nucleotide_transformer_variant_effect": [],
+    "nucleotide_transformer_embedding": [
+      "esm2@any@27771f58c899"
+    ],
+    "nucleotide_transformer_variant_effect": [
+      "esm2@any@27771f58c899"
+    ],
     "numeric_gini_coefficient": [],
     "odds_ratio": [],
-    "openfold_predict": [],
+    "openfold_predict": [
+      "openfold@any@607183d48b3d"
+    ],
     "optics": [],
     "ora": [],
     "order_axis": [],
@@ -649,7 +1129,9 @@
     "permanova": [],
     "permutation_test": [],
     "pettitt_test": [],
-    "pfam_architecture": [],
+    "pfam_architecture": [
+      "pfam@any@40e769cf78f2"
+    ],
     "phillips_perron": [],
     "phylo_ancestral": [],
     "phylo_bootstrap": [],
@@ -681,7 +1163,9 @@
     "prioritize": [],
     "probit_regression": [],
     "procrustes": [],
-    "prodigal_genes": [],
+    "prodigal_genes": [
+      "prodigal@any@529b40aa28bb"
+    ],
     "propensity_score": [],
     "propensity_score_matching": [],
     "proportion_ci": [],
@@ -703,31 +1187,81 @@
     "protein_properties": [],
     "protein_pts1_signal": [],
     "protein_rollup": [],
-    "proteinmpnn_bias_matrix": [],
-    "proteinmpnn_bias_scan": [],
-    "proteinmpnn_design": [],
-    "proteinmpnn_design_cluster": [],
-    "proteinmpnn_design_diversity": [],
-    "proteinmpnn_design_profile": [],
-    "proteinmpnn_ensemble_score": [],
-    "proteinmpnn_hotspot_masked_design": [],
-    "proteinmpnn_interface_design": [],
-    "proteinmpnn_interface_redesign": [],
-    "proteinmpnn_interface_scan": [],
-    "proteinmpnn_interface_temperature_scan": [],
-    "proteinmpnn_masked_design": [],
-    "proteinmpnn_masked_interface_design": [],
-    "proteinmpnn_masked_interface_score": [],
-    "proteinmpnn_multi_model_consensus": [],
-    "proteinmpnn_native_recovery_scan": [],
-    "proteinmpnn_noise_robustness": [],
-    "proteinmpnn_omit_design": [],
-    "proteinmpnn_perplexity": [],
-    "proteinmpnn_position_entropy": [],
-    "proteinmpnn_probability_profile": [],
-    "proteinmpnn_score": [],
-    "proteinmpnn_temperature_ladder": [],
-    "proteinmpnn_tied_design": [],
+    "proteinmpnn_bias_matrix": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_bias_scan": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_design": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_design_cluster": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_design_diversity": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_design_profile": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_ensemble_score": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_hotspot_masked_design": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_interface_design": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_interface_redesign": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_interface_scan": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_interface_temperature_scan": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_masked_design": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_masked_interface_design": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_masked_interface_score": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_multi_model_consensus": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_native_recovery_scan": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_noise_robustness": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_omit_design": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_perplexity": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_position_entropy": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_probability_profile": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_score": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_temperature_ladder": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
+    "proteinmpnn_tied_design": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
     "proteomics_ibaq": [],
     "prs": [],
     "prs_af_filter": [],
@@ -805,8 +1339,12 @@
     "restriction_sites": [],
     "result_report": [],
     "reverse_complement": [],
-    "rfam_scan": [],
-    "rfdiffusion_design": [],
+    "rfam_scan": [
+      "rfam@any@5779bfb42a53"
+    ],
+    "rfdiffusion_design": [
+      "rfdiffusion@any@89f44840bef4"
+    ],
     "ridge_regression": [],
     "risk_ratio": [],
     "rmst": [],
@@ -927,7 +1465,9 @@
     "structure_disulfide_bonds": [],
     "structure_dockq": [],
     "structure_domain_boundary": [],
-    "structure_dssp_segments": [],
+    "structure_dssp_segments": [
+      "ccd@any@fa326f11e74a"
+    ],
     "structure_extract_chain": [],
     "structure_glycosylation_sites": [],
     "structure_gnm_flexibility": [],
@@ -936,7 +1476,9 @@
     "structure_helix_bend": [],
     "structure_helix_geometry": [],
     "structure_helix_helix_angle": [],
-    "structure_interface_core": [],
+    "structure_interface_core": [
+      "proteinmpnn@any@78bc9577a363"
+    ],
     "structure_interface_residue_energy": [],
     "structure_lddt": [],
     "structure_ligand_burial": [],
@@ -974,7 +1516,9 @@
     "structure_packing_density": [],
     "structure_pae_summary": [],
     "structure_paratope_predict": [],
-    "structure_pdbqt_flexible_receptor": [],
+    "structure_pdbqt_flexible_receptor": [
+      "vina@any@aed76f4a5102"
+    ],
     "structure_phi_psi": [],
     "structure_plddt_profile": [],
     "structure_pocket_detect": [],
@@ -1062,11 +1606,21 @@
     "vhh_humanization_mutations": [],
     "vhh_humanization_score": [],
     "vif": [],
-    "vina_dock": [],
-    "vina_dock_batch": [],
-    "vina_dock_python": [],
-    "vina_pose_cluster": [],
-    "vina_pose_rmsd": [],
+    "vina_dock": [
+      "vina@any@aed76f4a5102"
+    ],
+    "vina_dock_batch": [
+      "vina@any@aed76f4a5102"
+    ],
+    "vina_dock_python": [
+      "vina@any@aed76f4a5102"
+    ],
+    "vina_pose_cluster": [
+      "vina@any@aed76f4a5102"
+    ],
+    "vina_pose_rmsd": [
+      "vina@any@aed76f4a5102"
+    ],
     "violin": [],
     "volcano": [],
     "von_neumann": [],
@@ -49063,6 +49617,6 @@
       "weights": []
     }
   },
-  "plan_id": "6f65f03441304e26c5e0ba479ad795b516ce5215052b991ebfb4a6d1191a5794",
-  "created_at": "2026-12-10T21:18:54Z"
+  "plan_id": "0387accd56004ad1058aee3fec674b78702f87c3a5ce2228b7ae47eb1ec5c1fc",
+  "created_at": "2026-12-11T02:52:51Z"
 }

@@ -48,6 +48,19 @@ class LegacyLibrary(ValueError):
     """Raised when an archive cannot be installed with the 5.0.0 contract."""
 
 
+class LibraryFormatError(ValueError):
+    """A library import used a container the product no longer accepts.
+
+    ``code`` is the stable machine-readable reason surfaced by HTTP adapters:
+    ``wheel_required`` for legacy ZIP bundles, ``library_format_unsupported``
+    for any other non-wheel file.
+    """
+
+    def __init__(self, message: str, *, code: str = "wheel_required") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class LibraryConflict(ValueError):
     """Raised when a new library overlaps an installed one.
 
@@ -889,7 +902,8 @@ def _ensure_shared_dependencies(descriptors: list[dict]) -> dict:
 
 def _result(document: dict, *, label: str, libraries: list[str],
             installed: bool, idempotent: bool,
-            shared_dependencies: dict | None = None) -> dict:
+            shared_dependencies: dict | None = None,
+            asset_plan: dict | None = None) -> dict:
     descriptors = sum(len(package["entry_points"]) for package in document["packages"])
     result = {
         "library": label,
@@ -902,7 +916,195 @@ def _result(document: dict, *, label: str, libraries: list[str],
     }
     if shared_dependencies is not None:
         result["shared_dependencies"] = shared_dependencies
+    if asset_plan is not None:
+        result["asset_plan"] = asset_plan
     return result
+
+
+def complete_bundle_document(path) -> dict | None:
+    """Return the manifest of a complete protocol 4 bundle, else ``None``.
+
+    ``operon.library_bundle`` (and ``operon_library_builder``) produce complete
+    bundles: a verified ``library.json`` manifest, rebuilt provider wheels under
+    ``packages/`` and the matching ``sources/`` tree.  They are the current
+    library format and must not be routed through the 5.0.0 named-branch archive
+    contract, which carries per-branch ``wheels/`` plus ``SHA256SUMS`` instead.
+    """
+    try:
+        with ZipFile(path) as archive:
+            if "library.json" not in archive.namelist():
+                return None
+            raw = archive.read("library.json")
+    except (OSError, BadZipFile, KeyError):
+        return None
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    if document.get("format") != LIBRARY_FORMAT:
+        return None
+    if document.get("protocol_version") != PROTOCOL_VERSION:
+        return None
+    if "library_version" in document or "entry_points" in document:
+        return None
+    packages = document.get("packages")
+    if not isinstance(packages, list) or not packages:
+        return None
+    if not all(isinstance(package, dict) and package.get("name") and package.get("file")
+               for package in packages):
+        return None
+    return document
+
+
+def _complete_label(name: str | None, version: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", str(name or "main").strip().lower()).strip("-") or "main"
+    label = f"{slug[:56]}-v{version}"
+    if not LABEL.fullmatch(label):
+        raise _invalid(f"Invalid library label {label!r}.")
+    return label
+
+
+def _inject_asset_plan(manager, source: Path) -> dict | None:
+    """Publish the bundle's union asset plan into the installation's data dir."""
+
+    from operon.assets.inject import inject_shared_assets
+
+    receipt = inject_shared_assets(Path(manager.directory), source)
+    return receipt if receipt.get("injected") else None
+
+
+def _install_complete_bundle(manager, source: Path, document: dict, *, digest: str,
+                             name: str | None, replace: bool,
+                             inject_assets: bool = True,
+                             library: bool = False) -> dict:
+    """Install a complete bundle and file it as a named, removable library."""
+    from operon.library_bundle import install_bundle
+
+    version = str(document.get("version") or "").strip()
+    try:
+        Version(version)
+    except InvalidVersion as error:
+        raise _invalid(f"Invalid library version {version!r}.") from error
+    label = _complete_label(name, version)
+    library_name = label.rsplit("-v", 1)[0]
+    try:
+        install_bundle(manager, source, replace=replace, library=library)
+    except LegacyLibrary:
+        raise
+    except ValueError as error:
+        raise _invalid(str(error)) from error
+    asset_plan = _inject_asset_plan(manager, source) if inject_assets else None
+    with manager.lock:
+        current = manager.state()
+        libraries = _libraries(current)
+        record_packages = [
+            {
+                "name": package["name"],
+                "version": package.get("version") or version,
+                "code_sha": "",
+                "wheel_sha256": "",
+                "entry_points": {},
+            }
+            for package in document["packages"]
+        ]
+        package_names = [canonicalize_name(package["name"]) for package in record_packages]
+        wanted = set(package_names)
+        descriptors = [
+            descriptor for descriptor in current.get("descriptors", [])
+            if canonicalize_name(descriptor.get("distribution") or "") in wanted
+        ]
+        identifiers = sorted({
+            str(descriptor["id"]) for descriptor in descriptors
+            if descriptor.get("kind") in {"operator", "reader"}
+        })
+        modules = sorted({
+            str(module) for descriptor in descriptors
+            for module in (descriptor.get("modules") or [])
+        })
+        by_package = {canonicalize_name(package["name"]): package for package in record_packages}
+        for descriptor in descriptors:
+            owner = by_package.get(canonicalize_name(descriptor.get("distribution") or ""))
+            if owner is not None:
+                owner["entry_points"][str(descriptor["id"])] = str(
+                    descriptor.get("entry_point") or descriptor["id"])
+        record = {"library_version": version, "packages": record_packages}
+        previous = libraries.get(label) or {}
+        if previous.get("sha256") == digest and previous.get("library_version") == version:
+            return _result(record, label=label, libraries=sorted(libraries),
+                           installed=False, idempotent=True, asset_plan=asset_plan)
+        entry = _entry(record, digest, label, library_name, package_names,
+                       modules, identifiers, None)
+        libraries[label] = entry
+        current["libraries"] = libraries
+        current["library_release"] = _release(
+            record, digest, name=label, library_name=library_name,
+            installed_at=entry["installed_at"],
+        )
+        _annotate_libraries(current)
+        manager._publish(current)
+        _write_library_manifest(manager, label, record)
+        _write_operator_metadata(manager, current)
+        return _result(record, label=label, libraries=sorted(libraries),
+                       installed=True, idempotent=False, asset_plan=asset_plan)
+
+
+def _install_library_wheel(manager, source: Path, *, name: str | None,
+                          replace: bool) -> dict:
+    """Install one ``operon.library.wheel`` archive through the bundle pipeline.
+
+    The wheel is a transport, not a second installer: its verified payload is
+    extracted to staging, rebuilt into the existing complete-bundle contract and
+    then registered exactly like any other library branch.  Asset-plan injection
+    is deliberately left to the asset-plan work stream.
+    """
+    from operon.library_bundle import build_bundle
+    from operon.library_wheel import extract_library_wheel, inspect_library_wheel
+
+    metadata = inspect_library_wheel(source)
+    digest = _file_sha256(source)
+    staging = Path(manager.directory) / "staging"
+    staging.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="library-wheel-", dir=staging) as temporary:
+        temporary = Path(temporary)
+        extracted = extract_library_wheel(source, temporary / "incoming")
+        payload = Path(extracted["payload"])
+        # Empty source directories cannot travel in a wheel; materialise them
+        # because the source-tree contract addresses both kinds by fixed path.
+        for relative in ("src/task/step/steps", "src/reader/readers"):
+            (payload / "sources" / relative).mkdir(parents=True, exist_ok=True)
+        built = build_bundle(payload / "sources", temporary / "bundle", metadata["version"])
+        with ZipFile(built["bundle"]) as archive:
+            document = json.loads(archive.read("library.json").decode("utf-8"))
+        result = _install_complete_bundle(
+            manager, Path(built["bundle"]), document, digest=digest,
+            name=str(metadata.get("name") or name or "main"),
+            replace=replace, inject_assets=False, library=True,
+        )
+        # The wheel is the publication unit for operators, so it must carry and
+        # register the asset plans it ships.  Publish the union plan built from
+        # the extracted source tree; the wheel itself is never read back.
+        try:
+            from operon.assets.plan import build_library_plan, publish_plan
+
+            plan = build_library_plan(payload / "sources")
+            origin = {
+                "kind": "library",
+                "name": str(metadata.get("name") or name or "main"),
+                "library_version": str(metadata.get("version") or ""),
+            }
+            target = publish_plan(Path(manager.directory), plan, origin=origin)
+            result["asset_plan"] = {
+                "injected": True,
+                "plan_id": plan["plan_id"],
+                "path": str(target),
+                "operators": len(plan.get("operators") or {}),
+                "entries": len(plan.get("entries") or ()),
+            }
+        except Exception as error:  # noqa: BLE001 - a warning must not fail install
+            result["asset_plan"] = {"injected": False, "error": str(error)}
+        return result
 
 
 def install_library(manager, path, *, name: str | None = None,
@@ -915,8 +1117,27 @@ def install_library(manager, path, *, name: str | None = None,
     and top-level modules must be globally unique.
     """
     source = Path(filesystem_path(path))
+    from operon.library_wheel import is_library_wheel
+    if is_library_wheel(source):
+        return _install_library_wheel(manager, source, name=name, replace=replace)
+    if source.is_file():
+        if source.name.lower().endswith(".zip"):
+            raise LibraryFormatError(
+                f"{source.name}: library ZIP bundles are no longer supported; package the "
+                "library (or one operator) as a .whl and import that wheel instead",
+                code="wheel_required",
+            )
+        raise LibraryFormatError(
+            f"{source.name}: library imports accept .whl wheels only",
+            code="library_format_unsupported",
+        )
     digest = _file_sha256(source)
     with manager.lock:
+        complete = complete_bundle_document(source)
+        if complete is not None:
+            return _install_complete_bundle(
+                manager, source, complete, digest=digest, name=name, replace=replace,
+            )
         inspected = inspect_library(source)
         try:
             document = inspected["manifest"]
@@ -940,15 +1161,6 @@ def install_library(manager, path, *, name: str | None = None,
             if conflicts:
                 raise LibraryConflict(conflicts)
             previous = libraries.get(label) or {}
-            superseded = sorted(
-                other for other, record in libraries.items()
-                if other != label and record.get("library_name", "main") == library_name
-            )
-            if superseded:
-                libraries = {
-                    other: record for other, record in libraries.items()
-                    if other not in superseded
-                }
             _merged_environments(manager, label, environment_values)
             archive = _store_library_archive(manager, source, label, digest)
             entry = _entry(document, digest, label, library_name, package_names,
@@ -967,7 +1179,6 @@ def install_library(manager, path, *, name: str | None = None,
                 _compose_environments(manager, keep=(label,))
                 manager._publish(current)
                 _write_operator_metadata(manager, current)
-                _remove_library_dirs(manager, superseded)
                 shared = _ensure_shared_dependencies(current.get("descriptors", []))
                 return _result(document, label=label, libraries=sorted(libraries),
                                installed=False, idempotent=True,
@@ -1019,7 +1230,6 @@ def install_library(manager, path, *, name: str | None = None,
             _compose_environments(manager, keep=(label,))
             manager._publish(state)
             _write_operator_metadata(manager, state)
-            _remove_library_dirs(manager, superseded)
             shared = _ensure_shared_dependencies(state.get("descriptors", []))
             return _result(document, label=label, libraries=sorted(libraries),
                            installed=True, idempotent=False,

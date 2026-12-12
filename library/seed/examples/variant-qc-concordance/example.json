@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "variant-qc-concordance",
+  "title": "Variant QC and concordance",
+  "description": "Exercises `vcf_stats`, `vcf_filter`, `vcf_concordance` and `vcf_relatedness` on public variant calls and exports every result, including the filtered VCF as a native file.",
+  "tags": [],
+  "version": 1,
+  "source": "route:variant_qc_concordance",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "3558d4da4decdb185e3755f3baa3369fbb31ba02a11f1d71b5a3d58ba75931eb",
+  "plan_id": "0f79402b31621e62f74f1c15b2aa5a7ca519af66c6ba93c2f243a4926d73a1b6",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:59+00:00",
+  "operator_count": 5,
+  "node_count": 10,
+  "edge_count": 9,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

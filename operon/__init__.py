@@ -26,14 +26,26 @@ def read_declared_version(pyproject: Path) -> str | None:
     return match.group(1) if match else None
 
 
+_VERSION_FILE_NAME = "_version.txt"
+
+
 def _version() -> str:
     declared = read_declared_version(Path(__file__).resolve().parent.parent / "pyproject.toml")
     if declared:
         return declared
+    bundled = Path(__file__).with_name(_VERSION_FILE_NAME)
     try:
-        return metadata.version("operon-studio")
-    except metadata.PackageNotFoundError:
-        return _UNKNOWN_VERSION
+        version = bundled.read_text(encoding="utf-8").strip()
+    except OSError:
+        version = ""
+    if version:
+        return version
+    for distribution in ("operon-studio", "operon"):
+        try:
+            return metadata.version(distribution)
+        except metadata.PackageNotFoundError:
+            continue
+    return _UNKNOWN_VERSION
 
 
 __version__ = _version()

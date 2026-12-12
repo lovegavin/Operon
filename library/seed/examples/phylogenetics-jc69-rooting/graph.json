@@ -1,0 +1,204 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "JC69 likelihood and outgroup rooting",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/phylogenetics_jc69_rooting",
+    "nodes": [
+      {
+        "id": "aln",
+        "kind": "source",
+        "title": "aln",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/aln.csv",
+          "dims": [
+            "taxon",
+            "site"
+          ],
+          "labels": {
+            "site": "builtin",
+            "taxon": {
+              "site": 0
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "tree",
+        "kind": "source",
+        "title": "tree",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/tree.csv",
+          "dims": [
+            "row",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "row": {
+              "field": 0
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "phylogenetics_jc69_likelihood_1",
+        "kind": "operator",
+        "operator": "phylogenetics_jc69_likelihood",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "JC69 tree likelihood",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "tree_dim": "row",
+          "field_dim": "field",
+          "taxon_dim": "taxon",
+          "site_dim": "site",
+          "output": "jc69"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "jc69",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "tree_outgroup_root_3",
+        "kind": "operator",
+        "operator": "tree_outgroup_root",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Outgroup rooting",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "row_dim": "row",
+          "field_dim": "field",
+          "outgroup": "A",
+          "output": "rooted"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "rooted",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_2"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "tree",
+        "target": "phylogenetics_jc69_likelihood_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "aln",
+        "target": "phylogenetics_jc69_likelihood_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_3",
+        "source": "phylogenetics_jc69_likelihood_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "tree",
+        "target": "tree_outgroup_root_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "tree_outgroup_root_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {
+      "format": "operon.task",
+      "version": 1
+    },
+    "plugin_lock": {}
+  },
+  "graph_sha256": "df8a40ca7a43a3dd68d41793b6b9ac7f43f60c144e94adf1d30025ccc65d267e"
+}

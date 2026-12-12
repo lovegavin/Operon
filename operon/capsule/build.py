@@ -32,6 +32,15 @@ def _write_bytes(path: Path, data: bytes) -> None:
 
 
 def _write_slice(base: Path, mapping: dict) -> None:
+    from .paths import check_collisions
+
+    try:
+        check_collisions(list(mapping))
+    except CapsuleError as error:
+        raise CapsuleError(
+            CAPSULE_MANIFEST_INVALID,
+            f"{base.name}: file names collide ({error})",
+        ) from error
     for relative, data in sorted(mapping.items()):
         validate_relative(relative)
         _write_bytes(base / relative, data)
@@ -76,7 +85,8 @@ def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dic
                   created_by: str, tool_version: str,
                   created_at: str | None = None,
                   capsules_root: str | None = None, archive_sha256: str = "",
-                  trust: str = "built-local", slot_abi: int = 1) -> dict:
+                  trust: str = "built-local", slot_abi: int = 1,
+                  asset_plan: dict | None = None) -> dict:
     """Materialise a plan tree and return ``{capsule_id, plan_sha256, identity?}``.
 
     ``operators`` maps package name to ``{relative_path: bytes}``; ``params`` maps step
@@ -104,6 +114,8 @@ def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dic
         _write_slice(base, mapping)
         params_digests[step_id] = subtree_digest(str(base))
 
+    # CAPSULE-MANIFEST-v1 keeps ``inputs/`` as original files only; the file list
+    # and hashes live in the manifest instead of a second JSON index beside them.
     inputs_manifest = {}
     for node, mapping in inputs.items():
         base = destination / "inputs" / node
@@ -112,12 +124,14 @@ def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dic
         inputs_manifest[node] = {
             "sha256": digest,
             "files": [
-                {"path": relative, "sha256": __import__("hashlib").sha256(data).hexdigest(),
+                {"path": f"inputs/{node}/{relative}",
+                 "sha256": __import__("hashlib").sha256(data).hexdigest(),
                  "size": len(data)}
                 for relative, data in sorted(mapping.items())
             ],
         }
-    _write_bytes(destination / "inputs.json", canonical_bytes(inputs_manifest))
+    if asset_plan is not None:
+        _write_bytes(destination / "asset-plan.json", canonical_bytes(asset_plan))
 
     resolved_steps = []
     for step in steps:
@@ -143,6 +157,10 @@ def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dic
             "operator_sha256": operator_digests[operator],
             "params_sha256": params_digests[step_id],
             "inputs_sha256": inputs_manifest[inputs_node]["sha256"],
+            # Additive v1 field: the exact input files and hashes for this step,
+            # paths relative to the plan root.  The files themselves stay under
+            # ``inputs/`` with their original names.
+            "inputs": [dict(item) for item in inputs_manifest[inputs_node]["files"]],
             "effects": step.get("effects", "pure"),
         })
 
@@ -159,8 +177,17 @@ def stage_capsule(dest: str, *, graph: dict, steps, operators: dict, params: dic
         {str(res.get("id") if isinstance(res, dict) else res) for res in lock_resources}
     ) if lock_resources else []
 
+    # A ``operon.graph/1`` envelope declares its own ``graph_sha256``; pin that
+    # declared value so the capsule graph and the manifest cannot drift.  Older
+    # raw graph objects keep the canonical file digest.
+    graph_sha = ""
+    if isinstance(graph, dict) and isinstance(graph.get("graph"), dict):
+        if graph.get("format") == "operon.graph/1":
+            graph_sha = str(graph.get("graph_sha256") or "")
+    if not graph_sha:
+        graph_sha = __import__("hashlib").sha256(graph_bytes).hexdigest()
     manifest = build_manifest(
-        graph_sha256=__import__("hashlib").sha256(graph_bytes).hexdigest(),
+        graph_sha256=graph_sha,
         steps=resolved_steps,
         slots=slots,
         sdk_sha256=sdk_sha256,

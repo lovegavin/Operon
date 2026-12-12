@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:gwas-meta-prs"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "b4ab6c6af5364619fc6c82a368b9be4ff2292b24f05a1f2579c424ab505003e6",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

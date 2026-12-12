@@ -1,0 +1,247 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Assembly NGx and length-profile QC",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/assembly_ngx_qc",
+    "nodes": [
+      {
+        "id": "ecoli",
+        "kind": "source",
+        "title": "ecoli",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/ecoli.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "yeast",
+        "kind": "source",
+        "title": "yeast",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/yeast.fna",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "assembly_ngx_metrics_1",
+        "kind": "operator",
+        "operator": "assembly_ngx_metrics",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Assembly NGx and auN metrics",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "genome_size": 12157105,
+          "x_values": "50,90",
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "output": "metrics"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "assembly_ngx_metrics",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "assembly_ngx_curve_3",
+        "kind": "operator",
+        "operator": "assembly_ngx_curve",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Assembly Nx curve",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "genome_size": 12157105,
+          "step": 10,
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "output": "curve"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "assembly_ngx_curve",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "assembly_length_bins_5",
+        "kind": "operator",
+        "operator": "assembly_length_bins",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Contig length bins",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "edges": "0,1000,5000,10000,25000,50000,100000,250000,500000,1000000,0",
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "output": "bins"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "assembly_length_bins",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "yeast",
+        "target": "assembly_ngx_metrics_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "assembly_ngx_metrics_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "yeast",
+        "target": "assembly_ngx_curve_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "assembly_ngx_curve_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "yeast",
+        "target": "assembly_length_bins_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "assembly_length_bins_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {
+      "format": "operon.task",
+      "schema_version": 1
+    },
+    "plugin_lock": {}
+  },
+  "graph_sha256": "7c10cc1956b88107696112cf417c665abe6e366d2d0254a518a2c2d9802b5b33"
+}

@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "gm12878-interval-annotation",
+  "title": "GM12878 interval annotation: peaks versus gene features",
+  "description": "Annotate ENCODE GM12878 ATAC peaks against a refGene-derived feature hierarchy, measure how much of every feature class the peaks cover, and compare the IDR peak set with the rep1 peak set.",
+  "tags": [],
+  "version": 1,
+  "source": "route:gm12878_interval_annotation",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "f622e246271b3f5924776d32c4a3cbd55d3132d96ab58f361b56e8c7dbc86dd0",
+  "plan_id": "d121cee71ef2ff5ac0dc6648350f1c5ddef1a0c31aaed153d80984a8237ed854",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 4,
+  "node_count": 9,
+  "edge_count": 9,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

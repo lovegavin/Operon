@@ -599,6 +599,11 @@ export function Inspector({
                   <p className="helper">{t("输出：")}{node.route.graph.interface?.outputs.map(p=>p.label).join(" / ") || t("报告与图片")}</p>
                 </div>}
                 {node.kind !== "route" && <>
+                <div className="node-binding-card">
+                  <div><span>{t("算子库")}</span><code>{node.library || t("未绑定")}</code></div>
+                  <div><span>{t("库版本")}</span><code>{node.library_version || "—"}</code></div>
+                  <p className="helper">{t("由算子库面板添加节点时自动写入；缺绑定时后端会拒绝运行。")}</p>
+                </div>
                 <div className="section-caption">{t("参数")}<span className="mono">{node.operator}</span>
                 </div>
                 <ParameterGroups parameters={spec?.parameters || []} renderField={(field) => (

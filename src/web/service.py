@@ -126,6 +126,10 @@ class Settings:
     pool_principal: str | None = None
     worker_python: str | None = None
     library_root: Path | None = None
+    # Trusted browser origins; empty means loopback only. ``allow_remote`` is the
+    # explicit ``operon serve --allow-remote`` opt-in, never a default.
+    allowed_origins: tuple = ()
+    allow_remote: bool = False
 
 
 QUEUED_MAX_AGE_SECONDS = 6 * 3600
@@ -1498,12 +1502,13 @@ class JobService:
             self._launcher_event(job, 'worker_launching', python=python, allocation=allocation, message='Starting analysis worker')
             from operon.installation_maintenance import start_guard
             with start_guard(code_root):
-                process = subprocess.Popen(command,
-                                           # Windows refuses a CreateProcess cwd beyond MAX_PATH
-                                           # unless it carries the extended-length prefix.
-                                           cwd=(io_path(self.root) if len(str(self.root)) >= 240 else str(self.root)), env=env, stdin=subprocess.DEVNULL,
-                                           stdout=console, stderr=subprocess.STDOUT,
-                                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                from operon.processes import spawn_managed
+                process = spawn_managed(command, kind='job',
+                                        # Windows refuses a CreateProcess cwd beyond MAX_PATH
+                                        # unless it carries the extended-length prefix.
+                                        cwd=(io_path(self.root) if len(str(self.root)) >= 240 else str(self.root)), env=env, stdin=subprocess.DEVNULL,
+                                        stdout=console, stderr=subprocess.STDOUT,
+                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             with self.lock:
                 self.processes[key] = process
                 self._starting.discard(key)

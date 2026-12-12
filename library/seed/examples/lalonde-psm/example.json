@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "lalonde-psm",
+  "title": "Lalonde propensity-score matching and balance",
+  "description": "Estimate the average treatment effect on the treated (ATT) of a job-training programme with propensity-score nearest-neighbour matching, then report covariate balance before and after matching.",
+  "tags": [],
+  "version": 1,
+  "source": "route:lalonde_psm",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "6b14766a03cc65e5ffaa51e9d9763a9bbbf8e5e729e87ba755bf5506bc161ad0",
+  "plan_id": "7566843bd763f0abf708f353b85fbb5a2868de98b9aa72d51b0300ca6bbb3da5",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 5,
+  "node_count": 9,
+  "edge_count": 11,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

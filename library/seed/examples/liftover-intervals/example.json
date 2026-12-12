@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "liftover-intervals",
+  "title": "liftOver intervals and variants",
+  "description": "Lift BED intervals and VCF records between assemblies with a UCSC chain file.",
+  "tags": [],
+  "version": 1,
+  "source": "route:liftover_intervals",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "c641cbeeb7d1efa4716823058e47b099f91cab0157bf088217406c612195dc43",
+  "plan_id": "0396d2618177220ff2f496c60e7dae03d54102e9e5618532a32e7cc06c77f2d7",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 4,
+  "node_count": 9,
+  "edge_count": 8,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

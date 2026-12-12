@@ -1,0 +1,127 @@
+"""C1.12: deterministic release archives carry identity, protocols and files.
+
+The archive is the only unit the installer accepts (model section 10.1), so a
+build is reproducible byte for byte and the manifest describes exactly what the
+archive contains.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import shutil
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from operon import protocols
+from scripts import package_release
+
+
+def _snapshot_source(temporary) -> Path:
+    """Copy the packaged trees so concurrent edits cannot change the input."""
+    source = Path(temporary) / "source"
+    source.mkdir(parents=True, exist_ok=True)
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    for name in ("operon", "operon_sdk", "src"):
+        shutil.copytree(package_release.repo_root() / name, source / name, ignore=ignore)
+    scripts = source / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    for name in ("host_entry.py", "install_server.py", "package_release.py"):
+        shutil.copy2(package_release.repo_root() / "scripts" / name, scripts / name)
+    return source
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    source = _snapshot_source(tmp_path_factory.mktemp("snapshot"))
+    output = tmp_path_factory.mktemp("release-output")
+    first = package_release.build_release(source=source, build=1, out_dir=output)
+    second_output = tmp_path_factory.mktemp("release-output-2")
+    second = package_release.build_release(source=source, build=1, out_dir=second_output)
+    return first, second
+
+
+def _read_zip(path: Path) -> zipfile.ZipFile:
+    return zipfile.ZipFile(io.BytesIO(Path(path).read_bytes()))
+
+
+def test_build_is_deterministic(built):
+    first, second = built
+    left = Path(first["path"]).read_bytes()
+    right = Path(second["path"]).read_bytes()
+    assert hashlib.sha256(left).hexdigest() == hashlib.sha256(right).hexdigest()
+    sums = Path(first["sums"]).read_text(encoding="utf-8")
+    assert sums == Path(second["sums"]).read_text(encoding="utf-8")
+
+
+def test_manifest_describes_the_payload(built):
+    first, _ = built
+    with _read_zip(first["path"]) as archive:
+        document = json.loads(archive.read("release.json").decode("utf-8"))
+        names = set(archive.namelist())
+        version = archive.read("operon/_version.txt").decode("utf-8").strip()
+        build_module = archive.read("operon/__build__.py").decode("utf-8")
+    assert document["schema"] == "release/1"
+    assert document["product"] == "operon"
+    assert document["version"] == "0.0.0"
+    assert document["build"] == 1
+    assert document["data_schema"] == "data/1"
+    assert document["entry"] == "scripts/host_entry.py"
+    assert version == "0.0.0"
+    assert "BUILD = 1" in build_module
+    assert document["protocols"] == list(protocols.PROTOCOL_IDS)
+    assert len(document["protocols"]) >= 18
+    assert [entry["path"] for entry in document["files"]] == sorted(
+        entry["path"] for entry in document["files"]
+    )
+    for entry in document["files"]:
+        assert set(entry) == {"path", "sha256", "mode"}
+        assert len(entry["sha256"]) == 64
+        assert entry["mode"] in ("0644", "0755")
+    assert not any(name.startswith("docs/") for name in names)
+    assert not any("__pycache__" in name for name in names)
+    assert "scripts/host_entry.py" in names
+    assert "scripts/install_server.py" in names
+    assert "operon/root_cli.py" in names
+    assert "operon/builtin.json" in names
+    assert "operon_sdk/protocol.py" in names
+    assert "src/web/service.py" in names
+    assert not any(name.startswith("library/") for name in names)
+
+
+def test_checksums_file_matches_archive(built):
+    first, _ = built
+    line = Path(first["path"]).with_name("SHA256SUMS").read_text(encoding="utf-8").strip()
+    digest, name = line.split()
+    assert name == Path(first["path"]).name
+    assert digest == hashlib.sha256(Path(first["path"]).read_bytes()).hexdigest()
+
+
+def test_check_release_accepts_fresh_archive_and_rejects_tampering(built, tmp_path):
+    first, _ = built
+    accepted = package_release.check_release(Path(first["path"]))
+    assert accepted["build"] == 1
+    assert accepted["sha256"] == hashlib.sha256(Path(first["path"]).read_bytes()).hexdigest()
+
+    tampered = tmp_path / "tampered.zip"
+    with _read_zip(first["path"]) as source:
+        members = {name: source.read(name) for name in source.namelist()}
+    members["operon/version.py"] = members["operon/version.py"] + b"\n# tampered\n"
+    with zipfile.ZipFile(tampered, "w") as out:
+        for name, content in members.items():
+            out.writestr(name, content)
+    with pytest.raises(SystemExit):
+        package_release.check_release(tampered)
+
+
+def test_build_writes_stable_version_files(tmp_path):
+    source = _snapshot_source(tmp_path / "snapshot")
+    report = package_release.build_release(source=source, build=7, out_dir=tmp_path / "out")
+    assert Path(report["path"]).name == "operon-0.0.0-7.zip"
+    assert report["build"] == 7
+    assert report["files"] > 100
+    with _read_zip(report["path"]) as archive:
+        assert archive.read("operon/__build__.py").decode("utf-8").strip().endswith("BUILD = 7")

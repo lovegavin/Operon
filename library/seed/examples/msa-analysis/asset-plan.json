@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:msa-analysis"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "fc59908085e2a860b234de6cb58aad3e451be94ab24ebcd9f15a1f418cb90ae6",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

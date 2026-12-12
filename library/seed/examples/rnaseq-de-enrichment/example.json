@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "rnaseq-de-enrichment",
+  "title": "rnaseq_de_enrichment",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:rnaseq_de_enrichment",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "d82ab1367a36faf30fbfc554a87933a69523397406276b7ea4066ebb82798293",
+  "plan_id": "ea5e596477be463ac27f32a76b53a34742ba131570eecef46b149ce03c0caa8b",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 7,
+  "node_count": 10,
+  "edge_count": 9,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

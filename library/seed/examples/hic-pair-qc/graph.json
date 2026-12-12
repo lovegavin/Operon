@@ -1,0 +1,253 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Hi-C pair QC and contact binning",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/hic_pair_qc",
+    "nodes": [
+      {
+        "id": "pairs",
+        "kind": "source",
+        "title": "pairs",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "PairsReader",
+          "path": "input/gm12878.pairs.gz",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "sizes",
+        "kind": "source",
+        "title": "sizes",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "TsvFileReader",
+          "path": "input/hg19.chrom_sizes.txt",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "hic_pair_stats_1",
+        "kind": "operator",
+        "operator": "hic_pair_stats",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "hic_pair_stats",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "statistic_dim": "statistic",
+          "value_dim": "value",
+          "max_pairs": 0,
+          "output": "stats"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "hic_pair_stats",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "hic_contact_matrix_3",
+        "kind": "operator",
+        "operator": "hic_contact_matrix",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "hic_contact_matrix",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "contact_dim": "contact",
+          "field_dim": "field",
+          "resolution": 1000000,
+          "chromosome": "chr1",
+          "include_trans": false,
+          "max_pairs": 0,
+          "output": "contacts"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "hic_contacts_chr1",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "hic_distance_decay_5",
+        "kind": "operator",
+        "operator": "hic_distance_decay",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "hic_distance_decay",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "contact_dim": "contact",
+          "field_dim": "field",
+          "distance_dim": "distance_bin",
+          "statistic_dim": "statistic",
+          "n_bins": 20,
+          "max_distance": 0,
+          "output": "decay"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "hic_decay",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "pairs",
+        "target": "hic_pair_stats_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "hic_pair_stats_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "pairs",
+        "target": "hic_contact_matrix_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "sizes",
+        "target": "hic_contact_matrix_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_5",
+        "source": "hic_contact_matrix_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "hic_contact_matrix_3",
+        "target": "hic_distance_decay_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "hic_distance_decay_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "e1de890078158f3b7e94160520ad638e36524a153a3f520cdbad161b034e67b8"
+}

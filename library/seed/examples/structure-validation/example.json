@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "structure-validation",
+  "title": "Structure validation: missing residues, alternate conformers and cis peptides",
+  "description": "This route exercises three coordinate-level structure checks on public PDB entries.  Every check is a read-only analysis of the atoms that are actually present in the file; nothing is rebuilt from a tensor and no coordinates are written back.",
+  "tags": [],
+  "version": 1,
+  "source": "route:structure_validation",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "3cd80f7df659547cfc78eccfd636c306e9768f8cde48fc4b33b58cd8d9f296c4",
+  "plan_id": "b5c338590212ea2f83521cb19ef839012b7e9a4cf58458c9ed178d08cd2f1510",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:59+00:00",
+  "operator_count": 4,
+  "node_count": 11,
+  "edge_count": 8,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

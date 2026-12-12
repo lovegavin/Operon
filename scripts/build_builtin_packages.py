@@ -14,6 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
+def build_examples():
+    """Expand the seed example routes before the library is packaged."""
+    from operon.examples.build import build_examples as generate
+
+    report = generate()
+    if report["failures"]:
+        raise ValueError(json.dumps(report["failures"], ensure_ascii=False))
+    return report
+
+
 def refresh():
     from operon.registry import maintain
     previous = os.environ.get("OPERON_REGISTRY_MAINTENANCE")
@@ -34,6 +44,8 @@ def refresh():
         raise ValueError(json.dumps(report["errors"], ensure_ascii=False))
     from operon.packages import bundled_manifest, bundled_state
     from operon.assets.plan import verify_operator_plans, write_library_plan
+
+    build_examples()
 
     library_root = ROOT / "library" / "seed"
     verify_operator_plans(library_root)
@@ -69,6 +81,7 @@ if __name__ == "__main__":
         from operon.library_bundle import build_bundle
 
         library_root = ROOT / "library" / "seed"
+        build_examples()
         verify_operator_plans(library_root)
         write_library_plan(library_root)
         print(json.dumps(build_bundle(ROOT, args.output, args.library_version), indent=2))

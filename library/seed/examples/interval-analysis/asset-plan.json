@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:interval-analysis"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "99e8562df13709a502fc0297f73d30753fd54b4d90624d7eea73e092955072c6",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

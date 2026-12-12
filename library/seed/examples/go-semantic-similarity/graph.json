@@ -1,0 +1,283 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "GO semantic similarity across EcoCyc annotations",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/go_semantic_similarity",
+    "nodes": [
+      {
+        "id": "genes",
+        "kind": "source",
+        "title": "genes",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/gene_pairs.csv",
+          "dims": [
+            "pair",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "pairs",
+        "kind": "source",
+        "title": "pairs",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/pairs.csv",
+          "dims": [
+            "pair",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "terms",
+        "kind": "source",
+        "title": "terms",
+        "position": {
+          "x": 70.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/terms.csv",
+          "dims": [
+            "term",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "go_ic_profile_1",
+        "kind": "operator",
+        "operator": "go_ic_profile",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "GO information content profile",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "obo_path": "workdir/b40_route/input/go-basic.obo",
+          "gaf_path": "workdir/b40_route/input/ecocyc.gaf.gz",
+          "aspect": "P",
+          "output": "profile",
+          "row_dim": "term",
+          "field_dim": "field",
+          "term_field": "term"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "go_ic_profile",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "go_term_similarity_3",
+        "kind": "operator",
+        "operator": "go_term_similarity",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "GO term semantic similarity",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "obo_path": "workdir/b40_route/input/go-basic.obo",
+          "gaf_path": "workdir/b40_route/input/ecocyc.gaf.gz",
+          "aspect": "P",
+          "output": "similarity",
+          "pair_dim": "pair",
+          "field_dim": "field",
+          "pair_field": "pair",
+          "term_a_field": "term_a",
+          "term_b_field": "term_b"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "go_term_similarity",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "go_gene_similarity_5",
+        "kind": "operator",
+        "operator": "go_gene_similarity",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "GO gene semantic similarity",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "obo_path": "workdir/b40_route/input/go-basic.obo",
+          "gaf_path": "workdir/b40_route/input/ecocyc.gaf.gz",
+          "aspect": "P",
+          "output": "genes_2",
+          "pair_dim": "pair",
+          "field_dim": "field",
+          "pair_field": "pair",
+          "gene_a_field": "gene_a",
+          "gene_b_field": "gene_b"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "go_gene_similarity",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "terms",
+        "target": "go_ic_profile_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "go_ic_profile_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "pairs",
+        "target": "go_term_similarity_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "go_term_similarity_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "genes",
+        "target": "go_gene_similarity_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "go_gene_similarity_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "69df2215a762c3c73bfeeef7c973ad8a15dfa2917ebf698f02d4e84c57a0c0f7"
+}

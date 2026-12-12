@@ -1,14 +1,22 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "vina_pose_cluster",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:10Z",
+  "entries": [
+    {
+      "id": "vina",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 4089576,
+          "type": "http",
+          "url": "https://github.com/ccsb-scripps/AutoDock-Vina/releases/download/v1.2.5/vina_1.2.5_linux_x86_64"
+        }
+      ],
+      "unpack": "none",
+      "version": "aed76f4a5102"
+    }
+  ],
   "environment": {
     "name": "core",
     "python": "3.11",
@@ -56,6 +64,13 @@
     ],
     "weights": []
   },
-  "plan_id": "cadb8ce1a402dee79a7b619e4d6b4b83a2561226af6d9188ab4faddc2a95b875",
-  "created_at": "2026-12-10T19:06:10Z"
+  "manifest": null,
+  "plan_id": "d12f8c8879c1ad6bd2aa94d10685499e6f6062d05721b243a5b7c4089f4ff86e",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "vina_pose_cluster",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "go-semantic-similarity",
+  "title": "GO semantic similarity across EcoCyc annotations",
+  "description": "GO information content, term similarity and gene best-match-average similarity.",
+  "tags": [],
+  "version": 1,
+  "source": "route:go_semantic_similarity",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "69df2215a762c3c73bfeeef7c973ad8a15dfa2917ebf698f02d4e84c57a0c0f7",
+  "plan_id": "700ea16f4978b1ed3151bf0b18262d88024aa1d236001717ffb3deb53332ffe5",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 4,
+  "node_count": 9,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

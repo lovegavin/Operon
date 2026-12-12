@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:ml-classification"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "5080b76d26aacd0462894582183fcbb5e57a00c4817fbbc0d9aa2de9900f4823",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

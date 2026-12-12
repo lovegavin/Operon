@@ -49,6 +49,10 @@ def plan_conversion(source, target, policy=None, *, registry=None):
     source = FormatPort.model_validate(source).model_dump()
     target = FormatPort.model_validate(target).model_dump()
     if source['logical_type'] != target['logical_type']:
+        # A port may explicitly accept another logical type as a representation
+        # (export_results, for example, consumes FileArtifact and Form alike).
+        if len(source['representations']) == 1 and source['representations'][0] in target['representations']:
+            return result('compatible', representation=source['representations'][0])
         return result('incompatible', f"Logical type {source['logical_type']} cannot feed {target['logical_type']}; insert an explicit scientific conversion operator")
     for key, value in target['metadata'].items():
         if key not in source['metadata']:

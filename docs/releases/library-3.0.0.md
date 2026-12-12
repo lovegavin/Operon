@@ -1,5 +1,8 @@
 # Library 3.0.0 with SDK protocol 4.0
 
+> Historical document (历史文档): the library shipped with Operon 6.0.0 is
+> 1.0.0 (6.0 随发行库为 1.0.0). This page describes the 3.0.0 candidate only.
+
 **Answers:** why the bundled operator library became 3.0.0 and what an upgrade requires.
 
 Status: candidate. This release repackages the bundled operator library and moves the

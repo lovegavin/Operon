@@ -1,0 +1,752 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "microbiome_demo",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/microbiome",
+    "nodes": [
+      {
+        "id": "meta",
+        "kind": "source",
+        "title": "meta",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "path": "input/sample_metadata_cb.csv",
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "labels": {
+            "feature": "builtin",
+            "sample": {
+              "feature": 0
+            }
+          },
+          "args": {
+            "reader": "csv",
+            "sep": ","
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "otu",
+        "kind": "source",
+        "title": "otu",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "path": "input/OTU_CB_rarefied20k.csv",
+          "dims": [
+            "species",
+            "sample"
+          ],
+          "labels": {
+            "sample": "builtin",
+            "species": {
+              "sample": 0
+            }
+          },
+          "args": {
+            "reader": "csv",
+            "sep": ","
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "filter_min_1",
+        "kind": "operator",
+        "operator": "filter_min",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "低表达过滤",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_value": 10,
+          "min_samples": 5,
+          "dim": "species",
+          "output": "otu_filtered"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "transpose_2",
+        "kind": "operator",
+        "operator": "transpose",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "维度转置",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "order": [
+            "sample",
+            "species"
+          ],
+          "output": "samples_by_species"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "normalize_3",
+        "kind": "operator",
+        "operator": "normalize",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "归一化",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "target_sum": 1000000.0,
+          "dim": "sample",
+          "method": "total",
+          "output": "otu_rel"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "diversity_4",
+        "kind": "operator",
+        "operator": "diversity",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Alpha diversity",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "dim": "species",
+          "metrics": [
+            "shannon",
+            "simpson",
+            "richness",
+            "evenness"
+          ],
+          "output": "alpha_div"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "distance_matrix_5",
+        "kind": "operator",
+        "operator": "distance_matrix",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Distance matrix",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "metric": "braycurtis",
+          "max_positions": null,
+          "dim": "sample",
+          "output": "bray_dist"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "distance_matrix_6",
+        "kind": "operator",
+        "operator": "distance_matrix",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Distance matrix",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "metric": "jaccard",
+          "max_positions": null,
+          "dim": "sample",
+          "output": "jaccard_dist"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "reduce_7",
+        "kind": "operator",
+        "operator": "reduce",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "PCA / PCoA / UMAP / t-SNE",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "method": "pcoa",
+          "standardize": true,
+          "random_state": 0,
+          "dim": "sample",
+          "n_components": 5,
+          "output": "pcoa_coords"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "join_8",
+        "kind": "operator",
+        "operator": "join",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Join",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "columns": [
+            "site",
+            "horizon",
+            "transect"
+          ],
+          "how": "inner",
+          "prefix": "meta_",
+          "dim": "sample",
+          "output": "pcoa_with_meta"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "scatter_9",
+        "kind": "operator",
+        "operator": "scatter",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "散点图",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "component",
+          "alpha": 0.75,
+          "point_size": 30,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "color_label": "meta_site",
+          "filename": "pcoa_by_site.png",
+          "title": "PCoA (Bray-Curtis), colored by site",
+          "x_label": "PCo1",
+          "y_label": "PCo2"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "scatter_10",
+        "kind": "operator",
+        "operator": "scatter",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "散点图",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {
+          "dim": "component",
+          "alpha": 0.75,
+          "point_size": 30,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "color_label": "meta_horizon",
+          "filename": "pcoa_by_horizon.png",
+          "title": "PCoA (Bray-Curtis), colored by horizon",
+          "x_label": "PCo1",
+          "y_label": "PCo2"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "scatter_11",
+        "kind": "operator",
+        "operator": "scatter",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "散点图",
+        "position": {
+          "x": 640.0,
+          "y": 700.0
+        },
+        "params": {
+          "dim": "component",
+          "alpha": 0.75,
+          "point_size": 30,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "color_label": "meta_transect",
+          "filename": "pcoa_by_transect.png",
+          "title": "PCoA (Bray-Curtis), colored by transect",
+          "x_label": "PCo1",
+          "y_label": "PCo2"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "permanova_12",
+        "kind": "operator",
+        "operator": "permanova",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "PERMANOVA",
+        "position": {
+          "x": 920.0,
+          "y": 700.0
+        },
+        "params": {
+          "dist_dim": "sample",
+          "pairwise": true,
+          "n_permutations": 999,
+          "random_state": 0,
+          "group_dim": "sample",
+          "group_label": "site",
+          "output": "permanova_site"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "permanova_13",
+        "kind": "operator",
+        "operator": "permanova",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "PERMANOVA",
+        "position": {
+          "x": 360.0,
+          "y": 900.0
+        },
+        "params": {
+          "dist_dim": "sample",
+          "pairwise": false,
+          "n_permutations": 999,
+          "random_state": 0,
+          "group_dim": "sample",
+          "group_label": "horizon",
+          "output": "permanova_horizon"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "permanova_14",
+        "kind": "operator",
+        "operator": "permanova",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "PERMANOVA",
+        "position": {
+          "x": 640.0,
+          "y": 900.0
+        },
+        "params": {
+          "dist_dim": "sample",
+          "pairwise": false,
+          "n_permutations": 999,
+          "random_state": 0,
+          "group_dim": "sample",
+          "group_label": "transect",
+          "output": "permanova_transect"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "correlation_15",
+        "kind": "operator",
+        "operator": "correlation",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Correlation",
+        "position": {
+          "x": 920.0,
+          "y": 900.0
+        },
+        "params": {
+          "metric": "spearman",
+          "min_valid": 20,
+          "max_positions": null,
+          "dim": "sample",
+          "output": "sample_corr"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "heatmap_16",
+        "kind": "operator",
+        "operator": "heatmap",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "Heatmap",
+        "position": {
+          "x": 360.0,
+          "y": 1100.0
+        },
+        "params": {
+          "dim": "sample",
+          "other_dim": "sample_b",
+          "select": "all",
+          "standardize": "none",
+          "cmap": "RdBu_r",
+          "nan_color": "#DDDDDD",
+          "top_n": 50,
+          "cluster_rows": true,
+          "cluster_cols": true,
+          "show_row_labels": false,
+          "show_col_labels": true,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "sample_correlation.png",
+          "title": "Sample-sample Spearman correlation"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "aggregate_17",
+        "kind": "operator",
+        "operator": "aggregate",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Aggregate",
+        "position": {
+          "x": 640.0,
+          "y": 1100.0
+        },
+        "params": {
+          "method": "mean",
+          "dim": "sample",
+          "group_col": "site",
+          "output": "site_mean"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "rename_dim_18",
+        "kind": "operator",
+        "operator": "rename_dim",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "重命名维度",
+        "position": {
+          "x": 920.0,
+          "y": 1100.0
+        },
+        "params": {
+          "from": "feature",
+          "output": "site_mean_renamed",
+          "to": "site"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "barplot_19",
+        "kind": "operator",
+        "operator": "barplot",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Composition barplot",
+        "position": {
+          "x": 360.0,
+          "y": 1300.0
+        },
+        "params": {
+          "top_n": 15,
+          "other_label": "Other",
+          "normalize": true,
+          "cmap": "tab20",
+          "legend": true,
+          "legend_ncol": 3,
+          "rotate_labels": false,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "dim": "species",
+          "filename": "site_composition.png",
+          "sample_dim": "site",
+          "title": "Average species composition per site"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_20",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 640.0,
+          "y": 1300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_21",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 920.0,
+          "y": 1300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_22",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 360.0,
+          "y": 1500.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "otu",
+        "target": "filter_min_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "filter_min_1",
+        "target": "transpose_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "transpose_2",
+        "target": "normalize_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "transpose_2",
+        "target": "diversity_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "transpose_2",
+        "target": "distance_matrix_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "transpose_2",
+        "target": "distance_matrix_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "distance_matrix_5",
+        "target": "reduce_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "reduce_7",
+        "target": "join_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "meta",
+        "target": "join_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_10",
+        "source": "join_8",
+        "target": "scatter_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_11",
+        "source": "join_8",
+        "target": "scatter_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_12",
+        "source": "join_8",
+        "target": "scatter_11",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_13",
+        "source": "distance_matrix_5",
+        "target": "permanova_12",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_14",
+        "source": "meta",
+        "target": "permanova_12",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_15",
+        "source": "distance_matrix_5",
+        "target": "permanova_13",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_16",
+        "source": "meta",
+        "target": "permanova_13",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_17",
+        "source": "distance_matrix_5",
+        "target": "permanova_14",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_18",
+        "source": "meta",
+        "target": "permanova_14",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_19",
+        "source": "transpose_2",
+        "target": "correlation_15",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_20",
+        "source": "correlation_15",
+        "target": "heatmap_16",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_21",
+        "source": "transpose_2",
+        "target": "aggregate_17",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_22",
+        "source": "meta",
+        "target": "aggregate_17",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_23",
+        "source": "aggregate_17",
+        "target": "rename_dim_18",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_24",
+        "source": "rename_dim_18",
+        "target": "barplot_19",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_25",
+        "source": "diversity_4",
+        "target": "describe_20",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_26",
+        "source": "permanova_12",
+        "target": "describe_21",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_27",
+        "source": "permanova_13",
+        "target": "describe_22",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": true,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "296d512d3e857df5ea8df489bcd13eda1270248cffcb50db5f69cbea91061c25"
+}

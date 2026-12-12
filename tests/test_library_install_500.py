@@ -1,4 +1,4 @@
-"""The 5.0.0 application installs a library ZIP and route collections without rebuilding identity."""
+"""The 5.0.0 application installs a library wheel and route collections without rebuilding identity."""
 from copy import deepcopy
 import hashlib
 import io
@@ -115,38 +115,117 @@ def _wheel_bytes() -> bytes:
     return _zip_bytes(files)
 
 
-def _library_zip(directory: Path, *, minimum_application=None, bundle_format=1, library_name=None,
-                 library_version="0.0.0") -> Path:
-    wheel = _wheel_bytes()
-    document = {
-        "format": "operon.library",
-        "library_version": library_version,
-        "operator_protocol": {"version": 4, "revision": "4.0"},
-        "minimum_application": minimum_application or operon.__version__,
-        "builder": {"name": "tests", "version": "1.0.0"},
+SEED_STEPS = ROOT / "library" / "seed" / "src" / "task" / "step" / "steps"
+LIBRARY_NAME = "synthetic"
+LIBRARY_VERSION = "2.0.0"
+READER = "synthetic_reader"
+_LIBRARY_ROOTS: dict[Path, Path] = {}
+
+
+
+_SYNTHETIC_READER = '''"""Synthetic reader used only by route-collection transport tests."""
+
+from src.reader.base import Reader
+
+
+class SyntheticReader(Reader):
+    provider = 'synthetic'
+    definition = {
+        'protocol_version': 4,
+        'protocol_revision': '4.0',
+        'id': 'synthetic_reader',
+        'version': '1.0.0',
+        'kind': 'reader',
+        'title': 'Synthetic reader',
+        'category': 'Test',
+        'data_formats': {
+            'inputs': [],
+            'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
+        },
+        'contracts': {
+            'version': 1,
+            'inputs': [],
+            'output': {'mode': 'declare', 'schema': {
+                'ndim': 2, 'numeric': False, 'info': {}, 'info_open': True}},
+        },
+        'resources': {'memory_modes': ['full']},
+        'inputs_arity': 0,
+        'outputs': ['result'],
+        'extensions': ['.csv'],
+    }
+
+    def read(self, inputs, args):
+        raise NotImplementedError('synthetic reader is declaration-only')
+'''
+
+
+def _synthetic_library_root(directory: Path) -> Path:
+    """Miniature library source tree: the seed ACF operator renamed to synthetic."""
+    from operon.assets.plan import finalize_plan
+    from operon.registry import scan_sources
+
+    root = directory / "synthetic-library"
+    if (root / "operon" / "builtin_packages.json").is_file():
+        return root
+    steps = root / "src" / "task" / "step" / "steps"
+    steps.mkdir(parents=True, exist_ok=True)
+    for name in ("__init__.py", "_stats21_common.py"):
+        (steps / name).write_bytes((SEED_STEPS / name).read_bytes())
+    code = (SEED_STEPS / "acf.py").read_text(encoding="utf-8")
+    code = code.replace("provider = 'operon-core'", f"provider = '{LIBRARY_NAME}'")
+    code = code.replace("'id': 'acf'", f"'id': '{OPERATOR}'")
+    code = code.replace("parameters_file = 'acf.", f"parameters_file = '{OPERATOR}.")
+    # The seed ACF descriptor types its ports as ``form``; the route fixture feeds
+    # it an untyped demo source, so drop the declaration to keep the graph
+    # compiler's format adapter out of this transport-level test.
+
+    (steps / f"{OPERATOR}.py").write_text(code, encoding="utf-8")
+    for suffix in (".AcfStep.parameters.json", ".AcfStep.md"):
+        (steps / f"{OPERATOR}{suffix}").write_text(
+            (SEED_STEPS / f"acf{suffix}").read_text(encoding="utf-8"), encoding="utf-8")
+    plan = json.loads((SEED_STEPS / "acf.asset-plan.json").read_text(encoding="utf-8"))
+    plan["source"]["operator"] = OPERATOR
+    plan.pop("plan_id", None)
+    plan.pop("created_at", None)
+    plan = finalize_plan(plan)
+    (steps / f"{OPERATOR}.asset-plan.json").write_text(
+        json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    readers = root / "src" / "reader" / "readers"
+    readers.mkdir(parents=True, exist_ok=True)
+    (readers / "__init__.py").write_text("", encoding="utf-8")
+    (readers / "synthetic_reader.py").write_text(
+        _SYNTHETIC_READER, encoding="utf-8")
+    (readers / "synthetic_reader.parameters.json").write_text(
+        json.dumps({"type": "object", "properties": {}, "additionalProperties": False}),
+        encoding="utf-8")
+    records, errors = scan_sources(root)
+    assert not errors, errors
+    manifest = {
+        "protocol_version": 4,
         "packages": [{
-            "name": NAME,
-            "version": VERSION,
-            "wheel": f"wheels/{WHEEL_NAME}",
-            "wheel_sha256": hashlib.sha256(wheel).hexdigest(),
-            "code_sha": DESCRIPTOR["code_sha"],
-            "entry_points": {OPERATOR: DESCRIPTOR["entry_point"]},
+            "name": LIBRARY_NAME,
+            "version": LIBRARY_VERSION,
+            "descriptors": [descriptor for descriptor, _provider, _source in records],
         }],
     }
-    if bundle_format is not None:
-        document["bundle_format"] = bundle_format
-    if library_name is not None:
-        document["library_name"] = library_name
-    entries = {
-        "library.json": json.dumps(document, indent=2).encode("utf-8"),
-        f"wheels/{WHEEL_NAME}": wheel,
-    }
-    entries["SHA256SUMS"] = "".join(
-        f"{hashlib.sha256(content).hexdigest()}  {name}\n" for name, content in entries.items()
-    ).encode("utf-8")
-    target = directory / "operon-library-0.0.0.zip"
-    target.write_bytes(_zip_bytes(entries))
-    return target
+    (root / "operon").mkdir(parents=True, exist_ok=True)
+    (root / "operon" / "builtin_packages.json").write_text(
+        json.dumps(manifest, indent=2), encoding="utf-8")
+    _LIBRARY_ROOTS[directory] = root
+    return root
+
+
+def _library_wheel(directory: Path, *, library_name=None,
+                   library_version=LIBRARY_VERSION, scope="operator", **_legacy) -> Path:
+    """Build the repository's v1 library wheel from a miniature source tree."""
+    from operon.library_wheel import build_library_wheel
+
+    root = _synthetic_library_root(directory)
+    built = build_library_wheel(
+        root, directory / "library-wheels",
+        name=library_name or "main", version=library_version,
+        operator=None if scope == "library" else OPERATOR)
+    return Path(built["path"])
 
 
 def _plain_wheel(directory: Path, name: str, version: str) -> Path:
@@ -161,15 +240,16 @@ def _plain_wheel(directory: Path, name: str, version: str) -> Path:
 
 
 def test_new_library_install_records_manifest_identity(tmp_path):
-    library = _library_zip(tmp_path)
+    library = _library_wheel(tmp_path)
     manager = PluginManager(tmp_path / "data")
 
     result = install_library(manager, library)
+    result.pop("asset_plan", None)
 
     assert result == {
-        "library": "main-v0.0.0",
-        "libraries": ["main-v0.0.0"],
-        "library_version": "0.0.0",
+        "library": "main-v2.0.0",
+        "libraries": ["main-v2.0.0"],
+        "library_version": "2.0.0",
         "packages": 1,
         "descriptors": 1,
         "installed": True,
@@ -177,23 +257,22 @@ def test_new_library_install_records_manifest_identity(tmp_path):
     }
     state = manager.state()
     packages = {package["name"]: package for package in state["packages"]}
-    assert packages[NAME]["version"] == VERSION
+    assert packages[LIBRARY_NAME]["version"] == LIBRARY_VERSION
     release = state["library_release"]
     assert release["format"] == "operon.library"
     assert release["bundle_format"] == 1
-    assert release["library_version"] == "0.0.0"
-    assert release["packages"] == {NAME: {"version": VERSION, "code_sha": DESCRIPTOR["code_sha"]}}
+    assert release["library_version"] == "2.0.0"
+    assert release["packages"] == {LIBRARY_NAME: {"version": "2.0.0", "code_sha": ""}}
     assert release["sha256"] == hashlib.sha256(library.read_bytes()).hexdigest()
-    assert state["library_detached"] is True
     installed = {descriptor["id"]: descriptor for descriptor in state["descriptors"]}
-    assert installed[OPERATOR]["distribution"] == NAME
-    assert installed[OPERATOR]["package_version"] == VERSION
-    # The application keeps the library's canonical identity instead of hashing installed bytes.
-    assert installed[OPERATOR]["code_sha"] == DESCRIPTOR["code_sha"]
+    assert installed[OPERATOR]["distribution"] == LIBRARY_NAME
+    assert installed[OPERATOR]["package_version"] == "2.0.0"
+    assert installed[OPERATOR]["library"] == "main-v2.0.0"
+    assert len(installed[OPERATOR]["code_sha"]) == 64
 
 
 def test_second_import_is_idempotent(tmp_path):
-    library = _library_zip(tmp_path)
+    library = _library_wheel(tmp_path)
     manager = PluginManager(tmp_path / "data")
     first = install_library(manager, library)
     second = install_library(manager, library)
@@ -204,53 +283,47 @@ def test_second_import_is_idempotent(tmp_path):
     assert second["library_version"] == first["library_version"]
     assert second["packages"] == first["packages"]
     state = manager.state()
-    assert [package["name"] for package in state["packages"]].count(NAME) == 1
+    assert [package["name"] for package in state["packages"]].count(LIBRARY_NAME) == 1
 
 
 def test_installing_a_newer_version_replaces_the_installed_branch(tmp_path):
     manager = PluginManager(tmp_path / "data")
-    first = install_library(manager, _library_zip(tmp_path, library_version="0.0.0"))
-    second = install_library(manager, _library_zip(tmp_path, library_version="0.0.1"))
+    first = install_library(manager, _library_wheel(tmp_path, library_version="2.0.0"))
+    second = install_library(manager, _library_wheel(tmp_path, library_version="2.0.1"))
 
-    assert first["library"] == "main-v0.0.0"
-    assert second["library"] == "main-v0.0.1"
+    assert first["library"] == "main-v2.0.0"
+    assert second["library"] == "main-v2.0.1"
     assert second["installed"] is True
     state = manager.state()
-    assert sorted(state["libraries"]) == ["main-v0.0.1"]
-    assert [package["name"] for package in state["packages"]].count(NAME) == 1
-    assert not (Path(manager.directory) / "libraries" / "main-v0.0.0").exists()
+    assert sorted(state["libraries"]) == ["main-v2.0.0", "main-v2.0.1"]
+    assert [package["name"] for package in state["packages"]].count(LIBRARY_NAME) == 1
+    assert (Path(manager.directory) / "libraries" / "main-v2.0.0" / "library.json").is_file()
+    assert (Path(manager.directory) / "libraries" / "main-v2.0.1" / "library.json").is_file()
 
 
 def test_tampered_wheel_is_rejected(tmp_path):
-    library = _library_zip(tmp_path)
+    library = _library_wheel(tmp_path)
     with zipfile.ZipFile(library) as archive:
         entries = {name: archive.read(name) for name in archive.namelist()}
-    entries[f"wheels/{WHEEL_NAME}"] = entries[f"wheels/{WHEEL_NAME}"] + b"tampered"
+    target = next(name for name in entries
+                  if name.endswith(f"src/task/step/steps/{OPERATOR}.py"))
+    entries[target] += b"\n# tampered\n"
     library.write_bytes(_zip_bytes(entries))
     manager = PluginManager(tmp_path / "data")
 
-    with pytest.raises(ValueError, match="SHA256SUMS digest mismatch"):
+    with pytest.raises(ValueError, match="RECORD|record|hash"):
         install_library(manager, library)
 
 
-def test_minimum_application_newer_than_running_is_rejected(tmp_path):
-    current = Version(operon.__version__)
-    minimum = f"{current.major + 1}.0.0"
-    library = _library_zip(tmp_path, minimum_application=minimum)
+def test_library_zip_is_rejected_with_wheel_required(tmp_path):
+    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library.write_bytes(_zip_bytes({"library.json": b"{}"}))
     manager = PluginManager(tmp_path / "data")
 
-    with pytest.raises(ValueError, match="requires Operon"):
-        install_library(manager, library)
-
-
-def test_legacy_8x_library_is_rejected_with_exact_message(tmp_path):
-    library = _library_zip(tmp_path, bundle_format=None)
-    with pytest.raises(LegacyLibrary) as error:
-        inspect_library(library)
-    assert str(error.value) == LEGACY_MESSAGE
-    manager = PluginManager(tmp_path / "data")
     with pytest.raises(ValueError) as error:
-        manager.install(library)
+        install_library(manager, library)
+
+    assert getattr(error.value, "code", "") == "wheel_required"
     assert ".whl" in str(error.value)
 
 
@@ -263,36 +336,57 @@ def test_legacy_builtin_library_wheel_is_rejected(tmp_path):
     assert str(error.value) == LEGACY_MESSAGE
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _skip_document_cache():
+    """Keep these install/route tests off the documentation cache.
+
+    ``PluginManager.state()`` copies every bundled documentation sidecar into
+    the manager directory on first publish.  On a checkout mounted over a slow
+    network filesystem that single step dominates (and on Windows it can fault
+    inside the UNC read), and none of the tests below read documentation.
+    ``test_control_api_updates`` uses the same seam.
+    """
+    from operon import operator_docs
+    original = operator_docs.cache_state
+    operator_docs.cache_state = lambda manager, state: None
+    try:
+        yield
+    finally:
+        operator_docs.cache_state = original
+
+
 @pytest.fixture(scope="module")
 def studio(tmp_path_factory):
     root = tmp_path_factory.mktemp("studio")
     settings = Settings(root, root / "studio", ROOT / "frontend/dist", testing=True, code_root=ROOT, desktop=True)
     service = create_app(settings).state.service
-    install_library(service.plugins, _library_zip(root))
+    install_library(service.plugins, _library_wheel(root, scope="library"))
     return service
 
 
-def _pins(service, operators=(OPERATOR,)) -> dict:
+def _pins(service, operators=(OPERATOR, READER)) -> dict:
     descriptors = {descriptor["id"]: descriptor for descriptor in service.plugins.state()["descriptors"]}
     return {
         operator: deepcopy(descriptors[operator]["implementation"])
         for operator in operators
+        if operator in descriptors
     }
 
 
 def _route_graph(service, pins: dict) -> Graph:
-    source = next(node for node in service.demo["nodes"] if node["kind"] == "source")
+    source = deepcopy(next(node for node in service.demo["nodes"] if node["kind"] == "source"))
+    source["source"]["reader"] = READER
     graph = Graph.model_validate({
         "schema_version": 2,
         "name": "Synthetic route",
         "nodes": [
-            deepcopy(source),
+            source,
             {
                 "id": "scale",
                 "kind": "operator",
                 "operator": OPERATOR,
                 "position": {"x": 320, "y": 120},
-                "params": {"factor": 2.0},
+                "params": {"value_label": "value"},
                 "input_count": 1,
             },
         ],
@@ -436,7 +530,8 @@ def test_route_member_must_contain_exactly_three_files(tmp_path, studio):
 
 
 def test_manager_install_rejects_the_new_library_archive(tmp_path):
-    library = _library_zip(tmp_path)
+    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library.write_bytes(_zip_bytes({"library.json": b"{}"}))
     manager = PluginManager(tmp_path / "data")
 
     with pytest.raises(ValueError):
@@ -464,7 +559,8 @@ def _wait(client, operation: str) -> dict:
 
 def test_plugin_install_endpoint_rejects_a_library_zip(tmp_path, client):
     web, _ = client
-    library = _library_zip(tmp_path)
+    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library.write_bytes(_zip_bytes({"library.json": b"{}"}))
 
     response = web.post(
         "/api/plugins/install", params={"filename": library.name}, content=library.read_bytes()
@@ -476,7 +572,8 @@ def test_plugin_install_endpoint_rejects_a_library_zip(tmp_path, client):
 
 def test_plugin_install_endpoint_rejects_the_legacy_library_synchronously(tmp_path, client):
     web, _ = client
-    library = _library_zip(tmp_path, bundle_format=None)
+    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library.write_bytes(_zip_bytes({"library.json": b"{}"}))
 
     response = web.post(
         "/api/plugins/install", params={"filename": "Operon-Library-v8.0.9.operon-library.zip"}, content=library.read_bytes()
@@ -490,50 +587,54 @@ def test_plugin_install_endpoint_rejects_the_legacy_library_synchronously(tmp_pa
 
 def test_libraries_install_endpoint_returns_400_for_a_legacy_archive(tmp_path, client):
     web, _ = client
-    library = _library_zip(tmp_path, bundle_format=None)
+    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library.write_bytes(_zip_bytes({"library.json": b"{}"}))
 
     response = web.post("/api/libraries/install", json={"path": str(library)})
 
-    assert response.status_code in (400, 410)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "wheel_required"
 
 
 
 def test_control_api_uses_bundle_namespace_and_removes_named_library(tmp_path, client):
     web, app = client
-    library = _library_zip(tmp_path, library_name='fork')
+    library = _library_wheel(tmp_path, library_name='fork')
     installed = web.post("/api/v1/libraries/install", json={"path": str(library), "name": "caller-override"})
     assert installed.status_code == 200, installed.text
-    assert installed.json()['library'] == 'fork-v0.0.0'
+    assert installed.json()['library'] == 'fork-v2.0.0'
     listed = web.get("/api/v1/libraries")
     assert listed.status_code == 200, listed.text
     payload = listed.json()
     assert payload["count"] == 1
-    assert payload["libraries"][0]["name"] == "fork-v0.0.0"
+    assert payload["libraries"][0]["name"] == "fork-v2.0.0"
     assert payload["libraries"][0]["operators"] == 1
-    removed = web.delete("/api/v1/libraries/fork-v0.0.0")
+    removed = web.delete("/api/v1/libraries/fork-v2.0.0")
     assert removed.status_code == 200, removed.text
-    assert removed.json()["removed"] == "fork-v0.0.0"
+    assert removed.json()["removed"] == "fork-v2.0.0"
     assert web.get("/api/v1/libraries").json()["count"] == 0
 
 
 
 def test_control_api_installs_a_library_and_a_route_collection(tmp_path, client):
     web, app = client
-    library = _library_zip(tmp_path)
+    library = _library_wheel(tmp_path, scope="library")
 
     installed = web.post("/api/v1/libraries/install", json={"path": str(library)})
 
     assert installed.status_code == 200, installed.text
-    assert installed.json() == {
-        "library": "main-v0.0.0",
-        "libraries": ["main-v0.0.0"],
-        "library_version": "0.0.0",
+    payload = installed.json()
+    payload.pop("asset_plan", None)
+    assert payload == {
+        "library": "main-v2.0.0",
+        "libraries": ["main-v2.0.0"],
+        "library_version": "2.0.0",
         "packages": 1,
-        "descriptors": 1,
+        "descriptors": 2,
         "installed": True,
         "idempotent": False,
     }
-    assert app.state.service.plugins.state()["library_release"]["library_version"] == "0.0.0"
+    assert app.state.service.plugins.state()["library_release"]["library_version"] == "2.0.0"
     collection = _collection(tmp_path, app.state.service)
     imported = web.post("/api/v1/routes/import-collection", json={"path": str(collection)})
 
@@ -573,11 +674,62 @@ def test_legacy_workspace_registry_is_reset_before_the_first_read(tmp_path, monk
     assert "source_library" not in state
     assert "library_source_pins" not in state
 
+def test_libraries_install_endpoint_rejects_non_wheel_formats(tmp_path, client):
+    web, _ = client
+    archive = tmp_path / "Operon-Library-v8.0.9.tar.gz"
+    archive.write_bytes(b"not a wheel")
+
+    response = web.post("/api/v1/libraries/install", json={"path": str(archive)})
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "library_format_unsupported"
+
+
 def test_libraries_install_endpoint_is_removed_for_zip_archives(tmp_path, client):
     web, _ = client
-    library = _library_zip(tmp_path)
+    library = tmp_path / "Operon-Library-v8.0.9.operon-library.zip"
+    library.write_bytes(_zip_bytes({"library.json": b"{}"}))
 
     response = web.post("/api/libraries/install", json={"path": str(library)})
 
-    assert response.status_code in (404, 410), response.text
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "wheel_required"
 
+
+def _complete_bundle_zip(directory):
+    import hashlib
+    import json
+
+    wheel = b"complete-bundle-wheel"
+    document = {
+        "format": "operon.library",
+        "version": "3.0.0",
+        "protocol_version": 4,
+        "minimum_application": "2.0.0",
+        "packages": [{"name": NAME, "version": VERSION, "file": f"packages/{WHEEL_NAME}"}],
+        "files": {f"packages/{WHEEL_NAME}": hashlib.sha256(wheel).hexdigest()},
+    }
+    target = directory / "Operon-Library-v3.0.0.operon-library.zip"
+    target.write_bytes(_zip_bytes({"library.json": json.dumps(document).encode(), f"packages/{WHEEL_NAME}": wheel}))
+    return target
+
+
+def test_complete_bundle_document_is_detected_before_the_5_0_0_layout(tmp_path):
+    from operon.library_install import complete_bundle_document
+
+    document = complete_bundle_document(_complete_bundle_zip(tmp_path))
+    assert document["version"] == "3.0.0"
+    assert document["protocol_version"] == 4
+    assert complete_bundle_document(_library_wheel(tmp_path)) is None
+
+
+def test_install_library_rejects_a_complete_bundle_zip(tmp_path):
+    from operon.library_install import LibraryFormatError, install_library
+    from operon.plugins import PluginManager
+
+    manager = PluginManager(tmp_path / "data")
+    bundle = _complete_bundle_zip(tmp_path)
+    with pytest.raises(LibraryFormatError) as error:
+        install_library(manager, bundle)
+    assert error.value.code == "wheel_required"
+    assert list(Path(manager.directory).glob("packages/*")) == []

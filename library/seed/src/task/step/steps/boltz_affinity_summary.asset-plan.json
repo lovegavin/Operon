@@ -1,14 +1,37 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "boltz_affinity_summary",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "boltz",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 345859128,
+          "type": "http",
+          "url": "https://hf-mirror.com/boltz-community/boltz-1/resolve/main/ccd.pkl"
+        },
+        {
+          "size": 345859128,
+          "type": "http",
+          "url": "https://huggingface.co/boltz-community/boltz-1/resolve/main/ccd.pkl"
+        },
+        {
+          "size": 3595352714,
+          "type": "http",
+          "url": "https://hf-mirror.com/boltz-community/boltz-1/resolve/main/boltz1_conf.ckpt"
+        },
+        {
+          "size": 3595352714,
+          "type": "http",
+          "url": "https://huggingface.co/boltz-community/boltz-1/resolve/main/boltz1_conf.ckpt"
+        }
+      ],
+      "unpack": "none",
+      "version": "28a53fd57850"
+    }
+  ],
   "environment": {
     "name": "boltz",
     "python": "3.11",
@@ -19,6 +42,13 @@
     ],
     "weights": []
   },
-  "plan_id": "95b2a5e65a99c0ef5fabee7cc66159c6e1e2cffc24441b688bd09c20df7a5d7b",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "b96ff6fbc2d3ab976bc6cff87032d3e66b50549247591cbc4127889a50b960f7",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "boltz_affinity_summary",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

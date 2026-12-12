@@ -1,0 +1,26 @@
+{
+  "schema": "ui/1",
+  "page": {
+    "id": "graphs",
+    "title": "Graphs",
+    "order": 10,
+    "layout": [
+      {"panel": "list", "span": 12}
+    ],
+    "panels": {
+      "list": {
+        "kind": "table",
+        "source": {"command": "graph.list"},
+        "columns": [
+          {"field": "graph_id", "label": "Graph"},
+          {"field": "revision", "label": "Revision"},
+          {"field": "updated_at", "label": "Updated"}
+        ],
+        "actions": [
+          {"command": "graph.delete", "label": "Delete", "confirm": "Delete this graph?",
+           "args": {"graph_id": "{{row.graph_id}}"}}
+        ]
+      }
+    }
+  }
+}

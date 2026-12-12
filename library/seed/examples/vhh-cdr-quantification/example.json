@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "vhh-cdr-quantification",
+  "title": "vhh_cdr_quantification",
+  "description": "Reads the 1MEL nanobody structure, computes interface and paratope residues across chains A and L, joins the annotations on the residue axis, and aggregates buried surface area by CDR index.",
+  "tags": [],
+  "version": 1,
+  "source": "route:vhh_cdr_quantification",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "cdcf514b4a35d3a5c3cc1050f25c277324f26a1f3a151855786bd5adfcfcb564",
+  "plan_id": "eb6a7b9e240b406973618cb0ef403b36ce928e3dbc0f81cf6d0b7542943d5c99",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:59+00:00",
+  "operator_count": 5,
+  "node_count": 6,
+  "edge_count": 7,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-microbiome",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

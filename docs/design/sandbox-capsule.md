@@ -357,8 +357,8 @@ first tree starts. The same probe/create runs at service start, so a root whose 
 removed is repaired instead of failing. The fixed root owns a machine identity and an install
 identity:
 `machine_id` is generated when the fixed root is created and survives reinstalls;
-`install_uuid` is generated per tree install. The tree fingerprint is
-`tree_fp = "tf-" + sha256("tree-v1\n" + machine_id + "\n" + install_uuid)[:32]`, stored in the tree's
+`install_uuid` is generated per tree install and kept as an audit field. The tree fingerprint is
+`tree_fp = "tf-" + sha256("tree-v2\n" + machine_id + "\n" + version + "\n" + payload_sha256)[:32]`, stored in the tree's
 `installation.json` and in `<fixed-root>/trees.json`. `tree_fp` is the only identity: there
 is no separate machine fingerprint, application fingerprint or session fingerprint. Because
 `install_uuid` is per install, two installs of the same version on the same machine are

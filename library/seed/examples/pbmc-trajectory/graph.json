@@ -1,0 +1,381 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "PBMC3k trajectory: diffusion pseudotime, PAGA, gene trends and cell communication",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/pbmc_trajectory",
+    "nodes": [
+      {
+        "id": "clusters",
+        "kind": "source",
+        "title": "clusters",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/clusters.csv",
+          "dims": [
+            "cell",
+            "cluster"
+          ],
+          "labels": {
+            "cell": {
+              "cluster": 0
+            },
+            "cluster": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "communication",
+        "kind": "source",
+        "title": "communication",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/communication.csv",
+          "dims": [
+            "cell",
+            "gene"
+          ],
+          "labels": {
+            "cell": {
+              "gene": 0
+            },
+            "gene": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "embedding",
+        "kind": "source",
+        "title": "embedding",
+        "position": {
+          "x": 70.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/embedding.csv",
+          "dims": [
+            "cell",
+            "component"
+          ],
+          "labels": {
+            "cell": {
+              "component": 0
+            },
+            "component": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "expression",
+        "kind": "source",
+        "title": "expression",
+        "position": {
+          "x": 70.0,
+          "y": 700.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/expression.csv",
+          "dims": [
+            "cell",
+            "gene"
+          ],
+          "labels": {
+            "cell": {
+              "gene": 0
+            },
+            "gene": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "pseudotime_dpt_1",
+        "kind": "operator",
+        "operator": "pseudotime_dpt",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "pseudotime_dpt",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "root_cell": "AAACATACAACCAC-1",
+          "n_neighbors": 15,
+          "n_dcs": 10,
+          "output": "pseudotime"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "pseudotime_dpt",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "paga_connectivity_3",
+        "kind": "operator",
+        "operator": "paga_connectivity",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "paga_connectivity",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "n_neighbors": 15,
+          "output": "paga"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "paga_connectivity",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "trajectory_gene_trends_5",
+        "kind": "operator",
+        "operator": "trajectory_gene_trends",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "trajectory_gene_trends",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "n_bins": 10,
+          "output": "trends"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "trajectory_gene_trends",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "cell_communication_7",
+        "kind": "operator",
+        "operator": "cell_communication",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "cell_communication",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "pairs_table": "input/pairs.csv",
+          "min_mean": 0.1,
+          "output": "communication_scores"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_8",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "cell_communication",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_7"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "embedding",
+        "target": "pseudotime_dpt_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "pseudotime_dpt_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "embedding",
+        "target": "paga_connectivity_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "clusters",
+        "target": "paga_connectivity_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_5",
+        "source": "paga_connectivity_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "expression",
+        "target": "trajectory_gene_trends_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "pseudotime_dpt_1",
+        "target": "trajectory_gene_trends_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_8",
+        "source": "trajectory_gene_trends_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "communication",
+        "target": "cell_communication_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "clusters",
+        "target": "cell_communication_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_11",
+        "source": "cell_communication_7",
+        "target": "export_results_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": true,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "685ad057301cfc0f640facc0061b42aa0662346cd2905770a75aac8523ffee96"
+}

@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:ld-analysis"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "e9fb6a5b5cd30542067b77ca067a293002b2915b41a064fc785ab45d4d02615c",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

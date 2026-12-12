@@ -21,6 +21,7 @@ import uuid
 from .protocol import Decoder, transmit
 from operon.engine.control import ControlLoop, limits_from_environment
 from operon.documents import CommandError
+from .plan_service import METHODS as PLAN_METHODS, RemotePlans
 
 
 def _event_name(path, key, jobs_dir, job):
@@ -619,6 +620,8 @@ class RemoteService:
         self.handshake = ManifestHandshake(self.service, self.memory)
         from .transfers import TransferStore
         self.transfers = TransferStore(workspace/'.studio'/'transfers', resolve_input=self.transfer_path)
+        self.plans = RemotePlans(workspace, application=self.application,
+                                 snapshot=lambda: environment_snapshot(self.service))
         self.transport_leases = {}
         self.transport_active = {}
         self.lease_lock = threading.RLock()
@@ -852,6 +855,8 @@ class RemoteService:
                 finally:
                     with_result.close()
             return getattr(plans, operation)(run, **params.get('query', {}))
+        if method in PLAN_METHODS:
+            return self.plans.handle(method, params)
         if method in ('handshake', 'bootstrap'):
             value = self.handshake.response(params, legacy=method == 'bootstrap')
             if getattr(self.service, 'pool_remote', False):

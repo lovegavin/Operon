@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:go-semantic-similarity"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "700ea16f4978b1ed3151bf0b18262d88024aa1d236001717ffb3deb53332ffe5",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

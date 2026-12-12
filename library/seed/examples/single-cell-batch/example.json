@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "single-cell-batch",
+  "title": "single_cell_batch",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:single_cell_batch",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "8119e06731c511b1e447832d17877f50e9ee863801e7230d300df94221acf196",
+  "plan_id": "99e02ea73a95d3a2d81aa6dc463b0a3a44e16fdd253ff0f81d31653aa58cfd69",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 7,
+  "node_count": 10,
+  "edge_count": 9,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

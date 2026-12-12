@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "interval-analysis",
+  "title": "interval_analysis",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:interval_analysis",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "eb6ea0a6e90edbcf6c416403ac2cd509b670dcaed75c166b842c111bfd6da0f0",
+  "plan_id": "99e8562df13709a502fc0297f73d30753fd54b4d90624d7eea73e092955072c6",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 5,
+  "node_count": 11,
+  "edge_count": 10,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

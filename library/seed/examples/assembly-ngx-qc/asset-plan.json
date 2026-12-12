@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:assembly-ngx-qc"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "83f496eb72ca841f82c93f57507f9a6757a5b3cc90185d97397da5d585d99e6b",
+  "created_at": "2026-12-11T03:03:55+00:00"
+}

@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "bgen-qc",
+  "title": "bgen_qc",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:bgen_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "9eb9d1a175c250c249798adf640e926a8af00bd2b7d24e62c1cc15d2ce3c6bd7",
+  "plan_id": "37189c1bf0940e3c03159f577399069332cd610ee8c1eab77c3bf9493a3992eb",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:55+00:00",
+  "operator_count": 6,
+  "node_count": 9,
+  "edge_count": 8,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-genetics",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

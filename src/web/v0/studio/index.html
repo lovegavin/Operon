@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operon 0.0.0</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <strong>Operon <span class="muted">0.0.0</span></strong>
+  <span id="connection" class="pill">connecting…</span>
+  <span class="spacer"></span>
+  <span id="whoami" class="muted"></span>
+  <button id="logout" hidden>Sign out</button>
+</header>
+
+<main>
+  <section id="login-view" class="card">
+    <h1>Sign in</h1>
+    <p id="bootstrap-hint" class="muted"></p>
+    <form id="login-form">
+      <label>Account <input id="login-account" value="admin" autocomplete="username"></label>
+      <label>Password <input id="login-password" type="password" autocomplete="current-password"></label>
+      <button type="submit">Sign in</button>
+    </form>
+    <p id="login-error" class="error"></p>
+  </section>
+
+  <section id="app-view" hidden>
+    <nav id="nav">
+      <a href="#/overview">Overview</a>
+      <a href="#/commands">Commands</a>
+      <a href="#/modules">Modules</a>
+      <a href="#/plans">Plans</a>
+      <a href="#/operators">Operators</a>
+      <a href="#/slots">Slots</a>
+      <a href="#/accounts">Accounts</a>
+      <a href="#/tokens">Tokens</a>
+      <a href="#/root">Root</a>
+      <a href="#/graphs">Graphs</a>
+      <a href="#/capsules">Capsules</a>
+      <a href="#/receipts">Receipts</a>
+    </nav>
+
+    <section id="page-overview" class="card" hidden>
+      <h2>Overview</h2>
+      <pre id="status-json"></pre>
+    </section>
+
+    <section id="page-commands" class="card" hidden>
+      <h2>Commands</h2>
+      <input id="command-filter" placeholder="filter catalog">
+      <ul id="command-list" class="list"></ul>
+      <form id="command-form" hidden>
+        <h3 id="command-title"></h3>
+        <div id="command-fields"></div>
+        <button type="submit">Run command</button>
+        <pre id="command-result"></pre>
+      </form>
+    </section>
+
+    <section id="page-modules" class="card" hidden>
+      <h2>Modules</h2>
+      <p class="muted">Declarative <code>ui/1</code> pages installed with modules. Actions that need a
+        ticket stay in the CLI until a ticket field is provisioned.</p>
+      <p id="modules-status" class="error" hidden></p>
+      <div id="modules-root"></div>
+    </section>
+    <section id="page-plans" class="card" hidden>
+      <h2>Plans</h2>
+      <div class="row">
+        <button id="refresh-plans" class="ghost" type="button">Refresh</button>
+      </div>
+      <p id="plan-status" class="muted" hidden></p>
+      <table>
+        <thead><tr><th>plan</th><th>sha256</th><th>bytes</th><th>actions</th></tr></thead>
+        <tbody id="plan-rows"></tbody>
+      </table>
+      <pre id="plan-detail" hidden></pre>
+    </section>
+    <section id="page-operators" class="card" hidden>
+      <h2>Operators</h2>
+      <div class="row">
+        <label>Library
+          <select id="operator-library"><option value="">No library</option></select>
+        </label>
+        <button id="refresh-operators" class="ghost" type="button">Refresh</button>
+      </div>
+      <p id="operator-status" class="muted" hidden></p>
+      <ul id="operator-list" class="list"></ul>
+      <pre id="operator-detail" hidden></pre>
+    </section>
+
+    <section id="page-slots" class="card" hidden>
+      <h2>Slots</h2>
+      <p id="slot-status" class="muted" hidden></p>
+      <form id="slot-build-form" class="row">
+        <input id="slot-source" placeholder="source .opslot or directory" required>
+        <input id="slot-out" placeholder="output directory (optional)">
+        <button type="button" id="slot-build">Build</button>
+      </form>
+      <div class="row">
+        <button id="refresh-slots" class="ghost" type="button">Refresh</button>
+      </div>
+      <table>
+        <thead><tr><th>name</th><th>version</th><th>protocol</th><th>sdk</th><th>path</th><th></th></tr></thead>
+        <tbody id="slot-rows"></tbody>
+      </table>
+      <form id="slot-uninstall-form" class="row">
+        <input id="slot-name" placeholder="name" required>
+        <input id="slot-version" placeholder="version (empty = all)">
+        <input id="slot-ticket" placeholder="one-shot ticket">
+        <button type="button" id="slot-uninstall" class="ghost">Uninstall</button>
+      </form>
+      <pre id="slot-detail" hidden></pre>
+    </section>
+    <section id="page-accounts" class="card" hidden>
+      <h2>Accounts</h2>
+      <p id="account-status" class="muted" hidden></p>
+      <div class="row"><button id="refresh-accounts" class="ghost" type="button">Refresh</button></div>
+      <table>
+        <thead><tr><th>account</th><th>role</th><th>status</th><th>created</th></tr></thead>
+        <tbody id="account-rows"></tbody>
+      </table>
+      <form id="account-create-form" class="row">
+        <input id="account-name" placeholder="account name" required>
+        <select id="account-role"><option value="agent">agent</option><option value="admin">admin</option></select>
+        <input id="account-ticket" placeholder="one-shot ticket for account.create">
+        <button type="button" id="account-create" class="ghost">Create</button>
+      </form>
+      <pre id="account-detail" hidden></pre>
+    </section>
+    <section id="page-tokens" class="card" hidden>
+      <h2>MCP tokens</h2>
+      <p id="token-status" class="muted" hidden></p>
+      <div class="row">
+        <button id="refresh-tokens" class="ghost" type="button">Refresh</button>
+        <label class="muted"><input id="token-show-revoked" type="checkbox"> show revoked</label>
+      </div>
+      <table>
+        <thead><tr><th>key</th><th>account</th><th>created</th><th>expires</th><th>state</th><th></th></tr></thead>
+        <tbody id="token-rows"></tbody>
+      </table>
+      <form id="token-issue-form" class="row">
+        <input id="token-account" placeholder="account" required>
+        <input id="token-scope" placeholder="scope (e.g. root.read)" value="*" required>
+        <input id="token-expires" placeholder="expires (7d or ISO date)" value="7d" required>
+        <button type="button" id="token-issue" class="ghost">Issue</button>
+      </form>
+      <pre id="token-detail" hidden></pre>
+    </section>
+    <section id="page-root" class="card" hidden>
+      <h2>Root</h2>
+      <div class="row"><button id="refresh-root" class="ghost" type="button">Refresh status</button></div>
+      <pre id="root-status"></pre>
+      <div class="row">
+        <input id="root-audit-limit" type="number" min="1" value="20">
+        <label><input id="root-audit-verify" type="checkbox"> verify chain</label>
+        <button id="root-audit" class="ghost" type="button">Audit</button>
+      </div>
+      <table>
+        <thead><tr><th>seq</th><th>action</th><th>actor</th><th>created</th></tr></thead>
+        <tbody id="root-audit-rows"></tbody>
+      </table>
+      <pre id="root-audit-detail" hidden></pre>
+    </section>
+    <section id="page-graphs" class="card" hidden>
+      <h2>Graphs</h2>
+      <div class="row">
+        <label>Graph
+          <select id="graph-select"><option value="">No graph</option></select>
+        </label>
+        <button id="refresh-graphs" class="ghost" type="button">Refresh</button>
+        <button id="build-capsule" class="ghost" type="button">Build capsule</button>
+      </div>
+      <textarea id="graph-document" spellcheck="false" placeholder="Select a graph, or paste a graph/1 document here."></textarea>
+      <div class="row">
+        <button id="save-graph" type="button">Save revision</button>
+        <button id="clear-graph" class="ghost" type="button">Clear</button>
+      </div>
+      <pre id="graph-result" hidden></pre>
+    </section>
+
+    <section id="page-capsules" class="card" hidden>
+      <h2>Capsules</h2>
+      <div class="row">
+        <button id="refresh-capsules" class="ghost" type="button">Refresh</button>
+      </div>
+      <table>
+        <thead><tr><th>capsule</th><th>graph</th><th>steps</th><th>created</th></tr></thead>
+        <tbody id="capsule-rows"></tbody>
+      </table>
+      <pre id="capsule-detail" hidden></pre>
+    </section>
+
+    <section id="page-receipts" class="card" hidden>
+      <h2>Receipts</h2>
+      <button id="receipts-refresh">Refresh</button>
+      <table>
+        <thead><tr><th>id</th><th>command</th><th>status</th><th>seq</th><th>created</th></tr></thead>
+        <tbody id="receipt-rows"></tbody>
+      </table>
+      <pre id="receipt-detail"></pre>
+    </section>
+  </section>
+
+  <section id="fatal" class="card error" hidden></section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

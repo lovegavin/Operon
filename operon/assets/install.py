@@ -1,0 +1,525 @@
+"""Install the bytes a plan names.
+
+Sources are tried strictly in plan order.  local sources are attached with
+the cheapest safe mode (symlink, then hardlink, then copy) unless the caller
+pins ``link`` or ``copy``; the mode that was actually used is recorded in the
+store index.  http sources are downloaded and checked against the entry
+digest before materialize unpacks them.  rsync/scp/git cannot be executed
+here: they surface as ``transport_unavailable`` instead of silently doing
+nothing.
+
+A successful install also records a small readiness cache under
+``<store>/asset-plans/readiness/<plan_id>.json``.  The cache is keyed by the
+plan's content id and never rewrites the plan itself, so ``plan_id`` stays
+stable across installs.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+from .download import Downloader
+from .errors import AssetError
+from .materialize import materialize, tree_sha256
+from .plan import source_kind, validate_plan
+from .store import AssetStore
+
+TRANSPORT_TYPES = {"rsync", "scp", "git"}
+MODES = ("auto", "link", "copy")
+READINESS_SCHEMA = "asset-readiness/1"
+READINESS_DIR = "readiness"
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _fail(message: str, code: str = "asset_install_failed") -> AssetError:
+    return AssetError(code, message)
+
+
+def _hardlink_tree(source: Path, target: Path) -> None:
+    target.mkdir(parents=True)
+    for root, directories, files in os.walk(source):
+        relative = Path(root).relative_to(source)
+        (target / relative).mkdir(parents=True, exist_ok=True)
+        for name in files:
+            os.link(Path(root) / name, target / relative / name)
+
+
+def _copy(source: Path, target: Path, *, directory: bool) -> None:
+    if directory:
+        shutil.copytree(source, target)
+    else:
+        shutil.copy2(source, target)
+
+
+def _link(source: Path, target: Path, *, directory: bool = False,
+          mode: str = "auto") -> str:
+    """Attach ``target`` to ``source`` with the requested fallback policy."""
+
+    if mode not in MODES:
+        raise _fail(f"unknown install mode {mode!r}", "asset_install_mode")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists() or target.is_symlink():
+        raise _fail(f"install target already exists: {target}")
+    if mode in ("auto", "link"):
+        try:
+            os.symlink(source, target, target_is_directory=directory)
+            return "symlink"
+        except (OSError, NotImplementedError):
+            pass
+        try:
+            if directory:
+                _hardlink_tree(source, target)
+            else:
+                os.link(source, target)
+            return "hardlink"
+        except OSError as error:
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+            if mode == "link":
+                raise _fail(f"cannot link {source} into the store: {error}",
+                            "asset_link_unavailable") from error
+    if mode == "link":
+        raise _fail(f"cannot link {source} into the store", "asset_link_unavailable")
+    try:
+        _copy(source, target, directory=directory)
+    except OSError as error:
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+        raise _fail(f"cannot copy {source} into the store: {error}") from error
+    return "copy"
+
+
+def _same_tree(left: Path, right: Path) -> bool:
+    """Return True when two directory trees contain the same hard-linked files."""
+
+    try:
+        left_files = sorted(item.relative_to(left) for item in left.rglob("*")
+                            if item.is_file())
+        right_files = sorted(item.relative_to(right) for item in right.rglob("*")
+                             if item.is_file())
+        if left_files != right_files:
+            return False
+        return all(os.path.samefile(left / item, right / item) for item in left_files)
+    except OSError:
+        return False
+
+
+def _install_local(entry: Mapping[str, Any], store: AssetStore,
+                   source: Mapping[str, Any], base_dir: Path,
+                   force: bool = False, mode: str = "auto") -> tuple[Path, str, str]:
+    raw = Path(str(source["path"])).expanduser()
+    origin = (raw if raw.is_absolute() else base_dir / raw).resolve()
+    if not origin.exists():
+        raise _fail(f"local source is missing: {origin}", "asset_source_missing")
+    digest = source.get("sha256") or entry.get("sha256")
+    if digest and origin.is_file():
+        actual = _file_sha256(origin)
+        if actual != digest:
+            raise AssetError("asset_signature_invalid",
+                             f"{entry['id']}: local source digest does not match the plan")
+    target = store.entry_path(entry)
+    if target.exists() or target.is_symlink():
+        if not force:
+            return target, "existing", str(origin)
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        else:
+            shutil.rmtree(target)
+    actual_mode = _link(origin, target, directory=origin.is_dir(), mode=mode)
+    if actual_mode in ("symlink", "hardlink"):
+        try:
+            matches = os.path.samefile(target, origin)
+        except OSError:
+            matches = False
+        if matches and origin.is_dir() and actual_mode == "hardlink":
+            matches = _same_tree(target, origin)
+        if not matches:
+            try:
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+                elif target.is_dir():
+                    shutil.rmtree(target, ignore_errors=True)
+            except OSError:
+                pass
+            raise _fail(f"linked entry does not resolve to its source: {target}",
+                        "asset_link_mismatch")
+    if actual_mode not in ("symlink",):
+        AssetStore.mark_readonly(target)
+        AssetStore.ensure_clean(target)
+    return target, actual_mode, str(origin)
+
+
+def _install_http(entry: Mapping[str, Any], store: AssetStore, source: Mapping[str, Any],
+                  *, manifest: Mapping[str, Any] | None,
+                  downloader: Downloader,
+                  allow_unverified: bool = False,
+                  digests: dict[str, str] | None = None) -> Path:
+    download_entry = dict(entry)
+    declared = source.get("sha256") or entry.get("sha256")
+    download_entry["sha256"] = declared
+    if source.get("size") is not None:
+        download_entry["size"] = source["size"]
+    if not declared and not allow_unverified:
+        raise _fail(f"{entry['id']} has no sha256 to verify the download", "asset_plan_unverifiable")
+    if not download_entry.get("size"):
+        download_entry["size"] = 0
+    store.root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="asset-download-", dir=store.root) as temporary:
+        archive = Path(temporary) / f"{entry['id']}-{entry['version']}"
+        downloader.download(download_entry, archive, manifest=manifest, url=source["url"],
+                            unverified=not declared)
+        recorded = getattr(downloader, "last_digest", "")
+        if not declared and recorded and digests is not None:
+            digests[source["url"]] = recorded
+        materialize(entry, archive, store, index=store.index)
+    return store.entry_path(entry)
+
+
+def _entry_sources(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    sources = list(entry.get("sources") or ())
+    if not sources and entry.get("urls"):
+        sources = [{"kind": "http", "url": item["url"],
+                    "sha256": item.get("sha256"), "size": item.get("size")}
+                   for item in entry["urls"]]
+    return sources
+
+
+def _local_source_size(path: Path) -> int:
+    """Return the byte size of one local file or the files below a directory."""
+
+    if path.is_file():
+        return path.stat().st_size
+    total = 0
+    for item in path.rglob("*"):
+        try:
+            if item.is_file():
+                total += item.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _probe_source(source: Mapping[str, Any], base: Path,
+                  transport: Any, manifest: Mapping[str, Any] | None) -> dict[str, Any]:
+    kind = source_kind(source)
+    if kind == "local":
+        raw = Path(str(source.get("path", ""))).expanduser()
+        origin = (raw if raw.is_absolute() else base / raw).resolve()
+        record: dict[str, Any] = {"kind": "local", "path": str(origin)}
+        if not origin.exists():
+            record.update(reachable=False, code="asset_source_missing")
+            return record
+        record.update(reachable=True, size=_local_source_size(origin))
+        return record
+    if kind in ("http", "https"):
+        url = str(source.get("url") or "")
+        record = {"kind": kind, "url": url}
+        try:
+            result = transport.probe(url, manifest)
+        except AssetError as error:
+            record.update(reachable=False, code=error.code)
+            return record
+        record.update(result)
+        return record
+    record = {"kind": kind or "unknown", "reachable": False,
+              "code": "transport_unsupported"}
+    locator = source.get("url") or source.get("path")
+    if locator is not None:
+        record["url"] = str(locator)
+    return record
+
+
+def probe_plan(plan: Mapping[str, Any], base_dir: str | os.PathLike[str] | None = None,
+               transport: Any | None = None,
+               manifest: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Probe every source of a validated plan without installing or downloading."""
+
+    plan = validate_plan(plan)
+    prober = Downloader() if transport is None else transport
+    base = Path(base_dir) if base_dir is not None else Path.cwd()
+    entries: list[dict[str, Any]] = []
+    reachable = 0
+    for entry in plan["entries"]:
+        sources = [_probe_source(source, base, prober, manifest)
+                   for source in _entry_sources(entry)]
+        if any(source.get("reachable") for source in sources):
+            reachable += 1
+        entries.append({"id": entry["id"], "version": entry["version"],
+                        "sources": sources})
+    return {"plan_id": plan["plan_id"], "entries": entries,
+            "summary": {"entries": len(entries), "reachable": reachable,
+                        "missing": len(entries) - reachable}}
+
+
+def _readiness_path(store_root: str | os.PathLike[str], plan_id: str) -> Path:
+    return Path(store_root) / "asset-plans" / READINESS_DIR / f"{plan_id}.json"
+
+
+def load_readiness(store_root: str | os.PathLike[str],
+                   plan_id: str) -> dict[str, Any] | None:
+    """Return the last successful install snapshot for ``plan_id``, if any."""
+
+    path = _readiness_path(store_root, plan_id)
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def cache_plan(store_root: str | os.PathLike[str],
+               plan: Mapping[str, Any]) -> Path:
+    """Cache the installed plan so status works for file-only installs."""
+
+    target = _readiness_path(store_root, plan["plan_id"]).with_name(
+        f"{plan['plan_id']}.plan.json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=".plan-", dir=target.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(plan, stream, ensure_ascii=False, indent=2, sort_keys=True)
+            stream.write(chr(10))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return target
+
+
+def load_cached_plan(store_root: str | os.PathLike[str],
+                     plan_id: str) -> dict[str, Any] | None:
+    """Return the plan snapshot saved by the last successful install."""
+
+    path = _readiness_path(store_root, plan_id).with_name(f"{plan_id}.plan.json")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def record_readiness(store_root: str | os.PathLike[str], plan: Mapping[str, Any],
+                     result: Mapping[str, Any]) -> dict[str, Any]:
+    """Persist the install outcome without touching the immutable plan."""
+
+    entries = []
+    skipped = [item for item in result.get("skipped") or ()
+               if item.get("code") != "asset_over_max_bytes"]
+    for item in list(result.get("installed") or ()) + skipped:
+        entries.append({"id": item.get("id"), "version": item.get("version"),
+                        "path": item.get("path"), "mode": item.get("mode"),
+                        "sha256": item.get("sha256")})
+    document = {
+        "schema": READINESS_SCHEMA,
+        "plan_id": plan["plan_id"],
+        "store": str(store_root),
+        "checked_at": _timestamp(),
+        "network_downloads": int(result.get("network_downloads") or 0),
+        "entries": entries,
+        "ready": len(entries) >= len(plan.get("entries") or ()),
+    }
+    cache_plan(store_root, plan)
+    target = _readiness_path(store_root, plan["plan_id"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=".readiness-", dir=target.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(document, stream, ensure_ascii=False, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return document
+
+
+def readiness_report(plan: Mapping[str, Any],
+                     store_root: str | os.PathLike[str]) -> dict[str, Any]:
+    """Combine the live store check with the cached install snapshot."""
+
+    from .plan import prepare_store_plan
+
+    prepared = prepare_store_plan(plan, store_root)
+    return {
+        "plan_id": plan["plan_id"],
+        "status": prepared["status"],
+        "store": str(store_root),
+        "entries": prepared["entries"],
+        "needs_assets": prepared["needs_assets"],
+        "readiness": load_readiness(store_root, plan["plan_id"]),
+    }
+
+
+def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
+                 manifest: Mapping[str, Any] | None = None,
+                 downloader: Downloader | None = None,
+                 base_dir: str | os.PathLike[str] | None = None,
+                 force: bool = False, mode: str = "auto",
+                 dry_run: bool = False,
+                 max_bytes: int | None = None,
+                 record_sha256: bool = False,
+                 out_plan: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+    """Install every entry of a validated plan; never install without one.
+
+    Entries that declare a size above *max_bytes* are recorded as skipped and
+    are never downloaded.
+    """
+
+    plan = validate_plan(plan)
+    if mode not in MODES:
+        raise _fail(f"unknown install mode {mode!r}", "asset_install_mode")
+    store = AssetStore(store_root)
+    transport = Downloader() if downloader is None else downloader
+    base = Path(base_dir) if base_dir is not None else Path.cwd()
+    installed: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    planned: list[dict[str, Any]] = []
+    recorded_digests: dict[str, str] = {}
+    network_downloads = 0
+    limit = None if max_bytes is None else int(max_bytes)
+    selected: list[Mapping[str, Any]] = []
+    for entry in plan["entries"]:
+        declared = entry.get("size")
+        if limit is not None and declared is not None and declared > limit:
+            skipped.append({"id": entry["id"], "version": entry["version"],
+                            "size": declared, "mode": "skipped",
+                            "code": "asset_over_max_bytes"})
+            continue
+        selected.append(entry)
+    if dry_run:
+        for entry in selected:
+            sources = _entry_sources(entry)
+            usable = [item for item in sources
+                      if source_kind(item) in ("local", "http", "https")]
+            record: dict[str, Any] = {"id": entry["id"], "version": entry["version"],
+                                      "platform": entry.get("platform")}
+            if not usable:
+                record["code"] = "transport_unavailable"
+                record["available"] = False
+            else:
+                first = usable[0]
+                if source_kind(first) in ("http", "https"):
+                    network_downloads += 1
+                    record.update(available=True, action="download", mode="materialize")
+                else:
+                    record.update(available=True, action="link", mode=mode)
+            planned.append(record)
+        return {"plan_id": plan["plan_id"], "store": str(store_root),
+                "dry_run": True, "mode": mode, "entries": planned,
+                "installed": [], "skipped": skipped,
+                "network_downloads": network_downloads}
+    for entry in selected:
+        sources = _entry_sources(entry)
+        if not sources:
+            raise _fail(f"{entry['id']} declares no installable source", "asset_source_missing")
+        errors: list[dict[str, Any]] = []
+        placed = False
+        for source in sources:
+            kind = source_kind(source)
+            if kind in TRANSPORT_TYPES:
+                errors.append({"type": kind, "code": "transport_unavailable"})
+                continue
+            try:
+                if kind == "local":
+                    path, actual_mode, origin = _install_local(
+                        entry, store, source, base, force=force, mode=mode)
+                    if actual_mode == "existing":
+                        skipped.append({"id": entry["id"], "version": entry["version"],
+                                        "path": str(path), "mode": actual_mode})
+                    else:
+                        digest = (tree_sha256(path) if path.is_dir()
+                                  else _file_sha256(path))
+                        store.register(entry, tree_sha256=digest,
+                                       metadata={"actual_mode": actual_mode,
+                                                 "link_target": origin,
+                                                 "source_type": "local",
+                                                 "content_sha256": digest})
+                        installed.append({"id": entry["id"], "version": entry["version"],
+                                          "path": str(path), "mode": actual_mode,
+                                          "sha256": digest})
+                elif kind in ("http", "https"):
+                    path = _install_http(entry, store, source, manifest=manifest,
+                                         downloader=transport,
+                                         allow_unverified=record_sha256,
+                                         digests=recorded_digests)
+                    network_downloads += 1
+                    store.register(entry, tree_sha256=tree_sha256(path),
+                                   metadata={"actual_mode": "materialize",
+                                             "link_target": "",
+                                             "source_type": "http"})
+                    installed.append({"id": entry["id"], "version": entry["version"],
+                                      "path": str(path), "mode": "materialize"})
+                else:  # pragma: no cover - validation rejects unknown types
+                    errors.append({"type": kind, "code": "transport_unavailable"})
+                    continue
+                placed = True
+                break
+            except AssetError as error:
+                errors.append({"type": kind, "code": error.code, "message": str(error)})
+            except OSError as error:
+                errors.append({"type": kind, "code": "asset_install_failed",
+                               "message": str(error)})
+        if not placed:
+            failures.append({"id": entry["id"], "errors": errors})
+    if failures:
+        codes = {item["code"] for failure in failures for item in failure["errors"]}
+        if codes == {"transport_unavailable"}:
+            code = "transport_unavailable"
+        elif len(codes) == 1:
+            code = next(iter(codes))
+        else:
+            code = "asset_install_failed"
+        raise AssetError(code, json.dumps(failures, ensure_ascii=False))
+    result = {"plan_id": plan["plan_id"], "store": str(store_root), "mode": mode,
+              "network_downloads": network_downloads,
+              "installed": installed, "skipped": skipped}
+    if recorded_digests:
+        result["recorded_sha256"] = len(recorded_digests)
+        if out_plan is not None:
+            from .plan import finalize_plan
+
+            updated = json.loads(json.dumps(dict(plan)))
+            updated.pop("bytes_total", None)
+            for item in updated.get("entries", ()):
+                for source in item.get("sources") or ():
+                    digest = recorded_digests.get(source.get("url"))
+                    if digest and not source.get("sha256"):
+                        source["sha256"] = digest
+                for source in item.get("urls") or ():
+                    digest = recorded_digests.get(source.get("url"))
+                    if digest and not source.get("sha256"):
+                        source["sha256"] = digest
+            updated = finalize_plan(updated, require_complete=False)
+            Path(out_plan).write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n",
+                                      encoding="utf-8")
+            result["out_plan"] = str(out_plan)
+            result["out_plan_id"] = updated["plan_id"]
+    record_readiness(store_root, plan, result)
+    if result.get("out_plan_id"):
+        result["plan_id"] = plan["plan_id"]
+    return result

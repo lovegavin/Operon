@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "fba-flux-balance",
+  "title": "Metabolic flux balance analysis",
+  "description": "Flux balance analysis (FBA) of the BiGG *E. coli* core model, together with a single-gene knockout scan and a flux variability analysis. The model is the published small-scale reconstruction, so the route runs in seconds on a laptop.",
+  "tags": [],
+  "version": 1,
+  "source": "route:fba_flux_balance",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "ce8757b88ea3261212bfbdb878133757a8720e822d8f43e948a79d17922c2760",
+  "plan_id": "3a9bc83653612e92269ee42ad3ab4834fc409f9986e7db7b210e4f878a29ddb3",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

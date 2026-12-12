@@ -1,14 +1,22 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "esmfold_predict",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "esmfold",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 2771653574,
+          "type": "http",
+          "url": "https://dl.fbaipublicfiles.com/fair-esm/models/esmfold_3B_v1.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "73ff98cbeabb"
+    }
+  ],
   "environment": {
     "name": "esmfold",
     "python": "3.11",
@@ -28,6 +36,13 @@
     ],
     "weights": []
   },
-  "plan_id": "3a99694ebfab0932c0a159c86468051ddc5018f4c7fadf8a3325eecab840f1e6",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "195c9ca661fed7f7466e8a519cd15ad065460834d6444b88d0ca43153491c257",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "esmfold_predict",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

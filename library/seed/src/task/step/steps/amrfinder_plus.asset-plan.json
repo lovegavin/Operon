@@ -1,14 +1,42 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "amrfinder_plus",
-    "version": "1.0.1"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "amrfinder",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 4732322,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/AMRProt.fa"
+        },
+        {
+          "size": 109693661,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/AMR.LIB"
+        },
+        {
+          "size": 207256,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/AMRProt-mutation.tsv"
+        },
+        {
+          "size": 11229150,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/AMR_CDS.fa"
+        },
+        {
+          "size": 13,
+          "type": "http",
+          "url": "https://ftp.ncbi.nlm.nih.gov/pathogen/Antimicrobial_resistance/AMRFinderPlus/database/latest/version.txt"
+        }
+      ],
+      "unpack": "none",
+      "version": "a1ba41cf6f29"
+    }
+  ],
   "environment": {
     "name": "antismash",
     "python": "3.11",
@@ -19,6 +47,13 @@
     ],
     "weights": []
   },
-  "plan_id": "30b6c6fb6a06c98d251efd9e90fdf86645d17eee478a15c16e44daf2616a68ac",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "5a7230d8ec59f0568720397a8c362da6481db8bae41b5ff677658bac1cf712c5",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "amrfinder_plus",
+    "type": "operator",
+    "version": "1.0.1"
+  }
 }

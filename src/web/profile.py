@@ -100,7 +100,8 @@ def resolve_frontend(code_root, frontend=None):
     return (Path(code_root) / 'frontend/dist').resolve()
 
 def make_settings(code_root, frontend=None, *, desktop=False, profile_dir=None,
-                  workspace=None, data_dir=None):
+                  workspace=None, data_dir=None, allow_remote=False):
+    from .access import load_allowed_origins
     from .service import Settings
     profile = resolve_profile(code_root, profile_dir=profile_dir, workspace=workspace, data_dir=data_dir)
     profile.data_dir.mkdir(parents=True, exist_ok=True)
@@ -110,4 +111,6 @@ def make_settings(code_root, frontend=None, *, desktop=False, profile_dir=None,
                     library_root=_library_root(code_root),
                     max_upload=upload_limit_from_env(),
                     code_root=Path(code_root).resolve(), desktop=desktop, profile=profile.as_dict(),
-                    builtin_routes=True, manifest_only_registry=True)
+                    builtin_routes=True, manifest_only_registry=True,
+                    allowed_origins=load_allowed_origins(profile.data_dir),
+                    allow_remote=allow_remote)

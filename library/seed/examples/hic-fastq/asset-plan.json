@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:hic-fastq"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "8f70a46d38d58010df07317c0f449435637f9ee6da336aa587d790fe98aec119",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

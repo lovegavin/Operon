@@ -1,0 +1,32 @@
+{
+  "schema": "operon.module/1",
+  "id": "slot-build",
+  "version": "1",
+  "protocol": 1,
+  "summary": "Build a slot product from source.",
+  "commands": [
+    {
+      "name": "build",
+      "summary": "Build a slot product from source.",
+      "kind": "slot-build",
+      "args": [
+        {
+          "name": "source",
+          "flag": "--source",
+          "required": true,
+          "type": "string",
+          "help": "Slot source directory."
+        },
+        {
+          "name": "out",
+          "flag": "--out",
+          "required": false,
+          "type": "string",
+          "help": "Output directory."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    }
+  ]
+}

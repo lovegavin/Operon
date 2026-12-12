@@ -1,0 +1,111 @@
+{
+  "schema": "operon.module/1",
+  "id": "capsule",
+  "version": "1",
+  "protocol": 1,
+  "summary": "Import, export, verify, list and build capsules from stored graphs.",
+  "commands": [
+    {
+      "name": "build",
+      "summary": "Build a capsule from a graph and slot set.",
+      "kind": "capsule-build",
+      "args": [
+        {
+          "name": "graph",
+          "flag": "--graph",
+          "required": true,
+          "type": "string",
+          "help": "Graph id, optionally pinned to a revision."
+        },
+        {
+          "name": "slot",
+          "flag": "--slot",
+          "required": false,
+          "type": "string",
+          "help": "Slot binding NAME=PROTOCOL."
+        },
+        {
+          "name": "lock",
+          "flag": "--lock",
+          "required": false,
+          "type": "string",
+          "help": "Environment lock file path."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "export",
+      "summary": "Export a capsule to a file.",
+      "kind": "capsule-export",
+      "args": [
+        {
+          "name": "id",
+          "flag": "--id",
+          "required": true,
+          "type": "string",
+          "help": "Capsule id."
+        },
+        {
+          "name": "out",
+          "flag": "--out",
+          "required": true,
+          "type": "string",
+          "help": "Output path."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "import",
+      "summary": "Import a capsule from a file.",
+      "kind": "capsule-import",
+      "args": [
+        {
+          "name": "with_lock",
+          "flag": "--with-lock",
+          "required": false,
+          "type": "string",
+          "help": "Lock file to verify."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true
+    },
+    {
+      "name": "list",
+      "summary": "List capsules.",
+      "kind": "capsule-query",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "required": false,
+          "type": "boolean",
+          "help": "Emit JSON."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "verify",
+      "summary": "Verify a capsule against its lock.",
+      "kind": "capsule-verify",
+      "args": [
+        {
+          "name": "id",
+          "flag": "--id",
+          "required": true,
+          "type": "string",
+          "help": "Capsule id."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": false
+    }
+  ],
+  "ui": "ui.json"
+}

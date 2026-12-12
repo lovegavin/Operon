@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:vcf-normalization"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "c3008a4916f5f93ede108a33d3b270e9ba8a8f7235e47210400053921f45e791",
+  "created_at": "2026-12-11T03:03:59+00:00"
+}

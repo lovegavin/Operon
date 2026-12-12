@@ -1,0 +1,201 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "go_enrichment",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/go_enrichment",
+    "nodes": [
+      {
+        "id": "gaf",
+        "kind": "source",
+        "title": "gaf",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "GafReader",
+          "path": "input/goa_human.gaf.gz",
+          "dims": [
+            "annotation",
+            "field"
+          ],
+          "labels": {
+            "annotation": "auto",
+            "field": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "pivot_1",
+        "kind": "operator",
+        "operator": "pivot",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "pivot",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "agg": "first",
+          "columns_label": "go_id",
+          "columns_name": "go_term",
+          "index_label": "db_object_symbol",
+          "index_name": "gene",
+          "output": "universe"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "gene_list_to_hits_2",
+        "kind": "operator",
+        "operator": "gene_list_to_hits",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "gene_list_to_hits",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "gene_dim": "gene",
+          "term_dim": "go_term",
+          "genes": [
+            "ATM",
+            "ATR",
+            "CHEK1",
+            "CHEK2",
+            "TP53",
+            "MDM2",
+            "MDM4",
+            "CDKN1A",
+            "CDKN2A",
+            "GADD45A"
+          ],
+          "output": "hits"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "enrich_go_3",
+        "kind": "operator",
+        "operator": "enrich_go",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "enrich_go",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "gene_dim": "gene",
+          "term_dim": "go_term",
+          "correction": "fdr",
+          "min_term_size": 5,
+          "output": "enriched"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "enrichment_plot_4",
+        "kind": "operator",
+        "operator": "enrichment_plot",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "enrichment_plot",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "statistic_dim": "statistic",
+          "q_column": "Q_VALUE",
+          "size_column": "n_hit",
+          "top_n": 20,
+          "filename": "go_enrichment_p53.png",
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "title": "GO enrichment: KEGG p53 signaling pathway members"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_5",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "gaf",
+        "target": "pivot_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "pivot_1",
+        "target": "gene_list_to_hits_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "gene_list_to_hits_2",
+        "target": "enrich_go_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "pivot_1",
+        "target": "enrich_go_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_5",
+        "source": "enrich_go_3",
+        "target": "enrichment_plot_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "enrich_go_3",
+        "target": "describe_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "6930fabcfd489e48e6d872d7afb3261e49d28656c9e5654a1ff78ca330923862"
+}

@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:fastq-composition-qc"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "fcfcbc8d18a1a9ce80e147e78298781bebda40388875b7442d0557f2fad4c4d6",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

@@ -444,8 +444,10 @@ class ProcessSupervisor:
                 kwargs['env'] = dict(os.environ)
             try:
                 process = None
+                from ..processes import spawn_managed
                 with kwargs['stdout'] as stream:
-                    process = subprocess.Popen(launch_argv, executable=launch_executable, **kwargs)
+                    process = spawn_managed(launch_argv, kind='job',
+                                            executable=launch_executable, **kwargs)
                     if spec.generation_id and os.name == 'nt':
                         try:
                             self._generation_jobs[attempt_id].attach(process)

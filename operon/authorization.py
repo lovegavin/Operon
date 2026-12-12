@@ -1,0 +1,368 @@
+"""Application-level authorization for administrator-only operations.
+
+The 0.0.0 account model has two roles, ``admin`` and ``user``
+(:data:`operon.accounts.ROLES`).  Authentication alone (a valid session or MCP
+key) is not enough for the operations in :data:`ADMIN_ONLY`: changing the
+account table, installing or removing code under the fixed root, publishing
+assets, editing remote roots, purging logs and changing the
+service port all alter the installation or who may use it.
+
+This module is the one place that names those capabilities.  Adapters stay
+thin: the root loop asks :func:`plan_capability`, the root CLI asks
+:func:`cli_capability`, the MCP action adapter asks
+:func:`action_capability`, and each then calls :func:`require_admin` with the
+account record it already resolved.  Keeping the vocabulary here means a new
+adapter cannot invent its own slightly different set.
+
+Two error codes are part of the contract:
+
+* ``forbidden`` - CLI and root-loop surfaces (a stable machine code);
+* ``permission_denied`` - the MCP adapter maps the same denial onto the MCP
+  error envelope.
+
+Both are carried by :class:`AuthorizationError`, which is a
+:class:`PermissionError` so an adapter that catches broad exceptions still
+sees a recognizable denial instead of a crash.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Mapping
+
+__all__ = [
+    "ADMIN_ONLY",
+    "AuthorizationError",
+    "CODE_FORBIDDEN",
+    "CODE_PERMISSION_DENIED",
+    "action_capability",
+    "cli_capability",
+    "is_admin",
+    "plan_capability",
+    "record_denial",
+    "require_admin",
+]
+
+#: Capabilities reserved for ``role == "admin"``.
+#:
+#: The dotted spelling is the public contract; the CLI/MCP/plan maps below
+#: translate their own names onto these values.
+ADMIN_ONLY = frozenset(
+    {
+        # account table
+        "account.bootstrap",
+        "account.create",
+        "account.disable",
+        "account.enable",
+        "account.delete",
+        "account.passwd-reset",
+        # the installation itself
+        "root.upgrade",
+        "root.uninstall",
+        "root.lifecycle",
+        # operator library
+        "library.install",
+        "library.remove",
+        "library.import",
+        # application slots
+        "slot.install",
+        "slot.upgrade",
+        "slot.remove",
+        # root modules
+        "module.install",
+        "module.remove",
+        "module.enable",
+        # assets
+        "asset.install",
+        "asset.publish",
+        "asset.link",
+        # remote roots
+        "remote.add",
+        "remote.remove",
+        "remote.revoke",
+        # housekeeping shared by every account
+        "log.purge",
+        "service.port-change",
+    }
+)
+
+CODE_FORBIDDEN = "forbidden"
+CODE_PERMISSION_DENIED = "permission_denied"
+
+
+class AuthorizationError(PermissionError):
+    """A resolved account is not allowed to run ``action``.
+
+    ``code`` is ``forbidden`` by default; the MCP adapter passes
+    ``permission_denied`` so its envelope keeps one stable error code.
+    """
+
+    def __init__(
+        self,
+        action: str,
+        message: str | None = None,
+        *,
+        code: str = CODE_FORBIDDEN,
+    ) -> None:
+        self.action = str(action or "")
+        self.code = str(code or CODE_FORBIDDEN)
+        self.message = message or (
+            "administrator required for " + (self.action or "this action")
+        )
+        super().__init__(self.message)
+
+
+def is_admin(record: Any) -> bool:
+    """True when ``record`` is an active account with ``role == "admin"``.
+
+    A missing or unknown role is never an administrator.  A disabled account
+    is not one either, even if its stored role says admin, so a disable takes
+    effect on the next call instead of waiting for the session to expire.
+    """
+
+    if not isinstance(record, Mapping):
+        return False
+    role = str(record.get("role") or "").strip().lower()
+    if role not in ("admin", "owner"):
+        return False
+    status = str(record.get("status") or "active").strip().lower()
+    return status in ("", "active")
+
+
+def is_owner(record: Any) -> bool:
+    """True when ``record`` is the active owner account."""
+    if not isinstance(record, Mapping):
+        return False
+    role = str(record.get("role") or "").strip().lower()
+    if role != "owner":
+        return False
+    status = str(record.get("status") or "active").strip().lower()
+    return status in ("", "active")
+
+
+def role_allows(record: Any, roles) -> bool:
+    """True when an account's role may run a command with those roles."""
+    if not isinstance(record, Mapping):
+        return False
+    status = str(record.get("status") or "active").strip().lower()
+    if status not in ("", "active"):
+        return False
+    role = str(record.get("role") or "").strip().lower()
+    if role == "user":
+        role = "agent"
+    if role == "owner":
+        return True
+    return role in {str(item) for item in roles}
+
+
+def require_admin(
+    record: Any,
+    action: str,
+    *,
+    code: str = CODE_FORBIDDEN,
+) -> Mapping[str, Any]:
+    """Return ``record`` when it is an administrator, else raise.
+
+    Callers resolve the account through their normal authentication path
+    first (session, MCP key, mailbox actor); this function never reads the
+    store itself, so it cannot accidentally trust an unverified envelope.
+    """
+
+    if is_admin(record):
+        return record  # type: ignore[return-value]
+    username = ""
+    role = ""
+    if isinstance(record, Mapping):
+        username = str(record.get("username") or "")
+        role = str(record.get("role") or "")
+    who = ("account " + username) if username else "this account"
+    if role:
+        who += " (role " + role + ")"
+    raise AuthorizationError(
+        str(action or ""),
+        "administrator required for " + (str(action or "") or "this action")
+        + "; " + who + " is not allowed",
+        code=code,
+    )
+
+
+# -- root-loop plans ---------------------------------------------------------
+
+#: Plan types that name an administrator-only capability directly.
+_PLAN_TYPE_CAPABILITIES = {
+    "root-upgrade": "root.upgrade",
+    "root-uninstall": "root.uninstall",
+    "root-lifecycle": "root.lifecycle",
+    "slot-install": "slot.install",
+    "slot-uninstall": "slot.remove",
+    "slot-upgrade": "slot.upgrade",
+    "library-install": "library.install",
+    "library-uninstall": "library.remove",
+    "library-import": "library.import",
+    "module-install": "module.install",
+    "module-remove": "module.remove",
+    "module-enable": "module.enable",
+    "asset-install": "asset.install",
+    "asset-publish": "asset.publish",
+    "asset-link": "asset.link",
+    "log-purge": "log.purge",
+    "service-port": "service.port-change",
+}
+
+#: ``(module, kind)`` pairs from the mailbox dispatch table.
+_PLAN_MODULE_CAPABILITIES = {
+    "slot-installer": {
+        "install": "slot.install",
+        "uninstall": "slot.remove",
+        "upgrade": "slot.upgrade",
+    },
+    "library-installer": {
+        "install": "library.install",
+        "uninstall": "library.remove",
+        "build": "library.import",
+    },
+    "module": {
+        "install": "module.install",
+        "remove": "module.remove",
+        "enable": "module.enable",
+    },
+    "module-installer": {
+        "install": "module.install",
+        "remove": "module.remove",
+        "enable": "module.enable",
+    },
+    "asset": {
+        "install": "asset.install",
+        "publish": "asset.publish",
+        "link": "asset.link",
+    },
+    "root": {
+        "upgrade": "root.upgrade",
+        "uninstall": "root.uninstall",
+        "lifecycle": "root.lifecycle",
+    },
+}
+
+
+def plan_capability(
+    plan_type: Any = None,
+    module: Any = None,
+    kind: Any = None,
+) -> str | None:
+    """Capability a root-loop plan needs, or ``None`` for a normal plan.
+
+    ``plan_type`` is checked first because it is the explicit instruction
+    header; ``(module, kind)`` covers older envelopes and the module MCP path.
+    An unknown pair is deliberately *not* admin-only: the dispatcher rejects
+    it as ``unknown_plan`` and that is not an authorization decision.
+    """
+
+    text = str(plan_type or "").strip().lower()
+    if text in _PLAN_TYPE_CAPABILITIES:
+        return _PLAN_TYPE_CAPABILITIES[text]
+    module_name = str(module or "").strip().lower()
+    kind_name = str(kind or "").strip().lower()
+    by_module = _PLAN_MODULE_CAPABILITIES.get(module_name)
+    if by_module is not None:
+        capability = by_module.get(kind_name)
+        if capability is not None:
+            return capability
+    if kind_name in _PLAN_TYPE_CAPABILITIES:
+        return _PLAN_TYPE_CAPABILITIES[kind_name]
+    return None
+
+
+# -- root CLI -----------------------------------------------------------------
+
+#: ``(command, subcommand)`` from the root CLI dispatch table.
+_CLI_CAPABILITIES = {
+    ("root", "update"): "root.upgrade",
+    ("account", "bootstrap"): "account.bootstrap",
+    ("account", "create"): "account.create",
+    ("account", "disable"): "account.disable",
+    ("account", "enable"): "account.enable",
+    ("account", "delete"): "account.delete",
+    ("account", "reset"): "account.passwd-reset",
+    ("remote", "add"): "remote.add",
+    ("remote", "remove"): "remote.remove",
+    ("root", "mode"): "service.port-change",
+    ("root", "gc"): "root.gc",
+    ("root", "backup"): "root.backup",
+    ("root", "restore"): "root.restore",
+    ("root", "uninstall"): "root.uninstall",
+    ("root", "shared-mount"): "root.shared-mount",
+    ("root", "tls"): "tls.rotate",
+    ("host", "run"): "root.lifecycle",
+    ("host", "service"): "root.lifecycle",
+}
+
+
+def cli_capability(command: Any, subcommand: Any = None) -> str | None:
+    """Capability a root CLI command needs, or ``None`` for a normal one."""
+
+    return _CLI_CAPABILITIES.get(
+        (str(command or "").strip().lower(), str(subcommand or "").strip().lower())
+    )
+
+
+# -- MCP / registry actions ----------------------------------------------------
+
+#: Catalogued action ids that expose an administrator-only capability.  The
+#: action registry also carries read/list actions for the same groups; those
+#: stay open to every account.
+_ACTION_CAPABILITIES = {
+    "library.install": "library.install",
+    "library.catalog_install": "library.install",
+    "library.restore": "library.install",
+    "library.manage": "library.install",
+    "library.remove": "library.remove",
+    "library.collection_delete": "library.remove",
+    "library.import_collection": "library.import",
+    "library.import_archive": "library.import",
+    "assets.plan_publish": "asset.publish",
+    "remote.save": "remote.add",
+}
+
+
+def action_capability(action_id: Any) -> str | None:
+    """Capability an action id needs, or ``None`` for a normal action."""
+
+    return _ACTION_CAPABILITIES.get(str(action_id or "").strip())
+
+
+# -- audit ---------------------------------------------------------------------
+
+
+def record_denial(
+    accounts: Any,
+    account: Any,
+    action: Any,
+    *,
+    surface: str,
+    detail: Mapping[str, Any] | None = None,
+) -> bool:
+    """Best-effort audit entry for a denied administrator-only action.
+
+    Authorization must not fail because the audit log is unwritable: the
+    denial itself is the security outcome.  Returns ``True`` when the entry
+    was appended, ``False`` when the audit chain was unavailable.
+    """
+
+    username = ""
+    if isinstance(account, Mapping):
+        username = str(account.get("username") or "")
+    elif account:
+        username = str(account)
+    details: dict[str, Any] = {
+        "capability": str(action or ""),
+        "surface": str(surface or ""),
+        "role": str(account.get("role") or "") if isinstance(account, Mapping) else "",
+    }
+    if detail:
+        for key, value in detail.items():
+            if value is not None:
+                details[str(key)] = value
+    try:
+        accounts.record_audit("authorization-denied", account=username, details=details)
+    except Exception:  # noqa: BLE001 - audit is evidence, not a gate
+        return False
+    return True

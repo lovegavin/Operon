@@ -1,0 +1,36 @@
+{
+  "schema": "operon.example/1",
+  "id": "restriction-digest",
+  "title": "Restriction digest of phage lambda and pBR322",
+  "description": "Digest linear lambda and circular pBR322 with EcoRI, BamHI and HindIII, then summarise fragment lengths.",
+  "tags": [
+    "digest",
+    "lambda",
+    "pbr322",
+    "restriction",
+    "sequence"
+  ],
+  "version": 1,
+  "source": "route:restriction_digest",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "6866b9b0a8df0c0c6b7f018a981f5505856e05726c0381f3d7d256e2c744896a",
+  "plan_id": "8b887aadf03dac5628f575fbbcad1b6682bd172c0469ea17ef61ed994364e74f",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 3,
+  "node_count": 10,
+  "edge_count": 8,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

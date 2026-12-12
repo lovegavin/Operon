@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "rna-structure-compare",
+  "title": "RNA secondary-structure comparison",
+  "description": "Compare and summarise the secondary structures of 20 *E. coli* K-12 tRNAs.",
+  "tags": [],
+  "version": 1,
+  "source": "route:rna_structure_compare",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "dd4438596f4d20c6e4c323067be1e0a022e1da3d799b993ac175568eab3f9f12",
+  "plan_id": "c856a1f12f3c942ecd1daa166ec9c7cbd424b2ef78d74b21f1fa17a6cbab2473",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

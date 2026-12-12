@@ -59,6 +59,10 @@ class GraphNode(StrictModel):
     kind: Literal["source", "operator", "route", "script"]
     script: dict[str, Any] | None = None
     operator: str | None = None
+    # Graph binding: the operator plus the library release that supplies it.
+    # Operators have no independent version; the version lives on the package.
+    library: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$")
+    library_version: str | None = Field(default=None, pattern=r"^[0-9][0-9A-Za-z.+_-]{0,63}$")
     title: str = Field(default="", max_length=120)
     position: Position
     params: dict[str, Any] = Field(default_factory=dict)
@@ -97,7 +101,7 @@ class RouteInterface(StrictModel):
 
 
 class Graph(StrictModel):
-    schema_version: Literal[2] = 2
+    schema_version: Literal[2, 3] = 2
     name: str = Field(default="我的工作流", min_length=1, max_length=120)
     base_dir: str = Field(default=".", max_length=2048)
     nodes: list[GraphNode] = Field(max_length=1000)

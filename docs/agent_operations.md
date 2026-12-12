@@ -24,6 +24,30 @@ The same English text is available through authenticated GET `/api/v1/guides`
 and `/api/v1/guides/{topic}`. Responses include software version and a content
 SHA-256. Send `if_sha256` to suppress unchanged text. Unknown topics fail explicitly;
 there is no arbitrary-file reading endpoint. Reading CLI help starts no service.
+The CLI `operon selfcheck` checks the installation record, asset store root, plan
+readability, library bundle and frozen protocol versions without writing; `--json`
+emits findings and exit code 2 means a required check is broken.
+
+## Generated action surface
+
+The three layers above cover discovery and operator contracts. For the remaining
+application operations (assets, plans, library, graphs, runs, environment, trees,
+publish, remote hosts, diagnostics) one declaration feeds all three surfaces:
+
+```text
+operon actions --list                      # every action and its group
+operon actions --describe graph.prepare    # parameter schema, errors, permission
+operon actions graph.prepare --run-id r1 --json
+operon tree list --json                    # registry-declared shortcut alias
+```
+
+MCP exposes the same catalog as one tool per action named `<domain>_<verb>`
+(`library_install`, `graph_prepare`, ...) plus `operon_actions(query, group)` to
+search ids and schemas. Both are generated from `operon/action_registry.py`, so a
+missing parameter, an unknown choice or a revision conflict returns the same code
+on HTTP, CLI and MCP. Actions marked blocked (for example `tree.install`) fail fast
+with `action_blocked` and name the missing backend gap. Never hand-write a request
+path for these operations; see `the action catalog`.
 
 ## Small responses by default
 

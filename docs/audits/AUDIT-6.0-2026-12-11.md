@@ -16,7 +16,7 @@
 
 ## 1. 协议一致性（P0）
 1. 设计自称 `PASS 2.5` 为假 → 已改为 FAIL 说明（DESIGN §0.1）。
-2. `docs/design/protocols/CAPSULE-MANIFEST-v1.md:31` 要求 MUST `sbx1_`；DESIGN 定 `cap1_`（D45，2.6 未签）→
+2. `docs/design/protocols/CAPSULE-MANIFEST-v1.md:31` 要求 MUST `sbx1_`；DESIGN 曾定 `cap1_`（D45），已裁决不采纳（2.5 冻结协议优先）→
    设计已标注"2.6 签署前输出 `sbx1_`"。代码 `operon/capsule/build.py:21-25` `capsule_id_for()` 仍 `sbx1_`，
    `operon/capsule/identity.py:28` 硬编码切片 `[5:]`。
 3. DESIGN §2.7 回执字段表（`v,seq,ts,run_id,capsule_id,stage,…`）与 `docs/design/protocols/RECEIPT-STATE-v1.md:24-31`

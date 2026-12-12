@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:genotype-structure"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "4b058b6978526bc6a37aa4120d6e48d0579b1d14ea0db12acb5173ac4f22e6d4",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

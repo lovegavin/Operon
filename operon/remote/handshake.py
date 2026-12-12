@@ -24,7 +24,9 @@ from .protocol import VERSION
 
 
 HANDSHAKE_VERSION = 1
-OPERATOR_PROTOCOL = 3
+# The operator SDK has been 4 since protocol 4.0; a stale 3 here made every
+# protocol-4 client fail the remote handshake after provisioning succeeded.
+OPERATOR_PROTOCOL = 4
 # Required by every client; keeping this stable lets a new client talk to an
 # older server without failing the whole connection.
 CAPABILITIES = (
@@ -39,6 +41,7 @@ ENGINE_CAPABILITIES = (
     'cluster.controller_fence.v1',
     'cluster.invocation.v1',
     'cluster.same_host_artifacts.v1',
+    'remote.capsules.v1',
 )
 
 

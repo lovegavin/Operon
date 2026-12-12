@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Generate deterministic library facts for the documentation.
+
+The generated file is derived from the bundled seed data only.  It contains no
+timestamps, host paths or git state, so running the generator twice produces
+byte-identical output.  ``--check`` verifies that the checked-in file is
+current without touching the working tree.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "operon.doc-facts/1"
+DEFAULT_SEED = Path(__file__).resolve().parents[1] / "library" / "seed"
+OUTPUT_RELATIVE = Path("generated") / "counts.md"
+
+
+class FactError(ValueError):
+    """A seed file is missing or does not have the expected shape."""
+
+
+def _load(path: Path, kind: type) -> Any:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise FactError(f"cannot read {path.name}: {error}") from error
+    except ValueError as error:
+        raise FactError(f"invalid JSON in {path.name}: {error}") from error
+    if not isinstance(value, kind):
+        raise FactError(f"{path.name} must contain a JSON {kind.__name__}")
+    return value
+
+
+def _sequence_length(value: Any, field: str, source: str) -> int:
+    if not isinstance(value, list):
+        raise FactError(f"{source}: {field!r} must be a list")
+    return len(value)
+
+
+def collect(seed: Path | str = DEFAULT_SEED) -> dict[str, int]:
+    """Count the authoring facts that the generated page reports."""
+    seed = Path(seed)
+    operators = _load(seed / "operator_index.json", list)
+    readers = _load(seed / "reader_index.json", list)
+    packages = _load(seed / "operon" / "builtin_packages.json", dict)
+    environments = _load(seed / "operon" / "environments.json", dict)
+    assignments = _load(seed / "operon" / "environment_assignments.json", dict)
+    asset_plan = _load(seed / "asset-plan.json", dict)
+
+    package_list = packages.get("packages")
+    if not isinstance(package_list, list):
+        raise FactError("builtin_packages.json: 'packages' must be a list")
+    descriptors = 0
+    for package in package_list:
+        if not isinstance(package, dict) or not isinstance(package.get("descriptors"), list):
+            raise FactError("builtin_packages.json: every package needs a descriptors list")
+        descriptors += len(package["descriptors"])
+
+    environment_map = environments.get("environments")
+    if not isinstance(environment_map, dict):
+        raise FactError("environments.json: 'environments' must be an object")
+    resources: set[str] = set()
+    for environment in environment_map.values():
+        if not isinstance(environment, dict):
+            raise FactError("environments.json: every environment must be an object")
+        refs = environment.get("resources", [])
+        if not isinstance(refs, list) or not all(isinstance(item, str) for item in refs):
+            raise FactError("environments.json: resources must be a list of names")
+        resources.update(refs)
+
+    operator_assignments = assignments.get("operators")
+    if not isinstance(operator_assignments, dict):
+        raise FactError("environment_assignments.json: 'operators' must be an object")
+
+    entries = asset_plan.get("entries")
+    if not isinstance(entries, list):
+        raise FactError("asset-plan.json: 'entries' must be a list")
+    plan_operators = asset_plan.get("operators")
+    if not isinstance(plan_operators, dict):
+        raise FactError("asset-plan.json: 'operators' must be an object")
+
+    routes = seed / "routes"
+    route_count = sum(1 for child in routes.iterdir() if child.is_dir()) if routes.is_dir() else 0
+
+    return {
+        "operators": len(operators),
+        "descriptors": descriptors,
+        "readers": len(readers),
+        "environments": len(environment_map),
+        "resources": len(resources),
+        "packages": len(package_list),
+        "route_directories": route_count,
+        "asset_plan_entries": len(entries),
+        "asset_plan_operators": len(plan_operators),
+        "environment_assignments": len(operator_assignments),
+    }
+
+
+ROWS = (
+    ("operators", "算子 (Operator)", "`operator_index.json`"),
+    ("descriptors", "Descriptor (算子 + Reader)", "`operon/builtin_packages.json`"),
+    ("readers", "Reader", "`reader_index.json`"),
+    ("environments", "环境 (Environment)", "`operon/environments.json`"),
+    ("resources", "环境资源 (去重)", "`operon/environments.json`"),
+    ("packages", "内置包 (Package)", "`operon/builtin_packages.json`"),
+    ("route_directories", "模板路由目录", "`routes/`"),
+    ("asset_plan_entries", "资产计划条目", "`asset-plan.json`"),
+    ("asset_plan_operators", "资产计划算子", "`asset-plan.json`"),
+    ("environment_assignments", "算子环境指派", "`operon/environment_assignments.json`"),
+)
+
+
+def render(facts: dict[str, int]) -> str:
+    lines = [
+        "# Library seed facts",
+        "",
+        "<!-- Generated by scripts/gen_doc_facts.py. Do not edit by hand. -->",
+        f"<!-- schema: {SCHEMA} -->",
+        "",
+        "These counts are generated from the bundled library seed. Run",
+        "`python scripts/gen_doc_facts.py` after changing that data;",
+        "`python scripts/gen_doc_facts.py --check` fails when this page is stale.",
+        "",
+        "| Fact | Count | Source |",
+        "| --- | ---: | --- |",
+    ]
+    for key, label, source in ROWS:
+        lines.append(f"| {label} | {facts[key]} | {source} |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate library facts for the documentation")
+    parser.add_argument("--seed", type=Path, default=DEFAULT_SEED,
+                        help="library seed directory (default: repository library/seed)")
+    parser.add_argument("--output", type=Path, default=None,
+                        help="output Markdown file (default: <seed>/generated/counts.md)")
+    parser.add_argument("--check", action="store_true",
+                        help="fail with exit 1 when the output file is missing or stale")
+    parser.add_argument("--json", action="store_true", help="print the collected counts as JSON")
+    args = parser.parse_args(argv)
+
+    output = args.output or (args.seed / OUTPUT_RELATIVE)
+    try:
+        facts = collect(args.seed)
+    except FactError as error:
+        print(f"gen_doc_facts: {error}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(facts, indent=2, sort_keys=True))
+        return 0
+
+    rendered = render(facts)
+    if args.check:
+        try:
+            current = output.read_text(encoding="utf-8")
+        except OSError:
+            print(f"gen_doc_facts: {output} is missing; run scripts/gen_doc_facts.py", file=sys.stderr)
+            return 1
+        if current != rendered:
+            print(f"gen_doc_facts: {output} is stale; run scripts/gen_doc_facts.py", file=sys.stderr)
+            return 1
+        print(f"gen_doc_facts: {output} is up to date")
+        return 0
+
+    _write(output, rendered)
+    print(f"gen_doc_facts: wrote {output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -173,7 +173,7 @@ class Shell:
 def deployment_root(profile, home):
     """Deployment root that owns ``managed-v1``; explicit roots are never guessed.
 
-    A 6.0.0 default root is ``<home>/.local/share/Operon``; 5.x deployments used
+    A 0.0.0 default root is ``<home>/.local/share/Operon``; 5.x deployments used
     the lowercase spelling.  An explicitly configured root is used as is.
     """
     configured = str(profile.get('managed_root') or '').strip().rstrip('/')
@@ -217,7 +217,7 @@ def locate(connection, profile, progress, cancel, expected=None):
         base = deployment_root(profile, found[1])
     base = str(base).rstrip('/')
     managed = base + '/managed-v1'
-    # 6.0.0 registers in the stable data root; the two older spellings keep a
+    # 0.0.0 registers in the stable data root; the two older spellings keep a
     # 5.x server readable until the next installation upgrades it.
     receipts = [managed + '/data/installation.json', managed + '/server.json',
                 base + '/server.json']
@@ -680,7 +680,7 @@ export PATH={q(env + '/bin')}:"$PATH"
 export PYTHONNOUSERSITE=1
 unset PYTHONPATH PYTHONHOME
 export OPERON_MAMBA={q(mamba)}
-{q(python)} -I {q(installer)} --code {q(code)} --digest {q(digest)} --workspace {q(workspace)} --data {q(data_root)} --build {q(json.dumps(identity, separators=(",", ":")))}
+OPERON_PROVISION_SEED_IDENTITY=1 {q(python)} -I {q(installer)} --code {q(code)} --digest {q(digest)} --workspace {q(workspace)} --data {q(data_root)} --build {q(json.dumps(identity, separators=(",", ":")))}
 '''
     # Redirect noisy resolver output on the server, but show bounded live lines.
     # The lock prevents two desktops from mutating the same target environment.

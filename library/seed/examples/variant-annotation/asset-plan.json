@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:variant-annotation"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "839e1539c586bc01d5d36416eb6d7210ea6978aecc86502d0f400b638a0dbd3a",
+  "created_at": "2026-12-11T03:03:59+00:00"
+}

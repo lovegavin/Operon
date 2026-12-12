@@ -1,0 +1,45 @@
+{
+  "schema": "operon.example/1",
+  "id": "single-cell",
+  "title": "single_cell",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:single_cell",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "6eda030a92f860c7e12a53747826be6a7c0f4a4ddc5fffb671ea6648018b1724",
+  "plan_id": "72da6d0945e3f81809ffa64eab34cf4db5afb27b18889573a0cbbb1fe02ffd50",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 11,
+  "node_count": 15,
+  "edge_count": 16,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-microbiome",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

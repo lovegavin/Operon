@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:hic-pairs"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "c9f695d9ea225f760a56ab2d61e582c0500eb9eeb52eed305c2ecb5999bcf341",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

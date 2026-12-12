@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "phylogenetics-jc69-rooting",
+  "title": "JC69 likelihood and outgroup rooting",
+  "description": "Felsenstein pruning likelihood under JC69 for a four-taxon tree, and re-rooting at a designated outgroup.",
+  "tags": [],
+  "version": 1,
+  "source": "route:phylogenetics_jc69_rooting",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "df8a40ca7a43a3dd68d41793b6b9ac7f43f60c144e94adf1d30025ccc65d267e",
+  "plan_id": "a493e8964163503c19d5a28788402640b99246cc4964fbc09762d57637d53215",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 3,
+  "node_count": 6,
+  "edge_count": 5,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

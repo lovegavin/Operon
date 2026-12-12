@@ -1,14 +1,33 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "rfdiffusion_design",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:10Z",
+  "entries": [
+    {
+      "id": "rfdiffusion",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/RosettaCommons/RFdiffusion"
+        }
+      ],
+      "sources": [
+        {
+          "size": 483616107,
+          "type": "http",
+          "url": "https://files.ipd.uw.edu/pub/RFdiffusion/6f5902ac237024bdd0c176cb93063dc4/Base_ckpt.pt"
+        },
+        {
+          "size": 483380617,
+          "type": "http",
+          "url": "https://files.ipd.uw.edu/pub/RFdiffusion/f572d396fae9206628714fb2ce00f72e/Complex_beta_ckpt.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "89f44840bef4"
+    }
+  ],
   "environment": {
     "name": "rfdiffusion",
     "python": "3.11",
@@ -26,6 +45,13 @@
     ],
     "weights": []
   },
-  "plan_id": "288c3c1b2cf877266f691d3f2d12ec3fa1e38571585d416cef96f70149876f1f",
-  "created_at": "2026-12-10T19:06:10Z"
+  "manifest": null,
+  "plan_id": "fb5e31a280fb89f6dafafc25ae012a339aad38a087910783b810b6fbf841c76b",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "rfdiffusion_design",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

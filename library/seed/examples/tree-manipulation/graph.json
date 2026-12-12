@@ -1,0 +1,367 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Tree manipulation on an SSU rRNA neighbour-joining tree",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/tree_manipulation",
+    "nodes": [
+      {
+        "id": "alignment",
+        "kind": "source",
+        "title": "alignment",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/ssu_aligned.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "phylo_distance_matrix_1",
+        "kind": "operator",
+        "operator": "phylo_distance_matrix",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Phylogenetic distance matrix",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "model": "jc69",
+          "deletion": "complete",
+          "taxon_dim": "taxon",
+          "output": "dm"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "phylo_neighbor_joining_2",
+        "kind": "operator",
+        "operator": "phylo_neighbor_joining",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Neighbour-joining tree",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "taxon_dim": "taxon",
+          "taxon_b_dim": "taxon_b",
+          "node_dim": "node",
+          "field_dim": "field",
+          "output": "nj_tree"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "tree_root_midpoint_3",
+        "kind": "operator",
+        "operator": "tree_root_midpoint",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Midpoint root a tree",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "node_dim": "node",
+          "field_dim": "field",
+          "output": "rooted"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "tree_prune_tips_4",
+        "kind": "operator",
+        "operator": "tree_prune_tips",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Prune tree tips",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "node_dim": "node",
+          "field_dim": "field",
+          "output": "pruned",
+          "tips": "AY138309.1/1-1552,GU260705.1/11747-13300,CP001634.1/1770527-1772065"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "tree_balance_5",
+        "kind": "operator",
+        "operator": "tree_balance",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Tree shape statistics",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "node_dim": "node",
+          "field_dim": "field",
+          "output": "balance",
+          "statistic_dim": "statistic"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "tree_balance_6",
+        "kind": "operator",
+        "operator": "tree_balance",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Tree shape statistics",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "node_dim": "node",
+          "field_dim": "field",
+          "output": "balance_pruned",
+          "statistic_dim": "statistic"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_7",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "newick",
+          "filename": "tree_nj",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_8",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "newick",
+          "filename": "tree_rooted",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_2"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_9",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "newick",
+          "filename": "tree_pruned",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_10",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "balance_rooted",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_4"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_11",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 700.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "balance_pruned",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "alignment",
+        "target": "phylo_distance_matrix_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "phylo_distance_matrix_1",
+        "target": "phylo_neighbor_joining_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "phylo_neighbor_joining_2",
+        "target": "tree_root_midpoint_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "tree_root_midpoint_3",
+        "target": "tree_prune_tips_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "tree_root_midpoint_3",
+        "target": "tree_balance_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "tree_prune_tips_4",
+        "target": "tree_balance_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "phylo_neighbor_joining_2",
+        "target": "export_results_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "tree_root_midpoint_3",
+        "target": "export_results_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "tree_prune_tips_4",
+        "target": "export_results_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "tree_balance_5",
+        "target": "export_results_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_11",
+        "source": "tree_balance_6",
+        "target": "export_results_11",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "9b3e6f89deef115a732b7ffaf4b5d77dd76d1a156ab272b8666493dbf3f1a268"
+}

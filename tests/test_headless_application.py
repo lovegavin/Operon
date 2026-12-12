@@ -43,6 +43,10 @@ def environment(tmp_path, monkeypatch):
 
 
 def auth(client, app, scopes):
+    # Scopes are granted by the local profile, never by the connecting client.
+    directory = app.state.bridge.service.directory
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / 'config.json').write_text(json.dumps({'agent_scopes': list(scopes)}), encoding='utf-8')
     response = client.post('/api/agent/connect', headers={'X-Operon-Bridge': app.state.bridge.secret},
                            json={'name': 'headless-test', 'scopes': scopes})
     assert response.status_code == 200, response.text

@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:survival"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "0d6accdbf761c36f6648736cc21919641ee7dc74f4e9c8514739e2f488b30290",
+  "created_at": "2026-12-11T03:03:59+00:00"
+}

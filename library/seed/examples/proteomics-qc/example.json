@@ -1,0 +1,36 @@
+{
+  "schema": "operon.example/1",
+  "id": "proteomics-qc",
+  "title": "Proteomics digest and coverage",
+  "description": "Trypsin digestion of the E. coli K-12 proteome with peptide monoisotopic mass and protein coverage QC.",
+  "tags": [
+    "coverage",
+    "digest",
+    "mass",
+    "proteomics",
+    "qc"
+  ],
+  "version": 1,
+  "source": "route:proteomics_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "5bb7907e3733856d5044f94684020b68467f75742945e4fe5dfd1f1de3cc071b",
+  "plan_id": "919cdbc4fc2532a4877e0135f9f660f6a45d7f7cef67ea8e4a354b818bee5a13",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 7,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

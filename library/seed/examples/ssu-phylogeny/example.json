@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "ssu-phylogeny",
+  "title": "SSU rRNA phylogeny from a Rfam seed alignment",
+  "description": "Builds a distance matrix, a neighbour-joining tree and an unrooted tree distance from a real Rfam seed alignment. This route exercises `phylo_distance_matrix`, `phylo_neighbor_joining` and `phylo_tree_distance`.",
+  "tags": [],
+  "version": 1,
+  "source": "route:ssu_phylogeny",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "3b4fab75fedfd6026e9fc0c02a2e85950f2efb16726af7eb55dee98e9c5f07de",
+  "plan_id": "54a0203e6b1e6759a5fa8b2fb7d12dc474ae25cea047b38d773872a1a6422bcc",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 4,
+  "node_count": 12,
+  "edge_count": 12,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

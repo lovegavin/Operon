@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "codon-design",
+  "title": "Codon design and GC harmonisation",
+  "description": "Design synonymous coding sequences for 20 E. coli proteins, harmonise GC and verify the designs.",
+  "tags": [
+    "E. coli",
+    "codon",
+    "design",
+    "sequence"
+  ],
+  "version": 1,
+  "source": "route:codon_design",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "7945542fa06d5dde8a22f50a4335138e46e6a79f98b089150624c072c5c1ad00",
+  "plan_id": "7c4c2d9676482a82e0182efe320ecd2a4973e55b9ec1e0d557cf363a2ed27e4f",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:55+00:00",
+  "operator_count": 4,
+  "node_count": 10,
+  "edge_count": 12,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

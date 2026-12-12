@@ -32,7 +32,13 @@ def canonical_bytes(value: Any) -> bytes:
     if isinstance(value, int):
         return str(value).encode("ascii")
     if isinstance(value, float):
-        raise AssetError("asset_schema_invalid", "floats are not canonical in asset manifests")
+        # Graphs and capsule parameters legitimately carry floats (e.g. 0.5).
+        # repr() is the shortest round-trip form of a binary64 value and is
+        # stable across platforms; non-finite values stay rejected because
+        # they cannot round-trip through JSON.
+        if value != value or value in (float("inf"), float("-inf")):
+            raise AssetError("asset_schema_invalid", "non-finite numbers are not canonically serialisable")
+        return repr(value).encode("ascii")
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False).encode("utf-8")
     if isinstance(value, (list, tuple)):

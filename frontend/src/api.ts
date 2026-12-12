@@ -3,6 +3,7 @@ import {importErrorMessage} from './importError';
 import type { Bootstrap, Graph, Job, Preview, ContractAnalysis, Workspace, SavedWorkflow, WorkflowSummary, RouteDefinition, DataSource } from "./types";
 import type { LibraryState, LibraryAction } from "./types";
 import type {StorageBrowseRequest, StorageEntry, StoragePage, StoragePreview, StorageRef} from './storageTypes';
+import {authHeaders, clearSessionToken, hasSessionToken, sessionToken, setSessionToken} from './session';
 
 export type Readiness = {
   status: 'ready' | 'blocked'; fingerprint: string; checked_at: string;
@@ -77,6 +78,17 @@ export type EnvironmentSnapshot = {
 const base =
   (import.meta as ImportMeta & { env: { VITE_API_BASE?: string } }).env
     .VITE_API_BASE || "";
+/**
+ * Every local HTTP request carries the UI bearer token. Bulk and binary routes
+ * call fetch directly, so they go through this wrapper instead of repeating
+ * the header (no cookie, no storage).
+ */
+function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  return fetch(input, {
+    ...init,
+    headers: {...authHeaders(), ...(init.headers as Record<string, string> | undefined)},
+  });
+}
 let token = "";
 let tokenRefresh: Promise<boolean> | null = null;
 /**
@@ -88,7 +100,7 @@ async function refreshSessionToken(): Promise<boolean> {
   if (!tokenRefresh) {
     tokenRefresh = (async (): Promise<boolean> => {
       try {
-        const response = await fetch(base + "/api/bootstrap");
+        const response = await apiFetch(base + "/api/bootstrap");
         if (!response.ok) return false;
         const value = (await response.json()) as {token?: unknown};
         if (typeof value.token !== "string" || !value.token) return false;
@@ -132,8 +144,8 @@ export class ApiError extends Error {
   }
 }
 export async function request<T>(path: string, body?: unknown,
-  options: {signal?: AbortSignal; storageSession?: string; timeoutMs?: number; method?: 'GET' | 'POST' | 'DELETE'} = {}): Promise<T> {
-  const send = () => fetch(base + path, {
+  options: {signal?: AbortSignal; storageSession?: string; timeoutMs?: number; method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'} = {}): Promise<T> {
+  const send = () => apiFetch(base + path, {
     method: options.method ?? (body === undefined ? "GET" : "POST"),
     headers: {
       ...(token ? { "X-Studio-Token": token } : {}),
@@ -155,6 +167,10 @@ export async function request<T>(path: string, body?: unknown,
     throw new ApiError(t("本地服务未返回有效响应，请确认服务已启动。"));
   }
   if (!response.ok) {
+    if (response.status === 401 && path !== "/api/login") {
+      clearSessionToken();
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("operon:unauthorized"));
+    }
     const details = Array.isArray(value.detail)
       ? value.detail.map((d: { msg: string }) => d.msg).join("；")
       : value.detail;
@@ -170,7 +186,7 @@ export async function request<T>(path: string, body?: unknown,
 }
 /** 5.1.0 install/delete rejections carry a structured `error` payload; surface its details. */
 export async function requestFile(path: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(base + path, {headers: token ? {'X-Studio-Token': token} : {}, signal});
+  const response = await apiFetch(base + path, {headers: token ? {'X-Studio-Token': token} : {}, signal});
   if (!response.ok) {
     const value = await response.json().catch(() => ({}));
     throw new ApiError(responseText(value) || t('操作未完成，请重试。'), undefined, response.status, value.code, value);
@@ -315,7 +331,7 @@ export const api = {
   removePlugin: (name: string) => request<import('./types').PluginOperation>('/api/plugins/remove', {name}),
   managePlugin: (name: string, action: 'enable' | 'disable' | 'restore') => request<import('./types').PluginOperation>('/api/plugins/manage', {name, action}),
   installPlugin: async (file: File): Promise<import('./types').PluginOperation> => {
-    const response = await fetch(base + '/api/plugins/install?filename=' + encodeURIComponent(file.name), {
+    const response = await apiFetch(base + '/api/plugins/install?filename=' + encodeURIComponent(file.name), {
       method: 'POST', headers: {'X-Studio-Token': token, 'Content-Type': 'application/octet-stream'}, body: file,
     });
     let result: unknown = null;
@@ -331,7 +347,7 @@ export const api = {
   installLibrary: async (file: File, _name?: string, _version?: string): Promise<import('./types').LibraryInstallResult> => {
     const body = new FormData();
     body.append('file', file, file.name);
-    const response = await fetch(base + '/api/libraries/install', {
+    const response = await apiFetch(base + '/api/libraries/install', {
       method: 'POST', headers: {'X-Studio-Token': token}, body,
     });
     let result: unknown = null;
@@ -342,7 +358,7 @@ export const api = {
   },
   /** `request()` only issues GET/POST, so delete gets its own fetch. */
   deleteLibrary: async (name: string): Promise<{removed: string}> => {
-    const response = await fetch(base + '/api/libraries/' + encodeURIComponent(name), {
+    const response = await apiFetch(base + '/api/libraries/' + encodeURIComponent(name), {
       method: 'DELETE', headers: {'X-Studio-Token': token},
     });
     let result: unknown = null;
@@ -352,7 +368,7 @@ export const api = {
   },
   routeCollections: () => request<{collections: RouteCollectionSummary[]; count: number}>('/api/route-collections'),
   deleteRouteCollection: async (slug: string): Promise<{collection: string; removed: number; routes: string[]}> => {
-    const response = await fetch(base + '/api/route-collections/' + encodeURIComponent(slug), {
+    const response = await apiFetch(base + '/api/route-collections/' + encodeURIComponent(slug), {
       method: 'DELETE', headers: {'X-Studio-Token': token},
     });
     let result: unknown = null;
@@ -371,7 +387,7 @@ export const api = {
   workflow: (id: string) => request<SavedWorkflow>(`/api/workflows/${encodeURIComponent(id)}`),
   prepareWorkflow: (graph: Graph) => request<Graph>("/api/workflows/prepare", graph),
   exportWorkflow: async (graph: Graph, format: 'bundle' | 'yaml' = 'bundle'): Promise<Blob> => {
-    const response = await fetch(base + (format === 'yaml' ? '/api/workflows/export-yaml' : '/api/workflows/export'), {
+    const response = await apiFetch(base + (format === 'yaml' ? '/api/workflows/export-yaml' : '/api/workflows/export'), {
       method: 'POST', headers: {'X-Studio-Token': token, 'Content-Type': 'application/json'}, body: JSON.stringify(graph),
     });
     if (!response.ok) {
@@ -381,7 +397,7 @@ export const api = {
     return response.blob();
   },
   importWorkflow: async (file: File): Promise<Graph> => {
-    const response = await fetch(base + '/api/workflows/import', {
+    const response = await apiFetch(base + '/api/workflows/import', {
       method: 'POST', headers: {'X-Studio-Token': token, 'Content-Type': 'application/zip'}, body: file,
     });
     const value = await response.json();
@@ -390,7 +406,7 @@ export const api = {
   },
   saveWorkflow: (graph: Graph, id?: string, expected_version?: number) => request<SavedWorkflow>("/api/workflows/save", {graph, id, expected_version}),
   importRouteArchive: async (file: File): Promise<{routes: RouteDefinition[]; failed: {name: string; error: string}[]}> => {
-    const response = await fetch(base + '/api/routes/import-archive', {
+    const response = await apiFetch(base + '/api/routes/import-archive', {
       method: 'POST', headers: {'X-Studio-Token': token, 'Content-Type': 'application/zip'}, body: file,
     });
     const value = await response.json();
@@ -401,7 +417,7 @@ export const api = {
   importRouteCollection: async (file: File): Promise<RouteCollectionImport> => {
     const body = new FormData();
     body.append('file', file, file.name);
-    const response = await fetch(base + '/api/routes/import-collection', {
+    const response = await apiFetch(base + '/api/routes/import-collection', {
       method: 'POST', headers: {'X-Studio-Token': token}, body,
     });
     let value: unknown = null;
@@ -432,6 +448,20 @@ export const api = {
     token = data.token;
     return data;
   },
+  /** Exchange account credentials for a short-lived bearer token (memory only). */
+  login: async (username: string, password: string) => {
+    const data = await request<{token: string; role: string; expires_at: string}>(
+      "/api/login", {username, password});
+    setSessionToken(data.token);
+    return data;
+  },
+  logout: async () => {
+    try {
+      await request<{ok: boolean}>("/api/logout", {});
+    } finally {
+      clearSessionToken();
+    }
+  },
   validate: (graph: Graph) =>
     request<{ valid: boolean; order: string[]; contracts: ContractAnalysis; readiness: Readiness }>("/api/validate", graph),
   contracts: (graph: Graph) => request<ContractAnalysis>("/api/contracts", graph),
@@ -452,7 +482,10 @@ export const api = {
     request<Record<string, unknown>>(
       `/api/jobs/${encodeURIComponent(id)}/exports/${index}`,
     ),
-  url: (path: string) => base + path,
+  /** Events and download links are plain browser GETs: pass the same token as a query parameter. */
+  url: (path: string) => base + path + (hasSessionToken()
+    ? `${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(sessionToken())}`
+    : ''),
   uploadFiles: async (files: File[], base_dir: string, reader?: string) => {
     const batch = await request<{ id: string }>("/api/assets/batches", {filenames: files.map(file => file.name), ...(reader ? {reader} : {})});
     try {
@@ -465,7 +498,7 @@ export const api = {
     }
   },
   uploadReference: async (file: File, baseDir: string) => {
-    const response = await fetch(`${base}/api/assets/reference?filename=${encodeURIComponent(file.name)}&base_dir=${encodeURIComponent(baseDir)}`, {
+    const response = await apiFetch(`${base}/api/assets/reference?filename=${encodeURIComponent(file.name)}&base_dir=${encodeURIComponent(baseDir)}`, {
       method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Studio-Token': token}, body: file,
     });
     const value = await response.json();
@@ -473,7 +506,7 @@ export const api = {
     return value as {path: string; bytes: number};
   },
   upload: async (file: File, batch?: string) => {
-    const response = await fetch(
+    const response = await apiFetch(
       `${base}/api/assets?filename=${encodeURIComponent(file.name)}${batch ? `&batch=${encodeURIComponent(batch)}` : ''}`,
       {
         method: "POST",
@@ -504,4 +537,51 @@ export function downloadBlob(name: string, blob: Blob) {
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/** Studio console endpoints (src/web/studio_api.py). Kept here so the token stays private. */
+export async function studioFetch<T>(path: string, options: {method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; raw?: Blob; headers?: Record<string, string>} = {}): Promise<T> {
+  const headers: Record<string, string> = {...(options.headers || {})};
+  if (token) headers['X-Studio-Token'] = token;
+  let body: BodyInit | undefined;
+  if (options.raw !== undefined) {
+    body = options.raw;
+    if (!headers['Content-Type']) headers['Content-Type'] = 'application/octet-stream';
+  } else if (options.body !== undefined) {
+    body = JSON.stringify(options.body);
+    headers['Content-Type'] = 'application/json';
+  }
+  const response = await apiFetch(base + path, {method: options.method || 'GET', headers, body});
+  let value: unknown = null;
+  try { value = await response.json(); } catch { value = null; }
+  if (!response.ok) {
+    // A revoked studio token must also drop the cached role (the identity probe
+    // itself is excluded so an anonymous session cannot loop on its own 401).
+    if (response.status === 401 && !path.endsWith('/identity') && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('operon:unauthorized'));
+    }
+    const message = (value && typeof value === 'object' && ('message' in value || 'detail' in value))
+      ? String((value as {message?: string; detail?: string}).message || (value as {detail?: string}).detail)
+      : t('请求未完成');
+    throw new ApiError(message, undefined, response.status);
+  }
+  return value as T;
+}
+
+export async function studioFetchBlob(path: string): Promise<Blob> {
+  const response = await apiFetch(base + path, {headers: token ? {'X-Studio-Token': token} : {}});
+  if (!response.ok) {
+    let value: unknown = null;
+    try { value = await response.json(); } catch { value = null; }
+    const detail = value && typeof value === 'object' ? String((value as {detail?: string}).detail || '') : '';
+    throw new ApiError(detail || t('下载未完成'), undefined, response.status);
+  }
+  return response.blob();
+}
+
+/** Plain-text read (job console and friends); same token handling as studioFetch. */
+export async function studioFetchText(path: string): Promise<string> {
+  const response = await apiFetch(base + path, {headers: token ? {'X-Studio-Token': token} : {}});
+  if (!response.ok) throw new ApiError(t('日志读取失败'), undefined, response.status);
+  return response.text();
 }

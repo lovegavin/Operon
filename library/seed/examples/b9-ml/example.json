@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "b9-ml",
+  "title": "Breast cancer model selection: stratified folds, split, logistic fit and feature ablation",
+  "description": "Breast Cancer Wisconsin (sklearn 1.6.1 public dataset, 569 samples x 30 features; 357 benign / 212 malignant). Split/fold assignment is reproduced bit-for-bit from scikit-learn's stratified samplers.",
+  "tags": [],
+  "version": 1,
+  "source": "route:b9_ml",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "278473bf9a971f6d72474409487469d5f146ed74b4f2a35a69dcb90861267204",
+  "plan_id": "eb959516188025af8c502b868f70ddf7026a16802d30210bcb29c2ce8c9b582e",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:55+00:00",
+  "operator_count": 5,
+  "node_count": 10,
+  "edge_count": 10,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

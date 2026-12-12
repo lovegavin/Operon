@@ -1,0 +1,312 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Lalonde propensity-score matching and balance",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/lalonde_psm",
+    "nodes": [
+      {
+        "id": "data",
+        "kind": "source",
+        "title": "data",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/lalonde.csv",
+          "dims": [
+            "sample",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "sample": "auto"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "propensity_score_1",
+        "kind": "operator",
+        "operator": "propensity_score",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "propensity_score",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "sample_dim": "sample",
+          "field_dim": "field",
+          "output": "propensity",
+          "treatment_field": "treat",
+          "covariate_fields": "age,educ,black,hispan,married,nodegree,re74,re75"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "psm_match_2",
+        "kind": "operator",
+        "operator": "psm_match",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "psm_match",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "sample_dim": "sample",
+          "field_dim": "field",
+          "output": "matched",
+          "score_dim": "statistic",
+          "treatment_field": "treat",
+          "score_field": "propensity",
+          "caliper": 0.2,
+          "ratio": 1,
+          "order": "largest"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "psm_balance_3",
+        "kind": "operator",
+        "operator": "psm_balance",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "psm_balance",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "sample_dim": "sample",
+          "field_dim": "field",
+          "output": "balance",
+          "covariate_dim": "covariate",
+          "treatment_field": "treat",
+          "covariate_fields": "age,educ,black,hispan,married,nodegree,re74,re75"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "psm_effect_4",
+        "kind": "operator",
+        "operator": "psm_effect",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "psm_effect",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "sample_dim": "sample",
+          "field_dim": "field",
+          "output": "effect",
+          "treatment_field": "treat",
+          "outcome_field": "re78"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_5",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "propensity",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "matched",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_2"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_7",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "balance",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_8",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "effect",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_4"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "data",
+        "target": "propensity_score_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "data",
+        "target": "psm_match_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "propensity_score_1",
+        "target": "psm_match_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_4",
+        "source": "data",
+        "target": "psm_balance_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "psm_match_2",
+        "target": "psm_balance_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_6",
+        "source": "data",
+        "target": "psm_effect_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "psm_match_2",
+        "target": "psm_effect_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_8",
+        "source": "propensity_score_1",
+        "target": "export_results_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "psm_match_2",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "psm_balance_3",
+        "target": "export_results_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_11",
+        "source": "psm_effect_4",
+        "target": "export_results_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": true,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "6b14766a03cc65e5ffaa51e9d9763a9bbbf8e5e729e87ba755bf5506bc161ad0"
+}

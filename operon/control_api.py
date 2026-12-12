@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Literal
 
 from .documents import CommandError
+from .libraries.binding import BindingError, ensure_bindings_present
 from .remote.client import RemoteError
 from .bytecode import io_path
 
@@ -41,6 +42,8 @@ class SubmissionRequest(BaseModel):
     workflow_id: str | None = None
     expected_version: int | None = Field(default=None, ge=1, strict=True)
     request_id: str | None = Field(default=None, min_length=1, max_length=200)
+    allow_version_mismatch: bool = False
+    tree_fp: str | None = Field(default=None, min_length=1, max_length=200)
 
     @model_validator(mode='after')
     def one_source(self):
@@ -449,18 +452,36 @@ def mount_control(app, application, bridge):
     @app.post('/api/v1/workflows')
     def save(request: Request, payload: WorkflowRequest):
         authorize(request, 'edit')
-        return application.workflows.save(payload.graph, workflow_id=payload.workflow_id,
-                                          expected_version=payload.expected_version)
+        from .libraries.binding import backfill_graph
+        filled, backfilled, unresolved = backfill_graph(payload.graph)
+        try:
+            ensure_bindings_present(filled)
+        except BindingError as error:
+            raise CommandError(error.code, str(error), 422, error.details) from error
+        result = application.workflows.save(filled, workflow_id=payload.workflow_id,
+                                            expected_version=payload.expected_version)
+        return {**result, 'bindings_backfilled': backfilled, 'bindings_unresolved': unresolved}
 
     @app.get('/api/v1/workflows/{key}')
     def workflow(key: str, request: Request):
         authorize(request)
-        return application.workflows.get(key)
+        from .libraries.binding import backfill_graph
+        item = application.workflows.get(key)
+        graph, backfilled, unresolved = backfill_graph(item['graph'])
+        item = {**item, 'graph': graph.model_dump(mode='json')}
+        if backfilled:
+            item['bindings_backfilled'] = backfilled
+        if unresolved:
+            item['bindings_unresolved'] = unresolved
+        return item
 
     @app.post('/api/v1/jobs', status_code=202)
     def submit(request: Request, payload: SubmissionRequest):
         authorize(request, 'run')
-        return application.jobs.submit(payload.model_dump(exclude_none=True))
+        body = payload.model_dump(exclude_none=True)
+        body['tree_fp'] = _bind_tree(payload.tree_fp)['tree_fp']
+        result = application.jobs.submit(body)
+        return {**result, 'binding_override': True} if payload.allow_version_mismatch else result
 
     @app.get('/api/v1/jobs')
     def jobs(request: Request, limit: int = 200):
@@ -1233,6 +1254,19 @@ def mount_control(app, application, bridge):
         root = Path(application.service.settings.root)
         return root.parent if root.name == 'data' else root
 
+    def _bind_tree(tree_fp=None):
+        """A run names the tree it executes on; no tree is "current".
+
+        With exactly one installed tree the name may be omitted; with several
+        the caller has to choose and gets ``tree_required`` plus the list.
+        """
+        from .tree_registry import TreeRegistry, TreeRegistryError
+        try:
+            return TreeRegistry(_fixed_root()).require(tree_fp)
+        except TreeRegistryError as exc:
+            raise CommandError(exc.code, str(exc), 422,
+                               getattr(exc, 'details', None) or {}) from exc
+
     @app.get('/api/v1/trees')
     def trees_list(request: Request):
         authorize(request)
@@ -1250,37 +1284,52 @@ def mount_control(app, application, bridge):
             return JSONResponse({'code': 'tree_unknown', 'tree_fp': tree_fp},
                                 status_code=404)
 
-    @app.post('/api/v1/trees/{tree_fp}/state')
-    def tree_state(tree_fp: str, request: Request, payload: dict):
-        authorize(request, 'edit')
+    @app.post('/api/v1/control/trees/{tree_fp}/verify', include_in_schema=False)
+    @app.post('/api/v1/trees/{tree_fp}/verify')
+    def tree_verify(tree_fp: str, request: Request, payload: dict | None = None):
+        authorize(request)
         from .tree_registry import TreeRegistry, TreeRegistryError
-        state = payload.get('state')
-        if state not in ('active', 'retired'):
-            return JSONResponse({'code': 'invalid_request',
-                                 'message': 'state must be active or retired'},
-                                status_code=422)
+        deep = bool((payload or {}).get('deep'))
         try:
-            return TreeRegistry(_fixed_root()).set_state(tree_fp, state)
-        except TreeRegistryError:
-            return JSONResponse({'code': 'tree_unknown', 'tree_fp': tree_fp},
-                                status_code=404)
+            report = TreeRegistry(_fixed_root()).verify(tree_fp, deep=deep)
+        except TreeRegistryError as exc:
+            status = 404 if exc.code == 'tree_unknown' else 409
+            return JSONResponse({'code': exc.code, 'tree_fp': tree_fp}, status_code=status)
+        return report if report['ok'] else JSONResponse(report, status_code=409)
 
     @app.post('/api/v1/trees/{tree_fp}/forget')
     def tree_forget(tree_fp: str, request: Request, payload: dict):
         authorize(request, 'edit')
         from .tree_registry import TreeRegistry, TreeRegistryError
         delete = bool(payload.get('delete'))
+        force = bool(payload.get('force'))
         if delete and payload.get('confirm') != tree_fp:
             return JSONResponse({'code': 'invalid_request',
                                  'message': 'delete requires confirm equal to the tree_fp'},
                                 status_code=422)
         try:
-            entry = TreeRegistry(_fixed_root()).forget(tree_fp, delete=delete)
+            entry = TreeRegistry(_fixed_root()).forget(tree_fp, delete=delete, force=force)
         except TreeRegistryError as exc:
             status = 404 if exc.code == 'tree_unknown' else 409
             return JSONResponse({'code': exc.code, 'tree_fp': tree_fp},
                                 status_code=status)
         return {'forgotten': tree_fp, 'deleted': delete, 'record': entry}
+
+    @app.delete('/api/v1/trees/{tree_fp}')
+    def tree_remove(tree_fp: str, request: Request, confirm: str = '', force: bool = False):
+        authorize(request, 'edit')
+        from .tree_registry import TreeRegistry, TreeRegistryError
+        try:
+            return TreeRegistry(_fixed_root()).remove(tree_fp, confirm, force=force)
+        except TreeRegistryError as exc:
+            if exc.code == 'invalid_request':
+                status = 422
+            elif exc.code == 'tree_unknown':
+                status = 404
+            else:
+                status = 409
+            return JSONResponse({'code': exc.code, 'tree_fp': tree_fp,
+                                 'message': str(exc)}, status_code=status)
 
     @app.get('/api/v1/pool/status')
     def pool_status(request: Request):

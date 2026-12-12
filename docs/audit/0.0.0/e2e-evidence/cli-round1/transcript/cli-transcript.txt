@@ -1,0 +1,539 @@
+== 03:59:16  prepare clean install roots (Windows + Linux, both empty)
+$ ssh linux clean roots
+linux-roots-clean
+
+[rc] 0 (ssh linux clean roots)
+[clean] windows-root-exists-before-install=False
+== 03:59:41  download the trial packages from the Studio downloads page
+[sha256] windows f61df9762709e38408deadeca4628a8b725221f823742ff2146da1cb0208677e
+[sha256] linux   ffbababc28f991199492bfdd83a991eb7fdfa046be3ae46eb3cedfba7591f787
+== 03:59:44  install the clean Windows root
+$ windows install C:\OperonTrial\pkg-cli\scripts\install_server.py install --source C:\OperonTrial\operon-0.0.0-40-windows-x86_64.zip --install-root C:\OperonTrial\root-40-cli
+installed operon 0.0.0 build 40 at C:\OperonTrial\root-40-cli
+data: C:\OperonTrial\root-40-cli\data
+bootstrap token: C:\OperonTrial\root-40-cli\data\root\bootstrap-token
+
+[rc] 0 (windows install)
+$ windows version version --json
+{
+  "build": 40,
+  "data_schema": "data/1",
+  "product": "0.0.0",
+  "protocols": {
+    "asset-plan": 1,
+    "asset-requirements": 1,
+    "asset-store": 1,
+    "builtin": 1,
+    "capsule": 1,
+    "data": 1,
+    "env-lock": 1,
+    "envelope": 1,
+    "graph": 1,
+    "mcp-token": 1,
+    "module": 1,
+    "operator-sdk": 1,
+    "receipt": 1,
+    "release": 1,
+    "remote-handshake": 1,
+    "slot-interpreter": 1,
+    "slot-manifest": 1,
+    "ui": 1
+  }
+}
+
+[rc] 0 (windows version)
+== 03:59:51  install the clean Linux root over SSH
+$ ssh linux install
+installed operon 0.0.0 build 40 at /home/gavin/operon-40-cli
+data: /home/gavin/operon-40-cli/data
+bootstrap token: /home/gavin/operon-40-cli/data/root/bootstrap-token
+{
+  "action": "status",
+  "current": 40,
+  "data_root": "/home/gavin/operon-40-cli/data",
+  "install_root": "/home/gavin/operon-40-cli",
+  "interrupted": false,
+  "marker": null,
+  "releases": [
+    40
+  ],
+  "rollback_available": false,
+  "studio": null
+}
+
+[rc] 0 (ssh linux install)
+$ ssh linux version
+{
+  "build": 40,
+  "data_schema": "data/1",
+  "product": "0.0.0",
+  "protocols": {
+    "asset-plan": 1,
+    "asset-requirements": 1,
+    "asset-store": 1,
+    "builtin": 1,
+    "capsule": 1,
+    "data": 1,
+    "env-lock": 1,
+    "envelope": 1,
+    "graph": 1,
+    "mcp-token": 1,
+    "module": 1,
+    "operator-sdk": 1,
+    "receipt": 1,
+    "release": 1,
+    "remote-handshake": 1,
+    "slot-interpreter": 1,
+    "slot-manifest": 1,
+    "ui": 1
+  }
+}
+
+[rc] 0 (ssh linux version)
+== 04:00:57  bootstrap the Windows root and log in
+$ windows bootstrap account bootstrap --user admin --token-file C:\OperonTrial\root-40-cli\data\root\bootstrap-token
+Created administrator account 'admin'.
+One-time password: r5+k6hZ60NqAl,dl
+Store it now; it is not shown again.
+Recovery secret: rec1_2f2ac4780faf6f09971060d7e9694b8f
+Store it now; recovery needs it.
+
+[rc] 0 (windows bootstrap)
+[login] windows admin rc=0
+== 04:00:59  linux bootstrap and login (second clean root)
+$ ssh linux bootstrap
+Created administrator account 'admin'.
+One-time password: 0uuKLVzxrOk@RHry
+Store it now; it is not shown again.
+Recovery secret: rec1_43f9bc0fb051644df5f92d1e1fe911e6
+Store it now; recovery needs it.
+
+[rc] 0 (ssh linux bootstrap)
+[login] linux admin rc=0
+$ ssh linux profile
+{
+  "created_at": "2026-12-12T20:01:21.605639+00:00",
+  "expires_at": null,
+  "locked": false,
+  "role": "owner",
+  "session_path": "/home/gavin/operon-40-cli/data/root/session.json",
+  "status": "active",
+  "username": "admin"
+}
+
+[rc] 0 (ssh linux profile)
+== 04:02:04  windows CLI walkthrough
+$ windows host status host status --json
+{
+  "executed": null,
+  "finished_at": null,
+  "interval": null,
+  "pending": [],
+  "pid": null,
+  "root": "C:\\OperonTrial\\root-40-cli",
+  "running": false,
+  "started_at": null,
+  "state": "stopped",
+  "version": "0.0.0"
+}
+
+[rc] 0 (windows host status)
+$ windows audit verify root audit --verify --json
+{
+  "entries": [
+    {
+      "account": "admin",
+      "at": "2026-12-12T20:00:58.554088+00:00",
+      "details": {
+        "role": "owner"
+      },
+      "event": "bootstrap",
+      "hash": "0e0f915054e9f85d3aa78a8b8743a83fcb9c927f526583fd2b670a2e8519a10a",
+      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+      "schema": "operon-audit/1",
+      "seq": 1
+    },
+    {
+      "account": "admin",
+      "at": "2026-12-12T20:00:59.125525+00:00",
+      "details": {
+        "channel": "cli",
+        "source": "local"
+      },
+      "event": "login-success",
+      "hash": "190699b49e58a1602e34c698fb5394184f6479f3132349511da7dab114f21762",
+      "prev": "0e0f915054e9f85d3aa78a8b8743a83fcb9c927f526583fd2b670a2e8519a10a",
+      "schema": "operon-audit/1",
+      "seq": 2
+    }
+  ],
+  "path": "C:\\OperonTrial\\root-40-cli\\data\\audit\\audit.jsonl",
+  "skipped": 0,
+  "total": 2,
+  "verified": {
+    "entries": 2,
+    "ok": true
+  }
+}
+
+[rc] 0 (windows audit verify)
+$ windows operator list operator list --json
+{
+  "action": "operator_list",
+  "operators": []
+}
+
+[rc] 0 (windows operator list)
+$ windows graph list graph list --json
+{
+  "actor": {
+    "account": "admin",
+    "role": "owner"
+  },
+  "command": "list",
+  "kind": "graph-list",
+  "mailbox": "C:\\OperonTrial\\root-40-cli\\data\\mailbox\\graph\\1\\inbox",
+  "module": "graph",
+  "payload_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+  "plan_id": "faec0681d72745b39c388e4257869c8b",
+  "receipt": {
+    "created_at": "2026-12-12T20:02:08.015Z",
+    "detail": {
+      "console_path": "C:\\OperonTrial\\root-40-cli\\data\\logs\\admin\\graph\\1\\faec0681d72745b39c388e4257869c8b\\console.txt",
+      "count": 0,
+      "graphs": [],
+      "kind": "list",
+      "module": "graph",
+      "status": "succeeded"
+    },
+    "duration_ms": 15,
+    "id": "rcp1_26e7595935794d16a42337242b3674d9",
+    "status": "ok"
+  },
+  "status": "ok",
+  "submitted_at": "2026-12-12T20:02:07.988089Z",
+  "version": "1"
+}
+
+[rc] 0 (windows graph list)
+$ windows mailbox list mailbox ls --json
+{
+  "module": null,
+  "plans": [],
+  "state": "inbox",
+  "version": null
+}
+
+[rc] 0 (windows mailbox list)
+$ windows receipts receipt ls --json
+{
+  "receipts": [
+    {
+      "artifacts": [],
+      "command": "version",
+      "console": {
+        "bytes": 0,
+        "path": "",
+        "tail_sha256": "",
+        "truncated": false
+      },
+      "executor": {
+        "account": "",
+        "build": "0.0.0",
+        "root_id": "82b50e9fa7f6c8e8e00947441a9fefee197f9683734799bb6acf879d412883fb"
+      },
+      "finished_at": "2026-12-12T19:59:51.219Z",
+      "plan_id": "",
+      "plan_sha256": "",
+      "prev_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "receipt_id": "rcp1_2c7555c561354d5ba8fbc9ba5fdc909f",
+      "schema": "receipt/1",
+      "seq": 1,
+      "sha256": "f2471d129ebbc8b8b81f6637478c5a941da1778fa337480d18baea9b2815c577",
+      "started_at": "2026-12-12T19:59:51.208Z",
+      "state": "succeeded",
+      "steps": [],
+      "target": "local"
+    },
+    {
+      "artifacts": [],
+      "command": "account.bootstrap",
+      "console": {
+        "bytes": 0,
+        "path": "",
+        "tail_sha256": "",
+        "truncated": false
+      },
+      "executor": {
+        "account": "",
+        "build": "0.0.0",
+        "root_id": "82b50e9fa7f6c8e8e00947441a9fefee197f9683734799bb6acf879d412883fb"
+      },
+      "finished_at": "2026-12-12T20:00:58.559Z",
+      "plan_id": "",
+      "plan_sha256": "",
+      "prev_sha256": "f2471d129ebbc8b8b81f6637478c5a941da1778fa337480d18baea9b2815c577",
+      "receipt_id": "rcp1_adc25beb8487418598873d6d32c803a5",
+      "schema": "receipt/1",
+      "seq": 2,
+      "sha256": "10a19be97adb98833ebbe270516714c416c74ad2ebe29aff0ce3d5c79ec4ebc4",
+      "started_at": "2026-12-12T20:00:58.499Z",
+      "state": "succeeded",
+      "steps": [],
+      "target": "local"
+    },
+    {
+      "artifacts": [],
+      "command": "auth.login",
+      "console": {
+        "bytes": 0,
+        "path": "",
+        "tail_sha256": "",
+        "truncated": false
+      },
+      "executor": {
+        "account": "admin",
+        "build": "0.0.0",
+        "root_id": "82b50e9fa7f6c8e8e00947441a9fefee197f9683734799bb6acf879d412883fb"
+      },
+      "finished_at": "2026-12-12T20:00:59.155Z",
+      "plan_id": "",
+      "plan_sha256": "",
+      "prev_sha256": "10a19be97adb98833ebbe270516714c416c74ad2ebe29aff0ce3d5c79ec4ebc4",
+      "receipt_id": "rcp1_6f5fdbb34d8d4425b0ff291c71e515c4",
+      "schema": "receipt/1",
+      "seq": 3,
+      "sha256": "e59fc0ca0ba8574a2babcdb5b70f05d2f85b0f95d6451f4dad3dab937a001a2d",
+      "started_at": "2026-12-12T20:00:59.053Z",
+      "state": "succeeded",
+      "steps": [],
+      "target": "local"
+    },
+    {
+      "artifacts": [],
+      "command": "graph.list",
+      "console": {
+        "bytes": 0,
+        "path": "",
+        "tail_sha256": "",
+        "truncated": false
+      },
+      "executor": {
+        "account": "admin",
+        "build": "0.0.0",
+        "root_id": "82b50e9fa7f6c8e8e00947441a9fefee197f9683734799bb6acf879d412883fb"
+      },
+      "finished_at": "2026-12-12T20:02:08.054Z",
+      "plan_id": "",
+      "plan_sha256": "",
+      "prev_sha256": "58ed44f9fc7679539f9fa510a4bd74124ea0f0c4ee06406c7abcd9f572d37929",
+      "receipt_id": "rcp1_4f06c42f0e27449da38f172a9fa9e015",
+      "schema": "receipt/1",
+      "seq": 5,
+      "sha256": "fb8d7a6088f93e81ddd069924b288bda7249dbaba7f44d35dbbe8390ea2297ec",
+      "started_at": "2026-12-12T20:02:07.971Z",
+      "state": "succeeded",
+      "steps": [],
+      "target": "local"
+    },
+    {
+      "actor": {
+        "account": "admin",
+        "role": "owner"
+      },
+      "artifacts": [],
+      "command": "graph-list",
+      "console": {
+        "bytes": 0,
+        "path": "",
+        "tail_sha256": "195bec7034bbedbf08353b78fe715d961e2c1e9f4f1768ecb59c69ee2762f001",
+        "truncated": false
+      },
+      "console_sha256": "195bec7034bbedbf08353b78fe715d961e2c1e9f4f1768ecb59c69ee2762f001",
+      "created_at": "2026-12-12T20:02:08.015Z",
+      "detail": {
+        "console_path": "C:\\OperonTrial\\root-40-cli\\data\\logs\\admin\\graph\\1\\faec0681d72745b39c388e4257869c8b\\console.txt",
+        "count": 0,
+        "graphs": [],
+        "kind": "list",
+        "module": "graph",
+        "status": "succeeded"
+      },
+      "duration_ms": 15,
+      "executor": {
+        "account": "admin",
+        "build": "0.0.0",
+        "root_id": "82b50e9fa7f6c8e8e00947441a9fefee197f9683734799bb6acf879d412883fb"
+      },
+      "finished_at": "2026-12-12T20:02:08.015Z",
+      "id": "rcp1_26e7595935794d16a42337242b3674d9",
+      "kind": "graph-list",
+      "origin": {
+        "channel": "cli",
+        "client": "module_cli",
+        "command": "list",
+        "remote": null,
+        "token_sha256": "f71837829761a0ef"
+      },
+      "plan_id": "faec0681d72745b39c388e4257869c8b",
+      "plan_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "prev_sha256": "e59fc0ca0ba8574a2babcdb5b70f05d2f85b0f95d6451f4dad3dab937a001a2d",
+      "receipt_id": "rcp1_26e7595935794d16a42337242b3674d9",
+      "receipt_version": "receipt/1",
+      "schema": "receipt/1",
+      "seq": 4,
+      "sha256": "58ed44f9fc7679539f9fa510a4bd74124ea0f0c4ee06406c7abcd9f572d37929",
+      "started_at": "2026-12-12T20:02:08.015Z",
+      "state": "succeeded",
+      "status": "ok",
+      "steps": [],
+      "target": "local"
+    }
+  ]
+}
+
+[rc] 0 (windows receipts)
+== 04:02:09  linux CLI walkthrough (SSH)
+$ ssh linux host status
+{
+  "executed": null,
+  "finished_at": null,
+  "interval": null,
+  "pending": [],
+  "pid": null,
+  "root": "/home/gavin/operon-40-cli",
+  "running": false,
+  "started_at": null,
+  "state": "stopped",
+  "version": "0.0.0"
+}
+
+[rc] 0 (ssh linux host status)
+$ ssh linux audit verify
+{
+  "entries": [
+    {
+      "account": "admin",
+      "at": "2026-12-12T20:01:21.650770+00:00",
+      "details": {
+        "role": "owner"
+      },
+      "event": "bootstrap",
+      "hash": "878491dbdb9cffcd3064a941f6c995cf49789f58ead3179173637b72da9b086e",
+      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+      "schema": "operon-audit/1",
+      "seq": 1
+    },
+    {
+      "account": "admin",
+      "at": "2026-12-12T20:01:43.166528+00:00",
+      "details": {
+        "channel": "cli",
+        "source": "local"
+      },
+      "event": "login-success",
+      "hash": "8e869e464e79e7f2675aa9a334f6219c055ea4c4b9fcc0205ce8bfbcf2a541cb",
+      "prev": "878491dbdb9cffcd3064a941f6c995cf49789f58ead3179173637b72da9b086e",
+      "schema": "operon-audit/1",
+      "seq": 2
+    }
+  ],
+  "path": "/home/gavin/operon-40-cli/data/audit/audit.jsonl",
+  "skipped": 0,
+  "total": 2,
+  "verified": {
+    "entries": 2,
+    "ok": true
+  }
+}
+
+[rc] 0 (ssh linux audit verify)
+$ ssh linux receipts
+{
+  "receipts": [
+    {
+      "artifacts": [],
+      "command": "version",
+      "console": {
+        "bytes": 0,
+        "path": "",
+        "tail_sha256": "",
+        "truncated": false
+      },
+      "executor": {
+        "account": "",
+        "build": "0.0.0",
+        "root_id": "68bd07f4af9b28effb71a16bff1ad081dcf6880ee2711ccfc447fb9bf4ff601f"
+      },
+      "finished_at": "2026-12-12T20:00:56.998Z",
+      "plan_id": "",
+      "plan_sha256": "",
+      "prev_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "receipt_id": "rcp1_2d191fe29b854792b069fb4d8671b231",
+      "schema": "receipt/1",
+      "seq": 1,
+      "sha256": "eb24aa81ad2d03924f0d6a0483f306026045306d11deb5d9abfdee61ebef6ba7",
+      "started_at": "2026-12-12T20:00:56.997Z",
+      "state": "succeeded",
+      "steps": [],
+      "target": "local"
+    },
+    {
+      "artifacts": [],
+      "command": "account.bootstrap",
+      "console": {
+        "bytes": 0,
+        "path": "",
+        "tail_sha256": "",
+        "truncated": false
+      },
+      "executor": {
+        "account": "",
+        "build": "0.0.0",
+        "root_id": "68bd07f4af9b28effb71a16bff1ad081dcf6880ee2711ccfc447fb9bf4ff601f"
+      },
+      "finished_at": "2026-12-12T20:01:21.654Z",
+      "plan_id": "",
+      "plan_sha256": "",
+      "prev_sha256": "eb24aa81ad2d03924f0d6a0483f306026045306d11deb5d9abfdee61ebef6ba7",
+      "receipt_id": "rcp1_d8b6c8fb01164befb47919f540c2373e",
+      "schema": "receipt/1",
+      "seq": 2,
+      "sha256": "7278e305aefae923df7760707bb4b2660161306cb1b75896d6791f7e646a3d48",
+      "started_at": "2026-12-12T20:01:21.604Z",
+      "state": "succeeded",
+      "steps": [],
+      "target": "local"
+    },
+    {
+      "artifacts": [],
+      "command": "auth.login",
+      "console": {
+        "bytes": 0,
+        "path": "",
+        "tail_sha256": "",
+        "truncated": false
+      },
+      "executor": {
+        "account": "admin",
+        "build": "0.0.0",
+        "root_id": "68bd07f4af9b28effb71a16bff1ad081dcf6880ee2711ccfc447fb9bf4ff601f"
+      },
+      "finished_at": "2026-12-12T20:01:43.184Z",
+      "plan_id": "",
+      "plan_sha256": "",
+      "prev_sha256": "7278e305aefae923df7760707bb4b2660161306cb1b75896d6791f7e646a3d48",
+      "receipt_id": "rcp1_9af28c94c302447fae4e3518a335a285",
+      "schema": "receipt/1",
+      "seq": 3,
+      "sha256": "648aabe0c7d56684c7622f282a575235d66c5613fbf406570e0f7fc0415286b6",
+      "started_at": "2026-12-12T20:01:43.114Z",
+      "state": "succeeded",
+      "steps": [],
+      "target": "local"
+    }
+  ]
+}
+
+[rc] 0 (ssh linux receipts)
+== 04:03:14  cli round complete

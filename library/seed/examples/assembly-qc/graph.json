@@ -1,0 +1,361 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Yeast and E. coli assembly contiguity and gap statistics",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/assembly_qc",
+    "nodes": [
+      {
+        "id": "ecoli",
+        "kind": "source",
+        "title": "ecoli",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/ecoli.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "yeast",
+        "kind": "source",
+        "title": "yeast",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/genome.fna",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "assembly_contig_stats_1",
+        "kind": "operator",
+        "operator": "assembly_contig_stats",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Assembly contig statistics",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "contig_dim": "contig",
+          "output": "yeast_stats"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "yeast_contig_stats",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "assembly_contiguity_3",
+        "kind": "operator",
+        "operator": "assembly_contiguity",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Assembly contiguity metrics",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "contig_dim": "contig",
+          "statistic_dim": "statistic",
+          "length_column": "length",
+          "gc_column": "gc_fraction",
+          "output": "yeast_contiguity"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "yeast_contiguity",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "assembly_gap_stats_5",
+        "kind": "operator",
+        "operator": "assembly_gap_stats",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Assembly gap statistics",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "contig_dim": "contig",
+          "output": "yeast_gaps"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "yeast_gaps",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "assembly_contig_stats_7",
+        "kind": "operator",
+        "operator": "assembly_contig_stats",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Assembly contig statistics",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "contig_dim": "contig",
+          "output": "ecoli_stats"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_8",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "ecoli_contig_stats",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_7"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "assembly_gap_stats_9",
+        "kind": "operator",
+        "operator": "assembly_gap_stats",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Assembly gap statistics",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "contig_dim": "contig",
+          "output": "ecoli_gaps"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_10",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "ecoli_gaps",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_9"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "yeast",
+        "target": "assembly_contig_stats_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "assembly_contig_stats_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "assembly_contig_stats_1",
+        "target": "assembly_contiguity_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "assembly_contiguity_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "yeast",
+        "target": "assembly_gap_stats_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "assembly_gap_stats_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "ecoli",
+        "target": "assembly_contig_stats_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "assembly_contig_stats_7",
+        "target": "export_results_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "ecoli",
+        "target": "assembly_gap_stats_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "assembly_gap_stats_9",
+        "target": "export_results_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "9c41eaa82f0981cf7a7bc448e2255a1acd8c7f21e4163f7f7b470006e5e7023d"
+}

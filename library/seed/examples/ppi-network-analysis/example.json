@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "ppi-network-analysis",
+  "title": "PPI network analysis",
+  "description": "Summarise a STRING interaction network, rank nodes by degree, betweenness, closeness, eigenvector and pagerank centrality, and detect greedy modularity communities.",
+  "tags": [],
+  "version": 1,
+  "source": "route:ppi_network_analysis",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "fcf9ce1538886fb1fde1eb3b34a052df2bdc58127d5c4d6925b692cb30346f7f",
+  "plan_id": "5bd0456b916d61ffe447a0c8e1efd14276dd46e78e9df3ec3a3ca37fecac018c",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

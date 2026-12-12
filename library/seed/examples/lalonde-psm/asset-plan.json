@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:lalonde-psm"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "7566843bd763f0abf708f353b85fbb5a2868de98b9aa72d51b0300ca6bbb3da5",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

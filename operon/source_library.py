@@ -35,6 +35,10 @@ def snapshot_sources(root, staged=None):
     entries = [*SOURCE_DIRS.values(), "operon/builtin_packages.json"]
     if (root / "operon/environments.json").is_file():
         entries.append("operon/environments.json")
+    # Example graphs are generated from the seed routes and travel with the
+    # library, next to its asset plan, so installed capsules can list them.
+    if (root / "examples").is_dir():
+        entries.append("examples")
     for relative in entries:
         source = root / relative
         target = (staged / relative if source.is_dir() else (staged / relative).parent) if staged is not None else None

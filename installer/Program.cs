@@ -27,7 +27,7 @@ internal static class Program
                 --no-register     Do not create shortcuts or Windows uninstall registration.
                 --force           Reinstall by terminating the old version and preserving its workspace.
                 --keep-data       Uninstall keeps the stable data root (default).
-                --purge-data      Uninstall also deletes the stable data root and workspace.
+                --purge-data      Uninstall also deletes the stable data root (workspace is kept).
                 --payload ZIP     Use a local payload matching this installer's embedded checksum.
                 --help, -h        Show this help without installing.
 

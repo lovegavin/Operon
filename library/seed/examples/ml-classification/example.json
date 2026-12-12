@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "ml-classification",
+  "title": "ml_classification",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:ml_classification",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "b30ceccae7b1c23608e92e86d0eb87407c6faf51339721e72fd6126beac780b3",
+  "plan_id": "5080b76d26aacd0462894582183fcbb5e57a00c4817fbbc0d9aa2de9900f4823",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 9,
+  "node_count": 13,
+  "edge_count": 14,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-genetics",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

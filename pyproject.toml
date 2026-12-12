@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "operon-studio"
-version = "6.0.0"
+version = "0.0.0"
 description = "Operon: typed bioinformatics workflows, desktop canvas and agent interfaces"
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -18,12 +18,12 @@ cluster = ["psycopg[binary]==3.3.9", "psycopg-pool==3.3.3"]
 dev = ["pytest>=8", "build>=1.2", "setuptools>=69"]
 
 [project.scripts]
-operon = "operon.cli:main"
+operon = "operon.entry:main"
 
 [tool.setuptools.packages.find]
 include = ["operon*", "src*"]
 
 [tool.setuptools.package-data]
-"operon" = ["bundled_history.json", "guides/*.md", "viewers.json", "contracts/schemas/*.json"]
+"operon" = ["bundled_history.json", "guides/*.md", "viewers.json", "contracts/schemas/*.json", "module_manifests/*/*/module.json"]
 "operon_sdk" = ["schemas/*.json"]
 "operon.cluster" = ["migrations/*.sql"]

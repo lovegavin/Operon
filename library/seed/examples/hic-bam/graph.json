@@ -1,0 +1,227 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Hi-C from BAM",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/hic_bam",
+    "nodes": [
+      {
+        "id": "reads",
+        "kind": "source",
+        "title": "reads",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "AlignmentReader",
+          "path": "input/reads.bam",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "build_contacts_1",
+        "kind": "operator",
+        "operator": "build_contacts",
+        "library": "operon-hic",
+        "library_version": "1.0.0",
+        "title": "Build contact map",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "executor": "auto",
+          "threads": 1,
+          "memory_mb": 2048,
+          "timeout_seconds": 0,
+          "assembly": "unknown",
+          "binsize": 10000,
+          "min_mapq": 30,
+          "walks_policy": "5unique",
+          "max_mismatch": 3,
+          "pair_types": [
+            "UU"
+          ],
+          "balance": true,
+          "resolutions": [],
+          "ignore_diags": 2,
+          "chromsizes": "input/chrom.sizes",
+          "output": "contacts"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "analyze_contacts_2",
+        "kind": "operator",
+        "operator": "analyze_contacts",
+        "library": "operon-hic",
+        "library_version": "1.0.0",
+        "title": "Hi-C structure analysis",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "executor": "auto",
+          "threads": 1,
+          "memory_mb": 2048,
+          "timeout_seconds": 0,
+          "method": "expected",
+          "features_format": "BEDPE",
+          "windows": [
+            100000,
+            250000,
+            500000
+          ],
+          "weight_name": "weight",
+          "n_eigs": 3,
+          "ignore_diags": 2,
+          "max_loci_separation": 2000000,
+          "flank": 100000,
+          "output": "expected"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "analyze_contacts_3",
+        "kind": "operator",
+        "operator": "analyze_contacts",
+        "library": "operon-hic",
+        "library_version": "1.0.0",
+        "title": "Hi-C structure analysis",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "executor": "auto",
+          "threads": 1,
+          "memory_mb": 2048,
+          "timeout_seconds": 0,
+          "method": "insulation",
+          "features_format": "BEDPE",
+          "windows": [
+            100000,
+            250000,
+            500000
+          ],
+          "weight_name": "weight",
+          "n_eigs": 3,
+          "ignore_diags": 2,
+          "max_loci_separation": 2000000,
+          "flank": 100000,
+          "output": "insulation"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "select_4",
+        "kind": "operator",
+        "operator": "select",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "选择特征",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "source_type": "contact_matrix",
+          "balanced": true,
+          "weight_name": "weight",
+          "output": "window",
+          "region": "chr1:0-1000000"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "heatmap_5",
+        "kind": "operator",
+        "operator": "heatmap",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "Heatmap",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "dim": "bin1",
+          "other_dim": "bin2",
+          "select": "all",
+          "standardize": "none",
+          "cmap": "Reds",
+          "nan_color": "#DDDDDD",
+          "top_n": 50,
+          "cluster_rows": false,
+          "cluster_cols": false,
+          "show_row_labels": false,
+          "show_col_labels": true,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "contacts.png"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "reads",
+        "target": "build_contacts_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "build_contacts_1",
+        "target": "analyze_contacts_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "build_contacts_1",
+        "target": "analyze_contacts_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "build_contacts_1",
+        "target": "select_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "select_4",
+        "target": "heatmap_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": true,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "bd316f7d95d7e7650093e0a8e589c2bafee99a59339e9e9151b998d30d81126b"
+}

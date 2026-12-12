@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:single-cell-batch"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "99e02ea73a95d3a2d81aa6dc463b0a3a44e16fdd253ff0f81d31653aa58cfd69",
+  "created_at": "2026-12-11T03:03:58+00:00"
+}

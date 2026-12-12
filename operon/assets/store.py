@@ -88,48 +88,101 @@ class AssetStore:
     def save_index(self, document) -> None:
         self.index.save(document)
 
-    def register(self, entry, tree_sha256: str | None = None) -> dict:
-        record = self.index.register(entry, self.entry_path(entry), tree_sha256)
+    def register(self, entry, tree_sha256: str | None = None,
+                 metadata: Mapping[str, Any] | None = None) -> dict:
+        record = self.index.register(entry, self.entry_path(entry), tree_sha256,
+                                     metadata=metadata)
         return record
 
     def lookup(self, sha256: str) -> dict | None:
         return self.index.lookup(sha256)
 
-    def gc(self, keep_recent: int = 20, protected_keys: Iterable[str] = ()) -> dict[str, list[str]]:
+    def gc(self, keep_recent: int = 20, protected_keys: Iterable[str] = ()) -> dict[str, Any]:
         """Collect unreferenced, unpinned entries (design D5).
 
         Running and pinned materialisations are never collected: the caller
         passes their index keys as ``protected_keys`` and workspaces keep a
         reference through ``AssetIndex.touch``.
+
+        A record is deleted only when its resolved path is exactly the entry
+        directory the index registered below the store root.  Anything else
+        (path traversal, a symlink that escapes, the store root itself, a
+        store-root ancestor, a path outside the store, a file where a directory
+        is expected) is kept and reported in ``skipped`` with a reason; a
+        suspicious record must never make ``gc`` delete an arbitrary tree.
         """
         document = self.index.load()
         records = sorted(
             document["entries"].items(),
             key=lambda item: (item[1].get("last_used_at") or "", item[0]),
         )
+        root = self.root.resolve()
         keep: set[str] = {key for key, _ in records[-keep_recent:]} if keep_recent > 0 else set()
         keep |= {key for key, record in records if record.get("references")}
         keep |= set(protected_keys) & set(document["entries"])
         removed: list[str] = []
+        skipped: list[dict[str, str]] = []
         for key, record in records:
             if key in keep:
                 continue
-            path = Path(record.get("path", ""))
-            try:
-                resolved = path.resolve()
-                resolved.relative_to(self.root.resolve())
-            except (OSError, ValueError):
-                pass
+            reason = self._unsafe_gc_reason(root, record)
+            if reason is None:
+                shutil.rmtree(Path(record["path"]).resolve())
             else:
-                if resolved.is_dir():
-                    shutil.rmtree(resolved)
-                elif resolved.exists():
-                    resolved.unlink()
+                skipped.append({"key": key, "path": str(record.get("path", "")), "skipped_reason": reason})
+                continue
             document["entries"].pop(key, None)
             removed.append(key)
         if removed:
             self.index.save(document)
-        return {"removed": removed, "kept": sorted(keep)}
+        result: dict[str, Any] = {"removed": removed, "kept": sorted(keep)}
+        if skipped:
+            result["skipped"] = skipped
+        return result
+
+    def _unsafe_gc_reason(self, root: Path, record: Mapping[str, Any]) -> str | None:
+        """Return why ``record`` is not a safe GC target, or ``None``."""
+        raw = record.get("path")
+        if not isinstance(raw, str) or not raw:
+            return "path_missing"
+        kind = record.get("kind")
+        if kind not in _SUBDIRS:
+            return "kind_unregistered"
+        asset_id = record.get("id")
+        version = record.get("version")
+        if not isinstance(asset_id, str) or not asset_id or not isinstance(version, str) or not version:
+            return "entry_identity_missing"
+        try:
+            resolved = Path(raw).resolve()
+            expected = self.entry_path(record).resolve()
+        except (OSError, RuntimeError, AssetError, KeyError):
+            return "path_unresolvable"
+        if resolved == root:
+            return "store_root"
+        if root.is_relative_to(resolved):
+            return "store_root_ancestor"
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            return "outside_store"
+        if resolved != expected:
+            return "not_registered_entry"
+        # A symlinked entry could resolve to a different registered tree; only
+        # a real directory directly below the store root is collectable.
+        probe = self.root
+        for part in (_SUBDIRS[kind], f"{asset_id}-{version}"):
+            probe = probe / part
+            try:
+                info = probe.lstat()
+            except FileNotFoundError:
+                return "entry_missing"
+            except OSError:
+                return "path_unreadable"
+            if stat.S_ISLNK(info.st_mode):
+                return "symlink"
+        if not resolved.is_dir():
+            return "not_directory"
+        return None
 
     # -- read-only materialisation -------------------------------------
     @staticmethod

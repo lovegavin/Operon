@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:microbiome-diff"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "f92634b4bef33e93173fad33b697cff094904f1bc11287cc5a61e1d3b2cf8d16",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

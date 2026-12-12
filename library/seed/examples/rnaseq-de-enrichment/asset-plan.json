@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:rnaseq-de-enrichment"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "ea5e596477be463ac27f32a76b53a34742ba131570eecef46b149ce03c0caa8b",
+  "created_at": "2026-12-11T03:03:58+00:00"
+}

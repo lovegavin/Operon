@@ -103,7 +103,12 @@ class InvocationRunner:
         graph.setdefault('runtime', {})['native_invocation'] = {
             'abi': 1, 'plan_id': plan.plan_id, 'implementations': plan.model_dump(mode='json')['implementations']}
         request_id = 'run-plan:' + run_id
-        job = app.jobs.submit({'request_id': request_id, 'graph': graph})
+        # A RunPlan is itself a frozen execution unit (compiled values, pinned
+        # implementations): mark the submission as belonging to it so the
+        # task-service capsule gate can tell it apart from a bare graph run.
+        from operon.capsule.provenance import capsule_execution
+        with capsule_execution('plan:' + plan.plan_id, run_id=run_id):
+            job = app.jobs.submit({'request_id': request_id, 'graph': graph})
         key = job['id']
         self.root.mkdir(parents=True, exist_ok=True)
         from operon.engine.fs import atomic_json

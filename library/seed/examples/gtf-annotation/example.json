@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "gtf-annotation",
+  "title": "gtf_annotation",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:gtf_annotation",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "aaf484f11346b684171279b42483ba3b296462753a0825507cce1cfb92c0468a",
+  "plan_id": "040b502ceb4b67067438eba98354bd5fc77b0d899f6c4cac03a7f4b668eb9820",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 5,
+  "node_count": 9,
+  "edge_count": 8,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

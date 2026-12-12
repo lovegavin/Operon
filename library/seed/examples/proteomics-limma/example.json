@@ -1,0 +1,45 @@
+{
+  "schema": "operon.example/1",
+  "id": "proteomics-limma",
+  "title": "proteomics_limma",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:proteomics_limma",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "1e1129d0acbb84c74c470606d0eeb55b0f716f6e65a14aee996e9ca3ebb39e05",
+  "plan_id": "7cc80609361d0fd50bac2b12c42d8f727d337aa90a1fbf4f4637ffc4bff31675",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 7,
+  "node_count": 10,
+  "edge_count": 9,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-genetics",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

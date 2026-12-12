@@ -1,14 +1,63 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "antismash_bgc",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "antismash",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "sha256": "4a83153df89ae754533ad7701c7407fc5d4b50fd09fae3654e52cc14e43aa202",
+          "size": 28300,
+          "type": "http",
+          "url": "https://dl.secondarymetabolites.org/releases/mite/mite_1.3.tar.xz"
+        },
+        {
+          "type": "http",
+          "url": "https://dl.secondarymetabolites.org/releases/resfams/Resfams.hmm.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://dl.secondarymetabolites.org/releases/tigrfam/TIGRFam.hmm.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "51449414b9bd"
+    },
+    {
+      "id": "pfam",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "40e769cf78f2"
+    },
+    {
+      "id": "prodigal",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/hyattpd/Prodigal"
+        }
+      ],
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://github.com/hyattpd/Prodigal"
+        }
+      ],
+      "unpack": "none",
+      "version": "529b40aa28bb"
+    }
+  ],
   "environment": {
     "name": "antismash",
     "python": "3.11",
@@ -19,6 +68,13 @@
     ],
     "weights": []
   },
-  "plan_id": "8ae0f4b9b09a86f4d5f2e2d852dca632bf2f467b995572c558e0f13680562d57",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "3b5a01c76454e0a238e1adb1ae50b91e56a19b43cf529bca9d48f4523b955a61",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "antismash_bgc",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

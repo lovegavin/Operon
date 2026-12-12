@@ -1,0 +1,1956 @@
+{
+  "schema": "builtin/1",
+  "module": "root",
+  "version": "0.0.0",
+  "commands": [
+    {
+      "name": "account.bootstrap",
+      "kind": "invoke",
+      "description": "Consume the one-time bootstrap token and create the first owner account.",
+      "args": [],
+      "file_flag": "--token-file",
+      "file_required": true,
+      "roles": [
+        "anonymous"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "account.create",
+      "kind": "invoke",
+      "description": "Create an account with the requested role.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        },
+        {
+          "name": "role",
+          "flag": "--role",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "owner",
+            "admin",
+            "agent"
+          ],
+          "description": "Role granted to the new account."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.delete",
+      "kind": "invoke",
+      "description": "Delete an account; audit and receipt rows are retained.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.disable",
+      "kind": "invoke",
+      "description": "Disable an account and revoke its active sessions.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.enable",
+      "kind": "invoke",
+      "description": "Re-enable a disabled account.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.list",
+      "kind": "query",
+      "description": "List accounts and their status.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "account.password",
+      "kind": "invoke",
+      "description": "Change the caller's own password after a password step-up.",
+      "args": [
+        {
+          "name": "old",
+          "flag": "--old",
+          "type": "boolean",
+          "required": true,
+          "description": "Prompt for the current password."
+        },
+        {
+          "name": "new",
+          "flag": "--new",
+          "type": "boolean",
+          "required": true,
+          "description": "Prompt for the new password."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "account.recover",
+      "kind": "invoke",
+      "description": "Set, rotate or consume a per-account recovery secret.",
+      "args": [
+        {
+          "name": "set",
+          "flag": "--set",
+          "type": "boolean",
+          "required": false,
+          "description": "Set or rotate the recovery secret instead of consuming it."
+        }
+      ],
+      "file_flag": "--secret-file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin",
+        "anonymous"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "account.reset",
+      "kind": "invoke",
+      "description": "Reset an account password to a generated random value.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.unlock",
+      "kind": "invoke",
+      "description": "Clear the login lockout counter for an account.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "asset.add",
+      "owner": "asset",
+      "kind": "invoke",
+      "description": "Add a media object to the asset store.",
+      "args": [
+        {
+          "name": "media_type",
+          "flag": "--media-type",
+          "type": "string",
+          "required": false,
+          "description": "Media type of the object."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "asset.list",
+      "owner": "asset",
+      "kind": "query",
+      "description": "List stored assets and asset plans.",
+      "args": [
+        {
+          "name": "plans",
+          "flag": "--plans",
+          "type": "boolean",
+          "required": false,
+          "description": "List asset plans instead of assets."
+        },
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "asset.remove",
+      "owner": "asset",
+      "kind": "invoke",
+      "description": "Remove an asset by digest.",
+      "args": [
+        {
+          "name": "sha256",
+          "type": "string",
+          "required": true,
+          "description": "Asset digest."
+        },
+        {
+          "name": "force",
+          "flag": "--force",
+          "type": "boolean",
+          "required": false,
+          "description": "Remove even when referenced."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "asset.resolve",
+      "owner": "asset",
+      "kind": "invoke",
+      "description": "Resolve capsule asset requirements into a plan.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": false,
+          "description": "Capsule id."
+        },
+        {
+          "name": "save",
+          "flag": "--save",
+          "type": "boolean",
+          "required": false,
+          "description": "Persist the resolved plan."
+        }
+      ],
+      "file_flag": "--requirements",
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "asset.status",
+      "owner": "asset",
+      "kind": "query",
+      "description": "Show asset store status.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "auth.login",
+      "kind": "invoke",
+      "description": "Authenticate an account and create a local session.",
+      "args": [],
+      "roles": [
+        "anonymous"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "auth.logout",
+      "kind": "invoke",
+      "description": "End the current local session.",
+      "args": [],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "auth.profile",
+      "kind": "query",
+      "description": "Show the authenticated session profile.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "capsule.build",
+      "owner": "capsule",
+      "kind": "invoke",
+      "description": "Build a capsule from a graph and slot set.",
+      "args": [
+        {
+          "name": "graph",
+          "flag": "--graph",
+          "type": "string",
+          "required": true,
+          "description": "Graph id, optionally pinned to a revision."
+        },
+        {
+          "name": "slot",
+          "flag": "--slot",
+          "type": "string",
+          "required": false,
+          "repeatable": true,
+          "description": "Slot binding NAME=PROTOCOL."
+        },
+        {
+          "name": "lock",
+          "flag": "--lock",
+          "type": "string",
+          "required": false,
+          "description": "Environment lock file path."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "capsule.export",
+      "owner": "capsule",
+      "kind": "invoke",
+      "description": "Export a capsule to a file.",
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "Capsule id.",
+          "flag": "--id"
+        },
+        {
+          "name": "out",
+          "flag": "--out",
+          "type": "string",
+          "required": true,
+          "description": "Output path."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "capsule.import",
+      "owner": "capsule",
+      "kind": "invoke",
+      "description": "Import a capsule from a file.",
+      "args": [
+        {
+          "name": "with_lock",
+          "flag": "--with-lock",
+          "type": "string",
+          "required": false,
+          "description": "Lock file to verify."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "capsule.list",
+      "owner": "capsule",
+      "kind": "query",
+      "description": "List capsules.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "capsule.verify",
+      "owner": "capsule",
+      "kind": "query",
+      "description": "Verify a capsule against its lock.",
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "Capsule id.",
+          "flag": "--id"
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "elevated.issue",
+      "kind": "invoke",
+      "description": "Issue a single-use elevated ticket after a password step-up.",
+      "args": [
+        {
+          "name": "password_stdin",
+          "flag": "--password-stdin",
+          "type": "boolean",
+          "required": false,
+          "description": "Read the confirming password from stdin."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "elevated.list",
+      "kind": "query",
+      "description": "List outstanding elevated tickets.",
+      "args": [],
+      "roles": [
+        "owner"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "elevated.revoke",
+      "kind": "invoke",
+      "description": "Revoke an elevated ticket.",
+      "args": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "required": true,
+          "description": "Ticket id to revoke."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "env.resolve",
+      "owner": "env",
+      "kind": "invoke",
+      "description": "Resolve a lock file into an environment plan.",
+      "args": [
+        {
+          "name": "save",
+          "flag": "--save",
+          "type": "boolean",
+          "required": false,
+          "description": "Persist the resolved plan."
+        }
+      ],
+      "file_flag": "--lock",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "env.status",
+      "owner": "env",
+      "kind": "query",
+      "description": "Show environment resolution status.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "graph.delete",
+      "owner": "graph",
+      "kind": "invoke",
+      "description": "Delete a graph.",
+      "args": [
+        {
+          "name": "graph_id",
+          "type": "string",
+          "required": true,
+          "description": "Graph id."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "graph.list",
+      "owner": "graph",
+      "kind": "query",
+      "description": "List graphs.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "graph.save",
+      "owner": "graph",
+      "kind": "invoke",
+      "description": "Save a graph from a file.",
+      "args": [],
+      "file_flag": "--file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "graph.show",
+      "owner": "graph",
+      "kind": "query",
+      "description": "Show one stored graph revision.",
+      "args": [
+        {
+          "name": "graph_id",
+          "flag": "--graph-id",
+          "type": "string",
+          "required": true,
+          "description": "Graph id."
+        },
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "integer",
+          "required": false,
+          "description": "Revision (default: latest)."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "host.run",
+      "kind": "invoke",
+      "description": "Run the foreground executor loop for this root.",
+      "args": [],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "host.service",
+      "kind": "invoke",
+      "description": "Install, uninstall, start or stop the host service.",
+      "args": [
+        {
+          "name": "action",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "install",
+            "uninstall",
+            "start",
+            "stop"
+          ],
+          "description": "Service lifecycle action."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "host.status",
+      "kind": "query",
+      "description": "Report host capabilities and service state.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "library-build.build",
+      "owner": "library-build",
+      "kind": "invoke",
+      "description": "Build a library product from source.",
+      "args": [
+        {
+          "name": "source",
+          "flag": "--source",
+          "type": "string",
+          "required": true,
+          "description": "Library source directory."
+        },
+        {
+          "name": "out",
+          "flag": "--out",
+          "type": "string",
+          "required": false,
+          "description": "Output directory."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.install",
+      "owner": "library-installer",
+      "kind": "invoke",
+      "description": "Install a library product.",
+      "args": [
+        {
+          "name": "replace",
+          "flag": "--replace",
+          "type": "boolean",
+          "required": false,
+          "description": "Replace an existing installation."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "library-installer.list",
+      "owner": "library-installer",
+      "kind": "query",
+      "description": "List installed libraries.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.uninstall",
+      "owner": "library-installer",
+      "kind": "invoke",
+      "description": "Uninstall a library.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Library name.",
+          "positional": true
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "required": true,
+          "description": "Library version.",
+          "positional": true
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "mailbox.ls",
+      "kind": "query",
+      "description": "List mailbox plans and their states.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "mailbox.put",
+      "kind": "invoke",
+      "description": "Submit a frozen plan to the root mailbox.",
+      "args": [
+        {
+          "name": "module",
+          "flag": "--module",
+          "type": "string",
+          "required": false,
+          "help": "Module that owns the command inside the plan; optional when the plan itself carries plan_type (for example graph.save)."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "help": "Module version; the latest installed version when omitted."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "plan"
+    },
+    {
+      "name": "mcp-token.issue",
+      "kind": "invoke",
+      "description": "Issue a signed, scoped MCP access token.",
+      "args": [
+        {
+          "name": "account",
+          "flag": "--account",
+          "type": "string",
+          "required": true,
+          "description": "Account the token acts for."
+        },
+        {
+          "name": "scope",
+          "flag": "--scope",
+          "type": "string",
+          "required": true,
+          "description": "Granted scope."
+        },
+        {
+          "name": "expires",
+          "flag": "--expires",
+          "type": "string",
+          "required": true,
+          "description": "Token lifetime, for example 7d."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "mcp-token.list",
+      "kind": "query",
+      "description": "List issued MCP tokens.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        },
+        {
+          "name": "all",
+          "flag": "--all",
+          "type": "boolean",
+          "description": "include revoked keys",
+          "required": false
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "mcp-token.revoke",
+      "kind": "invoke",
+      "description": "Revoke an MCP token.",
+      "args": [
+        {
+          "name": "key_id",
+          "type": "string",
+          "required": true,
+          "description": "Token key id to revoke."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "module.describe",
+      "kind": "query",
+      "description": "Describe a module and its commands as JSON.",
+      "args": [
+        {
+          "name": "module",
+          "type": "string",
+          "required": true,
+          "description": "Module name."
+        },
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "module.help",
+      "kind": "query",
+      "description": "Show help for one module.",
+      "args": [
+        {
+          "name": "module",
+          "type": "string",
+          "required": true,
+          "description": "Module name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "module.list",
+      "kind": "query",
+      "description": "List installed core modules.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "module.pages",
+      "kind": "query",
+      "description": "List validated declarative module pages (ui/1).",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "operator.list",
+      "kind": "query",
+      "description": "List operators from an installed library.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": true,
+          "description": "Installed library name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "operator.show",
+      "kind": "query",
+      "description": "Describe one operator from an installed library.",
+      "args": [
+        {
+          "name": "library",
+          "type": "string",
+          "required": true,
+          "description": "Installed library name."
+        },
+        {
+          "name": "operator",
+          "type": "string",
+          "required": true,
+          "description": "Operator name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "receipt.ls",
+      "kind": "query",
+      "description": "List receipt rows.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "receipt.show",
+      "kind": "query",
+      "description": "Show one receipt, optionally from a remote root.",
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "Receipt id."
+        },
+        {
+          "name": "remote",
+          "flag": "--remote",
+          "type": "string",
+          "required": false,
+          "description": "Read the receipt from this remote profile."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "receipt.wait",
+      "kind": "query",
+      "description": "Wait for the receipt produced by a plan.",
+      "args": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "required": true,
+          "description": "Plan id to wait for."
+        },
+        {
+          "name": "timeout",
+          "flag": "--timeout",
+          "type": "integer",
+          "required": true,
+          "description": "Maximum wait in seconds."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.add",
+      "kind": "invoke",
+      "description": "Add a remote root profile.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "channel",
+          "flag": "--channel",
+          "type": "string",
+          "required": true,
+          "description": "Transport channel."
+        },
+        {
+          "name": "host",
+          "flag": "--host",
+          "type": "string",
+          "required": true,
+          "description": "Remote host name or address."
+        },
+        {
+          "name": "port",
+          "flag": "--port",
+          "type": "integer",
+          "required": true,
+          "description": "Remote port."
+        },
+        {
+          "name": "fingerprint",
+          "flag": "--fingerprint",
+          "type": "string",
+          "required": false,
+          "description": "Expected peer identity fingerprint."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.connect",
+      "kind": "invoke",
+      "description": "Verify a peer identity and self-test the connection.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Remote profile name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.list",
+      "kind": "query",
+      "description": "List remote root profiles.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.login",
+      "kind": "invoke",
+      "description": "Sign in to a remote root and store its session token.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Remote profile name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.remove",
+      "kind": "invoke",
+      "description": "Remove a remote profile.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Remote profile name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.show",
+      "kind": "query",
+      "description": "Show one remote profile and its fingerprint.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "fingerprint",
+          "flag": "--fingerprint",
+          "type": "boolean",
+          "required": false,
+          "description": "Print the stored fingerprint only."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "root.audit",
+      "kind": "query",
+      "description": "Read, verify or bundle the audit log.",
+      "args": [
+        {
+          "name": "limit",
+          "flag": "--limit",
+          "type": "integer",
+          "required": false,
+          "description": "Maximum audit rows to return."
+        },
+        {
+          "name": "verify",
+          "flag": "--verify",
+          "type": "boolean",
+          "required": false,
+          "description": "Verify audit-chain digests."
+        },
+        {
+          "name": "bundle",
+          "flag": "--bundle",
+          "type": "boolean",
+          "required": false,
+          "description": "Write a signed audit bundle."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "root.backup",
+      "kind": "invoke",
+      "description": "Write a verified backup of root state to a directory.",
+      "args": [
+        {
+          "name": "out",
+          "flag": "--out",
+          "type": "string",
+          "required": true,
+          "description": "Destination directory for the backup."
+        },
+        {
+          "name": "verify",
+          "flag": "--verify",
+          "type": "boolean",
+          "required": false,
+          "description": "Verify the backup after writing it."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.gc",
+      "kind": "invoke",
+      "description": "Garbage-collect expired artifacts and receipts.",
+      "args": [
+        {
+          "name": "retention",
+          "flag": "--retention",
+          "type": "integer",
+          "required": false,
+          "description": "Override the retention period for this collection."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "root.mode",
+      "kind": "invoke",
+      "description": "Switch the root between loopback and public mode.",
+      "args": [
+        {
+          "name": "mode",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "loopback",
+            "public"
+          ],
+          "description": "Requested exposure mode."
+        },
+        {
+          "name": "confirm_external",
+          "flag": "--confirm-external",
+          "type": "boolean",
+          "required": false,
+          "description": "Confirm that public mode exposes the root externally."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.restore",
+      "kind": "invoke",
+      "description": "Restore root state from a backup directory.",
+      "args": [
+        {
+          "name": "from",
+          "flag": "--from",
+          "type": "string",
+          "required": true,
+          "description": "Backup directory to restore."
+        },
+        {
+          "name": "adopt_identity",
+          "flag": "--adopt-identity",
+          "type": "boolean",
+          "required": false,
+          "description": "Adopt the identity stored in the backup."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.shared-mount",
+      "kind": "invoke",
+      "description": "Declare, list or remove a shared asset mount.",
+      "args": [
+        {
+          "name": "action",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "add",
+            "list",
+            "remove"
+          ],
+          "description": "Shared-mount action."
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": false,
+          "description": "Host path; required for add."
+        },
+        {
+          "name": "name",
+          "flag": "--name",
+          "type": "string",
+          "required": false,
+          "description": "Mount name; required for add and remove."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.status",
+      "kind": "query",
+      "description": "Report root build, mode, identity and health; public fields are readable anonymously.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent",
+        "anonymous"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "root.tls",
+      "kind": "invoke",
+      "description": "Rotate the root TLS certificate.",
+      "args": [
+        {
+          "name": "action",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "rotate"
+          ],
+          "description": "TLS action to perform."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.uninstall",
+      "kind": "invoke",
+      "description": "Logically uninstall the root, optionally purging data.",
+      "args": [
+        {
+          "name": "keep_data",
+          "flag": "--keep-data",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep root data after uninstall."
+        },
+        {
+          "name": "purge_data",
+          "flag": "--purge-data",
+          "type": "boolean",
+          "required": false,
+          "description": "Purge root data after uninstall."
+        },
+        {
+          "name": "yes",
+          "flag": "--yes",
+          "type": "boolean",
+          "required": false,
+          "description": "Skip the interactive confirmation."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "root.update",
+      "kind": "invoke",
+      "description": "Check for or apply a signed root update.",
+      "args": [
+        {
+          "name": "check",
+          "flag": "--check",
+          "type": "boolean",
+          "required": false,
+          "description": "Check for an available update without applying it."
+        },
+        {
+          "name": "apply",
+          "flag": "--apply",
+          "type": "boolean",
+          "required": false,
+          "description": "Apply the update from --installer."
+        }
+      ],
+      "file_flag": "--installer",
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "run.cancel",
+      "owner": "run",
+      "kind": "invoke",
+      "description": "Cancel a run.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Run id."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "run.journal",
+      "owner": "run",
+      "kind": "query",
+      "description": "List the append-only journal of one run.",
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Run id."
+        }
+      ]
+    },
+    {
+      "name": "run.resume",
+      "owner": "run",
+      "kind": "invoke",
+      "description": "Resume an interrupted run.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Run id."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "run.run",
+      "owner": "run",
+      "kind": "invoke",
+      "description": "Start a run from a capsule and asset plan.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Capsule id."
+        },
+        {
+          "name": "asset_plan",
+          "flag": "--asset-plan",
+          "type": "string",
+          "required": true,
+          "description": "Asset plan id."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": false,
+          "description": "Execution target."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "run.status",
+      "owner": "run",
+      "kind": "query",
+      "description": "Show one run record and step states.",
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Run id."
+        }
+      ]
+    },
+    {
+      "name": "slot-build.build",
+      "owner": "slot-build",
+      "kind": "invoke",
+      "description": "Build a slot product from source.",
+      "args": [
+        {
+          "name": "source",
+          "flag": "--source",
+          "type": "string",
+          "required": true,
+          "description": "Slot source directory."
+        },
+        {
+          "name": "out",
+          "flag": "--out",
+          "type": "string",
+          "required": false,
+          "description": "Output directory."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "slot-installer.install",
+      "owner": "slot-installer",
+      "kind": "invoke",
+      "description": "Install a slot product.",
+      "args": [
+        {
+          "name": "replace",
+          "flag": "--replace",
+          "type": "boolean",
+          "required": false,
+          "description": "Replace an existing installation."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "slot-installer.list",
+      "owner": "slot-installer",
+      "kind": "query",
+      "description": "List installed slots.",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "slot-installer.uninstall",
+      "owner": "slot-installer",
+      "kind": "invoke",
+      "description": "Uninstall a slot.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Slot name.",
+          "positional": true
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "required": true,
+          "description": "Slot version.",
+          "positional": true
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "args": [
+        {
+          "description": "Emit JSON.",
+          "flag": "--json",
+          "name": "json",
+          "required": false,
+          "type": "boolean"
+        }
+      ],
+      "description": "Report product version, build, protocol ids and data schema.",
+      "kind": "query",
+      "mutates": false,
+      "name": "version.version",
+      "requires_receipt": false,
+      "roles": [
+        "owner",
+        "admin",
+        "agent",
+        "anonymous"
+      ],
+      "ticket": "none"
+    }
+  ]
+}

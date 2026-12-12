@@ -21,7 +21,10 @@ def _clear_bytecode():
 
 _clear_bytecode()
 
-from .cli import main
+from .entry import main
 
 if __name__ == "__main__":
-    main()
+    # ``python -m operon`` must propagate the command status (for example
+    # ``selfcheck`` exits 2 when the installation is broken); the console
+    # script wrapper already does this through setuptools.
+    raise SystemExit(main())

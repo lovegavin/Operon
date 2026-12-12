@@ -1,0 +1,252 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "rnaseq_ssgsea",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/rnaseq_ssgsea",
+    "nodes": [
+      {
+        "id": "counts",
+        "kind": "source",
+        "title": "counts",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/counts.csv",
+          "dims": [
+            "gene",
+            "sample"
+          ],
+          "labels": {
+            "gene": {
+              "sample": 0
+            },
+            "sample": "builtin"
+          },
+          "args": {
+            "header": true
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "sets",
+        "kind": "source",
+        "title": "sets",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "GmtReader",
+          "path": "input/sets.gmt",
+          "dims": [
+            "gene",
+            "gene_set"
+          ],
+          "labels": {
+            "gene": "builtin",
+            "gene_set": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "filter_min_1",
+        "kind": "operator",
+        "operator": "filter_min",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "低表达过滤",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_value": 10,
+          "min_samples": 3,
+          "dim": "gene",
+          "output": "filtered"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "normalize_2",
+        "kind": "operator",
+        "operator": "normalize",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "归一化",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "target_sum": 1000000.0,
+          "dim": "sample",
+          "method": "cpm",
+          "output": "cpm"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "log_transform_3",
+        "kind": "operator",
+        "operator": "log_transform",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "Log",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "base": 2,
+          "pseudocount": 1,
+          "output": "logged"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "ssgsea_4",
+        "kind": "operator",
+        "operator": "ssgsea",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "ssGSEA",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "feature_dim": "gene",
+          "sample_dim": "sample",
+          "gene_dim": "gene",
+          "gene_set_dim": "gene_set",
+          "alpha": 0.25,
+          "min_size": 3,
+          "normalize": true,
+          "output": "scores"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "heatmap_5",
+        "kind": "operator",
+        "operator": "heatmap",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "Heatmap",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "dim": "sample",
+          "other_dim": "gene_set",
+          "select": "all",
+          "standardize": "none",
+          "cmap": "RdBu_r",
+          "nan_color": "#DDDDDD",
+          "top_n": 50,
+          "cluster_rows": true,
+          "cluster_cols": false,
+          "show_row_labels": false,
+          "show_col_labels": true,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "ssgsea_heatmap.png"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_6",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "counts",
+        "target": "filter_min_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "filter_min_1",
+        "target": "normalize_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "normalize_2",
+        "target": "log_transform_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "log_transform_3",
+        "target": "ssgsea_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "sets",
+        "target": "ssgsea_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_6",
+        "source": "ssgsea_4",
+        "target": "heatmap_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "ssgsea_4",
+        "target": "describe_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "418f37b7389380d0a9df04b74bae05b9d8785021b163f3f1fe6a40a120535bd1"
+}

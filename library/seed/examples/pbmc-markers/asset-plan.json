@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:pbmc-markers"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "934434f674b3f57c50b2a4c198205a6c2d1fa6876bd9fe2f2aa62bc8554cc918",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

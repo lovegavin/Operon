@@ -1,0 +1,335 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "proteomics_limma",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/proteomics_limma",
+    "nodes": [
+      {
+        "id": "mapping",
+        "kind": "source",
+        "title": "mapping",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/mapping.csv",
+          "dims": [
+            "peptide",
+            "protein"
+          ],
+          "labels": {
+            "peptide": {
+              "protein": 0
+            },
+            "protein": "builtin"
+          },
+          "args": {
+            "header": true
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "meta",
+        "kind": "source",
+        "title": "meta",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/meta.csv",
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "labels": {
+            "feature": "builtin",
+            "sample": {
+              "feature": 0
+            }
+          },
+          "args": {
+            "header": true
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "peptides",
+        "kind": "source",
+        "title": "peptides",
+        "position": {
+          "x": 70.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/peptides.csv",
+          "dims": [
+            "peptide",
+            "sample"
+          ],
+          "labels": {
+            "peptide": {
+              "sample": 0
+            },
+            "sample": "builtin"
+          },
+          "args": {
+            "header": true
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "protein_rollup_1",
+        "kind": "operator",
+        "operator": "protein_rollup",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Peptide to protein rollup",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "peptide_dim": "peptide",
+          "sample_dim": "sample",
+          "protein_dim": "protein",
+          "method": "sum",
+          "min_peptides": 1,
+          "output": "proteins"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "missing_2",
+        "kind": "operator",
+        "operator": "missing",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "缺失值过滤",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "threshold": 0.5,
+          "dim": "protein",
+          "output": "filtered"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "impute_3",
+        "kind": "operator",
+        "operator": "impute",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "缺失值填补",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_scale": 1.0,
+          "dim": "protein",
+          "method": "min",
+          "output": "imputed"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "normalize_4",
+        "kind": "operator",
+        "operator": "normalize",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "归一化",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "target_sum": 1000000.0,
+          "dim": "sample",
+          "method": "quantile",
+          "output": "normalized"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "limma_de_5",
+        "kind": "operator",
+        "operator": "limma_de",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "Moderated t differential analysis",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "feature_dim": "protein",
+          "sample_dim": "sample",
+          "correction": "fdr",
+          "group_a": "ctrl",
+          "group_b": "case",
+          "group_label": "group",
+          "output": "de",
+          "prior_df": 0
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "volcano_6",
+        "kind": "operator",
+        "operator": "volcano",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "Volcano",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "dim": "protein",
+          "stat_dim": "statistic",
+          "lfc_label": "logFC",
+          "p_label": "P_VALUE",
+          "ylabel": "-log10(P)",
+          "lfc_threshold": 1.0,
+          "p_threshold": 0.05,
+          "point_size": 8,
+          "alpha": 0.7,
+          "label_top": 0,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "volcano.png"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "ma_plot_7",
+        "kind": "operator",
+        "operator": "ma_plot",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "MA plot",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "protein",
+          "stat_dim": "statistic",
+          "lfc_label": "logFC",
+          "mean_a_label": "mean_a",
+          "mean_b_label": "mean_b",
+          "p_label": "P_VALUE",
+          "xlabel": "log2 mean",
+          "p_threshold": 0.05,
+          "point_size": 8,
+          "alpha": 0.7,
+          "label_top": 0,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "ma.png"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "peptides",
+        "target": "protein_rollup_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "mapping",
+        "target": "protein_rollup_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_3",
+        "source": "protein_rollup_1",
+        "target": "missing_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "missing_2",
+        "target": "impute_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "impute_3",
+        "target": "normalize_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "normalize_4",
+        "target": "limma_de_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "meta",
+        "target": "limma_de_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_8",
+        "source": "limma_de_5",
+        "target": "volcano_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "limma_de_5",
+        "target": "ma_plot_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "1e1129d0acbb84c74c470606d0eeb55b0f716f6e65a14aee996e9ca3ebb39e05"
+}

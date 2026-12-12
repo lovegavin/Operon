@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:tree-manipulation"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "49af8d1c05771c67b29bb83d501594121f024940dfbad853d207f9152d5eb039",
+  "created_at": "2026-12-11T03:03:59+00:00"
+}

@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "genotype-structure",
+  "title": "Genotype structure (1000 Genomes chr22)",
+  "description": "PCA, relationship matrix and allele loadings for 50 GBR samples",
+  "tags": [],
+  "version": 1,
+  "source": "route:genotype_structure",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "b446d3686f4aad387881b9433e1bbf7e4fc466ead240025a7c7e50fef4c2a837",
+  "plan_id": "4b058b6978526bc6a37aa4120d6e48d0579b1d14ea0db12acb5173ac4f22e6d4",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

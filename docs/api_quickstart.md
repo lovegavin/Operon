@@ -192,6 +192,28 @@ remains disabled. Authentication/discovery is local: this is not a public,
 multi-user service. Use Operon's existing SSH execution instead of exposing the
 loopback API to the network. No global permission change is needed for the example.
 
+## Generated CLI and MCP entry points
+
+Every operation in this tutorial is also an entry in the action catalog, so a
+script or a model can reach it without inventing a request path:
+
+```text
+operon actions --list                          # all actions, grouped by domain
+operon actions --list --group library
+operon actions --describe library.install      # generated parameter schema
+operon actions library.install --path bundle.zip --json
+operon tree list --json                        # shortcut alias for the same layer
+```
+
+Actions are named `<domain>.<verb>` and map one-to-one onto the HTTP routes above;
+errors keep their codes (`missing_parameter`, `invalid_parameter`,
+`revision_conflict`, `action_blocked`, and the request error returned by the
+server). MCP exposes the same catalog: one tool per action with the name
+`<domain>_<verb>` (for example `library_install`) plus `operon_actions` to search
+the catalog by query or group, filtered by the session's scopes. Blocked actions
+fail fast with `action_blocked` instead of guessing an endpoint. See
+`the action catalog` for the model and the generation rules.
+
 ## Errors to handle explicitly
 
 | Condition | Action |

@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "sequence-features",
+  "title": "sequence_features",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:sequence_features",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "598a9de4aab8322e8e52e9f356e871706e238e20bc8d26d62d64d07debd7bed1",
+  "plan_id": "931ee4416d3c2448272a96296cfc5d7339ddd614090f5cc6d69365823f733180",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 5,
+  "node_count": 10,
+  "edge_count": 9,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

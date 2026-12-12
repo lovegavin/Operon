@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:methylation-conversion-asm-rf"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "da570c3ef0eb6f46afaebec6b796b5f9d0654d0dd9c606d308b028530fdf5e5e",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

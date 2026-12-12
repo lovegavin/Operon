@@ -37,14 +37,19 @@ from .manifest import (
 )
 
 SCHEMA_ID = "asset-plan/1"
-PLAN_DIR = "plans"
+PLAN_DIR = "plans"                 # legacy location, still read for compatibility
+ASSET_PLAN_DIR = "asset-plans"     # canonical location for published plans
 STATUS_READY = "plan_ready"
 STATUS_MISSING = "plan_missing"
 STATUS_MISMATCH = "plan_entry_mismatch"
 STATUS_STALE = "plan_stale"
-STATUSES = (STATUS_READY, STATUS_MISSING, STATUS_MISMATCH, STATUS_STALE)
+STATUS_TRANSPORT = "transport_unavailable"
+STATUSES = (STATUS_READY, STATUS_MISSING, STATUS_MISMATCH, STATUS_STALE, STATUS_TRANSPORT)
 _HEX = set("0123456789abcdef")
-_PLAN_NAME = re.compile(r"[0-9a-f]{64}\.json")
+_PLAN_NAME = re.compile(r"(?:[a-z0-9][a-z0-9._-]*-)?[0-9a-f]{12,64}\.json")
+ORIGIN_KINDS = ("capsule", "library", "external", "manual")
+_SOURCE_KINDS = ("local", "http", "https", "rsync", "scp", "git")
+_LOCAL_MODES = ("link", "hardlink", "copy")
 MANIFEST_PLATFORMS = ("win-x64", "linux-x64", "darwin-arm64")
 
 
@@ -75,7 +80,81 @@ def _timestamp() -> str:
 
 
 def plan_path(assets_root: str | os.PathLike[str], plan_id: str) -> Path:
-    return Path(assets_root) / PLAN_DIR / f"{_hex(plan_id, 'plan_id')}.json"
+    """Resolve a published plan, preferring the canonical directory.
+
+    plans/ keeps working for stores published before the asset-plans
+    directory existed; new writes never use it.
+    """
+
+    ident = _hex(plan_id, "plan_id")
+    root = Path(assets_root)
+    for directory in (ASSET_PLAN_DIR, PLAN_DIR):
+        folder = root / directory
+        candidate = folder / f"{ident}.json"
+        if candidate.is_file():
+            return candidate
+        if not folder.is_dir():
+            continue
+        # Published files carry an origin prefix; accept both the current
+        # 16-hex form and the earlier 12-hex form so stores stay readable.
+        for width in (16, 12):
+            prefixed = sorted(folder.glob(f"*-{ident[:width]}.json"))
+            if prefixed:
+                return prefixed[0]
+    return root / ASSET_PLAN_DIR / f"{ident}.json"
+
+
+def _slug(value: Any, fallback: str = "plan") -> str:
+    text = re.sub(r"[^a-z0-9._-]+", "-", str(value or "").strip().lower()).strip("-._")
+    return (text[:64] or fallback)
+
+
+def plan_origin(plan: Mapping[str, Any], origin: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Describe who published a plan, for the file name and the plan body."""
+
+    if origin is not None:
+        if not isinstance(origin, Mapping):
+            raise _fail("plan origin must be an object")
+        kind = origin.get("kind")
+        if kind not in ORIGIN_KINDS:
+            raise _fail(f"unknown plan origin kind {kind!r}")
+        name = _slug(origin.get("name"), "plan")
+        record: dict[str, Any] = {"kind": kind, "name": name}
+        if origin.get("capsule_id") is not None:
+            record["capsule_id"] = _hex(origin["capsule_id"], "origin capsule_id")
+        elif origin.get("library_version") is not None:
+            record["library_version"] = str(origin["library_version"])
+        record["published_at"] = str(origin.get("published_at") or _timestamp())
+        record["publisher"] = str(origin.get("publisher") or os.environ.get("OPERON_ASSET_PUBLISHER")
+                             or os.environ.get("USER") or "local")
+        return record
+    source = plan.get("source") or {}
+    if source.get("type") == "library":
+        kind = "library"
+        name = _slug(source.get("library_name") or "library")
+        version = source.get("library_version")
+    elif source.get("type") == "capsule":
+        kind = "capsule"
+        name = _slug(source.get("capsule_name") or "capsule")
+        version = source.get("capsule_id")
+    else:
+        kind = "manual"
+        name = _slug(source.get("operator") or "plan")
+        version = None
+    record = {"kind": kind, "name": name,
+              "published_at": _timestamp(),
+              "publisher": os.environ.get("OPERON_ASSET_PUBLISHER") or os.environ.get("USER")
+              or "local"}
+    if kind == "library" and isinstance(version, str) and version:
+        record["library_version"] = version
+    elif (kind == "capsule" and isinstance(version, str) and len(version) == 64
+          and set(version) <= _HEX):
+        record["capsule_id"] = version
+    return record
+
+
+def _published_name(plan: Mapping[str, Any], origin: Mapping[str, Any]) -> str:
+    return f"{origin['kind']}-{origin['name']}-{plan['plan_id'][:16]}.json"
 
 
 @contextlib.contextmanager
@@ -116,15 +195,18 @@ def _check_manifest_record(manifest: Any) -> None:
 
 
 def _selector(entry: Mapping[str, Any]) -> dict[str, Any]:
-    return {
+    selected = {
         "id": entry["id"],
         "version": entry["version"],
         "kind": entry["kind"],
         "platform": entry["platform"],
-        "sha256": entry["sha256"],
-        "size": int(entry["size"]),
+        "sha256": entry.get("sha256"),
+        "size": int(entry.get("size") or 0),
         "unpack": entry["unpack"],
     }
+    if entry.get("sources") is not None:
+        selected["sources"] = _validate_sources(entry["sources"])
+    return selected
 
 
 def _host_platform() -> str:
@@ -162,13 +244,19 @@ def _document(manifest: AssetManifest, entries: list[dict[str, Any]], platform: 
     }
 
 
-def finalize_plan(document: Mapping[str, Any], created_at: str | None = None) -> dict[str, Any]:
+def finalize_plan(document: Mapping[str, Any], created_at: str | None = None, *,
+                  require_complete: bool = True) -> dict[str, Any]:
     """Fill plan_id and created_at; the id ignores both fields."""
 
-    body = {key: value for key, value in document.items() if key not in ("plan_id", "created_at")}
+    body = {key: value for key, value in document.items()
+            if key not in ("plan_id", "created_at", "origin")}
+    if "bytes_total" not in body:
+        body["bytes_total"] = sum(int(entry.get("size") or 0)
+                                 for entry in body.get("entries") or ()
+                                 if isinstance(entry, Mapping))
     body["plan_id"] = _digest(body)
     body["created_at"] = created_at or _timestamp()
-    return validate_plan(body)
+    return validate_plan(body, require_complete=require_complete)
 
 
 def build_plan_from_lock(lock: Mapping[str, Any], manifest: AssetManifest | Mapping[str, Any],
@@ -210,7 +298,14 @@ def build_plan_from_capsule(capsule_manifest: Mapping[str, Any],
 
 def build_operator_plan(operator: str, entries: Iterable[Mapping[str, Any]],
                         created_at: str | None = None) -> dict[str, Any]:
-    """Author a per-operator plan (addresses allowed) and finalize it."""
+    """Author a per-operator plan (addresses allowed) and finalize it.
+
+    An operator may not know an asset's digest or size before the first
+    download: ``sha256`` may be ``None`` and ``size`` may be ``0``.  Both are
+    records of an unresolved asset; the download receipt fills them in and
+    verification reports the entry as ``unverified`` until it does.  Lock and
+    capsule plans still require complete selectors.
+    """
 
     if not isinstance(operator, str) or not operator:
         raise _fail("operator plan needs an operator id")
@@ -218,10 +313,12 @@ def build_operator_plan(operator: str, entries: Iterable[Mapping[str, Any]],
     for entry in entries:
         if not isinstance(entry, Mapping):
             raise _fail("plan entry must be an object")
-        missing = {"id", "version", "kind", "platform", "sha256", "size", "unpack"} - set(entry)
+        missing = {"id", "version", "kind", "platform", "unpack"} - set(entry)
         if missing:
             raise _fail(f"plan entry is missing {sorted(missing)}")
         item = _selector(entry)
+        item.setdefault("sha256", None)
+        item.setdefault("size", 0)
         if entry.get("urls") is not None:
             item["urls"] = _validate_urls(entry["urls"], item)
         prepared.append(item)
@@ -259,6 +356,92 @@ def _validate_urls(urls: Any, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     return checked
 
 
+def source_kind(source: Mapping[str, Any]) -> str | None:
+    """Return a source's canonical kind, accepting the legacy ``type`` alias.
+
+    Plans written before the kind/mode alignment carry ``sources[].type``; reads
+    accept it, writes are normalized to ``kind`` (PATCH §2.1). A source that
+    carries both spellings must agree.
+    """
+
+    if not isinstance(source, Mapping):
+        return None
+    kind = source.get("kind")
+    legacy = source.get("type")
+    if kind is None:
+        return legacy
+    if legacy is not None and legacy != kind:
+        raise _fail("entry source kind conflicts with its type alias")
+    return kind
+
+
+def _validate_source(item: Any) -> dict[str, Any]:
+    if not isinstance(item, Mapping):
+        raise _fail("each entry source must be an object")
+    if not set(item) <= {"kind", "type", "path", "url", "sha256", "size", "unpack", "mode"}:
+        raise _fail("entry source carries unknown fields")
+    kind = source_kind(item)
+    if kind not in _SOURCE_KINDS:
+        raise _fail(f"unknown entry source kind {kind!r}")
+    record: dict[str, Any] = {"kind": kind}
+    if kind == "local":
+        path = item.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise _fail("local entry source needs a path")
+        record["path"] = path
+        mode = item.get("mode", "link")
+        if mode not in _LOCAL_MODES:
+            raise _fail(f"local entry source mode must be one of {list(_LOCAL_MODES)}")
+        record["mode"] = mode
+    elif kind in ("http", "https"):
+        address = item.get("url")
+        if not isinstance(address, str) or not address.startswith(("https://", "http://")):
+            raise _fail("http entry source needs an http(s) url")
+        record["url"] = address
+    else:
+        address = item.get("url") or item.get("path")
+        if not isinstance(address, str) or not address.strip():
+            raise _fail(f"{kind} entry source needs an address")
+        record["url"] = address
+    if "sha256" in item:
+        record["sha256"] = _hex(item["sha256"], "source sha256")
+    if "size" in item:
+        if not isinstance(item["size"], int) or item["size"] < 0:
+            raise _fail("source size must be a non-negative integer")
+        record["size"] = item["size"]
+    if "unpack" in item:
+        if item["unpack"] not in ("zip", "tar.gz", "none"):
+            raise _fail("unknown source unpack")
+        record["unpack"] = item["unpack"]
+    return record
+
+
+def _validate_sources(sources: Any) -> list[dict[str, Any]]:
+    if not isinstance(sources, list) or not sources:
+        raise _fail("entry sources must be a non-empty list")
+    return [_validate_source(item) for item in sources]
+
+
+def _validate_origin(origin: Any) -> dict[str, Any]:
+    if not isinstance(origin, Mapping):
+        raise _fail("plan origin must be an object")
+    if not set(origin) <= {"kind", "name", "capsule_id", "library_version",
+                           "published_at", "publisher"}:
+        raise _fail("plan origin carries unknown fields")
+    if origin.get("kind") not in ORIGIN_KINDS:
+        raise _fail("plan origin kind is unknown")
+    if not isinstance(origin.get("name"), str) or not origin["name"]:
+        raise _fail("plan origin must name its publisher kind")
+    for field in ("published_at", "publisher"):
+        if not isinstance(origin.get(field), str) or not origin[field]:
+            raise _fail(f"plan origin needs {field}")
+    if "capsule_id" in origin:
+        _hex(origin["capsule_id"], "origin capsule_id")
+    if "library_version" in origin and not isinstance(origin["library_version"], str):
+        raise _fail("origin library_version must be a string")
+    return dict(origin)
+
+
 def operator_plan_files(capsule_dir: str | os.PathLike[str]) -> list[Path]:
     """Return the operator plan files carried inside a staged capsule."""
 
@@ -269,7 +452,8 @@ def operator_plan_files(capsule_dir: str | os.PathLike[str]) -> list[Path]:
 
 
 def import_operator_plans(assets_root: str | os.PathLike[str],
-                          capsule_dir: str | os.PathLike[str]) -> list[dict[str, Any]]:
+                          capsule_dir: str | os.PathLike[str], *,
+                          origin: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
     """Publish every operator plan a capsule carries; reject silent conflicts."""
 
     by_entry: dict[tuple[str, str, str], str] = {}
@@ -284,8 +468,10 @@ def import_operator_plans(assets_root: str | os.PathLike[str],
             by_entry[key] = digest
         plans.append(plan)
     receipts = []
+    record = dict(origin) if origin is not None else {"kind": "capsule",
+                                                      "name": Path(capsule_dir).name}
     for plan in plans:
-        target = publish_plan(assets_root, plan)
+        target = publish_plan(assets_root, plan, origin=record)
         receipts.append({"plan_id": plan["plan_id"], "path": str(target),
                          "operator": plan["source"].get("operator")})
     return receipts
@@ -339,6 +525,10 @@ def build_library_plan(library_root, created_at=None):
     environments = {}
     for plan_path in library_operator_plans(library_root):
         plan = load_plan(plan_path)
+        if plan.get("requires"):
+            # A library build is a publish boundary: a plan that declares assets
+            # but carries no entry for them is incomplete, not empty.
+            validate_plan(plan)
         source = plan["source"]
         if source.get("type") != "operator":
             continue
@@ -367,7 +557,7 @@ def build_library_plan(library_root, created_at=None):
         "platform": "any",
         "manifest": None,
         "entries": merged,
-        "bytes_total": sum(entry["size"] for entry in merged),
+        "bytes_total": sum(int(entry.get("size") or 0) for entry in merged),
         "operators": {name: sorted(set(keys)) for name, keys in sorted(operators.items())},
     }
     if environments:
@@ -454,36 +644,239 @@ def scaffold_operator_plan(library_root, operator_id, version="1.0.0", doc_path=
     return target
 
 
+def _seed_root(root: Path) -> Path:
+    return root / "seed" if (root / "seed").is_dir() else root
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _resource_catalog(seed: Path) -> dict[str, Mapping[str, Any]]:
+    candidates = [seed / "src" / "task" / "step" / "steps" / "resources.json"]
+    candidates.extend(sorted(seed.rglob("resources.json")))
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        try:
+            document = _read_json(candidate)
+        except (OSError, json.JSONDecodeError):
+            continue
+        resources = document.get("resources") if isinstance(document, Mapping) else None
+        if isinstance(resources, list):
+            return {str(item["id"]): item for item in resources
+                    if isinstance(item, Mapping) and isinstance(item.get("id"), str)}
+    return {}
+
+
+def _operator_source(seed: Path, doc_path: str) -> str:
+    stem = Path(doc_path).name.split(".", 1)[0]
+    sources = [seed / Path(doc_path).parent / f"{stem}.py"]
+    sources.extend((seed / "src" / "task" / "step" / "steps").glob(f"{stem}.py"))
+    for candidate in sources:
+        if candidate.is_file():
+            try:
+                return candidate.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                return ""
+    return ""
+
+
+_DECLARED_ASSETS = re.compile(r"required_assets\s*[=:]\s*\[([^\]]*)\]")
+
+
+def _declared_assets(text: str) -> list[str]:
+    declared: list[str] = []
+    for body in _DECLARED_ASSETS.findall(text):
+        for item in re.findall(r"['\"]([^'\"]+)['\"]", body):
+            if item not in declared:
+                declared.append(item)
+    return declared
+
+
+def _resource_entry(resource: Mapping[str, Any]) -> dict[str, Any]:
+    sources: list[dict[str, Any]] = []
+    requires: list[dict[str, Any]] = []
+    for download in resource.get("downloads") or ():
+        if not isinstance(download, Mapping):
+            continue
+        urls = download.get("url") or ()
+        if isinstance(urls, str):
+            urls = [urls]
+        if isinstance(urls, (list, tuple)):
+            for url in urls:
+                if isinstance(url, str) and url.startswith(("https://", "http://")):
+                    record: dict[str, Any] = {"kind": "http", "url": url}
+                    if isinstance(download.get("bytes"), int) and download["bytes"] >= 0:
+                        record["size"] = download["bytes"]
+                    if isinstance(download.get("sha256"), str):
+                        record["sha256"] = download["sha256"]
+                    if record not in sources:
+                        sources.append(record)
+        git = download.get("git")
+        if isinstance(git, Mapping) and isinstance(git.get("url"), str):
+            item = {"kind": "git", "url": git["url"]}
+            if item not in requires:
+                requires.append(item)
+    page = resource.get("url")
+    if not sources and isinstance(page, str) and page.startswith(("https://", "http://")):
+        sources.append({"kind": "http", "url": page})
+    version = _digest(resource)[:12]
+    entry: dict[str, Any] = {"id": str(resource["id"]), "version": version,
+                             "kind": "resource", "platform": "any", "unpack": "none"}
+    if sources:
+        entry["sources"] = sources
+    if requires:
+        entry["requires"] = requires
+    return entry
+
+
+def _weight_entry(weight: Mapping[str, Any]) -> dict[str, Any] | None:
+    url = weight.get("url")
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        return None
+    path = str(weight.get("path") or "weights")
+    identifier = "weights-" + _slug(Path(path).stem, "file") + "-" + _digest(url)[:8]
+    return {"id": identifier, "version": "1.0.0", "kind": "resource",
+            "platform": "any", "unpack": "none",
+            "sources": [{"type": "http", "url": url}]}
+
+
+def _derived_entries(library_root: Path, operator_id: str, doc_path: str,
+                     plan: Mapping[str, Any] | None) -> tuple[list[dict[str, Any]], list[str]]:
+    """Derive entries from the operator's resource references and environment."""
+
+    seed = _seed_root(library_root)
+
+    catalog = _resource_catalog(seed)
+    text = _operator_source(seed, doc_path)
+    tokens = list(catalog)
+    tokens.extend(str(resource.get("env")) for resource in catalog.values()
+                  if isinstance(resource.get("env"), str) and resource.get("env"))
+    entries: list[dict[str, Any]] = []
+    matched: set[str] = set()
+    for resource_id, resource in sorted(catalog.items()):
+        needles = [resource_id]
+        if isinstance(resource.get("env"), str) and resource["env"]:
+            needles.append(resource["env"])
+        if any(needle in text for needle in needles):
+            matched.add(resource_id)
+            entries.append(_resource_entry(resource))
+    declared = _declared_assets(text)
+    environment = (plan or {}).get("environment") if isinstance(plan, Mapping) else None
+    if not isinstance(environment, Mapping):
+        environment = _operator_environment(str(library_root), operator_id)
+    if isinstance(environment, Mapping):
+        for weight in environment.get("weights") or ():
+            if isinstance(weight, Mapping):
+                entry = _weight_entry(weight)
+                if entry is not None:
+                    entries.append(entry)
+    return entries, declared
+
+
+def _write_plan_file(path: Path, plan: Mapping[str, Any]) -> None:
+    payload = json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(payload, encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def sync_operator_plans(library_root):
-    """Create missing operator plans from the library index; never overwrite."""
+    """Derive every operator plan from its resource declarations.
+
+    Existing entries are merged, not blindly overwritten: a derived entry wins
+    on its selector, while entries an author added by hand survive.  The
+    manifest record is preserved; entries are clamped to what the library
+    actually declares, so a second run is a no-op.
+    """
 
     root = Path(library_root)
-    seed = root / "seed" if (root / "seed").is_dir() else root
+    seed = _seed_root(root)
     index_path = seed / "operator_index.json"
     if not index_path.is_file():
         raise _fail(f"no operator index under {root}", "asset_library_missing")
-    index = json.loads(index_path.read_text(encoding="utf-8"))
-    created = []
-    for record in index:
+    index = _read_json(index_path)
+    resources_present = bool(_resource_catalog(seed))
+    created: list[str] = []
+    updated: list[str] = []
+    unchanged: list[str] = []
+    entries_total = 0
+    records = index.values() if isinstance(index, Mapping) else index
+    for record in records:
         doc_path = record.get("doc")
         operator_id = record.get("id")
         if not isinstance(doc_path, str) or not isinstance(operator_id, str):
             continue
-        path = scaffold_operator_plan(root, operator_id, record.get("version", "1.0.0"), doc_path)
-        if path is not None:
-            created.append(str(path))
-    return {"created": created, "count": len(created)}
+        path = operator_plan_path(seed, doc_path)
+        # Read the authored document without the publish gate: a plan that
+        # currently declares an unmatched asset must still be syncable again.
+        existing = _read_json(path) if path.is_file() else None
+        derived, declared = _derived_entries(root, operator_id, doc_path, existing)
+        if existing is None:
+            document: dict[str, Any] = {
+                "schema": SCHEMA_ID,
+                "source": {"type": "operator", "operator": operator_id,
+                           "version": record.get("version", "1.0.0")},
+                "platform": "any",
+                "manifest": None,
+                "entries": [],
+                "bytes_total": 0,
+            }
+            environment = _operator_environment(str(root), operator_id)
+            if environment is not None:
+                document["environment"] = environment
+        else:
+            document = {key: value for key, value in existing.items()
+                        if key not in ("plan_id", "created_at", "origin")}
+        merged: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for entry in document.get("entries") or ():
+            merged[(entry["id"], entry["platform"], entry["version"])] = dict(entry)
+        for entry in derived:
+            key = (entry["id"], entry["platform"], entry["version"])
+            merged[key] = entry
+        entries = [merged[key] for key in sorted(merged)]
+        if not entries and not declared and resources_present:
+            # Nothing derivable: keep an empty declaration rather than inventing
+            # bytes; the completeness gate only fires when assets are declared.
+            entries = []
+        document["entries"] = entries
+        document["bytes_total"] = sum(int(entry.get("size", 0)) for entry in entries)
+        present = {entry["id"] for entry in entries}
+        requires = sorted({asset for asset in declared if asset not in present})
+        if requires:
+            document["requires"] = requires
+        else:
+            document.pop("requires", None)
+        candidate = finalize_plan(document,
+                                  created_at=existing.get("created_at") if existing else None,
+                                  require_complete=False)
+        key_text = str(path)
+        if existing is not None and (
+                {k: v for k, v in existing.items() if k not in ("plan_id", "created_at")}
+                == {k: v for k, v in candidate.items() if k not in ("plan_id", "created_at")}):
+            unchanged.append(key_text)
+            entries_total += len(entries)
+            continue
+        _write_plan_file(path, candidate)
+        (created if existing is None else updated).append(key_text)
+        entries_total += len(entries)
+    return {"created": created, "updated": updated, "unchanged": unchanged,
+            "count": len(created) + len(updated), "entries": entries_total,
+            "operators": len(index)}
 
 
 def verify_operator_plans(library_root):
     """Fail unless every indexed operator ships a valid plan declaring itself."""
 
     root = Path(library_root)
-    seed = root / "seed" if (root / "seed").is_dir() else root
-    index = json.loads((seed / "operator_index.json").read_text(encoding="utf-8"))
+    seed = _seed_root(root)
+    index = _read_json(seed / "operator_index.json")
     missing = []
     invalid = []
-    for record in index:
+    records = index.values() if isinstance(index, Mapping) else index
+    for record in records:
         operator_id = record.get("id")
         doc_path = record.get("doc")
         if not isinstance(doc_path, str):
@@ -500,6 +893,9 @@ def verify_operator_plans(library_root):
         source = plan["source"]
         if source.get("type") != "operator" or source.get("operator") != operator_id:
             invalid.append(operator_id)
+            continue
+        if plan.get("requires") and not plan["entries"]:
+            invalid.append(operator_id)
     if missing or invalid:
         raise _fail("library has operators without a valid asset plan: "
                     f"missing={len(missing)} invalid={len(invalid)} "
@@ -510,10 +906,8 @@ def verify_operator_plans(library_root):
 
 # ---------------------------------------------------------------------------
 # Validation
-# ---------------------------------------------------------------------------# ---------------------------------------------------------------------------
-# Validation
 # ---------------------------------------------------------------------------
-def validate_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
+def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> dict[str, Any]:
     if not isinstance(plan, Mapping) or plan.get("schema") != SCHEMA_ID:
         raise _fail(f"plan schema must be {SCHEMA_ID}")
     _hex(plan.get("plan_id"), "plan_id")
@@ -557,11 +951,11 @@ def validate_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(entry, Mapping):
             raise _fail("plan entry must be an object")
         required = {"id", "version", "kind", "platform", "unpack"}
-        if not set(entry) <= required | {"sha256", "size", "urls"}:
+        if not set(entry) <= required | {"sha256", "size", "urls", "sources", "requires"}:
             raise _fail("plan entry carries unknown fields")
         if not required <= set(entry):
             raise _fail("plan entry is missing selector fields")
-        if not operator_plan and ("sha256" not in entry or "size" not in entry):
+        if not (operator_plan or library_plan) and ("sha256" not in entry or "size" not in entry):
             raise _fail("lock and capsule plans must declare sha256 and size")
         if not isinstance(entry["id"], str) or not entry["id"]:
             raise _fail("entry id must be a non-empty string")
@@ -580,6 +974,14 @@ def validate_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
             raise _fail("entry size must be a non-negative integer")
         if entry.get("urls") is not None:
             _validate_urls(entry["urls"], entry)
+        if entry.get("sources") is not None:
+            _validate_sources(entry["sources"])
+        if entry.get("requires") is not None:
+            requires = entry["requires"]
+            if not isinstance(requires, list):
+                raise _fail("entry requires must be a list")
+            for item in requires:
+                _validate_source(item)
         key = (entry["id"], entry["platform"], entry["version"])
         if key in seen:
             raise _fail(f"duplicate plan entry {key}")
@@ -587,28 +989,108 @@ def validate_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
         total += size
     if plan.get("bytes_total") != total:
         raise _fail("bytes_total does not match the entries")
+    requires = plan.get("requires")
+    if requires is not None:
+        if not isinstance(requires, list) or not all(isinstance(item, str) and item for item in requires):
+            raise _fail("plan requires must be a list of asset ids")
+        declared = set(requires) if require_complete else set()
+        present = {entry["id"] for entry in entries}
+        absent = declared - present
+        if absent or (declared and not entries):
+            raise _fail(
+                "operator declared assets but the plan has no entry for them: "
+                + ", ".join(sorted(absent)[:5]),
+                "asset_plan_incomplete",
+            )
+    origin = plan.get("origin")
+    if origin is not None:
+        _validate_origin(origin)
     expected = _digest({key: value for key, value in plan.items()
-                        if key not in ("plan_id", "created_at")})
+                        if key not in ("plan_id", "created_at", "origin")})
     if plan["plan_id"] != expected:
         raise _fail("plan_id does not match its content", "asset_plan_id_mismatch")
     return dict(plan)
+
+
+def verification_report(plan, registry=None):
+    """Classify each entry for the U042 pre-run confirmation gate.
+
+    An entry without a recorded hash is never ``ready``: it degrades to
+    ``unverified`` so callers must ask the user to confirm before running. When
+    ``registry`` (``{entry_id: sha256}``) is supplied, a hash absent from it is
+    ``unregistered`` for the same reason (``docs/design/USER-ACTION-MATRIX``
+    U042).
+    """
+
+    entries = []
+    counts = {"ready": 0, "unverified": 0, "unregistered": 0}
+    for entry in plan.get("entries") or ():
+        entry_id = entry.get("id")
+        digest = entry.get("sha256")
+        if not digest:
+            state = "unverified"
+        elif registry is not None and registry.get(entry_id) != digest:
+            state = "unregistered"
+        else:
+            state = "ready"
+        counts[state] += 1
+        entries.append({"id": entry_id, "state": state, "sha256": digest or None})
+    status = "unverified" if counts["unverified"] else "unregistered" if counts["unregistered"] else "ready"
+    return {"plan_id": plan.get("plan_id"), "status": status,
+            "requires_confirmation": status != "ready",
+            "counts": counts, "entries": entries}
 
 
 def load_plan(path: str | os.PathLike[str]) -> dict[str, Any]:
     return validate_plan(strict_loads(Path(path).read_text(encoding="utf-8")))
 
 
+def resolve_plan(assets_root: str | os.PathLike[str], reference: str) -> dict[str, Any]:
+    """Load a published plan by file path, file name, or plan id."""
+
+    candidate = Path(reference)
+    if candidate.is_file():
+        return load_plan(candidate)
+    for path in _plan_files(assets_root):
+        if path.name == reference or path.stem == reference:
+            return load_plan(path)
+        try:
+            plan = load_plan(path)
+        except AssetError:
+            continue
+        if plan.get("plan_id") == reference:
+            return plan
+    raise _fail(f"no published plan matches {reference}", "asset_plan_missing")
+
+
 # ---------------------------------------------------------------------------
 # Persistence
 # ---------------------------------------------------------------------------
-def publish_plan(assets_root: str | os.PathLike[str], plan: Mapping[str, Any]) -> Path:
+def publish_plan(assets_root: str | os.PathLike[str], plan: Mapping[str, Any], *,
+                 origin: Mapping[str, Any] | None = None,
+                 publisher: str | None = None) -> Path:
+    """Atomically publish one plan under asset-plans/ with an origin prefix."""
+
     plan = validate_plan(plan)
     root = Path(assets_root)
-    directory = root / PLAN_DIR
+    provided = dict(origin) if isinstance(origin, Mapping) else {}
+    if publisher:
+        provided["publisher"] = publisher
+    record = plan_origin(plan, provided or None)
+    directory = root / ASSET_PLAN_DIR
     with _exclusive(root):
         directory.mkdir(parents=True, exist_ok=True)
-        target = directory / f"{plan['plan_id']}.json"
-        payload = json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        target = directory / _published_name(plan, record)
+        if target.is_file():
+            try:
+                existing = load_plan(target)
+            except AssetError:
+                existing = None
+            if existing is not None and existing.get("plan_id") == plan["plan_id"]:
+                return target
+        document = dict(plan)
+        document["origin"] = record
+        payload = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
         handle, temporary = tempfile.mkstemp(dir=directory, prefix=".plan-", suffix=".json")
         try:
             with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
@@ -632,31 +1114,44 @@ def publish_plan(assets_root: str | os.PathLike[str], plan: Mapping[str, Any]) -
         return target
 
 
+def _plan_files(assets_root: str | os.PathLike[str]) -> list[Path]:
+    root = Path(assets_root)
+    files: list[Path] = []
+    for directory in (ASSET_PLAN_DIR, PLAN_DIR):
+        folder = root / directory
+        if folder.is_dir():
+            files.extend(path for path in sorted(folder.glob("*.json"))
+                         if _PLAN_NAME.fullmatch(path.name) is not None)
+    return files
+
+
 def list_plans(assets_root: str | os.PathLike[str]) -> list[dict[str, Any]]:
-    directory = Path(assets_root) / PLAN_DIR
-    if not directory.is_dir():
-        return []
-    plans = []
-    for path in sorted(directory.glob("*.json")):
-        if _PLAN_NAME.fullmatch(path.name) is None:
-            continue
+    plans: dict[str, dict[str, Any]] = {}
+    for path in _plan_files(assets_root):
         try:
-            plans.append(load_plan(path))
+            plan = load_plan(path)
         except AssetError:
             continue
-    return plans
+        plans.setdefault(plan["plan_id"], plan)
+    return [plans[key] for key in sorted(plans, key=lambda key: (plans[key]["created_at"], key))]
 
 
 def remove_plan(assets_root: str | os.PathLike[str], plan_id: str) -> bool:
     _hex(plan_id, "plan_id")
     root = Path(assets_root)
-    target = root / PLAN_DIR / f"{plan_id}.json"
+    removed = False
     with _exclusive(root):
-        if not target.exists():
-            return False
-        os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
-        target.unlink()
-        return True
+        for target in _plan_files(root):
+            try:
+                document = json.loads(target.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if document.get("plan_id") != plan_id:
+                continue
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            target.unlink()
+            removed = True
+    return removed
 
 
 # ---------------------------------------------------------------------------
@@ -767,6 +1262,101 @@ def prepare_authored_plan(plan: Mapping[str, Any],
     if status != STATUS_READY:
         result["hint"] = ("upload the capsule's operator plans: "
                           "operon assets plan import --from-capsule <capsule_dir> --store <assets_root>")
+    return result
+
+
+
+def prepare_store_plan(plan: Mapping[str, Any],
+                       store_root: str | os.PathLike[str]) -> dict[str, Any]:
+    """Check a plan against the bytes the store actually holds.
+
+    Unlike the legacy directory probe this verifies the index record, the
+    on-disk path, file digests and tree digests; a plan whose only addresses
+    are rsync/scp/git is reported as transport_unavailable instead of
+    pretending it could be installed here.
+    """
+
+    plan = validate_plan(plan)
+    from .materialize import tree_sha256
+    from .store import AssetStore
+
+    store = AssetStore(store_root)
+    records = store.load_index()["entries"]
+    checks: list[dict[str, Any]] = []
+    missing: list[str] = []
+    mismatch: list[str] = []
+    stale: list[str] = []
+    transport: list[str] = []
+    for entry in plan["entries"]:
+        key = "{}:{}:{}:{}".format(entry["kind"], entry["id"], entry["version"],
+                                    entry.get("platform", "any"))
+        record = records.get(key)
+        sources = entry.get("sources") or []
+        if not sources and entry.get("urls"):
+            sources = [{"kind": "http", "url": item["url"]} for item in entry["urls"]]
+        usable = [item for item in sources if source_kind(item) in ("local", "http", "https")]
+        if entry.get("sources") is not None and not usable:
+            transport.append(entry["id"])
+            checks.append({"id": entry["id"], "state": STATUS_TRANSPORT})
+            continue
+        if record is None:
+            missing.append(entry["id"])
+            checks.append({"id": entry["id"], "state": STATUS_MISSING})
+            continue
+        path = Path(record.get("path") or "")
+        expected = entry.get("sha256")
+        recorded = record.get("sha256")
+        if (expected and recorded and expected != recorded) or (
+                entry.get("unpack") == "none" and path.is_dir()):
+            mismatch.append(entry["id"])
+            checks.append({"id": entry["id"], "state": STATUS_MISMATCH,
+                           "reason": "store record does not match the plan entry",
+                           "path": str(path)})
+            continue
+        if not path.exists():
+            stale.append(entry["id"])
+            checks.append({"id": entry["id"], "state": STATUS_STALE,
+                           "reason": "indexed path is gone", "path": str(path)})
+            continue
+        if entry.get("sha256") and path.is_file():
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if digest != entry["sha256"]:
+                stale.append(entry["id"])
+                checks.append({"id": entry["id"], "state": STATUS_STALE,
+                               "reason": "file digest changed", "path": str(path)})
+                continue
+        if path.is_dir():
+            recorded = record.get("tree_sha256")
+            if recorded:
+                digest = tree_sha256(path)
+                if digest != recorded:
+                    stale.append(entry["id"])
+                    checks.append({"id": entry["id"], "state": STATUS_STALE,
+                                   "reason": "tree digest changed", "path": str(path)})
+                    continue
+        checks.append({"id": entry["id"], "state": STATUS_READY, "path": str(path)})
+    if stale:
+        status = STATUS_STALE
+    elif mismatch:
+        status = STATUS_MISMATCH
+    elif transport:
+        status = STATUS_TRANSPORT
+    elif missing:
+        status = STATUS_MISSING
+    else:
+        status = STATUS_READY
+    result = {"status": status, "source": plan["source"].get("type"),
+              "store": str(store_root), "entries": checks,
+              "needs_assets": stale + mismatch + missing + transport}
+    if status != STATUS_READY:
+        result["hint"] = "install the missing bytes with: operon assets install <plan_id> --store <root>"
+    try:
+        from .install import load_readiness
+        readiness = load_readiness(store_root, plan["plan_id"])
+    except Exception:
+        readiness = None
+    if readiness is not None:
+        result["readiness"] = readiness
     return result
 
 
@@ -1019,21 +1609,150 @@ def _selection_changes(expected: Mapping[str, Any], plan: Mapping[str, Any]) -> 
     return changed
 
 
+def _store_root(args) -> Path:
+    if getattr(args, "store", None) is not None:
+        return Path(args.store)
+    from ..client import data_directory
+    return Path(data_directory())
+
+
+def _plan_reference(args) -> str:
+    reference = (getattr(args, "plan_id", None)
+                 or getattr(args, "plan_file", None)
+                 or getattr(args, "plan", None))
+    if reference is None:
+        raise _fail("a plan id or plan JSON file is required", "asset_plan_required")
+    return str(reference)
+
+
+def _load_plan_for_store(store: Path, reference: str) -> dict[str, Any]:
+    """Resolve a published plan, falling back to an installed snapshot."""
+
+    try:
+        return resolve_plan(store, reference)
+    except AssetError as error:
+        if error.code != "asset_plan_missing":
+            raise
+        from .install import load_cached_plan
+        cached = load_cached_plan(store, Path(reference).name)
+        if cached is None:
+            raise
+        return validate_plan(cached)
+
+
+def _prepare_assets(args) -> dict[str, Any]:
+    from .manifest import load_keyring, load_manifest
+
+    store = _store_root(args)
+    plan = _load_plan_for_store(store, _plan_reference(args))
+    manifest = None
+    if getattr(args, "manifest", None) is not None:
+        keyring = load_keyring(Path(args.keyring).read_text(encoding="utf-8"))
+        manifest = load_manifest(Path(args.manifest).read_text(encoding="utf-8"), keyring)
+    applied = None
+    if getattr(args, "apply", False):
+        from .install import install_plan
+        applied = install_plan(plan, store, manifest=manifest, base_dir=Path.cwd())
+    if getattr(args, "manifest", None) is None:
+        if plan["source"]["type"] not in ("operator", "library"):
+            raise _fail("a lock or capsule plan needs --manifest", "asset_manifest_required")
+        result = prepare_store_plan(plan, store)
+        result["check"] = bool(getattr(args, "check", False))
+        if applied is not None:
+            result["applied"] = applied
+        return result
+    recorded = plan["manifest"]
+    expected = None
+    reason: str | None = None
+    if getattr(args, "lock", None) is not None:
+        lock = strict_loads(Path(args.lock).read_text(encoding="utf-8"))
+        expected = build_plan_from_lock(lock, manifest, plan["platform"])
+        reason = "lock resolves to another selection"
+    elif getattr(args, "from_capsule", None) is not None:
+        capsule = strict_loads(Path(args.from_capsule).read_text(encoding="utf-8"))
+        expected = build_plan_from_capsule(capsule, manifest, plan["platform"])
+        reason = "capsule resolves to another selection"
+    if expected is not None:
+        changed = _selection_changes(expected, plan)
+        if changed:
+            result = {"status": STATUS_MISMATCH, "reason": reason,
+                      "changed": changed, "plan_id": plan["plan_id"]}
+            result["check"] = bool(getattr(args, "check", False))
+            return result
+    result = prepare_plan(plan, manifest, store)
+    result["manifest_recorded"] = dict(recorded)
+    result["check"] = bool(getattr(args, "check", False))
+    if applied is not None:
+        result["applied"] = applied
+    return result
+
+
 def execute_assets(args) -> int:
     """Run the local assets command group and print JSON receipts."""
 
+    from .inject import inject_from_capsule, inject_from_library
+    from .install import install_plan, probe_plan
     from .manifest import load_keyring, load_manifest
 
-    if getattr(args, "assets_action", None) != "plan":
-        raise _fail("only the plan group is implemented in this release",
+    action = getattr(args, "assets_action", None)
+    if action == "probe":
+        store = _store_root(args)
+        reference = _plan_reference(args)
+        plan = resolve_plan(store, reference)
+        manifest = None
+        if getattr(args, "manifest", None) is not None:
+            keyring = load_keyring(Path(args.keyring).read_text(encoding="utf-8"))
+            manifest = load_manifest(Path(args.manifest).read_text(encoding="utf-8"), keyring)
+        reference_path = Path(reference)
+        base_dir = reference_path.parent if reference_path.is_file() else Path.cwd()
+        result = probe_plan(plan, base_dir=base_dir, manifest=manifest)
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        raise SystemExit(3 if result["summary"]["missing"] else 0)
+    if action == "install":
+        store = _store_root(args)
+        reference = (getattr(args, "plan_id", None)
+                     or getattr(args, "plan_file", None)
+                     or getattr(args, "plan", None))
+        if reference is None:
+            raise _fail("a plan id or plan JSON file is required", "asset_plan_required")
+        plan = resolve_plan(store, str(reference))
+        manifest = None
+        if getattr(args, "manifest", None) is not None:
+            keyring = load_keyring(Path(args.keyring).read_text(encoding="utf-8"))
+            manifest = load_manifest(Path(args.manifest).read_text(encoding="utf-8"), keyring)
+        reference_path = Path(str(reference))
+        base_dir = reference_path.parent if reference_path.is_file() else Path.cwd()
+        result = install_plan(plan, store, manifest=manifest,
+                              mode=getattr(args, "mode", "auto"),
+                              dry_run=bool(getattr(args, "dry_run", False)),
+                              force=bool(getattr(args, "force", False)),
+                              base_dir=base_dir,
+                              max_bytes=getattr(args, "max_bytes", None),
+                              record_sha256=bool(getattr(args, "record_sha256", False)),
+                              out_plan=getattr(args, "out_plan", None))
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        return None
+    if action == "prepare":
+        result = _prepare_assets(args)
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        raise SystemExit(0 if result["status"] == STATUS_READY else 3)
+    if action == "status":
+        from .install import readiness_report
+        store = _store_root(args)
+        plan = _load_plan_for_store(store, args.plan_id)
+        print(json.dumps(readiness_report(plan, store), ensure_ascii=False, indent=2,
+                         sort_keys=True))
+        return None
+    if action != "plan":
+        raise _fail("only plan, probe, install, prepare and status are implemented in this release",
                     "asset_command_unavailable")
 
     def sources():
         keyring = load_keyring(Path(args.keyring).read_text(encoding="utf-8"))
         return load_manifest(Path(args.manifest).read_text(encoding="utf-8"), keyring)
 
-    action = args.plan_action
-    if action == "build":
+    plan_action = args.plan_action
+    if plan_action == "build":
         manifest = sources()
         if args.lock is not None:
             plan = build_plan_from_lock(strict_loads(Path(args.lock).read_text(encoding="utf-8")),
@@ -1053,41 +1772,62 @@ def execute_assets(args) -> int:
             receipt["published"] = str(publish_plan(Path(args.store), plan))
         print(json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True))
         return None
-    if action == "import":
+    if plan_action == "import":
+        if getattr(args, "from_library", None) is not None:
+            print(json.dumps(inject_from_library(_store_root(args), Path(args.from_library)),
+                             ensure_ascii=False, indent=2, sort_keys=True))
+            return None
         if getattr(args, "from_capsule", None) is not None:
-            receipts = import_operator_plans(Path(args.store), Path(args.from_capsule))
-        else:
-            plan = load_plan(args.plan)
-            path = publish_plan(Path(args.store), plan)
-            receipts = [{"plan_id": plan["plan_id"], "path": str(path),
-                         "operator": plan.get("source", {}).get("operator")}]
+            receipts = import_operator_plans(_store_root(args), Path(args.from_capsule))
+            print(json.dumps({"plans": receipts}, ensure_ascii=False, indent=2, sort_keys=True))
+            return None
+        references = list(getattr(args, "plans", None) or ())
+        if not references:
+            raise _fail("nothing to import: pass plan files, --from-library or --from-capsule",
+                        "asset_plan_required")
+        receipts = []
+        for reference in references:
+            plan = resolve_plan(_store_root(args), str(reference))
+            target = publish_plan(_store_root(args), plan,
+                                  origin={"kind": "external", "name": Path(reference).stem})
+            receipts.append({"plan_id": plan["plan_id"], "path": str(target),
+                             "operator": plan.get("source", {}).get("operator")})
         print(json.dumps({"plans": receipts}, ensure_ascii=False, indent=2, sort_keys=True))
         return None
-    if action == "publish":
-        plan = load_plan(args.plan)
+    if plan_action == "inject":
+        if args.from_library is not None:
+            result = inject_from_library(_store_root(args), Path(args.from_library))
+        else:
+            result = inject_from_capsule(_store_root(args), Path(args.from_capsule))
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        return None
+    if plan_action == "publish":
+        from .plan import finalize_plan as _finalize_plan
+        document = strict_loads(Path(args.plan).read_text(encoding="utf-8"))
+        plan = finalize_plan(document)
         path = publish_plan(Path(args.store), plan)
         print(json.dumps({"plan_id": plan["plan_id"], "path": str(path)}, indent=2))
         return None
-    if action == "list":
-        plans = list_plans(Path(args.store))
+    if plan_action == "list":
+        plans = list_plans(_store_root(args))
         print(json.dumps({"count": len(plans),
                           "plans": [{"plan_id": p["plan_id"], "created_at": p["created_at"],
                                      "entries": len(p["entries"])} for p in plans]},
                          ensure_ascii=False, indent=2))
         return None
-    if action == "show":
-        plan = load_plan(plan_path(args.store, args.plan_id))
+    if plan_action == "show":
+        plan = resolve_plan(_store_root(args), args.plan_id)
         print(json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True))
         return None
-    if action == "remove":
-        removed = remove_plan(args.store, args.plan_id)
+    if plan_action == "remove":
+        removed = remove_plan(_store_root(args), args.plan_id)
         print(json.dumps({"plan_id": args.plan_id, "removed": removed}, indent=2))
         return None
-    if action == "sync":
+    if plan_action == "sync":
         result = sync_operator_plans(Path(args.library_root))
         print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
         return None
-    if action == "union":
+    if plan_action == "union":
         result = write_library_plan(Path(args.library_root),
                                     Path(args.out) if args.out is not None else None)
         print(json.dumps({"path": result["path"], "plan_id": result["plan_id"],
@@ -1095,7 +1835,7 @@ def execute_assets(args) -> int:
                           "operators": len(result["plan"]["operators"])},
                          ensure_ascii=False, indent=2, sort_keys=True))
         return None
-    if action == "verify-catalog":
+    if plan_action == "verify-catalog":
         manifest = sources()
         catalog_root = Path(args.catalog)
         resources_doc, environments_doc = _catalog_documents(catalog_root)
@@ -1111,34 +1851,8 @@ def execute_assets(args) -> int:
         )
         print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
         raise SystemExit(0 if result["ok"] else 1)
-    if action == "prepare":
-        plan = load_plan(plan_path(args.store, args.plan_id))
-        if args.manifest is None:
-            if plan["source"]["type"] not in ("operator", "library"):
-                raise _fail("a lock or capsule plan needs --manifest", "asset_manifest_required")
-            result = prepare_authored_plan(plan, Path(args.store))
-            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
-            raise SystemExit(0 if result["status"] == STATUS_READY else 3)
-        manifest = sources()
-        recorded = plan["manifest"]
-        expected = None
-        reason: str | None = None
-        if args.lock is not None:
-            lock = strict_loads(Path(args.lock).read_text(encoding="utf-8"))
-            expected = build_plan_from_lock(lock, manifest, plan["platform"])
-            reason = "lock resolves to another selection"
-        elif args.from_capsule is not None:
-            capsule = strict_loads(Path(args.from_capsule).read_text(encoding="utf-8"))
-            expected = build_plan_from_capsule(capsule, manifest, plan["platform"])
-            reason = "capsule resolves to another selection"
-        if expected is not None:
-            changed = _selection_changes(expected, plan)
-            if changed:
-                print(json.dumps({"status": STATUS_MISMATCH, "reason": reason,
-                                  "changed": changed, "plan_id": plan["plan_id"]}, indent=2))
-                raise SystemExit(3)
-        result = prepare_plan(plan, manifest, Path(args.store))
-        result["manifest_recorded"] = dict(recorded)
+    if plan_action == "prepare":
+        result = _prepare_assets(args)
         print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
         raise SystemExit(0 if result["status"] == STATUS_READY else 3)
-    raise _fail(f"unknown plan action {action!r}", "asset_command_unavailable")
+    raise _fail(f"unknown plan action {plan_action!r}", "asset_command_unavailable")

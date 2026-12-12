@@ -1,5 +1,7 @@
 # REMOTE-CAPSULE-v1 (normative)
 
+> **6.0.0 归并**：已并入「远程根交换协议」（operon.remote-root），作为胶囊交换分册。
+
 Status: frozen at 2.5 (owner sign-off 2026-12-10, D19/D20). Companion to CAPSULE-MANIFEST-v1, RECEIPT-STATE-v1, SLOT-ABI-v1 and ASSET-MANIFEST-v1.
 
 ## 1. Transports (both channels already exist; no new HTTP endpoints)
@@ -64,6 +66,16 @@ tree_fp, optional `node_id`, and the executor's signature; the owner filters by 
 service only: it validates capsules, schedules downloads/extraction through the executor,
 allocates slots/queues, and serves status; it never executes tasks and its interpreter runs
 management logic only.
+
+### 2.2 Target set and local targets
+
+The dispatch target set is every connected gateway union {self}. A target of self means local execution: no network packet is sent, and the root selects its best execution tree by slot ABI, version and capacity; the receipt returns along the same path. It is an ordinary target, not an error.
+
+A tree only executes tasks the pool dispatches; it never runs a capsule on its own. The CLI, HTTP, UI and MCP capsule-run entries are all pool clients: the pool resolves the target and names the executor tree.
+
+Local clients (Studio, CLI, legacy tree processes) may connect to their own pool gateway over loopback; trees remain gateway clients and never connect to each other directly.
+
+Local self-dispatch is not a self-connection: it selects and executes a tree inside the same process and opens no network connection, so transport-level peer self-registration is a separate concern.
 
 ## 3. ADAPTIVE-TRANSFER-v1
 

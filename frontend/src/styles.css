@@ -2364,3 +2364,9 @@ strong {
 @media(max-width:600px) { .operator-install-heading { flex-wrap:wrap; }.operator-install-heading > button { margin-left:0; }.operator-install-actions { margin-left:0; }.library-management-tabs { margin:0 12px; } }
 
 .version-mismatch {color: var(--warn, #d08700);}
+
+.node-binding{font-size:10px;line-height:1.3;margin:2px 0 0;color:#6f6137;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+.node-binding-card{display:flex;flex-direction:column;gap:5px;border:1px solid var(--line,#e2ded2);border-radius:8px;padding:8px;margin:8px 0;background:#faf8f1}
+.node-binding-card>div{display:flex;justify-content:space-between;gap:10px;font-size:12px}
+.node-binding-card span{color:#6d6a61}.node-binding-card code{font-size:12px}
+.node-binding-card .helper{margin:0;font-size:11px}

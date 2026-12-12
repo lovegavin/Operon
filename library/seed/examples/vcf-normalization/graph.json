@@ -1,0 +1,221 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "vcf_normalization",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/vcf_normalization",
+    "nodes": [
+      {
+        "id": "part_a",
+        "kind": "source",
+        "title": "part_a",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "VcfFileReader",
+          "path": "input/partA.vcf.gz",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "part_b",
+        "kind": "source",
+        "title": "part_b",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "VcfFileReader",
+          "path": "input/partB.vcf.gz",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "reference",
+        "kind": "source",
+        "title": "reference",
+        "position": {
+          "x": 70.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaFileReader",
+          "path": "input/chr22_1000g.fa",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "subset",
+        "kind": "source",
+        "title": "subset",
+        "position": {
+          "x": 70.0,
+          "y": 700.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "VcfFileReader",
+          "path": "input/subset.vcf.gz",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "truth_norm",
+        "kind": "source",
+        "title": "truth_norm",
+        "position": {
+          "x": 70.0,
+          "y": 900.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "VcfFileReader",
+          "path": "input/truth_norm.vcf.gz",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "vcf_normalize_1",
+        "kind": "operator",
+        "operator": "vcf_normalize",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "VCF normalise",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "split_multiallelic": true,
+          "max_records": 0,
+          "output": "normalized"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "vcf_concat_2",
+        "kind": "operator",
+        "operator": "vcf_concat",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "vcf_concat",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "output": "concatenated"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "vcf_merge_3",
+        "kind": "operator",
+        "operator": "vcf_merge",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "vcf_merge",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "output": "merged"
+        },
+        "context_params": {},
+        "input_count": 2
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "subset",
+        "target": "vcf_normalize_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "reference",
+        "target": "vcf_normalize_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_3",
+        "source": "part_a",
+        "target": "vcf_concat_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "part_b",
+        "target": "vcf_concat_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_5",
+        "source": "vcf_normalize_1",
+        "target": "vcf_merge_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "truth_norm",
+        "target": "vcf_merge_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "de06abf35faeb9144a8dde74aff76a7e965da6098585e2ccd0cb041e073d9ae9"
+}

@@ -1,14 +1,22 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "rfam_scan",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:10Z",
+  "entries": [
+    {
+      "id": "rfam",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 45753387,
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/Rfam/15.1/Rfam.cm.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "5779bfb42a53"
+    }
+  ],
   "environment": {
     "name": "hmmer",
     "python": "3.11",
@@ -19,6 +27,13 @@
     ],
     "weights": []
   },
-  "plan_id": "b05525fbf973c4a2418caad04493839e5cf7b6e8bf5bcf527cb2cb8d3b3dfea5",
-  "created_at": "2026-12-10T19:06:10Z"
+  "manifest": null,
+  "plan_id": "251ffe18ee6499709fbc0ef7918c7aa2035b1ce1c946c9681e230edf799459db",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "rfam_scan",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

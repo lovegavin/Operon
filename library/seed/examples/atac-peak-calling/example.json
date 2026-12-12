@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "atac-peak-calling",
+  "title": "ATAC peak calling on chr22",
+  "description": "Calls open-chromatin peaks from paired-end ATAC-seq fragments with a lightweight local-lambda caller, then merges adjacent peaks. The same fragment BAM is used to compare against MACS3 and ENCODE IDR peaks.",
+  "tags": [],
+  "version": 1,
+  "source": "route:atac_peak_calling",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "3053b398b179ae1fdd81e4a007b9f5108458a759bef71f4686dc736c602553f4",
+  "plan_id": "d95a0b8d6a619d8b0f449162ed8e81f999dd76d808c4a63c802dc0e2cc1ee44b",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:55+00:00",
+  "operator_count": 3,
+  "node_count": 5,
+  "edge_count": 4,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

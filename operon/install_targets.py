@@ -44,7 +44,7 @@ def wheel_entries(wheel):
             verify_archive({n: archive.read(n) for n in archive.namelist()}, manifest['descriptors'])
             return [{'entry': d['entry_point'], 'kind': d['kind'], 'expected': d,
                      'dependencies': sorted(set(dependencies + d.get('dependencies', [])))} for d in manifest['descriptors']]
-        raise ValueError(f'{wheel.name}: protocol v3 wheel requires operon.json; build with `operon plugin build`')
+        raise ValueError(f'{wheel.name}: legacy wheel format requires operon.json; build with `operon plugin build`')
 
 
 def execution_digest(wheel):

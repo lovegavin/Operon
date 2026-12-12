@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "vcf-sample-qc",
+  "title": "VCF sample and site quality control",
+  "description": "Per-sample genotype summaries, site missingness and exact Hardy-Weinberg tests for a 1000 Genomes chr22 subset.",
+  "tags": [
+    "hardy-weinberg",
+    "qc",
+    "ti-tv",
+    "vcf"
+  ],
+  "version": 1,
+  "source": "route:vcf_sample_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "d913996628d0592a50dd4a11cf729b6fc4ad0bd0c3d20fdc4a7cfb88ffd15537",
+  "plan_id": "57df004b693c74c1e6a5e6156b8b126c8df36131bcb11a5b15426e0cba8f8336",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:59+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

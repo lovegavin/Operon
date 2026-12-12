@@ -1,0 +1,26 @@
+{
+  "schema": "ui/1",
+  "page": {
+    "id": "capsules",
+    "title": "Capsules",
+    "order": 20,
+    "layout": [
+      {"panel": "list", "span": 12}
+    ],
+    "panels": {
+      "list": {
+        "kind": "table",
+        "source": {"command": "capsule.list"},
+        "columns": [
+          {"field": "capsule_id", "label": "Capsule"},
+          {"field": "graph_id", "label": "Graph"},
+          {"field": "steps", "label": "Steps"}
+        ],
+        "actions": [
+          {"command": "capsule.verify", "label": "Verify",
+           "args": {"capsule_id": "{{row.capsule_id}}"}}
+        ]
+      }
+    }
+  }
+}

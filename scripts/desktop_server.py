@@ -257,6 +257,25 @@ def main():
         parser.error("Frontend index.html is missing")
     settings = make_settings(CODE_ROOT, frontend, desktop=True, **options)
     app = create_app(settings)
+    ui_token = ""
+    if app.state.ui_auth is not None:
+        from operon.accounts import AccountsError
+        from src.web.ui_auth import ensure_desktop_account
+        try:
+            account = ensure_desktop_account(app.state.accounts)
+            if account.password:
+                # The generated password is shown once and is not written to a
+                # world-readable file.  The user can rotate it from the account
+                # page or by running ``operon root account password``.
+                print('[Operon Studio] 已创建本地管理员账号 ' + account.username
+                      + '，一次性密码：' + account.password, file=sys.stderr, flush=True)
+            session = app.state.accounts.issue_local_session(
+                account.username, source='desktop', channel='ui')
+        except AccountsError as error:
+            startup_error('无法创建本地 UI 会话：' + error.message, error.code)
+            raise SystemExit(4)
+        ui_token = session['token']
+        app.state.ui_token = ui_token
     status('执行引擎已就绪', operators=len(service_catalog(app)))
     finished = threading.Event()
     watchdog_seconds = float(os.environ.get("OPERON_STARTUP_WATCHDOG_SECONDS") or 120)
@@ -300,7 +319,8 @@ def main():
                 except Exception as error:
                     print('[Operon startup] endpoint publish skipped: ' + str(error), file=sys.stderr, flush=True)
                 print("OPERON_READY " + json.dumps({"url": f"http://127.0.0.1:{port}",
-                                                     "pid": os.getpid()}), flush=True)
+                                                     "pid": os.getpid(),
+                                                     "uiToken": ui_token}), flush=True)
                 host['ready'] = True
 
         def watch_host():

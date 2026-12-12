@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "primer-design-qc",
+  "title": "Primer design and in-silico specificity on E. coli K-12",
+  "description": "End-to-end primer workflow on the *Escherichia coli* K-12 MG1655 genome: Tm estimation with nearest-neighbour thermodynamics, PCR primer pair design around five housekeeping targets, and in-silico specificity of one designed pair against the whole genome.",
+  "tags": [],
+  "version": 1,
+  "source": "route:primer_design_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "9aee1ab17f3ede9dd2e920d4f7c4babcc0cf8da3af9ebd9337d6a904bb633ce9",
+  "plan_id": "d44518429944e397997527f310580935ca4208a6b791eff301307d4bf8e9ea82",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 4,
+  "node_count": 17,
+  "edge_count": 15,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

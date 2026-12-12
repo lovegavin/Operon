@@ -1,14 +1,21 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "hmmer_domains",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "pfam",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "40e769cf78f2"
+    }
+  ],
   "environment": {
     "name": "hmmer",
     "python": "3.11",
@@ -19,6 +26,13 @@
     ],
     "weights": []
   },
-  "plan_id": "795e07e5a94a402efc5ed104325ff6d35e3257af98dda519e7efe6d634e19792",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "c174fc4b1f91146be112737920afd23a03f52aea09cc04c8c6ec9e43a3855be2",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "hmmer_domains",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "ml-regression",
+  "title": "ml_regression",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:ml_regression",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "9db0301ee85bc2ad131f8bdaa8215829f00596cc2ffac325c6c2270f617e8a32",
+  "plan_id": "4b7c54fc4d1e340437796f13f36a1b514832e81b9269e73dc7d1aedc27ab871d",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 9,
+  "node_count": 13,
+  "edge_count": 14,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-genetics",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

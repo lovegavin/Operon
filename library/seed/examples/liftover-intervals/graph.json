@@ -1,0 +1,280 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "liftOver intervals and variants",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/liftover_intervals",
+    "nodes": [
+      {
+        "id": "chain",
+        "kind": "source",
+        "title": "chain",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "ChainFileReader",
+          "path": "input/hg19ToHg38.over.chain.gz",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "intervals",
+        "kind": "source",
+        "title": "intervals",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "BedReader",
+          "path": "input/intervals.bed",
+          "dims": [
+            "region",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "region": "auto"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "variants",
+        "kind": "source",
+        "title": "variants",
+        "position": {
+          "x": 70.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "VcfFileReader",
+          "path": "input/truth.vcf.gz",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "liftover_intervals_1",
+        "kind": "operator",
+        "operator": "liftover_intervals",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "liftOver intervals",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "region_dim": "region",
+          "field_dim": "field",
+          "chrom_field": "chrom",
+          "start_field": "chromStart",
+          "end_field": "chromEnd",
+          "strand_field": "strand",
+          "output": "lifted_intervals"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "native",
+          "filename": "liftover_intervals",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "liftover_variants_3",
+        "kind": "operator",
+        "operator": "liftover_variants",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "liftOver variants",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "output": "lifted_variants"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "native",
+          "filename": "liftover_variants",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "chain_coverage_summary_5",
+        "kind": "operator",
+        "operator": "chain_coverage_summary",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Chain coverage summary",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "chrom": "",
+          "output": "chain_coverage"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "chain_coverage_summary",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "intervals",
+        "target": "liftover_intervals_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "chain",
+        "target": "liftover_intervals_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_3",
+        "source": "liftover_intervals_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "variants",
+        "target": "liftover_variants_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "chain",
+        "target": "liftover_variants_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_6",
+        "source": "liftover_variants_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "chain",
+        "target": "chain_coverage_summary_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "chain_coverage_summary_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {
+      "description": "Lift chr22 intervals and variants from hg19 to hg38 with a UCSC chain and summarise chain coverage.",
+      "version": "1.0.0"
+    },
+    "plugin_lock": {}
+  },
+  "graph_sha256": "c641cbeeb7d1efa4716823058e47b099f91cab0157bf088217406c612195dc43"
+}

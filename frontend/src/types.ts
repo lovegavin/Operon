@@ -40,6 +40,8 @@ export type LibraryRecord = {
 };
 export type LibraryList = {libraries: LibraryRecord[]; count: number};
 export type Operator = {
+  library?: string | null;
+  library_version?: string | null;
   localization?: import('./operatorLocalization').OperatorLanguagePack;
   supported_systems?: string[];
   systems_status?: 'inferred' | 'unknown';
@@ -112,6 +114,8 @@ export type GraphNode = {
   script?: ScriptSnapshot | null;
   route?: RouteDefinition | null;
   operator?: string | null;
+  library?: string | null;
+  library_version?: string | null;
   title: string;
   position: { x: number; y: number };
   params: Record<string, unknown>;
@@ -186,6 +190,9 @@ export type SpillCounts = {
   final: number;
 };
 export type Job = {
+  // Session/API runs are executed as ephemeral capsules; the job exposes
+  // the capsule id so the UI can link the run to its frozen plan.
+  capsule?: {id: string; run_id?: string | null; tree?: string | null} | null;
   remote?: {profile_id: string; job_id: string; name: string; workspace: string};
   id: string;
   name: string;

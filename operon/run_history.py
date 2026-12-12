@@ -89,6 +89,7 @@ class RunHistory:
         directory.mkdir(parents=True, exist_ok=True)
         record = dict(event)
         record.setdefault("run_id", run_id)
+        record.setdefault("capsule_id", capsule_id or "")
         record.setdefault("ts", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         anchor = self.anchor(run_id)
         record["seq"] = int(anchor["head_seq"]) + 1

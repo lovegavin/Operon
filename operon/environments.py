@@ -216,7 +216,7 @@ def _adopt_legacy_environments(target: Path, layout: Path) -> None:
                     continue
                 destination = target / child.name
                 if _interpreter(destination) is not None:
-                    # A version that adopted environments before 6.0.0 shipped had
+                    # A version that adopted environments before 0.0.0 shipped had
                     # no state file; record it now so status and the library's
                     # per-environment metadata agree.
                     if not environment_marker(destination):

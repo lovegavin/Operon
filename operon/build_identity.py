@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 import sys
@@ -75,7 +76,7 @@ def _read_registry(path):
 def _installed_library_document(root):
     """Read the installed library registry.
 
-    A 5.x installation keeps its library under ``<root>/library``; a 6.0.0
+    A 5.x installation keeps its library under ``<root>/library``; a 0.0.0
     installation keeps it in the stable ``data/library`` root.  Both describe
     the same package/descriptor view as the legacy seed, so a managed server
     can still compute a transport-stable identity.
@@ -135,7 +136,12 @@ def library_identity(root):
     # managed copy also ships the authoring seed, whose builtin index can still
     # carry placeholder content hashes, so preferring the seed made the desktop
     # and the server disagree even after the same library was installed on both.
-    installed_document, installed = _installed_library_document(root)
+    if os.environ.get('OPERON_PROVISION_SEED_IDENTITY') == '1':
+        # Deployment identity must describe the archived seed the server builds,
+        # not this desktop's live installed registry.
+        installed_document, installed = {"version": "", "packages": []}, []
+    else:
+        installed_document, installed = _installed_library_document(root)
     if installed_document["packages"]:
         return _library_identity_from(installed_document, installed)
     seed = source_root(root)

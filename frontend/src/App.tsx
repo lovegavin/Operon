@@ -57,6 +57,8 @@ import {
   Trash,
 } from "@phosphor-icons/react";
 import { api, ApiError, downloadText, downloadBlob } from "./api";
+import {LoginPage} from './Login';
+import {hasSessionToken} from './session';
 import type {CheckFeedback} from './api';
 import {isWorkflowBundle, ROUTE_FILE_ACCEPT, WORKFLOW_FILE_ACCEPT} from './workflowFiles';
 import { CanvasBridge } from "./agentBridge";
@@ -70,6 +72,7 @@ import { RemoteFilePicker, remoteId } from './RemotePanel';
 import {StorageFilePicker} from './StorageFilePicker';
 import type {StorageRef} from './storageTypes';
 import { SettingsPage, type SettingsSection } from './SettingsPage';
+import { StudioConsole } from './StudioConsole';
 import type {RemoteStatus, BrowseRemote, DataSource} from './types';
 import {HardDrives as Server} from '@phosphor-icons/react';
 import {
@@ -189,6 +192,7 @@ function Studio() {
   const locale = useLocale();
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null),
     [bootError, setBootError] = useState("");
+  const [loginRequired, setLoginRequired] = useState(false);
   const [graph, setGraph] = useState<Graph>(emptyGraph),
     graphRef = useRef(graph);
   const [documents, setDocuments] = useState<WorkspaceDocument[]>([]), documentsRef = useRef<WorkspaceDocument[]>([]);
@@ -208,6 +212,7 @@ function Studio() {
   // run a different library whose operators cannot execute on this canvas.
   const [librarySource] = useState<string>("local");
   const [appSettings, setAppSettings] = useState<SettingsSection | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
   const appearance = useAppearance();
   const [remotePicker, setRemotePicker] = useState<{profileId: string; initial: string; source?: boolean; reader?: string; onSelect: (path: string, source?: DataSource) => void} | null>(null);
   const [storagePicker, setStoragePicker] = useState<{onSelect: (reference: StorageRef) => void} | null>(null);
@@ -510,7 +515,23 @@ function Studio() {
   function openRoute(route: RouteDefinition) {
     openPages([{graph: route.graph, workflow_id: route.id, workflow_version: route.version}]);
   }
-  function openSaved(items: SavedWorkflow[]) {openPages(items.map(item => ({graph: item.graph, workflow_id: item.id, workflow_version: item.version})));}
+  function openSaved(items: SavedWorkflow[]) {
+    const byId = new Map((bootstrap?.catalog.operators || []).map(item => [item.id, item]));
+    let backfilled = 0;
+    const graphs = items.map(item => {
+      const graph = clone(item.graph);
+      graph.nodes = graph.nodes.map(node => {
+        if (node.kind !== 'operator' || node.library || node.library_version) return node;
+        const spec = node.operator ? byId.get(node.operator) : undefined;
+        if (!spec?.library) return node;
+        backfilled += 1;
+        return {...node, library: spec.library, library_version: spec.library_version ?? null};
+      });
+      return {graph, workflow_id: item.id, workflow_version: item.version};
+    });
+    if (backfilled) notify(t("已按当前算子库为 {count} 个节点回填绑定（仅本次打开，不写回文件）。", {count: backfilled}), "success");
+    openPages(graphs);
+  }
   async function refreshRoutes() {
     const [registered, state] = await Promise.all([api.routes(), api.libraryState()]);
     setRoutes(registered); setLibraryState(state);
@@ -633,11 +654,22 @@ function Studio() {
       // hydrated. The desktop host may request an immediate save-and-close.
       setBootstrap(data);
     } catch (error) {
+      // A 401 means the root wants an account session; the API client has
+      // already dropped the rejected token. Anything else is a transport error.
+      if (error instanceof ApiError && error.status === 401) {
+        setLoginRequired(true);
+        return;
+      }
       setBootError((error as Error).message);
     }
   }, [notify, putGraph]);
   useEffect(() => {
     void load();
+  }, []);
+  useEffect(() => {
+    const unauthorized = () => setLoginRequired(true);
+    window.addEventListener("operon:unauthorized", unauthorized);
+    return () => window.removeEventListener("operon:unauthorized", unauthorized);
   }, []);
   useEffect(() => {
     if (!bootstrap) return;
@@ -1248,6 +1280,8 @@ function Studio() {
     return () => {window.removeEventListener("keydown", keyboard); window.removeEventListener("copy", nativeCopy); window.removeEventListener("cut", nativeCopy); window.removeEventListener("paste", nativePaste);};
   }, [past, future, busy, selection, documents, activeId, inspectNode, closeInspector]);
 
+  if (loginRequired && !hasSessionToken())
+    return <LoginPage onSuccess={() => { setLoginRequired(false); void load(); }} />;
   if (!bootstrap)
     return (
       <div className="boot-state" role="status" aria-live="polite">
@@ -1296,6 +1330,7 @@ function Studio() {
           >
             <FloppyDisk size={18} />
           </button>
+          <button className="icon-button" aria-label={t("控制台")} title={t("对象控制台")} onClick={() => setStudioOpen(true)}><SquaresFour size={19}/></button>
           <button className="icon-button" aria-label={t("设置")} title={t("设置")} onClick={() => setAppSettings('servers')}><GearSix size={19}/></button>
           <div className="file-menu">
             <button
@@ -1924,6 +1959,7 @@ function Studio() {
       {picker && <WorkflowPicker mode={picker} onClose={() => setPicker(null)} onOpen={openSaved} onRegister={refreshRoutes} onImport={() => routeImport.current?.click()}/>}
       {saveDialog && <SaveWorkflowDialog graph={saveDialog} catalog={catalog} workflowId={documents.find(doc=>doc.id===activeId)?.workflow_id} version={documents.find(doc=>doc.id===activeId)?.workflow_version} onClose={() => setSaveDialog(null)} onSaved={savedWorkflow}/>}
       {agentPanel && <AgentPanel sessionId={agentBridge.current?.state?.id} command={bootstrap.agent_config} onClose={() => setAgentPanel(false)} onCopySelection={() => void copyAgentContext()}/>}
+      {studioOpen && <StudioConsole graph={graph} onClose={() => setStudioOpen(false)} onOpenGraph={graph => {setStudioOpen(false); openPages([{graph}]);}}/>}
       {appSettings && <SettingsPage initial={appSettings} appearance={appearance} servers={servers} active={selectedServerId} onUpdate={refreshServers} onSelect={chooseServer} onClose={() => setAppSettings(null)}/>}
       {remotePicker && <RemoteFilePicker {...remotePicker} onClose={() => setRemotePicker(null)}/>}
       {storagePicker && <StorageFilePicker onSelect={storagePicker.onSelect} onClose={() => setStoragePicker(null)}/>}

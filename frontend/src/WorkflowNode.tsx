@@ -86,6 +86,11 @@ export const WorkflowNode = memo(function WorkflowNode({
             {title}
           </strong>
           {subtitle && <p>{subtitle}</p>}
+          {node.kind === "operator" && (node.library || node.library_version) && (
+            <p className="node-binding" title={t("算子库 / 库版本 / 算子版本")}>
+              {[node.library, node.library_version].filter(Boolean).join(" · ")}
+            </p>
+          )}
           {supportedPlatformLabel((source ? reader : spec)?.supported_systems) && <span className="platform-badge" title={t("支持的运行环境")}>{supportedPlatformLabel((source ? reader : spec)?.supported_systems)}</span>}
           {typeof data.environment === 'string' && <span className="environment-badge" title={t("手动指定的运行环境")}>{data.environment}</span>}
         </div>

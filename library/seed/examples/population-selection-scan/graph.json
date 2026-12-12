@@ -1,0 +1,449 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Population selection scan",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/population_selection_scan",
+    "nodes": [
+      {
+        "id": "freq",
+        "kind": "source",
+        "title": "freq",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/freq.csv",
+          "dims": [
+            "row",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "row": {
+              "field": 0
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "geno",
+        "kind": "source",
+        "title": "geno",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/geno.csv",
+          "dims": [
+            "row",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "row": "auto"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "haps",
+        "kind": "source",
+        "title": "haps",
+        "position": {
+          "x": 70.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/haps.csv",
+          "dims": [
+            "row",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "row": {
+              "field": 0
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "ibs",
+        "kind": "source",
+        "title": "ibs",
+        "position": {
+          "x": 70.0,
+          "y": 700.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/ibs.csv",
+          "dims": [
+            "row",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "row": "auto"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "ld",
+        "kind": "source",
+        "title": "ld",
+        "position": {
+          "x": 70.0,
+          "y": 900.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/ld.csv",
+          "dims": [
+            "row",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "row": {
+              "field": 0
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "effective_population_size_1",
+        "kind": "operator",
+        "operator": "effective_population_size",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Effective population size from temporal allele frequencies",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "row_dim": "row",
+          "field_dim": "field",
+          "output": "eps",
+          "generations": 1.0
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "eps",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "haplotype_blocks_3",
+        "kind": "operator",
+        "operator": "haplotype_blocks",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Haplotype blocks from adjacent linkage disequilibrium",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "row_dim": "row",
+          "field_dim": "field",
+          "output": "blocks",
+          "r2_threshold": 0.5
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "blocks",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_2"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "ibd_segments_5",
+        "kind": "operator",
+        "operator": "ibd_segments",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Identity-by-descent segments from IBS calls",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "row_dim": "row",
+          "field_dim": "field",
+          "output": "ibd",
+          "min_variants": 2
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "ibd",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "ihs_selection_7",
+        "kind": "operator",
+        "operator": "ihs_selection",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Integrated haplotype score from biallelic haplotypes",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "row_dim": "row",
+          "field_dim": "field",
+          "output": "ihs"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_8",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "ihs",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_4"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "roh_detect_9",
+        "kind": "operator",
+        "operator": "roh_detect",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Runs of homozygosity per sample",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "row_dim": "row",
+          "field_dim": "field",
+          "output": "roh",
+          "min_variants": 2
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_10",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "roh",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "freq",
+        "target": "effective_population_size_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "effective_population_size_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "ld",
+        "target": "haplotype_blocks_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "haplotype_blocks_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "ibs",
+        "target": "ibd_segments_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "ibd_segments_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "haps",
+        "target": "ihs_selection_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "ihs_selection_7",
+        "target": "export_results_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "geno",
+        "target": "roh_detect_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "roh_detect_9",
+        "target": "export_results_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {
+      "format": "operon.task",
+      "version": 1
+    },
+    "plugin_lock": {}
+  },
+  "graph_sha256": "07bb5c2c52a76be4ab8d30c0672d9a8798ce1861169575fd64d9dbd9eb389c05"
+}

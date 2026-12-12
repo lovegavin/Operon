@@ -1,0 +1,568 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "gwas_demo",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/gwas",
+    "nodes": [
+      {
+        "id": "covar",
+        "kind": "source",
+        "title": "covar",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/covariates.csv",
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "labels": {
+            "feature": "builtin",
+            "sample": {
+              "feature": 0
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "geno",
+        "kind": "source",
+        "title": "geno",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "VcfReader",
+          "path": "input/geno.vcf",
+          "dims": [
+            "variant",
+            "sample"
+          ],
+          "labels": {
+            "sample": "builtin",
+            "variant": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "pheno",
+        "kind": "source",
+        "title": "pheno",
+        "position": {
+          "x": 70.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/phenotype.csv",
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "labels": {
+            "feature": "builtin",
+            "sample": {
+              "feature": 0
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "missing_1",
+        "kind": "operator",
+        "operator": "missing",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "缺失值过滤",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "threshold": 0.1,
+          "dim": "sample",
+          "output": "geno_sm"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "missing_2",
+        "kind": "operator",
+        "operator": "missing",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "缺失值过滤",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "threshold": 0.05,
+          "dim": "variant",
+          "output": "geno_vm"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "maf_3",
+        "kind": "operator",
+        "operator": "maf",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "MAF",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "threshold": 0.05,
+          "dim": "variant",
+          "output": "geno_maf"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "hwe_4",
+        "kind": "operator",
+        "operator": "hwe",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "HWE",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "threshold": 0.0001,
+          "dim": "variant",
+          "output": "geno_hwe"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "ld_prune_5",
+        "kind": "operator",
+        "operator": "ld_prune",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "LD pruning",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "window": 50,
+          "r2": 0.2,
+          "dim": "variant",
+          "output": "geno_pruned"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "pca_6",
+        "kind": "operator",
+        "operator": "pca",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "PCA",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "n_components": 10,
+          "dim": "variant",
+          "output": "pcs"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "transpose_7",
+        "kind": "operator",
+        "operator": "transpose",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "维度转置",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "order": [
+            "sample",
+            "variant"
+          ],
+          "output": "geno_T"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "rename_dim_8",
+        "kind": "operator",
+        "operator": "rename_dim",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "重命名维度",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "from": "variant",
+          "output": "geno_f",
+          "to": "feature"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "concat_9",
+        "kind": "operator",
+        "operator": "concat",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "合并数据",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "axis": "feature",
+          "output": "combined"
+        },
+        "context_params": {},
+        "input_count": 3
+      },
+      {
+        "id": "regress_10",
+        "kind": "operator",
+        "operator": "regress",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "回归分析",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {
+          "covariates": [
+            "sex",
+            "batch"
+          ],
+          "method": "auto",
+          "dim": "feature",
+          "output": "raw",
+          "response": "trait_value"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "correction_11",
+        "kind": "operator",
+        "operator": "correction",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "FDR",
+        "position": {
+          "x": 640.0,
+          "y": 700.0
+        },
+        "params": {
+          "method": "fdr",
+          "alpha": 0.05,
+          "pfield": "P",
+          "dim": "statistic",
+          "output": "assoc_result"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "attach_info_12",
+        "kind": "operator",
+        "operator": "attach_info",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "附加注释",
+        "position": {
+          "x": 920.0,
+          "y": 700.0
+        },
+        "params": {
+          "fields": [
+            "chrom",
+            "pos"
+          ],
+          "output": "assoc_with_pos",
+          "target_dim": "feature"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "manhattan_13",
+        "kind": "operator",
+        "operator": "manhattan",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "曼哈顿图",
+        "position": {
+          "x": 360.0,
+          "y": 900.0
+        },
+        "params": {
+          "dim": "feature",
+          "alpha": 0.85,
+          "point_size": 6,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "chrom_label": "chrom",
+          "filename": "manhattan.png",
+          "p_dim": "statistic",
+          "p_label": "P",
+          "pos_label": "pos",
+          "title": "GWAS Manhattan plot"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "scatter_14",
+        "kind": "operator",
+        "operator": "scatter",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "散点图",
+        "position": {
+          "x": 640.0,
+          "y": 900.0
+        },
+        "params": {
+          "dim": "component",
+          "alpha": 0.7,
+          "point_size": 8,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "pca_scatter.png",
+          "title": "PCA",
+          "x_label": "PC1",
+          "xlabel": "PC1",
+          "y_label": "PC2",
+          "ylabel": "PC2"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "histogram_15",
+        "kind": "operator",
+        "operator": "histogram",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "直方图",
+        "position": {
+          "x": 920.0,
+          "y": 900.0
+        },
+        "params": {
+          "dim": "statistic",
+          "bins": 20,
+          "log_y": false,
+          "ylabel": "Count",
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "pvalue_hist.png",
+          "title": "P-value distribution",
+          "value_label": "P",
+          "xlabel": "P"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_16",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 360.0,
+          "y": 1100.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "geno",
+        "target": "missing_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "missing_1",
+        "target": "missing_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "missing_2",
+        "target": "maf_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "maf_3",
+        "target": "hwe_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "hwe_4",
+        "target": "ld_prune_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "ld_prune_5",
+        "target": "pca_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "hwe_4",
+        "target": "transpose_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "transpose_7",
+        "target": "rename_dim_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "rename_dim_8",
+        "target": "concat_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "pheno",
+        "target": "concat_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_11",
+        "source": "covar",
+        "target": "concat_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-2"
+      },
+      {
+        "id": "expanded_12",
+        "source": "concat_9",
+        "target": "regress_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_13",
+        "source": "regress_10",
+        "target": "correction_11",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_14",
+        "source": "correction_11",
+        "target": "attach_info_12",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_15",
+        "source": "hwe_4",
+        "target": "attach_info_12",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_16",
+        "source": "attach_info_12",
+        "target": "manhattan_13",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_17",
+        "source": "pca_6",
+        "target": "scatter_14",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_18",
+        "source": "correction_11",
+        "target": "histogram_15",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_19",
+        "source": "correction_11",
+        "target": "describe_16",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "62cf095b128653e4727950308f34c13e16bd3f035f89bb9965a83f3c9d7221b1"
+}

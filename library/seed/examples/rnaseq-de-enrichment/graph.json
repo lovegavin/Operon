@@ -1,0 +1,337 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "rnaseq_de_enrichment",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/rnaseq_de_enrichment",
+    "nodes": [
+      {
+        "id": "counts",
+        "kind": "source",
+        "title": "counts",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/counts.csv",
+          "dims": [
+            "gene",
+            "sample"
+          ],
+          "labels": {
+            "gene": {
+              "sample": 0
+            },
+            "sample": "builtin"
+          },
+          "args": {
+            "header": true
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "meta",
+        "kind": "source",
+        "title": "meta",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/meta.csv",
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "labels": {
+            "feature": "builtin",
+            "sample": {
+              "feature": 0
+            }
+          },
+          "args": {
+            "header": true
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "sets",
+        "kind": "source",
+        "title": "sets",
+        "position": {
+          "x": 70.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "GmtReader",
+          "path": "input/sets.gmt",
+          "dims": [
+            "gene",
+            "gene_set"
+          ],
+          "labels": {
+            "gene": "builtin",
+            "gene_set": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "filter_min_1",
+        "kind": "operator",
+        "operator": "filter_min",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "低表达过滤",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_value": 10,
+          "min_samples": 3,
+          "dim": "gene",
+          "output": "filtered"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "compare_groups_2",
+        "kind": "operator",
+        "operator": "compare_groups",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "Group comparison",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "mode": "two_groups",
+          "min_per_group": 2,
+          "method": "ttest",
+          "dim": "gene",
+          "group_a": "untrt",
+          "group_b": "trt",
+          "group_dim": "sample",
+          "group_label": "group",
+          "output": "de"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "volcano_3",
+        "kind": "operator",
+        "operator": "volcano",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "Volcano",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "dim": "gene",
+          "stat_dim": "statistic",
+          "lfc_label": "log2FC",
+          "p_label": "P",
+          "ylabel": "-log10(P)",
+          "lfc_threshold": 1.0,
+          "p_threshold": 0.05,
+          "point_size": 8,
+          "alpha": 0.7,
+          "label_top": 0,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "de_volcano.png"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "ma_plot_4",
+        "kind": "operator",
+        "operator": "ma_plot",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "MA plot",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "dim": "gene",
+          "stat_dim": "statistic",
+          "lfc_label": "log2FC",
+          "mean_a_label": "mean_a",
+          "mean_b_label": "mean_b",
+          "p_label": "P",
+          "xlabel": "log2 mean",
+          "p_threshold": 0.05,
+          "point_size": 8,
+          "alpha": 0.7,
+          "label_top": 0,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "de_ma.png"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "gsea_5",
+        "kind": "operator",
+        "operator": "gsea",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "Preranked GSEA",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "gene_dim": "gene",
+          "stat_dim": "statistic",
+          "gene_set_dim": "gene_set",
+          "rank_label": "log2FC",
+          "weight": 1.0,
+          "n_permutations": 200,
+          "seed": 7,
+          "min_set_size": 3,
+          "max_set_size": 20,
+          "correction": "fdr",
+          "output": "gsea"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "enrichment_plot_6",
+        "kind": "operator",
+        "operator": "enrichment_plot",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "enrichment_plot",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "statistic_dim": "statistic",
+          "q_column": "Q_VALUE",
+          "size_column": "set_size",
+          "top_n": 20,
+          "filename": "gsea.png",
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "term_dim": "gene_set"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_7",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "counts",
+        "target": "filter_min_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "filter_min_1",
+        "target": "compare_groups_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "meta",
+        "target": "compare_groups_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_4",
+        "source": "compare_groups_2",
+        "target": "volcano_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "compare_groups_2",
+        "target": "ma_plot_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "compare_groups_2",
+        "target": "gsea_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "sets",
+        "target": "gsea_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_8",
+        "source": "gsea_5",
+        "target": "enrichment_plot_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "compare_groups_2",
+        "target": "describe_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "d82ab1367a36faf30fbfc554a87933a69523397406276b7ea4066ebb82798293"
+}

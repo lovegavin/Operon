@@ -1,0 +1,296 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "sequence_features",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/sequence_features",
+    "nodes": [
+      {
+        "id": "seqs",
+        "kind": "source",
+        "title": "seqs",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/sequences.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {
+            "position": "auto",
+            "sequence": "builtin"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "sequence_stats_1",
+        "kind": "operator",
+        "operator": "sequence_stats",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "sequence_stats",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "fastq_summary": false,
+          "record_buffer_mb": 1,
+          "output": "stats"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_2",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "find_orfs_3",
+        "kind": "operator",
+        "operator": "find_orfs",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "find_orfs",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "min_aa": 1,
+          "output": "orfs"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_4",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "motif_scan_5",
+        "kind": "operator",
+        "operator": "motif_scan",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "motif_scan",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "motifs": {
+            "SP1": "GGGCGG",
+            "TATA": "TATAAA"
+          },
+          "output": "motif_hits"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_6",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "histogram_7",
+        "kind": "operator",
+        "operator": "histogram",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "直方图",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "statistic",
+          "bins": 30,
+          "log_y": false,
+          "ylabel": "Count",
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "seq_length_hist.png",
+          "title": "Sequence lengths",
+          "value_label": "length",
+          "xlabel": "Length (nt)"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "histogram_8",
+        "kind": "operator",
+        "operator": "histogram",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "直方图",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "statistic",
+          "bins": 30,
+          "log_y": false,
+          "ylabel": "Count",
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "gc_hist.png",
+          "title": "GC content per sequence",
+          "value_label": "gc",
+          "xlabel": "GC fraction"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "histogram_9",
+        "kind": "operator",
+        "operator": "histogram",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "直方图",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "statistic",
+          "bins": 40,
+          "log_y": false,
+          "ylabel": "Count",
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "orf_length_hist.png",
+          "title": "ORF lengths",
+          "value_label": "length_aa",
+          "xlabel": "Length (aa)"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "seqs",
+        "target": "sequence_stats_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "sequence_stats_1",
+        "target": "describe_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "seqs",
+        "target": "find_orfs_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "find_orfs_3",
+        "target": "describe_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "seqs",
+        "target": "motif_scan_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "motif_scan_5",
+        "target": "describe_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "sequence_stats_1",
+        "target": "histogram_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "sequence_stats_1",
+        "target": "histogram_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "find_orfs_3",
+        "target": "histogram_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "598a9de4aab8322e8e52e9f356e871706e238e20bc8d26d62d64d07debd7bed1"
+}

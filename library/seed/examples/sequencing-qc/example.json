@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "sequencing-qc",
+  "title": "Sequencing read QC and alignment flagstat",
+  "description": "Read-level QC and alignment summary on a real paired-end E. coli dataset.",
+  "tags": [],
+  "version": 1,
+  "source": "route:sequencing_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "1861f1d769a87ebeb71bae4ed31dc3c8d6aad9109f5f6d0517c5a36c2449d68c",
+  "plan_id": "866d7c64f04140e9bef1ad71b4cdde0cb708ebaedbb1e67f1604d663ca99ffbd",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 6,
+  "node_count": 10,
+  "edge_count": 9,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-hic",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

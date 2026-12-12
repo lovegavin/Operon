@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "read-preprocessing",
+  "title": "Read preprocessing: quality and adapter trimming with deduplication",
+  "description": "FASTQ quality trimming, adapter trimming and exact-sequence deduplication on a public ENA read set.",
+  "tags": [],
+  "version": 1,
+  "source": "route:read_preprocessing",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "92cf927b016ca440c15b9eb1ef3d9336dd6bb9c01185e067b8b144894b35c472",
+  "plan_id": "882731dd177320908a3dbcb9820387ff05bb5792007f33373166cb808bfdfb6a",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

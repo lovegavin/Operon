@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:population-selection-scan"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "6ac4fdbb1e77f4b5021973389a47cba7b30f23683583cf012ca30b69e98c556e",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

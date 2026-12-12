@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "prs-harmonize-qc",
+  "title": "Polygenic score harmonisation on 1000 Genomes chr22",
+  "description": "| Input | Source | Size | SHA-256 | |---|---|---|---| | `chr22_prs.vcf.gz` | 1000 Genomes phase 3 chr22 (EBI), 25 regions (+/-150 kb around PGS000297 chr22 sites), 50 samples | 5,672,930 B | `293c63f8dd89f5e37ef946c48f1662a2aa3598c85497c0980fb438653b2d0cd2` | | `PGS000297.txt.gz` | PGS Catalog GRS3290_Height (GRCh37), 3,290 weights, 37 on chr22 | 49,501 B | `5c06a400efaedae89d8e526924fe2af315b481ea73bb1ad8ab23b935b4bc5e41` |",
+  "tags": [],
+  "version": 1,
+  "source": "route:prs_harmonize_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "1627ae412cff8846ab4b03f4132eec97685634456a1b7e934358192875de9fe2",
+  "plan_id": "7a0559da55689f93a892766a343db3f348367bb81a1d4067a1f11fa651a0ba96",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 5,
+  "node_count": 11,
+  "edge_count": 12,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-genetics",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

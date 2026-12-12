@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:b9-ml"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "eb959516188025af8c502b868f70ddf7026a16802d30210bcb29c2ce8c9b582e",
+  "created_at": "2026-12-11T03:03:55+00:00"
+}

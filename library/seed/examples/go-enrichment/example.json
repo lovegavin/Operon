@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "go-enrichment",
+  "title": "go_enrichment",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:go_enrichment",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "6930fabcfd489e48e6d872d7afb3261e49d28656c9e5654a1ff78ca330923862",
+  "plan_id": "9bc11a7955cd133de7fa70b908e1dd0f4037ac9634f872a17c8a8f7bf0308b4f",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 5,
+  "node_count": 6,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

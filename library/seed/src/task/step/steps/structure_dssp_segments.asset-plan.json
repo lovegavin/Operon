@@ -1,14 +1,22 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "structure_dssp_segments",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:10Z",
+  "entries": [
+    {
+      "id": "ccd",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 527378519,
+          "type": "http",
+          "url": "https://files.wwpdb.org/pub/pdb/data/monomers/components.cif"
+        }
+      ],
+      "unpack": "none",
+      "version": "fa326f11e74a"
+    }
+  ],
   "environment": {
     "name": "core",
     "python": "3.11",
@@ -56,6 +64,13 @@
     ],
     "weights": []
   },
-  "plan_id": "c8bb6283cb902228af6f138f541dbf184ee5d55936f291ec2b4c4f88bb10c395",
-  "created_at": "2026-12-10T19:06:10Z"
+  "manifest": null,
+  "plan_id": "b5c2dd50ea073c9476d2d419524c00f98d15821d3d563f6de0be38016bf0ec67",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "structure_dssp_segments",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

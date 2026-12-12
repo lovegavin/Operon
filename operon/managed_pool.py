@@ -257,6 +257,7 @@ class ManagedControlServer(PoolControlServer):
         self.lifecycle = threading.RLock()
         self.inflight = 0
         self.closing = False
+        self.gateway_error = None
         self.last_activity = time.monotonic()
         super().__init__(pool, token=token)
 
@@ -301,6 +302,17 @@ class ManagedControlServer(PoolControlServer):
                 return self._managed_dispatch(method, params)
         return self._managed_dispatch(method, params)
 
+    def _serve_gateway(self, method):
+        """Wake the on-demand gateway for work; observation never starts it."""
+        try:
+            from . import gateway
+            if method in gateway.REQUEST_METHODS:
+                gateway.ensure_gateway(root=self.root, busy_check=self._work_active)
+            else:
+                gateway.touch(root=self.root)
+        except Exception as exc:
+            self.gateway_error = f'{type(exc).__name__}: {exc}'
+
     def _managed_dispatch(self, method, params):
         if method in ('workspace.register', 'run.submit', 'cluster.submit', 'cluster.plan.submit', 'plan.submit', 'session.open', 'transport.lease') and maintenance_active(self.code_root):
             raise InstallationBusy('Operon installation maintenance is draining this pool')
@@ -309,6 +321,7 @@ class ManagedControlServer(PoolControlServer):
                 raise PoolError('The idle shared pool is stopping; reconnect', code='pool_draining')
             self.inflight += 1
             self.last_activity = time.monotonic()
+        self._serve_gateway(method)
         try:
             if method == 'workspace.register':
                 force = params.get('force') is True
@@ -445,6 +458,15 @@ def _terminate(pid):
         return True
 
 
+def _stop_gateway_quiet(root):
+    """Stop the on-demand gateway before its state directory disappears."""
+    try:
+        from . import gateway
+        return gateway.stop_gateway(root=root, timeout=3, reason='pool_stop', quiet=True)
+    except Exception as exc:
+        return {'stopped': False, 'error': f'{type(exc).__name__}: {exc}'}
+
+
 def clear_pool(root=None):
     """Terminate the pool owner and delete every shared-pool file."""
     _, location = locations()
@@ -454,6 +476,7 @@ def clear_pool(root=None):
     killed = False
     if owner.get('pid'):
         killed = _terminate(owner['pid'])
+    gateway_stop = _stop_gateway_quiet(directory)
     import shutil
     try:
         shutil.rmtree(directory)
@@ -462,7 +485,8 @@ def clear_pool(root=None):
     except OSError as exc:
         raise PoolClientError(f'Cannot remove shared pool state: {exc}',
                               code='engine_unavailable') from exc
-    return {'cleared': True, 'killed': killed, 'path': str(directory)}
+    return {'cleared': True, 'killed': killed, 'gateway': gateway_stop,
+            'path': str(directory)}
 
 
 def stop_pool(*, force=False):
@@ -475,13 +499,15 @@ def stop_pool(*, force=False):
     domain\".  The admission ledger is therefore the second stop target.
     """
     admission, root = locations()
+    gateway_stop = _stop_gateway_quiet(root)
     record = _read(root / 'instance.json', None)
     stale = _coordinator_owner(admission)
     if not _alive(record) and stale is None:
         if record or root.exists():
             clear_pool(root)
         _release_dead_coordinator(admission)
-        return {'available': False, 'running': False, 'stopped': True, 'forced': False}
+        return {'available': False, 'running': False, 'stopped': True, 'forced': False,
+                'gateway': gateway_stop}
     retired = False
     if _alive(record):
         try:
@@ -513,7 +539,7 @@ def stop_pool(*, force=False):
     _release_dead_coordinator(admission)
     return {'stopped': True, 'forced': bool(force or still),
             'active_tasks_cancelled': bool(force or still), 'retired': retired,
-            'terminated': terminated, **cleared}
+            'terminated': terminated, 'gateway': gateway_stop, **cleared}
 
 
 def _windows_pool_flags():

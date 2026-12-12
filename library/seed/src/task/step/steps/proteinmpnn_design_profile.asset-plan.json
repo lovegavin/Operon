@@ -1,14 +1,47 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "proteinmpnn_design_profile",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:10Z",
+  "entries": [
+    {
+      "id": "proteinmpnn",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://ghproxy.net/https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt"
+        },
+        {
+          "type": "http",
+          "url": "https://cdn.jsdelivr.net/gh/dauparas/ProteinMPNN@main/vanilla_model_weights/v_48_020.pt"
+        },
+        {
+          "type": "http",
+          "url": "https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt"
+        },
+        {
+          "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
+          "size": 29312,
+          "type": "http",
+          "url": "https://ghproxy.net/https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/protein_mpnn_run.py"
+        },
+        {
+          "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
+          "size": 29312,
+          "type": "http",
+          "url": "https://cdn.jsdelivr.net/gh/dauparas/ProteinMPNN@main/protein_mpnn_run.py"
+        },
+        {
+          "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
+          "size": 29312,
+          "type": "http",
+          "url": "https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/protein_mpnn_run.py"
+        }
+      ],
+      "unpack": "none",
+      "version": "78bc9577a363"
+    }
+  ],
   "environment": {
     "name": "proteinmpnn",
     "python": "3.11",
@@ -23,6 +56,13 @@
     ],
     "weights": []
   },
-  "plan_id": "1d339a0503aef0cb75de845ca343f5c714d5e2864f200f3b509302b230c1a9f1",
-  "created_at": "2026-12-10T19:06:10Z"
+  "manifest": null,
+  "plan_id": "2ba7605f32d3e5f6aed3ec5ba7cc137a74108710f1b9b8c17f8fe315988592f3",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "proteinmpnn_design_profile",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

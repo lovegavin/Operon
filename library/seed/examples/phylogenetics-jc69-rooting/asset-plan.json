@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:phylogenetics-jc69-rooting"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "a493e8964163503c19d5a28788402640b99246cc4964fbc09762d57637d53215",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

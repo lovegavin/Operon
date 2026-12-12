@@ -1,0 +1,352 @@
+"""The command bridge: HTTP arguments -> one CLI invocation -> one outcome.
+
+There is exactly one execution path in 0.0.0: a command id resolves to a
+:class:`operon.command_catalog.CommandSpec`, the arguments are mapped back onto
+CLI flags, and the same ``root_cli`` implementation the terminal uses runs
+in-process. Nothing in this module writes state directly; receipts are observed
+through :class:`operon.receipts.ReceiptStore` so the API can return their ids.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+from typing import Any, Iterable
+
+from operon import root_cli
+from operon.command_catalog import CommandSpec, load_catalog
+from operon.paths import data_dir
+from operon.receipts import ReceiptStore
+
+from src.web.v0.auth import is_query
+from src.web.v0.errors import ApiError
+
+#: 0.0.0 exposes every module command under its own family name, so no mapping
+#: is needed; the table stays for adapters that still alias a family.
+MODULE_FAMILIES: dict[str, str] = {}
+
+_SCALAR_TYPES = {"string", "integer", "number", "boolean"}
+
+
+def catalog_for(root: Path | None = None):
+    """Load the shipped command catalog (builtin.json + module manifests)."""
+    return load_catalog()
+
+
+def find_command(root: Path, command_id: str) -> CommandSpec:
+    catalog = catalog_for(root)
+    for spec in catalog.commands:
+        if spec.id == command_id:
+            return spec
+    raise ApiError("unknown_command", f"unknown command {command_id!r}", status=404)
+
+
+def family_and_verb(spec: CommandSpec) -> tuple[str, str]:
+    """Return the CLI ``(family, verb)`` for one catalog command."""
+    if str(spec.id) == "version.version":
+        # ``operon version`` is a root command without a verb; the catalog id
+        # keeps the family.verb shape, the CLI does not take a second token.
+        return "version", ""
+    owner = str(getattr(spec, "owner", "") or "root")
+    if owner in ("root", "operon"):  # built-in command: ``family.verb``
+        family, _, verb = str(spec.id).partition(".")
+        return family, verb
+    name = str(spec.name)
+    if name.startswith(owner + "."):
+        name = name.split(".", 1)[1]
+    return MODULE_FAMILIES.get(owner, owner), name
+
+
+def _scalar(spec_arg, value: Any) -> str:
+    """Validate and stringify one argument value."""
+    wanted = getattr(spec_arg, "type", "string") or "string"
+    if wanted == "boolean":
+        raise ApiError(
+            "invalid_argument",
+            f"argument {spec_arg.name!r} is a flag and takes true/false",
+        )
+    if isinstance(value, (dict, list, tuple)):
+        raise ApiError("invalid_argument", f"argument {spec_arg.name!r} must be a scalar")
+    if wanted == "integer":
+        if isinstance(value, bool):
+            raise ApiError("invalid_argument", f"argument {spec_arg.name!r} must be an integer")
+        try:
+            return str(int(str(value)))
+        except (TypeError, ValueError) as error:
+            raise ApiError(
+                "invalid_argument", f"argument {spec_arg.name!r} must be an integer"
+            ) from error
+    if wanted == "number":
+        if isinstance(value, bool):
+            raise ApiError("invalid_argument", f"argument {spec_arg.name!r} must be a number")
+        try:
+            return repr(float(str(value)))
+        except (TypeError, ValueError) as error:
+            raise ApiError(
+                "invalid_argument", f"argument {spec_arg.name!r} must be a number"
+            ) from error
+    if wanted not in _SCALAR_TYPES:
+        raise ApiError("invalid_argument", f"argument {spec_arg.name!r} has an unknown type")
+    text = str(value)
+    choices = getattr(spec_arg, "enum", None)
+    if choices and text not in choices:
+        raise ApiError(
+            "invalid_argument",
+            f"argument {spec_arg.name!r} must be one of {list(choices)}",
+        )
+    return text
+
+
+def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
+    """Turn a validated parameter mapping into CLI tokens."""
+    declared = {a.name for a in spec.args if a.name != "json"}
+    allowed = set(declared)
+    file_flag = getattr(spec, "file_flag", None)
+    if file_flag:
+        allowed.add("file")
+    unknown = sorted(set(args) - allowed)
+    if unknown:
+        raise ApiError("invalid_argument", f"unknown argument(s): {', '.join(unknown)}")
+    argv: list[str] = []
+    for arg in spec.args:
+        if arg.name == "json":
+            continue
+        present = arg.name in args
+        repeatable = bool(getattr(arg, "repeatable", False))
+        if repeatable:
+            values = args.get(arg.name) if present else None
+            if values is None:
+                if arg.required:
+                    raise ApiError("invalid_argument", f"missing required argument {arg.name!r}")
+                continue
+            if not isinstance(values, (list, tuple)):
+                values = [values]
+            for value in values:
+                argv.append(str(arg.flag or arg.name))
+                argv.append(_scalar(arg, value))
+            continue
+        if not present:
+            if arg.required:
+                raise ApiError("invalid_argument", f"missing required argument {arg.name!r}")
+            continue
+        value = args[arg.name]
+        if arg.flag:
+            if (getattr(arg, "type", "string") or "string") == "boolean":
+                if value is True:
+                    argv.append(str(arg.flag))
+                elif value in (False, None):
+                    continue
+                else:
+                    raise ApiError(
+                        "invalid_argument",
+                        f"argument {arg.name!r} must be true or false",
+                    )
+            else:
+                argv.append(str(arg.flag))
+                argv.append(_scalar(arg, value))
+        else:
+            argv.append(_scalar(arg, value))
+    if file_flag:
+        if "file" in args:
+            argv.extend([str(file_flag), str(args["file"])])
+        elif getattr(spec, "file_required", False):
+            raise ApiError("file_required", "this command needs a file path")
+    return argv
+
+
+def _receipt_ids(store: ReceiptStore) -> set[str]:
+    try:
+        return {str(item.get("receipt_id")) for item in store.list()}
+    except Exception:  # pragma: no cover - defensive
+        return set()
+
+
+def _new_receipt(store: ReceiptStore, before: set[str]) -> dict[str, Any] | None:
+    try:
+        fresh = [item for item in store.list() if str(item.get("receipt_id")) not in before]
+    except Exception:  # pragma: no cover - defensive
+        return None
+    if not fresh:
+        return None
+    fresh.sort(key=lambda item: (int(item.get("seq") or 0), str(item.get("created_at") or "")))
+    return fresh[-1]
+
+
+def _parse_error(stderr: str, code: int) -> dict[str, Any] | None:
+    candidates = []
+    text = stderr.strip()
+    if text:
+        candidates.append(text)
+    candidates.extend(line for line in stderr.splitlines() if line.strip())
+    for candidate in reversed(candidates):
+        try:
+            payload = json.loads(candidate)
+        except ValueError:
+            continue
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict) and error.get("code"):
+            return {
+                "code": str(error.get("code")),
+                "message": str(error.get("message") or ""),
+                **({"detail": error["details"]} if error.get("details") else {}),
+            }
+    if code:
+        return {"code": "command_failed", "message": f"command exited with status {code}"}
+    return None
+
+
+def _parse_error_lines(stderr: str, code: int) -> dict[str, Any] | None:
+    for line in reversed([line for line in stderr.splitlines() if line.strip()]):
+        try:
+            payload = json.loads(line)
+        except ValueError:
+            continue
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict) and error.get("code"):
+            return {
+                "code": str(error.get("code")),
+                "message": str(error.get("message") or ""),
+                **({"detail": error["details"]} if error.get("details") else {}),
+            }
+    if code:
+        return {"code": "command_failed", "message": f"command exited with status {code}"}
+    return None
+
+
+def _parse_result(stdout: str) -> Any:
+    text = stdout.strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def _exit_code(value: Any) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, int):
+        return value
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 1
+
+
+def execute(
+    root: Path,
+    spec: CommandSpec,
+    args: dict[str, Any],
+    token: str | None = None,
+    ticket: str | None = None,
+) -> dict[str, Any]:
+    """Run one command through ``root_cli`` and normalize the outcome."""
+    argv = argv_for(spec, args)
+    family, verb = family_and_verb(spec)
+    query = is_query(spec)
+
+    # Dangerous commands require a human-signed one-shot ticket. The CLI
+    # handlers for some of them do not enforce this yet (Phase C gap), so the
+    # API refuses before launching anything: no ticket, no side effect.
+    if str(getattr(spec, "ticket", "none") or "none").lower() in ("command", "plan") and not ticket:
+        return {
+            "ok": False,
+            "exit_code": 3,
+            "receipt_id": None,
+            "result": None,
+            "error": {
+                "code": "ticket_required",
+                "message": f"{spec.id} requires a human-signed one-shot ticket",
+            },
+            "console": {"stdout": "", "stderr": ""},
+        }
+    cli_argv = ["--json", "--root", str(root)]
+    if token:
+        cli_argv.extend(["--token", str(token)])
+    cli_argv.append(family)
+    if verb:
+        cli_argv.append(verb)
+    cli_argv.extend(argv)
+
+    store = ReceiptStore(data_dir(root))
+    before = set() if query else _receipt_ids(store)
+    out_buffer, err_buffer = io.StringIO(), io.StringIO()
+    previous_ticket = os.environ.get("OPERON_TICKET")
+    if ticket:
+        os.environ["OPERON_TICKET"] = str(ticket)
+    failure: Exception | None = None
+    try:
+        with contextlib.redirect_stdout(out_buffer), contextlib.redirect_stderr(err_buffer):
+            try:
+                code = _exit_code(root_cli.main(cli_argv))
+            except SystemExit as exc:  # a command that exits explicitly
+                code = _exit_code(exc.code)
+            except Exception as error:  # pragma: no cover - defensive
+                failure = error
+                code = 1
+    finally:
+        if ticket:
+            if previous_ticket is None:
+                os.environ.pop("OPERON_TICKET", None)
+            else:
+                os.environ["OPERON_TICKET"] = previous_ticket
+
+    stdout = out_buffer.getvalue()
+    stderr = err_buffer.getvalue()
+    if failure is not None:
+        stderr += json.dumps(
+            {
+                "error": {
+                    "code": "internal_error",
+                    "message": f"{type(failure).__name__}: {failure}",
+                }
+            }
+        )
+
+    result = _parse_result(stdout)
+    if isinstance(result, dict) and isinstance(result.get("error"), dict):
+        error = result.get("error") or {}
+        code = code or 1
+        out_error: dict[str, Any] | None = {
+            "code": str(error.get("code") or "command_failed"),
+            "message": str(error.get("message") or ""),
+        }
+        result = None
+    elif isinstance(result, dict) and result.get("status") == "failed":
+        receipt = result.get("receipt") or {}
+        detail = receipt.get("detail") or {}
+        out_error = {
+            "code": str(detail.get("code") or "command_failed"),
+            "message": str(detail.get("message") or ""),
+        }
+        result = None
+        code = code or 1
+    else:
+        out_error = None if code == 0 else _parse_error(stderr, code)
+
+    # Module commands answer through the mailbox: their success payload lives
+    # in the receipt detail, so unwrap it to keep one result shape for every
+    # command reachable from the API.
+    if isinstance(result, dict) and isinstance(result.get("receipt"), dict):
+        detail = result["receipt"].get("detail")
+        if isinstance(detail, dict):
+            result = detail
+    receipt = None if query else _new_receipt(store, before)
+    outcome: dict[str, Any] = {
+        "ok": code == 0 and out_error is None,
+        "exit_code": int(code),
+        "receipt_id": receipt.get("receipt_id") if receipt else None,
+        "result": result,
+        "console": {"stdout": stdout, "stderr": stderr},
+    }
+    if out_error is not None:
+        outcome["error"] = out_error
+    return outcome
+
+
+def iter_specs(root: Path) -> Iterable[CommandSpec]:
+    return catalog_for(root).commands

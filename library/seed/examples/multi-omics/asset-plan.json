@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:multi-omics"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "894b1a7721b467664043a754e691f149352b389988737bc6ab7a972630a3842f",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

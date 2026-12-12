@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:sequence-features"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "931ee4416d3c2448272a96296cfc5d7339ddd614090f5cc6d69365823f733180",
+  "created_at": "2026-12-11T03:03:58+00:00"
+}

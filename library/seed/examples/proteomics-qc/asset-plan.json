@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:proteomics-qc"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "919cdbc4fc2532a4877e0135f9f660f6a45d7f7cef67ea8e4a354b818bee5a13",
+  "created_at": "2026-12-11T03:03:58+00:00"
+}

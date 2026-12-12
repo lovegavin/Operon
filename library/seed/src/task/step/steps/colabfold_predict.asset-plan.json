@@ -1,14 +1,90 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "colabfold_predict",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "alphafold2",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar"
+        },
+        {
+          "size": 87723921386,
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/uniref/uniref90/uniref90.fasta.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://wwwuser.gwdg.de/~compbiol/uniclust/2023_02/UniRef30_2023_02_hhsuite.tar.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://storage.googleapis.com/alphafold-databases/reduced_dbs/bfd-first_non_consensus_sequences.fasta.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/metagenomics/peptide_database/2022_05/mgy_clusters.fa.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://wwwuser.gwdg.de/~compbiol/data/hhsuite/databases/hhsuite_dbs/pdb70_from_mmcif_latest.tar.gz"
+        },
+        {
+          "size": 284922899,
+          "type": "http",
+          "url": "https://files.wwpdb.org/pub/pdb/derived_data/pdb_seqres.txt.gz"
+        },
+        {
+          "size": 284812502,
+          "type": "http",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.fasta.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "af0a17b840d8"
+    },
+    {
+      "id": "colabfold",
+      "kind": "resource",
+      "platform": "any",
+      "requires": [
+        {
+          "type": "git",
+          "url": "https://github.com/sokrypton/ColabFold"
+        }
+      ],
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://github.com/sokrypton/ColabFold"
+        }
+      ],
+      "unpack": "none",
+      "version": "3156d69df1d0"
+    },
+    {
+      "id": "colabfold_msa",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 102918187842,
+          "type": "http",
+          "url": "https://opendata.mmseqs.org/colabfold/uniref30_2302.tar.gz"
+        },
+        {
+          "size": 117965643010,
+          "type": "http",
+          "url": "https://opendata.mmseqs.org/colabfold/colabfold_envdb_202108.tar.gz"
+        }
+      ],
+      "unpack": "none",
+      "version": "b623711c391b"
+    }
+  ],
   "environment": {
     "name": "colabfold",
     "python": "3.11",
@@ -25,6 +101,13 @@
     ],
     "weights": []
   },
-  "plan_id": "fef67d676a542643df95921589f48d10099acab353e39611c428e855942fdfcd",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "88bb44cf07930688d9cab871cba9a6f53dbdf8ddca35fe197f4641a6cd7023a5",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "colabfold_predict",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

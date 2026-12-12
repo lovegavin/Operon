@@ -1,0 +1,166 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "ATAC peak calling on chr22",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/atac_peak_calling",
+    "nodes": [
+      {
+        "id": "bam",
+        "kind": "source",
+        "title": "bam",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "BamFileReader",
+          "path": "input/chr22.bam",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "atac_peak_call_1",
+        "kind": "operator",
+        "operator": "atac_peak_call",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "atac_peak_call",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_mapq": 30,
+          "qvalue": 0.05,
+          "max_gap": 50,
+          "min_length": 100,
+          "window_1kb": 1000,
+          "window_10kb": 10000,
+          "max_fragments": 0,
+          "output": "peaks",
+          "candidate_sigma": 3.0,
+          "extension_bp": 260
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "peaks",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "peak_merge_3",
+        "kind": "operator",
+        "operator": "peak_merge",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "peak_merge",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "peak_dim": "peak",
+          "field_dim": "field",
+          "max_gap": 100,
+          "output": "merged"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "merged",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "bam",
+        "target": "atac_peak_call_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "atac_peak_call_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "atac_peak_call_1",
+        "target": "peak_merge_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "peak_merge_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "3053b398b179ae1fdd81e4a007b9f5108458a759bef71f4686dc736c602553f4"
+}

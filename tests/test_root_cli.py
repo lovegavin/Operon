@@ -1,0 +1,733 @@
+"""Tests for the Operon root command line.
+
+Every test uses its own temporary root directory, so the suite never touches
+the real ``~/.operon`` state.
+"""
+
+import contextlib
+import io
+import json
+import os
+import stat
+import sys
+
+import pytest
+
+from operon import root_cli
+
+
+class Result:
+    def __init__(self, code, out, err):
+        self.code = code
+        self.out = out
+        self.err = err
+
+
+def invoke(root, argv, stdin_text=None):
+    """Run one CLI command in-process and capture stdout/stderr."""
+    out = io.StringIO()
+    err = io.StringIO()
+    previous_stdin = sys.stdin
+    if stdin_text is not None:
+        sys.stdin = io.StringIO(stdin_text)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = root_cli.main(["--root", str(root)] + list(argv))
+    finally:
+        sys.stdin = previous_stdin
+    return Result(code, out.getvalue(), err.getvalue())
+
+
+def mint_token(root):
+    token_file = root / "bootstrap.token"
+    result = invoke(root, ["account", "bootstrap-token", "--token-file", str(token_file)])
+    assert result.code == 0, result.err
+    assert token_file.is_file()
+    return token_file
+
+
+def bootstrap(root, user="admin"):
+    token_file = mint_token(root)
+    result = invoke(
+        root,
+        ["account", "bootstrap", "--user", user, "--token-file", str(token_file)],
+    )
+    assert result.code == 0, result.err
+    for line in result.out.splitlines():
+        if line.startswith("One-time password:"):
+            return line.split(":", 1)[1].strip()
+    raise AssertionError("bootstrap did not print a one-time password: %r" % result.out)
+
+
+
+
+def issue_ticket(root, password, purpose):
+    result = invoke(
+        root,
+        ["elevated", "issue", "--purpose", purpose, "--password-stdin"],
+        stdin_text=password + "\n",
+    )
+    assert result.code == 0, result.err
+    for line in result.out.splitlines():
+        if line.startswith("Elevated ticket issued"):
+            return line.rsplit(":", 1)[1].strip()
+    raise AssertionError("no elevated ticket: %r" % result.out)
+
+
+def login(root, password, user="admin"):
+    result = invoke(
+        root,
+        ["login", "--user", user, "--password-stdin"],
+        stdin_text=password + "\n",
+    )
+    return result
+
+
+def test_bootstrap_only_succeeds_once(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert password
+    assert (root / "data" / "accounts" / "accounts.json").is_file()
+
+    again = invoke(root, ["account", "bootstrap"])
+    assert again.code == 4
+    assert "already_initialized" in again.err
+    assert password not in again.err
+
+
+def test_login_wrong_password_then_success(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+
+    wrong = login(root, "definitely-not-the-password")
+    assert wrong.code == 3
+    assert "invalid_credentials" in wrong.err
+    assert not (root / "data" / "root" / "session.json").exists()
+
+    good = login(root, password)
+    assert good.code == 0, good.err
+    assert password not in good.out
+    session_path = root / "data" / "root" / "session.json"
+    session = json.loads(session_path.read_text(encoding="utf-8"))
+    assert session["username"] == "admin"
+    assert session["role"] == "owner"
+    assert session["token"]
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(session_path).st_mode) == 0o600
+
+
+def test_mailbox_put_requires_login_and_ls_after_login(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"goal": "smoke test"}), encoding="utf-8")
+
+    denied = invoke(
+        root,
+        ["mailbox", "put", "--module", "run", "--version", "1", "--file", str(plan)],
+    )
+    assert denied.code == 3
+    assert "not_logged_in" in denied.err
+    assert not any((root / "data" / "mailbox").glob("**/*.json"))
+
+    assert login(root, password).code == 0
+    submitted = invoke(
+        root,
+        [
+            "--json",
+            "mailbox",
+            "put",
+            "--module",
+            "run",
+            "--version",
+            "1",
+            "--file",
+            str(plan),
+        ],
+    )
+    assert submitted.code == 0, submitted.err
+    payload = json.loads(submitted.out)
+    plan_id = payload["plan_id"]
+    assert plan_id
+    assert payload["kind"] == "run"
+    assert payload["actor"]["account"] == "admin"
+    inbox = root / "data" / "mailbox" / "run" / "1" / "inbox"
+    envelopes = list(inbox.glob("*.json"))
+    assert envelopes
+    assert any(
+        json.loads(item.read_text(encoding="utf-8"))["plan_id"] == plan_id
+        for item in envelopes
+    )
+
+    listing = invoke(
+        root,
+        ["--json", "mailbox", "ls", "--module", "run", "--version", "1"],
+    )
+    assert listing.code == 0, listing.err
+    listed = json.loads(listing.out)
+    assert [item["plan_id"] for item in listed["plans"]] == [plan_id]
+    assert listed["plans"][0]["actor"]["account"] == "admin"
+    assert listed["state"] == "inbox"
+
+    human = invoke(root, ["mailbox", "ls", "--module", "run", "--version", "1"])
+    assert human.code == 0
+    assert plan_id in human.out
+
+
+def test_module_list_and_help(tmp_path):
+    root = tmp_path / "root"
+    listing = invoke(root, ["--json", "module", "list"])
+    assert listing.code == 0, listing.err
+    payload = json.loads(listing.out)
+    assert payload["modules"]
+    first = payload["modules"][0]
+    assert first["module"]
+    assert first["version"]
+
+    help_result = invoke(
+        root,
+        ["module", "help", first["module"], "--version", first["version"]],
+    )
+    assert help_result.code == 0, help_result.err
+    assert first["module"] in help_result.out
+
+    described = invoke(root, ["--json", "module", "describe", first["module"]])
+    assert described.code == 0, described.err
+    assert json.loads(described.out)["module"] == first["module"]
+
+    human = invoke(root, ["module", "list"])
+    assert human.code == 0
+    assert "MODULE" in human.out
+    assert first["module"] in human.out
+
+    missing = invoke(root, ["module", "help", "no-such-module-xyz"])
+    assert missing.code == 4
+    assert "module_unknown" in missing.err
+
+
+def test_root_mode_default_loopback_and_public_needs_confirmation(tmp_path):
+    root = tmp_path / "root"
+    default = invoke(root, ["--json", "root", "mode"])
+    assert default.code == 0, default.err
+    assert json.loads(default.out)["mode"] == "loopback"
+    assert not (root / "data" / "root" / "mode.json").exists()
+
+    refused = invoke(root, ["root", "mode", "public"])
+    assert refused.code == 2
+    assert "confirm" in refused.err.lower()
+    assert "firewall" in refused.err.lower()
+    assert not (root / "data" / "root" / "mode.json").exists()
+
+    enabled = invoke(
+        root, ["--json", "root", "mode", "public", "--confirm-external"]
+    )
+    assert enabled.code == 0, enabled.err
+    mode_path = root / "data" / "root" / "mode.json"
+    document = json.loads(mode_path.read_text(encoding="utf-8"))
+    assert document["mode"] == "public"
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(mode_path).st_mode) == 0o600
+
+    current = invoke(root, ["--json", "root", "mode"])
+    assert json.loads(current.out)["mode"] == "public"
+
+    back = invoke(root, ["root", "mode", "loopback"])
+    assert back.code == 0
+
+
+def test_remote_add_list_show_remove_and_connect(tmp_path):
+    root = tmp_path / "root"
+    added = invoke(
+        root,
+        [
+            "--json",
+            "remote",
+            "add",
+            "--name",
+            "prod",
+            "--channel",
+            "https",
+            "--account",
+            "admin",
+        ],
+    )
+    assert added.code == 0, added.err
+    profile = json.loads(added.out)
+    assert profile["name"] == "prod"
+    assert profile["channel"] == "https"
+    assert profile["root_id"] == ""
+    assert profile["account"] == "admin"
+
+    profiles_path = root / "data" / "root" / "remotes" / "prod.json"
+    document = json.loads(profiles_path.read_text(encoding="utf-8"))
+    assert document["account"] == "admin"
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(profiles_path).st_mode) == 0o600
+
+    listed = invoke(root, ["--json", "remote", "list"])
+    assert listed.code == 0, listed.err
+    assert [item["name"] for item in json.loads(listed.out)["profiles"]] == ["prod"]
+
+    shown = invoke(root, ["--json", "remote", "show", "--name", "prod"])
+    assert shown.code == 0, shown.err
+    assert json.loads(shown.out)["channel"] == "https"
+
+    connect = invoke(root, ["remote", "connect", "--name", "prod"])
+    assert connect.code == 5
+    assert "remote_unsupported_channel" in connect.err
+
+    removed = invoke(root, ["remote", "remove", "--name", "prod"])
+    assert removed.code == 0, removed.err
+    empty = invoke(root, ["--json", "remote", "list"])
+    assert json.loads(empty.out)["profiles"] == []
+    missing = invoke(root, ["remote", "show", "--name", "prod"])
+    assert missing.code == 4
+    assert "remote_unknown" in missing.err
+
+
+def test_remote_add_validates_channel_fields(tmp_path):
+    root = tmp_path / "root"
+
+    ssh_without_host = invoke(
+        root,
+        ["remote", "add", "--name", "a", "--channel", "ssh", "--account", "admin"],
+    )
+    assert ssh_without_host.code == 2
+    assert "invalid_host" in ssh_without_host.err
+
+    loopback_without_exec = invoke(
+        root,
+        ["remote", "add", "--name", "b", "--channel", "loopback", "--account", "admin"],
+    )
+    assert loopback_without_exec.code == 2
+    assert "invalid_exec" in loopback_without_exec.err
+
+    bad_name = invoke(
+        root,
+        [
+            "remote",
+            "add",
+            "--name",
+            "bad name",
+            "--channel",
+            "ssh",
+            "--ssh-host",
+            "example.test",
+            "--account",
+            "admin",
+        ],
+    )
+    assert bad_name.code == 2
+    assert "invalid_name" in bad_name.err
+
+
+def test_json_output_never_contains_password_or_token(tmp_path):
+    root = tmp_path / "root"
+    token_file = mint_token(root)
+    created = invoke(
+        root,
+        ["--json", "account", "bootstrap", "--token-file", str(token_file)],
+    )
+    assert created.code == 0, created.err
+    payload = json.loads(created.out)
+    assert payload["account"]["username"] == "admin"
+    assert "password" not in payload
+    password_line = [
+        line for line in created.err.splitlines() if "one-time password" in line.lower()
+    ]
+    assert password_line
+    password = password_line[0].rsplit(": ", 1)[1].strip()
+    assert password not in created.out
+
+    logged_in = invoke(
+        root,
+        ["--json", "login", "--user", "admin", "--password-stdin"],
+        stdin_text=password + "\n",
+    )
+    assert logged_in.code == 0, logged_in.err
+    assert json.loads(logged_in.out)["logged_in"] is True
+    assert "token" not in logged_in.out
+    assert password not in logged_in.out
+
+    profile = invoke(root, ["--json", "profile"])
+    assert profile.code == 0, profile.err
+    body = json.loads(profile.out)
+    assert body["username"] == "admin"
+    assert body["role"] == "owner"
+    assert "token" not in profile.out
+
+
+def test_profile_requires_login_and_logout_clears_session(tmp_path):
+    root = tmp_path / "root"
+    assert invoke(root, ["profile"]).code == 3
+
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+    assert invoke(root, ["profile"]).code == 0
+
+    logged_out = invoke(root, ["logout"])
+    assert logged_out.code == 0, logged_out.err
+    assert not (root / "data" / "root" / "session.json").exists()
+    assert invoke(root, ["profile"]).code == 3
+    assert invoke(root, ["logout"]).code == 3
+
+
+def test_account_lifecycle(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+
+    created = invoke(
+        root,
+        [
+            "--ticket",
+            issue_ticket(root, password, "account.create"),
+            "--json",
+            "account",
+            "create",
+            "bob",
+            "--role",
+            "user",
+        ],
+    )
+    assert created.code == 0, created.err
+    assert json.loads(created.out)["account"]["username"] == "bob"
+
+    listed = invoke(root, ["--json", "account", "list"])
+    names = [item["username"] for item in json.loads(listed.out)["accounts"]]
+    assert names == ["admin", "bob"]
+
+    disabled = invoke(
+        root,
+        [
+            "--ticket",
+            issue_ticket(root, password, "account.disable"),
+            "account",
+            "disable",
+            "bob",
+        ],
+    )
+    assert disabled.code == 0, disabled.err
+    assert "bob" in invoke(root, ["account", "list"]).out
+
+    enabled = invoke(
+        root,
+        [
+            "--ticket",
+            issue_ticket(root, password, "account.enable"),
+            "account",
+            "enable",
+            "bob",
+        ],
+    )
+    assert enabled.code == 0, enabled.err
+    deleted = invoke(
+        root,
+        [
+            "--ticket",
+            issue_ticket(root, password, "account.delete"),
+            "account",
+            "delete",
+            "bob",
+        ],
+    )
+    assert deleted.code == 0, deleted.err
+    after = [item["username"] for item in json.loads(invoke(root, ["--json", "account", "list"]).out)["accounts"]]
+    assert after == ["admin"]
+    missing = invoke(
+        root,
+        [
+            "--ticket",
+            issue_ticket(root, password, "account.delete"),
+            "account",
+            "delete",
+            "bob",
+        ],
+    )
+    assert missing.code == 4
+
+
+def test_account_password_change(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+
+    changed = invoke(
+        root,
+        ["account", "password"],
+        stdin_text="%s\nnew-password-123\nnew-password-123\n" % password,
+    )
+    assert changed.code == 0, changed.err
+    assert not (root / "data" / "root" / "session.json").exists()
+
+    assert login(root, password).code == 3
+    assert login(root, "new-password-123").code == 0
+
+
+def test_root_status_and_audit(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+    status = invoke(root, ["--json", "root", "status"])
+    assert status.code == 0, status.err
+    payload = json.loads(status.out)
+    assert payload["accounts"] == 1
+    assert payload["modules"] >= 1
+    assert payload["mode"] == "loopback"
+    assert payload["mailbox_backlog"] == 0
+
+    audit = invoke(root, ["--json", "root", "audit"])
+    assert audit.code == 0, audit.err
+    entries = json.loads(audit.out)["entries"]
+    assert entries
+    assert len(entries) <= root_cli.AUDIT_LIMIT
+    assert "password" not in audit.out.lower()
+
+
+def test_host_status_reports_a_stopped_host(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+    result = invoke(root, ["host", "status", "--json"])
+    assert result.code == 0, result.err
+    payload = json.loads(result.out)
+    assert payload["root"] == str(root)
+    assert payload["running"] is False
+    assert payload["state"] == "stopped"
+    assert payload["pending"] == []
+
+
+def test_host_run_once_drains_one_plan(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+    plan = {
+        "schema": "envelope/1",
+        "kind": "env-status",
+        "payload": {},
+    }
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    put = invoke(
+        root,
+        ["mailbox", "put", "--module", "env", "--version", "1", "--file", str(plan_file)],
+    )
+    assert put.code == 0, put.err
+    result = invoke(root, ["host", "run", "--once"])
+    assert result.code == 0, result.err
+    assert "executed 1 plan(s)" in result.out
+
+    # A one-shot run leaves a closed host record behind for ``host status``.
+    status = invoke(root, ["host", "status", "--json"])
+    assert status.code == 0, status.err
+    state = json.loads(status.out)
+    assert state["running"] is False
+    assert state["state"] == "stopped"
+    assert state["pid"]
+    assert state["started_at"]
+    assert state["finished_at"]
+    assert state["executed"] == 1
+
+
+def test_host_service_install_uses_the_service_manager(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from operon import host_service
+
+    monkeypatch.setattr(host_service, "current_platform", lambda: "windows")
+    calls = []
+
+    def fake_run(argv):
+        calls.append(list(argv))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(host_service, "_run", fake_run)
+
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+    result = invoke(
+        root,
+        [
+            "--ticket",
+            issue_ticket(root, password, "host.service"),
+            "host",
+            "service",
+            "install",
+        ],
+    )
+    assert result.code == 0, result.err
+    assert "host service installed" in result.out
+    assert calls and calls[0][0] == host_service._schtasks()
+
+
+def test_help_and_usage_errors(tmp_path):
+    root = tmp_path / "root"
+    help_result = invoke(root, ["help"])
+    assert help_result.code == 0
+    assert "account" in help_result.out
+    assert "mailbox" in help_result.out
+    assert "remote" in help_result.out
+
+    unknown = invoke(root, ["not-a-command"])
+    assert unknown.code == 4
+    assert "unknown_command" in unknown.err
+
+    no_args = invoke(root, [])
+    assert no_args.code == 2
+    assert "Operon root commands" in no_args.out
+
+
+def test_mailbox_put_rejects_non_object_and_bad_json(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+
+    array_plan = tmp_path / "array.json"
+    array_plan.write_text("[1, 2, 3]", encoding="utf-8")
+    rejected = invoke(
+        root,
+        ["mailbox", "put", "--module", "run", "--version", "1", "--file", str(array_plan)],
+    )
+    assert rejected.code == 2
+    assert "invalid_payload" in rejected.err
+
+    bad_plan = tmp_path / "bad.json"
+    bad_plan.write_text("{not json", encoding="utf-8")
+    malformed = invoke(
+        root,
+        ["mailbox", "put", "--module", "run", "--version", "1", "--file", str(bad_plan)],
+    )
+    assert malformed.code == 2
+    assert "invalid_payload" in malformed.err
+
+    missing = invoke(
+        root,
+        ["mailbox", "put", "--module", "run", "--version", "1", "--file", str(tmp_path / "nope.json")],
+    )
+    assert missing.code == 2
+    assert "invalid_file" in missing.err
+
+
+def test_global_options_may_appear_anywhere(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    result = invoke(
+        root,
+        ["login", "--user", "admin", "--password-stdin", "--json"],
+        stdin_text=password + "\n",
+    )
+    assert result.code == 0, result.err
+    assert json.loads(result.out)["logged_in"] is True
+
+
+
+def test_auth_aliases_mirror_the_top_level_session_commands(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    signed_in = invoke(
+        root,
+        ["auth", "login", "--user", "admin", "--password-stdin"],
+        stdin_text=password + "\n",
+    )
+    assert signed_in.code == 0, signed_in.err
+    profile = invoke(root, ["auth", "profile"])
+    assert profile.code == 0
+    assert "admin" in profile.out
+    assert password not in profile.out
+    assert invoke(root, ["auth", "logout"]).code == 0
+    assert invoke(root, ["auth", "profile"]).code == 3
+
+
+def test_elevated_ticket_requires_the_password_and_can_be_revoked(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+
+    wrong = invoke(
+        root,
+        ["elevated", "issue", "--password-stdin"],
+        stdin_text="not-the-password\n",
+    )
+    assert wrong.code == 3
+    assert "invalid_credentials" in wrong.err
+
+    issued = invoke(
+        root,
+        ["elevated", "issue", "--purpose", "account.create", "--password-stdin", "--json"],
+        stdin_text=password + "\n",
+    )
+    assert issued.code == 0, issued.err
+    payload = json.loads(issued.out)
+    assert payload["token"]
+    assert payload["token_id"]
+    assert payload["purpose"] == "account.create"
+
+    listed = invoke(root, ["elevated", "list"])
+    assert listed.code == 0
+    assert payload["token_id"] in listed.out
+
+    revoked = invoke(root, ["elevated", "revoke", payload["token_id"]])
+    assert revoked.code == 0, revoked.err
+    again = invoke(root, ["elevated", "revoke", payload["token_id"]])
+    assert again.code == 0  # idempotent revoke
+
+    unknown = invoke(root, ["elevated", "revoke", "no-such-ticket"])
+    assert unknown.code == 4
+    assert "token_unknown" in unknown.err
+
+
+def test_mcp_token_issue_list_and_revoke(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+
+    issued = invoke(root, ["mcp-token", "issue", "--account", "admin", "--days", "7", "--json"])
+    assert issued.code == 0, issued.err
+    payload = json.loads(issued.out)
+    assert payload["key"].startswith("mcp.")
+    assert payload["account"] == "admin"
+    key_id = payload["key_id"]
+
+    listed = invoke(root, ["mcp-token", "list", "--json"])
+    assert listed.code == 0
+    assert key_id in listed.out
+
+    assert invoke(root, ["mcp-token", "revoke", key_id]).code == 0
+    active = invoke(root, ["mcp-token", "list", "--json"])
+    assert key_id not in active.out
+    everything = invoke(root, ["mcp-token", "list", "--all", "--json"])
+    assert key_id in everything.out
+
+
+def test_mcp_token_issue_without_session_is_denied(tmp_path):
+    root = tmp_path / "root"
+    bootstrap(root)
+    denied = invoke(root, ["mcp-token", "issue", "--account", "admin"])
+    assert denied.code == 3
+    assert "not_logged_in" in denied.err
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_version_reports_product_identity(tmp_path):
+    result = invoke(tmp_path, ["version", "--json"])
+    assert result.code == 0, result.err
+    payload = json.loads(result.out)
+    assert payload["product"] == "0.0.0"
+    assert isinstance(payload["build"], int)
+    assert payload["data_schema"] == "data/1"
+    assert len(payload["protocols"]) == 18
+    assert set(payload["protocols"].values()) == {1}
+    marker = json.loads((tmp_path / "data" / "root" / "root.json").read_text(encoding="utf-8"))
+    assert marker["schema"] == "data/1"
+
+
+def test_unknown_data_schema_is_refused(tmp_path):
+    marker = tmp_path / "data" / "root" / "root.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"schema": "data/99", "build": 1}), encoding="utf-8")
+    result = invoke(tmp_path, ["root", "status"])
+    assert result.code == 4
+    assert "data_schema_unsupported" in result.err

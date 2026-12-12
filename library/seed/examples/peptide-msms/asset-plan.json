@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:peptide-msms"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "5aab27ff61b3ef217cc32aa4a01b391a6a28c26da03998fa5d51b7511e86fa7b",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

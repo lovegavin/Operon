@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "noncoding-rna-editing",
+  "title": "Non-coding RNA and RNA editing",
+  "description": "Back-splice circRNA detection and A-to-G/T-to-C RNA editing candidate scoring from junctions, variants and sequences.",
+  "tags": [],
+  "version": 1,
+  "source": "route:noncoding_rna_editing",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "7b790c6401325dd5b82df30f4687d941f50a12687600a1994bf3fbedcb1a8d96",
+  "plan_id": "f86470a533341ed57e8d5a7ece14f35aad7ce4959372379042bf73fc16b7c91a",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 4,
+  "node_count": 9,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

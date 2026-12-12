@@ -28,12 +28,11 @@ def mount_library(app, service):
                 version = raw_version.strip()
             upload = form.get("file")
             if not isinstance(upload, UploadFile):
-                raise HTTPException(422, f"请选择要导入的{label} ZIP 文件。")
+                raise HTTPException(422, f"请选择要导入的{label} .whl 文件。")
             filename = Path(upload.filename or "").name
             if (not filename or filename != (upload.filename or "")
-                    or any(c in filename for c in BAD_NAME)
-                    or not filename.lower().endswith(".zip")):
-                raise HTTPException(422, f"请选择有效的{label} ZIP 文件。")
+                    or any(c in filename for c in BAD_NAME)):
+                raise HTTPException(422, f"请选择有效的{label}文件。")
             temporary = service.plugins.directory / "incoming" / key
             try:
                 temporary.mkdir(parents=True)
@@ -61,7 +60,7 @@ def mount_library(app, service):
                 raise HTTPException(422, "请求不是有效的 JSON。") from exc
             raw = payload.get("path") if isinstance(payload, dict) else None
             if not isinstance(raw, str) or not raw.strip():
-                raise HTTPException(422, "请提供 ZIP 文件路径。")
+                raise HTTPException(422, "请提供 .whl 文件路径。")
             source = Path(raw).expanduser()
             if not source.is_file():
                 raise HTTPException(404, f"文件不存在：{source}")
@@ -73,7 +72,7 @@ def mount_library(app, service):
                 version = raw_version.strip()
             return source, None, name, version
         raise HTTPException(
-            415, '请使用 multipart/form-data 上传文件，或发送 {"path": "..."} 的 JSON 请求。'
+            415, '请使用 multipart/form-data 上传 .whl 文件，或发送 {"path": "..."} 的 JSON 请求。'
         )
 
     @app.get("/api/libraries")
@@ -81,18 +80,28 @@ def mount_library(app, service):
         from operon.library_install import libraries_view
         return await asyncio.to_thread(libraries_view, service.plugins)
 
+    package_jobs = getattr(app.state, "library_package_jobs", None)
+    if package_jobs is None:
+        package_jobs = {}
+        app.state.library_package_jobs = package_jobs
+
     @app.post("/api/libraries/install")
+    @app.post("/api/v1/libraries/install")
     async def install_library_route(request: Request):
-        return JSONResponse(status_code=410, content={"error": {
-            "code": "library_zip_removed",
-            "message": "整库 ZIP 包已移除；请使用 provider wheel（.whl）。"}})
-        from operon.library_install import LegacyLibrary, LibraryConflict, install_library
+        from operon.library_install import (
+            LegacyLibrary, LibraryConflict, LibraryFormatError, install_library,
+        )
         path, temporary, name, version = await receive(request, "算子库")
         try:
             try:
                 result = await asyncio.to_thread(
                     install_library, service.plugins, path, name=name, version=version
                 )
+            except LibraryFormatError as exc:
+                return JSONResponse(status_code=422, content={"error": {
+                    "code": exc.code,
+                    "message": str(exc),
+                }})
             except LegacyLibrary as exc:
                 raise HTTPException(400, str(exc)) from exc
             except LibraryConflict as exc:
@@ -108,6 +117,71 @@ def mount_library(app, service):
         finally:
             if temporary is not None:
                 shutil.rmtree(temporary, ignore_errors=True)
+
+    @app.post("/api/v1/libraries/package")
+    async def package_library_route(request: Request):
+        """Package a library root or one operator into an Operon wheel (v1).
+
+        The builder is synchronous; the route still returns a job envelope so
+        the UI can poll the same shape a future worker-backed implementation
+        will expose.
+        """
+        from operon.library_wheel import LibraryWheelError, build_library_wheel
+
+        try:
+            payload = await request.json()
+        except ValueError as exc:
+            raise HTTPException(422, "请求不是有效的 JSON。") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(422, "请求 JSON 必须是对象。")
+        raw_source = payload.get("source")
+        if not isinstance(raw_source, str) or not raw_source.strip():
+            raise HTTPException(422, "请提供算子库或算子源路径 source。")
+        source = Path(raw_source).expanduser()
+        operator = payload.get("operator")
+        if operator is not None and (not isinstance(operator, str) or not operator.strip()):
+            raise HTTPException(422, "operator 必须是非空字符串。")
+        name = payload.get("name")
+        version = payload.get("version")
+        if name is not None and (not isinstance(name, str) or not name.strip()):
+            raise HTTPException(422, "name 必须是非空字符串。")
+        if version is not None and (not isinstance(version, str) or not version.strip()):
+            raise HTTPException(422, "version 必须是非空字符串。")
+        raw_output = payload.get("output_dir")
+        if raw_output is not None and (not isinstance(raw_output, str) or not raw_output.strip()):
+            raise HTTPException(422, "output_dir 必须是非空字符串。")
+        output = Path(raw_output).expanduser() if raw_output else (
+            Path(service.plugins.directory) / "packages"
+        )
+        job = {"id": uuid.uuid4().hex, "status": "running", "source": str(source),
+               "operator": operator, "output_dir": str(output)}
+        package_jobs[job["id"]] = job
+        try:
+            result = await asyncio.to_thread(
+                build_library_wheel, source, output,
+                name=(name.strip() if isinstance(name, str) else source.name),
+                version=(version.strip() if isinstance(version, str) else "1.0.0"),
+                operator=(operator.strip() if isinstance(operator, str) else None),
+            )
+        except LibraryWheelError as exc:
+            job.update(status="failed", error={"code": exc.code, "message": str(exc)})
+            return JSONResponse(status_code=422, content=job)
+        except OSError as exc:
+            job.update(status="failed", error={"code": "library_wheel_io", "message": str(exc)})
+            return JSONResponse(status_code=422, content=job)
+        job.update(status="succeeded", result=result,
+                   wheel=result["path"], sha256=result["sha256"], size=result["size"])
+        return JSONResponse(status_code=202, content=job)
+
+    @app.get("/api/v1/libraries/package/jobs/{job_id}")
+    async def package_library_job_route(job_id: str):
+        job = package_jobs.get(job_id)
+        if job is None:
+            return JSONResponse(status_code=404, content={"error": {
+                "code": "package_job_missing",
+                "message": f"Unknown packaging job: {job_id}",
+            }})
+        return job
 
     @app.delete("/api/libraries/{name}")
     async def remove_library_route(name: str):

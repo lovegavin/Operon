@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -39,6 +40,10 @@ class ConnectionProfile(StrictModel):
     managed_root: str = ''
     mode: str = Field(default='exec', pattern='^(exec|shell)$')
     menu_choice: str = Field(default='', pattern='^([0-9]{1,4})?$')
+    # Informational only.  A profile may name the local gateway: there is no
+    # self-connection rejection anywhere in save or connect.
+    role: str = Field(default='client', pattern='^(client|peer)$')
+    peer: bool = False
 
     @field_validator('username', 'key_path', 'python', 'app_dir', 'workspace', 'managed_root')
     @classmethod
@@ -52,6 +57,22 @@ class ConnectionProfile(StrictModel):
     def absolute_server_path(cls, value):
         if value and (not PurePosixPath(value).is_absolute() or '..' in PurePosixPath(value).parts):
             raise ValueError('Use an absolute Linux server path')
+        return value
+
+    @model_validator(mode='before')
+    @classmethod
+    def peer_role_alias(cls, value):
+        """Accept ``peer=true`` as shorthand for ``role=peer``."""
+        if isinstance(value, dict):
+            data = dict(value)
+            peer = data.get('peer')
+            if isinstance(peer, str):
+                peer = peer.strip().lower() in {'1', 'true', 'yes', 'on'}
+            if peer is True and not data.get('role'):
+                data['role'] = 'peer'
+            if data.get('role') == 'peer':
+                data['peer'] = True
+            return data
         return value
 
     @model_validator(mode='after')

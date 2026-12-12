@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:rna-structure-compare"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "c856a1f12f3c942ecd1daa166ec9c7cbd424b2ef78d74b21f1fa17a6cbab2473",
+  "created_at": "2026-12-11T03:03:58+00:00"
+}

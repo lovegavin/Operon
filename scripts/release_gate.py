@@ -129,6 +129,23 @@ def run_protocol_guards(root: Path) -> None:
             raise SystemExit(f"{name} failed; refusing to gate artifacts")
 
 
+def preflight(python: str) -> None:
+    """Cheap whole-repo gate: compile every module, then collect every test.
+
+    This catches syntax errors and broken imports/collection that would
+    otherwise only surface after packaging (audit P0-3).
+    """
+
+    steps = [
+        ("compileall", [python, "-m", "compileall", "-q", "operon", "src", "scripts"]),
+        ("collect_only", [python, "-m", "pytest", "--collect-only", "-q", "tests"]),
+    ]
+    for name, command in steps:
+        completed = subprocess.run(command, cwd=str(ROOT))
+        if completed.returncode != 0:
+            raise SystemExit(f"preflight {name} failed (exit {completed.returncode}): {' '.join(command)}")
+
+
 def main() -> int:
     run_protocol_guards(ROOT)
     parser = argparse.ArgumentParser()
@@ -146,7 +163,15 @@ def main() -> int:
     parser.add_argument("--core-python", type=Path,
                         help="existing core environment python.exe; recorded as a documented test override instead of downloading")
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--skip-preflight", action="store_true",
+                        help="skip compileall + pytest --collect-only (release artifacts already covered them)")
+    parser.add_argument("--preflight-only", action="store_true",
+                        help="run only the whole-repo compile/collect gate and exit")
     args = parser.parse_args()
+    if not args.skip_preflight:
+        preflight(str(args.core_python or sys.executable))
+    if args.preflight_only:
+        return 0
     expected = args.version or read_pyproject_version(ROOT)
     packaged = read_package_version(ROOT)
     if expected != packaged:

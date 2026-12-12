@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "survival",
+  "title": "survival_demo",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:survival",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "4fa9d93ed2c2af6cf348c71dedc4e11d3f94cd5aa7d02eae359de9f29afdf083",
+  "plan_id": "0d6accdbf761c36f6648736cc21919641ee7dc74f4e9c8514739e2f488b30290",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:59+00:00",
+  "operator_count": 5,
+  "node_count": 6,
+  "edge_count": 5,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "hic-bam",
+  "title": "Hi-C from BAM",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:hic_bam",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "bd316f7d95d7e7650093e0a8e589c2bafee99a59339e9e9151b998d30d81126b",
+  "plan_id": "3fbd43e1721ab1581281046863372dfa5cf10109155bc114005c1a8fb9491ad8",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 4,
+  "node_count": 6,
+  "edge_count": 5,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-hic",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

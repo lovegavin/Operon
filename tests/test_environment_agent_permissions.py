@@ -172,7 +172,7 @@ def test_environments_tools_are_read_only_until_prepare_is_requested(environment
         'root': '/tmp/environments', 'manifest': {'path': '/tmp/library/operon/environments.json', 'present': True},
         'environments': {'openmm81': {'status': 'missing', 'used_by': ['structure_openmm_energy']}}})
     monkeypatch.setattr(application, 'start_isolated_environments',
-                        lambda names=None, graph=None: prepared.append(names) or [{'name': name} for name in (names or [])])
+                        lambda names=None, graph=None, dependencies=False: prepared.append(names) or [{'name': name} for name in (names or [])])
     with TestClient(app, base_url='http://127.0.0.1') as http:
         class HTTPClient:
             def request(self, path, payload=None):

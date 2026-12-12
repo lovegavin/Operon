@@ -1,0 +1,65 @@
+{
+  "schema": "operon.module/1",
+  "id": "library-installer",
+  "version": "1",
+  "protocol": 1,
+  "summary": "Install, list and uninstall operator libraries.",
+  "commands": [
+    {
+      "name": "install",
+      "summary": "Install a library product.",
+      "kind": "library-install",
+      "args": [
+        {
+          "name": "replace",
+          "flag": "--replace",
+          "required": false,
+          "type": "boolean",
+          "help": "Replace an existing installation."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true
+    },
+    {
+      "name": "list",
+      "summary": "List installed libraries.",
+      "kind": "library-query",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "required": false,
+          "type": "boolean",
+          "help": "Emit JSON."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "uninstall",
+      "summary": "Uninstall a library.",
+      "kind": "library-uninstall",
+      "args": [
+        {
+          "name": "name",
+          "flag": "--name",
+          "required": true,
+          "type": "string",
+          "help": "Library name."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "required": true,
+          "type": "string",
+          "help": "Library version."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    }
+  ],
+  "ui": "ui.json"
+}

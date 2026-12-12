@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:gm12878-interval-annotation"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "d121cee71ef2ff5ac0dc6648350f1c5ddef1a0c31aaed153d80984a8237ed854",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

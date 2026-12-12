@@ -1,14 +1,22 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "ligand_pdbqt_prepare",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "vina",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 4089576,
+          "type": "http",
+          "url": "https://github.com/ccsb-scripps/AutoDock-Vina/releases/download/v1.2.5/vina_1.2.5_linux_x86_64"
+        }
+      ],
+      "unpack": "none",
+      "version": "aed76f4a5102"
+    }
+  ],
   "environment": {
     "name": "core",
     "python": "3.11",
@@ -56,6 +64,13 @@
     ],
     "weights": []
   },
-  "plan_id": "6a59068d2ac1b13cb79e9cece8f157ae1a7b62f0ba1134a71e02db6ede8bcf8c",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "03c6a25b309e9c549ef0926f2d5366db1d15a63aed05ca5b2af23dec879bd271",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "ligand_pdbqt_prepare",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

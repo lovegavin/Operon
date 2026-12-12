@@ -169,6 +169,7 @@
 | 里程碑 | 必须通过的用例组 | 附加 |
 | --- | --- | --- |
 | M0 | 冻结门禁：`check_protocol_status.py` PASS | 五份协议 + 设计摘要一致 |
+| 全仓 | `scripts/release_gate.py` 预检：`python -m compileall -q operon src scripts` + `python -m pytest --collect-only -q tests` | 语法或收集错误在跑任何用例前即失败（2026-12-11 新增，`--skip-preflight` 可临时跳过） |
 | M1 | 资产/环境/安全（gc、index、materialize、env_*、bridge、local_boundary） | CF-2/5/8/9/10/11/12/18/19(资产半)/21/22 |
 | M2 | 胶囊/回执/环境（capsule_*、receipt_* 的构建侧、env_generation*） | CF-1/4/13 |
 | M2.5 | 树/注册表/卸载/Windows | TC-DSK-072/075/076、F1/F2/F2b/F3/F5 |

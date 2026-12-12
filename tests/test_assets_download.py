@@ -1,4 +1,4 @@
-"""Asset download: allowlist, staged part files, digest/size verification."""
+"""Asset download: allowlist, redirects, resumable part files, digests."""
 
 from __future__ import annotations
 
@@ -47,14 +47,14 @@ def _entry(**overrides):
 
 
 def test_download_verifies_and_installs(tmp_path):
-    downloader = Downloader(opener=lambda url: FakeResponse())
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse())
     target = downloader.download(_entry(), tmp_path / "tool.zip", manifest=MANIFEST)
     assert target.read_bytes() == PAYLOAD
     assert not target.with_name("tool.zip.part").exists()
 
 
 def test_digest_mismatch_leaves_no_file(tmp_path):
-    downloader = Downloader(opener=lambda url: FakeResponse(payload=b"tampered"))
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse(payload=b"tampered"))
     with pytest.raises(AssetError) as error:
         downloader.download(_entry(), tmp_path / "tool.zip", manifest=MANIFEST)
     assert error.value.code == "asset_signature_invalid"
@@ -63,7 +63,7 @@ def test_digest_mismatch_leaves_no_file(tmp_path):
 
 
 def test_host_not_allowlisted(tmp_path):
-    downloader = Downloader(opener=lambda url: FakeResponse())
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse())
     with pytest.raises(AssetError) as error:
         downloader.download(
             _entry(urls=[{"url": "https://evil.example.invalid/tool.zip", "sha256": DIGEST, "size": len(PAYLOAD)}]),
@@ -73,32 +73,50 @@ def test_host_not_allowlisted(tmp_path):
     assert error.value.code == "asset_url_rejected"
 
 
-def test_redirects_and_http_errors_are_rejected(tmp_path):
-    downloader = Downloader(opener=lambda url: FakeResponse(status=302, headers={"location": "https://elsewhere"}))
+def test_redirects_followed_and_http_errors_are_rejected(tmp_path):
+    seen = []
+
+    def opener(url, headers=None):
+        seen.append(url)
+        if url == URL:
+            return FakeResponse(status=302, headers={"location": "https://cdn.example.invalid/tool.zip"})
+        return FakeResponse()
+
+    downloader = Downloader(opener=opener)
+    target = downloader.download(_entry(), tmp_path / "tool.zip", manifest=MANIFEST)
+    assert target.read_bytes() == PAYLOAD
+    assert seen == [URL, "https://cdn.example.invalid/tool.zip"]
+
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse(status=302, headers={"location": "http://elsewhere"}))
     with pytest.raises(AssetError) as error:
         downloader.download(_entry(), tmp_path / "tool.zip", manifest=MANIFEST)
     assert error.value.code == "asset_url_rejected"
 
-    downloader = Downloader(opener=lambda url: FakeResponse(status=503))
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse(status=302, headers={"location": URL}))
+    with pytest.raises(AssetError) as error:
+        downloader.download(_entry(), tmp_path / "tool.zip", manifest=MANIFEST)
+    assert error.value.code == "asset_unreachable"
+
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse(status=503))
     with pytest.raises(AssetError) as error:
         downloader.download(_entry(), tmp_path / "tool.zip", manifest=MANIFEST)
     assert error.value.code == "asset_unreachable"
 
 
 def test_size_mismatch_and_cap(tmp_path):
-    downloader = Downloader(opener=lambda url: FakeResponse(payload=PAYLOAD[:10]))
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse(payload=PAYLOAD[:10]))
     with pytest.raises(AssetError) as error:
         downloader.download(_entry(), tmp_path / "tool.zip", manifest=MANIFEST)
     assert error.value.code == "asset_signature_invalid"
 
-    downloader = Downloader(opener=lambda url: FakeResponse(), max_bytes=5)
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse(), max_bytes=5)
     with pytest.raises(AssetError) as error:
         downloader.download(_entry(), tmp_path / "tool.zip", manifest=MANIFEST)
     assert error.value.code == "asset_quota_exceeded"
 
 
 def test_https_required(tmp_path):
-    downloader = Downloader(opener=lambda url: FakeResponse())
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse())
     with pytest.raises(AssetError) as error:
         downloader.download(
             _entry(urls=[{"url": "http://mirror.example.invalid/x", "sha256": DIGEST, "size": len(PAYLOAD)}]),
@@ -106,3 +124,74 @@ def test_https_required(tmp_path):
             manifest=MANIFEST,
         )
     assert error.value.code in {"asset_url_rejected", "asset_unreachable"}
+
+
+def test_download_supports_httpx_style_iter_bytes(tmp_path):
+    payload = b"streamed-bytes"
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def iter_bytes(self, chunk):
+            yield payload
+
+        def close(self):
+            pass
+
+    entry = {
+        "id": "streamed",
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "size": len(payload),
+        "urls": [{"url": "https://example.invalid/streamed.bin"}],
+    }
+    downloader = Downloader(opener=lambda url, headers=None: Response())
+    target = downloader.download(entry, tmp_path / "streamed.bin")
+    assert target.read_bytes() == payload
+
+
+def test_download_resumes_partial_file(tmp_path):
+    target = tmp_path / "tool.zip"
+    part = tmp_path / "tool.zip.part"
+    part.write_bytes(PAYLOAD[:10])
+    seen = {}
+
+    def opener(url, headers=None):
+        seen["headers"] = dict(headers or {})
+        return FakeResponse(
+            payload=PAYLOAD[10:],
+            status=206,
+            headers={"content-range": f"bytes 10-{len(PAYLOAD) - 1}/{len(PAYLOAD)}"},
+        )
+
+    downloader = Downloader(opener=opener)
+    result = downloader.download(_entry(), target, manifest=MANIFEST)
+    assert seen["headers"] == {"Range": "bytes=10-"}
+    assert result.read_bytes() == PAYLOAD
+    assert not part.exists()
+
+
+def test_download_keeps_part_on_transport_failure(tmp_path):
+    part = tmp_path / "tool.zip.part"
+    part.write_bytes(PAYLOAD[:10])
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse(status=503), retries=0)
+    with pytest.raises(AssetError):
+        downloader.download(_entry(), tmp_path / "tool.zip", manifest=MANIFEST)
+    assert part.read_bytes() == PAYLOAD[:10]
+
+
+def test_probe_reports_reachability_without_download(tmp_path):
+    downloader = Downloader(
+        opener=lambda url, headers=None: FakeResponse(
+            payload=b"",
+            status=200,
+            headers={"content-length": str(len(PAYLOAD)), "accept-ranges": "bytes"},
+        )
+    )
+    result = downloader.probe(URL, MANIFEST)
+    assert result["reachable"] is True
+    assert result["status"] == 200
+    assert result["content_length"] == len(PAYLOAD)
+    assert result["accept_ranges"] == "bytes"
+    assert result["method"] == "HEAD"
+    assert not (tmp_path / "tool.zip").exists()

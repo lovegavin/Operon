@@ -1,0 +1,299 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Bootstrap support for an SSU rRNA phylogeny",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/phylo_bootstrap_support",
+    "nodes": [
+      {
+        "id": "alignment",
+        "kind": "source",
+        "title": "alignment",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/ssu_aligned.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "phylo_distance_matrix_1",
+        "kind": "operator",
+        "operator": "phylo_distance_matrix",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Phylogenetic distance matrix",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "model": "jc69",
+          "deletion": "complete",
+          "taxon_dim": "taxon",
+          "output": "distance_matrix"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "phylo_neighbor_joining_2",
+        "kind": "operator",
+        "operator": "phylo_neighbor_joining",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Neighbour-joining tree",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "taxon_dim": "taxon",
+          "taxon_b_dim": "taxon_b",
+          "node_dim": "node",
+          "field_dim": "field",
+          "output": "tree"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "phylo_bootstrap_3",
+        "kind": "operator",
+        "operator": "phylo_bootstrap",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "phylo_bootstrap",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "node_dim": "node",
+          "field_dim": "field",
+          "split_dim": "split",
+          "statistic_dim": "statistic",
+          "resamples": 100,
+          "seed": 0,
+          "output": "bootstrap"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "phylo_bootstrap",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "phylo_support_summary_5",
+        "kind": "operator",
+        "operator": "phylo_support_summary",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "phylo_support_summary",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "node_dim": "node",
+          "field_dim": "field",
+          "split_dim": "split",
+          "statistic_dim": "statistic",
+          "support_field": "support",
+          "threshold": 0.5,
+          "output": "summary"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "phylo_support_summary",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_2"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "phylo_support_filter_7",
+        "kind": "operator",
+        "operator": "phylo_support_filter",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "phylo_support_filter",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "node_dim": "node",
+          "field_dim": "field",
+          "split_dim": "split",
+          "statistic_dim": "statistic",
+          "support_field": "support",
+          "min_support": 0.5,
+          "output": "supported_tree"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_8",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "newick",
+          "filename": "phylo_supported",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "alignment",
+        "target": "phylo_distance_matrix_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "phylo_distance_matrix_1",
+        "target": "phylo_neighbor_joining_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "alignment",
+        "target": "phylo_bootstrap_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "phylo_bootstrap_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "phylo_bootstrap_3",
+        "target": "phylo_support_summary_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "phylo_support_summary_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "phylo_neighbor_joining_2",
+        "target": "phylo_support_filter_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "phylo_bootstrap_3",
+        "target": "phylo_support_filter_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_9",
+        "source": "phylo_support_filter_7",
+        "target": "export_results_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "8720400cb0f8a4a1cc10aa66eacfadd5b5911e486e1e50c520ef8d498ceaa2ea"
+}

@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "variant-annotation",
+  "title": "Variant consequence annotation on 1000 Genomes chr22",
+  "description": "| Role | File | Size (B) | SHA-256 | | --- | --- | ---: | --- | | Variants | `subset.vcf` | 10,350,044 | `88e6d3337c6e60ef0cce65ebe8852cda8e0b64c6186ba206a5bb9828f6672716` | | Annotation | `gencode19_22.csq.gff` | 26,601,604 | `0df1955a627990254262c21e91f61d30b1720203257108409604dce8d6020f29` | | Reference | `chr22_1000g.fa` | 52,330,662 | `51c376f6c0b898b23bc067f53d93ca801beabfb1d846898372837d37d5578829` |",
+  "tags": [],
+  "version": 1,
+  "source": "route:variant_annotation",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "256119df05d755dbc43f7c3ff7e2bb9f634078fc2d28dadfc53e90159951bb8a",
+  "plan_id": "839e1539c586bc01d5d36416eb6d7210ea6978aecc86502d0f400b638a0dbd3a",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:59+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "schema": "operon.example/1",
+  "id": "multi-omics",
+  "title": "multi_omics",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:multi_omics",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "6fba777f6425a02a42658b0f0e1b07f7e3950ba1cee5d628d5f962608131a416",
+  "plan_id": "894b1a7721b467664043a754e691f149352b389988737bc6ab7a972630a3842f",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 8,
+  "node_count": 16,
+  "edge_count": 15,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-microbiome",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "msa-analysis",
+  "title": "Multiple sequence alignment statistics (Pfam kinase and Rfam SSU)",
+  "description": "Four operators that summarise and clean a multiple sequence alignment without calling an external aligner: `msa_column_stats`, `msa_consensus`, `msa_identity_matrix` and `msa_trim`.",
+  "tags": [],
+  "version": 1,
+  "source": "route:msa_analysis",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "409689dfef89c9bd97b727accf6e00a641ba097a648614fe7b7a97886fb8a2f1",
+  "plan_id": "fc59908085e2a860b234de6cb58aad3e451be94ab24ebcd9f15a1f418cb90ae6",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 5,
+  "node_count": 14,
+  "edge_count": 12,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

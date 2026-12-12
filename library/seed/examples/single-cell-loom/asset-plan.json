@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:single-cell-loom"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "261801ab711098937fa1f3cab0aaef8f9b4b0de0fe4514a58fa26a89336eadcd",
+  "created_at": "2026-12-11T03:03:58+00:00"
+}

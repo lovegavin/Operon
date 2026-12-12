@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:liftover-intervals"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "0396d2618177220ff2f496c60e7dae03d54102e9e5618532a32e7cc06c77f2d7",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

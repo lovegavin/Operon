@@ -139,8 +139,11 @@ def test_publish_list_load_remove_roundtrip(tmp_path):
     plan = build_plan_from_lock(_lock(manifest), manifest)
 
     path = publish_plan(tmp_path, plan)
-    assert path == plan_path(tmp_path, plan["plan_id"])
-    assert load_plan(path) == plan
+    assert path == tmp_path / "asset-plans" / f"manual-plan-{plan['plan_id'][:16]}.json"
+    loaded = load_plan(path)
+    assert loaded["plan_id"] == plan["plan_id"]
+    assert loaded["origin"]["kind"] == "manual"
+    assert loaded["origin"]["name"] == "plan"
     if os.name == "posix":
         assert stat.S_IMODE(path.stat().st_mode) == 0o444
     assert [item["plan_id"] for item in list_plans(tmp_path)] == [plan["plan_id"]]
@@ -473,3 +476,94 @@ def test_host_platform_returns_only_manifest_tags(monkeypatch):
         plan_module._host_platform()
     assert caught.value.code == "asset_platform_unsupported"
     assert set(plan_module.MANIFEST_PLATFORMS) == {"win-x64", "linux-x64", "darwin-arm64"}
+
+
+def test_verification_report_degrades_unregistered_hash():
+    from operon.assets.plan import verification_report
+
+    plan = _author_plan()  # single entry "weights-a", hash present
+    plan["entries"][0]["sha256"] = "a" * 64
+    unlisted = dict(plan["entries"][0])
+    unlisted["id"] = "weights-b"
+    unlisted.pop("sha256")
+    plan["entries"].append(unlisted)
+
+    report = verification_report(plan, registry={"weights-a": "b" * 64})
+    states = {item["id"]: item["state"] for item in report["entries"]}
+    assert states == {"weights-a": "unregistered", "weights-b": "unverified"}
+    assert report["requires_confirmation"] is True
+
+
+def test_verification_report_ready_when_registry_matches():
+    from operon.assets.plan import verification_report
+
+    digest = "c" * 64
+    plan = _author_plan(digest=digest)
+    report = verification_report(plan, registry={"weights-a": digest})
+    assert report["status"] == "ready"
+    assert report["requires_confirmation"] is False
+
+
+def test_sources_read_legacy_type_alias_and_write_kind():
+    from operon.assets.plan import build_operator_plan
+
+    base = dict(_author_plan()["entries"][0])
+    base["sources"] = [{"type": "http", "url": "https://example.invalid/a.zip", "sha256": "d" * 64}]
+    plan = build_operator_plan("pkg.demo", [base])
+    source = plan["entries"][0]["sources"][0]
+    assert source["kind"] == "http"
+    assert "type" not in source
+
+    base = dict(_author_plan()["entries"][0])
+    base["sources"] = [{"kind": "local", "path": "/data/weights.bin", "sha256": "d" * 64}]
+    plan = build_operator_plan("pkg.demo", [base])
+    source = plan["entries"][0]["sources"][0]
+    assert source["kind"] == "local"
+    assert source["mode"] == "link"
+
+
+def test_sources_kind_and_type_must_agree_and_mode_is_checked():
+    from operon.assets.plan import AssetError, build_operator_plan
+
+    base = dict(_author_plan()["entries"][0])
+    base["sources"] = [
+        {"kind": "http", "type": "local", "url": "https://example.invalid/a.zip", "sha256": "d" * 64}
+    ]
+    with pytest.raises(AssetError) as conflict:
+        build_operator_plan("pkg.demo", [base])
+    assert conflict.value.code == "asset_schema_invalid"
+
+    base = dict(_author_plan()["entries"][0])
+    base["sources"] = [
+        {"kind": "local", "path": "/data/weights.bin", "mode": "magic", "sha256": "d" * 64}
+    ]
+    with pytest.raises(AssetError) as bad_mode:
+        build_operator_plan("pkg.demo", [base])
+    assert bad_mode.value.code == "asset_schema_invalid"
+
+
+def test_operator_plan_allows_unresolved_sha_and_size(tmp_path):
+    from operon.assets.install import install_plan
+    from operon.assets.plan import build_operator_plan, verification_report
+
+    entry = {
+        "id": "weights.demo", "version": "1", "kind": "resource",
+        "platform": "linux-x64", "unpack": "none",
+        "sources": [{"kind": "http", "url": "https://example.invalid/demo.zip"}],
+    }
+    first = build_operator_plan("pkg.demo", [entry], created_at="2026-12-11T00:00:00Z")
+    second = build_operator_plan("pkg.demo", [entry], created_at="2026-12-11T00:00:00Z")
+    assert first["plan_id"] == second["plan_id"]
+    assert first["entries"][0]["sha256"] is None
+    assert first["entries"][0]["size"] == 0
+    assert first["bytes_total"] == 0
+
+    report = verification_report(first)
+    assert report["status"] == "unverified"
+    assert report["requires_confirmation"] is True
+    assert report["counts"]["unverified"] == 1
+
+    dry = install_plan(first, tmp_path, dry_run=True)
+    assert dry["network_downloads"] == 1
+    assert dry["entries"][0]["action"] == "download"
+    assert dry["entries"][0]["available"] is True

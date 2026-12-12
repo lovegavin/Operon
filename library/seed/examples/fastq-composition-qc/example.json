@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "fastq-composition-qc",
+  "title": "FASTQ composition QC: duplication, over-representation and GC",
+  "description": "Real-data route for the FASTQ composition operators. Input is the first 200,000 read pairs of ENA run SRR001666 (Illumina 36 bp), the same subset used by the read-preprocessing route.",
+  "tags": [],
+  "version": 1,
+  "source": "route:fastq_composition_qc",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "70bf56ecc1199be9291081752c14b1d6e258e0ef285f2776369da081298cbafa",
+  "plan_id": "fcfcbc8d18a1a9ce80e147e78298781bebda40388875b7442d0557f2fad4c4d6",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

@@ -1,0 +1,338 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "interval_analysis",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/interval_analysis",
+    "nodes": [
+      {
+        "id": "ccre",
+        "kind": "source",
+        "title": "ccre",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "BedReader",
+          "path": "input/cCREs.bed",
+          "dims": [
+            "region",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "region": "auto"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "reg",
+        "kind": "source",
+        "title": "reg",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "BedReader",
+          "path": "input/ensembl_regulatory.bed",
+          "dims": [
+            "region",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "region": "auto"
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "interval_stats_1",
+        "kind": "operator",
+        "operator": "interval_stats",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "interval_stats",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "region_dim": "region",
+          "field_dim": "field",
+          "chrom_field": "chrom",
+          "start_field": "chromStart",
+          "end_field": "chromEnd",
+          "output": "stats"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_2",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "interval_merge_3",
+        "kind": "operator",
+        "operator": "interval_merge",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "interval_merge",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "region_dim": "region",
+          "field_dim": "field",
+          "chrom_field": "chrom",
+          "start_field": "chromStart",
+          "end_field": "chromEnd",
+          "min_overlap": 0,
+          "output": "merged"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_4",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "interval_overlap_5",
+        "kind": "operator",
+        "operator": "interval_overlap",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "interval_overlap",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "a_region_dim": "region",
+          "a_field_dim": "field",
+          "a_chrom_field": "chrom",
+          "a_start_field": "chromStart",
+          "a_end_field": "chromEnd",
+          "b_region_dim": "region",
+          "b_field_dim": "field",
+          "b_chrom_field": "chrom",
+          "b_start_field": "chromStart",
+          "b_end_field": "chromEnd",
+          "min_overlap": 1,
+          "max_output": 5000000,
+          "output": "pairs"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "describe_6",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "histogram_7",
+        "kind": "operator",
+        "operator": "histogram",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "直方图",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "statistic",
+          "bins": 30,
+          "log_y": false,
+          "ylabel": "Count",
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "n_intervals_per_chrom.png",
+          "title": "cCRE count per chromosome",
+          "value_label": "n_intervals",
+          "xlabel": "Interval count"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "histogram_8",
+        "kind": "operator",
+        "operator": "histogram",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "直方图",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "statistic",
+          "bins": 50,
+          "log_y": false,
+          "ylabel": "Count",
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "merged_length_hist.png",
+          "title": "Merged cCRE region lengths",
+          "value_label": "length",
+          "xlabel": "Length (bp)"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "histogram_9",
+        "kind": "operator",
+        "operator": "histogram",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "直方图",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "statistic",
+          "bins": 50,
+          "log_y": false,
+          "ylabel": "Count",
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "overlap_length_hist.png",
+          "title": "Overlap length (cCRE vs regulatory)",
+          "value_label": "overlap_length",
+          "xlabel": "Overlap (bp)"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "ccre",
+        "target": "interval_stats_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "interval_stats_1",
+        "target": "describe_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "ccre",
+        "target": "interval_merge_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "interval_merge_3",
+        "target": "describe_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "ccre",
+        "target": "interval_overlap_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "reg",
+        "target": "interval_overlap_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_7",
+        "source": "interval_overlap_5",
+        "target": "describe_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "interval_stats_1",
+        "target": "histogram_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "interval_merge_3",
+        "target": "histogram_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "interval_overlap_5",
+        "target": "histogram_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "eb6ea0a6e90edbcf6c416403ac2cd509b670dcaed75c166b842c111bfd6da0f0"
+}

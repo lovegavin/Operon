@@ -1,0 +1,45 @@
+{
+  "schema": "operon.example/1",
+  "id": "rnaseq-de",
+  "title": "rnaseq_de_demo",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:rnaseq_de",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "96d914c4be768a280817d3d531a0a327553e6231746ed079dfdf78c522c3d015",
+  "plan_id": "4cdac5ce9431c73f606dc395f78d77b265ce1c16e247714858d490696fd53f19",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 12,
+  "node_count": 14,
+  "edge_count": 14,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-genetics",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

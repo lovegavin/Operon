@@ -1,0 +1,209 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "vhh_cdr_quantification",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/vhh_cdr_quantification",
+    "nodes": [
+      {
+        "id": "pdb",
+        "kind": "source",
+        "title": "pdb",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "PdbReader",
+          "path": "input/vhh_1mel.pdb",
+          "dims": [
+            "atom",
+            "field"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "structure_interface_core_1",
+        "kind": "operator",
+        "operator": "structure_interface_core",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Interface core residues",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "atom_dim": "atom",
+          "field_dim": "field",
+          "binder_chains": "A",
+          "target_chains": "L",
+          "core_fraction": 0.5,
+          "probe_radius": 1.4,
+          "n_points": 92,
+          "output": "interface_all",
+          "include_nonpolymer": false
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "structure_paratope_predict_2",
+        "kind": "operator",
+        "operator": "structure_paratope_predict",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Paratope prediction",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "atom_dim": "atom",
+          "field_dim": "field",
+          "binder_chains": "A",
+          "target_chains": "L",
+          "cutoff": 5.0,
+          "min_contacts": 1,
+          "output": "paratope"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "join_3",
+        "kind": "operator",
+        "operator": "join",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Join",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "columns": "all",
+          "how": "inner",
+          "prefix": "",
+          "dim": "residue",
+          "output": "joined"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "aggregate_4",
+        "kind": "operator",
+        "operator": "aggregate",
+        "library": "operon-microbiome",
+        "library_version": "1.0.0",
+        "title": "Aggregate",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "method": "sum",
+          "dim": "residue",
+          "group_col": "cdr_index",
+          "output": "bsa_by_cdr"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_5",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "bsa_by_cdr",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "pdb",
+        "target": "structure_interface_core_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "pdb",
+        "target": "structure_paratope_predict_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "structure_interface_core_1",
+        "target": "join_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "structure_paratope_predict_2",
+        "target": "join_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_5",
+        "source": "join_3",
+        "target": "aggregate_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "structure_paratope_predict_2",
+        "target": "aggregate_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_7",
+        "source": "aggregate_4",
+        "target": "export_results_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {
+      "format": "operon.task",
+      "version": 1
+    },
+    "plugin_lock": {}
+  },
+  "graph_sha256": "cdcf514b4a35d3a5c3cc1050f25c277324f26a1f3a151855786bd5adfcfcb564"
+}

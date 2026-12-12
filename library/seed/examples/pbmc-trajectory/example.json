@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "pbmc-trajectory",
+  "title": "PBMC3k trajectory: diffusion pseudotime, PAGA, gene trends and cell communication",
+  "description": "Trajectory and cell-cell communication operators over the 10x Genomics PBMC3k dataset: diffusion pseudotime, PAGA connectivity, gene trends along pseudotime, and ligand-receptor co-expression between clusters.",
+  "tags": [],
+  "version": 1,
+  "source": "route:pbmc_trajectory",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "685ad057301cfc0f640facc0061b42aa0662346cd2905770a75aac8523ffee96",
+  "plan_id": "34aa3ad77c8c9682eeb05a36d86614fdee75be60d97a82c2878c3a4e8b859dab",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 5,
+  "node_count": 12,
+  "edge_count": 11,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

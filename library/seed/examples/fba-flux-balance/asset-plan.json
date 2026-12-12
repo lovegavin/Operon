@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:fba-flux-balance"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "3a9bc83653612e92269ee42ad3ab4834fc409f9986e7db7b210e4f878a29ddb3",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

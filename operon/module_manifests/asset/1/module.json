@@ -1,0 +1,110 @@
+{
+  "schema": "operon.module/1",
+  "id": "asset",
+  "version": "1",
+  "protocol": 1,
+  "summary": "Own the asset store: add, list, remove and resolve assets and asset plans.",
+  "commands": [
+    {
+      "name": "add",
+      "summary": "Add a media object to the asset store.",
+      "kind": "asset-add",
+      "args": [
+        {
+          "name": "media_type",
+          "flag": "--media-type",
+          "required": false,
+          "type": "string",
+          "help": "Media type of the object."
+        }
+      ],
+      "file_flag": "--file",
+      "file_required": true
+    },
+    {
+      "name": "list",
+      "summary": "List stored assets and asset plans.",
+      "kind": "asset-list",
+      "args": [
+        {
+          "name": "plans",
+          "flag": "--plans",
+          "required": false,
+          "type": "boolean",
+          "help": "List asset plans instead of assets."
+        },
+        {
+          "name": "json",
+          "flag": "--json",
+          "required": false,
+          "type": "boolean",
+          "help": "Emit JSON."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "remove",
+      "summary": "Remove an asset by digest.",
+      "kind": "asset-remove",
+      "args": [
+        {
+          "name": "sha256",
+          "flag": "--sha256",
+          "required": true,
+          "type": "string",
+          "help": "Asset digest."
+        },
+        {
+          "name": "force",
+          "flag": "--force",
+          "required": false,
+          "type": "boolean",
+          "help": "Remove even when referenced."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "resolve",
+      "summary": "Resolve capsule asset requirements into a plan.",
+      "kind": "asset-resolve",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "required": false,
+          "type": "string",
+          "help": "Capsule id."
+        },
+        {
+          "name": "save",
+          "flag": "--save",
+          "required": false,
+          "type": "boolean",
+          "help": "Persist the resolved plan."
+        }
+      ],
+      "file_flag": "--requirements",
+      "file_required": true
+    },
+    {
+      "name": "status",
+      "summary": "Show asset store status.",
+      "kind": "asset-query",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "required": false,
+          "type": "boolean",
+          "help": "Emit JSON."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "proteomics-ibaq-cai-ptm",
+  "title": "iBAQ, codon adaptation and PTM occupancy",
+  "description": "Protein iBAQ from peptide intensities, codon adaptation index for two CDS, and site-level PTM occupancy.",
+  "tags": [],
+  "version": 1,
+  "source": "route:proteomics_ibaq_cai_ptm",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "3737272e1490bbae518653611ab8d5b08b2bf9f9d8d7c1b012adc2b8376f0926",
+  "plan_id": "274657794610c7ea55a8eb146bae07429cd9df89c6742a5e79938b3430c8de4d",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 4,
+  "node_count": 10,
+  "edge_count": 7,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

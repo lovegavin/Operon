@@ -110,3 +110,7 @@ library/seed/.registry-state.json
 .audit-scratch/
 run/
 .audit/
+# 0.0.0 build products (generated)
+.release/
+release/
+.tmp_ui/

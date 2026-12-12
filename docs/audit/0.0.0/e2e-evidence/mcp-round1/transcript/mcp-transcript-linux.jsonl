@@ -1,0 +1,934 @@
+>> {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "trial-mcp", "version": "0.0.0"}}}
+<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {
+      "experimental": {},
+      "tools": {
+        "listChanged": false
+      }
+    },
+    "serverInfo": {
+      "name": "operon",
+      "version": "0.0.0"
+    },
+    "instructions": "Operon root tools. Every tool is one command from the root command catalog. Pass a valid MCP key with the server (--mcp-token or OPERON_MCP_TOKEN); the key's account and role decide what runs. Commands that need a human ticket take a 'ticket' argument issued by 'operon elevated issue --purpose <command>'."
+  }
+}
+>> {"jsonrpc": "2.0", "method": "notifications/initialized"}
+>> {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "tools": [
+      {
+        "name": "auth__profile",
+        "description": "Show the authenticated session profile. (command auth.profile)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "root__status",
+        "description": "Report root build, mode, identity and health; public fields are readable anonymously. (command root.status)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "host__status",
+        "description": "Report host capabilities and service state. (command host.status)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "remote__list",
+        "description": "List remote root profiles. (command remote.list)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "remote__show",
+        "description": "Show one remote profile and its fingerprint. (command remote.show)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Remote profile name."
+            },
+            "fingerprint": {
+              "type": "boolean",
+              "description": "Print the stored fingerprint only."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ]
+        }
+      },
+      {
+        "name": "receipt__ls",
+        "description": "List receipt rows. (command receipt.ls)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "receipt__show",
+        "description": "Show one receipt, optionally from a remote root. (command receipt.show)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Receipt id."
+            },
+            "remote": {
+              "type": "string",
+              "description": "Read the receipt from this remote profile."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        }
+      },
+      {
+        "name": "receipt__wait",
+        "description": "Wait for the receipt produced by a plan. (command receipt.wait)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "plan_id": {
+              "type": "string",
+              "description": "Plan id to wait for."
+            },
+            "timeout": {
+              "type": "integer",
+              "description": "Maximum wait in seconds."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plan_id",
+            "timeout"
+          ]
+        }
+      },
+      {
+        "name": "mailbox__ls",
+        "description": "List mailbox plans and their states. (command mailbox.ls)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "operator__list",
+        "description": "List operators from an installed library. (command operator.list)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "library": {
+              "type": "string",
+              "description": "Installed library name."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "library"
+          ]
+        }
+      },
+      {
+        "name": "operator__show",
+        "description": "Describe one operator from an installed library. (command operator.show)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "library": {
+              "type": "string",
+              "description": "Installed library name."
+            },
+            "operator": {
+              "type": "string",
+              "description": "Operator name."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "library",
+            "operator"
+          ]
+        }
+      },
+      {
+        "name": "module__describe",
+        "description": "Describe a module and its commands as JSON. (command module.describe)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "module": {
+              "type": "string",
+              "description": "Module name."
+            },
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "module"
+          ]
+        }
+      },
+      {
+        "name": "module__help",
+        "description": "Show help for one module. (command module.help)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "module": {
+              "type": "string",
+              "description": "Module name."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "module"
+          ]
+        }
+      },
+      {
+        "name": "module__list",
+        "description": "List installed core modules. (command module.list)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "module__pages",
+        "description": "List validated declarative module pages (ui/1). (command module.pages)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "version__version",
+        "description": "Report product version, build, protocol ids and data schema. (command version.version)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "asset__add",
+        "description": "Add a media object to the asset store. (command asset.add)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "Path to the JSON plan or artifact this command reads."
+            },
+            "media_type": {
+              "type": "string",
+              "description": "Media type of the object."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "file"
+          ]
+        }
+      },
+      {
+        "name": "asset__list",
+        "description": "List stored assets and asset plans. (command asset.list)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "plans": {
+              "type": "boolean",
+              "description": "List asset plans instead of assets."
+            },
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "asset__remove",
+        "description": "Remove an asset by digest. (command asset.remove)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "description": "Asset digest."
+            },
+            "force": {
+              "type": "boolean",
+              "description": "Remove even when referenced."
+            },
+            "ticket": {
+              "type": "string",
+              "description": "Single-use human ticket from 'operon elevated issue --purpose asset.remove'; it is consumed by this call."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "sha256",
+            "ticket"
+          ]
+        }
+      },
+      {
+        "name": "asset__resolve",
+        "description": "Resolve capsule asset requirements into a plan. (command asset.resolve)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "requirements": {
+              "type": "string",
+              "description": "Path to the JSON plan or artifact this command reads."
+            },
+            "capsule": {
+              "type": "string",
+              "description": "Capsule id."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Persist the resolved plan."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "asset__status",
+        "description": "Show asset store status. (command asset.status)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "capsule__build",
+        "description": "Build a capsule from a graph and slot set. (command capsule.build)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "graph": {
+              "type": "string",
+              "description": "Graph id, optionally pinned to a revision."
+            },
+            "slot": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "Slot binding NAME=PROTOCOL."
+              },
+              "description": "Slot binding NAME=PROTOCOL."
+            },
+            "lock": {
+              "type": "string",
+              "description": "Environment lock file path."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "graph"
+          ]
+        }
+      },
+      {
+        "name": "capsule__export",
+        "description": "Export a capsule to a file. (command capsule.export)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Capsule id."
+            },
+            "out": {
+              "type": "string",
+              "description": "Output path."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "out"
+          ]
+        }
+      },
+      {
+        "name": "capsule__import",
+        "description": "Import a capsule from a file. (command capsule.import)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "Path to the JSON plan or artifact this command reads."
+            },
+            "with_lock": {
+              "type": "string",
+              "description": "Lock file to verify."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "file"
+          ]
+        }
+      },
+      {
+        "name": "capsule__list",
+        "description": "List capsules. (command capsule.list)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "capsule__verify",
+        "description": "Verify a capsule against its lock. (command capsule.verify)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "Path to the JSON plan or artifact this command reads."
+            },
+            "id": {
+              "type": "string",
+              "description": "Capsule id."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        }
+      },
+      {
+        "name": "env__resolve",
+        "description": "Resolve a lock file into an environment plan. (command env.resolve)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "lock": {
+              "type": "string",
+              "description": "Path to the JSON plan or artifact this command reads."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Persist the resolved plan."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "lock"
+          ]
+        }
+      },
+      {
+        "name": "env__status",
+        "description": "Show environment resolution status. (command env.status)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "graph__delete",
+        "description": "Delete a graph. (command graph.delete)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "graph_id": {
+              "type": "string",
+              "description": "Graph id."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "graph_id"
+          ]
+        }
+      },
+      {
+        "name": "graph__list",
+        "description": "List graphs. (command graph.list)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "graph__save",
+        "description": "Save a graph from a file. (command graph.save)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "Path to the JSON plan or artifact this command reads."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "file"
+          ]
+        }
+      },
+      {
+        "name": "graph__show",
+        "description": "Show one stored graph revision. (command graph.show)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "graph_id": {
+              "type": "string",
+              "description": "Graph id."
+            },
+            "revision": {
+              "type": "integer",
+              "description": "Revision (default: latest)."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "graph_id"
+          ]
+        }
+      },
+      {
+        "name": "library_build__build",
+        "description": "Build a library product from source. (command library-build.build)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "description": "Library source directory."
+            },
+            "out": {
+              "type": "string",
+              "description": "Output directory."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "source"
+          ]
+        }
+      },
+      {
+        "name": "library_installer__install",
+        "description": "Install a library product. (command library-installer.install)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "Path to the JSON plan or artifact this command reads."
+            },
+            "replace": {
+              "type": "boolean",
+              "description": "Replace an existing installation."
+            },
+            "ticket": {
+              "type": "string",
+              "description": "Single-use human ticket from 'operon elevated issue --purpose library-installer.install'; it is consumed by this call."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "file",
+            "ticket"
+          ]
+        }
+      },
+      {
+        "name": "library_installer__list",
+        "description": "List installed libraries. (command library-installer.list)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "library_installer__uninstall",
+        "description": "Uninstall a library. (command library-installer.uninstall)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Library name."
+            },
+            "version": {
+              "type": "string",
+              "description": "Library version."
+            },
+            "ticket": {
+              "type": "string",
+              "description": "Single-use human ticket from 'operon elevated issue --purpose library-installer.uninstall'; it is consumed by this call."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "ticket",
+            "version"
+          ]
+        }
+      },
+      {
+        "name": "run__cancel",
+        "description": "Cancel a run. (command run.cancel)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string",
+              "description": "Run id."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "run"
+          ]
+        }
+      },
+      {
+        "name": "run__journal",
+        "description": "List the append-only journal of one run. (command run.journal)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string",
+              "description": "Run id."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "run"
+          ]
+        }
+      },
+      {
+        "name": "run__resume",
+        "description": "Resume an interrupted run. (command run.resume)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string",
+              "description": "Run id."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "run"
+          ]
+        }
+      },
+      {
+        "name": "run__run",
+        "description": "Start a run from a capsule and asset plan. (command run.run)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "capsule": {
+              "type": "string",
+              "description": "Capsule id."
+            },
+            "asset_plan": {
+              "type": "string",
+              "description": "Asset plan id."
+            },
+            "target": {
+              "type": "string",
+              "description": "Execution target."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "asset_plan",
+            "capsule"
+          ]
+        }
+      },
+      {
+        "name": "run__status",
+        "description": "Show one run record and step states. (command run.status)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string",
+              "description": "Run id."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "run"
+          ]
+        }
+      },
+      {
+        "name": "slot_build__build",
+        "description": "Build a slot product from source. (command slot-build.build)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "description": "Slot source directory."
+            },
+            "out": {
+              "type": "string",
+              "description": "Output directory."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "source"
+          ]
+        }
+      },
+      {
+        "name": "slot_installer__install",
+        "description": "Install a slot product. (command slot-installer.install)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "Path to the JSON plan or artifact this command reads."
+            },
+            "replace": {
+              "type": "boolean",
+              "description": "Replace an existing installation."
+            },
+            "ticket": {
+              "type": "string",
+              "description": "Single-use human ticket from 'operon elevated issue --purpose slot-installer.install'; it is consumed by this call."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "file",
+            "ticket"
+          ]
+        }
+      },
+      {
+        "name": "slot_installer__list",
+        "description": "List installed slots. (command slot-installer.list)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "type": "boolean",
+              "description": "Emit JSON."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "slot_installer__uninstall",
+        "description": "Uninstall a slot. (command slot-installer.uninstall)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Slot name."
+            },
+            "version": {
+              "type": "string",
+              "description": "Slot version."
+            },
+            "ticket": {
+              "type": "string",
+              "description": "Single-use human ticket from 'operon elevated issue --purpose slot-installer.uninstall'; it is consumed by this call."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "ticket",
+            "version"
+          ]
+        }
+      }
+    ]
+  }
+}
+>> {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "version__version", "arguments": {}}}
+<< {
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"build\": 41, \"data_schema\": \"data/1\", \"product\": \"0.0.0\", \"protocols\": {\"asset-plan\": 1, \"asset-requirements\": 1, \"asset-store\": 1, \"builtin\": 1, \"capsule\": 1, \"data\": 1, \"env-lock\": 1, \"envelope\": 1, \"graph\": 1, \"mcp-token\": 1, \"module\": 1, \"operator-sdk\": 1, \"receipt\": 1, \"release\": 1, \"remote-handshake\": 1, \"slot-interpreter\": 1, \"slot-manifest\": 1, \"ui\": 1}}"
+      }
+    ],
+    "isError": false
+  }
+}
+>> {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "root__status", "arguments": {}}}
+<< {
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"account_count\": 1, \"accounts\": 1, \"build\": 41, \"data_root\": \"/home/gavin/operon-41-mcp/data\", \"mailbox_backlog\": 0, \"mailbox_pending\": 0, \"mode\": \"loopback\", \"module_count\": 9, \"module_source\": \"root_modules\", \"modules\": 9, \"pending_modules\": 0, \"root\": \"/home/gavin/operon-41-mcp\", \"secrets_root\": \"/home/gavin/operon-41-mcp/secrets\", \"version\": \"0.0.0\"}"
+      }
+    ],
+    "isError": false
+  }
+}
+>> {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "receipt__ls", "arguments": {}}}
+<< {
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"receipts\": [{\"artifacts\": [], \"command\": \"version\", \"console\": {\"bytes\": 0, \"path\": \"\", \"tail_sha256\": \"\", \"truncated\": false}, \"executor\": {\"account\": \"\", \"build\": \"0.0.0\", \"root_id\": \"55f5e4677623cdf464291603afa68ccba23fce1175f11461af8c1f0ad26e50e3\"}, \"finished_at\": \"2026-12-12T21:16:50.063Z\", \"plan_id\": \"\", \"plan_sha256\": \"\", \"prev_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"receipt_id\": \"rcp1_6554eceb9fec41d5aa4385a8f168f5a6\", \"schema\": \"receipt/1\", \"seq\": 1, \"sha256\": \"3e0bef1140e8c7c3c349e0a5130bf4c1c7ae39b3cc5982cf2f4e9ee3fb722f6a\", \"started_at\": \"2026-12-12T21:16:50.061Z\", \"state\": \"succeeded\", \"steps\": [], \"target\": \"local\"}, {\"artifacts\": [], \"command\": \"account.bootstrap\", \"console\": {\"bytes\": 0, \"path\": \"\", \"tail_sha256\": \"\", \"truncated\": false}, \"executor\": {\"account\": \"\", \"build\": \"0.0.0\", \"root_id\": \"55f5e4677623cdf464291603afa68ccba23fce1175f11461af8c1f0ad26e50e3\"}, \"finished_at\": \"2026-12-12T21:17:14.257Z\", \"plan_id\": \"\", \"plan_sha256\": \"\", \"prev_sha256\": \"3e0bef1140e8c7c3c349e0a5130bf4c1c7ae39b3cc5982cf2f4e9ee3fb722f6a\", \"receipt_id\": \"rcp1_f832f1cf97714f72a8557444589ccb3f\", \"schema\": \"receipt/1\", \"seq\": 2, \"sha256\": \"e8b0a328f6ff5c5fc2d51c01b68fa57bb022f2f49d7a32186766b83e57768fd1\", \"started_at\": \"2026-12-12T21:17:14.205Z\", \"state\": \"succeeded\", \"steps\": [], \"target\": \"local\"}, {\"artifacts\": [], \"command\": \"auth.login\", \"console\": {\"bytes\": 0, \"path\": \"\", \"tail_sha256\": \"\", \"truncated\": false}, \"executor\": {\"account\": \"admin\", \"build\": \"0.0.0\", \"root_id\": \"55f5e4677623cdf464291603afa68ccba23fce1175f11461af8c1f0ad26e50e3\"}, \"finished_at\": \"2026-12-12T21:17:35.799Z\", \"plan_id\": \"\", \"plan_sha256\": \"\", \"prev_sha256\": \"e8b0a328f6ff5c5fc2d51c01b68fa57bb022f2f49d7a32186766b83e57768fd1\", \"receipt_id\": \"rcp1_1d5766ad64334f0d8d7d55602aff323e\", \"schema\": \"receipt/1\", \"seq\": 3, \"sha256\": \"8f514d2b1ffbb3a8385537a84bcab4baca8448e672d2dd5bb3c7537949e04163\", \"started_at\": \"2026-12-12T21:17:35.734Z\", \"state\": \"succeeded\", \"steps\": [], \"target\": \"local\"}, {\"artifacts\": [], \"command\": \"mcp-token.issue\", \"console\": {\"bytes\": 0, \"path\": \"\", \"tail_sha256\": \"\", \"truncated\": false}, \"executor\": {\"account\": \"admin\", \"build\": \"0.0.0\", \"root_id\": \"55f5e4677623cdf464291603afa68ccba23fce1175f11461af8c1f0ad26e50e3\"}, \"finished_at\": \"2026-12-12T21:18:18.973Z\", \"plan_id\": \"\", \"plan_sha256\": \"\", \"prev_sha256\": \"8f514d2b1ffbb3a8385537a84bcab4baca8448e672d2dd5bb3c7537949e04163\", \"receipt_id\": \"rcp1_344b04629e4a4eaa89c11b507cb5da27\", \"schema\": \"receipt/1\", \"seq\": 4, \"sha256\": \"995dc5b3cbef199ad43b7b97102fb4b2eef7438628fdd684e0fd84da884f3385\", \"started_at\": \"2026-12-12T21:18:18.937Z\", \"state\": \"succeeded\", \"steps\": [], \"target\": \"local\"}, {\"artifacts\": [], \"command\": \"version\", \"console\": {\"bytes\": 0, \"path\": \"\", \"tail_sha256\": \"\", \"truncated\": false}, \"executor\": {\"account\": \"admin\", \"build\": \"0.0.0\", \"root_id\": \"55f5e4677623cdf464291603afa68ccba23fce1175f11461af8c1f0ad26e50e3\"}, \"finished_at\": \"2026-12-12T21:19:05.778Z\", \"plan_id\": \"\", \"plan_sha256\": \"\", \"prev_sha256\": \"995dc5b3cbef199ad43b7b97102fb4b2eef7438628fdd684e0fd84da884f3385\", \"receipt_id\": \"rcp1_06bccc2c27c44a1fa427628eac834259\", \"schema\": \"receipt/1\", \"seq\": 5, \"sha256\": \"4bd3105582b2260546080751f975e661e29f79ad79150a529b2fa4b19b015087\", \"started_at\": \"2026-12-12T21:19:05.772Z\", \"state\": \"succeeded\", \"steps\": [], \"target\": \"local\"}]}"
+      }
+    ],
+    "isError": false
+  }
+}
+>> {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "root__status", "arguments": {}}}
+<< {
+  "jsonrpc": "2.0",
+  "id": 5,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"account_count\": 1, \"accounts\": 1, \"build\": 41, \"data_root\": \"/home/gavin/operon-41-mcp/data\", \"mailbox_backlog\": 0, \"mailbox_pending\": 0, \"mode\": \"loopback\", \"module_count\": 9, \"module_source\": \"root_modules\", \"modules\": 9, \"pending_modules\": 0, \"root\": \"/home/gavin/operon-41-mcp\", \"secrets_root\": \"/home/gavin/operon-41-mcp/secrets\", \"version\": \"0.0.0\"}"
+      }
+    ],
+    "isError": false
+  }
+}

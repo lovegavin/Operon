@@ -1,0 +1,218 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "FASTQ composition QC: duplication, over-representation and GC",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/fastq_composition_qc",
+    "nodes": [
+      {
+        "id": "reads",
+        "kind": "source",
+        "title": "reads",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastqReader",
+          "path": "input/reads_1.fastq.gz",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "fastq_duplication_profile_1",
+        "kind": "operator",
+        "operator": "fastq_duplication_profile",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "fastq_duplication_profile",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "max_reads": 0,
+          "output": "duplication_profile"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "fastq_duplication_profile",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "fastq_overrepresented_3",
+        "kind": "operator",
+        "operator": "fastq_overrepresented",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "fastq_overrepresented",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "max_reads": 0,
+          "output": "overrepresented",
+          "threshold": 0.001,
+          "adapters": []
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "fastq_overrepresented",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "fastq_gc_distribution_5",
+        "kind": "operator",
+        "operator": "fastq_gc_distribution",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "fastq_gc_distribution",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "max_reads": 0,
+          "output": "gc_distribution"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "fastq_gc_distribution",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "reads",
+        "target": "fastq_duplication_profile_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "fastq_duplication_profile_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "reads",
+        "target": "fastq_overrepresented_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "fastq_overrepresented_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "reads",
+        "target": "fastq_gc_distribution_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "fastq_gc_distribution_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {
+      "description": "Duplication levels, over-represented sequences and per-read GC distribution for a real 200k-read ENA subset.",
+      "version": "1.0.0"
+    },
+    "plugin_lock": {}
+  },
+  "graph_sha256": "70bf56ecc1199be9291081752c14b1d6e258e0ef285f2776369da081298cbafa"
+}

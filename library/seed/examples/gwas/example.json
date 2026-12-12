@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "gwas",
+  "title": "gwas_demo",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:gwas",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "62cf095b128653e4727950308f34c13e16bd3f035f89bb9965a83f3c9d7221b1",
+  "plan_id": "b2229920477f85578a2c065a7f526f053a1c0e047a0797b0c8585decf59ebd33",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 15,
+  "node_count": 19,
+  "edge_count": 19,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-genetics",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-plots",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

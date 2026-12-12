@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:ecoli-gene-counts"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "9f95525ab5df38111d1f054322a6e04f7b0e9314f94847a0e6952f2c765816c4",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

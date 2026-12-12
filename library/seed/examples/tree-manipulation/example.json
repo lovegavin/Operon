@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "tree-manipulation",
+  "title": "Tree manipulation on an SSU rRNA neighbour-joining tree",
+  "description": "Root, prune and summarise a phylogenetic tree built from a real SSU rRNA alignment.",
+  "tags": [],
+  "version": 1,
+  "source": "route:tree_manipulation",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "9b3e6f89deef115a732b7ffaf4b5d77dd76d1a156ab272b8666493dbf3f1a268",
+  "plan_id": "49af8d1c05771c67b29bb83d501594121f024940dfbad853d207f9152d5eb039",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:59+00:00",
+  "operator_count": 6,
+  "node_count": 12,
+  "edge_count": 11,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

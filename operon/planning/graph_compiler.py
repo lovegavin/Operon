@@ -13,9 +13,12 @@ from .references import remap_params
 
 
 class GraphError(ValueError):
-    def __init__(self, message, node_id=None):
+    def __init__(self, message, node_id=None, *, code=None, details=None, status_code=422):
         super().__init__(message)
         self.node_id = node_id
+        self.code = code
+        self.details = details
+        self.status_code = status_code
 
 
 def project_path(root, path, base="."):
@@ -118,6 +121,28 @@ def compile_graph(graph: Graph, catalog: dict, root: Path, *, require_files=Fals
     nodes = {node.id: node for node in graph.nodes}
     if len(nodes) != len(graph.nodes):
         raise GraphError("节点 ID 重复。")
+    operators = [node for node in graph.nodes if node.kind == "operator"]
+    bound = [node for node in operators if node.library or node.library_version]
+    if bound and len(bound) != len(operators):
+        missing = [node.id for node in operators if not (node.library or node.library_version)]
+        raise GraphError("以下节点缺少算子库绑定，请从算子库重新添加或补齐 library/library_version。",
+                         missing[0], code="graph_binding_required", details={"nodes": missing})
+    for node in operators:
+        spec = registry[node.operator]
+        if not node.library and not node.library_version:
+            # Legacy graphs predate node bindings: resolve them in memory only.
+            node.library = spec.get("library")
+            node.library_version = spec.get("library_version")
+            continue
+        if spec.get("library") and node.library != spec["library"]:
+            raise GraphError(f"节点 {node.id} 绑定到算子库 {node.library!r}，但当前解析到 {spec['library']!r}。",
+                             node.id, code="graph_binding_library_mismatch")
+        if (spec.get("library_version") and node.library_version
+                and node.library_version != spec["library_version"]
+                and not graph.runtime.get("allow_version_mismatch")):
+            raise GraphError(f"节点 {node.id} 的库版本 {node.library_version} 与当前 {spec['library_version']} 不一致；"
+                             f"确认兼容后可设置 runtime.allow_version_mismatch。",
+                             node.id, code="graph_binding_version_mismatch")
     if not nodes:
         raise GraphError("先添加数据与分析算子，再运行工作流。")
     incoming = {key: {} for key in nodes}

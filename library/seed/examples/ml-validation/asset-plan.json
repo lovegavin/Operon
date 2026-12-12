@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:ml-validation"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "b8be99f4012836fcc68ae015de0fb3cb2e79f639bff75d737746e2cf1f73db4f",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

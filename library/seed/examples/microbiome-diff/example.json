@@ -1,0 +1,40 @@
+{
+  "schema": "operon.example/1",
+  "id": "microbiome-diff",
+  "title": "microbiome_diff",
+  "description": "",
+  "tags": [],
+  "version": 1,
+  "source": "route:microbiome_diff",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "a698ada440f5ac17f1fc6fafd37551e4edadaa63b27469a92bcd130788eb0d2a",
+  "plan_id": "f92634b4bef33e93173fad33b697cff094904f1bc11287cc5a61e1d3b2cf8d16",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 7,
+  "node_count": 10,
+  "edge_count": 10,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-expression",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "library",
+      "name": "operon-microbiome",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

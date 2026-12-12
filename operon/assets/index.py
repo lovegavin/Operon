@@ -39,7 +39,8 @@ class AssetIndex:
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
         os.replace(tmp, self.path)
 
-    def register(self, entry: Mapping[str, Any], path: Path, tree_sha256: str | None) -> dict[str, Any]:
+    def register(self, entry: Mapping[str, Any], path: Path, tree_sha256: str | None,
+                 metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
         document = self.load()
         key = f"{entry['kind']}:{entry['id']}:{entry['version']}:{entry.get('platform', 'any')}"
         previous = document["entries"].get(key) or {}
@@ -48,11 +49,13 @@ class AssetIndex:
             "id": entry["id"],
             "version": entry["version"],
             "platform": entry.get("platform", "any"),
-            "sha256": entry["sha256"],
+            "sha256": entry.get("sha256") or tree_sha256 or "",
             "size": entry.get("size", 0),
             "path": str(path),
             "tree_sha256": tree_sha256,
         }
+        for name, value in (metadata or {}).items():
+            record[name] = value
         record["references"] = list(previous.get("references", []))
         record["last_used_at"] = previous.get("last_used_at") or _now()
         document["entries"][key] = record

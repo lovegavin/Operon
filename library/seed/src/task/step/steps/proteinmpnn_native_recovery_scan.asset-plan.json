@@ -1,14 +1,47 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "proteinmpnn_native_recovery_scan",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:10Z",
+  "entries": [
+    {
+      "id": "proteinmpnn",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "type": "http",
+          "url": "https://ghproxy.net/https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt"
+        },
+        {
+          "type": "http",
+          "url": "https://cdn.jsdelivr.net/gh/dauparas/ProteinMPNN@main/vanilla_model_weights/v_48_020.pt"
+        },
+        {
+          "type": "http",
+          "url": "https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt"
+        },
+        {
+          "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
+          "size": 29312,
+          "type": "http",
+          "url": "https://ghproxy.net/https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/protein_mpnn_run.py"
+        },
+        {
+          "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
+          "size": 29312,
+          "type": "http",
+          "url": "https://cdn.jsdelivr.net/gh/dauparas/ProteinMPNN@main/protein_mpnn_run.py"
+        },
+        {
+          "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
+          "size": 29312,
+          "type": "http",
+          "url": "https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/protein_mpnn_run.py"
+        }
+      ],
+      "unpack": "none",
+      "version": "78bc9577a363"
+    }
+  ],
   "environment": {
     "name": "proteinmpnn",
     "python": "3.11",
@@ -23,6 +56,13 @@
     ],
     "weights": []
   },
-  "plan_id": "5853a5d0b3481787757eadd2ad8d3036d59a9456a599cc4ef733203752779c81",
-  "created_at": "2026-12-10T19:06:10Z"
+  "manifest": null,
+  "plan_id": "1b2b29f3fa7df7b84480fc30b55bab28e9e7e2ac068fce1de96d6d43214af422",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "proteinmpnn_native_recovery_scan",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

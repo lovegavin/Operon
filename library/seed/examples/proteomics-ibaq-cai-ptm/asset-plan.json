@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:proteomics-ibaq-cai-ptm"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "274657794610c7ea55a8eb146bae07429cd9df89c6742a5e79938b3430c8de4d",
+  "created_at": "2026-12-11T03:03:58+00:00"
+}

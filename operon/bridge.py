@@ -20,6 +20,34 @@ from src.web.graph import compile_graph
 from src.web.resource_api import browse
 
 
+AGENT_SCOPES = ("context", "edit", "run", "plugins")
+DEFAULT_AGENT_SCOPES = ("context", "edit")
+
+
+def profile_agent_scopes(directory):
+    """Capabilities the local profile authorizes for agent connections.
+
+    The profile is the only authority: a client may narrow this set but can
+    never grant itself ``run`` or ``plugins`` by asking for them.
+    """
+    from .user_config import UserConfig
+
+    try:
+        config = UserConfig(directory).read()
+    except (OSError, ValueError):
+        return list(DEFAULT_AGENT_SCOPES)
+    configured = config.get("agent_scopes")
+    if configured is None:
+        nested = config.get("agent")
+        configured = nested.get("scopes") if isinstance(nested, dict) else None
+    if configured is None:
+        return list(DEFAULT_AGENT_SCOPES)
+    if not isinstance(configured, list) or not all(isinstance(item, str) for item in configured):
+        return list(DEFAULT_AGENT_SCOPES)
+    granted = set(DEFAULT_AGENT_SCOPES).union(item for item in configured if item in AGENT_SCOPES)
+    return [scope for scope in AGENT_SCOPES if scope in granted]
+
+
 class Bridge:
     def __init__(self, app, service, studio_token):
         self.app, self.service, self.studio_token = app, service, studio_token
@@ -81,9 +109,21 @@ class Bridge:
         def connect(request: Request, payload: dict):
             if not hmac.compare_digest(request.headers.get("x-operon-bridge", ""), self.secret):
                 raise HTTPException(403, "Use the local instance discovery file to connect")
-            scopes = payload.get("scopes", ["context", "edit"])
-            if not isinstance(scopes, list) or not set(scopes) <= {"context", "edit", "run", "plugins"}:
+            requested = payload.get("scopes", list(DEFAULT_AGENT_SCOPES))
+            if (not isinstance(requested, list) or not requested
+                    or not all(isinstance(scope, str) for scope in requested)
+                    or not set(requested) <= set(AGENT_SCOPES)):
                 raise CommandError("invalid_scopes", "Unknown connection capabilities")
+            allowed = profile_agent_scopes(self.service.directory)
+            forbidden = [scope for scope in requested if scope not in allowed]
+            if forbidden:
+                raise CommandError(
+                    "auth_scope_forbidden",
+                    "Requested agent capabilities are not authorized by this profile",
+                    status=403,
+                    details={"forbidden": forbidden, "allowed": allowed},
+                )
+            scopes = [scope for scope in AGENT_SCOPES if scope in set(requested)]
             token = secrets.token_urlsafe(32)
             key = hashlib.sha256(token.encode()).hexdigest()
             self.connections[key] = {"name": str(payload.get("name", "external-agent"))[:80], "scopes": scopes}
@@ -421,11 +461,17 @@ class Bridge:
             if doc is None:
                 raise CommandError("not_found", "Unknown document", 404)
             application = getattr(service, 'application', None)
-            if application is not None:
-                return application.jobs.submit({'graph': doc['graph'], **({'request_id': payload['request_id']} if payload.get('request_id') else {})})
-            graph = Graph.model_validate(doc['graph'])
-            executions = getattr(service, 'executions', None)
-            return executions.launch(graph) if executions and executions.applies(graph) else service.launch(graph)
+            if application is None:
+                # A session run is a capsule run.  The legacy service has no
+                # capsule builder, and a bare graph must never be executed
+                # directly, so there is deliberately no execution fallback.
+                raise CommandError(
+                    "capsule_required",
+                    "Session runs need the capsule-capable application service; no direct graph execution path exists",
+                    422)
+            # jobs.submit freezes the session graph into an ephemeral capsule and
+            # dispatches that capsule; clients never execute the canvas graph.
+            return application.jobs.submit({'graph': doc['graph'], **({'request_id': payload['request_id']} if payload.get('request_id') else {})})
 
         @app.get("/api/agent/jobs/{job}")
         def job(job: str, request: Request):

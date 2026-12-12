@@ -20,6 +20,7 @@ from .engine.contracts import CommitOutcomeUnknown
 from src.web.models import Graph, SaveWorkflow
 from src.web.storage import FileLock, atomic_json
 from src.web.service import JobService, read_json
+from .libraries.binding import backfill_graph, installed_versions, validate_graph_bindings
 
 ACTIVE = {'queued', 'preparing', 'uploading', 'running', 'waiting_connection'}
 
@@ -104,8 +105,17 @@ class Application:
         self.storage_inputs.authorize(graph)
         return self.executions.prepare(graph) if self.executions.applies(graph) else self.service.prepare_graph(graph)
 
+    def binding_installed(self):
+        """Installed ``library -> version`` map used by graph binding checks."""
+        try:
+            packages = self.service.plugins.state().get("packages") or ()
+        except Exception:  # noqa: BLE001 - a broken registry must not hide validation
+            packages = ()
+        return installed_versions(packages) if packages else installed_versions(None)
+
     def validate(self, graph, *, require_files=False, repair=False):
         graph = Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph
+        bindings = validate_graph_bindings(graph, installed=self.binding_installed())
 
         bound = self.storage_inputs.bind(graph)
         result = (self.executions.validate(bound, require_files=require_files) if self.executions.applies(bound)
@@ -115,7 +125,8 @@ class Application:
             from .readiness import _digest, semantic_graph
             readiness = {**readiness, 'bound_graph_digest': readiness['graph_digest'],
                          'graph_digest': _digest(semantic_graph(graph))}
-        return {**result, 'graph': graph.model_dump(mode='json'), 'readiness': readiness}
+        return {**result, 'graph': graph.model_dump(mode='json'), 'readiness': readiness,
+                'bindings': bindings}
 
     def _execution_binding(self, graph, checked):
         """Keep logical preflight identity and its checked execution projection."""
@@ -349,8 +360,14 @@ class WorkflowService:
                 if previous['version'] != expected_version:
                     raise CommandError('revision_conflict', 'Workflow changed before save', 409,
                                        {'expected_version': expected_version, 'actual_version': previous['version']})
+            graph, backfilled, unresolved = backfill_graph(graph)
             prepared = self.app.prepare(graph)
-            return self.library.save(SaveWorkflow(id=workflow_id, expected_version=expected_version, graph=prepared))
+            result = self.library.save(SaveWorkflow(id=workflow_id, expected_version=expected_version, graph=prepared))
+            if backfilled:
+                result['bindings_backfilled'] = backfilled
+            if unresolved:
+                result['bindings_unresolved'] = unresolved
+            return result
 
     def graph(self, payload):
         if ('graph' in payload) == bool(payload.get('workflow_id')):
@@ -368,6 +385,36 @@ class TaskService:
     def __init__(self, application):
         self.app = application
         self.service = application.service
+
+    _BINDING_ERRORS = {
+        'missing': 'graph_binding_required',
+        'library_not_installed': 'library_not_installed',
+        'version_mismatch': 'library_version_mismatch',
+        'operator_unknown': 'operator_unknown',
+        'operator_ambiguous': 'operator_ambiguous',
+    }
+
+    def _require_bindings(self, graph, *, allow_version_mismatch=False):
+        """Reject a run whose operator nodes are not bound to an installed release.
+
+        Reading an old graph backfills uniquely resolvable operators, so legacy
+        workflows keep working; anything still unresolved (or pinned to a release
+        that is not installed) must be fixed before execution.
+        """
+        graph, _backfilled, _unresolved = backfill_graph(graph)
+        report = validate_graph_bindings(
+            graph, installed=self.app.binding_installed(),
+            allow_version_mismatch=bool(allow_version_mismatch))
+        problems = [row for row in report if row['status'] != 'bound']
+        if problems:
+            first = problems[0]
+            code = self._BINDING_ERRORS.get(first['status'], 'graph_binding_required')
+            details = {'nodes': [{'node_id': row['node_id'], 'status': row['status'],
+                                  'reasons': row['reasons']} for row in problems],
+                       'protocol': 'operon.graph/1'}
+            raise CommandError(code, f"Graph binding rejected for {first['node_id']}: {first['status']}",
+                               422, details)
+        return graph
 
     def backend(self, key):
         if self.app.executions.owns(key):
@@ -421,15 +468,31 @@ class TaskService:
                 return self.details(value['id'])
         return None
 
-    def launch(self, graph):
-        """Compatibility entry for a user click without an idempotency key."""
+    def launch(self, graph, *, allow_version_mismatch=False):
+        """Compatibility entry for a user click without an idempotency key.
+
+        A graph is not an execution unit: when the caller is outside a capsule
+        execution (the canvas Run button, operon run through the bridge, a
+        script), the graph is frozen into an ephemeral capsule and that capsule
+        is dispatched.  A build failure is a 422; there is no direct fallback.
+        """
+        from .capsule import provenance, session_run
+
+        if provenance.current() is None:
+            return session_run.launch_graph_as_capsule(
+                self.app, graph, allow_version_mismatch=allow_version_mismatch)
         with self.app.submission_guard:
             if self.app.stopping:
                 raise CommandError('service_stopping', 'The service is stopping; retry after it restarts', 503)
             graph = Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph
-            return self._launch(graph)
+            result = self._launch(graph, allow_version_mismatch=allow_version_mismatch)
+            return {**result, 'binding_override': True} if allow_version_mismatch else result
 
-    def _launch(self, graph, *, validated=False):
+    def _launch(self, graph, *, validated=False, allow_version_mismatch=False):
+        from .capsule.provenance import require as _require_capsule_origin
+
+        _require_capsule_origin()
+        graph = self._require_bindings(graph, allow_version_mismatch=allow_version_mismatch)
         if not validated:
             graph = self.app._execution_binding(graph, self.app.validate(graph, require_files=True))
         else:
@@ -447,8 +510,9 @@ class TaskService:
                 raise _pool_error(exc) from exc
             raise
 
-    def _prepare_submission(self, graph):
+    def _prepare_submission(self, graph, *, allow_version_mismatch=False):
         original = Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph
+        original = self._require_bindings(original, allow_version_mismatch=allow_version_mismatch)
         from src.web.source_paths import remote_profile
         remote = remote_profile(original)
         prepared = self.app.prepare(original.model_copy(deep=True))
@@ -466,6 +530,13 @@ class TaskService:
         return self.app._execution_binding(prepared, self.app.validate(prepared, require_files=True))
 
     def submit(self, payload):
+        # A bare graph payload is a request to run, not a run.  Freeze it into a
+        # capsule first; the capsule runner re-enters this method with a
+        # provenance marker to start the ordinary job.
+        from .capsule import provenance, session_run
+
+        if provenance.current() is None:
+            return session_run.submit_payload_as_capsule(self.app, payload)
         # Serialize durable acceptance with shutdown; scientific jobs still run
         # concurrently under the existing admission/memory coordinator.
         with self.app.submission_guard:
@@ -474,6 +545,11 @@ class TaskService:
             return self._submit(payload)
 
     def _submit(self, payload):
+        from .capsule.provenance import require as _require_capsule_origin
+
+        _require_capsule_origin(payload=payload)
+        allow_version_mismatch = bool(payload.get('allow_version_mismatch'))
+        tree_fp = str(payload.get('tree_fp') or '')
         request_id = payload.get('request_id') or uuid.uuid4().hex
         if not isinstance(request_id, str) or not 1 <= len(request_id) <= 200:
             raise CommandError('invalid_request', 'request_id must be a nonempty string of at most 200 characters')
@@ -491,8 +567,9 @@ class TaskService:
             if self.app.executions.applies(Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph):
                 # The workflow journal owns orchestration; each scientific unit
                 # is submitted idempotently to its execution host's pool.
-                return self._submit_file(payload, request_id, request_key, digest)
-            prepared = self._prepare_submission(graph)
+                return self._submit_file(payload, request_id, request_key, digest,
+                                         allow_version_mismatch=allow_version_mismatch)
+            prepared = self._prepare_submission(graph, allow_version_mismatch=allow_version_mismatch)
             prepared.runtime['submission_key'] = request_key
             try:
                 result = self.service.launch(self.app.storage_inputs.bind(prepared), request_id=request_id)
@@ -509,7 +586,7 @@ class TaskService:
             try:
                 atomic_json(receipt_path, {
                     'request_id': request_id, 'digest': digest, 'state': 'submitted',
-                    'run_id': result.get('id'), 'authority': 'pool',
+                    'run_id': result.get('id'), 'authority': 'pool', 'tree_fp': tree_fp,
                     'created_at': datetime.now(timezone.utc).isoformat()})
             except OSError as exc:
                 # The pool submission already committed; a compatibility mirror
@@ -535,7 +612,7 @@ class TaskService:
         if existing is not None:
             return self._reuse(existing, request_id, digest, request_key)
         graph = self.app.workflows.graph(payload)
-        prepared = self._prepare_submission(graph)
+        prepared = self._prepare_submission(graph, allow_version_mismatch=allow_version_mismatch)
         prepared.runtime['submission_key'] = request_key
         try:
             claim = journal.claim(request_key, digest, operation='submit',
@@ -584,10 +661,11 @@ class TaskService:
         # Compatibility mirror for older binaries and manual recovery.
         path = receipt_path
         receipt = {'request_id': request_id, 'digest': digest, 'state': 'pending',
+                   'tree_fp': tree_fp,
                    'created_at': datetime.now(timezone.utc).isoformat()}
         atomic_json(path, receipt)
         try:
-            result = self._launch(prepared, validated=True)
+            result = self._launch(prepared, validated=True, allow_version_mismatch=allow_version_mismatch)
         except Exception as error:
             recovered = self._recover(request_key)
             if recovered:
@@ -650,7 +728,8 @@ class TaskService:
                            (record.get('receipt') or {}).get('error') or
                            'Submission failed; use a new request_id after fixing the cause')
 
-    def _submit_file(self, payload, request_id, request_key, digest, *, prepared=None):
+    def _submit_file(self, payload, request_id, request_key, digest, *, prepared=None,
+                     allow_version_mismatch=False):
         path = self.app.requests / (request_key + '.json')
         with FileLock(path.with_suffix('.lock'), timeout=120):
             receipt = read_json(path)
@@ -671,13 +750,13 @@ class TaskService:
                 raise CommandError('submission_failed', receipt.get('error', 'Submission failed; use a new request_id after fixing the cause'))
             if prepared is None:
                 graph = self.app.workflows.graph(payload)
-                prepared = self._prepare_submission(graph)
+                prepared = self._prepare_submission(graph, allow_version_mismatch=allow_version_mismatch)
             prepared.runtime['submission_key'] = request_key
             receipt = {'request_id': request_id, 'digest': digest, 'state': 'pending',
                        'created_at': datetime.now(timezone.utc).isoformat()}
             atomic_json(path, receipt)
             try:
-                result = self._launch(prepared, validated=True)
+                result = self._launch(prepared, validated=True, allow_version_mismatch=allow_version_mismatch)
             except Exception as error:
                 recovered = self._recover(request_key)
                 if recovered:

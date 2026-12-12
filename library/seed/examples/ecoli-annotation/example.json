@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "ecoli-annotation",
+  "title": "E. coli K-12 gene density, intergenic regions, promoters and CDS checks",
+  "description": "Window density, intergenic gaps, stranded promoters and CDS integrity for the *Escherichia coli* K-12 MG1655 reference, driven by the RefSeq GFF3 annotation.",
+  "tags": [],
+  "version": 1,
+  "source": "route:ecoli_annotation",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "5840a551e5d516d48853e29ce5158c5bc1f779069f7c7913662c784586b40448",
+  "plan_id": "ed894a7962fa4d92b2d2cd6ee3cd81a38ba57a91cb0587a4897b6fcb1d62939c",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 5,
+  "node_count": 10,
+  "edge_count": 10,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

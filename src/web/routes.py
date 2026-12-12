@@ -13,6 +13,7 @@ import uuid
 
 from .storage import FileLock, atomic_json
 from operon.parameter_values import read_values
+from operon.libraries.binding import backfill_graph
 from .parameters import freeze_graph, split_graph, restore_graph, split_execution, restore_execution
 
 from .models import (Graph, GraphEdge, RouteDefinition, RouteInterface, RouteInput,
@@ -31,6 +32,7 @@ class RouteLibrary:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(self.directory / ".library.lock")
         self.saved, self.registered, self.invalid = {}, {}, {}
+        self.backfilled, self.unresolved = {}, {}
         self.revision = None
         with self.lock:
             self._reload(force=True)
@@ -41,6 +43,7 @@ class RouteLibrary:
         if not force and stamp == self.revision:
             return
         saved, registered, invalid = {}, {}, {}
+        backfilled, unresolved = {}, {}
         # Scan on startup or after a writer changes the revision; ordinary reads
         # check one tiny revision file, without rescanning operator modules.
         for path in self.directory.glob("route_*.json"):
@@ -52,6 +55,11 @@ class RouteLibrary:
                 if item.parameters_file:
                     item.graph = restore_graph(item.graph.model_dump(mode="json"),
                                                read_values(self.directory, item.parameters_file))
+                item.graph, filled, pending = backfill_graph(item.graph)
+                if filled:
+                    backfilled[item.id] = filled
+                if pending:
+                    unresolved[item.id] = pending
                 saved[item.id] = item
             except (ValueError, OSError) as error:
                 # One unreadable snapshot must not take the whole service down.
@@ -64,6 +72,7 @@ class RouteLibrary:
             except (ValueError, OSError, TypeError) as error:
                 invalid[index.name] = str(error)
         self.saved, self.registered, self.invalid, self.revision = saved, registered, invalid, stamp
+        self.backfilled, self.unresolved = backfilled, unresolved
 
     def changed(self):
         atomic_json(self.directory / "revision.json", uuid.uuid4().hex)
@@ -108,7 +117,12 @@ class RouteLibrary:
             self._reload()
             if key not in self.saved:
                 raise KeyError("找不到已保存的路线。")
-            return self.saved[key].model_dump(mode="json")
+            payload = self.saved[key].model_dump(mode="json")
+            if key in self.backfilled:
+                payload["bindings_backfilled"] = self.backfilled[key]
+            if key in self.unresolved:
+                payload["bindings_unresolved"] = self.unresolved[key]
+            return payload
 
     def save(self, payload):
         catalog = self.catalog_for(payload.graph)

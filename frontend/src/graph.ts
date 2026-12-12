@@ -148,6 +148,8 @@ export function makeNode(
     id,
     kind: spec ? "operator" : "source",
     operator: spec?.id,
+    library: spec?.library ?? null,
+    library_version: spec?.library_version ?? null,
     title: spec?.title || t("输入数据"),
     position,
     input_count: spec?.inputs_arity === "*" ? 2 : (spec?.inputs_arity ?? 0),

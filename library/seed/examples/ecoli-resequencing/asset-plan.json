@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:ecoli-resequencing"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "c2f0c89c022534cc186b5334ff21184922b71a375b6e134b435f1df40891ed26",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

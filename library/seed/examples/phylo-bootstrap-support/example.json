@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "phylo-bootstrap-support",
+  "title": "Bootstrap support for an SSU rRNA phylogeny",
+  "description": "JC69/NJ tree with 100-replicate bootstrap support, support summary and a support-filtered tree for 24 SSU rRNA sequences.",
+  "tags": [],
+  "version": 1,
+  "source": "route:phylo_bootstrap_support",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "8720400cb0f8a4a1cc10aa66eacfadd5b5911e486e1e50c520ef8d498ceaa2ea",
+  "plan_id": "5b284b47efa318f59e07520575227ebe5e3f15c96150bf3f4d070e7fd594e1cf",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 6,
+  "node_count": 9,
+  "edge_count": 9,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

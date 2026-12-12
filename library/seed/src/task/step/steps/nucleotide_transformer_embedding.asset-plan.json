@@ -1,14 +1,27 @@
 {
-  "schema": "asset-plan/1",
-  "source": {
-    "type": "operator",
-    "operator": "nucleotide_transformer_embedding",
-    "version": "1.0.0"
-  },
-  "platform": "any",
-  "manifest": null,
-  "entries": [],
   "bytes_total": 0,
+  "created_at": "2026-12-10T19:06:09Z",
+  "entries": [
+    {
+      "id": "esm2",
+      "kind": "resource",
+      "platform": "any",
+      "sources": [
+        {
+          "size": 30099493,
+          "type": "http",
+          "url": "https://dl.fbaipublicfiles.com/fair-esm/models/esm2_t6_8M_UR50D.pt"
+        },
+        {
+          "size": 1511,
+          "type": "http",
+          "url": "https://dl.fbaipublicfiles.com/fair-esm/regression/esm2_t6_8M_UR50D-contact-regression.pt"
+        }
+      ],
+      "unpack": "none",
+      "version": "27771f58c899"
+    }
+  ],
   "environment": {
     "name": "core",
     "python": "3.11",
@@ -56,6 +69,13 @@
     ],
     "weights": []
   },
-  "plan_id": "e9bffb0040ac10fc4de2393899b706cc9aff0f010330a235ad977f0df2d2dfa6",
-  "created_at": "2026-12-10T19:06:09Z"
+  "manifest": null,
+  "plan_id": "2da932d663b1f053508c33e2fbf556f3ea237b6aeb91666a5b6c62dda34996ea",
+  "platform": "any",
+  "schema": "asset-plan/1",
+  "source": {
+    "operator": "nucleotide_transformer_embedding",
+    "type": "operator",
+    "version": "1.0.0"
+  }
 }

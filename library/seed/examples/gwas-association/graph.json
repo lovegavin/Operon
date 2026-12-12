@@ -1,0 +1,257 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "GWAS association on chr22",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/gwas_association",
+    "nodes": [
+      {
+        "id": "genotypes",
+        "kind": "source",
+        "title": "genotypes",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "VcfFileReader",
+          "path": "input/subset_snps.vcf.gz",
+          "dims": [
+            "file"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "phenotype",
+        "kind": "source",
+        "title": "phenotype",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/pheno.csv",
+          "dims": [
+            "sample",
+            "field"
+          ],
+          "labels": {
+            "field": "builtin",
+            "sample": {
+              "field": 0
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "gwas_association_1",
+        "kind": "operator",
+        "operator": "gwas_association",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "GWAS association testing",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "model": "linear",
+          "min_maf": 0.05,
+          "max_variants": 0,
+          "row_dim": "sample",
+          "field_dim": "field",
+          "value_field": "PHENO",
+          "output": "association"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "gwas_association",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "gwas_inflation_3",
+        "kind": "operator",
+        "operator": "gwas_inflation",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "GWAS genomic inflation",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "variant_dim": "variant",
+          "statistic_dim": "statistic",
+          "output": "inflation"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "gwas_inflation",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "gwas_top_hits_5",
+        "kind": "operator",
+        "operator": "gwas_top_hits",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "GWAS top hits",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "threshold": 0.001,
+          "clump_distance": 1000000,
+          "max_hits": 50,
+          "variant_dim": "variant",
+          "statistic_dim": "statistic",
+          "output": "hits"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "gwas_top_hits",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "genotypes",
+        "target": "gwas_association_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "phenotype",
+        "target": "gwas_association_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_3",
+        "source": "gwas_association_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "gwas_association_1",
+        "target": "gwas_inflation_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "gwas_inflation_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "gwas_association_1",
+        "target": "gwas_top_hits_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "gwas_top_hits_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "d9d61f65e3010346d740a7e7f4a6726f924aeb27afdf3a0eb5b76db14ed0b63d"
+}

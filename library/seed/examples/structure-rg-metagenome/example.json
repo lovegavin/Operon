@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "structure-rg-metagenome",
+  "title": "Radius of gyration and metagenomic distance",
+  "description": "All-atom radius of gyration of PDB 1mel plus Bray-Curtis and CLR transforms of a small abundance table.",
+  "tags": [],
+  "version": 1,
+  "source": "route:structure_rg_metagenome",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "11e323247ae606655ae4923aaa486f394ec33440fb58fdf6c53c1ab25ebe6161",
+  "plan_id": "8976d4b29c1ae984dd7e1cf21eb5b496471cf8a247163256d695fd254d240e10",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:59+00:00",
+  "operator_count": 4,
+  "node_count": 8,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

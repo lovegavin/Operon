@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "ml-validation",
+  "title": "Model validation on breast cancer: learning curve, grid search and FDR",
+  "description": "Route key: `ml_validation`.",
+  "tags": [],
+  "version": 1,
+  "source": "route:ml_validation",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "9d487ac2170f9cd769f450b8246d8d44e85fdc845149c920e24d0b6b141dc694",
+  "plan_id": "b8be99f4012836fcc68ae015de0fb3cb2e79f639bff75d737746e2cf1f73db4f",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 4,
+  "node_count": 9,
+  "edge_count": 8,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

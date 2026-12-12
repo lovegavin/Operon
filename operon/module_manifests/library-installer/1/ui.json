@@ -1,0 +1,26 @@
+{
+  "schema": "ui/1",
+  "page": {
+    "id": "libraries",
+    "title": "Libraries",
+    "order": 40,
+    "layout": [
+      {"panel": "list", "span": 12}
+    ],
+    "panels": {
+      "list": {
+        "kind": "table",
+        "source": {"command": "library-installer.list"},
+        "columns": [
+          {"field": "name", "label": "Library"},
+          {"field": "version", "label": "Version"},
+          {"field": "digest", "label": "Digest"}
+        ],
+        "actions": [
+          {"command": "library-installer.uninstall", "label": "Uninstall",
+           "args": {"name": "{{row.name}}", "version": "{{row.version}}"}}
+        ]
+      }
+    }
+  }
+}

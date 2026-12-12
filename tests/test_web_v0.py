@@ -1,0 +1,680 @@
+"""v0 HTTP API (``src/web/v0``) : one command bridge, no parallel logic."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from operon.accounts import Accounts
+from src.web.v0 import create_app
+
+
+def _accounts(root):
+    return Accounts(root / "data", root / "secrets")
+
+
+def _client(root):
+    return TestClient(create_app(root))
+
+
+def _owner_headers(client, accounts=None, username="owner", password="owner-pass-1"):
+    response = client.post(
+        "/api/auth/login", json={"account": username, "password": password}
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['token']}"}
+
+
+@pytest.fixture()
+def env(tmp_path):
+    accounts = _accounts(tmp_path)
+    accounts.create("owner", "owner", password="owner-pass-1")
+    accounts.create("viewer", "agent", password="viewer-pass-1")
+    return tmp_path, accounts, _client(tmp_path)
+
+
+def test_health_and_ready(env):
+    root, _, client = env
+    assert client.get("/health").json() == {"ok": True}
+    ready = client.get("/ready")
+    assert ready.status_code == 200
+    body = ready.json()
+    assert body["ok"] is True
+    assert body["root"].endswith(str(root)) or body["root"] == str(root)
+    assert isinstance(body["build"], int)
+
+
+def test_bootstrap_is_anonymous_and_does_not_leak(tmp_path):
+    client = _client(tmp_path)
+    response = client.get("/api/bootstrap")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["schema"] == "bootstrap/1"
+    assert body["product"]["version"] == "0.0.0"
+    assert body["bootstrap_required"] is True
+    assert body["authenticated"] is False
+    text = response.text
+    for secret in ("owner-pass-1", "admin-pass-1", str(tmp_path), "password", "viewer-pass-1"):
+        assert secret not in text
+
+
+def test_bootstrap_after_accounts(env):
+    _, _, client = env
+    body = client.get("/api/bootstrap").json()
+    assert body["bootstrap_required"] is False
+
+
+def test_login_success_and_failure(env):
+    _, _, client = env
+    good = client.post(
+        "/api/auth/login", json={"account": "owner", "password": "owner-pass-1"}
+    )
+    assert good.status_code == 200
+    body = good.json()
+    assert body["schema"] == "session/1"
+    assert body["token"]
+    assert body["account"]["username"] == "owner"
+    assert body["account"]["role"] == "owner"
+    bad = client.post(
+        "/api/auth/login", json={"account": "owner", "password": "wrong-password"}
+    )
+    assert bad.status_code == 401
+    assert bad.json()["error"]["code"] == "invalid_credentials"
+
+
+def test_login_lockout_maps_to_423(env):
+    _, _, client = env
+    for _ in range(5):
+        client.post("/api/auth/login", json={"account": "viewer", "password": "bad"})
+    locked = client.post(
+        "/api/auth/login", json={"account": "viewer", "password": "viewer-pass-1"}
+    )
+    assert locked.status_code == 423
+    assert locked.json()["error"]["code"] == "account_locked"
+
+
+def test_logout_revokes_token(env):
+    _, _, client = env
+    headers = _owner_headers(client)
+    token = headers["Authorization"].split(" ", 1)[1]
+    assert client.post("/api/auth/logout", headers=headers).json() == {"ok": True}
+    denied = client.get("/api/catalog", headers=headers)
+    assert denied.status_code == 401
+    assert denied.json()["error"]["code"] in ("unauthorized", "invalid_token")
+
+
+def test_catalog_admin_full_and_user_query_only(env):
+    _, _, client = env
+    admin = client.get("/api/catalog", headers=_owner_headers(client))
+    assert admin.status_code == 200
+    commands = admin.json()["commands"]
+    assert len(commands) >= 70
+    ids = {command["id"] for command in commands}
+    for required in ("root.status", "account.create", "mailbox.put", "run.run"):
+        assert required in ids
+    first = commands[0]
+    for field in ("id", "family", "verb", "kind", "summary", "args", "roles", "mutates", "requires_receipt", "ticket", "to_ui"):
+        assert field in first
+
+    viewer = client.post(
+        "/api/auth/login", json={"account": "viewer", "password": "viewer-pass-1"}
+    ).json()["token"]
+    limited = client.get("/api/catalog", headers={"Authorization": f"Bearer {viewer}"})
+    assert limited.status_code == 200
+    assert limited.json()["commands"]
+    assert all(command["kind"] == "query" for command in limited.json()["commands"])
+
+
+def test_catalog_requires_token(env):
+    _, _, client = env
+    response = client.get("/api/catalog")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+
+
+def test_execute_query_has_no_receipt(env):
+    _, _, client = env
+    headers = _owner_headers(client)
+    response = client.post(
+        "/api/execute", headers=headers, json={"command": "root.status", "args": {}}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["receipt_id"] is None
+    assert isinstance(body["result"], dict)
+    assert body["exit_code"] == 0
+
+
+def test_execute_unknown_command_and_bad_argument(env):
+    _, _, client = env
+    headers = _owner_headers(client)
+    unknown = client.post(
+        "/api/execute", headers=headers, json={"command": "nope.nope", "args": {}}
+    )
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == "unknown_command"
+    bad = client.post(
+        "/api/execute", headers=headers, json={"command": "root.gc", "args": {"retention": "soon"}}
+    )
+    assert bad.status_code == 400
+    assert bad.json()["error"]["code"] == "invalid_argument"
+
+
+def test_dangerous_command_needs_ticket(env):
+    root, accounts, client = env
+    headers = _owner_headers(client)
+    blocked = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "account.disable", "args": {"name": "viewer"}},
+    )
+    assert blocked.status_code == 200
+    body = blocked.json()
+    assert body["ok"] is False
+    assert body["exit_code"] == 3
+    assert body["error"]["code"] == "ticket_required"
+    raw = accounts.list()
+    items = raw["accounts"] if isinstance(raw, dict) else raw
+    listed = {item["username"]: item for item in items}
+    assert listed["viewer"]["status"] == "active"
+
+    ticket = accounts.issue_elevated("owner", "account.disable")["token"]
+    done = client.post(
+        "/api/execute",
+        headers=headers,
+        json={
+            "command": "account.disable",
+            "args": {"name": "viewer"},
+            "ticket": ticket,
+        },
+    )
+    assert done.status_code == 200
+    done_body = done.json()
+    assert done_body["ok"] is True
+    assert done_body["receipt_id"].startswith("rcp1_")
+
+
+def test_receipts_list_detail_and_console(env):
+    _, accounts, client = env
+    headers = _owner_headers(client)
+    ticket = accounts.issue_elevated("owner", "account.disable")["token"]
+    done = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "account.disable", "args": {"name": "viewer"}, "ticket": ticket},
+    ).json()
+    receipt_id = done["receipt_id"]
+
+    listing = client.get("/api/receipts", headers=headers)
+    assert listing.status_code == 200
+    items = listing.json()["items"]
+    assert items and items[0]["receipt_id"] == receipt_id
+    assert items[0]["command"] == "account.disable"
+    assert items[0]["state"] == "succeeded"
+
+    detail = client.get(f"/api/receipts/{receipt_id}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["receipt_id"] == receipt_id
+
+    console = client.get(f"/api/receipts/{receipt_id}/console", headers=headers)
+    assert console.status_code == 404
+    assert console.json()["error"]["code"] == "receipt_unknown"
+
+    unknown = client.get("/api/receipts/rcp1_deadbeef", headers=headers)
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == "invalid_receipt_id"
+
+
+def test_receipts_family_filter(env):
+    _, accounts, client = env
+    headers = _owner_headers(client)
+    ticket = accounts.issue_elevated("owner", "account.disable")["token"]
+    client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "account.disable", "args": {"name": "viewer"}, "ticket": ticket},
+    )
+    matching = client.get("/api/receipts?family=account", headers=headers)
+    assert matching.status_code == 200
+    assert matching.json()["items"]
+    empty = client.get("/api/receipts?family=slot", headers=headers)
+    assert empty.status_code == 200
+
+
+def test_user_role_cannot_execute_mutation(env):
+    _, _, client = env
+    viewer = client.post(
+        "/api/auth/login", json={"account": "viewer", "password": "viewer-pass-1"}
+    ).json()["token"]
+    response = client.post(
+        "/api/execute",
+        headers={"Authorization": f"Bearer {viewer}"},
+        json={"command": "account.disable", "args": {"name": "owner"}},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_denied"
+
+
+def test_status_projection(env):
+    _, _, client = env
+    body = client.get("/api/status", headers=_owner_headers(client)).json()
+    assert body["schema"] == "status/1"
+    assert body["product"]["version"] == "0.0.0"
+    assert set(body["counts"]) == {"accounts", "slots", "libraries", "receipts", "runs"}
+    assert body["counts"]["accounts"] >= 2
+
+
+def test_shell_is_served_and_uses_the_v0_api(env):
+    _, _, client = env
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "text/html" in page.headers["content-type"]
+    assert "Operon" in page.text
+    script = client.get("/app.js")
+    assert script.status_code == 200
+    assert "/api/execute" in script.text
+    assert "/api/auth/login" in script.text
+    assert "/api/plans" in script.text
+    for marker in ("operators", "graphs", "operator.list", "graph.show",
+                   "loadAccounts", "loadTokens", "loadRootAudit", "token-show-revoked"):
+        assert marker in script.text
+    for label in ("Operators", "Graphs", "Accounts", "Tokens", "Root"):
+        assert label in page.text
+
+
+def test_execute_version_command(env):
+    _, _, client = env
+    response = client.post(
+        "/api/execute",
+        headers=_owner_headers(client),
+        json={"command": "version.version", "args": {}},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["exit_code"] == 0
+
+
+def test_status_is_anonymous_but_restricted(env):
+    root, _, client = env
+    body = client.get("/api/status")
+    assert body.status_code == 200
+    document = body.json()
+    assert document["schema"] == "status/1"
+    assert document["authenticated"] is False
+    assert document["root_id"] is None  # identity is owner-only
+
+def test_plan_upload_stores_inside_the_account_workspace(env):
+    root, _, client = env
+    body = {"document": {"schema": "graph/1", "graph_id": "demo"}}
+    anonymous = client.post("/api/plans", json=body)
+    assert anonymous.status_code == 401
+
+    headers = _owner_headers(client)
+    document = {"schema": "graph/1", "graph_id": "demo", "nodes": [], "edges": []}
+    response = client.post(
+        "/api/plans", headers=headers, json={"document": document, "name": "demo.json"}
+    )
+    assert response.status_code == 201, response.text
+    stored = response.json()
+    assert stored["schema"] == "plan/1"
+    assert stored["name"] == "demo.json"
+    workspace = str(root / "data" / "workspaces" / "owner" / "plans").replace("\\", "/")
+    assert stored["path"].replace("\\", "/").startswith(workspace + "/")
+    path = Path(stored["path"])
+    assert path.is_file()
+    assert json.loads(path.read_text(encoding="utf-8"))["graph_id"] == "demo"
+
+    duplicate = client.post(
+        "/api/plans", headers=headers, json={"document": document, "name": "demo.json"}
+    )
+    assert duplicate.status_code == 409
+
+
+def test_plan_upload_rejects_traversal_names(env):
+    _, _, client = env
+    headers = _owner_headers(client)
+    for name in ("../escape.json", "a/b.json", "with space.json", ""):
+        response = client.post(
+            "/api/plans",
+            headers=headers,
+            json={"document": {"schema": "graph/1"}, "name": name},
+        )
+        assert response.status_code == 400, (name, response.text)
+
+
+def test_graph_show_reports_unknown_graphs_without_writing(env):
+    root, _, client = env
+    headers = _owner_headers(client)
+    response = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "graph.show", "args": {"graph_id": "missing"}},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is False
+    assert body["error"]["code"] in ("graph_not_found", "usage_error")
+    assert not (root / "data" / "graphs").exists() or not any(
+        (root / "data" / "graphs").iterdir()
+    )
+
+def test_capsule_list_and_verify_after_build(env):
+    root, _, client = env
+    headers = _owner_headers(client)
+    empty = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "capsule.list", "args": {}},
+    ).json()
+    assert empty["ok"] is True
+    assert empty["result"]["count"] == 0
+
+    document = {"schema": "graph/1", "graph_id": "demo", "nodes": [], "edges": []}
+    upload = client.post(
+        "/api/plans", headers=headers, json={"document": document, "name": "capsule-demo.json"}
+    )
+    assert upload.status_code == 201
+    saved = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "graph.save", "args": {"file": upload.json()["path"]}},
+    ).json()
+    assert saved["ok"] is True, saved
+    built = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "capsule.build", "args": {"graph": "demo"}},
+    ).json()
+    assert built["ok"] is True, built
+    capsule_id = built["result"]["capsule_id"]
+
+    listed = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "capsule.list", "args": {}},
+    ).json()
+    assert listed["ok"] is True
+    assert any(row.get("capsule_id") == capsule_id for row in listed["result"]["capsules"])
+
+    verified = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "capsule.verify", "args": {"id": capsule_id}},
+    ).json()
+    assert verified["ok"] is True, verified
+
+
+def test_plan_upload_list_show_delete(env):
+    root, _, client = env
+    headers = _owner_headers(client)
+    document = {"schema": "graph/1", "graph_id": "demo", "nodes": [], "edges": []}
+
+    assert client.get("/api/plans").status_code == 401
+    created = client.post(
+        "/api/plans", headers=headers, json={"document": document, "name": "demo.json"}
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["schema"] == "plan/1"
+    assert body["name"] == "demo.json"
+    assert len(body["sha256"]) == 64
+    assert body["account"] == "owner"
+
+    listing = client.get("/api/plans", headers=headers).json()
+    assert listing["schema"] == "plan/1"
+    names = [row["name"] for row in listing["plans"]]
+    assert names == ["demo.json"]
+
+    shown = client.get("/api/plans/demo.json", headers=headers).json()
+    assert shown["document"] == document
+    assert shown["sha256"] == body["sha256"]
+
+    missing = client.get("/api/plans/nope.json", headers=headers)
+    assert missing.status_code == 404
+    invalid = client.get("/api/plans/bad name", headers=headers)
+    assert invalid.status_code in (400, 404, 422)
+
+    assert client.delete("/api/plans/demo.json", headers=headers).status_code == 204
+    assert client.get("/api/plans/demo.json", headers=headers).status_code == 404
+    assert client.get("/api/plans", headers=headers).json()["plans"] == []
+
+
+def test_slot_list_through_execute(env):
+    import json as _json
+
+    from operon.slots import build_slot_package, install_slot
+
+    root, _, client = env
+    source = root / "slot-src"
+    payload = source / "payload"
+    payload.mkdir(parents=True)
+    (payload / "align_slot.py").write_text("print('ok')\n", encoding="utf-8")
+    manifest = {
+        "schema": "slot-manifest/1",
+        "name": "align",
+        "version": "1.0.0",
+        "protocol": 1,
+        "sdk": {"required": "operator-sdk/1"},
+        "entry": {"command": ["python", "-m", "align_slot"], "mode": "stdio"},
+        "capabilities": ["align"],
+        "stateful": False,
+        "limits": {"max_seconds": 60, "max_memory_mb": 256, "max_output_mb": 8},
+        "built_by": "tests",
+    }
+    (source / "slot-manifest.json").write_text(_json.dumps(manifest), encoding="utf-8")
+    built = build_slot_package(source, out=root / "align-1.0.0.opslot")
+    install_slot(root / "data", built["path"])
+
+    headers = _owner_headers(client)
+    response = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "slot-installer.list", "args": {}},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True, body
+    slots = body["result"]["slots"]
+    assert [(row["name"], row["version"]) for row in slots] == [("align", "1.0.0")]
+    assert body["receipt_id"] is None  # queries carry no receipt
+
+
+def test_account_list_and_mcp_token_lifecycle(env):
+    root, _, client = env
+    headers = _owner_headers(client)
+
+    accounts = client.post(
+        "/api/execute", headers=headers, json={"command": "account.list", "args": {}}
+    ).json()
+    assert accounts["ok"] is True, accounts
+    names = [row["username"] for row in accounts["result"]["accounts"]]
+    assert "owner" in names and "viewer" in names
+
+    issued = client.post(
+        "/api/execute",
+        headers=headers,
+        json={
+            "command": "mcp-token.issue",
+            "args": {"account": "viewer", "scope": "*", "expires": "7d"},
+        },
+    ).json()
+    assert issued["ok"] is True, issued
+    assert issued["result"]["account"] == "viewer"
+    assert issued["result"]["key"]
+    key_id = issued["result"]["key_id"]
+
+    listing = client.post(
+        "/api/execute", headers=headers, json={"command": "mcp-token.list", "args": {}}
+    ).json()
+    assert [row["key_id"] for row in listing["result"]["keys"]] == [key_id]
+
+    revoked = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "mcp-token.revoke", "args": {"key_id": key_id}},
+    ).json()
+    assert revoked["ok"] is True, revoked
+    after = client.post(
+        "/api/execute", headers=headers, json={"command": "mcp-token.list", "args": {}}
+    ).json()
+    assert after["result"]["keys"] == []  # revoked keys are hidden unless --all
+    with_revoked = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "mcp-token.list", "args": {"all": True}},
+    ).json()
+    assert with_revoked["result"]["keys"][0]["revoked"] is True
+
+
+def test_root_status_and_audit_through_execute(env):
+    root, _, client = env
+    headers = _owner_headers(client)
+
+    status = client.post(
+        "/api/execute", headers=headers, json={"command": "root.status", "args": {}}
+    ).json()
+    assert status["ok"] is True, status
+    assert status["result"]["version"] == "0.0.0"
+
+    audit = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "root.audit", "args": {"limit": 5, "verify": True}},
+    ).json()
+    assert audit["ok"] is True, audit
+    document = audit["result"]
+    assert isinstance(document["entries"], list)
+    assert document["total"] >= 0
+    verified = document.get("verified")
+    assert isinstance(verified, dict) and verified["ok"] is True
+
+
+def test_module_pages_endpoint(env):
+    root, _, client = env
+    headers = _owner_headers(client)
+    assert client.post("/api/execute", json={"command": "module.pages"}).status_code == 401
+
+    response = client.post(
+        "/api/execute", headers=headers, json={"command": "module.pages"}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True, body.get("error")
+    result = body["result"]
+    assert result["schema"] == "ui-pages/1"
+    pages = result["pages"]
+    titles = {
+        item["page"]["page"]["title"]
+        for item in pages
+        if item.get("page")
+    }
+    assert {"Graphs", "Capsules", "Slots", "Libraries"} <= titles
+    graph = next(item for item in pages if item["module"] == "graph")
+    assert graph["page"]["schema"] == "ui/1"
+    assert "graph.list" in graph["commands"]
+    assert "graph.delete" in graph["commands"]
+
+    shell = client.get("/")
+    assert "Modules" in shell.text
+
+
+def test_elevated_step_up_tickets_unlock_dangerous_commands(env):
+    root, accounts, client = env
+    headers = _owner_headers(client)
+
+    assert client.post("/api/elevated", json={"password": "x", "purpose": "account.create"}).status_code == 401
+    denied = client.post(
+        "/api/elevated", headers=headers, json={"password": "wrong", "purpose": "account.create"}
+    )
+    assert denied.status_code == 401
+    assert denied.json()["error"]["code"] == "invalid_credentials"
+
+    issued = client.post(
+        "/api/elevated", headers=headers, json={"password": "owner-pass-1", "purpose": "account.create"}
+    )
+    assert issued.status_code == 200, issued.text
+    body = issued.json()
+    assert body["schema"] == "ticket/1"
+    assert body["ticket"].startswith("elv.")
+    assert body["purpose"] == "account.create"
+    assert body["expires_at"]
+    ticket = body["ticket"]
+
+    blocked = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "account.create", "args": {"name": "eve", "role": "agent"}},
+    ).json()
+    assert blocked["ok"] is False
+    assert blocked["error"]["code"] == "ticket_required"
+
+    created = client.post(
+        "/api/execute",
+        headers=headers,
+        json={
+            "command": "account.create",
+            "args": {"name": "eve", "role": "agent"},
+            "ticket": ticket,
+        },
+    ).json()
+    assert created["ok"] is True, created
+    assert any(row.get("username") == "eve" for row in accounts.list())
+
+    reused = client.post(
+        "/api/execute",
+        headers=headers,
+        json={
+            "command": "account.create",
+            "args": {"name": "frank", "role": "agent"},
+            "ticket": ticket,
+        },
+    ).json()
+    assert reused["ok"] is False
+
+    viewer = _owner_headers(client, username="viewer", password="viewer-pass-1")
+    viewer_ticket = client.post(
+        "/api/elevated", headers=viewer, json={"password": "viewer-pass-1", "purpose": "account.create"}
+    ).json()["ticket"]
+    refused = client.post(
+        "/api/execute",
+        headers=viewer,
+        json={
+            "command": "account.create",
+            "args": {"name": "mallory", "role": "agent"},
+            "ticket": viewer_ticket,
+        },
+    )
+    assert refused.status_code == 403
+    assert refused.json()["error"]["code"] == "permission_denied"
+
+
+def test_trial_downloads(env, tmp_path, monkeypatch):
+    root, _, client = env
+    releases = tmp_path / "releases"
+    releases.mkdir()
+    (releases / "operon-0.0.0-9-windows-x86_64.zip").write_bytes(b"windows-package")
+    (releases / "operon-0.0.0-9-linux-x86_64.tar.gz").write_bytes(b"linux-package")
+    monkeypatch.setenv("OPERON_RELEASES_DIR", str(releases))
+
+    listing = client.get("/api/downloads").json()
+    assert listing["schema"] == "downloads/1"
+    names = {row["name"] for row in listing["files"]}
+    assert names == {"operon-0.0.0-9-windows-x86_64.zip", "operon-0.0.0-9-linux-x86_64.tar.gz"}
+    platforms = {row["platform"] for row in listing["files"]}
+    assert platforms == {"windows", "linux"}
+
+    page = client.get("/downloads")
+    assert page.status_code == 200
+    assert "operon-0.0.0-9-windows-x86_64.zip" in page.text
+
+    payload = client.get("/downloads/operon-0.0.0-9-windows-x86_64.zip")
+    assert payload.status_code == 200
+    assert payload.content == b"windows-package"
+    assert client.get("/downloads/missing.zip").status_code >= 400
+    assert client.get("/downloads/..%2Fsecret").status_code >= 400

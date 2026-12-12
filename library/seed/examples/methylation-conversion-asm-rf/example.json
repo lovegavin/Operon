@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "methylation-conversion-asm-rf",
+  "title": "Bisulfite conversion, allele-specific methylation and RF distance",
+  "description": "Conversion rate with Wilson interval, allele-specific methylation tests with BH correction, and Robinson-Foulds distance.",
+  "tags": [],
+  "version": 1,
+  "source": "route:methylation_conversion_asm_rf",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "0cb4d1356c6669e4eb5b4d327b8a16bee9cb4161f40263e0f1f6b4db186f6794",
+  "plan_id": "da570c3ef0eb6f46afaebec6b796b5f9d0654d0dd9c606d308b028530fdf5e5e",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:57+00:00",
+  "operator_count": 4,
+  "node_count": 10,
+  "edge_count": 7,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

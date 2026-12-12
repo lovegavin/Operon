@@ -1,0 +1,30 @@
+{
+  "schema": "operon.example/1",
+  "id": "ecoli-resequencing",
+  "title": "E. coli resequencing coverage, insert size, variants and consensus",
+  "description": "Alignment QC, pileup variants and majority consensus on real E. coli K-12 resequencing reads, with an independent samtools/bcftools oracle for every operator.",
+  "tags": [],
+  "version": 1,
+  "source": "route:ecoli_resequencing",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "01af9056c4901cf90f115d40770f18429c281250f86943f7c5ebbe2a9d9f3171",
+  "plan_id": "c2f0c89c022534cc186b5334ff21184922b71a375b6e134b435f1df40891ed26",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 5,
+  "node_count": 10,
+  "edge_count": 10,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

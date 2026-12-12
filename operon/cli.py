@@ -84,9 +84,98 @@ def _plan_payload(args, workspace):
     return PlanCompileRequest.model_validate(payload).model_dump(mode='json')
 
 
+def _payload_option(args, *, allow_file=True):
+    """Read a JSON payload from ``--payload-file``, ``--payload`` or stdin."""
+
+    if getattr(args, 'payload_file', None):
+        return json.loads(Path(args.payload_file).read_text(encoding='utf-8-sig'))
+    value = getattr(args, 'payload', None)
+    if value is None:
+        return {}
+    text = str(value).strip()
+    if allow_file and text and not text.startswith(('{', '[')):
+        candidate = Path(text).expanduser()
+        if candidate.is_file():
+            return json.loads(candidate.read_text(encoding='utf-8-sig'))
+    return json.loads(text)
+
+
+def execute_gateway(args):
+    """The top-level ``operon gateway`` command: the root gateway role."""
+    from . import gateway
+    action = args.action or 'status'
+    if action == 'serve':
+        from .gateway_serve import serve
+        return serve(host=args.host, port=args.port)
+    if action == 'status':
+        return gateway.status()
+    if action == 'start':
+        try:
+            return gateway.ensure_gateway(supervise=True)
+        except gateway.GatewayError as error:
+            return {'running': False, 'configured': True, 'error': error.as_dict()}
+    return gateway.stop_gateway(timeout=5.0, reason='cli_stop')
+
+
 def execute_pool(args):
+    if args.action in ('plans', 'instruction'):
+        # Plans and instructions only need the gateway/plan seam, so they keep
+        # working while the pool transport modules are refactored elsewhere.
+        from . import pool_plans
+        spec = args.gateway_action
+        if args.action == 'instruction':
+            if spec not in (None, 'issue'):
+                raise ValueError(f'unknown instruction action {spec!r}; expected issue')
+            if not args.plan_id:
+                raise ValueError('pool instruction issue requires --plan-id')
+            return pool_plans.instruction_service().issue(
+                args.op, args.plan_id, args.plan_sha256,
+                target_gateway=args.gateway or pool_plans.DEFAULT_GATEWAY,
+                idempotency_key=args.idempotency_key,
+                payload=_payload_option(args))
+        store = pool_plans.plan_store()
+        if spec in (None, 'list'):
+            versions = store.list(args.tree, args.scope, include_stale=args.include_stale)
+            latest = store.latest(args.tree, args.scope) if args.tree and args.scope else None
+            return {'plans': [pool_plans.plan_brief(item) for item in versions],
+                    'latest': pool_plans.plan_brief(latest) if latest else None}
+        if not (args.tree and args.scope):
+            raise ValueError(f'pool plans {spec} requires --tree and --scope')
+        if spec == 'publish':
+            return store.publish(args.tree, args.scope, _payload_option(args),
+                                 ttl_seconds=args.ttl, notes=args.notes,
+                                 created_by=args.principal)
+        if not args.sha:
+            raise ValueError(f'pool plans {spec} requires --sha')
+        if spec == 'get':
+            return store.get(args.tree, args.scope, args.sha, include_stale=args.include_stale)
+        if spec == 'revoke':
+            return store.revoke(args.tree, args.scope, args.sha)
+        raise ValueError(f'unknown plans action {spec!r}')
     import secrets
     from .pool_service import PoolClient, PoolControlServer, PoolService
+    if args.action == 'gateway':
+        from . import gateway
+        root = gateway.pool_root()
+        action = args.gateway_action or 'status'
+        command = args.gateway_command
+        idle = args.gateway_idle_seconds
+        if action == 'status':
+            return gateway.status(root=root, command=command, idle_seconds=idle)
+        if action == 'serve':
+            from .gateway_serve import serve
+            return serve(host=args.gateway_host, port=args.gateway_port)
+        if action == 'start':
+            try:
+                return gateway.ensure_gateway(root=root, command=command,
+                                              idle_seconds=idle, supervise=True)
+            except gateway.GatewayError as error:
+                return {'running': False, 'configured': gateway.configured(command=command),
+                        'error': error.as_dict()}
+        try:
+            return gateway.stop_gateway(root=root, timeout=5.0, reason='cli_stop')
+        except gateway.GatewayError as error:
+            return {'running': True, 'stopped': False, 'error': error.as_dict()}
     if args.action == 'serve':
         if not args.config:
             raise ValueError('pool serve requires --config')
@@ -128,7 +217,11 @@ def execute_pool(args):
     token = args.token or os.environ.get('OPERON_POOL_TOKEN')
     if not address and not token and args.action in ('status', 'stop'):
         from .managed_pool import inspect_pool
-        return inspect_pool(stop=args.action == 'stop')
+        result = inspect_pool(stop=args.action == 'stop')
+        if args.action == 'stop':
+            from . import gateway
+            result['gateway'] = gateway.stop_gateway(timeout=3, reason='pool_stop')
+        return result
     if not address or not token:
         raise ValueError('pool client commands require --address/OPERON_POOL_ADDRESS and --token/OPERON_POOL_TOKEN')
     host, port = address.rsplit(':', 1)
@@ -184,7 +277,19 @@ def parser():
         help='Print the MCP bootstrap prompt (tool inventory, graph and delivery contracts)',
     )
     serve = commands.add_parser('serve', help='Run the application API without a desktop window')
-    serve.add_argument('--port', type=int, default=0, help='Loopback port; 0 selects an available port')
+    serve.add_argument('--port', type=int, default=0, help='Port; 0 selects an available port')
+    serve.add_argument('--host', default='127.0.0.1',
+                       help='Bind address: a loopback address or 0.0.0.0 (default 127.0.0.1)')
+    serve.add_argument('--allow-remote', action='store_true',
+                       help="Trust this machine's LAN addresses; server.allowed_origins is stricter")
+    gateway_command = commands.add_parser(
+        'gateway', help='Serve or inspect this installation root gateway (GATEWAY-v1)')
+    gateway_command.add_argument('action', nargs='?', default='status',
+                                 choices=['serve', 'status', 'start', 'stop'])
+    gateway_command.add_argument('--host', default=None,
+                                 help='Loopback bind address for serve (default 127.0.0.1)')
+    gateway_command.add_argument('--port', type=int, default=None,
+                                 help='Loopback port for serve; 0 selects an available one')
     commands.add_parser('service').add_argument('action', choices=['start', 'status', 'stop'])
     migrate = commands.add_parser("migrate", help="Preview explicit protocol migration (v1/v2 graphs, v3 sources to 4.0); --apply backs up and writes")
     migrate.add_argument("path", nargs="?", type=Path, help="Graph/workspace JSON, task YAML, or extension Python; omit to migrate the selected profile")
@@ -198,6 +303,10 @@ def parser():
     registry.add_argument("--route-root", action="append")
     registry.add_argument("--output-dir", type=Path)
     registry.add_argument("--scope", choices=["all", "packages", "routes"], default="all")
+    selfcheck = commands.add_parser(
+        "selfcheck",
+        help="Check the installation, asset store, library and protocol versions without writing")
+    selfcheck.add_argument("--stable-root", type=Path, help=argparse.SUPPRESS)
     commands.add_parser("sessions").add_argument("action", choices=["list"], default="list", nargs="?")
     context = commands.add_parser("context")
     context.add_argument("action", choices=["get"], default="get", nargs="?")
@@ -251,7 +360,19 @@ def parser():
     engine.add_argument('--after', type=int, default=0, help='Resume after this durable event cursor')
     engine.add_argument('--limit', type=int, default=200, help='Maximum events per page (1–1000)')
     pool = commands.add_parser('pool', help='Run or query the dedicated multi-workspace resource pool')
-    pool.add_argument('action', choices=['serve', 'status', 'stop', 'submit', 'cancel', 'stop-workspace'])
+    pool.add_argument('action', choices=['serve', 'status', 'stop', 'submit', 'cancel',
+                                         'stop-workspace', 'gateway', 'plans', 'instruction'])
+    pool.add_argument('gateway_action', nargs='?',
+                      choices=['status', 'start', 'stop', 'serve',
+                               'publish', 'list', 'get', 'revoke', 'issue'],
+                      help='Gateway action, plans action (publish/list/get/revoke) or instruction action (issue)')
+    pool.add_argument('--gateway-command', help='Gateway argv (string or JSON list); overrides configuration')
+    pool.add_argument('--gateway-idle-seconds', type=float,
+                      help='Retire the gateway after this many idle seconds')
+    pool.add_argument('--gateway-host', default=None,
+                      help='Loopback address for pool gateway serve (default 127.0.0.1)')
+    pool.add_argument('--gateway-port', type=int, default=None,
+                      help='Loopback port for pool gateway serve; 0 selects one')
     pool.add_argument('--config', type=Path, help='Pool config JSON for serve')
     pool.add_argument('--address', help='Pool control address host:port for client commands')
     pool.add_argument('--token', help='Pool control token (or OPERON_POOL_TOKEN)')
@@ -261,6 +382,21 @@ def parser():
     pool.add_argument('--request-id', help='Stable idempotency key for submit')
     pool.add_argument('--principal', help='Trusted scheduling principal for the workspace')
     pool.add_argument('--port', type=int, default=0, help='Loopback port; 0 selects an available port')
+    pool.add_argument('--tree', help='Publisher tree_fp for plans (PLAN-PUBLISH-v1)')
+    pool.add_argument('--scope', choices=['asset', 'capsule-init', 'capsule-run'],
+                      help='Plan scope: asset, capsule-init or capsule-run')
+    pool.add_argument('--sha', help='Plan version: full sha256 or its 16-hex prefix')
+    pool.add_argument('--payload', help='Plan payload as inline JSON or a JSON file path')
+    pool.add_argument('--payload-file', type=Path, help='Plan/instruction payload JSON file')
+    pool.add_argument('--ttl', type=int, default=None, help='Plan lifetime in seconds (default: no expiry)')
+    pool.add_argument('--notes', default=None, help='Free-form publisher note stored with a plan')
+    pool.add_argument('--include-stale', action='store_true', help='Include expired/revoked plan versions')
+    pool.add_argument('--op', help='Instruction op: asset.install/asset.query/capsule.pack/capsule.run')
+    pool.add_argument('--plan-id', help='Plan id: <tree_fp>/<scope> (newest) or <tree_fp>/<scope>/<sha16>')
+    pool.add_argument('--plan-sha256', help='Pin the exact plan version (sha256)')
+    pool.add_argument('--gateway', default=None,
+                      help='Target gateway id; defaults to current (this gateway resolves it)')
+    pool.add_argument('--idempotency-key', help='Replays the same response for 24h; auto-generated when omitted')
     script = commands.add_parser('script', help='Inspect scripts and extract parameters without executing code')
     script.add_argument('action', choices=['inspect', 'parameters', 'extract', 'package'])
     script.add_argument('path', type=Path)
@@ -289,6 +425,7 @@ def parser():
     run.add_argument('--workflow', help='Saved workflow ID')
     run.add_argument('--expected-version', type=int)
     run.add_argument('--request-id', help='Stable idempotency key for retrying the same submission')
+    run.add_argument('--tree', help='tree_fp to execute on; required when several trees are installed')
     run.add_argument('--wait', action='store_true')
     run.add_argument('--progress', action='store_true', help='Wait with status changes on stderr; stdout remains JSON')
     run.add_argument('--timeout', type=float, default=0, help='Maximum wait seconds; 0 waits until terminal')
@@ -356,6 +493,18 @@ def parser():
     plan.add_argument('--attempt-id', help='Owned attempt ID from plan attempts/events; required for logs')
     plan.add_argument('--offset', type=int, default=0, help='Log byte offset; continue with next_offset')
     plan.add_argument('--encoding', choices=['text', 'base64'], default='text')
+    examples = commands.add_parser("examples", help="Inspect read-only example graphs")
+    examples_actions = examples.add_subparsers(dest="examples_action", required=True)
+    examples_actions.add_parser("list", help="List example graphs")
+    examples_show = examples_actions.add_parser("show", aliases=["get"], help="Show one example graph")
+    examples_show.add_argument("id")
+    examples_open = examples_actions.add_parser("open", help="Return the editable graph an example opens into")
+    examples_open.add_argument("id")
+    examples_verify = examples_actions.add_parser("verify", help="Verify stored examples")
+    examples_verify.add_argument("id", nargs="?")
+    examples_verify.add_argument("--all", action="store_true", dest="verify_all",
+                                 help="Verify every stored example (default)")
+
     assets = commands.add_parser("assets", help="Inspect and preinstall operator assets from signed manifests")
     assets_actions = assets.add_subparsers(dest="assets_action", required=True)
     assets_plan = assets_actions.add_parser("plan", help="Build, publish, list, show, prepare or remove asset plans")
@@ -374,22 +523,29 @@ def parser():
     plan_publish.add_argument("plan", type=Path)
     plan_publish.add_argument("--store", type=Path, required=True)
     plan_import = plan_actions.add_parser("import", help="Import operator plans from a capsule or a peer")
-    plan_import.add_argument("plan", nargs="?", type=Path, help="Plan JSON authored by an operator library")
+    plan_import.add_argument("plans", nargs="*", type=Path, help="Plan JSON files imported from a peer")
     plan_import.add_argument("--from-capsule", type=Path, help="Publish every operator plan a staged capsule carries")
-    plan_import.add_argument("--store", type=Path, required=True)
+    plan_import.add_argument("--from-library", type=Path, help="Inject the plans a trusted library bundle carries")
+    plan_import.add_argument("--store", type=Path, help="Store root; defaults to <data-dir>")
+    plan_inject = plan_actions.add_parser("inject", help="Inject trusted plans from a library bundle or a capsule directory")
+    inject_source = plan_inject.add_mutually_exclusive_group(required=True)
+    inject_source.add_argument("--from-library", type=Path, help="Library bundle zip or directory")
+    inject_source.add_argument("--from-capsule", type=Path, help="Staged capsule directory")
+    plan_inject.add_argument("--store", type=Path, help="Store root; defaults to <data-dir>")
     plan_list = plan_actions.add_parser("list", help="List published plans")
-    plan_list.add_argument("--store", type=Path, required=True)
+    plan_list.add_argument("--store", type=Path, help="Store root; defaults to <data-dir>")
     plan_show = plan_actions.add_parser("show", help="Show one published plan")
     plan_show.add_argument("plan_id")
-    plan_show.add_argument("--store", type=Path, required=True)
+    plan_show.add_argument("--store", type=Path, help="Store root; defaults to <data-dir>")
     plan_remove = plan_actions.add_parser("remove", help="Remove one published plan")
     plan_remove.add_argument("plan_id")
-    plan_remove.add_argument("--store", type=Path, required=True)
-    plan_prepare = plan_actions.add_parser("prepare", help="Check a published plan against the signed manifest without downloading")
-    plan_prepare.add_argument("plan_id")
+    plan_remove.add_argument("--store", type=Path, help="Store root; defaults to <data-dir>")
+    plan_prepare = plan_actions.add_parser("prepare", help="Check a plan against the signed manifest and the store without downloading")
+    plan_prepare.add_argument("plan_id", nargs="?")
+    plan_prepare.add_argument("--plan", type=Path, help="Read the plan from this file instead of the plan directory")
     plan_prepare.add_argument("--manifest", type=Path, help="Signed manifest; omit for an operator-authored plan")
     plan_prepare.add_argument("--keyring", type=Path, help="Trusted keyring; required with --manifest")
-    plan_prepare.add_argument("--store", type=Path, required=True)
+    plan_prepare.add_argument("--store", type=Path, help="Store root; defaults to <data-dir>")
     plan_prepare.add_argument("--check", action="store_true", help="Only report status; never install or download")
     prepare_source = plan_prepare.add_mutually_exclusive_group()
     prepare_source.add_argument("--lock", type=Path)
@@ -403,16 +559,67 @@ def parser():
     plan_catalog.add_argument("--manifest", type=Path, required=True)
     plan_catalog.add_argument("--keyring", type=Path, required=True)
     plan_catalog.add_argument("--catalog", type=Path, required=True)
+    assets_probe = assets_actions.add_parser("probe", help="Probe every source of one plan without installing it")
+    assets_probe.add_argument("plan_id", nargs="?", help="Published plan id, plan name or a plan JSON file")
+    assets_probe.add_argument("--plan", type=Path, help="Plan JSON file (compatibility alias)")
+    assets_probe.add_argument("--plan-file", type=Path, help="Plan JSON file")
+    assets_probe.add_argument("--store", type=Path, help="Asset store root; defaults to <data-dir>")
+    assets_probe.add_argument("--manifest", type=Path, help="Signed manifest for lock or capsule plans")
+    assets_probe.add_argument("--keyring", type=Path, help="Trusted keyring; required with --manifest")
+    assets_install = assets_actions.add_parser("install", help="Install the entries of one plan into the asset store")
+    assets_install.add_argument("plan_id", nargs="?", help="Published plan id, plan name or a plan JSON file")
+    assets_install.add_argument("--plan", type=Path, help="Plan JSON file (compatibility alias)")
+    assets_install.add_argument("--plan-file", type=Path, help="Plan JSON file")
+    assets_install.add_argument("--store", type=Path, help="Asset store root; defaults to <data-dir>")
+    assets_install.add_argument("--manifest", type=Path, help="Signed manifest for lock or capsule plans")
+    assets_install.add_argument("--keyring", type=Path, help="Trusted keyring; required with --manifest")
+    assets_install.add_argument("--mode", choices=("auto", "link", "copy"), default="auto",
+                                help="How local sources are attached to the store")
+    assets_install.add_argument("--dry-run", action="store_true", dest="dry_run",
+                                help="Report the sources without downloading or writing anything")
+    assets_install.add_argument("--force", action="store_true",
+                                help="Replace entries that already exist")
+    assets_install.add_argument("--max-bytes", type=int, dest="max_bytes",
+                                help="Skip entries whose declared size exceeds this many bytes")
+    assets_install.add_argument("--record-sha256", action="store_true", dest="record_sha256",
+                                help="Download sources that declare no sha256 and record the computed digest")
+    assets_install.add_argument("--out-plan", type=Path, dest="out_plan",
+                                help="Write the plan with recorded sha256 digests to this file")
+    assets_prepare = assets_actions.add_parser("prepare", help="Check a plan against the store without downloading")
+    assets_prepare.add_argument("plan_id", nargs="?")
+    assets_prepare.add_argument("--plan", type=Path, help="Read the plan from this file or published id")
+    assets_prepare.add_argument("--manifest", type=Path, help="Signed manifest; omit for an authored plan")
+    assets_prepare.add_argument("--keyring", type=Path, help="Trusted keyring; required with --manifest")
+    assets_prepare.add_argument("--store", type=Path, help="Store root; defaults to <data-dir>")
+    assets_prepare.add_argument("--check", action="store_true", help="Only report status; never install or download")
+    assets_prepare.add_argument("--apply", action="store_true",
+                                help="Install the plan into the store before reporting status")
+    prepare_source = assets_prepare.add_mutually_exclusive_group()
+    prepare_source.add_argument("--lock", type=Path)
+    prepare_source.add_argument("--from-capsule", type=Path)
+    assets_status = assets_actions.add_parser("status", help="Report a plan's install readiness from the store")
+    assets_status.add_argument("plan_id")
+    assets_status.add_argument("--store", type=Path, help="Asset store root; defaults to <data-dir>")
+    from .capsule.cli import capsule_parser
+    capsule_parser(commands)
+    from .remote_ops import remote_parser
+    remote_parser(commands)
+
     plugin = commands.add_parser("plugin")
     plugin.add_argument("action", choices=["init", "check", "test", "build", "export-library", "install", "list", "refresh", "declarations", "remove", "enable", "disable", "restore"])
     plugin.add_argument("path", nargs="?")
     plugin.add_argument("--library-version", default="1.0.0")
     plugin.add_argument("--template", choices=["operator", "reader"], default="operator")
-    library = commands.add_parser("library", help="Manage named Operon 5.0.0 operator-library branches")
-    library.add_argument("action", choices=["install", "list", "remove"])
+    library = commands.add_parser("library", help="Manage named Operon 5.0.0 operator-library branches and wheels")
+    library.add_argument("action", choices=["install", "list", "remove", "publish"])
     library.add_argument("path", nargs="?")
-    library.add_argument("--name")
-    library.add_argument("--version")
+    library.add_argument("--name", help="Library name; publish defaults to the manifest package name")
+    library.add_argument("--version", help="Library version; publish defaults to the manifest package version")
+    library.add_argument("--library-root", type=Path,
+                         help="publish: library root (or one operator directory) to package in place")
+    library.add_argument("--operator", help="publish: package only this operator id into an operator wheel")
+    library.add_argument("--output", type=Path,
+                         help="publish: output directory or wheel file; defaults to <library-root>/dist")
     routes = commands.add_parser("routes", help="Import a route collection built for the installed library")
     routes.add_argument("action", choices=["import"])
     routes.add_argument("path")
@@ -435,6 +642,8 @@ def parser():
     canvas.add_argument('--preparation-id', help='Preparation id returned by canvas prepare')
     canvas.add_argument('--intent', default='run', help='Execution intent handed to the canvas runner')
     canvas.add_argument('--output', help='Output the intent should produce')
+    from .action_cli import add_actions_parser
+    add_actions_parser(commands)
     return root
 
 
@@ -445,6 +654,16 @@ def execute(args):
         args.workspace = args.workspace.expanduser().resolve()
     if args.command == 'run' and args.progress:
         args.wait = True
+    if args.command == "examples":
+        from .examples.cli import run as run_examples
+        return run_examples(args)
+    if args.command == 'actions':
+        # Catalogue inspection and argument validation never start a service.
+        from .action_cli import prepare_actions
+        _action_result = prepare_actions(args)
+        if (_action_result is not None or getattr(args, 'list', False)
+                or getattr(args, '_action_described', False)):
+            return _action_result
     if args.command == 'script':
         from .script_operators import inspect_script, parameter_candidates, extract_parameters, validate_script, export_script_package
         if args.path.suffix.lower() == '.json':
@@ -492,7 +711,10 @@ def execute(args):
         return 0
     if args.command == 'serve':
         from .headless import serve
-        return serve(profile_dir=args.profile_dir, workspace=args.workspace, data_dir=args.data_dir, port=args.port)
+        return serve(profile_dir=args.profile_dir, workspace=args.workspace, data_dir=args.data_dir,
+                     port=args.port, host=args.host, allow_remote=args.allow_remote)
+    if args.command == 'gateway':
+        return execute_gateway(args)
     if args.command == 'pool':
         return execute_pool(args)
     if args.command == "migrate":
@@ -502,6 +724,12 @@ def execute(args):
     if args.command == "assets":
         from .assets.plan import execute_assets
         return execute_assets(args)
+    if args.command == "capsule":
+        from .capsule.cli import execute_capsule
+        return execute_capsule(args)
+    if args.command == "remote":
+        from .remote_ops import execute_remote
+        return execute_remote(args)
     if args.command == "registry":
         if args.action == 'formats':
             from .format_migration import migrate
@@ -555,6 +783,33 @@ def execute(args):
         if args.action in {"enable", "disable", "restore"}:
             return manager.manage(args.path, args.action)
         return manager.install(args.path, remove=args.path if args.action == "remove" else None)
+    if args.command == "library" and args.action == "publish":
+        from .library_wheel import LibraryWheelError, build_library_wheel
+
+        source = Path(args.library_root or args.path or ".").expanduser()
+        root = source.resolve()
+        if not root.exists():
+            raise ValueError(f"library publish source does not exist: {root}")
+        manifest = root / "operon" / "builtin_packages.json"
+        default_name = default_version = None
+        if manifest.is_file():
+            document = json.loads(manifest.read_text(encoding="utf-8"))
+            packages = document.get("packages") if isinstance(document, dict) else None
+            if isinstance(packages, list) and packages and isinstance(packages[0], dict):
+                default_name = packages[0].get("name")
+                default_version = packages[0].get("version")
+        name = args.name or default_name
+        version = args.version or default_version
+        if not name or not version:
+            raise ValueError(
+                "library publish requires --name/--version (or an operon/builtin_packages.json with a package)")
+        output = Path(args.output).expanduser() if args.output else root / "dist"
+        built = build_library_wheel(root, output, name=name, version=version,
+                                    operator=args.operator or None)
+        return {key: built[key] for key in (
+            "path", "sha256", "size", "name", "version", "scope", "operator",
+            "distribution", "operators", "readers", "files", "protocol_version",
+            "library_sha256")}
     if args.command == "mcp":
         from .mcp_server import serve
         return serve(args)
@@ -606,6 +861,12 @@ def execute(args):
         scopes.append("run")
     if args.command == 'canvas' and args.action in ('prepare', 'cancel', 'execute'):
         scopes.append("run")
+    if args.command == 'actions':
+        from .action_cli import resolve as _resolve_action, scopes_for as _action_scopes
+        try:
+            scopes.extend(_action_scopes(_resolve_action(getattr(args, 'id', None))))
+        except Exception:
+            pass
     directory = data_directory(args.profile_dir, args.workspace, args.data_dir)
     from src.web.profile import resolve_profile
     profile = resolve_profile(Path(__file__).resolve().parents[1], profile_dir=args.profile_dir, workspace=args.workspace, data_dir=args.data_dir)
@@ -615,8 +876,11 @@ def execute(args):
         return {'instances': [{k: v for k, v in instance.items() if k != 'secret'} for instance in instances(directory)]}
     client = Client(directory, instance=args.instance, name="Operon CLI", scopes=scopes,
                     auto_start=not (args.command == 'service' and args.action == 'stop'), workspace=profile.workspace,
-                    require_api=1 if args.command in ('operators', 'workflow', 'environment', 'engine', 'jobs', 'artifacts', 'servers', 'service', 'viewers', 'routes', 'library', 'storage', 'plan', 'capabilities', 'canvas', 'browse') or args.command == 'run' and (args.file or args.workflow) else 0)
+                    require_api=1 if args.command in ('operators', 'workflow', 'environment', 'engine', 'jobs', 'artifacts', 'servers', 'service', 'viewers', 'routes', 'library', 'storage', 'plan', 'capabilities', 'canvas', 'browse', 'actions') or args.command == 'run' and (args.file or args.workflow) else 0)
     try:
+        if args.command == 'actions':
+            from .action_cli import execute_actions
+            return execute_actions(args, client)
         if args.command == 'plan':
             if args.action == 'export':
                 return client.request('/v1/plan-exports', plan_payload)
@@ -882,6 +1146,8 @@ def execute(args):
             payload = {'graph': graph_value} if args.file else {'workflow_id': args.workflow, 'expected_version': args.expected_version}
             if args.request_id:
                 payload['request_id'] = args.request_id
+            if args.tree:
+                payload['tree_fp'] = args.tree
             job = client.request('/v1/jobs', payload)
             from .agent_views import job_view
             view = 'brief' if args.brief else 'full'
@@ -1047,6 +1313,9 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
     # Accept common global selectors anywhere, including after a subcommand.
     argv = list(sys.argv[1:] if argv is None else argv)
+    # Registry-declared aliases (operon library package) become operon actions.
+    from .action_cli import rewrite_aliases
+    argv = rewrite_aliases(argv)
     global_args, rest = [], []
     index = 0
     while index < len(argv):
@@ -1058,10 +1327,13 @@ def main(argv=None):
         else:
             rest.append(item); index += 1
     args = parser().parse_args(global_args + rest)
+    if args.command == 'selfcheck':
+        from .selfcheck import cli as selfcheck_cli
+        return selfcheck_cli(json_output=args.json, stable_root=args.stable_root)
     try:
         # MCP and JSONL streams own stdout; imports/calculation logs elsewhere
         # are redirected so clients always receive a parseable JSON document.
-        if (args.command in ('mcp', 'events', 'serve', 'assets')
+        if (args.command in ('mcp', 'events', 'serve', 'assets', 'actions')
                 or args.command == 'jobs' and args.action == 'logs' and args.follow):
             result = execute(args)
         else:

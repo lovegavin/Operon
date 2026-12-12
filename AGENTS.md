@@ -1,44 +1,63 @@
 # Working with Operon
 
-Application development and the bundled operator library are integrated on
-main, which is the source branch for current 4.x releases. The library keeps its
-own semantic versions and release tags (library-v<version>); each application
-release records the exact library sources it was built with. Published tags and
-artifacts are immutable; keep the tested factory seed unless a library update is
-explicitly requested.
+This repository is Operon 0.0.0, a full rewrite. The previous 4.x / 6.0.0 line
+is removed: treat everything older than 2026-12-12 in `docs/` as historical
+evidence, not as a specification. The operator library has become a separately
+installed product (`libraries`); graphs and capsules never bundle it, and the
+application no longer carries the old workflow-engine compatibility layers.
 
-For operating the software, start with `operon help` (or MCP `operon_guide`),
-then request only the needed task topic and operator schemas/document sections.
-See `docs/agent_operations.md`; third-party application authors should use
-`docs/api_quickstart.md` and its tested client example.
+## Read first
 
-1. Read `README.md`, then the relevant page in `docs/README.md`. Search the
-   operator catalog before opening implementations. Retrieve selected schemas
-   and Markdown sections rather than loading the entire library into context.
-2. Operators and Readers use SDK protocol v3: literal code declaration, separate
-   parameter JSON, adjacent Markdown. Keep execution values in each workflow's
-   independent JSON; never replace saved values with current defaults.
-3. Use the shared application service for workflow preparation, validation,
-   execution and artifacts. CLI, HTTP and MCP are adapters, not separate engines.
-4. Canvas edits use revision checks and one coherent undoable transaction.
-   Starting a job is a separate action requiring execution permission.
-5. Preserve lazy registration, managed memory, disk/stream protocols, emergency
-   spill, SSH, resumable transfers and host admission. Do not eagerly materialize
-   data to discover its size or silently advertise chunking for full-mode code.
-6. Validate schemas and paths before running. Do not invent data paths,
-   biological conclusions, test evidence, dependency availability or review
-   status. Never author the engine-owned `_input_names` parameter.
-7. Rebuild the static registry and docs when authoring metadata changes. Run
-   focused tests, then the relevant integration tests. Documentation changes
-   alone must not change execution identity or require users to repin workflows.
-8. Keep product paths portable and technical documentation in English. Do not
-   commit credentials, local runtime state, generated jobs or private datasets.
+1. `docs/design/OPERON-0.0.0-GOALS.md` — scope, locked decisions D1–D27 and
+   acceptance criteria AC1–AC19; the single source of the intended product.
+2. `docs/design/OPERON-MODEL-0.0.0.md` — authoritative semantics (19 sections
+   plus appendices). If an older document contradicts it, the model wins.
+3. `docs/audit/0.0.0/GAPS.md` and `docs/audit/0.0.0/CLOSURE.md` — open P0
+   backlog; a release is blocked while any P0 is open.
+4. `docs/user/TRIAL-GUIDE-0.0.0.md` — the step-by-step guide (Phase D
+   deliverable); production documentation describes only what actually ships.
 
-Related process notes: remote installs and repair in
-`docs/agent_environment_repair.md`, agent process rules and token
-discipline in `docs/design/agent_working_notes.md`.
+## Rules
 
-Application changes belong outside `library/seed/`. Operator/Reader code,
-sidecars and template routes belong inside it. Preserve original v3 entry-point
-names; do not raise the application version for library-only changes.
-See `docs/application_library_boundary.md` and `library/README.md`.
+- Versions: every product reports `0.0.0` plus a monotonic build integer;
+  protocols are namespaced and start at `1` — `operator-sdk/1`,
+  `slot-interpreter/1`, `slot-manifest/1`, `capsule/1`,
+  `asset-requirements/1`, `asset-plan/1`, `envelope/1`, `receipt/1`,
+  `remote-handshake/1`, `mcp-token/1`, `ui/1`, `module/1`. Never reintroduce a
+  global 2.5 / 3 / 4.x protocol number.
+- One command catalog drives CLI, MCP, UI and HTTP: built-in commands and module
+  commands share the same envelope; no surface may invent a shortcut or write
+  state directly.
+- Slots and libraries are independently installed products. A capsule declares
+  requirements; the executing root resolves and preflights them. Nothing inside
+  a graph or capsule owns a slot.
+- Secrets: no plaintext credentials anywhere; recovery is a per-account sha256
+  digest; MCP tokens are signed, revocable and never stored in plans; the UI
+  never persists passwords.
+- Dangerous operations (account changes, root update/uninstall, slot or library
+  install, mode change) require a human-signed one-shot ticket bound to the
+  plan or command.
+- Validate schemas and paths before running. Never invent data paths, scientific
+  conclusions, test evidence or review status.
+- Tests: run focused tests first, then the E2E suite. Documentation-only changes
+  must not change execution identity or bump the build.
+- Keep product paths portable and technical documentation in English. Do not
+  commit credentials, runtime state, generated jobs or private datasets.
+
+## Layout
+
+- `operon/` — root application: CLI, executor, slots, libraries, assets,
+  capsules, runs, mailbox, remote, MCP adapter, module manifests.
+- `src/web/`, `frontend/`, `desktop/` — Studio (HTTP API, React UI, desktop
+  shell).
+- `library/seed/` — operator library source; packaging produces the library
+  product (wheel + manifest).
+- `docs/design/` — frozen design, `docs/audit/` — audits, `docs/user/` — guides.
+
+## Process notes
+
+- Agent process rules and token discipline: `docs/design/agent_working_notes.md`.
+- Remote installs and repairs: `docs/agent_environment_repair.md`.
+- The library keeps its own semantic versions and release tags
+  (`library-v<version>`); preserve the tested factory seed unless an update is
+  explicitly requested.

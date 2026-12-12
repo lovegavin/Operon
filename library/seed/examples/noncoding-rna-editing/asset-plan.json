@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:noncoding-rna-editing"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "f86470a533341ed57e8d5a7ece14f35aad7ce4959372379042bf73fc16b7c91a",
+  "created_at": "2026-12-11T03:03:57+00:00"
+}

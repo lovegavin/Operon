@@ -1,0 +1,429 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Multiple sequence alignment statistics (Pfam kinase and Rfam SSU)",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/msa_analysis",
+    "nodes": [
+      {
+        "id": "protein_msa",
+        "kind": "source",
+        "title": "protein_msa",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/pf00069_aligned.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "rna_msa",
+        "kind": "source",
+        "title": "rna_msa",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/ssu_aligned.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {},
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "msa_column_stats_1",
+        "kind": "operator",
+        "operator": "msa_column_stats",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Alignment column statistics",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "alphabet": "auto",
+          "column_dim": "column",
+          "statistic_dim": "statistic",
+          "output": "col_p"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "msa_columns_pf00069",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "msa_consensus_3",
+        "kind": "operator",
+        "operator": "msa_consensus",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Alignment consensus sequence",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "alphabet": "auto",
+          "max_gap_fraction": 0.5,
+          "min_major_fraction": 0.4,
+          "output": "cons_p"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "fasta",
+          "filename": "msa_consensus_pf00069",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "msa_identity_matrix_5",
+        "kind": "operator",
+        "operator": "msa_identity_matrix",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Alignment identity matrix",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "taxon_dim": "taxon",
+          "output": "ident_p"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "msa_identity_pf00069",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "msa_trim_7",
+        "kind": "operator",
+        "operator": "msa_trim",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Trim alignment columns and rows",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "max_gap_fraction": 0.3,
+          "min_row_fraction": 0.7,
+          "alphabet": "auto",
+          "output": "trim_p"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_8",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "fasta",
+          "filename": "msa_trimmed_pf00069",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_7"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "msa_column_stats_9",
+        "kind": "operator",
+        "operator": "msa_column_stats",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Alignment column statistics",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "alphabet": "auto",
+          "column_dim": "column",
+          "statistic_dim": "statistic",
+          "output": "col_r"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_10",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "msa_columns_rfam",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_9"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "msa_consensus_11",
+        "kind": "operator",
+        "operator": "msa_consensus",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Alignment consensus sequence",
+        "position": {
+          "x": 640.0,
+          "y": 700.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "alphabet": "auto",
+          "max_gap_fraction": 0.5,
+          "min_major_fraction": 0.4,
+          "output": "cons_r"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_12",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 700.0
+        },
+        "params": {
+          "format": "fasta",
+          "filename": "msa_consensus_rfam",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_11"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "protein_msa",
+        "target": "msa_column_stats_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "msa_column_stats_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "protein_msa",
+        "target": "msa_consensus_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "msa_consensus_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "protein_msa",
+        "target": "msa_identity_matrix_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "msa_identity_matrix_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "protein_msa",
+        "target": "msa_trim_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "msa_trim_7",
+        "target": "export_results_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "rna_msa",
+        "target": "msa_column_stats_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "msa_column_stats_9",
+        "target": "export_results_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_11",
+        "source": "rna_msa",
+        "target": "msa_consensus_11",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_12",
+        "source": "msa_consensus_11",
+        "target": "export_results_12",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "409689dfef89c9bd97b727accf6e00a641ba097a648614fe7b7a97886fb8a2f1"
+}

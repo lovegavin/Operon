@@ -1,0 +1,34 @@
+{
+  "schema": "operon.example/1",
+  "id": "proteome-properties",
+  "title": "E. coli proteome composition, extinction and stability",
+  "description": "Amino-acid composition, A280 extinction coefficients and Guruprasad instability index over the E. coli K-12 proteome.",
+  "tags": [
+    "composition",
+    "protein qc",
+    "proteomics"
+  ],
+  "version": 1,
+  "source": "route:proteome_properties",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "4a373a1c170defabafea90014c6a4336ea2bfd6b4cf5a61eff14c2974fd18f8e",
+  "plan_id": "a7ea7f93090de6c11f35398ed00fd6cf9956b078f25b8dcb89f4553e61838d7e",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:58+00:00",
+  "operator_count": 4,
+  "node_count": 7,
+  "edge_count": 6,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

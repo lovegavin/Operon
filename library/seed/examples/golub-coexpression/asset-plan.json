@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:golub-coexpression"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "7cd9b52391c325608350a84cb9dd7232f502c11bde4426bbaba7fc9546973024",
+  "created_at": "2026-12-11T03:03:56+00:00"
+}

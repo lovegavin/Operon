@@ -1,8 +1,7 @@
 # Quick start
 
-Kept for release artifacts and older links; it is a pointer, not a guide.
+This file is a pointer. The validated step-by-step guide for the 0.0.0 build is
+[docs/user/TRIAL-GUIDE-0.0.0.md](docs/user/TRIAL-GUIDE-0.0.0.md); the full
+command reference is [docs/design/COMMAND-CATALOG.md](docs/design/COMMAND-CATALOG.md).
 
-Install with `python -m pip install . ./library`, then read the documentation
-index `docs/README.md` and the first-workflow guide `docs/quickstart.md`.
-
-中文快速开始见 `QUICKSTART.zh.md`。
+Chinese: [QUICKSTART.zh.md](QUICKSTART.zh.md).

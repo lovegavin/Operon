@@ -1,0 +1,32 @@
+{
+  "schema": "operon.module/1",
+  "id": "library-build",
+  "version": "1",
+  "protocol": 1,
+  "summary": "Build a library product from source.",
+  "commands": [
+    {
+      "name": "build",
+      "summary": "Build a library product from source.",
+      "kind": "library-build",
+      "args": [
+        {
+          "name": "source",
+          "flag": "--source",
+          "required": true,
+          "type": "string",
+          "help": "Library source directory."
+        },
+        {
+          "name": "out",
+          "flag": "--out",
+          "required": false,
+          "type": "string",
+          "help": "Output directory."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    }
+  ]
+}

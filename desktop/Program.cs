@@ -110,6 +110,7 @@ internal sealed class StudioWindow : Form
     private ProcessLifetime? lifetime;
     private Process? backend;
     private string? origin;
+    private string? uiToken;
     private bool frontReady, closing, allowClose, exitRequested;
     private NotifyIcon? tray;
     private bool trayHintShown;
@@ -178,7 +179,12 @@ internal sealed class StudioWindow : Form
                 if (e.Data is null) return;
                 if (e.Data.StartsWith(ReadyPrefix))
                 {
-                    try { using var value = JsonDocument.Parse(e.Data[ReadyPrefix.Length..]); ready.TrySetResult(value.RootElement.GetProperty("url").GetString()!); }
+                    try
+                    {
+                        using var value = JsonDocument.Parse(e.Data[ReadyPrefix.Length..]);
+                        uiToken = value.RootElement.TryGetProperty("uiToken", out var token) ? token.GetString() : null;
+                        ready.TrySetResult(value.RootElement.GetProperty("url").GetString()!);
+                    }
                     catch (Exception error) { ready.TrySetException(error); }
                 }
                 else if (e.Data.StartsWith(StartupErrorPrefix))
@@ -220,6 +226,11 @@ internal sealed class StudioWindow : Form
             view.CoreWebView2.Settings.IsPasswordAutosaveEnabled = false;
             view.CoreWebView2.Settings.IsGeneralAutofillEnabled = false;
             view.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            if (!string.IsNullOrEmpty(uiToken))
+                // In-memory only: the script runs before every page load and the
+                // token never reaches localStorage, cookies, or the profile disk.
+                await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "window.__OPERON_UI_TOKEN__ = " + JsonSerializer.Serialize(uiToken) + ";");
             view.CoreWebView2.NavigationStarting += (_, e) => {
                 if (e.Uri == "about:blank" || IsLocal(e.Uri) || e.Uri.StartsWith("blob:" + origin + "/")) return;
                 e.Cancel = true;

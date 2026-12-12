@@ -90,7 +90,7 @@ def build_bundle(root, output, version, minimum_application=None):
         if not packages:
             raise ValueError("Library contains no operators or Readers")
         files = {p.relative_to(staging).as_posix(): sha256(p) for p in sorted(staging.rglob("*")) if p.is_file()}
-        document = {"format": "operon.library", "version": version, "protocol_version": PROTOCOL_VERSION,
+        document = {"format": "operon.library", "version": version, "library_version": version, "protocol_version": PROTOCOL_VERSION,
                     # Bundled libraries declare the oldest application that
                     # carries the adapters they need; release builds take this
                     # value from library/release.json.
@@ -138,6 +138,7 @@ def unpack_bundle(path, destination):
         if len(set(wheel_paths)) != len(wheel_paths) or len({p['name'] for p in packages}) != len(packages):
             raise ValueError("Duplicate library packages")
         prefixes = [f"sources/{relative}/" for relative in SOURCE_DIRS.values()]
+        prefixes.append("sources/examples/")
         for name, expected in files.items():
             wheel = name in wheel_paths and PurePosixPath(name).parent == PurePosixPath('packages') and name.endswith('.whl')
             if (not wheel and name not in ('sources/operon/builtin_packages.json',
@@ -150,6 +151,10 @@ def unpack_bundle(path, destination):
                 shutil.copyfileobj(source, output)
             if sha256(target) != expected:
                 raise ValueError(f"Library checksum mismatch: {name}")
+        # Empty source directories are not representable as archive members,
+        # but the source-tree contract addresses both kinds by a fixed path.
+        for relative in SOURCE_DIRS.values():
+            (destination / 'sources' / relative).mkdir(parents=True, exist_ok=True)
         from operon.dropins import wheel_name
         from operon.install_targets import wheel_entries
         from operon.source_library import provider_wheel
@@ -168,7 +173,7 @@ def unpack_bundle(path, destination):
     return document
 
 
-def install_bundle(manager, bundle, *, replace=False):
+def install_bundle(manager, bundle, *, replace=False, library=False):
     """Install a verified bundle; ``replace`` also prunes stale bundled providers."""
     from operon.source_library import snapshot_sources
     manager.state()
@@ -237,7 +242,7 @@ def install_bundle(manager, bundle, *, replace=False):
                        'code_sha': code_hash(first['entry_point'], incoming / 'sources'),
                        'packages': [p['name'] for p in document['packages']]}
             state = manager._install_many([incoming / p['file'] for p in document['packages']], current,
-                                          source_library=receipt, publish=False)
+                                          source_library=receipt, publish=False, library=library)
             # The immutable environment and editable source revision both exist
             # before the single atomic registry pointer becomes visible.
             os.replace(incoming / 'sources', target)

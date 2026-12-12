@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -24,6 +25,8 @@ def _client(tmp_path):
     remotes = FakeRemotes()
     service = SimpleNamespace(remotes=remotes, directory=tmp_path)
     bridge = Bridge(app, service, "studio-token")
+    (tmp_path / "config.json").write_text(
+        json.dumps({"agent_scopes": ["context", "edit", "run", "plugins"]}), encoding="utf-8")
     client = TestClient(app)
     response = client.post("/api/agent/connect", headers={"x-operon-bridge": bridge.secret},
                            json={"scopes": ["context", "edit", "run", "plugins"], "name": "test"})

@@ -1,0 +1,645 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "Primer design and in-silico specificity on E. coli K-12",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/primer_design_qc",
+    "nodes": [
+      {
+        "id": "genome",
+        "kind": "source",
+        "title": "genome",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/ecoli.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {
+            "sequence": {
+              "ecoli": 0
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "oligos",
+        "kind": "source",
+        "title": "oligos",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/oligos.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {
+            "sequence": {
+              "oligo1": 0,
+              "oligo2": 1,
+              "oligo3": 2,
+              "oligo4": 3,
+              "oligo5": 4,
+              "oligo6": 5
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "primers",
+        "kind": "source",
+        "title": "primers",
+        "position": {
+          "x": 70.0,
+          "y": 500.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "FastaReader",
+          "path": "input/pair_dnaA.fasta",
+          "dims": [
+            "sequence",
+            "position"
+          ],
+          "labels": {
+            "sequence": {
+              "dnaA_left": 0,
+              "dnaA_right": 1
+            }
+          },
+          "args": {}
+        },
+        "input_count": 1
+      },
+      {
+        "id": "primer_tm_1",
+        "kind": "operator",
+        "operator": "primer_tm",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Primer melting temperature",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "sequence_label_dim": "sequence",
+          "statistic_dim": "statistic",
+          "na_mm": 50.0,
+          "dnac_nm": 25.0,
+          "output": "oligo_tm"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_2",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "oligo_tm",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "primer_design_3",
+        "kind": "operator",
+        "operator": "primer_design",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Primer pair design",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "pair_dim": "pair",
+          "statistic_dim": "statistic",
+          "flank": 250,
+          "min_length": 18,
+          "max_length": 24,
+          "opt_length": 20.0,
+          "min_tm": 57.0,
+          "opt_tm": 60.0,
+          "max_tm": 63.0,
+          "min_gc": 40.0,
+          "max_gc": 60.0,
+          "min_product": 120,
+          "max_product": 320,
+          "opt_product": 150.0,
+          "na_mm": 50.0,
+          "dnac_nm": 25.0,
+          "tm_weight": 3.0,
+          "length_weight": 1.0,
+          "gc_weight": 0.5,
+          "product_weight": 0.1,
+          "max_pairs": 5,
+          "output": "pair_lacZ",
+          "target_end": 363899,
+          "target_start": 363800
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_4",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "pairs_lacZ",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_3"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "primer_design_5",
+        "kind": "operator",
+        "operator": "primer_design",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Primer pair design",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "pair_dim": "pair",
+          "statistic_dim": "statistic",
+          "flank": 250,
+          "min_length": 18,
+          "max_length": 24,
+          "opt_length": 20.0,
+          "min_tm": 57.0,
+          "opt_tm": 60.0,
+          "max_tm": 63.0,
+          "min_gc": 40.0,
+          "max_gc": 60.0,
+          "min_product": 120,
+          "max_product": 320,
+          "opt_product": 150.0,
+          "na_mm": 50.0,
+          "dnac_nm": 25.0,
+          "tm_weight": 3.0,
+          "length_weight": 1.0,
+          "gc_weight": 0.5,
+          "product_weight": 0.1,
+          "max_pairs": 5,
+          "output": "pair_gyrA",
+          "target_end": 2337299,
+          "target_start": 2337200
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_6",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "pairs_gyrA",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_5"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "primer_design_7",
+        "kind": "operator",
+        "operator": "primer_design",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Primer pair design",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "pair_dim": "pair",
+          "statistic_dim": "statistic",
+          "flank": 250,
+          "min_length": 18,
+          "max_length": 24,
+          "opt_length": 20.0,
+          "min_tm": 57.0,
+          "opt_tm": 60.0,
+          "max_tm": 63.0,
+          "min_gc": 40.0,
+          "max_gc": 60.0,
+          "min_product": 120,
+          "max_product": 320,
+          "opt_product": 150.0,
+          "na_mm": 50.0,
+          "dnac_nm": 25.0,
+          "tm_weight": 3.0,
+          "length_weight": 1.0,
+          "gc_weight": 0.5,
+          "product_weight": 0.1,
+          "max_pairs": 5,
+          "output": "pair_recA",
+          "target_end": 2823099,
+          "target_start": 2823000
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_8",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "pairs_recA",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_7"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "primer_design_9",
+        "kind": "operator",
+        "operator": "primer_design",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Primer pair design",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "pair_dim": "pair",
+          "statistic_dim": "statistic",
+          "flank": 250,
+          "min_length": 18,
+          "max_length": 24,
+          "opt_length": 20.0,
+          "min_tm": 57.0,
+          "opt_tm": 60.0,
+          "max_tm": 63.0,
+          "min_gc": 40.0,
+          "max_gc": 60.0,
+          "min_product": 120,
+          "max_product": 320,
+          "opt_product": 150.0,
+          "na_mm": 50.0,
+          "dnac_nm": 25.0,
+          "tm_weight": 3.0,
+          "length_weight": 1.0,
+          "gc_weight": 0.5,
+          "product_weight": 0.1,
+          "max_pairs": 5,
+          "output": "pair_dnaA",
+          "target_end": 3882899,
+          "target_start": 3882800
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_10",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "pairs_dnaA",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_9"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "primer_design_11",
+        "kind": "operator",
+        "operator": "primer_design",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Primer pair design",
+        "position": {
+          "x": 640.0,
+          "y": 700.0
+        },
+        "params": {
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "pair_dim": "pair",
+          "statistic_dim": "statistic",
+          "flank": 250,
+          "min_length": 18,
+          "max_length": 24,
+          "opt_length": 20.0,
+          "min_tm": 57.0,
+          "opt_tm": 60.0,
+          "max_tm": 63.0,
+          "min_gc": 40.0,
+          "max_gc": 60.0,
+          "min_product": 120,
+          "max_product": 320,
+          "opt_product": 150.0,
+          "na_mm": 50.0,
+          "dnac_nm": 25.0,
+          "tm_weight": 3.0,
+          "length_weight": 1.0,
+          "gc_weight": 0.5,
+          "product_weight": 0.1,
+          "max_pairs": 5,
+          "output": "pair_thrA",
+          "target_end": 899,
+          "target_start": 800
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "export_results_12",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 920.0,
+          "y": 700.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "pairs_thrA",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_11"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "primer_specificity_13",
+        "kind": "operator",
+        "operator": "primer_specificity",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Primer specificity (in-silico PCR)",
+        "position": {
+          "x": 360.0,
+          "y": 900.0
+        },
+        "params": {
+          "primer_dim": "sequence",
+          "sequence_dim": "sequence",
+          "position_dim": "position",
+          "amplicon_dim": "amplicon",
+          "statistic_dim": "statistic",
+          "max_mismatches": 0,
+          "min_product": 100,
+          "max_product": 1000,
+          "both_strands": true,
+          "max_hits": 50,
+          "output": "amplicons"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "export_results_14",
+        "kind": "operator",
+        "operator": "export_results",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "Export results",
+        "position": {
+          "x": 640.0,
+          "y": 900.0
+        },
+        "params": {
+          "format": "csv",
+          "filename": "amplicons",
+          "include_labels": true,
+          "buffer_mb": 1,
+          "assembly": "",
+          "topology": "linear",
+          "value_column": 0,
+          "directed": false,
+          "output": "export_results_13"
+        },
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "oligos",
+        "target": "primer_tm_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "primer_tm_1",
+        "target": "export_results_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "genome",
+        "target": "primer_design_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "primer_design_3",
+        "target": "export_results_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "genome",
+        "target": "primer_design_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_6",
+        "source": "primer_design_5",
+        "target": "export_results_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "genome",
+        "target": "primer_design_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "primer_design_7",
+        "target": "export_results_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "genome",
+        "target": "primer_design_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "primer_design_9",
+        "target": "export_results_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_11",
+        "source": "genome",
+        "target": "primer_design_11",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_12",
+        "source": "primer_design_11",
+        "target": "export_results_12",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_13",
+        "source": "primers",
+        "target": "primer_specificity_13",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_14",
+        "source": "genome",
+        "target": "primer_specificity_13",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_15",
+        "source": "primer_specificity_13",
+        "target": "export_results_14",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "9aee1ab17f3ede9dd2e920d4f7c4babcc0cf8da3af9ebd9337d6a904bb633ce9"
+}

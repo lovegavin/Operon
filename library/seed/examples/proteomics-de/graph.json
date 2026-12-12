@@ -1,0 +1,391 @@
+{
+  "format": "operon.graph/1",
+  "graph": {
+    "schema_version": 2,
+    "name": "proteomics_de_demo",
+    "base_dir": "/home/gavin/Operon/library/seed/routes/proteomics_de",
+    "nodes": [
+      {
+        "id": "meta",
+        "kind": "source",
+        "title": "meta",
+        "position": {
+          "x": 70.0,
+          "y": 100.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/clinical_raw.txt",
+          "dims": [
+            "sample",
+            "feature"
+          ],
+          "labels": {
+            "feature": "builtin",
+            "sample": {
+              "feature": 0
+            }
+          },
+          "args": {
+            "reader": "csv",
+            "sep": "\t"
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "proteins",
+        "kind": "source",
+        "title": "proteins",
+        "position": {
+          "x": 70.0,
+          "y": 300.0
+        },
+        "params": {},
+        "context_params": {},
+        "source": {
+          "reader": "CsvReader",
+          "path": "input/proteomics_raw.txt",
+          "dims": [
+            "protein",
+            "sample"
+          ],
+          "labels": {
+            "protein": {
+              "sample": 0
+            },
+            "sample": "builtin"
+          },
+          "args": {
+            "reader": "csv",
+            "sep": "\t"
+          }
+        },
+        "input_count": 1
+      },
+      {
+        "id": "missing_1",
+        "kind": "operator",
+        "operator": "missing",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "缺失值过滤",
+        "position": {
+          "x": 360.0,
+          "y": 100.0
+        },
+        "params": {
+          "threshold": 0.5,
+          "dim": "protein",
+          "output": "proteins_filtered"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "impute_2",
+        "kind": "operator",
+        "operator": "impute",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "缺失值填补",
+        "position": {
+          "x": 640.0,
+          "y": 100.0
+        },
+        "params": {
+          "min_scale": 1.0,
+          "dim": "protein",
+          "method": "min",
+          "output": "proteins_imputed"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "normalize_3",
+        "kind": "operator",
+        "operator": "normalize",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "归一化",
+        "position": {
+          "x": 920.0,
+          "y": 100.0
+        },
+        "params": {
+          "target_sum": 1000000.0,
+          "dim": "sample",
+          "method": "quantile",
+          "output": "proteins_qn"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "compare_groups_4",
+        "kind": "operator",
+        "operator": "compare_groups",
+        "library": "operon-expression",
+        "library_version": "1.0.0",
+        "title": "Group comparison",
+        "position": {
+          "x": 360.0,
+          "y": 300.0
+        },
+        "params": {
+          "mode": "two_groups",
+          "min_per_group": 2,
+          "method": "welch",
+          "dim": "protein",
+          "group_a": "Stage II",
+          "group_b": "Stage III",
+          "group_dim": "sample",
+          "group_label": "Stage",
+          "output": "de_raw"
+        },
+        "context_params": {},
+        "input_count": 2
+      },
+      {
+        "id": "correction_5",
+        "kind": "operator",
+        "operator": "correction",
+        "library": "operon-genetics",
+        "library_version": "1.0.0",
+        "title": "FDR",
+        "position": {
+          "x": 640.0,
+          "y": 300.0
+        },
+        "params": {
+          "method": "fdr",
+          "alpha": 0.05,
+          "pfield": "P",
+          "dim": "statistic",
+          "output": "de_result"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "volcano_6",
+        "kind": "operator",
+        "operator": "volcano",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "Volcano",
+        "position": {
+          "x": 920.0,
+          "y": 300.0
+        },
+        "params": {
+          "dim": "protein",
+          "stat_dim": "statistic",
+          "lfc_label": "log2FC",
+          "p_label": "Q_VALUE",
+          "ylabel": "-log10(P)",
+          "lfc_threshold": 0.5,
+          "p_threshold": 0.05,
+          "point_size": 8,
+          "alpha": 0.7,
+          "label_top": 10,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "volcano.png",
+          "title": "CPTAC BRCA: Stage III vs Stage II"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "ma_plot_7",
+        "kind": "operator",
+        "operator": "ma_plot",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "MA plot",
+        "position": {
+          "x": 360.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "protein",
+          "stat_dim": "statistic",
+          "lfc_label": "log2FC",
+          "mean_a_label": "mean_a",
+          "mean_b_label": "mean_b",
+          "p_label": "Q_VALUE",
+          "xlabel": "log2 mean",
+          "p_threshold": 0.05,
+          "point_size": 8,
+          "alpha": 0.7,
+          "label_top": 0,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "ma.png",
+          "title": "CPTAC BRCA: Stage III vs Stage II"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "transpose_8",
+        "kind": "operator",
+        "operator": "transpose",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "维度转置",
+        "position": {
+          "x": 640.0,
+          "y": 500.0
+        },
+        "params": {
+          "order": [
+            "sample",
+            "protein"
+          ],
+          "output": "samples_by_protein"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "heatmap_9",
+        "kind": "operator",
+        "operator": "heatmap",
+        "library": "operon-plots",
+        "library_version": "1.0.0",
+        "title": "Heatmap",
+        "position": {
+          "x": 920.0,
+          "y": 500.0
+        },
+        "params": {
+          "dim": "protein",
+          "other_dim": "sample",
+          "select": "variance",
+          "standardize": "row",
+          "cmap": "RdBu_r",
+          "nan_color": "#DDDDDD",
+          "top_n": 50,
+          "cluster_rows": true,
+          "cluster_cols": true,
+          "show_row_labels": false,
+          "show_col_labels": true,
+          "figure_dpi": 300,
+          "figure_font_size": 8,
+          "filename": "heatmap.png",
+          "title": "Top 50 variable proteins"
+        },
+        "context_params": {},
+        "input_count": 1
+      },
+      {
+        "id": "describe_10",
+        "kind": "operator",
+        "operator": "describe",
+        "library": "operon-core",
+        "library_version": "1.0.0",
+        "title": "数据概览",
+        "position": {
+          "x": 360.0,
+          "y": 700.0
+        },
+        "params": {},
+        "context_params": {},
+        "input_count": 1
+      }
+    ],
+    "edges": [
+      {
+        "id": "expanded_1",
+        "source": "proteins",
+        "target": "missing_1",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_2",
+        "source": "missing_1",
+        "target": "impute_2",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_3",
+        "source": "impute_2",
+        "target": "normalize_3",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_4",
+        "source": "normalize_3",
+        "target": "compare_groups_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_5",
+        "source": "meta",
+        "target": "compare_groups_4",
+        "sourceHandle": "out",
+        "targetHandle": "in-1"
+      },
+      {
+        "id": "expanded_6",
+        "source": "compare_groups_4",
+        "target": "correction_5",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_7",
+        "source": "correction_5",
+        "target": "volcano_6",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_8",
+        "source": "correction_5",
+        "target": "ma_plot_7",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_9",
+        "source": "normalize_3",
+        "target": "transpose_8",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_10",
+        "source": "transpose_8",
+        "target": "heatmap_9",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      },
+      {
+        "id": "expanded_11",
+        "source": "correction_5",
+        "target": "describe_10",
+        "sourceHandle": "out",
+        "targetHandle": "in-0"
+      }
+    ],
+    "memory": {
+      "enabled": false,
+      "keep": []
+    },
+    "params": {},
+    "runtime": {},
+    "manifest_extra": {},
+    "plugin_lock": {}
+  },
+  "graph_sha256": "41bfa3a57ad778ebec8acef2bf2fcd72a68e9c60ba9f14962252f6d09c0d4d9a"
+}

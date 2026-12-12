@@ -1,0 +1,35 @@
+{
+  "schema": "operon.example/1",
+  "id": "genome-comparison",
+  "title": "Genome comparison (K-12 vs O157:H7)",
+  "description": "Align two bacterial assemblies with minimap2, chain synteny blocks and summarise breakpoints, inversion runs and syntenic fraction.",
+  "tags": [
+    "alignment",
+    "genome",
+    "minimap2",
+    "synteny"
+  ],
+  "version": 1,
+  "source": "route:genome_comparison",
+  "graph_format": "operon.graph/1",
+  "graph_sha256": "0ff51f8a82079fa49b04c3f916796607d8f797cfde508f31f4d4e16b4ba69440",
+  "plan_id": "2cdc88921b64bd618caf0075646fe9976d3b1e0b03bc6e36d677698ffcd5e36b",
+  "plan_scope": "example",
+  "created_at": "2026-12-11T03:03:56+00:00",
+  "operator_count": 4,
+  "node_count": 8,
+  "edge_count": 9,
+  "runnable": true,
+  "degraded": false,
+  "requires": [
+    {
+      "kind": "library",
+      "name": "operon-core",
+      "version": "1.0.0"
+    },
+    {
+      "kind": "input",
+      "mode": "local"
+    }
+  ]
+}

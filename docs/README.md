@@ -1,99 +1,50 @@
 # Operon documentation
 
-**Answers:** which document to read for a given question.
+**Answers:** which document to read for a given question. This is the only
+documentation index.
 
-This is the only documentation index and the only place linking the guide set.
-Operon is an operator platform: an application that composes, validates and runs
-typed operator graphs, plus an operator library that supplies those operators.
-The two halves ship and version independently; read the half you are changing.
+Operon 0.0.0 is a full rewrite: root application, independently installed slots
+and libraries, Studio (web bundle), and one command catalog driving CLI, MCP and
+HTTP. Everything older than 2026-12-12 is historical evidence, not a
+specification.
 
 ## 1. Understand the product
 
 | Question | Page |
 | --- | --- |
-| What is Operon, and what is in the repository? | `README.md` |
-| How are the engine, protocols and decisions specified? | [OPERON_TECH_REPORT.md](OPERON_TECH_REPORT.md) |
-| How do I run a first real workflow? | [quickstart.md](quickstart.md) |
+| What is Operon, and what is in the repository? | [`README.md`](../README.md) |
+| What is this build trying to achieve? Locked decisions D1–D27, acceptance AC1–AC22 | [`design/OPERON-0.0.0-GOALS.md`](design/OPERON-0.0.0-GOALS.md) |
+| What are the authoritative semantics? (root, accounts, slots, libraries, assets, graphs, capsules, runs, remote, MCP, receipts, UI, data schema) | [`design/OPERON-MODEL-0.0.0.md`](design/OPERON-MODEL-0.0.0.md) |
+| What did the design audits find, and is every P0 closed? | [`audit/0.0.0/GAPS.md`](audit/0.0.0/GAPS.md) and [`audit/0.0.0/CLOSURE.md`](audit/0.0.0/CLOSURE.md) |
+| How was the rewrite executed? | [`audit/0.0.0/PHASE-C.md`](audit/0.0.0/PHASE-C.md) |
+| What ships in this build, and what is deferred? | [`RELEASE-NOTES-0.0.0.md`](user/RELEASE-NOTES-0.0.0.md) |
+| Which gaps are accepted for the first trial? | [`audit/0.0.0/PHASE-D-GAPS.md`](audit/0.0.0/PHASE-D-GAPS.md) |
 
-## 2. Install and operate
-
-| Question | Page |
-| --- | --- |
-| How do I install Operon on Windows or Linux? | [installation.md](installation.md) |
-| How does an agent drive Operon through MCP? | [agent_operations.md](agent_operations.md) |
-| How do I call the HTTP API or the Python client? | [api_quickstart.md](api_quickstart.md) |
-
-## 3. Application and library
+## 2. Install and try
 
 | Question | Page |
 | --- | --- |
-| Where is the boundary between application and operator library? | [application_library_boundary.md](application_library_boundary.md) |
-| How do I author an operator? (SDK protocol v4) | [operator_protocol.md](operator_protocol.md) |
-| How do I repair or move a development environment? | `docs/agent_environment_repair.md` |
+| How do I install, run and try the product step by step? | [`user/TRIAL-GUIDE-0.0.0.md`](user/TRIAL-GUIDE-0.0.0.md) |
+| Chinese shortest path | [`../QUICKSTART.zh.md`](../QUICKSTART.zh.md) |
+| Which commands exist and what do they take? | [`design/COMMAND-CATALOG.md`](design/COMMAND-CATALOG.md) (generated from `operon/builtin.json`) |
+| How does an agent drive Operon through MCP? | [`agent_operations.md`](agent_operations.md) |
+| How do I call the HTTP API? | [`api_quickstart.md`](api_quickstart.md) |
 
-Operator and Reader documentation is generated next to the code it describes:
-`library/seed/src/**/<Name>.md` companions, indexed by
-`library/seed/operator_index.json` and `library/seed/reader_index.json`. Derived
-copies under `docs/` were removed in the 6.0 cleanup; do not copy them back.
-
-## 4. Frozen protocol
-
-The frozen *capsule* protocol below is revision 2.5 and is unrelated to the
-operator declaration protocol. The current declaration contract is SDK protocol
-4.0, owned by [operator_protocol.md](operator_protocol.md) and summarized in
-[design/protocols/OPERATOR-SDK-v4.md](design/protocols/OPERATOR-SDK-v4.md).
-
-The capsule and remote internals are frozen at revision 2.5 and signed as one
-set. Editing any byte requires a new revision and a new owner signature. The
-frozen set is, under `docs/design/`:
-
-| File | Role |
-| --- | --- |
-| `sandbox-capsule.md` | Capsule design |
-| `protocols/CAPSULE-MANIFEST-v1.md` | Manifest contents |
-| `protocols/RECEIPT-STATE-v1.md` | Receipts and run states |
-| `protocols/SLOT-ABI-v1.md` | Owner/executor slot ABI |
-| `protocols/REMOTE-CAPSULE-v1.md` | Remote capsule transport |
-| `protocols/ASSET-MANIFEST-v1.md` | Asset manifests |
-
-Gate: run `python scripts/check_protocol_status.py`; it must print
-`PASS protocol status 2.5`. It compares those bytes against
-`design/protocols/freeze.json`, the signed hashes in
-`design/protocols/APPROVAL-2.5.json`, and the pinned row in
-`design/protocols/PROTOCOL-STATUS.md`.
-
-## 5. Evidence and history
+## 3. Build and release
 
 | Question | Page |
 | --- | --- |
-| What did the 6.0 acceptance round check? | `docs/audits/AUDIT-6.0-2026-12-11.md` |
-| What did the cleanup session hand over? | `docs/HANDOVER/HANDOVER-2026-12-11.md` |
-| What ships in 6.0.0? | `docs/releases/6.0.0.md` |
-| What changed in library 3.0.0? | [releases/library-3.0.0.md](releases/library-3.0.0.md) |
+| How do I produce `.release/` artifacts and the SHA256SUMS file? | `scripts/package_release.py`, `scripts/package_studio.py`, `scripts/install_server.py` |
+| How do slots and libraries get built? | `operon slots` — `slot-build build --source DIR --out DIR`; libraries — `library-build build --source library/seed --out DIR` |
+| How do I regenerate the command catalog after changing metadata? | `python scripts/gen_command_catalog.py` (then `--check`) |
+| What is the release gate? | [`audit/0.0.0/RELEASE-PLAN.md`](audit/0.0.0/RELEASE-PLAN.md) |
 
-Frozen history lives in `docs/archive/` (index: `docs/archive/README.md`).
-Coverage ledgers, round handovers, release pages and generated operator/SOP
-trees from the 5.x line were removed in the 6.0 cleanup and remain in git
-history.
-
-## 6. Verification
+## 4. Evidence and history
 
 | Question | Page |
 | --- | --- |
-| What must a 6.0 release prove, layer by layer? | [design/TEST-SPEC-6.0.md](design/TEST-SPEC-6.0.md) |
-| How should an agent work in this repository? | `docs/design/agent_working_notes.md` |
+| What did the CLI conformance audit find? | [`audit/0.0.0/CLI-RECHECK.md`](audit/0.0.0/CLI-RECHECK.md) |
+| What were the pre-rewrite products and audits? | `docs/audits/`, `docs/releases/`, `docs/HANDOVER/` — historical evidence for the 6.0.0 line, superseded by 0.0.0 |
 
-Run the evidence these pages describe with `python -m pytest tests/`,
-`python -m operon registry check`, and `python scripts/check_protocol_status.py`.
-A page may describe a procedure; only command output is evidence.
-
-## 7. How these pages are kept
-
-One page answers one question, and the first sentence after its title says which
-question. Do not pin operator counts, coverage percentages or release numbers in
-prose; `operon capabilities`, the registry and the release page are the sources.
-Keep relative links to this hub only; the only exceptions are this hub, the
-repository README and `AGENTS.md`.
-
-Archived pages are frozen: add a row to the archive index and never edit archived
-content to match a newer decision. Supersede it with a current page instead.
+Working notes for agents (process, token discipline, environment repair) stay in
+`docs/design/agent_working_notes.md` and `docs/agent_environment_repair.md`.

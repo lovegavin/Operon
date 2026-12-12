@@ -1,0 +1,13 @@
+{
+  "schema": "asset-plan/1",
+  "source": {
+    "type": "operator",
+    "operator": "example:bgen-qc"
+  },
+  "platform": "any",
+  "manifest": null,
+  "entries": [],
+  "bytes_total": 0,
+  "plan_id": "37189c1bf0940e3c03159f577399069332cd610ee8c1eab77c3bf9493a3992eb",
+  "created_at": "2026-12-11T03:03:55+00:00"
+}

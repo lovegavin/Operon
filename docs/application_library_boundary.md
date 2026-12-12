@@ -24,7 +24,9 @@ The application wheel contains no analysis implementations, parameter sidecars,
 operator index or factory route graphs. Without a seed it starts with an empty
 library, and can install provider bundles. The two old implementation namespaces
 contain only lazy location bridges. V3 entry-point strings and source paths inside
-the library remain stable; moving the files does not itself change their hashes.
+the library remain stable; v3 source hashes are content-based, so moving files does
+not change them. The wheel's `library_sha256` is a distribution digest over payload
+paths and bytes, so a layout change requires a new library version.
 
 ## Installation and updates
 
