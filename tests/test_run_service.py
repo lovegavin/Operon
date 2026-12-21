@@ -227,3 +227,175 @@ def test_unknown_capsule_and_run_are_stable_errors(tmp_path: Path) -> None:
     with pytest.raises(run_service.RunError) as unknown:
         run_service.status(env["data"], "run1_" + "0" * 32)
     assert unknown.value.code == "run_not_found"
+
+
+def test_uploaded_capsule_runs_on_target_without_persisting_in_pool(tmp_path: Path) -> None:
+    source = _env(tmp_path / "source")
+    capsule_id = _capsule(tmp_path / "source", source)
+    document = capsule_build.load_capsule(source["data"], capsule_id)["document"]
+    target = _env(tmp_path / "target")
+    assert not capsule_build.capsule_path(target["data"], capsule_id).exists()
+
+    record = run_service.start(
+        target["data"], capsule_id, actor="bob", uploaded_capsule=document
+    )
+    assert record["status"] == "succeeded", record
+    assert record["capsule_id"] == capsule_id
+    assert record["asset_plan"].startswith("asp1_")
+    assert "entries" not in record and "unresolved" not in record
+    assert not capsule_build.capsule_path(target["data"], capsule_id).exists()
+    assert capsule_build.list_capsules(target["data"]) == []
+    assert list((target["data"] / "plans").glob("*.json")) == []
+
+
+def test_uploaded_capsule_is_removed_after_target_preflight_failure(tmp_path: Path) -> None:
+    source = _env(tmp_path / "source")
+    capsule_id = _capsule(tmp_path / "source", source)
+    document = capsule_build.load_capsule(source["data"], capsule_id)["document"]
+    target_data = tmp_path / "target" / "data"
+    target_data.mkdir(parents=True)
+
+    with pytest.raises(run_service.RunError) as failed:
+        run_service.start(
+            target_data, capsule_id, actor="bob", uploaded_capsule=document
+        )
+    assert failed.value.code == "slot_not_installed", failed.value
+    assert not capsule_build.capsule_path(target_data, capsule_id).exists()
+    assert capsule_build.list_capsules(target_data) == []
+    assert list((target_data / "plans").glob("*.json")) == []
+
+
+def test_same_uploaded_capsule_runs_concurrently_without_early_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _env(tmp_path / "source")
+    capsule_id = _capsule(tmp_path / "source", source)
+    document = capsule_build.load_capsule(source["data"], capsule_id)["document"]
+    # Use a short sleep so the first run stays inside _execute while the
+    # second upload starts, without making the regression test slow.
+    target = _env(tmp_path / "target", SLOW_ALIGNER.replace("time.sleep(20)", "time.sleep(0.25)"))
+    staged = capsule_build.capsule_path(target["data"], capsule_id)
+    assert not staged.exists()
+
+    original_execute = run_service._execute
+    first_entered = threading.Event()
+    second_entered = threading.Event()
+    allow_first = threading.Event()
+    allow_second = threading.Event()
+    order = []
+    order_lock = threading.Lock()
+
+    def gated_execute(data, run_id, on_progress=None, plan=None):
+        with order_lock:
+            order.append(run_id)
+            place = len(order)
+        if place == 1:
+            first_entered.set()
+            assert allow_first.wait(10), "first run was never released"
+        else:
+            second_entered.set()
+            # Waiting here makes the regression deterministic: the first run
+            # can finish and enter its finally block before this one reloads
+            # the staged capsule inside _execute.
+            assert allow_second.wait(10), "second run was never released"
+        return original_execute(data, run_id, on_progress, plan=plan)
+
+    monkeypatch.setattr(run_service, "_execute", gated_execute)
+    results = []
+    errors = []
+    result_lock = threading.Lock()
+
+    def worker():
+        try:
+            result = run_service.start(
+                target["data"], capsule_id, actor="bob", uploaded_capsule=document
+            )
+            with result_lock:
+                results.append(result)
+        except Exception as error:  # pragma: no cover - assertion reports it
+            with result_lock:
+                errors.append(repr(error))
+
+    first = threading.Thread(target=worker)
+    second = None
+    first.start()
+    try:
+        assert first_entered.wait(10), "first run never reached _execute"
+        second = threading.Thread(target=worker)
+        second.start()
+        assert second_entered.wait(10), "second run never reached _execute"
+        assert staged.exists()
+        allow_first.set()
+        first.join(15)
+        assert not first.is_alive()
+        assert not errors, errors
+        # The first run exited, but the second still owns a reference.
+        assert staged.exists()
+    finally:
+        allow_first.set()
+        allow_second.set()
+        first.join(15)
+        if second is not None:
+            second.join(15)
+
+    assert not errors, errors
+    assert len(results) == 2
+    assert all(result["status"] == "succeeded" for result in results), results
+    assert not staged.exists()
+    assert capsule_build.list_capsules(target["data"]) == []
+
+
+
+def test_uploaded_capsule_rejects_an_explicit_asset_plan(tmp_path: Path) -> None:
+    source = _env(tmp_path / "source")
+    capsule_id = _capsule(tmp_path / "source", source)
+    document = capsule_build.load_capsule(source["data"], capsule_id)["document"]
+    target = _env(tmp_path / "target")
+    plan_id = _plan(target)
+
+    with pytest.raises(run_service.RunError) as failed:
+        run_service.start(
+            target["data"], capsule_id, asset_plan=plan_id, actor="bob",
+            uploaded_capsule=document,
+        )
+    assert failed.value.code == "asset_plan_forbidden", failed.value
+    assert not capsule_build.capsule_path(target["data"], capsule_id).exists()
+    assert capsule_build.list_capsules(target["data"]) == []
+    # The explicitly named plan was an existing local plan, not a new write.
+    assert [path.name for path in (target["data"] / "plans").glob("*.json")] == [plan_id + ".json"]
+
+
+def test_uploaded_capsule_unresolved_assets_fail_without_saving_a_plan(tmp_path: Path) -> None:
+    source = _env(tmp_path / "source")
+    capsule_id = _capsule(tmp_path / "source", source)
+    document = json.loads(json.dumps(capsule_build.load_capsule(source["data"], capsule_id)["document"]))
+    document["requirements"] = {
+        "assets": {
+            "schema": "asset-requirements/1",
+            "requirements": [
+                {
+                    "id": "rows",
+                    "kind": "file",
+                    "mount": "input",
+                    "required": True,
+                    "selector": {"path_hint": "not-present.csv"},
+                }
+            ],
+        }
+    }
+    capsule_id = capsule_build.make_capsule_id(document)
+    document["capsule_id"] = capsule_id
+    target = _env(tmp_path / "target")
+
+    with pytest.raises(run_service.RunError) as failed:
+        run_service.start(
+            target["data"], capsule_id, actor="bob", uploaded_capsule=document
+        )
+    assert failed.value.code == "asset_unresolved", failed.value
+    detail = failed.value.detail or {}
+    assert detail.get("unresolved"), detail
+    assert detail["unresolved"][0].get("requirement_id") == "rows"
+    assert "plans" not in detail  # only the failure summary crosses the boundary
+    assert list((target["data"] / "plans").glob("*.json")) == []
+    assert capsule_build.list_capsules(target["data"]) == []
+    assert not capsule_build.capsule_path(target["data"], capsule_id).exists()

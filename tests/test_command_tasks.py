@@ -1,0 +1,105 @@
+"""Focused tests for durable, executor-observed task timelines."""
+
+from operon import command_tasks
+
+
+def _task(tmp_path):
+    return command_tasks.create(
+        tmp_path, command="run run --capsule cap1", kind="run", account="alice"
+    )
+
+
+def test_progress_events_are_ordered_idempotent_and_durable(tmp_path):
+    task = _task(tmp_path)
+    task_id = task["task_id"]
+    command_tasks.update(tmp_path, task_id, state="running")
+    command_tasks.progress_event(tmp_path, task_id, {
+        "phase": "run_start", "run_id": "run1", "total": 2,
+    })
+    step = {"phase": "run_step_start", "index": 1, "total": 2, "label": "align", "detail": "lib.align 1.0"}
+    command_tasks.progress_event(tmp_path, task_id, step)
+    command_tasks.progress_event(tmp_path, task_id, step)
+    command_tasks.progress_event(tmp_path, task_id, {"phase": "run_step_done", "index": 1, "status": "succeeded"})
+    command_tasks.progress_event(tmp_path, task_id, {"phase": "run_done", "run_id": "run1", "status": "succeeded"})
+
+    doc = command_tasks.read(tmp_path, task_id)
+    assert [(item["key"], item["status"]) for item in doc["steps"]] == [
+        ("run:prepare", "succeeded"), ("run:1", "succeeded")
+    ]
+    assert [item["index"] for item in doc["steps"]] == [1, 2]
+    assert all(item["started_at"] and item["finished_at"] for item in doc["steps"])
+    assert doc["steps"][0]["detail"] == "运行已结束 · run1"
+
+
+def test_failed_work_does_not_claim_success(tmp_path):
+    task = _task(tmp_path)
+    task_id = task["task_id"]
+    command_tasks.progress_event(tmp_path, task_id, {"phase": "run_start", "run_id": "r", "total": 1})
+    command_tasks.progress_event(tmp_path, task_id, {"phase": "run_step_start", "index": 1, "total": 1, "label": "boom"})
+    command_tasks.progress_event(tmp_path, task_id, {"phase": "run_step_done", "index": 1, "status": "failed", "detail": "slot exploded"})
+    command_tasks.progress_event(tmp_path, task_id, {"phase": "run_done", "run_id": "r", "status": "failed"})
+    doc = command_tasks.read(tmp_path, task_id)
+    assert [item["status"] for item in doc["steps"]] == ["failed", "failed"]
+    assert doc["steps"][1]["detail"] == "slot exploded"
+
+
+def test_asset_and_build_progress_are_real_events_not_template_ticks(tmp_path):
+    task = _task(tmp_path)
+    task_id = task["task_id"]
+    command_tasks.progress_event(tmp_path, task_id, {
+        "phase": "entry_start", "id": "input.csv", "index": 1, "total": 2,
+    })
+    command_tasks.progress_event(tmp_path, task_id, {
+        "phase": "entry_done", "id": "input.csv", "status": "skipped",
+    })
+    command_tasks.progress_event(tmp_path, task_id, {
+        "phase": "build_step", "index": 1, "total": 1, "label": "align", "detail": "fake-lib / align 1.0.0",
+    })
+    command_tasks.progress_event(tmp_path, task_id, {
+        "phase": "build_phase", "key": "store", "status": "succeeded", "detail": "cap1",
+    })
+    doc = command_tasks.read(tmp_path, task_id)
+    assert [(item["key"], item["status"]) for item in doc["steps"]] == [
+        ("asset:input.csv", "succeeded"),
+        ("build:1", "succeeded"),
+        ("build:store", "succeeded"),
+    ]
+    assert doc["steps"][0]["detail"].startswith("skipped · input.csv")
+
+
+def test_missing_task_and_bad_event_are_ignored(tmp_path, monkeypatch):
+    assert command_tasks.progress_event(tmp_path, "task1_0000000000000000", {"phase": "run_done"}) is None
+    monkeypatch.delenv("OPERON_COMMAND_TASK_ID", raising=False)
+    assert command_tasks.progress_from_environment(tmp_path, {"phase": "run_done"}) is None
+    task = _task(tmp_path)
+    command_tasks.progress_event(tmp_path, task["task_id"], "not-an-event")
+    assert command_tasks.read(tmp_path, task["task_id"])["steps"] == []
+
+
+
+def test_mirror_remote_steps_reconciles_terminal_task_in_place(tmp_path):
+    task = _task(tmp_path)
+    task_id = task["task_id"]
+    command_tasks.update(tmp_path, task_id, state="succeeded", steps=[
+        {"index": 1, "key": "queued", "status": "succeeded"},
+        {"index": 2, "key": "execute", "status": "succeeded"},
+        {"index": 3, "key": "remote:execute", "status": "running"},
+        {"index": 4, "key": "remote:run:prepare", "status": "running"},
+        {"index": 5, "key": "receipt", "status": "succeeded"},
+        {"index": 6, "key": "done", "status": "succeeded"},
+    ])
+    remote = [
+        {"index": 1, "key": "execute", "status": "succeeded"},
+        {"index": 2, "key": "run:prepare", "status": "succeeded"},
+        {"index": 3, "key": "run:1", "status": "succeeded"},
+        {"index": 4, "key": "run:2", "status": "succeeded"},
+    ]
+    assert command_tasks.mirror_remote_steps(tmp_path, task_id, remote) is False
+    assert command_tasks.mirror_remote_steps(tmp_path, task_id, remote, allow_terminal=True) is True
+    document = command_tasks.read(tmp_path, task_id)
+    assert [(item["key"], item["status"]) for item in document["steps"]] == [
+        ("queued", "succeeded"), ("execute", "succeeded"), ("remote:execute", "succeeded"),
+        ("remote:run:prepare", "succeeded"), ("remote:run:1", "succeeded"), ("remote:run:2", "succeeded"),
+        ("receipt", "succeeded"), ("done", "succeeded"),
+    ]
+    assert [item["index"] for item in document["steps"]] == [1, 2, 3, 4, 5, 6, 7, 8]

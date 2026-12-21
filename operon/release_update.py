@@ -1,4 +1,4 @@
-"""Root-side bridge between the CLI and the 0.0.0 install/release layout.
+"""Root-side bridge between the CLI and the 1.0.0 install/release layout.
 
 The installer remains the only component that replaces a release on disk.
 This module locates the installed ``scripts/install_server.py``, reads the

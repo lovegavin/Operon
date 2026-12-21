@@ -66,11 +66,11 @@ def test_manifest_describes_the_payload(built):
         build_module = archive.read("operon/__build__.py").decode("utf-8")
     assert document["schema"] == "release/1"
     assert document["product"] == "operon"
-    assert document["version"] == "0.0.0"
+    assert document["version"] == "1.0.0"
     assert document["build"] == 1
     assert document["data_schema"] == "data/1"
     assert document["entry"] == "scripts/host_entry.py"
-    assert version == "0.0.0"
+    assert version == "1.0.0"
     assert "BUILD = 1" in build_module
     assert document["protocols"] == list(protocols.PROTOCOL_IDS)
     assert len(document["protocols"]) >= 18
@@ -120,7 +120,7 @@ def test_check_release_accepts_fresh_archive_and_rejects_tampering(built, tmp_pa
 def test_build_writes_stable_version_files(tmp_path):
     source = _snapshot_source(tmp_path / "snapshot")
     report = package_release.build_release(source=source, build=7, out_dir=tmp_path / "out")
-    assert Path(report["path"]).name == "operon-0.0.0-7.zip"
+    assert Path(report["path"]).name == "operon-1.0.0-7.zip"
     assert report["build"] == 7
     assert report["files"] > 100
     with _read_zip(report["path"]) as archive:

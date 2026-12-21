@@ -10,7 +10,7 @@ without the id, so the id is a content address, not a database key.  Storage is
 ``<data>/capsules/<capsule_id>.json`` plus ``index.json`` for cheap listing;
 the filesystem stays the source of truth.
 
-Normative design: docs/design/OPERON-MODEL-0.0.0.md sections 6.2-6.5.  There is
+Normative design: docs/design/OPERON-MODEL-1.0.0.md sections 6.2-6.5.  There is
 no JSON-Schema engine in this tree, so rule 8 is enforced with the subset of
 JSON Schema that the operator contract actually uses (required, scalar types,
 ``additionalProperties: false``); anything richer is reported as a preflight
@@ -756,8 +756,37 @@ def _resolve_slot(
     operator: Mapping[str, Any],
     bindings: Mapping[str, int],
     step_id: str,
+    node_slot: Mapping[str, Any] | None = None,
+    operator_binding: tuple[str, int] | None = None,
 ) -> dict[str, Any]:
     declared = operator.get("runtime", {}).get("slot") if isinstance(operator, Mapping) else None
+    if isinstance(node_slot, Mapping) and isinstance(node_slot.get("name"), str):
+        name = node_slot["name"]
+        protocol = node_slot.get("protocol")
+        if not _is_int(protocol) or protocol < 1:  # pragma: no cover - graph validated
+            raise _invalid("node slot protocol is invalid", "slot")
+        pinned = {"name": name, "protocol": protocol}
+        if isinstance(declared, Mapping) and isinstance(declared.get("name"), str):
+            if declared.get("name") != name or declared.get("protocol") != protocol:
+                raise _fail(
+                    "slot_pin_mismatch",
+                    "step " + step_id + " binds slot " + name + " to protocol " + str(protocol)
+                    + " but the operator declares " + str(declared.get("name"))
+                    + " protocol " + str(declared.get("protocol")),
+                    {"step": step_id, "slot": pinned, "declared": dict(declared)},
+                )
+        if name in bindings and bindings[name] != protocol:
+            raise _fail(
+                "slot_pin_mismatch",
+                "step " + step_id + " pins slot " + name + " to protocol " + str(protocol)
+                + " but --slot asked for protocol " + str(bindings[name]),
+                {
+                    "step": step_id,
+                    "slot": pinned,
+                    "binding": {"name": name, "protocol": bindings[name]},
+                },
+            )
+        return pinned
     if isinstance(declared, Mapping) and isinstance(declared.get("name"), str):
         protocol = declared.get("protocol")
         if not _is_int(protocol) or protocol < 1:  # pragma: no cover - manifest validated
@@ -775,6 +804,16 @@ def _resolve_slot(
                 },
             )
         return {"name": name, "protocol": protocol}
+    if operator_binding is not None:
+        name, protocol = operator_binding
+        if name in bindings and bindings[name] != protocol:
+            raise _fail(
+                "slot_pin_mismatch",
+                "step " + step_id + " binds slot " + name + " to protocol " + str(protocol)
+                + " but --slot asked for protocol " + str(bindings[name]),
+                {"step": step_id, "slot": {"name": name, "protocol": protocol}},
+            )
+        return {"name": name, "protocol": protocol}
     if len(bindings) == 1:
         name = next(iter(bindings))
         return {"name": name, "protocol": bindings[name]}
@@ -789,7 +828,6 @@ def _resolve_slot(
         "step " + step_id + " has no slot declaration and no --slot binding",
         {"step": step_id},
     )
-
 
 def _graph_requirements(graph: Mapping[str, Any]) -> dict[str, Any]:
     try:
@@ -820,15 +858,24 @@ def build_capsule(
     created_by: Any = "",
     created_at: str | None = None,
     resolver: Callable[[str, str, str], dict[str, Any] | None] | None = None,
+    on_progress: Callable[[dict[str, Any]], Any] | None = None,
 ) -> dict[str, Any]:
     """Build, validate and store one capsule from a saved graph revision."""
 
     document = _graph_document(data, graph)
+    _emit_progress(on_progress, {
+        "phase": "build_phase", "key": "graph", "label": "读取已保存的图",
+        "detail": "%s · 修订 %s" % (document.get("graph_id") or "", document.get("revision") or ""),
+    })
     nodes = list(document["nodes"])
     edges = list(document["edges"])
     order = graph_store.topological_order(nodes, edges)
     by_id = {node["id"]: node for node in nodes}
     position = {node_id: index for index, node_id in enumerate(order)}
+    _emit_progress(on_progress, {
+        "phase": "build_phase", "key": "graph", "label": "读取已保存的图",
+        "status": "succeeded", "detail": "%d 个步骤" % len(order),
+    })
 
     bindings: dict[str, int] = {}
     for text in slots:
@@ -883,7 +930,12 @@ def build_capsule(
                     "name": operator_id,
                     "version": version,
                 },
-                "slot": _resolve_slot(declaration, bindings, node_id),
+                "slot": _resolve_slot(
+                    declaration,
+                    bindings,
+                    node_id,
+                    node.get("slot"),
+                ),
                 "params": dict(node["params"]),
                 "inputs": inputs,
                 "outputs": _step_outputs(declaration),
@@ -893,6 +945,11 @@ def build_capsule(
                 },
             }
         )
+        _emit_progress(on_progress, {
+            "phase": "build_step", "index": index + 1, "total": len(order),
+            "label": str(node_id),
+            "detail": "%s / %s %s" % (library, operator_id, version),
+        })
 
     name = document.get("name") or document["graph_id"]
     manifest: dict[str, Any] = {
@@ -913,9 +970,36 @@ def build_capsule(
         "tool_version": TOOL_VERSION,
     }
     manifest["capsule_id"] = make_capsule_id(manifest)
-    validated = validate_capsule(manifest)
-    store_capsule(data, validated)
+    _emit_progress(on_progress, {
+        "phase": "build_phase", "key": "store", "label": "校验并保存胶囊",
+        "detail": str(manifest["capsule_id"]),
+    })
+    try:
+        validated = validate_capsule(manifest)
+        store_capsule(data, validated)
+    except Exception as error:
+        _emit_progress(on_progress, {
+            "phase": "build_phase", "key": "store", "label": "校验并保存胶囊",
+            "status": "failed", "detail": str(error),
+        })
+        raise
+    _emit_progress(on_progress, {
+        "phase": "build_phase", "key": "store", "label": "校验并保存胶囊",
+        "status": "succeeded", "detail": str(validated.get("capsule_id") or ""),
+    })
     return validated
+
+
+def _emit_progress(on_progress: Callable[[dict[str, Any]], Any] | None,
+                   event: dict[str, Any]) -> None:
+    """Publish reached build boundaries without letting reporting break a build."""
+
+    if on_progress is None:
+        return
+    try:
+        on_progress(event)
+    except Exception:
+        pass
 
 
 # -- storage, import, export, verify, list ----------------------------------
@@ -965,20 +1049,51 @@ def _entry(document: Mapping[str, Any], path: Path) -> dict[str, Any]:
     }
 
 
-def _scan(data: str | Path) -> list[dict[str, Any]]:
+def scan_capsules(
+    data: str | Path,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return valid capsule entries plus isolated per-record read errors.
+
+    A damaged stored file is an unreadable record, not a reason to hide every
+    healthy sibling.  The caller decides which error records are visible using
+    the preserved declared ``created_by``.  Index refreshes use only the valid
+    rows, so storing or removing another capsule still succeeds.
+    """
+
     base = capsules_root(data)
     if not base.is_dir():
-        return []
+        return [], []
     rows: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
     for path in sorted(base.glob("*.json")):
         if path.name == INDEX_NAME:
             continue
-        document = _read_json(path)
-        if not isinstance(document, Mapping):
-            raise _invalid("stored capsule is not an object: " + str(path))
-        validated = validate_capsule(document)
+        document: Any = None
+        try:
+            document = _read_json(path)
+            if not isinstance(document, Mapping):
+                raise _invalid("stored capsule is not an object: " + str(path))
+            validated = validate_capsule(document)
+        except CapsuleError as error:
+            errors.append(
+                {
+                    "capsule_id": path.stem,
+                    "path": str(path),
+                    "status": "invalid",
+                    "code": error.code,
+                    "message": error.message,
+                    "created_by": document.get("created_by")
+                    if isinstance(document, Mapping)
+                    else None,
+                }
+            )
+            continue
         rows.append(_entry(validated, path))
-    return rows
+    return rows, errors
+
+
+def _scan(data: str | Path) -> list[dict[str, Any]]:
+    return scan_capsules(data)[0]
 
 
 def _sync_index(data: str | Path) -> None:
@@ -1034,16 +1149,52 @@ def load_capsule(data: str | Path, capsule_id: str) -> dict[str, Any]:
     return {**_entry(validated, path), "document": validated}
 
 
+def remove_capsule(data: str | Path, capsule_id: str) -> dict[str, Any]:
+    """Remove one stored capsule and its index entry; verify it is gone.
+
+    The caller is responsible for authorisation. This function never follows a
+    caller-supplied path: ``validate_capsule_id`` admits only the canonical
+    ``cap1_<64 hex>`` form. A missing capsule is ``capsule_not_found`` so an
+    already-removed capsule cannot be reported as deleted again.
+    """
+
+    capsule_id = validate_capsule_id(capsule_id)
+    path = capsule_path(data, capsule_id)
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        raise _fail(
+            "capsule_not_found", "no stored capsule: " + capsule_id, {"capsule_id": capsule_id}
+        ) from None
+    except OSError as error:
+        raise _fail(
+            "capsule_remove_failed",
+            "cannot remove capsule %s: %s" % (capsule_id, error),
+            {"capsule_id": capsule_id},
+        ) from error
+    _sync_index(data)
+    if path.exists():
+        raise _fail(
+            "capsule_remove_failed",
+            "capsule is still present after removal: " + capsule_id,
+            {"capsule_id": capsule_id},
+        )
+    return {"capsule_id": capsule_id, "deleted": True, "verified_gone": True}
+
+
 def import_capsule(
     data: str | Path,
     path: str | Path | Mapping[str, Any],
     *,
     lock: str | Path | Mapping[str, Any] | None = None,
+    created_by: Any = None,
 ) -> dict[str, Any]:
     """Validate and store a capsule document; never executes anything.
 
     ``path`` may also be the already-parsed document: a module command whose
     file flag supplied the plan payload hands the document in directly.
+    When ``created_by`` is supplied, the importing account becomes the creator
+    and the content address is recomputed for that new manifest.
     """
 
     if isinstance(path, Mapping):
@@ -1052,6 +1203,18 @@ def import_capsule(
     else:
         source = Path(path)
         document = _read_json(source)
+    if created_by is not None and isinstance(document, Mapping):
+        incoming_id = document.get("capsule_id")
+        expected = make_capsule_id(document)
+        if incoming_id != expected:
+            raise _invalid(
+                "capsule_id does not recompute: expected " + expected,
+                "capsule_id",
+            )
+        stamped = dict(document)
+        stamped["created_by"] = created_by
+        stamped["capsule_id"] = make_capsule_id(stamped)
+        document = stamped
     validated = validate_capsule(document)
     lock_checked = False
     if lock is not None:
@@ -1098,7 +1261,11 @@ def verify_capsule(
 
     Structural rules 1-4, 6 and 9 raise :class:`CapsuleError`.  Rules 5, 7, 8
     and 10 are checked when ``context`` (``slots``/``operators``/``ceilings``)
-    is supplied; otherwise they are reported as skipped.  Rule 11 is checked
+    is supplied.  A missing context, or a supplied context with no installed
+    slot protocols or operator declarations, is never reported as a pass:
+    the named checks are ``ok: false`` with the unavailable reason.  Resource
+    ceilings have no root-wide source yet, so rule 10 remains an explicit
+    skipped check unless a context supplies ``ceilings``.  Rule 11 is checked
     when lock bytes are supplied; rule 12 stays a run-time preflight concern.
     """
 
@@ -1124,21 +1291,67 @@ def verify_capsule(
         {"rule": 6, "name": "slot_protocols union matches", "ok": True},
         {"rule": 9, "name": "asset requirements valid", "ok": True},
     ]
-    if context and (context.get("slots") or context.get("operators") or context.get("ceilings")):
+    if context is not None:
         _check_context(verified, context)
         if context.get("slots"):
             checks.append({"rule": 5, "name": "slot protocols available", "ok": True})
+        else:
+            required = sorted(
+                {step["slot"]["protocol"] for step in verified["steps"]}
+            )
+            checks.append(
+                {
+                    "rule": 5,
+                    "name": "slot protocols available",
+                    "ok": False,
+                    "skipped": "no installed slot protocols are available",
+                    "code": "slot_protocol_unavailable",
+                    "message": "no installed slot offers protocol(s): "
+                    + ", ".join(str(item) for item in required),
+                }
+            )
         if context.get("operators"):
             checks.append({"rule": 7, "name": "operators installed", "ok": True})
             checks.append({"rule": 8, "name": "parameters validate", "ok": True})
+        else:
+            checks.append(
+                {
+                    "rule": 7,
+                    "name": "operators installed",
+                    "ok": False,
+                    "skipped": "no installed operator declarations are available",
+                    "code": "operator_unavailable",
+                    "message": "no installed operator declaration matches the capsule steps",
+                }
+            )
+            checks.append(
+                {
+                    "rule": 8,
+                    "name": "parameters validate",
+                    "ok": False,
+                    "skipped": "no installed operator parameter schemas are available",
+                    "code": "operator_unavailable",
+                    "message": "parameter validation needs installed operator schemas",
+                }
+            )
         if isinstance(context.get("ceilings"), Mapping):
             checks.append({"rule": 10, "name": "resources within ceilings", "ok": True})
+        else:
+            checks.append(
+                {
+                    "rule": 10,
+                    "name": "resources within ceilings",
+                    "ok": True,
+                    "skipped": "no root resource ceilings are available",
+                    "code": "resource_ceiling_unavailable",
+                }
+            )
     else:
         checks.append(
             {
                 "rule": "5,7,8,10",
                 "name": "local capability preflight",
-                "ok": True,
+                "ok": False,
                 "skipped": "no installed slot/library context",
             }
         )

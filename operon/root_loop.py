@@ -203,6 +203,7 @@ class RootLoop:
                             "root": str(self.root),
                             "data": str(self.data),
                             "account": account_id,
+                            "role": str(record.get("role") or ""),
                             "module": module,
                             "version": version,
                             "plan_type": str(envelope.get("plan_type") or ""),

@@ -55,8 +55,9 @@ def main(argv=None) -> int:
     parser.add_argument("--downloads", default="http://127.0.0.1:8765")
     parser.add_argument("--studio", default="http://127.0.0.1:8766")
     parser.add_argument("--root", default=r"C:\OperonTrial\root-40")
-    parser.add_argument("--evidence", default="docs/audit/0.0.0/e2e-evidence/ui-round1")
+    parser.add_argument("--evidence", default="docs/audit/1.0.0/e2e-evidence/ui-round1")
     parser.add_argument("--skip-demo", action="store_true")
+    parser.add_argument("--build", default="40")
     args = parser.parse_args(argv)
 
     evidence = Path(args.evidence)
@@ -82,7 +83,7 @@ def main(argv=None) -> int:
     if not args.skip_demo:
         demo_cmd = [
             "cmd", "/c", "start", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-            "-NoExit", "-File", str(ROOT / "scripts" / "demo_trial.ps1"), "-Build", "40",
+            "-NoExit", "-File", str(ROOT / "scripts" / "demo_trial.ps1"), "-Build", args.build,
         ]
         demo = subprocess.Popen(demo_cmd)
         note("demo-console-started")
@@ -92,7 +93,7 @@ def main(argv=None) -> int:
     note("installed-studio-ready", studio=args.studio)
 
     # 2. Copy the downloaded packages into the evidence folder.
-    source_dir = Path.home() / "AppData" / "Local" / "Temp" / "operon-trial-40"
+    source_dir = Path.home() / "AppData" / "Local" / "Temp" / f"operon-trial-{args.build}"
     if source_dir.is_dir():
         for path in source_dir.iterdir():
             if path.is_file():

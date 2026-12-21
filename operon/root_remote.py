@@ -14,7 +14,7 @@ at ``<data>/root/remotes/<name>.json``::
       "account": "admin",
       "exec": "",
       "root_id": "root:...",
-      "version": "0.0.0",
+      "version": "1.0.0",
       "created_at": "2026-12-12T00:00:00Z",
       "created_by": "admin",
       "last_connected": "2026-12-12T00:00:00Z"
@@ -52,7 +52,7 @@ import re
 import shlex
 import subprocess
 import time
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -65,6 +65,13 @@ TRANSPORTS = ("ssh", "loopback")
 DEFAULT_TARGET = "127.0.0.1:8443"
 CONNECT_TIMEOUT = 15
 EXEC_TIMEOUT = 120
+# These methods persist tracked work on the target root. While their
+# transport call is running, the submitting root polls that task over
+# the same authenticated channel and mirrors its real steps locally.
+TRACKED_METHODS = frozenset({
+    "capsule.build", "run.start", "asset.deploy_plan",
+    "library.deploy_assets", "library.install", "slot.install",
+})
 REMOTE_EXEC_ARGV = ("bash", "-lc", "exec operon __remote-exec")
 
 
@@ -78,9 +85,15 @@ def _ssh_remote_command(profile):
     """
 
     root = (profile.get("remote_root") or "").strip()
-    inner = "exec operon __remote-exec"
     if root:
-        inner = "exec operon --root %s __remote-exec" % shlex.quote(root)
+        clean = root.rstrip("/") or "/"
+        launcher = clean + "/bin/operon"
+        inner = "exec %s --root %s __remote-exec" % (
+            shlex.quote(launcher),
+            shlex.quote(clean),
+        )
+    else:
+        inner = "exec operon __remote-exec"
     return "bash -lc " + shlex.quote(inner)
 
 EXIT_USAGE = 2
@@ -203,6 +216,8 @@ class RemoteProfile:
     last_connected: str = ""
     session_token: str = ""
     session_expires_at: str = ""
+    accounts: dict = field(default_factory=dict)
+    actor_sessions: dict = field(default_factory=dict)
 
     def to_dict(self):
         return asdict(self)
@@ -215,13 +230,135 @@ class RemoteProfile:
         return cls(**{key: data[key] for key in data if key in known})
 
 
+def _normalize_accounts(profile):
+    """Migrate the single-session shape to per-account saved sessions."""
+    raw = profile.get("accounts")
+    accounts = {}
+    if isinstance(raw, dict):
+        for account, entry in raw.items():
+            if not isinstance(account, str) or not account.strip() or not isinstance(entry, dict):
+                continue
+            token = str(entry.get("session_token") or "")
+            if not token:
+                continue
+            accounts[account] = {
+                "account": account,
+                "session_token": token,
+                "expires_at": str(entry.get("expires_at") or ""),
+            }
+    token = str(profile.get("session_token") or "")
+    account = str(profile.get("account") or "").strip()
+    if token and account and account not in accounts:
+        accounts[account] = {
+            "account": account,
+            "session_token": token,
+            "expires_at": str(profile.get("session_expires_at") or ""),
+        }
+    profile["accounts"] = accounts
+    return profile
+
+
+def _normalize_actor_sessions(profile):
+    """Keep each local account's saved remote sign-ins separate."""
+    raw = profile.get("actor_sessions")
+    sessions = {}
+    if isinstance(raw, dict):
+        for actor, entry in raw.items():
+            if (
+                not isinstance(actor, str)
+                or not actor.strip()
+                or not isinstance(entry, dict)
+            ):
+                continue
+            accounts = {}
+            raw_accounts = entry.get("accounts")
+            if isinstance(raw_accounts, dict):
+                for account, saved in raw_accounts.items():
+                    if (
+                        not isinstance(account, str)
+                        or not account.strip()
+                        or not isinstance(saved, dict)
+                    ):
+                        continue
+                    token = str(saved.get("session_token") or "")
+                    if not token:
+                        continue
+                    accounts[account] = {
+                        "account": account,
+                        "session_token": token,
+                        "expires_at": str(saved.get("expires_at") or ""),
+                    }
+            if not accounts:
+                continue
+            active = str(entry.get("account") or "").strip()
+            if active not in accounts:
+                active = ""
+            sessions[actor] = {"account": active, "accounts": accounts}
+    profile["actor_sessions"] = sessions
+    return profile
+
+
 class RemoteAdapter:
     """Read, write and call the remote roots of one data directory."""
 
-    def __init__(self, root, data_root):
+    def __init__(self, root, data_root, actor=None):
         self.root = Path(root).expanduser()
         self.data_root = Path(data_root).expanduser()
         self.directory = self.data_root / "root" / "remotes"
+        # ``None`` is the legacy direct-API view.  RootApp and Studio always
+        # set a local account name (the empty string means anonymous).
+        self.actor = actor
+
+    def _view(self, profile):
+        """Return the profile with only the current local actor's sign-ins."""
+        actor = getattr(self, "actor", None)
+        view = dict(profile)
+        if actor is None:
+            view.pop("actor_sessions", None)
+            return view
+        sessions = profile.get("actor_sessions")
+        entry = sessions.get(actor) if isinstance(sessions, dict) and actor else None
+        if not isinstance(entry, dict):
+            entry = {}
+        accounts = dict(entry.get("accounts") or {})
+        active = str(entry.get("account") or "")
+        if active not in accounts:
+            active = ""
+        saved = accounts.get(active) or {}
+        view["accounts"] = accounts
+        view["account"] = active
+        view["session_token"] = str(saved.get("session_token") or "")
+        view["session_expires_at"] = str(saved.get("expires_at") or "")
+        view.pop("actor_sessions", None)
+        return view
+
+    def _require(self, name):
+        path = self.profile_path(name)
+        if not path.is_file():
+            raise RemoteError(
+                "remote_unknown", "no remote named %r" % name, exit_code=EXIT_STATE
+            )
+        return self._read(path)
+
+    def _actor_bucket(self, profile):
+        actor = getattr(self, "actor", None)
+        if actor is None:
+            return None
+        if not isinstance(actor, str) or not actor:
+            raise RemoteError(
+                "remote_login_required",
+                "sign in to this root before saving a remote session",
+                exit_code=EXIT_AUTH,
+            )
+        sessions = dict(profile.get("actor_sessions") or {})
+        entry = sessions.get(actor)
+        entry = dict(entry) if isinstance(entry, dict) else {}
+        accounts = dict(entry.get("accounts") or {})
+        entry["accounts"] = accounts
+        entry["account"] = str(entry.get("account") or "")
+        sessions[actor] = entry
+        profile["actor_sessions"] = sessions
+        return entry
 
     # -- local identity ------------------------------------------------
     def local_root_id(self):
@@ -255,15 +392,10 @@ class RemoteAdapter:
                     continue
                 profiles.append(self._read(path))
         profiles.sort(key=lambda item: item["name"])
-        return profiles
+        return [self._view(profile) for profile in profiles]
 
     def get(self, name):
-        path = self.profile_path(name)
-        if not path.is_file():
-            raise RemoteError(
-                "remote_unknown", "no remote named %r" % name, exit_code=EXIT_STATE
-            )
-        return self._read(path)
+        return self._view(self._require(name))
 
     def remove(self, name):
         profile = self.get(name)
@@ -286,13 +418,15 @@ class RemoteAdapter:
                 "state_corrupt", "cannot read %s: %s" % (path, error), exit_code=EXIT_STATE
             ) from error
         try:
-            return RemoteProfile.from_dict(document).to_dict()
+            profile = RemoteProfile.from_dict(document).to_dict()
         except TypeError as error:
             raise RemoteError(
                 "state_corrupt", "%s: %s" % (path, error), exit_code=EXIT_STATE
             ) from error
+        return _normalize_actor_sessions(_normalize_accounts(profile))
 
     def _write(self, profile):
+        _normalize_actor_sessions(_normalize_accounts(profile))
         path = self.profile_path(profile["name"])
         payload = json.dumps(
             profile, ensure_ascii=False, sort_keys=True, indent=2
@@ -396,19 +530,19 @@ class RemoteAdapter:
             profile["version"] = info["version"]
             profile["last_connected"] = _now_iso()
         self._write(profile)
-        return profile
+        return self._view(profile)
 
-    def login(self, name, password):
-        """Exchange a peer account password for a revocable remote session."""
+    def login(self, name, password, username=None):
+        """Sign one peer account in and remember its session for later use."""
 
-        profile = self.get(name)
+        profile = self._require(name)
         if not isinstance(password, str) or not password:
             raise RemoteError("password_required", "remote login needs a password", exit_code=EXIT_USAGE)
-        account = str(profile.get("account") or "")
+        account = str(username or "").strip() or str(profile.get("account") or "")
         if not account:
             raise RemoteError(
                 "remote_account_missing",
-                "remote %r has no account; re-add it with --account" % name,
+                "remote %r has no account; supply a username" % name,
                 exit_code=EXIT_USAGE,
             )
         result = self.execute(
@@ -419,26 +553,78 @@ class RemoteAdapter:
         token = str(result.get("session_token") or "")
         if not token:
             raise RemoteError("remote_protocol_error", "peer did not return a session token")
-        profile["session_token"] = token
-        profile["session_expires_at"] = str(result.get("expires_at") or "")
+        signed_in = str(result.get("account") or account)
+        expires = str(result.get("expires_at") or "")
+        saved = {
+            "account": signed_in,
+            "session_token": token,
+            "expires_at": expires,
+        }
+        actor = getattr(self, "actor", None)
+        if actor is None:
+            accounts = dict(profile.get("accounts") or {})
+            accounts[signed_in] = saved
+            profile["accounts"] = accounts
+            profile["account"] = signed_in
+            profile["session_token"] = token
+            profile["session_expires_at"] = expires
+            visible_accounts = sorted(accounts)
+        else:
+            bucket = self._actor_bucket(profile)
+            bucket["accounts"][signed_in] = saved
+            bucket["account"] = signed_in
+            visible_accounts = sorted(bucket["accounts"])
         self._write(profile)
         return {
             "name": name,
-            "account": result.get("account") or account,
-            "expires_at": result.get("expires_at") or "",
+            "account": signed_in,
+            "expires_at": expires,
+            "root_id": profile.get("root_id") or "",
+            "accounts": visible_accounts,
+        }
+
+    def use_account(self, name, account):
+        """Make a previously signed-in account the active account of a profile."""
+
+        profile = self._require(name)
+        actor = getattr(self, "actor", None)
+        if actor is None:
+            accounts = profile.get("accounts") or {}
+        else:
+            entry = (profile.get("actor_sessions") or {}).get(actor) or {}
+            accounts = entry.get("accounts") or {}
+        if account not in accounts:
+            raise RemoteError(
+                "remote_account_not_signed_in",
+                "remote %r has no signed-in account %r" % (name, account),
+                exit_code=EXIT_STATE,
+            )
+        entry = accounts[account]
+        if actor is None:
+            profile["account"] = account
+            profile["session_token"] = entry.get("session_token") or ""
+            profile["session_expires_at"] = entry.get("expires_at") or ""
+        else:
+            bucket = self._actor_bucket(profile)
+            bucket["account"] = account
+        self._write(profile)
+        return {
+            "name": name,
+            "account": account,
+            "expires_at": entry.get("expires_at") or "",
             "root_id": profile.get("root_id") or "",
         }
 
     def connect(self, name):
         """Probe one stored profile, record the result and return it."""
 
-        profile = self.get(name)
-        info = self.probe(profile)
+        profile = self._require(name)
+        info = self.probe(self._view(profile))
         profile["root_id"] = info["root_id"]
         profile["version"] = info["version"]
         profile["last_connected"] = _now_iso()
         self._write(profile)
-        return profile
+        return self._view(profile)
 
     # -- transport -----------------------------------------------------
     def _profile(self, profile):
@@ -482,10 +668,39 @@ class RemoteAdapter:
             "profile %r was not contacted" % (channel, profile.get("name")),
         )
 
-    def execute(self, profile, method, params=None):
+    def _poll_remote_task(self, profile, command, token, correlation, timeout):
+        """Read one idempotent task snapshot from the target root."""
+        poll_params = {"_client_task_id": correlation}
+        if token:
+            poll_params["remote_session"] = token
+        request = json.dumps(
+            {"method": "task.progress", "params": poll_params},
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+        try:
+            completed = subprocess.run(
+                command, input=request, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, timeout=max(2, min(int(timeout), 15)),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        try:
+            answer = json.loads((completed.stdout or b"").decode("utf-8", "replace"))
+        except (ValueError, AttributeError):
+            return None
+        if not isinstance(answer, dict) or answer.get("ok") is not True:
+            return None
+        result = answer.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("task"), dict):
+            return None
+        return result
+
+    def execute(self, profile, method, params=None, *, timeout=None):
         """Call one method on the remote root and return its result object."""
 
         profile = self._profile(profile)
+        wait = EXEC_TIMEOUT if timeout is None else int(timeout)
         if not isinstance(method, str) or not method.strip():
             raise RemoteError(
                 "invalid_method", "method must be a non-empty string", exit_code=EXIT_USAGE
@@ -494,25 +709,83 @@ class RemoteAdapter:
         token = str(profile.get("session_token") or "")
         if token and method != "auth.login":
             params.setdefault("remote_session", token)
+        correlation = os.environ.get("OPERON_COMMAND_TASK_ID", "").strip()
+        if correlation:
+            params.setdefault("_client_task_id", correlation)
         request = json.dumps(
             {"method": method, "params": params},
             ensure_ascii=False,
             sort_keys=True,
         ).encode("utf-8")
         command = self._command(profile)
+        tracked = bool(correlation and method in TRACKED_METHODS)
         try:
-            completed = subprocess.run(
-                command,
-                input=request,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=EXEC_TIMEOUT,
-            )
+            if not tracked:
+                completed = subprocess.run(
+                    command,
+                    input=request,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=wait,
+                )
+            else:
+                process = subprocess.Popen(
+                    command,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                deadline = time.monotonic() + wait
+                try:
+                    assert process.stdin is not None
+                    process.stdin.write(request)
+                    process.stdin.flush()
+                    last_poll = 0.0
+                    while True:
+                        try:
+                            stdout_bytes, stderr_bytes = process.communicate(timeout=0.4)
+                            completed = subprocess.CompletedProcess(
+                                command, process.returncode, stdout_bytes, stderr_bytes
+                            )
+                            break
+                        except subprocess.TimeoutExpired:
+                            now = time.monotonic()
+                            if now >= deadline:
+                                raise subprocess.TimeoutExpired(command, wait)
+                            if now - last_poll >= 0.65:
+                                snapshot = self._poll_remote_task(
+                                    profile, command, token, str(correlation),
+                                    max(2, deadline - now),
+                                )
+                                if snapshot is not None:
+                                    try:
+                                        from . import command_tasks
+                                        from . import operation_log
+                                        task_snapshot = snapshot.get("task") or {}
+                                        command_tasks.mirror_remote_steps(
+                                            self.data_root, str(correlation),
+                                            task_snapshot.get("steps") or [],
+                                        )
+                                        remote_log = snapshot.get("operation_log")
+                                        if isinstance(remote_log, dict):
+                                            operation_log.accept_extension(
+                                                self.data_root, remote_log, strict=True
+                                            )
+                                    except (OSError, ValueError):
+                                        # A mirroring failure must never cancel the
+                                        # real remote operation or replace its error.
+                                        pass
+                                last_poll = time.monotonic()
+                except BaseException:
+                    if process.poll() is None:
+                        process.kill()
+                        process.communicate()
+                    raise
         except subprocess.TimeoutExpired as error:
             raise RemoteError(
                 "remote_unreachable",
                 "remote %r did not answer within %d seconds"
-                % (profile.get("name"), EXEC_TIMEOUT),
+                % (profile.get("name"), wait),
             ) from error
         except FileNotFoundError as error:
             raise RemoteError(
@@ -599,7 +872,7 @@ class RemoteAdapter:
             )
         return {"root_id": root_id, "version": str(info.get("version") or "")}
 
-    def execute_named(self, name, method, params=None):
+    def execute_named(self, name, method, params=None, *, timeout=None):
         """``execute`` a stored profile by name."""
 
-        return self.execute(self.get(name), method, params)
+        return self.execute(self.get(name), method, params, timeout=timeout)

@@ -8,6 +8,16 @@ from .errors import CAPSULE_IDENTITY_MISMATCH, CAPSULE_MANIFEST_INVALID, Capsule
 
 SCHEMA_ID = "capsule-identity/1"
 TRUST_LEVELS = ("built-local", "imported", "returned")
+CAPSULE_ID_PREFIXES = ("cap1_", "sbx1_")
+
+
+def capsule_id_digest(capsule_id: object) -> str | None:
+    """Return the digest carried by a current or legacy capsule id."""
+    if isinstance(capsule_id, str):
+        for prefix in CAPSULE_ID_PREFIXES:
+            if capsule_id.startswith(prefix):
+                return capsule_id[len(prefix):]
+    return None
 
 
 def identity_dir(capsules_root: str | os.PathLike[str], capsule_id: str) -> Path:
@@ -23,9 +33,10 @@ def make_identity(capsule_id: str, plan_sha256: str, *, created_at: str,
                   created_by: str, archive_sha256: str = "", size: int = 0,
                   trust: str = "built-local", slot_abi: int = 1) -> dict:
     """Build the identity record; identity is derived, never self-declared."""
-    if not isinstance(capsule_id, str) or not capsule_id.startswith("sbx1_"):
-        raise CapsuleError(CAPSULE_MANIFEST_INVALID, "capsule_id must start with sbx1_")
-    if capsule_id[5:] != plan_sha256:
+    digest = capsule_id_digest(capsule_id)
+    if digest is None:
+        raise CapsuleError(CAPSULE_MANIFEST_INVALID, "capsule_id must start with cap1_ or sbx1_")
+    if digest != plan_sha256:
         raise CapsuleError(CAPSULE_MANIFEST_INVALID, "capsule_id does not match plan_sha256")
     if trust not in TRUST_LEVELS:
         raise CapsuleError(CAPSULE_MANIFEST_INVALID, f"unknown trust level {trust!r}")
@@ -63,12 +74,13 @@ def verify_identity_record_structure(record: dict) -> None:
         raise CapsuleError(CAPSULE_MANIFEST_INVALID, "identity schema must be capsule-identity/1")
     capsule_id = record.get("capsule_id")
     plan = record.get("plan_sha256")
-    if not isinstance(capsule_id, str) or not capsule_id.startswith("sbx1_"):
+    digest = capsule_id_digest(capsule_id)
+    if digest is None:
         raise CapsuleError(CAPSULE_MANIFEST_INVALID, "identity capsule_id is invalid")
     if not isinstance(plan, str) or len(plan) != 64:
         raise CapsuleError(CAPSULE_MANIFEST_INVALID, "identity plan_sha256 is invalid")
-    if capsule_id[5:] != plan:
-        raise CapsuleError(CAPSULE_MANIFEST_INVALID, "identity capsule_id != sbx1_plan_sha256")
+    if digest != plan:
+        raise CapsuleError(CAPSULE_MANIFEST_INVALID, "identity capsule_id digest != plan_sha256")
     if record.get("trust") not in TRUST_LEVELS:
         raise CapsuleError(CAPSULE_MANIFEST_INVALID, "identity trust is invalid")
     if not isinstance(record.get("size"), int) or record["size"] < 0:

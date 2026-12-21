@@ -64,7 +64,7 @@ def test_build_is_deterministic(built):
     assert hashlib.sha256(left).hexdigest() == hashlib.sha256(right).hexdigest()
     assert first["sha256"] == hashlib.sha256(left).hexdigest()
     assert first["size"] == len(left)
-    assert Path(first["path"]).name == "studio-0.0.0-5.zip"
+    assert Path(first["path"]).name == "studio-1.0.0-5.zip"
     assert Path(first["metadata"]).read_bytes() == Path(second["metadata"]).read_bytes()
     assert Path(first["sums"]).read_bytes() == Path(second["sums"]).read_bytes()
 
@@ -91,7 +91,7 @@ def test_metadata_describes_the_payload(built, dist):
     assert metadata_path.name == "studio-5.json"
     assert document["schema"] == "studio-release/1"
     assert document["product"] == "studio"
-    assert document["version"] == "0.0.0"
+    assert document["version"] == "1.0.0"
     assert document["build"] == 5
     assert document["entry"] == "index.html"
     assert document["built_at"].endswith("Z")
@@ -110,7 +110,7 @@ def test_metadata_describes_the_payload(built, dist):
 def test_sha256sums_keeps_other_products(tmp_path, dist):
     out = tmp_path / "out"
     out.mkdir()
-    previous = "a" * 64 + "  operon-0.0.0-1.zip\n"
+    previous = "a" * 64 + "  operon-1.0.0-1.zip\n"
     (out / "SHA256SUMS").write_text(previous, encoding="utf-8")
 
     report = package_studio.build_studio(source=dist, build=7, out_dir=out)
@@ -123,8 +123,8 @@ def test_sha256sums_keeps_other_products(tmp_path, dist):
         digest, name = line.split(None, 1)
         recorded[name] = digest
     assert list(recorded) == sorted(recorded)
-    assert recorded["operon-0.0.0-1.zip"] == "a" * 64
-    assert recorded["studio-0.0.0-7.zip"] == report["sha256"]
+    assert recorded["operon-1.0.0-1.zip"] == "a" * 64
+    assert recorded["studio-1.0.0-7.zip"] == report["sha256"]
     assert report["sha256"] == hashlib.sha256(Path(report["path"]).read_bytes()).hexdigest()
 
 
@@ -144,7 +144,7 @@ def test_build_resolution_follows_environment(tmp_path, dist, monkeypatch):
     monkeypatch.setenv("OPERON_BUILD", "9")
     report = package_studio.build_studio(source=dist, build=None, out_dir=tmp_path / "env")
     assert report["build"] == 9
-    assert Path(report["path"]).name == "studio-0.0.0-9.zip"
+    assert Path(report["path"]).name == "studio-1.0.0-9.zip"
     document = json.loads(Path(report["metadata"]).read_text(encoding="utf-8"))
     assert document["build"] == 9
     assert package_studio.resolve_build(3) == 3

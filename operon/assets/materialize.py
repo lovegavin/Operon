@@ -128,6 +128,19 @@ def _os_error(error: OSError) -> AssetError:
     return AssetError("asset_archive_invalid", str(error))
 
 
+def _file_sha256(path: Path) -> str:
+    """Hash a file without loading it entirely into memory."""
+
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def tree_sha256(root: str | os.PathLike[str]) -> str:
     digest = hashlib.sha256()
     base = Path(root)
@@ -136,7 +149,7 @@ def tree_sha256(root: str | os.PathLike[str]) -> str:
         if item.is_dir():
             digest.update(f"d {rel}\n".encode())
         else:
-            file_digest = hashlib.sha256(item.read_bytes()).hexdigest()
+            file_digest = _file_sha256(item)
             digest.update(f"f {rel} {file_digest}\n".encode())
     return digest.hexdigest()
 
@@ -221,7 +234,7 @@ def _materialize_link(root: Path, link: Mapping[str, Any], *,
     if target.is_dir():
         actual = tree_sha256(target)
     else:
-        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        actual = _file_sha256(target)
     if actual != expected:
         raise _fail(f"link {rel} target digest mismatch", "asset_link_invalid")
     destination = root / rel

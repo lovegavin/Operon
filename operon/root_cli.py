@@ -11,12 +11,15 @@ mailbox.  This module never imports or executes them directly.
 from __future__ import annotations
 
 import argparse
+import base64
 import getpass
 import json
 import os
 import re
 import sys
 import time
+import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,6 +30,7 @@ from .authorization import (
     AuthorizationError,
     cli_capability,
     is_admin,
+    is_owner,
     record_denial,
     role_allows,
 )
@@ -37,6 +41,7 @@ from .root_loop import DEFAULT_INTERVAL
 from .data_schema import DataSchemaError, ensure_data_schema
 from . import paths
 from . import root_maintenance as maintenance
+from .mcp_service import client_config as _mcp_client_config
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -50,6 +55,35 @@ SESSION_SCHEMA = "operon-root-session/1"
 MODE_SCHEMA = "operon-root-mode/1"
 AUDIT_LIMIT = 20
 RECEIPT_POLL_SECONDS = 0.25
+
+# Cross-root transport is compute-execution only.  Keep these retired command
+# names explicit so an old script gets a deterministic explanation instead of
+# an argparse syntax error.
+_REMOVED_REMOTE_VERBS = frozenset(
+    {
+        "build-capsule",
+        "deploy-assets",
+        "deploy-plan",
+        "install",
+        "inventory",
+        "remove-capsule",
+        "uninstall-library",
+        "uninstall-slot",
+    }
+)
+_REMOVED_REMOTE_COMMANDS = frozenset("remote." + verb for verb in _REMOVED_REMOTE_VERBS)
+_ALLOWED_REMOTE_COMMANDS = frozenset(
+    {
+        "remote.add",
+        "remote.connect",
+        "remote.list",
+        "remote.login",
+        "remote.remove",
+        "remote.run",
+        "remote.show",
+        "remote.use",
+    }
+)
 
 _NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -85,7 +119,7 @@ FALLBACK_MODULES = (
         "module": "remote",
         "version": "1.0",
         "description": "Remote root profiles and their SSH/loopback transport",
-        "help": "Built-in commands: remote add|list|show|remove|connect.",
+        "help": "Built-in commands: remote add|connect|list|login|remove|run|show|use.",
     },
 )
 
@@ -259,6 +293,32 @@ def _write_stream(stream, text):
         encoding = getattr(stream, "encoding", None) or "ascii"
         safe = text.encode(encoding, "replace").decode(encoding, "replace")
         stream.write(safe + "\n")
+
+
+def _removed_remote_error(command_id):
+    return CLIError(
+        "remote_management_removed",
+        "%s was removed: cross-root transport is run-only; manage the target root "
+        "locally or start a capsule with remote.run" % command_id,
+        EXIT_USAGE,
+        {
+            "command": command_id,
+            "allowed": sorted(_ALLOWED_REMOTE_COMMANDS),
+        },
+    )
+
+
+def _report_bootstrap_error(error, json_output):
+    if json_output:
+        body = {"code": error.code, "message": str(error)}
+        if error.details is not None:
+            body["details"] = error.details
+        _write_stream(sys.stderr, _json_text({"error": body}))
+    else:
+        line = "error: %s" % error.code
+        if str(error):
+            line += ": " + str(error)
+        _write_stream(sys.stderr, line)
 
 
 def _ensure_private_dir(path):
@@ -475,6 +535,7 @@ COMMAND_TREE = """Operon root commands:
   root audit
   host status [--json]
   host run [--interval SECONDS] [--once]
+  host serve [--host HOST] [--port PORT] [--mcp-token TOKEN] [--releases DIR] [--open]
   host service install|uninstall|start|stop
   slot-build build --source DIR [--out FILE]
   slot-installer install --file FILE [--replace]
@@ -482,14 +543,21 @@ COMMAND_TREE = """Operon root commands:
   slot-installer list
   library-build build --source DIR [--out FILE]
   library-installer install --file FILE [--replace]
+  library-installer deploy-assets [--library L] [--version V] [--plan F] [--max-bytes N] [--budget-bytes N] [--dry-run]
+  library-installer fetch-assets [--library L] [--version V] [--plan F] [--dest D] [--concurrency N] [--only ID] [--dry-run]
+  library-installer verify-assets [--library L] [--version V] [--plan F] [--dest D] [--digest-limit N]
+  library-installer fetch-status [--library L] [--version V] [--plan F] [--dest D]
+  library-installer search [--name N] [--query TEXT] [--id ID] [--registries P] [--limit N]
   library-installer uninstall NAME VERSION
   library-installer list
-  remote add --name NAME --channel ssh|loopback|https|vpn ...
   remote add --name NAME --channel ssh|loopback|https|vpn ...
   remote list
   remote show [NAME]
   remote remove NAME
   remote connect NAME
+  remote login NAME [--username USER] [--password-stdin]
+  remote use NAME --account ACCOUNT
+  remote run NAME --capsule CAPSULE_ID [--compute-node NODE]
   help
 
 Global options:
@@ -605,6 +673,8 @@ def _build_parser():
         command.add_argument("username")
     password = account_sub.add_parser("password", help="change a password")
     password.add_argument("--user", default=None, help="account (default: current session)")
+    password.add_argument("--old", action="store_true", help="read the current password from stdin")
+    password.add_argument("--new", action="store_true", help="read the new password from stdin")
 
     login = subparsers.add_parser("login", help="start a local session")
     login.add_argument("--user", required=True)
@@ -669,7 +739,7 @@ def _build_parser():
         help="comma separated command scope, for example 'account.*,run.run'",
     )
     mcp_issue.add_argument(
-        "--expires", default="7d", help="key lifetime: 7d, 12h, 30m or 3600"
+        "--expires", default="7d", help="key lifetime: 7d, 12h, 30m, 3600, or never"
     )
     mcp_issue.add_argument(
         "--days", type=float, default=None, help="key lifetime in days (legacy alias)"
@@ -702,7 +772,7 @@ def _build_parser():
     )
     mailbox_put.add_argument("--version", default=None, help="module version")
     mailbox_put.add_argument("--file", required=True)
-    mailbox_put.add_argument("--kind", default="run")
+    mailbox_put.add_argument("--kind", default=None, help="plan kind; inferred from the payload when omitted")
     mailbox_put.add_argument(
         "--remote",
         default=None,
@@ -728,6 +798,7 @@ def _build_parser():
     root_sub = root.add_subparsers(dest="root_command", metavar="<action>")
     root_sub.required = True
     root_sub.add_parser("status", help="show root status")
+    root_sub.add_parser("targets", help="list this root and signed-in remote roots")
     mode = root_sub.add_parser("mode", help="show or set the exposure mode")
     mode.add_argument("target", nargs="?", choices=("loopback", "public"), default=None)
     mode.add_argument(
@@ -797,6 +868,11 @@ def _build_parser():
     operator_show.add_argument("--library", default=None)
     operator_show.add_argument("--operator", default=None)
 
+    operator_readers = operator_sub.add_parser(
+        "readers", help="list installed readers, optionally for one library"
+    )
+    operator_readers.add_argument("--library", default=None)
+
     host = subparsers.add_parser("host", help="run or inspect the local host")
     host_sub = host.add_subparsers(dest="host_command", metavar="<action>")
     host_sub.required = True
@@ -812,6 +888,14 @@ def _build_parser():
     host_run.add_argument(
         "--once", action="store_true", help="process one round and exit"
     )
+    host_serve = host_sub.add_parser(
+        "serve", help="serve Studio, the HTTP API and MCP from one process"
+    )
+    host_serve.add_argument("--host", default="127.0.0.1")
+    host_serve.add_argument("--port", type=int, default=8765)
+    host_serve.add_argument("--mcp-token", default=None)
+    host_serve.add_argument("--releases", default=None)
+    host_serve.add_argument("--open", action="store_true")
     host_service = host_sub.add_parser(
         "service", help="install, start or stop the OS service"
     )
@@ -872,12 +956,69 @@ def _build_parser():
     )
     library_installer_install.add_argument("--file", required=True)
     library_installer_install.add_argument("--replace", action="store_true")
+    library_installer_deploy = library_installer_sub.add_parser(
+        "deploy-assets", help="materialise one library's asset plan (admin ticket)"
+    )
+    library_installer_deploy.add_argument("--library", default=None)
+    library_installer_deploy.add_argument("--version", default=None)
+    library_installer_deploy.add_argument("--plan", default=None)
+    library_installer_deploy.add_argument("--store", default=None)
+    library_installer_deploy.add_argument(
+        "--mode", choices=("auto", "link", "copy"), default="auto"
+    )
+    library_installer_deploy.add_argument("--max-bytes", dest="max_bytes", type=int, default=None)
+    library_installer_deploy.add_argument("--budget-bytes", dest="budget_bytes", type=int, default=None)
+    library_installer_deploy.add_argument("--fetched-dir", dest="fetched_dir", default=None)
+    library_installer_deploy.add_argument("--force", action="store_true")
+    library_installer_deploy.add_argument("--dry-run", dest="dry_run", action="store_true")
+    library_installer_deploy.add_argument(
+        "--allow-unverified", dest="allow_unverified", action="store_true"
+    )
+    library_installer_fetch = library_installer_sub.add_parser(
+        "fetch-assets", help="download every file a library's asset plan declares"
+    )
+    library_installer_fetch.add_argument("--library", default=None)
+    library_installer_fetch.add_argument("--version", default=None)
+    library_installer_fetch.add_argument("--plan", default=None)
+    library_installer_fetch.add_argument("--dest", default=None)
+    library_installer_fetch.add_argument("--concurrency", type=int, default=8)
+    library_installer_fetch.add_argument("--no-resume", dest="resume", action="store_false")
+    library_installer_fetch.set_defaults(resume=True)
+    library_installer_fetch.add_argument("--dry-run", dest="dry_run", action="store_true")
+    library_installer_fetch.add_argument("--only", action="append", default=None)
+    library_installer_fetch.add_argument("--max-entries", dest="max_entries", type=int, default=None)
+    library_installer_verify = library_installer_sub.add_parser(
+        "verify-assets", help="check fetched plan files without the network"
+    )
+    library_installer_verify.add_argument("--library", default=None)
+    library_installer_verify.add_argument("--version", default=None)
+    library_installer_verify.add_argument("--plan", default=None)
+    library_installer_verify.add_argument("--dest", default=None)
+    library_installer_verify.add_argument("--digest-limit", dest="digest_limit", type=int, default=None)
+    library_installer_status = library_installer_sub.add_parser(
+        "fetch-status", help="summarise a fetch loop state file (no network)"
+    )
+    library_installer_status.add_argument("--library", default=None)
+    library_installer_status.add_argument("--version", default=None)
+    library_installer_status.add_argument("--plan", default=None)
+    library_installer_status.add_argument("--dest", default=None)
     library_installer_uninstall = library_installer_sub.add_parser(
         "uninstall", help="remove one installed library version (admin ticket)"
     )
     library_installer_uninstall.add_argument("name")
     library_installer_uninstall.add_argument("version")
     library_installer_sub.add_parser("list", help="list installed libraries")
+    library_installer_search = library_installer_sub.add_parser(
+        "search", help="search configured asset registries"
+    )
+    library_installer_search.add_argument("--name", default=None)
+    library_installer_search.add_argument("--query", default=None)
+    library_installer_search.add_argument("--id", default=None)
+    library_installer_search.add_argument("--version", default=None)
+    library_installer_search.add_argument("--platform", default="any")
+    library_installer_search.add_argument("--registries", default=None)
+    library_installer_search.add_argument("--limit", type=int, default=20)
+
 
     remote = subparsers.add_parser("remote", help="manage remote root profiles")
     remote_sub = remote.add_subparsers(dest="remote_command", metavar="<action>")
@@ -907,9 +1048,13 @@ def _build_parser():
     )
     remote_login = remote_sub.add_parser("login", help="sign in to a remote root")
     remote_login.add_argument("name")
+    remote_login.add_argument("--username", default=None, help="peer account to sign in")
     remote_login.add_argument(
         "--password-stdin", action="store_true", help="read the password from stdin"
     )
+    remote_use = remote_sub.add_parser("use", help="switch the active signed-in account")
+    remote_use.add_argument("name")
+    remote_use.add_argument("--account", required=True)
     remote_sub.add_parser("list", help="list remote profiles")
     remote_show = remote_sub.add_parser("show", help="show a remote profile")
     remote_show.add_argument("name", nargs="?", default=None)
@@ -920,6 +1065,12 @@ def _build_parser():
     remote_connect = remote_sub.add_parser("connect", help="probe a remote root")
     remote_connect.add_argument("name", nargs="?", default=None)
     remote_connect.add_argument("--name", dest="name_option", default=None)
+    remote_run = remote_sub.add_parser(
+        "run", help="start a capsule on a remote root"
+    )
+    remote_run.add_argument("name")
+    remote_run.add_argument("--capsule", required=True)
+    remote_run.add_argument("--compute-node", dest="compute_node", default=None)
 
     subparsers.add_parser(
         "__remote-exec", help=argparse.SUPPRESS
@@ -965,6 +1116,7 @@ _HANDLERS = {
     ("receipt", "show"): "cmd_receipt_show",
     ("receipt", "wait"): "cmd_receipt_wait",
     ("root", "status"): "cmd_root_status",
+    ("root", "targets"): "cmd_root_targets",
     ("root", "update"): "cmd_root_update",
     ("root", "mode"): "cmd_root_mode",
     ("root", "audit"): "cmd_root_audit",
@@ -976,6 +1128,7 @@ _HANDLERS = {
     ("root", "tls"): "cmd_root_tls",
     ("operator", "list"): "cmd_operator_list",
     ("operator", "show"): "cmd_operator_show",
+    ("operator", "readers"): "cmd_operator_readers",
     ("host", "status"): "cmd_host_status",
     ("host", "run"): "cmd_host_run",
     ("host", "service"): "cmd_host_service",
@@ -985,17 +1138,52 @@ _HANDLERS = {
     ("slot-installer", "list"): "cmd_slot_installer_list",
     ("library-build", "build"): "cmd_library_build_build",
     ("library-installer", "install"): "cmd_library_installer_install",
+    ("library-installer", "deploy-assets"): "cmd_library_installer_deploy_assets",
+    ("library-installer", "fetch-assets"): "cmd_library_installer_fetch_assets",
+    ("library-installer", "verify-assets"): "cmd_library_installer_verify_assets",
+    ("library-installer", "fetch-status"): "cmd_library_installer_fetch_status",
+    ("library-installer", "search"): "cmd_library_installer_search",
     ("library-installer", "uninstall"): "cmd_library_installer_uninstall",
     ("library-installer", "list"): "cmd_library_installer_list",
     ("remote", "add"): "cmd_remote_add",
     ("remote", "login"): "cmd_remote_login",
+    ("remote", "use"): "cmd_remote_use",
     ("remote", "list"): "cmd_remote_list",
     ("remote", "show"): "cmd_remote_show",
     ("remote", "remove"): "cmd_remote_remove",
     ("remote", "connect"): "cmd_remote_connect",
+    ("remote", "run"): "cmd_remote_run",
     ("__remote-exec", None): "cmd_remote_exec",
     ("help", None): "cmd_help",
 }
+
+
+def _asset_plan_visible_to(document, username, role, root_id=None):
+    """Whether this root identity may see, use, edit or delete a saved plan.
+
+    Asset plans are account-scoped: ordinary accounts are limited to their own
+    plans, while any active root owner/admin may inspect and edit every plan.
+    This is also the management predicate (visibility == editability).  When
+    a recorded root id is present, it must match the current root as well;
+    legacy plans that only recorded a username remain readable at that root.
+    """
+
+    if str(role or "") in ("owner", "admin"):
+        return True
+    if not isinstance(document, dict):
+        return False
+    created_by = document.get("created_by")
+    owner_root = None
+    if isinstance(created_by, dict):
+        owner = created_by.get("username") or created_by.get("account")
+        owner_root = created_by.get("root_id")
+    else:
+        owner = created_by
+    if not (isinstance(owner, str) and owner and owner == str(username or "")):
+        return False
+    if root_id is not None and owner_root not in (None, ""):
+        return str(owner_root) == str(root_id)
+    return True
 
 
 class RootApp:
@@ -1030,6 +1218,7 @@ class RootApp:
         self.remote_adapter = RemoteAdapter(self.root, self.data)
         self.explicit_token = token
         self.ticket = ticket
+        self._sync_remote_actor()
 
     # -- output -------------------------------------------------------
     def _print(self, text=""):
@@ -1122,12 +1311,23 @@ class RootApp:
             "created_at": _now_iso(),
         }
         _write_private_json(self.session_path, document)
+        self.remote_adapter.actor = username or ""
+
+    def _sync_remote_actor(self):
+        """Bind remote credentials to the signed-in local account."""
+        try:
+            username = self.session_username()
+        except AccountsError:
+            username = None
+        self.remote_adapter.actor = username or ""
+        return self.remote_adapter.actor
 
     def clear_session(self):
         try:
             self.session_path.unlink()
         except FileNotFoundError:
             pass
+        self.remote_adapter.actor = ""
 
     def session_username(self):
         try:
@@ -1179,12 +1379,8 @@ class RootApp:
             # the plan (mailbox.put), not by this generic gate.
             return
         if spec != "command":
-            if ticket:
-                raise CLIError(
-                    "ticket_not_required",
-                    "%s does not accept a ticket" % command_id,
-                    EXIT_USAGE,
-                )
+            # Commands that need no ticket ignore a supplied one so older
+            # clients that still send a ticket keep working.
             return
         if not ticket:
             raise CLIError(
@@ -1504,6 +1700,15 @@ class RootApp:
         self.emit(payload, text)
         return EXIT_OK
 
+    def cmd_operator_readers(self, args):
+        try:
+            rows = maintenance.list_readers(self.data, library=getattr(args, "library", None))
+        except maintenance.MaintenanceError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from None
+        payload = {"action": "reader_list", "readers": rows}
+        self.emit(payload, _json_text(payload))
+        return EXIT_OK
+
     def cmd_operator_show(self, args):
         identifier = args.identifier
         if not identifier and getattr(args, "library", None) and getattr(
@@ -1732,6 +1937,16 @@ class RootApp:
             accounts = self.accounts.list()
         except AccountsError as error:
             raise _map_accounts_error(error)
+        # An authenticated starter sees only their own account. Account
+        # management stays with the existing owner role; the owner still
+        # receives the complete directory they already manage.
+        _record, caller = self.require_session()
+        if not is_owner(caller):
+            own = str(caller.get("username") or "")
+            accounts = [
+                item for item in accounts
+                if str(item.get("username") or "") == own
+            ]
         rows = [
             [
                 item.get("username", ""),
@@ -1889,17 +2104,29 @@ class RootApp:
         target = args.account
         ttl_days = args.days
         if ttl_days is None:
-            ttl_days = _parse_expiry(args.expires)
+            if str(args.expires or "").strip().lower() in ("never", "permanent"):
+                ttl_days = None
+            else:
+                ttl_days = _parse_expiry(args.expires)
         try:
             issued = self.accounts.issue_mcp_key(
                 target, ttl_days=ttl_days, scope=args.scope
             )
         except AccountsError as error:
             raise _map_accounts_error(error)
+        payload = dict({"action": "mcp_key_issued", "account": target}, **issued)
+        payload["mcp_config"] = _mcp_client_config(issued["key"], root=self.root)
         self.emit(
-            dict({"action": "mcp_key_issued", "account": target}, **issued),
-            "MCP key issued for '%s' (scope %s, expires %s): %s"
-            % (target, issued.get("scope", "*"), issued["expires_at"], issued["key"]),
+            payload,
+            "MCP key issued for '%s' (scope %s, expires %s): %s\n\n"
+            "MCP client configuration (copy to your MCP client; shown only once):\n%s"
+            % (
+                target,
+                issued.get("scope", "*"),
+                issued["expires_at"],
+                issued["key"],
+                json.dumps(payload["mcp_config"], ensure_ascii=False, indent=2),
+            ),
         )
         return EXIT_OK
 
@@ -2113,7 +2340,22 @@ class RootApp:
                 EXIT_USAGE,
             )
         version = args.version or "0"
-        kind = _canonical_kind(module, args.kind)
+        requested_kind = args.kind
+        if requested_kind is None:
+            payload_kind = payload.get("kind")
+            if isinstance(payload_kind, str) and payload_kind.strip():
+                requested_kind = payload_kind
+            elif plan_type:
+                requested_kind = plan_type.split(".", 1)[1] if "." in plan_type else plan_type
+        if not requested_kind:
+            requested_kind = "run" if module == "run" else ""
+        if not requested_kind:
+            raise CLIError(
+                "invalid_plan",
+                "plan needs a kind or --kind so the mailbox can route it",
+                EXIT_USAGE,
+            )
+        kind = _canonical_kind(module, requested_kind)
         ticket = self._command_ticket()
         if ticket:
             self._consume_command_ticket(ticket, "mailbox.put")
@@ -2686,6 +2928,166 @@ class RootApp:
         self.emit(payload, text)
         return EXIT_OK
 
+    def cmd_library_installer_fetch_assets(self, args):
+        from .libraries import LibraryError, fetch_library_assets
+
+        def progress(event):
+            if event.get("event") == "done":
+                print("[fetch] done %s/%s %s %d bytes" % (
+                    event.get("fetched"), event.get("total"), event.get("path"), event.get("bytes", 0)),
+                    file=sys.stderr, flush=True)
+            elif event.get("event") == "failed":
+                print("[fetch] FAILED %s: %s" % (event.get("path"), event.get("error")),
+                      file=sys.stderr, flush=True)
+            elif event.get("event") == "bytes":
+                print("[fetch] %s %d bytes" % (event.get("path"), event.get("bytes_done", 0)),
+                      file=sys.stderr, flush=True)
+
+        try:
+            result = fetch_library_assets(
+                Path(self.data),
+                library=args.library,
+                version=args.version,
+                plan=args.plan,
+                dest=args.dest,
+                concurrency=max(1, int(args.concurrency or 8)),
+                resume=bool(args.resume),
+                dry_run=bool(args.dry_run),
+                only=args.only,
+                max_entries=args.max_entries,
+                on_progress=progress,
+            )
+        except LibraryError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        payload = {"action": "library_assets_fetch"}
+        payload.update(result)
+        text = "fetched %d/%d files from %s %s into %s (%d skipped, %d failed)" % (
+            result.get("fetched", 0),
+            result.get("files_pending", 0),
+            result.get("library") or "<plan>",
+            result.get("library_version") or "",
+            result.get("dest"),
+            result.get("skipped", 0),
+            result.get("failed", 0),
+        )
+        self.emit(payload, text)
+        return 0
+
+    def cmd_library_installer_verify_assets(self, args):
+        from .libraries import LibraryError, verify_library_assets
+
+        try:
+            result = verify_library_assets(
+                Path(self.data),
+                library=args.library,
+                version=args.version,
+                plan=args.plan,
+                dest=args.dest,
+                digest_limit=args.digest_limit,
+            )
+        except LibraryError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        payload = {"action": "library_assets_verify"}
+        payload.update(result)
+        counts = result.get("counts") or {}
+        text = (
+            "verified %d files: %d ok, %d missing, %d size mismatch, %d digest mismatch (%s)"
+            % (
+                result.get("files", 0),
+                counts.get("ok", 0),
+                counts.get("missing", 0),
+                counts.get("size_mismatch", 0),
+                counts.get("digest_mismatch", 0),
+                result.get("dest"),
+            )
+        )
+        self.emit(payload, text)
+        return 0
+
+    def cmd_library_installer_search(self, args):
+        from .libraries import LibraryError, search_library_asset
+
+        try:
+            result = search_library_asset(
+                Path(self.data),
+                name=args.name,
+                query=args.query,
+                id=args.id,
+                version=args.version,
+                platform=args.platform,
+                registries_path=Path(args.registries) if args.registries else None,
+                limit=int(args.limit),
+            )
+        except LibraryError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        payload = {"action": "library_asset_search"}
+        payload.update(result)
+        found = [row for row in result.get("results") or [] if "id" in row]
+        text = "%d artifacts from %s" % (len(found), result.get("registries"))
+        self.emit(payload, text)
+        return 0
+
+    def cmd_library_installer_fetch_status(self, args):
+        from .libraries import LibraryError, fetch_status
+
+        try:
+            result = fetch_status(
+                Path(self.data),
+                library=args.library,
+                version=args.version,
+                plan=args.plan,
+                dest=args.dest,
+            )
+        except LibraryError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        payload = {"action": "library_assets_status"}
+        payload.update(result)
+        text = "assets %d/%d files done, %d partial, %d failed, %s bytes (%s)" % (
+            result.get("files_done", 0),
+            result.get("files_expected", 0),
+            result.get("files_partial", 0),
+            result.get("files_failed", 0),
+            result.get("bytes_done", 0),
+            result.get("dest"),
+        )
+        self.emit(payload, text)
+        return 0
+
+    def cmd_library_installer_deploy_assets(self, args):
+        from .libraries import LibraryError, deploy_assets
+
+        try:
+            result = deploy_assets(
+                Path(self.data),
+                fetched_dir=args.fetched_dir,
+                library=args.library,
+                version=args.version,
+                plan=args.plan,
+                store=args.store,
+                mode=args.mode,
+                max_bytes=args.max_bytes,
+                budget_bytes=getattr(args, "budget_bytes", None),
+                force=bool(args.force),
+                dry_run=bool(args.dry_run),
+                record_sha256=bool(args.allow_unverified),
+            )
+        except LibraryError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        except OSError as error:
+            raise CLIError("library_io_error", str(error), EXIT_TARGET) from error
+        payload = {"action": "library_assets_deploy"}
+        payload.update(result)
+        installed = len(result.get("installed") or [])
+        skipped = len(result.get("skipped") or [])
+        text = "deployed %d assets from %s %s (%d skipped)" % (
+            installed,
+            result.get("library") or "<plan>",
+            result.get("library_version") or "",
+            skipped,
+        )
+        self.emit(payload, text.strip())
+        return EXIT_OK
+
     def cmd_library_installer_uninstall(self, args):
         from .libraries import LibraryError, uninstall_library
 
@@ -2765,7 +3167,9 @@ class RootApp:
             "Password: ", explicit_stdin=args.password_stdin
         )
         try:
-            result = self.remote_adapter.login(args.name, password)
+            result = self.remote_adapter.login(
+                args.name, password, username=getattr(args, "username", None)
+            )
         except RemoteError as error:
             raise _map_remote_error(error)
         self.emit(
@@ -2773,6 +3177,14 @@ class RootApp:
             "Remote '%s' signed in as '%s'; session expires %s."
             % (result["name"], result["account"], result["expires_at"] or "unknown"),
         )
+        return EXIT_OK
+
+    def cmd_remote_use(self, args):
+        try:
+            result = self.remote_adapter.use_account(args.name, args.account)
+        except RemoteError as error:
+            raise _map_remote_error(error)
+        self.emit(result, "Remote '%s' now uses account '%s'." % (result["name"], result["account"]))
         return EXIT_OK
 
     def cmd_remote_list(self, args):
@@ -2850,6 +3262,587 @@ class RootApp:
         self.emit(profile, text)
         return EXIT_OK
 
+    def cmd_remote_deploy_assets(self, args):
+        name = _remote_name(args)
+        params = {}
+        for key in ("library", "version", "fetched_dir", "mode"):
+            value = getattr(args, key, None)
+            if value is not None:
+                params[key] = value
+        for key in ("max_bytes", "budget_bytes"):
+            value = getattr(args, key, None)
+            if value is not None:
+                params[key] = int(value)
+        for key in ("force", "dry_run", "allow_unverified"):
+            if getattr(args, key, False):
+                params[key] = True
+        try:
+            result = self.remote_adapter.execute_named(
+                name, "library.deploy_assets", params, timeout=3600
+            )
+        except RemoteError as error:
+            raise _map_remote_error(error)
+        payload = {"action": "remote_assets_deploy", "remote": name}
+        payload.update(result)
+        installed = len(result.get("installed") or [])
+        skipped = len(result.get("skipped") or [])
+        text = "remote '%s': deployed %d assets (%d skipped)" % (
+            name,
+            installed,
+            skipped,
+        )
+        self.emit(payload, text)
+        return EXIT_OK
+
+
+
+    def cmd_remote_inventory(self, args):
+        name = _remote_name(args)
+        try:
+            result = self.remote_adapter.execute_named(
+                name, "root.inventory", {}, timeout=120
+            )
+        except RemoteError as error:
+            raise _map_remote_error(error)
+        payload = {"action": "remote_inventory", "remote": name}
+        payload.update(result)
+        self.emit(
+            payload,
+            "remote '%s': %d libraries, %d slots, %d capsules"
+            % (
+                name,
+                len(result.get("libraries") or []),
+                len(result.get("slots") or []),
+                len(result.get("capsules") or []),
+            ),
+        )
+        return EXIT_OK
+
+    def cmd_remote_install(self, args):
+        name = _remote_name(args)
+        source = Path(args.file_path).expanduser()
+        try:
+            content = source.read_bytes()
+        except OSError as error:
+            raise CLIError("file_unreadable", str(error), EXIT_USAGE) from None
+        method = "library.install" if args.kind == "library" else "slot.install"
+        params = {
+            "filename": source.name,
+            "content_base64": base64.b64encode(content).decode("ascii"),
+            "replace": bool(args.replace),
+        }
+        try:
+            result = self.remote_adapter.execute_named(name, method, params, timeout=600)
+        except RemoteError as error:
+            raise _map_remote_error(error)
+        payload = {"action": "remote_package_install", "remote": name, "kind": args.kind}
+        payload.update(result)
+        self.emit(
+            payload,
+            "remote '%s': installed %s %s"
+            % (name, result.get("name") or "", result.get("version") or ""),
+        )
+        return EXIT_OK
+
+    def _local_delegation_identity(self):
+        account = self.session_username() or "owner"
+        try:
+            root_id = self.remote_adapter.local_root_id()
+        except Exception:
+            root_id = ""
+        return str(account), str(root_id or "")
+
+    def cmd_remote_build_capsule(self, args):
+        name = _remote_name(args)
+        from .graphs import store as graph_store
+
+        try:
+            graph = graph_store.load_graph(self.data, args.graph)
+        except Exception as error:
+            raise CLIError(
+                getattr(error, "code", "graph_not_found"), str(error), EXIT_TARGET
+            ) from error
+        lock = None
+        if args.lock:
+            try:
+                lock = json.loads(Path(args.lock).expanduser().read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise CLIError("lock_invalid", str(error), EXIT_USAGE) from None
+        initiator, initiator_root_id = self._local_delegation_identity()
+        delegation_id = "deleg_" + uuid.uuid4().hex
+        params = {
+            "graph": graph,
+            "slots": list(args.slot or []),
+            "lock": lock,
+            "_initiator": initiator,
+            "_initiator_root_id": initiator_root_id,
+            "_delegation_id": delegation_id,
+        }
+        try:
+            result = self.remote_adapter.execute_named(name, "capsule.build", params, timeout=3600)
+        except RemoteError as error:
+            raise _map_remote_error(error)
+        payload = {"action": "remote_capsule_build", "remote": name}
+        payload.update({k: v for k, v in result.items() if k not in ("delegation",)})
+        payload["local_sync"] = self._sync_remote_capsule(
+            name,
+            str(result.get("capsule_id") or ""),
+            delegation_id=delegation_id,
+            initiator=initiator,
+            initiator_root_id=initiator_root_id,
+        )
+        self.emit(
+            payload,
+            "remote '%s': built capsule %s"
+            % (name, result.get("capsule_id") or ""),
+        )
+        return EXIT_OK
+
+    def _sync_remote_capsule(
+        self, name, capsule_id, *, delegation_id, initiator, initiator_root_id
+    ):
+        """Store this root's native record and link it to the executor's record."""
+        from .capsules import build as capsule_build, provenance
+        try:
+            result = self.remote_adapter.execute_named(
+                name, "capsule.document", {"capsule_id": capsule_id}, timeout=120
+            )
+            document = result.get("capsule") if isinstance(result, dict) else None
+            if not isinstance(document, dict):
+                return {"synced": False, "error": "remote capsule document unavailable"}
+            # Keep the immutable document and content address unchanged.  Its
+            # created_by is the root-qualified initiator, not the executor.
+            record = capsule_build.import_capsule(self.data, document)
+            relation = (result.get("delegation") if isinstance(result, dict) else None) or {}
+            executor = relation.get("executor") if isinstance(relation.get("executor"), dict) else {}
+            local_relation = provenance.record_delegation(
+                self.data,
+                "capsule",
+                record["capsule_id"],
+                delegation_id=delegation_id,
+                initiator=initiator,
+                initiator_root_id=initiator_root_id,
+                executor=str(executor.get("account") or name),
+                executor_root_id=executor.get("root_id"),
+                revision=document.get("revision"),
+                receipt=relation.get("receipt"),
+                source_id=str(document.get("capsule_id") or capsule_id),
+            )
+            return {
+                "synced": True,
+                "local_capsule_id": record["capsule_id"],
+                "delegation_id": delegation_id,
+                "provenance": local_relation,
+                "remote": name,
+            }
+        except Exception as error:
+            return {"synced": False, "error": str(error)}
+
+    def _sync_remote_run(
+        self, name, result, *, delegation_id, initiator, initiator_root_id
+    ):
+        """Keep this root's native run, receipt and result linked to the executor's run."""
+        from . import run_service
+        from .capsules import provenance
+
+        try:
+            if not isinstance(result, dict):
+                return {"synced": False, "error": "remote run record unavailable"}
+            run_id = run_service.validate_run_id(result.get("run_id"))
+            relation = result.get("delegation") if isinstance(result.get("delegation"), dict) else {}
+            executor = relation.get("executor") if isinstance(relation.get("executor"), dict) else {}
+            initiator_ref = {"root_id": initiator_root_id, "account": initiator}
+            executor_ref = {
+                "root_id": str(executor.get("root_id") or relation.get("executor_root_id") or ""),
+                "account": str(executor.get("account") or name),
+            }
+            # Each root seals its own receipt. Never copy the executor's receipt id
+            # into this root's native ledger: it names an object on another root.
+            record = {
+                key: value
+                for key, value in result.items()
+                if key not in ("delegation", "receipt_id", "receipt", "delegation_id", "correlation_id", "requester", "initiator", "executor", "owner")
+            }
+            record["run_id"] = run_id
+            record["actor"] = initiator
+            record["owner"] = initiator
+            record["delegation_id"] = delegation_id
+            record["correlation_id"] = delegation_id
+            record["requester"] = initiator_ref
+            record["initiator"] = initiator_ref
+            record["executor"] = executor_ref
+            directory = run_service.run_dir(self.data, run_id)
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "artifacts").mkdir(parents=True, exist_ok=True)
+            path = directory / "run.json"
+            if path.exists():
+                existing = run_service._read_json(path)
+                if not isinstance(existing, dict) or existing.get("capsule_id") != record.get("capsule_id"):
+                    return {"synced": False, "error": "run id conflict in local ledger"}
+            receipt_id = run_service.mint_delegated_receipt(self.data, record)
+            if not receipt_id:
+                return {"synced": False, "error": "native receipt could not be sealed"}
+            def link(kind, item_id):
+                return provenance.record_delegation(
+                    self.data,
+                    kind,
+                    item_id,
+                    delegation_id=delegation_id,
+                    initiator=initiator,
+                    initiator_root_id=initiator_root_id,
+                    executor=executor_ref["account"],
+                    executor_root_id=executor_ref["root_id"],
+                    receipt=receipt_id,
+                    source_id=item_id,
+                )
+            local_relation = link("run", run_id)
+            link("receipt", receipt_id)
+            link("result", run_id)
+            record["delegation"] = local_relation
+            record["initiator"] = local_relation.get("initiator")
+            record["executor"] = local_relation.get("executor")
+            run_service._write_json(path, record)
+            return {
+                "synced": True,
+                "local_run_id": run_id,
+                "receipt_id": receipt_id,
+                "delegation_id": delegation_id,
+                "provenance": local_relation,
+                "remote": name,
+            }
+        except Exception as error:
+            return {"synced": False, "error": str(error)}
+
+    def cmd_remote_remove_capsule(self, args):
+        name = _remote_name(args)
+        try:
+            result = self.remote_adapter.execute_named(
+                name, "capsule.remove", {"capsule": args.capsule}, timeout=120
+            )
+        except RemoteError as error:
+            raise _map_remote_error(error)
+        payload = {"action": "remote_capsule_remove", "remote": name}
+        payload.update(result)
+        self.emit(
+            payload,
+            "remote '%s': removed capsule %s"
+            % (name, result.get("capsule_id") or args.capsule),
+        )
+        return EXIT_OK
+
+    def cmd_remote_uninstall_slot(self, args):
+        name = _remote_name(args)
+        try:
+            result = self.remote_adapter.execute_named(
+                name,
+                "slot.uninstall",
+                {"slot": args.slot, "version": args.version},
+                timeout=120,
+            )
+        except RemoteError as error:
+            raise _map_remote_error(error)
+        payload = {"action": "remote_slot_uninstall", "remote": name, "kind": "slot"}
+        payload.update(result)
+        self.emit(
+            payload,
+            "remote '%s': uninstalled slot %s %s"
+            % (name, result.get("name") or args.slot, result.get("version") or args.version),
+        )
+        return EXIT_OK
+
+    def cmd_remote_uninstall_library(self, args):
+        name = _remote_name(args)
+        try:
+            result = self.remote_adapter.execute_named(
+                name,
+                "library.uninstall",
+                {"library": args.library, "version": args.version},
+                timeout=120,
+            )
+        except RemoteError as error:
+            raise _map_remote_error(error)
+        payload = {"action": "remote_library_uninstall", "remote": name, "kind": "library"}
+        payload.update(result)
+        self.emit(
+            payload,
+            "remote '%s': uninstalled library %s %s"
+            % (name, result.get("name") or args.library, result.get("version") or args.version),
+        )
+        return EXIT_OK
+
+    def cmd_remote_run(self, args):
+        from . import operation_log
+
+        name = _remote_name(args)
+        if not isinstance(args.capsule, str) or not args.capsule.strip():
+            raise CLIError("usage_error", "remote run needs a capsule id", EXIT_USAGE)
+        capsule_ref = args.capsule.strip()
+        initiator, initiator_root_id = self._local_delegation_identity()
+        delegation_id = "deleg_" + uuid.uuid4().hex
+        log = operation_log.new_log(
+            delegation_id=delegation_id,
+            command="run.start",
+            capsule_id=capsule_ref,
+            origin_root_id=initiator_root_id,
+            origin_account=initiator,
+        )
+
+        def remember(kind, detail=None):
+            nonlocal log
+            log = operation_log.append_event(
+                self.data,
+                log["receipt_id"],
+                root_id=initiator_root_id,
+                account=initiator,
+                kind=kind,
+                detail=detail or {},
+            )
+            return log
+
+        def detailed(details=None):
+            if isinstance(details, dict):
+                merged = dict(details)
+            elif details is None:
+                merged = {}
+            else:
+                merged = {"detail": details}
+            merged["operation_log"] = log
+            return merged
+
+        try:
+            operation_log.save_new(self.data, log)
+        except operation_log.OperationLogError as error:
+            raise CLIError(error.code, str(error), EXIT_USAGE, {"operation_log": log}) from error
+        remember("initiator.preflight.started", {"target": name, "capsule_id": capsule_ref})
+        if getattr(args, "asset_plan", None):
+            remember(
+                "initiator.preflight.failed",
+                {"check": "asset_plan", "code": "remote_asset_plan_unsupported"},
+            )
+            raise CLIError(
+                "remote_asset_plan_unsupported",
+                "an initiating root cannot select or transmit an asset plan for a remote run",
+                EXIT_USAGE,
+                detailed(),
+            )
+        from .capsules.build import load_capsule
+        try:
+            local_capsule = load_capsule(self.data, capsule_ref)
+        except Exception as error:
+            code = str(getattr(error, "code", "capsule_invalid"))
+            message = str(getattr(error, "message", "") or error)
+            remember("initiator.preflight.failed", {"check": "local_capsule", "code": code})
+            raise CLIError(code, message, EXIT_USAGE, detailed()) from error
+        remember("initiator.preflight.succeeded", {"check": "local_capsule", "capsule_id": capsule_ref})
+        remember("initiator.preflight.completed", {"target": name, "capsule_id": capsule_ref})
+        params = {
+            "capsule": capsule_ref,
+            "capsule_document": local_capsule["document"],
+            "_initiator": initiator,
+            "_initiator_root_id": initiator_root_id,
+            "_delegation_id": delegation_id,
+            "operation_log": log,
+        }
+        if args.compute_node:
+            params["compute_node"] = args.compute_node
+        try:
+            result = self.remote_adapter.execute_named(name, "run.start", params, timeout=3600)
+        except RemoteError as error:
+            mapped = _map_remote_error(error)
+            candidate = mapped.details.get("operation_log") if isinstance(mapped.details, dict) else None
+            if candidate is not None:
+                try:
+                    log = operation_log.accept_extension(
+                        self.data,
+                        candidate,
+                        receipt_id=log["receipt_id"],
+                        delegation_id=delegation_id,
+                        strict=True,
+                    )
+                except operation_log.OperationLogError as invalid:
+                    raise CLIError(
+                        invalid.code,
+                        str(invalid),
+                        EXIT_TARGET,
+                        detailed({"remote_code": mapped.code}),
+                    ) from error
+            raise CLIError(mapped.code, mapped.message, mapped.exit_code, detailed(mapped.details)) from error
+        remote_log = result.get("operation_log")
+        if not isinstance(remote_log, Mapping):
+            raise CLIError(
+                "operation_log_missing",
+                "the remote run result did not include its operation log",
+                EXIT_TARGET,
+                detailed({"target": name}),
+            )
+        try:
+            log = operation_log.accept_extension(
+                self.data,
+                remote_log,
+                receipt_id=log["receipt_id"],
+                delegation_id=delegation_id,
+                strict=True,
+            )
+        except operation_log.OperationLogError as invalid:
+            raise CLIError(invalid.code, str(invalid), EXIT_TARGET, detailed({"target": name})) from None
+        remember(
+            "initiator.result_received",
+            {
+                "target": name,
+                "run_id": str(result.get("run_id") or ""),
+                "status": str(result.get("status") or ""),
+            },
+        )
+        payload = {"action": "remote_run", "remote": name}
+        payload.update({k: v for k, v in result.items() if k not in ("delegation",)})
+        # The initiating root already owns its original capsule.  A remote run
+        # uploads a transient execution copy; there is nothing to "pull back"
+        # and no remote management RPC is needed after the run.
+        payload["local_sync"] = {
+            "synced": False,
+            "reason": "initiating_root_original",
+            "delegation_id": delegation_id,
+        }
+        payload["local_run_sync"] = {
+            "synced": False,
+            "reason": "run_only_transport",
+            "delegation_id": delegation_id,
+            "initiator": initiator,
+            "initiator_root_id": initiator_root_id,
+            "executor_root_id": str(result.get("executor_root_id") or "") or None,
+        }
+        payload["operation_log"] = log
+        self.emit(
+            payload,
+            "remote '%s': run %s %s"
+            % (name, result.get("run_id") or "", result.get("status") or ""),
+        )
+        return EXIT_OK
+
+    def cmd_remote_deploy_plan(self, args):
+        name = _remote_name(args)
+        try:
+            plan = json.loads(Path(args.plan).expanduser().read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise CLIError("plan_unreadable", str(error), EXIT_USAGE) from None
+        params = {"plan": plan}
+        if args.fetched_dir:
+            params["fetched_dir"] = args.fetched_dir
+        if args.mode:
+            params["mode"] = args.mode
+        if args.force:
+            params["force"] = True
+        if args.allow_unverified:
+            params["allow_unverified"] = True
+        for key in ("max_bytes", "budget_bytes"):
+            value = getattr(args, key, None)
+            if value is not None:
+                params[key] = int(value)
+        try:
+            result = self.remote_adapter.execute_named(
+                name, "asset.deploy_plan", params, timeout=3600
+            )
+        except RemoteError as error:
+            raise _map_remote_error(error)
+        payload = {"action": "remote_assets_deploy", "remote": name}
+        payload.update(result)
+        self.emit(payload, "remote '%s': deployed asset plan" % name)
+        return EXIT_OK
+
+    def cmd_root_targets(self, args):
+        from .root_inventory import inventory
+
+        session = self.load_session()
+        role = (session or {}).get("role") or "anonymous"
+        account = (session or {}).get("username") or ""
+        try:
+            local_doc = inventory(self.data, account=account, role=role)
+        except Exception as error:
+            local_doc = {
+                "libraries": [],
+                "slots": [],
+                "capsules": [],
+                "error": str(error),
+            }
+        local = {
+            "target": "local",
+            "name": "local",
+            "label": "This root",
+            "local": True,
+            "channel": "local",
+            "account": account,
+            "role": role,
+            "admin": role in ("owner", "admin"),
+            "ok": True,
+            "version": str(__version__),
+        }
+        try:
+            local["root_id"] = self.remote_adapter.local_root_id()
+        except Exception:
+            local["root_id"] = ""
+        local.update(local_doc)
+        rows = [local]
+        try:
+            profiles = self.remote_adapter.list()
+        except RemoteError as error:
+            profiles = []
+            local["profile_error"] = str(error)
+        for profile in profiles:
+            # Cross-root access is run-only. A target is a saved sign-in plus
+            # the connection coordinates needed to dial it; there is no remote
+            # root.inventory call and no libraries/slots/capsules/compute_nodes
+            # data in this actor-filtered view. Management stays on its own
+            # root. In particular a local admin is not an admin of this target.
+            logged_in = bool(profile.get("session_token"))
+            row = {
+                "target": profile["name"],
+                "name": profile["name"],
+                "label": profile["name"],
+                "local": False,
+                "channel": profile.get("channel"),
+                "remote_root": profile.get("remote_root"),
+                "account": profile.get("account"),
+                "root_id": profile.get("root_id") or "",
+                "version": profile.get("version") or "",
+                "connected": bool(profile.get("last_connected")),
+                "logged_in": logged_in,
+                "admin": False,
+                # "ok" only means this actor has a saved sign-in and the
+                # target can be offered in the run-only target selector. It
+                # is not a remote connectivity or administration claim.
+                "ok": logged_in,
+            }
+            rows.append(row)
+        payload = {"schema": "root-targets/1", "targets": rows}
+        lines = []
+        for row in rows:
+            if not row.get("local"):
+                # A remote row is only a saved sign-in/connection target; do
+                # not imply remotely listed libraries, slots or capsules.
+                lines.append(
+                    "%s: %s"
+                    % (
+                        row["target"],
+                        "signed in as %s" % row.get("account")
+                        if row.get("ok")
+                        else "not signed in",
+                    )
+                )
+            elif row.get("ok"):
+                lines.append(
+                    "%s: %d libraries, %d slots, %d capsules"
+                    % (
+                        row["target"],
+                        len(row.get("libraries") or []),
+                        len(row.get("slots") or []),
+                        len(row.get("capsules") or []),
+                    )
+                )
+            else:
+                lines.append("%s: unavailable" % row["target"])
+        self.emit(payload, "\n".join(lines))
+        return EXIT_OK
+
     # -- remote execution endpoint -----------------------------------
     def cmd_remote_exec(self, args):
         """Answer one JSON request from another root on stdin.
@@ -2888,17 +3881,18 @@ class RootApp:
                 try:
                     result = self._remote_dispatch(method, params)
                 except (CLIError, RemoteError, MailboxError) as error:
-                    answer = {
-                        "ok": False,
-                        "error": {
-                            "code": getattr(error, "code", "remote_error"),
-                            "message": getattr(error, "message", "")
-                            or str(error),
-                            "exit_code": getattr(
-                                error, "exit_code", EXIT_TARGET
-                            ),
-                        },
+                    error_doc = {
+                        "code": getattr(error, "code", "remote_error"),
+                        "message": getattr(error, "message", "")
+                        or str(error),
+                        "exit_code": getattr(
+                            error, "exit_code", EXIT_TARGET
+                        ),
                     }
+                    details = getattr(error, "details", None)
+                    if details is not None:
+                        error_doc["details"] = details
+                    answer = {"ok": False, "error": error_doc}
                 except BaseException as error:  # noqa: BLE001 - answer, no traceback
                     answer = {
                         "ok": False,
@@ -2914,6 +3908,14 @@ class RootApp:
         return EXIT_OK
 
     def _remote_dispatch(self, method, params):
+        """Serve the run-only cross-root protocol.
+
+        A remote peer is a compute executor, never an administration surface.
+        Management RPCs (inventory, asset plans, libraries, slots, graphs and
+        capsule pools) are intentionally absent even for an administrator of
+        the receiving root.  The root-local CLI/Studio still uses those local
+        commands directly; only the cross-root transport is restricted here.
+        """
         if not isinstance(method, str) or not method:
             raise CLIError(
                 "invalid_request", "method must be a non-empty string", EXIT_USAGE
@@ -2925,18 +3927,114 @@ class RootApp:
         handlers = {
             "root.info": self._remote_root_info,
             "auth.login": self._remote_auth_login,
-            "mailbox.put": self._remote_mailbox_put,
-            "receipt.get": self._remote_receipt_get,
-            "module.list": self._remote_module_list,
+            "run.start": self._remote_run_start,
+            "task.progress": self._remote_task_progress,
         }
         handler = handlers.get(method)
         if handler is None:
             raise CLIError(
-                "remote_unknown_method",
-                "unknown remote method: %r" % method,
-                EXIT_USAGE,
+                "remote_method_forbidden",
+                "cross-root transport only accepts capsule run requests: %r" % method,
+                EXIT_AUTH,
+                {"method": method},
+            )
+        if method == "run.start":
+            return self._remote_tracked_task(
+                "run.start", "capsule-run", handler, params, progress=True
             )
         return handler(params)
+
+    def _delegated_actor(self, params):
+        """Resolve the logical initiator for delegated remote work."""
+        username, record = self._remote_session_account(params)
+        role = str(record.get("role") or "")
+        requested = params.get("_initiator")
+        initiator = username
+        if isinstance(requested, str) and requested.strip() and requested.strip() != username:
+            if role not in ("owner", "admin"):
+                raise CLIError(
+                    "permission_denied",
+                    "only an administrator of this root may delegate for another account",
+                    EXIT_AUTH,
+                )
+            initiator = requested.strip()
+        root_value = params.get("_initiator_root_id")
+        initiator_root_id = root_value.strip() if isinstance(root_value, str) else ""
+        if not initiator_root_id:
+            try:
+                initiator_root_id = str(self.remote_adapter.local_root_id() or "")
+            except Exception:
+                initiator_root_id = ""
+        delegation_id = params.get("_delegation_id")
+        if not isinstance(delegation_id, str) or not delegation_id.strip():
+            delegation_id = "deleg_" + uuid.uuid4().hex
+        return username, record, initiator, initiator_root_id, delegation_id
+
+    def _remote_tracked_task(self, method, kind, handler, params, *, progress=False):
+        from . import command_tasks
+
+        username, _record, initiator, _initiator_root_id, _delegation_id = self._delegated_actor(params)
+        correlation = params.get("_client_task_id")
+        if not isinstance(correlation, str) or not command_tasks._ID.match(correlation):
+            correlation = ""
+        task = command_tasks.create(
+            self.data, command=method, kind=kind, target="local", account=initiator,
+            correlation=correlation,
+        )
+        task_id = task["task_id"]
+        command_tasks.update(self.data, task_id, state="running")
+        command_tasks.add_step(
+            self.data, task_id, key="execute", label="在目标根执行命令", detail=method
+        )
+        callback = None
+        if progress:
+            def callback(event):
+                command_tasks.progress_event(self.data, task_id, event)
+                if isinstance(event, dict) and isinstance(event.get("operation_log"), dict):
+                    command_tasks.update(self.data, task_id, operation_log=event["operation_log"])
+        try:
+            result = handler(params, progress=callback) if progress else handler(params)
+        except Exception as error:
+            details = getattr(error, "details", None)
+            snapshot = details.get("operation_log") if isinstance(details, dict) else None
+            fields = {
+                "state": "failed",
+                "error": {
+                    "code": str(getattr(error, "code", "remote_task_failed")),
+                    "message": str(getattr(error, "message", "") or error),
+                },
+            }
+            if isinstance(snapshot, dict):
+                fields["operation_log"] = snapshot
+            command_tasks.update(self.data, task_id, **fields)
+            raise
+        document = command_tasks.read(self.data, task_id) or {}
+        execute_step = next((step for step in document.get("steps", []) if step.get("key") == "execute"), None)
+        if execute_step and execute_step.get("status") == "running":
+            command_tasks.finish_step(self.data, task_id, int(execute_step["index"]), status="succeeded", detail=method)
+        command_tasks.update(self.data, task_id, state="succeeded", result=result)
+        return result
+
+    def _remote_task_progress(self, params):
+        from . import command_tasks
+
+        username, _record = self._remote_session_account(params)
+        kind = params.get("kind")
+        rows = command_tasks.list_tasks(
+            self.data,
+            limit=50,
+            account=username,
+            kind=kind if isinstance(kind, str) and kind else None,
+        )
+        correlation = params.get("_client_task_id")
+        if isinstance(correlation, str) and command_tasks._ID.match(correlation):
+            rows = [row for row in rows if row.get("correlation") == correlation]
+        payload = {
+            "task": command_tasks.public(rows[0]) if rows else None,
+            "tasks": [command_tasks.public(row) for row in rows[:5]],
+            "operation_log": rows[0].get("operation_log") if rows else None,
+        }
+        return payload
 
     def _remote_auth_login(self, params):
         account = params.get("account")
@@ -3088,6 +4186,796 @@ class RootApp:
         modules, source = load_module_catalog()
         return {"modules": modules, "source": source}
 
+    def _remote_session_account(self, params, *, admin=False):
+        try:
+            session = self.accounts.verify_remote_session(params.get("remote_session"))
+        except AccountsError as error:
+            raise CLIError(error.code, str(error), EXIT_AUTH) from None
+        username = str(session.get("sub") or "")
+        record = next(
+            (item for item in self.accounts.list() if item.get("username") == username),
+            None,
+        )
+        if record is None:
+            raise CLIError("unknown_account", "no such account: %r" % (username,), EXIT_TARGET)
+        if str(record.get("status") or "") != "active":
+            raise CLIError(
+                "account_inactive",
+                "account %r is not active" % (username,),
+                EXIT_TARGET,
+            )
+        if admin and record.get("role") not in ("owner", "admin"):
+            raise CLIError(
+                "permission_denied",
+                "remote account %r may not run this operation" % (username,),
+                EXIT_AUTH,
+            )
+        return username, record
+
+    def _remote_inventory(self, params):
+        from .root_inventory import inventory
+
+        username, record = self._remote_session_account(params)
+        document = inventory(
+            Path(self.data), account=username, role=str(record.get("role") or "")
+        )
+        document["root_id"] = self.remote_adapter.local_root_id()
+        document["version"] = str(__version__)
+        document["account"] = record.get("username")
+        document["role"] = record.get("role")
+        document["admin"] = record.get("role") in ("owner", "admin")
+        return document
+
+    def _remote_library_install(self, params):
+        username, record = self._remote_session_account(params, admin=True)
+        from .libraries.installer import LibraryError, install_library
+        import shutil
+
+        folder = Path(self.data) / "package-uploads" / ("remote-" + uuid.uuid4().hex)
+        try:
+            blob = params.get("content_base64")
+            if not isinstance(blob, str) or not blob:
+                raise CLIError("invalid_request", "library.install needs content_base64", EXIT_USAGE)
+            raw = base64.b64decode(blob, validate=True)
+            filename = Path(str(params.get("filename") or "package.whl")).name or "package.whl"
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / filename
+            target.write_bytes(raw)
+            return install_library(
+                Path(self.data), target, replace=bool(params.get("replace"))
+            )
+        except LibraryError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        except (ValueError, OSError) as error:
+            raise CLIError("library_install_failed", str(error), EXIT_TARGET) from error
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _remote_slot_install(self, params):
+        username, record = self._remote_session_account(params, admin=True)
+        from .slots.manifest import SlotError
+        from .slots.installer import install_slot
+        import shutil
+
+        folder = Path(self.data) / "package-uploads" / ("remote-" + uuid.uuid4().hex)
+        try:
+            blob = params.get("content_base64")
+            if not isinstance(blob, str) or not blob:
+                raise CLIError("invalid_request", "slot.install needs content_base64", EXIT_USAGE)
+            raw = base64.b64decode(blob, validate=True)
+            filename = Path(str(params.get("filename") or "package.opslot")).name or "package.opslot"
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / filename
+            target.write_bytes(raw)
+            return install_slot(
+                Path(self.data), target, replace=bool(params.get("replace"))
+            )
+        except SlotError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        except (ValueError, OSError) as error:
+            raise CLIError("slot_install_failed", str(error), EXIT_TARGET) from error
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _remote_slot_uninstall(self, params):
+        _username, _record = self._remote_session_account(params, admin=True)
+        from .slots.manifest import SlotError
+        from .slots.installer import list_slots, uninstall_slot
+
+        slot = params.get("slot")
+        version = params.get("version")
+        if not isinstance(slot, str) or not slot.strip():
+            raise CLIError(
+                "invalid_request", "slot.uninstall needs a slot name", EXIT_USAGE
+            )
+        if not isinstance(version, str) or not version.strip():
+            raise CLIError(
+                "invalid_request", "slot.uninstall needs a version", EXIT_USAGE
+            )
+        slot = slot.strip()
+        version = version.strip()
+        root = Path(self.data)
+        try:
+            result = uninstall_slot(root, slot, version)
+        except SlotError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        except OSError as error:
+            raise CLIError("slot_uninstall_failed", str(error), EXIT_TARGET) from error
+        still_present = any(
+            row.get("name") == slot and row.get("version") == version
+            for row in list_slots(root)
+        )
+        if still_present:
+            raise CLIError(
+                "slot_uninstall_unverified",
+                "slot %s %s is still installed after removal" % (slot, version),
+                EXIT_TARGET,
+            )
+        result.update(
+            {"ok": True, "kind": "slot", "deleted": True, "verified_absent": True}
+        )
+        return result
+
+    def _remote_library_uninstall(self, params):
+        _username, _record = self._remote_session_account(params, admin=True)
+        from .libraries.installer import LibraryError, list_libraries, uninstall_library
+
+        library = params.get("library")
+        version = params.get("version")
+        if not isinstance(library, str) or not library.strip():
+            raise CLIError(
+                "invalid_request", "library.uninstall needs a library name", EXIT_USAGE
+            )
+        if not isinstance(version, str) or not version.strip():
+            raise CLIError(
+                "invalid_request", "library.uninstall needs a version", EXIT_USAGE
+            )
+        library = library.strip()
+        version = version.strip()
+        root = Path(self.data)
+        try:
+            result = uninstall_library(root, library, version)
+        except LibraryError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        except (ValueError, OSError) as error:
+            raise CLIError("library_uninstall_failed", str(error), EXIT_TARGET) from error
+        still_present = any(
+            row.get("name") == library and row.get("version") == version
+            for row in list_libraries(root)
+        )
+        if still_present:
+            raise CLIError(
+                "library_uninstall_unverified",
+                "library %s %s is still installed after removal" % (library, version),
+                EXIT_TARGET,
+            )
+        result.update(
+            {"ok": True, "kind": "library", "deleted": True, "verified_absent": True}
+        )
+        return result
+
+    def _remote_capsule_build(self, params, progress=None):
+        from .capsules import build as capsule_build
+        from .capsules import provenance
+
+        username, record, initiator, initiator_root_id, delegation_id = self._delegated_actor(params)
+        executor_root_id = str(self.remote_adapter.local_root_id() or "")
+        graph = params.get("graph")
+        slots = params.get("slots") or []
+        if not isinstance(graph, dict):
+            raise CLIError("invalid_request", "capsule.build needs a graph document", EXIT_USAGE)
+        if not isinstance(slots, list):
+            raise CLIError("invalid_request", "slots must be a list", EXIT_USAGE)
+        try:
+            document = capsule_build.build_capsule(
+                Path(self.data),
+                graph,
+                slots=tuple(slots),
+                lock=params.get("lock"),
+                created_by={
+                    "root_id": initiator_root_id or executor_root_id,
+                    "account": initiator,
+                },
+                on_progress=progress,
+            )
+            # Both roots keep native records.  This neutral sidecar links the
+            # initiator's capsule to the executor root that produced it.
+            provenance.record_delegation(
+                self.data,
+                "capsule",
+                document["capsule_id"],
+                delegation_id=delegation_id,
+                initiator=initiator,
+                initiator_root_id=initiator_root_id or executor_root_id,
+                executor=username,
+                executor_root_id=executor_root_id,
+                revision=document.get("revision"),
+                source_id=str(document.get("capsule_id") or ""),
+            )
+            return document
+        except CLIError:
+            raise
+        except Exception as error:
+            raise CLIError(
+                getattr(error, "code", "capsule_build_failed"), str(error), EXIT_TARGET
+            ) from error
+
+    def _remote_capsule_remove(self, params):
+        from . import root_modules
+        from .capsules import build as capsule_build
+
+        username, record = self._remote_session_account(params)
+        capsule_id = params.get("capsule")
+        if not isinstance(capsule_id, str) or not capsule_id.strip():
+            raise CLIError(
+                "invalid_request", "capsule.remove needs a capsule id", EXIT_USAGE
+            )
+        capsule_id = capsule_id.strip()
+        data = Path(self.data)
+        try:
+            document = capsule_build.load_capsule(data, capsule_id)
+            ctx = {
+                "data": data,
+                "account": username,
+                "role": str(record.get("role") or ""),
+                "root_id": str(self.remote_adapter.local_root_id() or ""),
+            }
+            owner = root_modules._capsule_owner(ctx, capsule_id)
+            if not root_modules._visible_owner(owner, ctx):
+                raise CLIError(
+                    "permission_denied",
+                    "remote account %r may not remove capsule %s" % (username, capsule_id),
+                    EXIT_AUTH,
+                )
+            result = capsule_build.remove_capsule(data, capsule_id)
+            result["owner"] = str(owner) if owner is not None else None
+            result["account"] = username
+            return result
+        except CLIError:
+            raise
+        except capsule_build.CapsuleError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        except OSError as error:
+            raise CLIError("capsule_remove_failed", str(error), EXIT_TARGET) from error
+
+    def _remote_run_start(self, params, progress=None):
+        from . import operation_log, run_service
+        from .capsules import provenance
+
+        username, record, initiator, initiator_root_id, delegation_id = self._delegated_actor(params)
+        executor_root_id = str(self.remote_adapter.local_root_id() or "")
+        incoming = params.get("operation_log")
+        if not isinstance(incoming, Mapping):
+            raise CLIError(
+                "operation_log_required",
+                "run.start requires the initiating root's operation_log",
+                EXIT_USAGE,
+            )
+        try:
+            document = operation_log.validate(dict(incoming))
+            if document.get("command") != "run.start":
+                raise operation_log.OperationLogError(
+                    "operation_log_identity_mismatch", "operation log command is not run.start"
+                )
+            if document.get("origin_account") != initiator:
+                raise operation_log.OperationLogError(
+                    "operation_log_identity_mismatch",
+                    "operation log origin account does not match the delegated initiator",
+                )
+            if document.get("origin_root_id") != initiator_root_id:
+                raise operation_log.OperationLogError(
+                    "operation_log_identity_mismatch",
+                    "operation log origin root does not match the delegated initiator",
+                )
+            requested_capsule = params.get("capsule")
+            if (
+                not isinstance(requested_capsule, str)
+                or document.get("capsule_id") != requested_capsule.strip()
+            ):
+                raise operation_log.OperationLogError(
+                    "operation_log_identity_mismatch",
+                    "operation log capsule id does not match the requested capsule",
+                )
+            log = operation_log.accept_extension(
+                self.data,
+                document,
+                receipt_id=document["receipt_id"],
+                delegation_id=delegation_id,
+                strict=True,
+            )
+        except operation_log.OperationLogError as error:
+            raise CLIError(error.code, str(error), EXIT_USAGE) from error
+
+        def record_event(kind, detail=None):
+            nonlocal log
+            log = operation_log.append_event(
+                self.data,
+                log["receipt_id"],
+                root_id=executor_root_id,
+                account=username,
+                kind=kind,
+                detail=detail or {},
+            )
+            return log
+
+        def publish_snapshot():
+            if progress is not None:
+                try:
+                    progress({"operation_log": log})
+                except Exception:
+                    pass
+
+        def reject(code, message, exit_code=EXIT_USAGE, detail=None):
+            record_event(
+                "target.preflight.failed",
+                {"code": code, "message": message[:500], **(detail or {})},
+            )
+            publish_snapshot()
+            raise CLIError(code, message, exit_code, {"operation_log": log})
+
+        record_event("target.preflight.started", {"account": username})
+        capsule = params.get("capsule")
+        if not isinstance(capsule, str) or not capsule.strip():
+            reject("invalid_request", "run.start needs a capsule id")
+        capsule = capsule.strip()
+        uploaded = params.get("capsule_document")
+        if not isinstance(uploaded, Mapping):
+            reject(
+                "capsule_required",
+                "run.start requires a capsule_document supplied by the initiating root",
+            )
+        asset_plan = params.get("asset_plan")
+        if asset_plan is not None and not isinstance(asset_plan, str):
+            reject("invalid_request", "asset_plan must be a string")
+        compute_node = params.get("compute_node")
+        if compute_node is not None and not isinstance(compute_node, str):
+            reject("invalid_request", "compute_node must be a string")
+        if asset_plan not in (None, ""):
+            reject(
+                "remote_asset_plan_unsupported",
+                "an initiating root cannot select or transmit an asset plan for a remote run",
+            )
+        record_event("target.request.accepted", {"capsule": capsule, "account": username})
+
+        phase = "preflight"
+
+        def on_progress(event):
+            nonlocal phase
+            if not isinstance(event, Mapping):
+                return
+            snapshot = dict(event)
+            if snapshot.get("phase") == "run_start":
+                if phase == "preflight":
+                    record_event("target.preflight.succeeded", {"capsule": capsule, "account": username})
+                phase = "run"
+            detail = {
+                key: snapshot[key]
+                for key in ("phase", "status", "run_id", "index", "total", "id", "label", "version")
+                if isinstance(snapshot.get(key), (str, int, float, bool))
+            }
+            record_event("target.progress", detail)
+            if progress is not None:
+                progress({**snapshot, "operation_log": log})
+
+        try:
+            result = run_service.start(
+                Path(self.data),
+                capsule,
+                asset_plan=(asset_plan or None),
+                target="local",
+                actor=initiator,
+                compute_node=(compute_node or None),
+                on_progress=on_progress,
+                uploaded_capsule=uploaded,
+                delegation={
+                    "delegation_id": delegation_id,
+                    "requester": {"root_id": initiator_root_id or executor_root_id, "account": initiator},
+                    "initiator": {"root_id": initiator_root_id or executor_root_id, "account": initiator},
+                    "executor": {"root_id": executor_root_id, "account": username},
+                },
+            )
+            relation = provenance.record_delegation(
+                self.data,
+                "run",
+                result["run_id"],
+                delegation_id=delegation_id,
+                initiator=initiator,
+                initiator_root_id=initiator_root_id or executor_root_id,
+                executor=username,
+                executor_root_id=executor_root_id,
+                revision=None,
+                receipt=result.get("receipt_id") or result.get("receipt"),
+            )
+            for related_kind, related_id in (("receipt", result.get("receipt_id")), ("result", result["run_id"])):
+                if related_id:
+                    provenance.record_delegation(
+                        self.data,
+                        related_kind,
+                        str(related_id),
+                        delegation_id=delegation_id,
+                        initiator=initiator,
+                        initiator_root_id=initiator_root_id or executor_root_id,
+                        executor=username,
+                        executor_root_id=executor_root_id,
+                        receipt=result.get("receipt_id"),
+                        source_id=str(related_id),
+                    )
+            result["delegation"] = relation
+            result["initiator"] = relation["initiator"]
+            result["executor"] = relation["executor"]
+            run_file = run_service.run_dir(self.data, result["run_id"]) / "run.json"
+            try:
+                stored = json.loads(run_file.read_text(encoding="utf-8"))
+                if isinstance(stored, dict):
+                    stored["delegation"] = relation
+                    stored["initiator"] = relation["initiator"]
+                    stored["executor"] = relation["executor"]
+                    run_file.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            except (OSError, ValueError):
+                pass
+            record_event(
+                "target.result",
+                {
+                    "run_id": str(result.get("run_id") or ""),
+                    "status": str(result.get("status") or ""),
+                    "receipt_id": str(result.get("receipt_id") or ""),
+                },
+            )
+            result["operation_log"] = log
+            publish_snapshot()
+            return result
+        except Exception as error:
+            code = str(getattr(error, "code", "run_failed"))
+            message = str(getattr(error, "message", "") or error)
+            exit_code = getattr(error, "exit_code", EXIT_TARGET)
+            if not isinstance(exit_code, int):
+                exit_code = EXIT_TARGET
+            kind = "target.preflight.failed" if phase == "preflight" else "target.run.failed"
+            try:
+                record_event(kind, {"code": code, "message": message[:500]})
+                publish_snapshot()
+            except Exception:
+                pass
+            details = {"operation_log": log}
+            original_detail = getattr(error, "detail", None)
+            if isinstance(original_detail, Mapping) and original_detail:
+                details["detail"] = dict(original_detail)
+            elif isinstance(getattr(error, "details", None), Mapping):
+                details.update(dict(error.details))
+                details["operation_log"] = log
+            raise CLIError(code, message, exit_code, details) from error
+
+    def _saved_asset_plan_file(self, plan_id):
+        for directory in (Path(self.data) / "asset-plans", Path(self.data) / "plans"):
+            if not directory.is_dir():
+                continue
+            for candidate in sorted(directory.glob("*.json")):
+                try:
+                    document = json.loads(candidate.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(document, dict) and document.get("plan_id") == plan_id:
+                    return candidate
+        return None
+
+    def _remote_asset_plan_list(self, params):
+        username, record = self._remote_session_account(params)
+        from .assets import plan as asset_plan
+
+        executor_root_id = str(self.remote_adapter.local_root_id() or "")
+        plans = asset_plan.list_plans(Path(self.data))
+        plans = [
+            {**plan, **asset_plan.completeness(plan)}
+            for plan in plans
+            if _asset_plan_visible_to(plan, username, record.get("role"), root_id=executor_root_id)
+        ]
+        return {"plans": plans}
+
+    def _remote_graph_list(self, params):
+        from . import root_modules
+        username, record = self._remote_session_account(params)
+        ctx = {"data": Path(self.data), "account": username, "role": str(record.get("role") or ""), "root_id": str(self.remote_adapter.local_root_id() or "")}
+        return root_modules._graph_list({}, ctx)
+
+    def _remote_graph_show(self, params):
+        from . import root_modules
+        username, record = self._remote_session_account(params)
+        payload = {"graph_id": params.get("graph_id") or params.get("graph")}
+        if params.get("revision") is not None: payload["revision"] = params["revision"]
+        ctx = {"data": Path(self.data), "account": username, "role": str(record.get("role") or ""), "root_id": str(self.remote_adapter.local_root_id() or "")}
+        return root_modules._graph_show(payload, ctx)
+
+    def _remote_capsule_rows(self, params, document=False):
+        from . import root_modules
+        from .capsules import build as capsule_build
+        username, record = self._remote_session_account(params)
+        ctx = {
+            "data": Path(self.data),
+            "account": username,
+            "role": str(record.get("role") or ""),
+            "root_id": str(self.remote_adapter.local_root_id() or ""),
+        }
+        admin = str(record.get("role") or "") in ("owner", "admin")
+        if not document: return username, record, ctx, admin
+        capsule_id = params.get("capsule_id") or params.get("capsule") or params.get("id")
+        if not isinstance(capsule_id, str) or not capsule_id.strip():
+            raise CLIError("invalid_request", "capsule.document needs a capsule id", EXIT_USAGE)
+        try:
+            record_doc = capsule_build.load_capsule(self.data, capsule_id.strip())
+        except Exception as error:
+            raise CLIError("capsule_not_found", str(error), EXIT_TARGET) from error
+        doc = record_doc["document"]
+        owner = root_modules._capsule_owner(ctx, capsule_id.strip())
+        return username, record, ctx, admin, doc, owner
+
+    def _remote_capsule_list(self, params):
+        from . import root_modules
+        username, record, ctx, admin = self._remote_capsule_rows(params)
+        result = root_modules._capsule_list({}, ctx)
+        rows=[]
+        for row in result.get("capsules", []):
+            item=dict(row)
+            owner=item.get("owner") or item.get("created_by")
+            item["owner"]=str(owner) if owner else None
+            item["can_manage"]=admin or root_modules._visible_owner(owner, ctx)
+            rows.append(item)
+        result["capsules"]=rows; result["count"]=len(rows)
+        return result
+
+    def _remote_capsule_document(self, params):
+        username, record, ctx, admin, doc, owner = self._remote_capsule_rows(params, document=True)
+        from . import root_modules
+        if not root_modules._visible_owner(owner, ctx):
+            raise CLIError("permission_denied", "capsule belongs to another account", EXIT_AUTH)
+        from .capsules import provenance
+        delegation = provenance.load_delegation(self.data, "capsule", doc.get("capsule_id") or "")
+        payload = {
+            "capsule": doc,
+            "capsule_id": doc.get("capsule_id"),
+            "created_by": str(owner) if owner is not None else None,
+            "owner": str(owner) if owner is not None else None,
+        }
+        if delegation:
+            payload["delegation"] = delegation
+        return payload
+
+    def _remote_file_list(self, params):
+        self._remote_session_account(params, admin=True)
+        from .file_browse import FileBrowseError, list_directory
+
+        path = params.get("path")
+        if path is not None and not isinstance(path, str):
+            raise CLIError("invalid_argument", "path must be a string", EXIT_USAGE)
+        try:
+            return list_directory(path or str(Path(self.data).parent))
+        except FileBrowseError as error:
+            raise CLIError(error.code, error.message, EXIT_TARGET) from None
+
+    def _remote_asset_plan_save(self, params):
+        username, record = self._remote_session_account(params)
+        import stat
+        from .assets import plan as asset_plan
+        from .assets import resolver as asset_resolver
+
+        original = params.get("plan")
+        if not isinstance(original, dict):
+            raise CLIError("invalid_argument", "plan must be an object", EXIT_USAGE)
+        requested_id = str(original.get("plan_id") or "")
+        target = self._saved_asset_plan_file(requested_id) if requested_id else None
+        existing = None
+        if target is not None:
+            try:
+                existing = json.loads(target.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                existing = None
+            if not isinstance(existing, dict):
+                raise CLIError("asset_plan_not_found", "no saved asset plan with that id", EXIT_TARGET)
+            if not _asset_plan_visible_to(
+                existing, username, record.get("role"),
+                root_id=str(self.remote_adapter.local_root_id() or ""),
+            ):
+                raise CLIError(
+                    "permission_denied",
+                    "an account may only edit its own asset plans",
+                    EXIT_AUTH,
+                )
+        try:
+            candidate = dict(original)
+            if existing is not None:
+                # Ownership and provenance are server-owned metadata.  Restore
+                # them before finalizing because created_by and capsule_id are
+                # covered by the plan digest; finalize_plan drops origin, so put
+                # the stored origin back on the checked result afterwards.
+                for key in ("created_by", "capsule_id", "origin", "created_at"):
+                    if key in existing:
+                        candidate[key] = existing[key]
+                    else:
+                        candidate.pop(key, None)
+            else:
+                # Uploading a new plan is allowed for every signed-in local
+                # account.  The target root stamps its own owner, time and plan
+                # identity; client-supplied creation metadata is never trusted.
+                for key in ("plan_id", "created_at", "origin", "created_by"):
+                    candidate.pop(key, None)
+                candidate["created_by"] = {
+                    "username": username,
+                    "root_id": str(self.remote_adapter.local_root_id() or ""),
+                }
+            if existing is not None:
+                # Saved library and resolver plans both keep their identity;
+                # finalize_plan_edit records the new content digest.
+                checked = asset_plan.finalize_plan_edit(
+                    candidate, existing, data_root=Path(self.data)
+                )
+            elif asset_resolver.is_resolver_plan(original):
+                checked = asset_plan.finalize_plan(
+                    candidate,
+                    created_at=(existing or {}).get("created_at"),
+                    data_root=Path(self.data),
+                )
+            else:
+                checked = asset_plan.finalize_plan(candidate)
+            if existing is not None and existing.get("origin") is not None:
+                checked["origin"] = existing["origin"]
+        except Exception as error:
+            code = str(getattr(error, "code", "") or "asset_plan_invalid")
+            raise CLIError(code, str(error), EXIT_TARGET) from None
+        try:
+            payload_text = json.dumps(checked, ensure_ascii=False, indent=2) + "\n"
+            is_resolver = asset_resolver.is_resolver_plan(checked)
+            if existing is not None:
+                destination = target
+            else:
+                folder = Path(self.data) / ("plans" if is_resolver else "asset-plans")
+                folder.mkdir(parents=True, exist_ok=True)
+                destination = folder / (str(checked["plan_id"]) + ".json")
+            if existing is None and destination.exists():
+                raise CLIError(
+                    "asset_plan_exists",
+                    "an asset plan with that id already exists",
+                    EXIT_TARGET,
+                )
+            temporary = destination.with_name(
+                "." + destination.name + "." + os.urandom(6).hex() + ".tmp"
+            )
+            temporary.write_text(payload_text, encoding="utf-8")
+            os.chmod(temporary, stat.S_IREAD)
+            if destination.exists():
+                try:
+                    os.chmod(destination, stat.S_IREAD | stat.S_IWRITE)
+                except OSError:
+                    pass
+            os.replace(temporary, destination)
+            from .assets.install import forget_readiness
+            forget_readiness(Path(self.data), str(checked["plan_id"]))
+        except CLIError:
+            raise
+        except OSError as error:
+            raise CLIError("asset_plan_save_failed", str(error), EXIT_TARGET) from None
+        return {"plan": checked}
+
+    def _remote_asset_plan_delete(self, params):
+        username, record = self._remote_session_account(params)
+        import stat
+
+        plan_id = str(params.get("plan_id") or "").strip()
+        if not plan_id:
+            raise CLIError("invalid_argument", "plan_id is required", EXIT_USAGE)
+        removed = 0
+        for directory in (Path(self.data) / "asset-plans", Path(self.data) / "plans"):
+            if not directory.is_dir():
+                continue
+            for candidate in sorted(directory.glob("*.json")):
+                try:
+                    document = json.loads(candidate.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(document, dict) and document.get("plan_id") == plan_id:
+                    if not _asset_plan_visible_to(
+                        document, username, record.get("role"),
+                        root_id=str(self.remote_adapter.local_root_id() or ""),
+                    ):
+                        raise CLIError(
+                            "permission_denied",
+                            "an account may only delete its own asset plans",
+                            EXIT_AUTH,
+                        )
+                    try:
+                        os.chmod(candidate, stat.S_IREAD | stat.S_IWRITE)
+                        candidate.unlink()
+                        removed += 1
+                    except OSError:
+                        pass
+        return {"removed": removed, "plan_id": plan_id}
+
+    def _remote_asset_deploy_plan(self, params, progress=None):
+        username, record = self._remote_session_account(params, admin=True)
+        from .libraries import LibraryError, deploy_assets
+
+        plan = params.get("plan")
+        if not isinstance(plan, dict) or plan.get("schema") != "asset-plan/1":
+            raise CLIError(
+                "invalid_request", "asset.deploy_plan needs an asset-plan/1 document", EXIT_USAGE
+            )
+        fetched_dir = params.get("fetched_dir")
+        if fetched_dir is not None and not isinstance(fetched_dir, str):
+            raise CLIError("invalid_request", "fetched_dir must be a string", EXIT_USAGE)
+        mode = str(params.get("mode") or "auto")
+        if mode not in ("auto", "link", "copy"):
+            raise CLIError("invalid_request", "mode must be auto, link or copy", EXIT_USAGE)
+        folder = Path(self.data) / "asset-plans"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / ("remote-" + uuid.uuid4().hex + ".json")
+        path.write_text(json.dumps(plan, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        try:
+            return deploy_assets(
+                Path(self.data),
+                plan=str(path),
+                fetched_dir=fetched_dir or None,
+                mode=mode,
+                max_bytes=params.get("max_bytes"),
+                budget_bytes=params.get("budget_bytes"),
+                force=bool(params.get("force")),
+                dry_run=False,
+                record_sha256=bool(params.get("allow_unverified")),
+                on_progress=progress,
+            )
+        except LibraryError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        except (OSError, ValueError) as error:
+            raise CLIError("asset_deploy_failed", str(error), EXIT_TARGET) from error
+
+    def _remote_library_deploy_assets(self, params, progress=None):
+        username, record = self._remote_session_account(params, admin=True)
+        fetched_dir = params.get("fetched_dir")
+        if not isinstance(fetched_dir, str) or not fetched_dir.strip():
+            raise CLIError(
+                "invalid_request",
+                "library.deploy_assets needs fetched_dir",
+                EXIT_USAGE,
+            )
+        mode = str(params.get("mode") or "link")
+        if mode not in ("auto", "link", "copy"):
+            raise CLIError(
+                "invalid_request", "mode must be auto, link or copy", EXIT_USAGE
+            )
+
+        def _optional_int(name):
+            value = params.get(name)
+            if value is None:
+                return None
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                raise CLIError(
+                    "invalid_request",
+                    "%s must be an integer" % name,
+                    EXIT_USAGE,
+                ) from None
+
+        from .libraries import LibraryError, deploy_assets
+
+        library = params.get("library")
+        version = params.get("version")
+        try:
+            return deploy_assets(
+                Path(self.data),
+                fetched_dir=fetched_dir,
+                library=library if isinstance(library, str) and library else None,
+                version=version if isinstance(version, str) and version else None,
+                mode=mode,
+                max_bytes=_optional_int("max_bytes"),
+                budget_bytes=_optional_int("budget_bytes"),
+                force=bool(params.get("force")),
+                dry_run=bool(params.get("dry_run")),
+                record_sha256=bool(params.get("allow_unverified")),
+                on_progress=progress,
+            )
+        except LibraryError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        except OSError as error:
+            raise CLIError("library_io_error", str(error), EXIT_TARGET) from error
+
     # -- dispatch -----------------------------------------------------
     def _record_command_receipt(self, command_id, *, state, started_at, error=None):
         try:
@@ -3134,9 +5022,12 @@ class RootApp:
             return EXIT_USAGE
         attribute = args.command.replace("-", "_") + "_command"
         subcommand = getattr(args, attribute, None)
+        if args.command == "remote" and subcommand in _REMOVED_REMOTE_VERBS:
+            raise _removed_remote_error("remote." + subcommand)
         handler = _HANDLERS.get((args.command, subcommand))
         if handler is None:
             raise CLIError("usage_error", "unknown command", EXIT_USAGE)
+        self._sync_remote_actor()
         command_id = _command_identifier(args.command, subcommand)
         mutating = _command_mutates(command_id)
         started_at = _receipt_timestamp()
@@ -3370,6 +5261,31 @@ def _run_family(root, token, rest, ticket=None, json_output=False):
             )
     app._consume_command_ticket(app._command_ticket(), command_id)
     started_at = _receipt_timestamp()
+    # Module interpreters seal their own receipt for the operation.  Record
+    # the ids that already exist so this shell adapter does not add a second,
+    # empty receipt when the interpreter has already produced the real one.
+    try:
+        known_receipts = {
+            str(item.get("receipt_id") or item.get("id") or "")
+            for item in app.receipts_store.list()
+        }
+    except Exception:
+        known_receipts = set()
+
+    def module_recorded_receipt():
+        try:
+            wanted = command_id.replace(".", "-")
+            for item in app.receipts_store.list():
+                identifier = str(item.get("receipt_id") or item.get("id") or "")
+                if identifier in known_receipts:
+                    continue
+                command = str(item.get("command") or item.get("kind") or "")
+                if command.replace(".", "-") == wanted:
+                    return True
+        except Exception:
+            pass
+        return False
+
     if family == "run":
         return _run_v0_family(app, verb, command_id, rest[2:], started_at)
     try:
@@ -3377,26 +5293,28 @@ def _run_family(root, token, rest, ticket=None, json_output=False):
             app.root, [module] + rest[1:], session=app.load_session()
         )
     except Exception:
-        app._record_command_receipt(
-            command_id, state="failed", started_at=started_at,
-            error={"code": "command_failed", "message": "command raised"},
-        )
+        if not module_recorded_receipt():
+            app._record_command_receipt(
+                command_id, state="failed", started_at=started_at,
+                error={"code": "command_failed", "message": "command raised"},
+            )
         raise
-    app._record_command_receipt(
-        command_id,
-        state="succeeded" if code == EXIT_OK else "failed",
-        started_at=started_at,
-    )
+    if not module_recorded_receipt():
+        app._record_command_receipt(
+            command_id,
+            state="succeeded" if code == EXIT_OK else "failed",
+            started_at=started_at,
+        )
     return code
 
 
-#: Run-family verbs executed by the 0.0.0 run service (AC4 / AC11).
+#: Run-family verbs executed by the 1.0.0 run service (AC4 / AC11).
 _RUN_V0_VERBS = ("run", "resume", "cancel", "status", "journal")
 
 
 def _parse_run_flags(argv):
     # Parse ``--flag value`` pairs for the run family without argparse noise.
-    allowed = {"--capsule", "--asset-plan", "--target", "--run"}
+    allowed = {"--capsule", "--asset-plan", "--target", "--run", "--compute-node"}
     values = {}
     index = 0
     while index < len(argv):
@@ -3430,10 +5348,10 @@ def _run_v0_family(app, verb, command_id, argv, started_at):
     if verb == "run":
         capsule = values.get("--capsule")
         asset_plan = values.get("--asset-plan")
-        if not capsule or not asset_plan:
+        if not capsule:
             raise CLIError(
                 "usage_error",
-                "usage: operon run run --capsule CAPSULE --asset-plan PLAN",
+                "usage: operon run run --capsule CAPSULE [--asset-plan PLAN]",
                 EXIT_USAGE,
             )
     else:
@@ -3442,19 +5360,58 @@ def _run_v0_family(app, verb, command_id, argv, started_at):
             raise CLIError("usage_error", "usage: operon run %s --run RUN" % verb, EXIT_USAGE)
     session = app.load_session() or {}
     actor = session.get("username", "unknown")
+    from . import root_modules
+    owner_ctx = {
+        "data": app.data,
+        "account": actor,
+        "role": session.get("role", ""),
+    }
     try:
         if verb == "run":
+            from . import command_tasks
+            capsule_owner = root_modules._capsule_owner(owner_ctx, capsule)
+            if capsule_owner is not None and not root_modules._visible_owner(capsule_owner, owner_ctx):
+                raise CLIError("forbidden", "capsule belongs to another account", EXIT_AUTH)
+            if asset_plan:
+                plan_owner = root_modules._asset_plan_owner(owner_ctx, asset_plan)
+                if plan_owner is not None and not root_modules._visible_owner(plan_owner, owner_ctx):
+                    raise CLIError("forbidden", "asset plan belongs to another account", EXIT_AUTH)
             record = run_service.start(
                 app.data,
                 capsule,
                 asset_plan=asset_plan,
                 target=values.get("--target", "local"),
                 actor=actor,
+                compute_node=(values.get("--compute-node") or None),
+                on_progress=lambda event: command_tasks.progress_from_environment(app.data, event),
             )
             payload = {"schema": "run/1", "action": "run_start", "run": record}
             text = "%s %s" % (record["run_id"], record["status"])
         elif verb == "resume":
-            record = run_service.resume(app.data, run_id)
+            from . import command_tasks
+            requested_capsule = values.get("--capsule")
+            if requested_capsule:
+                capsule_owner = root_modules._capsule_owner(owner_ctx, requested_capsule)
+                if capsule_owner is not None and not root_modules._visible_owner(capsule_owner, owner_ctx):
+                    raise CLIError("forbidden", "capsule belongs to another account", EXIT_AUTH)
+            current = run_service.status(app.data, run_id)
+            actual_capsule = str(current.get("capsule_id") or "")
+            if requested_capsule and actual_capsule and requested_capsule != actual_capsule:
+                raise CLIError("invalid_plan", "run resume capsule does not match the run record", EXIT_USAGE)
+            capsule_owner = root_modules._capsule_owner(owner_ctx, actual_capsule)
+            if capsule_owner is not None and not root_modules._visible_owner(capsule_owner, owner_ctx):
+                raise CLIError("forbidden", "capsule belongs to another account", EXIT_AUTH)
+            record_actor = current.get("actor")
+            if (
+                isinstance(record_actor, str)
+                and record_actor not in ("", "unknown")
+                and not root_modules._visible_owner(record_actor, owner_ctx)
+            ):
+                raise CLIError("forbidden", "run belongs to another account", EXIT_AUTH)
+            record = run_service.resume(
+                app.data, run_id,
+                on_progress=lambda event: command_tasks.progress_from_environment(app.data, event),
+            )
             payload = {"schema": "run/1", "action": "run_resume", "run": record}
             text = "%s %s" % (record["run_id"], record["status"])
         elif verb == "cancel":
@@ -3494,7 +5451,7 @@ def _root_command_names(parser):
     return set()
 
 
-def main(argv=None):
+def main(argv=None, stdin=None):
     if argv is None:
         argv = sys.argv[1:]
     argv = list(argv)
@@ -3504,10 +5461,47 @@ def main(argv=None):
         _write_stream(sys.stderr, "error: %s: %s" % (error.code, str(error)))
         return error.exit_code
 
+    if (
+        len(rest) > 1
+        and rest[0] == "remote"
+        and ("remote." + rest[1]) in _REMOVED_REMOTE_COMMANDS
+    ):
+        error = _removed_remote_error("remote." + rest[1])
+        _report_bootstrap_error(error, json_output)
+        return error.exit_code
     parser = _build_parser()
     if not rest:
         _write_stream(sys.stdout, COMMAND_TREE.rstrip())
         return EXIT_USAGE
+    if rest[0] in ("--version", "-V"):
+        from .version import DATA_SCHEMA, PRODUCT, build_int, identity
+
+        protocols = identity().get("protocols", {})
+        _write_stream(
+            sys.stdout,
+            "Operon %s (build %d, data schema %s, %d protocols)"
+            % (PRODUCT, int(build_int()), DATA_SCHEMA, len(protocols)),
+        )
+        return EXIT_OK
+    if rest[0] == "host" and len(rest) > 1 and rest[1] == "serve":
+        from . import serve as serve_module
+
+        serve_parser = argparse.ArgumentParser(prog="operon host serve")
+        serve_parser.add_argument("--root", default=None)
+        serve_parser.add_argument("--host", default="127.0.0.1")
+        serve_parser.add_argument("--port", type=int, default=8765)
+        serve_parser.add_argument("--mcp-token", default=None)
+        serve_parser.add_argument("--releases", default=None)
+        serve_parser.add_argument("--open", action="store_true")
+        serve_argv = list(rest[2:])
+        if root:
+            serve_argv += ["--root", root]
+        try:
+            options = serve_parser.parse_args(serve_argv)
+        except SystemExit as error:
+            code = error.code
+            return code if isinstance(code, int) else EXIT_USAGE
+        return serve_module.run_serve(options)
     if rest[0] == "mcp" and len(rest) > 1 and rest[1] == "serve":
         from . import mcp_server
 
@@ -3540,6 +5534,7 @@ def main(argv=None):
         app = RootApp(
             root if root is not None else _default_root(),
             json_output=json_output,
+            stdin=stdin,
             token=token,
             ticket=ticket,
         )

@@ -1,5 +1,5 @@
 {
-  "bytes_total": 0,
+  "bytes_total": 16455925,
   "created_at": "2026-12-10T19:06:09Z",
   "entries": [
     {
@@ -8,56 +8,66 @@
       "platform": "any",
       "sources": [
         {
-          "type": "http",
+          "kind": "http",
+          "size": 5587968000,
           "url": "https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar"
         },
         {
-          "size": 87723921386,
-          "type": "http",
+          "kind": "http",
+          "size": 32692271968,
           "url": "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/uniref/uniref90/uniref90.fasta.gz"
         },
         {
-          "type": "http",
+          "kind": "http",
+          "size": 70555922504,
           "url": "https://wwwuser.gwdg.de/~compbiol/uniclust/2023_02/UniRef30_2023_02_hhsuite.tar.gz"
         },
         {
-          "type": "http",
+          "kind": "http",
+          "size": 10331373891,
           "url": "https://storage.googleapis.com/alphafold-databases/reduced_dbs/bfd-first_non_consensus_sequences.fasta.gz"
         },
         {
-          "type": "http",
+          "kind": "http",
+          "size": 72741135623,
           "url": "https://ftp.ebi.ac.uk/pub/databases/metagenomics/peptide_database/2022_05/mgy_clusters.fa.gz"
         },
         {
-          "type": "http",
+          "kind": "http",
+          "size": 28627472935,
           "url": "https://wwwuser.gwdg.de/~compbiol/data/hhsuite/databases/hhsuite_dbs/pdb70_from_mmcif_latest.tar.gz"
         },
         {
-          "size": 284922899,
-          "type": "http",
+          "kind": "http",
+          "sha256": "169b626a45aaa58736c25785efe9b20764b2711edbfcb6f66449398c008f43fd",
+          "size": 69077590,
           "url": "https://files.wwpdb.org/pub/pdb/derived_data/pdb_seqres.txt.gz"
         },
         {
-          "size": 284812502,
-          "type": "http",
+          "kind": "http",
+          "size": 93867502,
           "url": "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.fasta.gz"
         }
       ],
       "unpack": "none",
-      "version": "af0a17b840d8"
+      "version": "d2cfeaefd358"
     },
     {
       "id": "alphafold2_code",
       "kind": "resource",
       "platform": "any",
+      "sha256": "1161b2609fa896b16399b900ec2b813e5a0b363fe4e2b26bd826953ba234736a",
+      "size": 16455925,
       "sources": [
         {
-          "type": "http",
-          "url": "https://github.com/google-deepmind/alphafold"
+          "kind": "http",
+          "sha256": "1161b2609fa896b16399b900ec2b813e5a0b363fe4e2b26bd826953ba234736a",
+          "size": 16455925,
+          "url": "https://github.com/google-deepmind/alphafold/archive/refs/tags/v2.3.1.tar.gz"
         }
       ],
       "unpack": "none",
-      "version": "33dc2c21e9fb"
+      "version": "98abf13a871e"
     }
   ],
   "environment": {
@@ -84,7 +94,7 @@
     "weights": []
   },
   "manifest": null,
-  "plan_id": "a2560bc6be2af3dddded2674b9c8b31b909e256118b86d1e11e18012a54de87c",
+  "plan_id": "59ac886c320df80bb60bafc31978bb9518bcb193d70b7b3a29e9d5715bb2d9b2",
   "platform": "any",
   "schema": "asset-plan/1",
   "source": {

@@ -76,7 +76,7 @@ def _read_registry(path):
 def _installed_library_document(root):
     """Read the installed library registry.
 
-    A 5.x installation keeps its library under ``<root>/library``; a 0.0.0
+    A 5.x installation keeps its library under ``<root>/library``; a 1.0.0
     installation keeps it in the stable ``data/library`` root.  Both describe
     the same package/descriptor view as the legacy seed, so a managed server
     can still compute a transport-stable identity.

@@ -513,3 +513,21 @@ def test_denials_are_audited_without_secrets(tmp_path):
     assert report.code == 0, report.err
     listed = json.loads(report.out)["entries"]
     assert any(item.get("event") == "authorization-denied" for item in listed)
+
+
+
+def test_account_list_is_scoped_to_the_signed_in_account(tmp_path):
+    """A starter sees only themself; the owner still manages the directory."""
+    root, passwords = make_root(tmp_path, users=("gavin", "bob"))
+    assert login(root, "gavin", passwords["gavin"]).code == 0
+    own = invoke(root, ["account", "list", "--json"])
+    assert own.code == 0, own.err
+    assert [row["username"] for row in json.loads(own.out)["accounts"]] == ["gavin"]
+    assert login(root, "bob", passwords["bob"]).code == 0
+    other = invoke(root, ["account", "list", "--json"])
+    assert other.code == 0, other.err
+    assert [row["username"] for row in json.loads(other.out)["accounts"]] == ["bob"]
+    assert login(root, "admin", passwords["admin"]).code == 0
+    directory = invoke(root, ["account", "list", "--json"])
+    assert directory.code == 0, directory.err
+    assert {row["username"] for row in json.loads(directory.out)["accounts"]} == {"admin", "gavin", "bob"}

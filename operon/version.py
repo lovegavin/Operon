@@ -1,6 +1,6 @@
 """Single source of truth for product identity and the build number.
 
-Operon 0.0.0 reports one product version (``0.0.0``) plus a monotonic integer
+Operon 1.0.0 reports one product version (``1.0.0``) plus a monotonic integer
 build.  Protocol identity lives in :mod:`operon.protocols` as named namespaces
 (``operator-sdk/1``, ``capsule/1``, ...); no global protocol revision number is
 reintroduced here.
@@ -24,7 +24,7 @@ from typing import Any
 
 #: One product version for an entire release; the build integer distinguishes
 #: two packages of the same version.
-PRODUCT = "0.0.0"
+PRODUCT = "1.0.0"
 
 #: Backwards-compatible alias.  ``operon.__version__`` resolves the same value
 #: from ``pyproject.toml`` or ``_version.txt`` at import time.
@@ -71,7 +71,7 @@ def identity() -> dict[str, Any]:
     }
 
 
-#: Legacy revision string of the pre-0.0.0 frozen protocol set.  Deprecated:
+#: Legacy revision string of the pre-1.0.0 frozen protocol set.  Deprecated:
 #: consumers must compare the namespaced ids from :mod:`operon.protocols`.
 PROTOCOL_REVISION = "2.5"
 

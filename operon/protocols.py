@@ -1,8 +1,8 @@
-"""Namespaced protocol identifiers for Operon 0.0.0.
+"""Namespaced protocol identifiers for Operon 1.0.0.
 
 Every persisted format, wire format and public surface in this epoch is
 versioned independently and starts at 1. See
-``docs/design/OPERON-MODEL-0.0.0.md`` section 1.2 for the registry table.
+``docs/design/OPERON-MODEL-1.0.0.md`` section 1.2 for the registry table.
 
 There is deliberately no global protocol number: callers must name the
 protocol they speak (``protocol_id("capsule")`` -> ``"capsule/1"``), so a
@@ -12,7 +12,7 @@ another.
 
 from __future__ import annotations
 
-#: The single registry of protocols in Operon 0.0.0. Ordered as in the model.
+#: The single registry of protocols in Operon 1.0.0. Ordered as in the model.
 PROTOCOLS = {
     "operator-sdk": 1,
     "slot-interpreter": 1,

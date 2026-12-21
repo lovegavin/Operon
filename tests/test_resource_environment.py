@@ -62,10 +62,10 @@ def test_apply_environment_skips_missing_root(tmp_path, monkeypatch):
     assert "OPERON_TEST_RESOURCE_ROOT" not in os.environ
 
 
-def test_manifest_links_the_alphafold2_checkout():
+def test_manifest_declares_the_alphafold2_source_archive():
     resource = common.load_resources()["alphafold2_code"]
     assert resource.env == "OPERON_ALPHAFOLD2_HOME"
-    assert "run_alphafold.py" in resource.expected_files
+    assert resource.expected_files == ("v2.3.1.tar.gz",)
 
 
 def test_alphafold2_runner_uses_the_linked_checkout(tmp_path, monkeypatch):

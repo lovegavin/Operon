@@ -1,0 +1,102 @@
+"""Focused contract tests for the owner Studio account ticket lifecycle.
+
+The owner account page executes account.* commands directly.  A ticketless
+request must first receive ``ticket_required`` and then reuse the existing
+password-confirmation helper (``withTicket``) so the one-shot elevated ticket
+is passed back with the *same* command and arguments.  The generic command
+form has the same requirement.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STUDIO = ROOT / "src" / "web" / "v0" / "studio"
+APP = STUDIO / "app.js"
+
+
+def _between(text: str, start: str, end: str) -> str:
+    left = text.index(start)
+    return text[left:text.index(end, left)]
+
+
+def test_ticket_protected_account_actions_use_the_shared_ticket_challenge() -> None:
+    js = APP.read_text(encoding="utf-8")
+    action = _between(js, "async function accountAction(", "async function createAccount(")
+    create = _between(js, "async function createAccount(", "async function resetAccount(")
+    reset = _between(js, "async function resetAccount(", "function tokenExpired(")
+
+    assert 'const outcome = await commandWithTicket("account." + action, { name });' in action
+    assert 'if (!outcome.ok)' in action
+    # UI errors go through the localized notice renderer; raw error codes must
+    # not be written directly into the account detail text.
+    assert 'state.accountDetail = errorNotice(outcome.error || { code: "error", message: "account action failed" });' in action
+    assert "state.accountDetail = errorNotice(error);" in action
+    assert "detail.textContent" not in action
+    assert 'await runQuery("account." + action, { name });' not in action
+    assert 'const document = await commandWithTicket("account.create", {' in create
+    assert 'const document = await commandWithTicket("account.reset", { name });' in reset
+    assert 'await executeCommand("account.create"' not in create
+    assert 'await executeCommand("account.reset"' not in reset
+
+    builtin = json.loads((ROOT / "operon" / "builtin.json").read_text(encoding="utf-8"))
+    commands = {entry["name"]: entry for entry in builtin["commands"]}
+    for name in ("account.create", "account.reset", "account.disable", "account.enable", "account.unlock", "account.delete"):
+        assert commands[name]["ticket"] == "command", name
+
+
+def test_with_ticket_retries_same_command_and_args_once_with_fresh_ticket() -> None:
+    js = APP.read_text(encoding="utf-8")
+    with_ticket = _between(js, "async function withTicket(", "async function commandWithTicket(")
+    request = _between(js, "async function requestTicket(", "async function loadSlotsPage(")
+
+    assert "let outcome = await run(command, args);" in with_ticket
+    assert 'outcome.error.code === "ticket_required"' in with_ticket
+    assert 'const ticket = await requestTicket(command, detail, "local", state.account ? state.account.username : "");' in with_ticket
+    assert "outcome = await run(command, args, ticket);" in with_ticket
+    assert with_ticket.count("run(command, args") == 2
+    assert "ticket" not in with_ticket.split("let outcome", 1)[0]  # no pre-emptive ticket before challenge
+    for forbidden in ("localStorage", "sessionStorage", "console.log", "document.cookie"):
+        assert forbidden not in request
+        assert forbidden not in with_ticket
+
+
+def test_generic_command_form_uses_ticket_challenge_instead_of_direct_post() -> None:
+    js = APP.read_text(encoding="utf-8")
+    run_command = _between(js, "async function runCommand(", "let taskCache = [];")
+
+    assert 'const document = await commandWithTicket(command.id, args);' in run_command
+    assert 'await api("/api/execute"' not in run_command
+    assert "await refreshReceipts();" in run_command
+
+
+def test_request_ticket_posts_password_only_in_the_elevated_request_body() -> None:
+    js = APP.read_text(encoding="utf-8")
+    request = _between(js, "async function requestTicket(", "async function loadSlotsPage(")
+
+    assert "const password = window.prompt(detail ||" in request
+    assert "if (!password) return null;" in request
+    assert "const body = { password, purpose };" in request
+    assert 'api("/api/elevated", { method: "POST", body: JSON.stringify(body) })' in request
+    assert "return issued.ticket;" in request
+    assert "outcome = await run(command, args, ticket);" in js
+
+
+def test_revoke_mcp_token_clears_one_time_client_config_after_success() -> None:
+    js = APP.read_text(encoding="utf-8")
+    revoke = _between(js, "async function revokeToken(", "async function refreshRoot(")
+    assert 'const document = await executeCommand("mcp-token.revoke", { key_id: keyId });' in revoke
+    # The one-time plaintext config is hidden synchronously, before the
+    # statement even needs a fresh token list: a later failure or logout must
+    # never leave it visible.
+    assert revoke.count("hideMcpClientConfig();") >= 1
+    assert revoke.index("hideMcpClientConfig();") < revoke.index('const document = await executeCommand("mcp-token.revoke"')
+    assert revoke.index("hideMcpClientConfig();") < revoke.index("await loadTokens()")
+    # The one-time secret block must also be inert when hidden/rebuilt.
+    hide = _between(js, "function hideMcpClientConfig(", "function renderMcpClientConfig(")
+    assert "card.hidden = true" in hide
+    assert "text.textContent = \"\"" in hide
+    assert "copy.disabled = true" in hide

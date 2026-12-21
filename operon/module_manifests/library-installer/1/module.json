@@ -22,6 +22,92 @@
       "file_required": true
     },
     {
+      "name": "deploy-assets",
+      "summary": "Materialise an installed library's asset plan.",
+      "kind": "library-deploy-assets",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "required": false,
+          "type": "string",
+          "help": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "required": false,
+          "type": "string",
+          "help": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "required": false,
+          "type": "string",
+          "help": "Deploy this asset-plan/1 file instead of a library's."
+        },
+        {
+          "name": "store",
+          "flag": "--store",
+          "required": false,
+          "type": "string",
+          "help": "Asset store directory; defaults to <data>/assets."
+        },
+        {
+          "name": "mode",
+          "flag": "--mode",
+          "required": false,
+          "type": "string",
+          "help": "How local sources are attached (default auto)."
+        },
+        {
+          "name": "max-bytes",
+          "flag": "--max-bytes",
+          "required": false,
+          "type": "integer",
+          "help": "Skip entries larger than this many bytes."
+        },
+        {
+          "name": "budget-bytes",
+          "flag": "--budget-bytes",
+          "type": "integer",
+          "required": false,
+          "help": "Stop selecting entries after this many bytes; the rest are skipped."
+        },
+        {
+          "name": "force",
+          "flag": "--force",
+          "required": false,
+          "type": "boolean",
+          "help": "Re-materialise entries that already exist."
+        },
+        {
+          "name": "dry-run",
+          "flag": "--dry-run",
+          "required": false,
+          "type": "boolean",
+          "help": "Report what would be materialised without writing."
+        },
+        {
+          "name": "allow-unverified",
+          "flag": "--allow-unverified",
+          "required": false,
+          "type": "boolean",
+          "help": "Install sources without a declared sha256; the digest is recorded as unknown (opt-in, risk accepted)."
+        },
+        {
+          "name": "fetched-dir",
+          "flag": "--fetched-dir",
+          "type": "string",
+          "required": false,
+          "help": "Materialise files already fetched under this directory instead of re-reading their sources."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
       "name": "list",
       "summary": "List installed libraries.",
       "kind": "library-query",
@@ -59,6 +145,214 @@
       ],
       "file_flag": null,
       "file_required": false
+    },
+    {
+      "name": "fetch-assets",
+      "summary": "Download every file an installed library's asset plan declares.",
+      "kind": "library-fetch-assets",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "required": false,
+          "type": "string",
+          "help": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "required": false,
+          "type": "string",
+          "help": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "required": false,
+          "type": "string",
+          "help": "Fetch this asset-plan/1 file instead of a library's."
+        },
+        {
+          "name": "dest",
+          "flag": "--dest",
+          "required": false,
+          "type": "string",
+          "help": "Destination directory; defaults to <data>/asset-files."
+        },
+        {
+          "name": "concurrency",
+          "flag": "--concurrency",
+          "required": false,
+          "type": "integer",
+          "help": "Parallel downloads (default 8)."
+        },
+        {
+          "name": "resume",
+          "flag": "--no-resume",
+          "required": false,
+          "type": "boolean",
+          "help": "Do not reuse .part files or the fetch state file."
+        },
+        {
+          "name": "dry-run",
+          "flag": "--dry-run",
+          "required": false,
+          "type": "boolean",
+          "help": "List pending files without downloading."
+        },
+        {
+          "name": "only",
+          "flag": "--only",
+          "required": false,
+          "type": "string",
+          "help": "Only fetch these asset ids (repeatable)."
+        },
+        {
+          "name": "max-entries",
+          "flag": "--max-entries",
+          "required": false,
+          "type": "integer",
+          "help": "Only consider the first N plan entries."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "verify-assets",
+      "summary": "Check fetched plan files against declared sizes and digests.",
+      "kind": "library-verify-assets",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "required": false,
+          "type": "string",
+          "help": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "required": false,
+          "type": "string",
+          "help": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "required": false,
+          "type": "string",
+          "help": "Verify this asset-plan/1 file instead of a library's."
+        },
+        {
+          "name": "dest",
+          "flag": "--dest",
+          "required": false,
+          "type": "string",
+          "help": "Directory to check; defaults to <data>/asset-files."
+        },
+        {
+          "name": "digest-limit",
+          "flag": "--digest-limit",
+          "required": false,
+          "type": "integer",
+          "help": "Hash at most N files whose plan declares a sha256."
+        }
+      ],
+      "file_flag": null
+    },
+    {
+      "name": "fetch-status",
+      "summary": "Summarise a fetch loop state file without the network.",
+      "kind": "library-fetch-status",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "required": false,
+          "type": "string",
+          "help": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "required": false,
+          "type": "string",
+          "help": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "required": false,
+          "type": "string",
+          "help": "Read this asset-plan/1 file instead of a library's."
+        },
+        {
+          "name": "dest",
+          "flag": "--dest",
+          "required": false,
+          "type": "string",
+          "help": "Fetch destination; defaults to <data>/asset-files."
+        }
+      ],
+      "file_flag": null
+    },
+    {
+      "name": "search",
+      "summary": "Search configured asset registries",
+      "kind": "library-query",
+      "args": [
+        {
+          "name": "name",
+          "flag": "--name",
+          "type": "string",
+          "required": false,
+          "help": "Filter by id substring"
+        },
+        {
+          "name": "query",
+          "flag": "--query",
+          "type": "string",
+          "required": false,
+          "help": "Filter by id substring"
+        },
+        {
+          "name": "id",
+          "flag": "--id",
+          "type": "string",
+          "required": false,
+          "help": "Exact artifact id"
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "help": "Exact artifact version"
+        },
+        {
+          "name": "platform",
+          "flag": "--platform",
+          "type": "string",
+          "required": false,
+          "help": "windows, linux or any"
+        },
+        {
+          "name": "registries",
+          "flag": "--registries",
+          "type": "string",
+          "required": false,
+          "help": "Registries file path"
+        },
+        {
+          "name": "limit",
+          "flag": "--limit",
+          "type": "integer",
+          "required": false,
+          "help": "Max results"
+        }
+      ],
+      "file_flag": null
     }
   ],
   "ui": "ui.json"

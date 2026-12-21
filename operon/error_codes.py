@@ -1,8 +1,8 @@
-"""Stable error codes for Operon 0.0.0.
+"""Stable error codes for Operon 1.0.0.
 
 The codes are part of the public contract: CLI exit messages, HTTP error
 bodies, MCP error content and receipts all use these strings. They are
-listed in ``docs/design/OPERON-MODEL-0.0.0.md`` section 7.6; adding a code
+listed in ``docs/design/OPERON-MODEL-1.0.0.md`` section 7.6; adding a code
 here without adding it to the model is a documentation bug.
 """
 
@@ -50,7 +50,7 @@ ERROR_CODES: dict[str, tuple[int, str]] = {
     "tls_unavailable": (409, "the cryptography package is not available"),
     "operator_unknown": (404, "no installed operator has that id"),
     "module_unknown_command": (422, "the module has no command with that name"),
-    "module_unsupported": (409, "third-party modules are not installable in 0.0.0"),
+    "module_unsupported": (409, "third-party modules are not installable in 1.0.0"),
     # slots and libraries
     "slot_protocol_unavailable": (409, "no installed slot satisfies the required protocol"),
     "slot_manifest_invalid": (422, "the slot manifest fails validation"),

@@ -42,7 +42,7 @@ from operon.libraries.manifest import (  # noqa: E402
 SEED_DIR = REPO_ROOT / "library" / "seed"
 MANIFEST_PATH = SEED_DIR / "library.json"
 LIBRARY_NAME = "operon-seed"
-LIBRARY_VERSION = "0.0.0"
+LIBRARY_VERSION = "1.0.0"
 PYTHON_REQUIRES = ">=3.10"
 ASSET_PLAN_SCHEMA = "asset-plan/1"
 

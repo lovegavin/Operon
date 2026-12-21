@@ -69,7 +69,7 @@
     },
     {
       "name": "resolve",
-      "summary": "Resolve capsule asset requirements into a plan.",
+      "summary": "Resolve capsule requirements or selected library operators into an asset plan.",
       "kind": "asset-resolve",
       "args": [
         {
@@ -80,6 +80,27 @@
           "help": "Capsule id."
         },
         {
+          "name": "library",
+          "flag": "--library",
+          "required": false,
+          "type": "string",
+          "help": "Installed library name for a merged operator plan."
+        },
+        {
+          "name": "operators",
+          "flag": "--operators",
+          "required": false,
+          "type": "string",
+          "help": "Comma-separated operator ids to merge."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "required": false,
+          "type": "string",
+          "help": "Installed library version (default latest)."
+        },
+        {
           "name": "save",
           "flag": "--save",
           "required": false,
@@ -88,7 +109,7 @@
         }
       ],
       "file_flag": "--requirements",
-      "file_required": true
+      "file_required": false
     },
     {
       "name": "status",

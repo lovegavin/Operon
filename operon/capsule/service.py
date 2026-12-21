@@ -107,7 +107,7 @@ MAX_MEMBER_BYTES = 1024**3
 MAX_ENTRIES = 100_000
 CHUNK_BYTES = 1024**2
 
-CAPSULE_ID_PATTERN = re.compile(r"^sbx1_[0-9a-f]{64}$")
+CAPSULE_ID_PATTERN = re.compile(r"^(?:cap1|sbx1)_[0-9a-f]{64}$")
 _CACHE_DIRS = {"__pycache__"}
 _CACHE_SUFFIXES = (".pyc", ".pyo")
 

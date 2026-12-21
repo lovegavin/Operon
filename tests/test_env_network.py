@@ -6,10 +6,14 @@ Two real defects found while installing 13 Windows environments into a fresh
 * the desktop proxy environment leaked into every pip/conda child, and the
   local release proxy answers ``403 Forbidden`` for ``download.pytorch.org``,
   so the CUDA torch wheels could never be downloaded;
-* ``jax`` 0.4.23 no longer depends on ``jaxlib`` (it moved to the ``cpu`` and
-  ``cuda12`` extras), and the only wheel the spec declared was the Linux CUDA
-  one, which is filtered on Windows -- the environment failed its readiness
-  probe with ``ModuleNotFoundError: jax requires jaxlib to be installed``.
+* ``jax`` 0.4.23 no longer depends on ``jaxlib`` at its base (it is declared
+  through extras). The original Windows fix pinned the CPU wheel separately
+  because the only wheel then declared was the Linux CUDA one. These two
+  environments are now Linux-only: a Windows-only pin is inactive while
+  requirements are installed before the CUDA wheel, and chex 0.1.86 requires
+  an unbounded ``jaxlib>=0.1.37``, so pip backtracks through newer jaxlibs.
+  The CPU pin must therefore be active on Linux; pip_wheels still replaces it
+  with the matching CUDA 12 build afterwards.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ import json
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 
 from operon import environment_install as ei
 
@@ -48,16 +53,40 @@ class TestPackageHostsBypassTheProxy:
         assert env == {'NO_PROXY': 'localhost'}
 
 
-class TestTheJaxEnvironmentsDeclareAWindowsJaxlib:
+class TestTheJaxEnvironmentsDeclareALinuxJaxlib:
+    CUDA_WHEEL = 'jaxlib-0.4.23+cuda12.cudnn89-cp311-cp311-manylinux2014_x86_64.whl'
+
     @pytest.mark.parametrize('name', ('alphafold2', 'colabfold'))
-    def test_the_windows_wheel_is_declared(self, name):
+    def test_linux_requirements_pin_jaxlib_before_the_cuda_wheel(self, name):
         spec = json.loads((ROOT / 'library' / 'seed' / 'operon' / 'environments.json')
                           .read_text(encoding='utf-8'))
         environments = spec.get('environments') or spec
-        requirements = environments[name]['requirements']
-        windows = [r for r in requirements
-                   if r.startswith('jaxlib==') and "sys_platform == 'win32'" in r]
-        assert windows, requirements
+        entry = environments[name]
+        assert entry['platforms'] == ['linux']
+
+        requirements = [Requirement(text) for text in entry['requirements']]
+        pins = [req for req in requirements
+                if req.name.lower() == 'jaxlib' and req.marker is not None]
+        assert len(pins) == 1, entry['requirements']
+        pin = pins[0]
+        assert str(pin.specifier) == '==0.4.23'
+        assert pin.marker.evaluate({'sys_platform': 'linux'}) is True
+        assert pin.marker.evaluate({'sys_platform': 'win32'}) is False
+
+        wheels = [Requirement(text) for text in entry['pip_wheels']]
+        assert any(req.name.lower() == 'jaxlib'
+                   and req.url.endswith(self.CUDA_WHEEL) for req in wheels)
+        if name == 'colabfold':
+            assert 'cuda-nvcc-tools=12.2.140' in entry['conda_packages']
+            scipy_requirements = [req for req in requirements if req.name.lower() == 'scipy']
+            assert len(scipy_requirements) == 1, entry['requirements']
+            assert str(scipy_requirements[0].specifier) == '==1.12.0'
+            assert scipy_requirements[0].marker is None
+        else:
+            assert not any(package.startswith('cuda-nvcc-tools=')
+                           for package in entry['conda_packages'])
+            # Keep alphafold2's pre-existing unpinned SciPy requirement unchanged.
+            assert [str(req) for req in requirements if req.name.lower() == 'scipy'] == ['scipy']
 
 def test_the_cuda_redirect_host_bypasses_the_proxy():
     """pip follows torch's 302 to download-r2.pytorch.org; that host needs the bypass too."""

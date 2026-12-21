@@ -1,4 +1,4 @@
-"""Build the deterministic Operon 0.0.0 release archive.
+"""Build the deterministic Operon 1.0.0 release archive.
 
 The archive is the only supported install input (``install --source ZIP``):
 it carries the application package, the operator library source, the host
@@ -21,8 +21,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 RELEASE_SCHEMA = "release/1"
-PRODUCT = "0.0.0"
-DATA_SCHEMA = "data/1"
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+from operon.version import DATA_SCHEMA, PRODUCT
 
 #: Internal evidence directories never enter a distributable (kept for the
 #: legacy packaging helpers that still import them).
@@ -52,7 +55,9 @@ def resolve_build(explicit: int | None = None) -> int:
             return max(0, int(raw))
         except ValueError:
             pass
-    return 0
+    from operon.version import build_int
+
+    return max(0, int(build_int()))
 
 
 def built_at() -> str:
@@ -116,14 +121,14 @@ def payload_entries(source: Path, build: int) -> list[tuple[str, bytes]]:
         if not any(entry[0] == arcname for entry in entries):
             entries.append((arcname, path.read_bytes()))
 
-    # The operator library is a separately installed product in 0.0.0; the
+    # The operator library is a separately installed product in 1.0.0; the
     # application release never carries it (AGENTS.md, model section 6).
     for package in ("operon_sdk", "src"):
         base = source / package
         for path in _walk(base, allow_any=True):
             entries.append((package + "/" + path.relative_to(base).as_posix(), path.read_bytes()))
 
-    for script in ("host_entry.py", "host_http.py", "install_server.py", "package_release.py"):
+    for script in ("host_entry.py", "host_http.py", "install_server.py", "package_release.py", "uninstall_auth.py"):
         candidate = source / "scripts" / script
         if candidate.is_file():
             entries.append(("scripts/" + script, candidate.read_bytes()))
@@ -186,7 +191,7 @@ def _zip_bytes(entries: list[tuple[str, bytes]], document: dict) -> bytes:
 
 def build_release(source: Path | None = None, build: int | None = None,
                   out_dir: Path | None = None) -> dict:
-    """Build ``operon-0.0.0-<build>.zip`` and ``SHA256SUMS``; return a report."""
+    """Build ``operon-1.0.0-<build>.zip`` and ``SHA256SUMS``; return a report."""
     root = Path(source) if source else repo_root()
     number = resolve_build(build)
     entries = payload_entries(root, number)
@@ -228,6 +233,11 @@ def check_release(path: Path, source: Path | None = None) -> dict:
             raise SystemExit("release.json is missing or invalid: %s" % error) from error
         if document.get("schema") != RELEASE_SCHEMA:
             errors.append("release.json schema is %r" % document.get("schema"))
+        if document.get("product") != "operon" or document.get("version") != PRODUCT:
+            errors.append(
+                "release.json declares product/version %r/%r, expected operon/%s"
+                % (document.get("product"), document.get("version"), PRODUCT)
+            )
         declared = {}
         for item in document.get("files", []):
             name = str(item.get("path"))

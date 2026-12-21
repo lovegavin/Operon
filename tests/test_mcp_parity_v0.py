@@ -1,0 +1,179 @@
+"""Cross-surface parity contracts: MCP can list/manage tokens for its caller role."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from mcp.types import ListToolsRequest
+
+from operon import mcp_server
+from test_mcp_v0 import _root
+
+
+def test_owner_can_issue_list_revoke_mcp_tokens_from_mcp(tmp_path: Path, monkeypatch):
+    root, accounts, owner_key = _root(tmp_path)
+    monkeypatch.setenv("OPERON_MCP_URL", "http://127.0.0.1:18220/mcp")
+    issued = mcp_server.dispatch_tool(
+        root,
+        owner_key,
+        "mcp-token.issue",
+        {"account": "admin", "scope": "root.status", "expires": "7d"},
+    )
+    assert "error" not in issued, issued
+    assert issued["action"] == "mcp_key_issued"
+    assert issued["account"] == "admin"
+    assert issued["key"].startswith("mcp.")
+    config = issued["mcp_config"]
+    server = config["mcpServers"]["operon"]
+    assert server["type"] == "http"
+    assert server["url"] == "http://127.0.0.1:18220/mcp"
+    assert server["headers"]["Authorization"] == "Bearer " + issued["key"]
+
+    listed = mcp_server.dispatch_tool(root, owner_key, "mcp-token.list", {})
+    assert "error" not in listed, listed
+    assert issued["key_id"] in {row["key_id"] for row in listed["keys"]}
+    assert issued["key"] not in {row.get("key", "") for row in listed["keys"]}
+
+    # The just-issued token can authenticate and is independently revocable via MCP.
+    before = mcp_server.dispatch_tool(root, issued["key"], "root.status", {})
+    assert "error" not in before, before
+    revoked = mcp_server.dispatch_tool(
+        root, owner_key, "mcp-token.revoke", {"key_id": issued["key_id"]}
+    )
+    assert revoked.get("action") == "mcp_key_revoked", revoked
+    after = mcp_server.dispatch_tool(root, issued["key"], "root.status", {})
+    assert after["error"]["code"] == "unauthorized"
+
+
+def test_agent_uses_shared_role_policy_and_cannot_manage_tokens(tmp_path: Path):
+    root, accounts, _owner_key = _root(tmp_path)
+    accounts.create("agent1", role="agent", password="AgentTestPass!12345")
+    key = accounts.issue_mcp_key("agent1")["key"]
+    denied = mcp_server.dispatch_tool(
+        root, key, "mcp-token.issue", {"account": "agent1", "scope": "*", "expires": "7d"}
+    )
+    assert denied["error"]["code"] == "permission_denied"
+    # A normal mutation in the agent role is authorized by the shared policy and
+    # reaches argument validation instead of the old query-only denial.
+    allowed = mcp_server.dispatch_tool(root, key, "graph.save", {})
+    assert allowed.get("error", {}).get("code") == "invalid_arguments"
+
+
+def test_tools_list_tracks_effective_account_role(tmp_path: Path):
+    root, accounts, owner_key = _root(tmp_path)
+    accounts.create("opsadmin", role="admin", password="AdminTestPass!12345")
+    admin_key = accounts.issue_mcp_key("opsadmin")["key"]
+    holder = {"token": owner_key}
+    server = mcp_server.build_server(root, token_provider=lambda: holder["token"])
+    handler = server.request_handlers[ListToolsRequest]
+
+    def names():
+        result = asyncio.run(handler(ListToolsRequest(method="tools/list")))
+        return {tool.name for tool in result.root.tools}
+
+    assert len(names()) == 89
+    assert "account__create" in names()
+    holder["token"] = admin_key
+    admin_names = names()
+    assert len(admin_names) == 70
+    assert "account__create" not in admin_names
+    assert "graph__save" in admin_names
+
+
+
+def test_tools_list_tracks_effective_token_scope(tmp_path: Path):
+    root, accounts, _owner_key = _root(tmp_path)
+    scoped_key = accounts.issue_mcp_key("admin", scope="root.status")["key"]
+    server = mcp_server.build_server(root, scoped_key)
+    handler = server.request_handlers[ListToolsRequest]
+    result = asyncio.run(handler(ListToolsRequest(method="tools/list")))
+    assert {tool.name for tool in result.root.tools} == {"root__status"}
+
+
+
+def test_run_serve_publishes_then_clears_runtime_endpoint(tmp_path, monkeypatch):
+    import os
+    import types
+
+    import uvicorn
+
+    from operon import mcp_service, serve
+
+    monkeypatch.delenv("OPERON_MCP_URL", raising=False)
+    monkeypatch.setattr(
+        serve,
+        "create_gateway",
+        lambda *args, **kwargs: types.SimpleNamespace(
+            state=types.SimpleNamespace(root=str(tmp_path))
+        ),
+    )
+    observed = {}
+
+    def fake_run(*args, **kwargs):
+        observed["url"] = mcp_service.read_runtime_endpoint(tmp_path)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    arguments = types.SimpleNamespace(
+        host="127.0.0.1",
+        port=18220,
+        mcp_token=None,
+        root=tmp_path,
+        releases=None,
+        open=False,
+    )
+    try:
+        code = serve.run_serve(arguments)
+    finally:
+        os.environ.pop("OPERON_MCP_URL", None)
+    assert code == 130
+    assert observed["url"] == "http://127.0.0.1:18220/mcp"
+    assert not mcp_service.endpoint_path(tmp_path).exists()
+
+
+def test_cli_uses_live_runtime_endpoint_before_default(tmp_path: Path, monkeypatch):
+    from operon import mcp_service
+
+    monkeypatch.delenv("OPERON_MCP_URL", raising=False)
+    advertised = "http://127.0.0.1:18220/mcp"
+    mcp_service.write_runtime_endpoint(tmp_path, advertised)
+    # This is the separate-process CLI path: no serving-process env is present.
+    config = mcp_service.client_config("mcp.test.secret", root=tmp_path)
+    assert config["mcpServers"]["operon"]["url"] == advertised
+
+
+def test_client_config_endpoint_precedence(tmp_path: Path, monkeypatch):
+    from operon import mcp_service
+
+    mcp_service.write_runtime_endpoint(tmp_path, "http://127.0.0.1:18220/mcp")
+    monkeypatch.setenv("OPERON_MCP_URL", "https://proxy.example.test/mcp")
+    assert mcp_service.client_config("tok", root=tmp_path)["mcpServers"]["operon"]["url"] == "https://proxy.example.test/mcp"
+    assert mcp_service.client_config("tok", "http://127.0.0.1:19999/mcp", root=tmp_path)["mcpServers"]["operon"]["url"] == "http://127.0.0.1:19999/mcp"
+    monkeypatch.delenv("OPERON_MCP_URL")
+    assert mcp_service.client_config("tok", root=tmp_path)["mcpServers"]["operon"]["url"] == "http://127.0.0.1:18220/mcp"
+
+
+def test_stale_or_invalid_runtime_endpoint_falls_back(tmp_path: Path, monkeypatch):
+    from operon import mcp_service
+
+    monkeypatch.delenv("OPERON_MCP_URL", raising=False)
+    mcp_service.write_runtime_endpoint(tmp_path, "http://127.0.0.1:18220/mcp")
+    doc = mcp_service.endpoint_path(tmp_path)
+    stale = doc.read_text(encoding="utf-8").replace('"pid": %d' % __import__("os").getpid(), '"pid": -1')
+    doc.write_text(stale, encoding="utf-8")
+    cfg = mcp_service.client_config("tok", root=tmp_path)
+    assert cfg["mcpServers"]["operon"]["url"] == mcp_service.DEFAULT_MCP_URL
+
+    # A structurally malformed record must never turn token issuance into a
+    # crash, and cleanup must be safe for the same kind of record.
+    for malformed in ("[]", "null", '"http://127.0.0.1:18220/mcp"', "{not-json"):
+        doc.write_text(malformed, encoding="utf-8")
+        cfg = mcp_service.client_config("tok", root=tmp_path)
+        assert cfg["mcpServers"]["operon"]["url"] == mcp_service.DEFAULT_MCP_URL
+        mcp_service.clear_runtime_endpoint(tmp_path)
+        assert doc.is_file()
+
+    mcp_service.write_runtime_endpoint(tmp_path, "http://127.0.0.1:18220/mcp")
+    mcp_service.clear_runtime_endpoint(tmp_path)
+    assert not doc.exists()

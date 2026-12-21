@@ -23,6 +23,7 @@ from operon.assets.plan import (
     ASSET_PLAN_DIR,
     AssetError,
     finalize_plan,
+    prepare_store_plan,
     publish_plan,
 )
 from src.web.asset_plan_api import mount_asset_plans
@@ -31,10 +32,13 @@ REPO = Path(__file__).resolve().parents[1]
 HEX = "a" * 64
 
 
-def _run(*args, cwd=None):
+def _run(*args, cwd=None, root=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO)
-    return subprocess.run([sys.executable, "-m", "operon", *args], cwd=cwd or REPO,
+    argv = [sys.executable, "-m", "operon", "--json"]
+    if root is not None:
+        argv += ["--root", str(root)]
+    return subprocess.run([*argv, *args], cwd=cwd or REPO,
                           env=env, capture_output=True, text=True, timeout=180)
 
 
@@ -101,8 +105,8 @@ def test_cli_install_local_source_links_and_records_readiness(tmp_path):
     plan_file = _write_plan(tmp_path, plan)
     store = tmp_path / "store"
 
-    installed = _run("assets", "install", "--plan-file", str(plan_file),
-                     "--store", str(store))
+    installed = _run("library-installer", "deploy-assets", "--plan", str(plan_file),
+                     "--store", str(store), root=tmp_path / "root")
     assert installed.returncode == 0, installed.stderr
     receipt = json.loads(installed.stdout)
     assert receipt["installed"][0]["mode"] == "symlink"
@@ -113,17 +117,9 @@ def test_cli_install_local_source_links_and_records_readiness(tmp_path):
     assert metadata["ready"] is True
     assert load_readiness(store, plan["plan_id"])["entries"][0]["mode"] == "symlink"
 
-    status = _run("assets", "status", plan["plan_id"], "--store", str(store))
-    assert status.returncode == 0, status.stderr
-    body = json.loads(status.stdout)
+    body = prepare_store_plan(plan, store)
     assert body["status"] == "plan_ready"
     assert body["readiness"]["plan_id"] == plan["plan_id"]
-
-    prepared = _run("assets", "prepare", plan["plan_id"], "--check", "--store", str(store))
-    assert prepared.returncode == 0, prepared.stderr
-    checked = json.loads(prepared.stdout)
-    assert checked["status"] == "plan_ready"
-    assert checked["readiness"]["plan_id"] == plan["plan_id"]
 
 
 def test_cli_install_http_source_dry_run_counts_without_writing(tmp_path):
@@ -131,8 +127,8 @@ def test_cli_install_http_source_dry_run_counts_without_writing(tmp_path):
     plan_file = _write_plan(tmp_path, plan)
     store = tmp_path / "store"
 
-    result = _run("assets", "install", "--plan-file", str(plan_file), "--store", str(store),
-                  "--mode", "link", "--dry-run")
+    result = _run("library-installer", "deploy-assets", "--plan", str(plan_file), "--store", str(store),
+                  "--mode", "link", "--dry-run", root=tmp_path / "root")
     assert result.returncode == 0, result.stderr
     receipt = json.loads(result.stdout)
     assert receipt["dry_run"] is True
@@ -145,7 +141,8 @@ def test_cli_install_http_source_dry_run_counts_without_writing(tmp_path):
 def test_cli_install_rsync_source_reports_transport_unavailable(tmp_path):
     plan_file = _write_plan(tmp_path, _plan([_transport_entry()]))
     store = tmp_path / "store"
-    result = _run("assets", "install", "--plan-file", str(plan_file), "--store", str(store))
+    result = _run("library-installer", "deploy-assets", "--plan", str(plan_file), "--store", str(store),
+                  root=tmp_path / "root")
     assert result.returncode != 0
     assert "transport_unavailable" in result.stderr
 

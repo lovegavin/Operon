@@ -30,6 +30,7 @@ from typing import Any, Callable, Mapping, Protocol
 from .capsule.errors import CapsuleError
 from .capsule.run_model import parse as parse_run_state
 from .capsule.service import CapsuleService
+from .version import PRODUCT
 
 PLAN_LIMIT = 4 * 1024 * 1024
 CAPSULE_LIMIT = 8 * 1024 * 1024 * 1024
@@ -723,7 +724,7 @@ class LocalGatewayTransport:
 
     # -- server methods -------------------------------------------------
     def _rpc_test(self, params):
-        return {"ok": True, "server": {"application": "operon", "version": "0.0.0-local-gateway"},
+        return {"ok": True, "server": {"application": "operon", f"version": f"{PRODUCT}-local-gateway"},
                 "roots": self._rpc_roots({})["roots"]}
 
     def _rpc_roots(self, params):
@@ -778,7 +779,7 @@ class LocalGatewayTransport:
         return {"job_id": job_id, **job}
 
     def _rpc_environment(self, params):
-        return {"environment": {"python": "3.12", "gateway": "local", "operon": "0.0.0", "install_root": str(self.root)}}
+        return {"environment": {"python": "3.12", "gateway": "local", "operon": PRODUCT, "install_root": str(self.root)}}
 
     def _rpc_upload_capsule(self, params):
         import base64

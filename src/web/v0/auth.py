@@ -9,6 +9,8 @@ read-only ``agent`` profile, ``anonymous`` only sees ``/api/bootstrap``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
+from operon.authorization import role_allows
 from typing import Any, Mapping
 
 from operon.accounts import Accounts, AccountsError
@@ -80,15 +82,16 @@ def is_query(spec: Any) -> bool:
 
 
 def can_execute(principal: Principal, spec: Any) -> bool:
-    """Role gate for one command: operators all, users reads only."""
-    roles = set(getattr(spec, "roles", ()) or ())
-    if principal.is_operator:
-        return bool(roles & {"owner", "admin"})
-    if principal.role == "agent":
-        return is_query(spec) and bool(roles & {"owner", "admin", "agent"})
-    if principal.role == "user":
-        return is_query(spec) and "agent" in roles
-    return False
+    """Use the same catalog-role policy as the CLI and MCP adapter.
+
+    Visibility and execution are no longer query-only for non-operators: every
+    account may use every command the catalog lists for its role.  Tickets,
+    scope and per-command validation remain independent gates.
+    """
+    return role_allows(
+        {"role": principal.role, "status": "active"},
+        getattr(spec, "roles", ()) or (),
+    )
 
 
 def logout(accounts: Accounts, token: str | None) -> None:

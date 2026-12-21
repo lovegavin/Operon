@@ -54,7 +54,7 @@ def test_bootstrap_is_anonymous_and_does_not_leak(tmp_path):
     assert response.status_code == 200
     body = response.json()
     assert body["schema"] == "bootstrap/1"
-    assert body["product"]["version"] == "0.0.0"
+    assert body["product"]["version"] == "1.0.0"
     assert body["bootstrap_required"] is True
     assert body["authenticated"] is False
     text = response.text
@@ -107,7 +107,7 @@ def test_logout_revokes_token(env):
     assert denied.json()["error"]["code"] in ("unauthorized", "invalid_token")
 
 
-def test_catalog_admin_full_and_user_query_only(env):
+def test_catalog_admin_full_and_agent_role_visibility(env):
     _, _, client = env
     admin = client.get("/api/catalog", headers=_owner_headers(client))
     assert admin.status_code == 200
@@ -125,8 +125,13 @@ def test_catalog_admin_full_and_user_query_only(env):
     ).json()["token"]
     limited = client.get("/api/catalog", headers={"Authorization": f"Bearer {viewer}"})
     assert limited.status_code == 200
-    assert limited.json()["commands"]
-    assert all(command["kind"] == "query" for command in limited.json()["commands"])
+    from operon import command_catalog
+    from operon.authorization import role_allows
+    spec = command_catalog.load_catalog()
+    expected = {c.id for c in spec.commands if role_allows({"role": "agent", "status": "active"}, c.roles)}
+    assert {command["id"] for command in limited.json()["commands"]} == expected
+    assert len(expected) == 48
+    assert "graph.save" in expected and "account.create" not in expected
 
 
 def test_catalog_requires_token(env):
@@ -165,39 +170,64 @@ def test_execute_unknown_command_and_bad_argument(env):
     assert bad.json()["error"]["code"] == "invalid_argument"
 
 
-def test_dangerous_command_needs_ticket(env):
-    root, accounts, client = env
+def test_account_commands_require_one_shot_ticket(env):
+    _, accounts, client = env
     headers = _owner_headers(client)
-    blocked = client.post(
+
+    def listed():
+        raw = accounts.list()
+        items = raw["accounts"] if isinstance(raw, dict) else raw
+        return {item["username"]: item for item in items}
+
+    denied = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "account.create", "args": {"name": "ticketless", "role": "agent"}},
+    ).json()
+    assert denied["ok"] is False
+    assert denied["exit_code"] == 3
+    assert denied["error"]["code"] == "ticket_required"
+    assert denied["receipt_id"] is None
+    assert "ticketless" not in listed()
+
+    create_ticket = accounts.issue_elevated("owner", "account.create")["token"]
+    created = client.post(
+        "/api/execute",
+        headers=headers,
+        json={
+            "command": "account.create",
+            "args": {"name": "ticketless", "role": "agent"},
+            "ticket": create_ticket,
+        },
+    ).json()
+    assert created["ok"] is True, (created.get("error"), created.get("console"))
+    assert created["receipt_id"].startswith("rcp1_")
+    assert "ticketless" in listed()
+
+    denied = client.post(
         "/api/execute",
         headers=headers,
         json={"command": "account.disable", "args": {"name": "viewer"}},
-    )
-    assert blocked.status_code == 200
-    body = blocked.json()
-    assert body["ok"] is False
-    assert body["exit_code"] == 3
-    assert body["error"]["code"] == "ticket_required"
-    raw = accounts.list()
-    items = raw["accounts"] if isinstance(raw, dict) else raw
-    listed = {item["username"]: item for item in items}
-    assert listed["viewer"]["status"] == "active"
+    ).json()
+    assert denied["ok"] is False
+    assert denied["exit_code"] == 3
+    assert denied["error"]["code"] == "ticket_required"
+    assert denied["receipt_id"] is None
+    assert listed()["viewer"]["status"] == "active"
 
-    ticket = accounts.issue_elevated("owner", "account.disable")["token"]
+    disable_ticket = accounts.issue_elevated("owner", "account.disable")["token"]
     done = client.post(
         "/api/execute",
         headers=headers,
         json={
             "command": "account.disable",
             "args": {"name": "viewer"},
-            "ticket": ticket,
+            "ticket": disable_ticket,
         },
-    )
-    assert done.status_code == 200
-    done_body = done.json()
-    assert done_body["ok"] is True
-    assert done_body["receipt_id"].startswith("rcp1_")
-
+    ).json()
+    assert done["ok"] is True, (done.get("error"), done.get("console"))
+    assert done["receipt_id"].startswith("rcp1_")
+    assert listed()["viewer"]["status"] == "disabled"
 
 def test_receipts_list_detail_and_console(env):
     _, accounts, client = env
@@ -246,6 +276,78 @@ def test_receipts_family_filter(env):
     assert empty.status_code == 200
 
 
+def test_delegated_receipt_visible_to_logical_owner_and_all_admins(env):
+    root, accounts, client = env
+    accounts.create("admin2", "admin", password="admin2-pass-1")
+    accounts.create("alice", "agent", password="alice-pass-1")
+    accounts.create("bob", "agent", password="bob-pass-1")
+    from operon.receipts import ReceiptStore
+
+    console = root / "data" / "delegated-console.log"
+    console.write_text("native delegation console\n", encoding="utf-8")
+    written = ReceiptStore(root / "data").write(
+        command="run.run", target="local", state="succeeded", plan_id="plan_demo",
+        plan_sha256="", run_id="run_delegated", steps=[], artifacts=[],
+        console={"path": str(console)}, error=None,
+        executor={"root_id": "root:executor", "account": "admin"},
+        extra={"owner": "alice", "requester": {"root_id": "root:initiator", "account": "alice"},
+               "initiator": {"root_id": "root:initiator", "account": "alice"},
+               "delegation_id": "deleg_receipt_view", "correlation_id": "deleg_receipt_view"},
+    )
+    receipt_id = written["receipt_id"]
+    owner = _owner_headers(client)
+    second_admin = _owner_headers(client, username="admin2", password="admin2-pass-1")
+    alice = _owner_headers(client, username="alice", password="alice-pass-1")
+    bob = _owner_headers(client, username="bob", password="bob-pass-1")
+    for headers in (owner, second_admin, alice):
+        listing = client.get("/api/receipts", headers=headers)
+        assert listing.status_code == 200, listing.text
+        rows = {item["receipt_id"]: item for item in listing.json()["items"]}
+        assert receipt_id in rows
+        assert rows[receipt_id]["owner"] == "alice"
+        assert rows[receipt_id]["account"] == "admin"
+        detail = client.get(f"/api/receipts/{receipt_id}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["owner"] == "alice"
+        assert detail.json()["executor"]["account"] == "admin"
+        console_response = client.get(f"/api/receipts/{receipt_id}/console", headers=headers)
+        assert console_response.status_code == 200, console_response.text
+        assert "native delegation console" in console_response.json()["text"]
+    bob_listing = client.get("/api/receipts", headers=bob)
+    assert receipt_id not in {item["receipt_id"] for item in bob_listing.json()["items"]}
+    assert client.get(f"/api/receipts/{receipt_id}", headers=bob).status_code == 404
+    assert client.get(f"/api/receipts/{receipt_id}/console", headers=bob).status_code == 404
+
+
+def test_receipt_list_orders_native_receipt_without_created_at(env):
+    """New delegated/native receipts have started_at, not legacy created_at."""
+    from operon.receipts import ReceiptStore
+
+    root, accounts, client = env
+    written = ReceiptStore(root / "data").write(
+        command="run.run",
+        target="local",
+        state="succeeded",
+        plan_id="plan_native_run",
+        plan_sha256="",
+        run_id="run_native_order",
+        steps=[],
+        artifacts=[],
+        console=None,
+        error=None,
+        executor={"root_id": "root:executor", "account": "owner"},
+        started_at="2099-01-01T00:00:00Z",
+        extra={"owner": "owner", "delegation_id": "deleg_native_order"},
+    )
+    assert written.get("created_at") is None
+    assert written.get("started_at") == "2099-01-01T00:00:00Z"
+    listing = client.get("/api/receipts?limit=1", headers=_owner_headers(client))
+    assert listing.status_code == 200
+    items = listing.json()["items"]
+    assert items and items[0]["receipt_id"] == written["receipt_id"]
+    assert items[0]["started_at"] == "2099-01-01T00:00:00Z"
+
+
 def test_user_role_cannot_execute_mutation(env):
     _, _, client = env
     viewer = client.post(
@@ -264,7 +366,7 @@ def test_status_projection(env):
     _, _, client = env
     body = client.get("/api/status", headers=_owner_headers(client)).json()
     assert body["schema"] == "status/1"
-    assert body["product"]["version"] == "0.0.0"
+    assert body["product"]["version"] == "1.0.0"
     assert set(body["counts"]) == {"accounts", "slots", "libraries", "receipts", "runs"}
     assert body["counts"]["accounts"] >= 2
 
@@ -283,7 +385,8 @@ def test_shell_is_served_and_uses_the_v0_api(env):
     for marker in ("operators", "graphs", "operator.list", "graph.show",
                    "loadAccounts", "loadTokens", "loadRootAudit", "token-show-revoked"):
         assert marker in script.text
-    for label in ("Operators", "Graphs", "Accounts", "Tokens", "Root"):
+    # build 80 replaced the legacy English tabs with the Chinese workspace.
+    for label in ("总览", "根", "命令", "模块", "算子", "槽位", "算子库", "资产", "画布", "胶囊", "回执", "远端"):
         assert label in page.text
 
 
@@ -408,6 +511,70 @@ def test_capsule_list_and_verify_after_build(env):
         json={"command": "capsule.verify", "args": {"id": capsule_id}},
     ).json()
     assert verified["ok"] is True, verified
+
+
+def test_capsule_detail_accepts_native_creator_identity(env):
+    root, accounts, client = env
+    accounts.create("other-agent", "agent", password="other-pass-1")
+    from operon.capsules import build as capsule_build
+    from operon.graphs import store as graph_store
+    from test_capsules_v0 import graph_document, resolver
+
+    data = root / "data"
+    saved = graph_store.save_graph(data, graph_document(), created_by="viewer")
+    assert saved.get("graph_id") == "demo"
+
+    # Build real capsule/1 documents: current documents record the native
+    # root identity as account, while older fixtures may carry a username.
+    native = capsule_build.build_capsule(
+        data,
+        "demo",
+        created_by={"account": "viewer", "root_id": "root:test"},
+        resolver=resolver,
+    )["capsule_id"]
+    legacy = capsule_build.build_capsule(
+        data, "demo", created_by="viewer", resolver=resolver
+    )["capsule_id"]
+    assert native != legacy
+
+    viewer = _owner_headers(client, username="viewer", password="viewer-pass-1")
+    other = _owner_headers(
+        client, username="other-agent", password="other-pass-1"
+    )
+    owner = _owner_headers(client)
+
+    def listed_ids(headers):
+        listed = client.post(
+            "/api/execute",
+            headers=headers,
+            json={"command": "capsule.list", "args": {}},
+        ).json()
+        assert listed["ok"] is True, listed
+        return {row.get("capsule_id") for row in listed["result"]["capsules"]}
+
+    # Detail access must agree with the visibility of real listed capsules.
+    for capsule_id in (native, legacy):
+        assert capsule_id in listed_ids(viewer)
+        assert capsule_id not in listed_ids(other)
+        assert capsule_id in listed_ids(owner)
+
+        detail = client.get(f"/api/capsules/{capsule_id}", headers=viewer)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["capsule"]["capsule_id"] == capsule_id
+        assert client.get(f"/api/capsules/{capsule_id}", headers=owner).status_code == 200
+        assert client.get(f"/api/capsules/{capsule_id}", headers=other).status_code == 404
+        verified = client.post(
+            "/api/execute",
+            headers=viewer,
+            json={"command": "capsule.verify", "args": {"id": capsule_id}},
+        ).json()
+        assert verified["ok"] is True, verified
+
+    native_document = client.get(f"/api/capsules/{native}", headers=viewer).json()
+    assert native_document["capsule"]["created_by"] == {
+        "account": "viewer",
+        "root_id": "root:test",
+    }
 
 
 def test_plan_upload_list_show_delete(env):
@@ -540,7 +707,7 @@ def test_root_status_and_audit_through_execute(env):
         "/api/execute", headers=headers, json={"command": "root.status", "args": {}}
     ).json()
     assert status["ok"] is True, status
-    assert status["result"]["version"] == "0.0.0"
+    assert status["result"]["version"] == "1.0.0"
 
     audit = client.post(
         "/api/execute",
@@ -584,71 +751,60 @@ def test_module_pages_endpoint(env):
     assert "Modules" in shell.text
 
 
-def test_elevated_step_up_tickets_unlock_dangerous_commands(env):
+def test_elevated_tickets_and_account_create_ticket(env):
     root, accounts, client = env
     headers = _owner_headers(client)
 
-    assert client.post("/api/elevated", json={"password": "x", "purpose": "account.create"}).status_code == 401
+    assert client.post("/api/elevated", json={"password": "x", "purpose": "library-installer.install"}).status_code == 401
     denied = client.post(
-        "/api/elevated", headers=headers, json={"password": "wrong", "purpose": "account.create"}
+        "/api/elevated", headers=headers, json={"password": "wrong", "purpose": "library-installer.install"}
     )
     assert denied.status_code == 401
     assert denied.json()["error"]["code"] == "invalid_credentials"
 
     issued = client.post(
-        "/api/elevated", headers=headers, json={"password": "owner-pass-1", "purpose": "account.create"}
+        "/api/elevated", headers=headers, json={"password": "owner-pass-1", "purpose": "library-installer.install"}
     )
     assert issued.status_code == 200, issued.text
     body = issued.json()
     assert body["schema"] == "ticket/1"
     assert body["ticket"].startswith("elv.")
-    assert body["purpose"] == "account.create"
+    assert body["purpose"] == "library-installer.install"
     assert body["expires_at"]
-    ticket = body["ticket"]
 
-    blocked = client.post(
+    denied = client.post(
         "/api/execute",
         headers=headers,
         json={"command": "account.create", "args": {"name": "eve", "role": "agent"}},
     ).json()
-    assert blocked["ok"] is False
-    assert blocked["error"]["code"] == "ticket_required"
+    assert denied["ok"] is False
+    assert denied["exit_code"] == 3
+    assert denied["error"]["code"] == "ticket_required"
+    assert not any(row.get("username") == "eve" for row in accounts.list())
 
+    wrong_purpose = client.post(
+        "/api/execute",
+        headers=headers,
+        json={"command": "account.create", "args": {"name": "eve", "role": "agent"}, "ticket": body["ticket"]},
+    ).json()
+    assert wrong_purpose["ok"] is False
+    assert not any(row.get("username") == "eve" for row in accounts.list())
+
+    create_ticket = accounts.issue_elevated("owner", "account.create")["token"]
     created = client.post(
         "/api/execute",
         headers=headers,
-        json={
-            "command": "account.create",
-            "args": {"name": "eve", "role": "agent"},
-            "ticket": ticket,
-        },
+        json={"command": "account.create", "args": {"name": "eve", "role": "agent"}, "ticket": create_ticket},
     ).json()
     assert created["ok"] is True, created
     assert any(row.get("username") == "eve" for row in accounts.list())
-
-    reused = client.post(
-        "/api/execute",
-        headers=headers,
-        json={
-            "command": "account.create",
-            "args": {"name": "frank", "role": "agent"},
-            "ticket": ticket,
-        },
-    ).json()
-    assert reused["ok"] is False
+    assert "one-time password for 'eve':" in created["console"]["stderr"]
 
     viewer = _owner_headers(client, username="viewer", password="viewer-pass-1")
-    viewer_ticket = client.post(
-        "/api/elevated", headers=viewer, json={"password": "viewer-pass-1", "purpose": "account.create"}
-    ).json()["ticket"]
     refused = client.post(
         "/api/execute",
         headers=viewer,
-        json={
-            "command": "account.create",
-            "args": {"name": "mallory", "role": "agent"},
-            "ticket": viewer_ticket,
-        },
+        json={"command": "account.create", "args": {"name": "mallory", "role": "agent"}},
     )
     assert refused.status_code == 403
     assert refused.json()["error"]["code"] == "permission_denied"
@@ -660,12 +816,17 @@ def test_trial_downloads(env, tmp_path, monkeypatch):
     releases.mkdir()
     (releases / "operon-0.0.0-9-windows-x86_64.zip").write_bytes(b"windows-package")
     (releases / "operon-0.0.0-9-linux-x86_64.tar.gz").write_bytes(b"linux-package")
+    (releases / "operon-0.0.0-9-windows-x64-setup.exe").write_bytes(b"windows-exe")
     monkeypatch.setenv("OPERON_RELEASES_DIR", str(releases))
 
     listing = client.get("/api/downloads").json()
     assert listing["schema"] == "downloads/1"
     names = {row["name"] for row in listing["files"]}
-    assert names == {"operon-0.0.0-9-windows-x86_64.zip", "operon-0.0.0-9-linux-x86_64.tar.gz"}
+    assert names == {
+        "operon-0.0.0-9-windows-x86_64.zip",
+        "operon-0.0.0-9-linux-x86_64.tar.gz",
+        "operon-0.0.0-9-windows-x64-setup.exe",
+    }
     platforms = {row["platform"] for row in listing["files"]}
     assert platforms == {"windows", "linux"}
 
@@ -673,8 +834,39 @@ def test_trial_downloads(env, tmp_path, monkeypatch):
     assert page.status_code == 200
     assert "operon-0.0.0-9-windows-x86_64.zip" in page.text
 
+    exe = client.get("/downloads/operon-0.0.0-9-windows-x64-setup.exe")
+    assert exe.status_code == 200
+    assert exe.content == b"windows-exe"
+
     payload = client.get("/downloads/operon-0.0.0-9-windows-x86_64.zip")
     assert payload.status_code == 200
     assert payload.content == b"windows-package"
     assert client.get("/downloads/missing.zip").status_code >= 400
     assert client.get("/downloads/..%2Fsecret").status_code >= 400
+
+
+def test_studio_shell_ids_are_defined() -> None:
+    import re
+
+    studio = Path(__file__).resolve().parent.parent / "src" / "web" / "v0" / "studio"
+    html = (studio / "index.html").read_text(encoding="utf-8")
+    js = (studio / "app.js").read_text(encoding="utf-8")
+    ids = set(re.findall(r'\$\("#([A-Za-z0-9_-]+)"\)', js))
+    missing = sorted(name for name in ids if f'id="{name}"' not in html and f'id="{name}"' not in js)
+    assert not missing, f"app.js references undefined element ids: {missing}"
+
+
+def test_remote_page_has_tree_with_account_level_controls() -> None:
+    studio = Path(__file__).resolve().parent.parent / "src" / "web" / "v0" / "studio"
+    html = (studio / "index.html").read_text(encoding="utf-8")
+    js = (studio / "app.js").read_text(encoding="utf-8")
+    assert '<div id="remote-rows" class="remote-tree"' in html
+    assert '<tbody id="remote-rows"' not in html
+    for token in (
+        "remote-account",
+        "data-remote-account",
+        "data-remote-use",
+        "data-remote-login",
+        ".remote-tree",
+    ):
+        assert token in js or token in (studio / "style.css").read_text(encoding="utf-8")

@@ -51,6 +51,12 @@ def installation(install: Path) -> dict | None:
     return document if isinstance(document, dict) else None
 
 
+def explicit_root(argv) -> bool:
+    """Whether argv carries the CLI's global ``--root`` option."""
+
+    return any(item == "--root" or item.startswith("--root=") for item in argv)
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     install = _install_root()
@@ -58,14 +64,24 @@ def main(argv=None) -> int:
     if release is not None and str(release) not in sys.path:
         sys.path.insert(0, str(release))
     state = installation(install) or {}
-    if state.get("root_dir"):
-        os.environ["OPERON_ROOT"] = str(state["root_dir"])
-        if state.get("data_root"):
-            os.environ["OPERON_DATA"] = str(state["data_root"])
-        if state.get("secrets_root"):
-            os.environ["OPERON_SECRETS"] = str(state["secrets_root"])
-    else:
-        os.environ.setdefault("OPERON_ROOT", str(install))
+
+    def absolute(value: str) -> str:
+        path = Path(value)
+        return str(path if path.is_absolute() else (install / path).resolve())
+
+    # An explicit ``--root`` must win over the installed root defaults.  The
+    # installer also records OPERON_DATA/OPERON_SECRETS; those environment
+    # overrides would otherwise silently redirect every data access (including
+    # accounts and login state) back to the installation's own root.
+    if not explicit_root(argv):
+        if state.get("root_dir"):
+            os.environ["OPERON_ROOT"] = absolute(str(state["root_dir"]))
+            if state.get("data_root"):
+                os.environ["OPERON_DATA"] = absolute(str(state["data_root"]))
+            if state.get("secrets_root"):
+                os.environ["OPERON_SECRETS"] = absolute(str(state["secrets_root"]))
+        else:
+            os.environ.setdefault("OPERON_ROOT", str(install))
     from operon.entry import main as entry_main
 
     return entry_main(argv)

@@ -49,9 +49,23 @@ class Downloader:
     def _httpx_opener(self, url: str, headers: Mapping[str, str] | None = None):
         import httpx
 
-        client = httpx.Client(timeout=self.timeout, follow_redirects=False)
-        request = client.build_request("GET", url, headers=dict(headers or {}))
-        return client.send(request, stream=True)
+        # Allow pointing downloads at a private CA bundle (trial deployments,
+        # mirrored registries behind an internal CA).
+        ca_bundle = os.environ.get("OPERON_ASSET_CA_BUNDLE") or True
+        try:
+            client = httpx.Client(timeout=self.timeout, follow_redirects=False,
+                                  verify=ca_bundle)
+            request = client.build_request("GET", url, headers=dict(headers or {}))
+            return client.send(request, stream=True)
+        except Exception as error:  # noqa: BLE001 - env proxy quirk fallback
+            # A malformed proxy variable (e.g. NO_PROXY="[::1]") makes httpx
+            # reject URLs with "Invalid port"; direct https still works.
+            if "Invalid port" not in str(error):
+                raise
+            client = httpx.Client(timeout=self.timeout, follow_redirects=False,
+                                  verify=ca_bundle, trust_env=False)
+            request = client.build_request("GET", url, headers=dict(headers or {}))
+            return client.send(request, stream=True)
 
     def _call(self, url: str, headers: Mapping[str, str] | None = None):
         try:
@@ -165,8 +179,9 @@ class Downloader:
         target = Path(destination)
         target.parent.mkdir(parents=True, exist_ok=True)
         part = target.with_name(target.name + ".part")
-        expected = int(entry.get("size", 0))
-        if expected > self.max_bytes:
+        declared_size = entry.get("size")
+        expected = int(declared_size) if declared_size else None
+        if expected is not None and expected > self.max_bytes:
             raise AssetError("asset_quota_exceeded", f"{entry.get('id')} exceeds the download cap")
 
         candidates = [url] if url else [item["url"] for item in entry.get("urls", ())]
@@ -205,12 +220,13 @@ class Downloader:
                         break
         raise last_error or AssetError("asset_unreachable", f"{entry.get('id')} has no usable URL")
 
-    def _fetch_with_resume(self, url: str, part: Path, expected: int, *, resume: bool) -> None:
+    def _fetch_with_resume(self, url: str, part: Path, expected: int | None,
+                           *, resume: bool) -> None:
         existing = part.stat().st_size if resume and part.exists() else 0
-        if existing == expected and expected:
+        if expected is not None and existing == expected:
             # A complete-but-unverified part is re-hashed by the caller.
             return
-        if existing > expected:
+        if expected is not None and existing > expected:
             _unlink(part)
             existing = 0
         headers = {"Range": f"bytes={existing}-"} if existing else None
@@ -243,13 +259,15 @@ class Downloader:
                     if not chunk:
                         break
                     written += len(chunk)
-                    if written > expected or written > self.max_bytes:
+                    too_large = written > self.max_bytes or (
+                        expected is not None and written > expected)
+                    if too_large:
                         raise AssetError(
                             "asset_quota_exceeded",
-                            f"payload exceeds the declared size ({expected} bytes)",
+                            f"payload exceeds the declared size ({expected or self.max_bytes} bytes)",
                         )
                     handle.write(chunk)
-            if written != expected:
+            if expected is not None and written != expected:
                 raise AssetError(
                     "asset_signature_invalid",
                     f"payload is {written} bytes but the manifest declares {expected}",

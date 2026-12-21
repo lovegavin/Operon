@@ -636,7 +636,7 @@ def operator_show(data, identifier):
     except Exception as error:  # LibraryError keeps a code and detail
         code = getattr(error, "code", "operator_unknown")
         detail = getattr(error, "detail", None) or {}
-        raise MaintenanceError(code, str(error), detail=detail) from None
+        raise MaintenanceError(code, str(error)) from None
     return {
         "id": document.get("id"),
         "kind": "operator",
@@ -644,7 +644,60 @@ def operator_show(data, identifier):
         "library_version": document.get("version"),
         "entry_point": document.get("entry"),
         "title": document.get("title"),
+        "description": document.get("description", ""),
+        "params_schema": document.get("params_schema", {}),
         "outputs": document.get("outputs"),
         "artifacts": document.get("artifacts"),
         "runtime": document.get("runtime"),
     }
+
+
+def list_readers(data, library=None):
+    """List reader descriptors bundled in installed library payloads."""
+    import json as _json
+
+    rows = []
+    seen = set()
+    for operator in operator_list(data, library=library):
+        version = operator.get("library_version") or operator.get("version") or ""
+        key = (operator["library"], version)
+        if key in seen:
+            continue
+        seen.add(key)
+        payload = (
+            Path(data)
+            / "libraries"
+            / operator["library"]
+            / version
+            / "operon_library"
+            / operator["library"]
+        )
+        packages_path = payload / "operon" / "builtin_packages.json"
+        if not packages_path.is_file():
+            continue
+        try:
+            packages = _json.loads(packages_path.read_text(encoding="utf-8")).get("packages", [])
+        except (OSError, ValueError):
+            continue
+        for package in packages:
+            for descriptor in package.get("descriptors", []) or []:
+                if descriptor.get("kind") != "reader":
+                    continue
+                short = descriptor.get("id") or ""
+                if not short:
+                    continue
+                rows.append(
+                    {
+                        "id": operator["library"] + "." + short,
+                        "library": operator["library"],
+                        "library_version": version,
+                        "kind": "reader",
+                        "title": descriptor.get("title") or short,
+                        "category": descriptor.get("category") or "",
+                        "description": descriptor.get("description") or "",
+                        "entry_point": descriptor.get("entry_point") or "",
+                        "extensions": descriptor.get("extensions") or [],
+                    }
+                )
+    rows.sort(key=lambda row: (row["library"], row["id"]))
+    return rows

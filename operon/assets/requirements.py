@@ -6,7 +6,7 @@ resolve``.  The vocabulary is deliberately small and path-free: ``mount`` is a
 basename exposed to the operator, and ``selector.path_hint`` is a hint the
 resolver resolves under the actor's workspace.
 
-Normative design: docs/design/OPERON-MODEL-0.0.0.md sections 5.1 and 5.2.
+Normative design: docs/design/OPERON-MODEL-1.0.0.md sections 5.1 and 5.2.
 """
 
 from __future__ import annotations

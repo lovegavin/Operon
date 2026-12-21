@@ -245,18 +245,73 @@ def _document(manifest: AssetManifest, entries: list[dict[str, Any]], platform: 
 
 
 def finalize_plan(document: Mapping[str, Any], created_at: str | None = None, *,
-                  require_complete: bool = True) -> dict[str, Any]:
-    """Fill plan_id and created_at; the id ignores both fields."""
+                  require_complete: bool = True,
+                  data_root: str | os.PathLike[str] | None = None,
+                  actor: str | None = None) -> dict[str, Any]:
+    """Fill plan_id and created_at; the id ignores identity and timestamp.
 
+    ``content_sha256`` is the content digest pinned by a saved plan's stable
+    ``plan_id``. It is derived, never caller-authoritative, and is not part
+    of the digest input.
+    """
+
+    identifier = document.get("plan_id")
+    if (document.get("schema") == SCHEMA_ID
+            and ((isinstance(identifier, str) and identifier.startswith("asp1_"))
+                 or "requirements_sha256" in document)):
+        # Capsule plans use the resolved-plan dialect produced by resolver.py.
+        # Their digest covers requirements_sha256 rather than bytes_total.
+        from . import resolver
+        return resolver.finalize_plan(
+            document,
+            created_at=created_at,
+            data_root=data_root,
+            actor=actor,
+        )
     body = {key: value for key, value in document.items()
-            if key not in ("plan_id", "created_at", "origin")}
+            if key not in ("plan_id", "created_at", "origin", "content_sha256")}
+    sizes = [int(entry.get("size") or 0)
+             for entry in body.get("entries") or ()
+             if isinstance(entry, Mapping)]
     if "bytes_total" not in body:
-        body["bytes_total"] = sum(int(entry.get("size") or 0)
-                                 for entry in body.get("entries") or ()
-                                 if isinstance(entry, Mapping))
+        body["bytes_total"] = sum(sizes)
     body["plan_id"] = _digest(body)
     body["created_at"] = created_at or _timestamp()
     return validate_plan(body, require_complete=require_complete)
+
+
+def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any], *,
+                       require_complete: bool = True,
+                       data_root: str | os.PathLike[str] | None = None,
+                       actor: str | None = None) -> dict[str, Any]:
+    """Finalize an edit without changing a saved plan's stable identity.
+
+    Both resolver and other plans keep the original ``plan_id`` across edits.
+    The new content digest is recorded in ``content_sha256`` so the plan stays
+    content-verifiable even though its identifier is stable. The caller must
+    already have restored server-owned metadata on ``document``.
+    """
+
+    from . import resolver
+    if resolver.is_resolver_plan(existing):
+        return resolver.finalize_plan_edit(
+            document, existing, data_root=data_root, actor=actor
+        )
+    saved_id = existing.get("plan_id")
+    _hex(saved_id, "plan_id")
+    if document.get("plan_id") != saved_id:
+        raise _fail("plan_id cannot be changed while editing a saved plan",
+                    "asset_plan_id_mismatch")
+    candidate = dict(document)
+    entries = candidate.get("entries") if isinstance(candidate.get("entries"), list) else []
+    candidate["bytes_total"] = sum(
+        int(entry.get("size") or 0) for entry in entries if isinstance(entry, dict)
+    )
+    checked = finalize_plan(candidate, created_at=existing.get("created_at"),
+                            require_complete=require_complete)
+    checked["content_sha256"] = checked["plan_id"]
+    checked["plan_id"] = saved_id
+    return validate_plan(checked, require_complete=require_complete)
 
 
 def build_plan_from_lock(lock: Mapping[str, Any], manifest: AssetManifest | Mapping[str, Any],
@@ -490,9 +545,12 @@ def library_operator_plans(library_root):
     if not root.is_dir():
         raise _fail(f"library root {library_root} is not a directory", "asset_library_missing")
     found = []
+    union_plan = (root / "asset-plan.json").resolve()
     for path in sorted(root.rglob("*" + OPERATOR_PLAN_NAME)):
         parts = set(path.parts)
         if ".git" in parts or "dist" in parts or "build" in parts:
+            continue
+        if path.resolve() == union_plan:
             continue
         found.append(path)
     return found
@@ -515,11 +573,24 @@ def _merge_entry(current, incoming):
         current["urls"] = merged
 
 
-def build_library_plan(library_root, created_at=None):
-    """Merge every operator plan in a library tree into one union plan."""
+def build_library_plan(library_root, created_at=None, operators=None):
+    """Merge every operator plan in a library tree into one union plan.
+
+    ``operators`` optionally restricts the merge to a set of operator ids
+    (short names such as ``pca`` or namespaced ids such as ``operon-seed.pca``).
+    """
 
     if not isinstance(library_root, (str, Path)) or not str(library_root).strip():
         raise _fail("library root must be a non-empty path", "invalid_path")
+    selected = None
+    if operators is not None:
+        selected = {
+            str(item).strip().rsplit(".", 1)[-1]
+            for item in operators
+            if str(item).strip()
+        }
+        if not selected:
+            raise _fail("operator selection must not be empty", "asset_selection_empty")
     entries = {}
     operators = {}
     environments = {}
@@ -533,6 +604,8 @@ def build_library_plan(library_root, created_at=None):
         if source.get("type") != "operator":
             continue
         operator = source.get("operator") or plan_path.parent.name
+        if selected is not None and operator not in selected:
+            continue
         operators.setdefault(operator, [])
         environment = plan.get("environment")
         if isinstance(environment, Mapping) and environment.get("name"):
@@ -719,11 +792,27 @@ def _resource_entry(resource: Mapping[str, Any]) -> dict[str, Any]:
             if item not in requires:
                 requires.append(item)
     page = resource.get("url")
+    page_fallback = False
     if not sources and isinstance(page, str) and page.startswith(("https://", "http://")):
         sources.append({"kind": "http", "url": page})
+        page_fallback = True
     version = _digest(resource)[:12]
     entry: dict[str, Any] = {"id": str(resource["id"]), "version": version,
                              "kind": "resource", "platform": "any", "unpack": "none"}
+    if "entry_file_pin" in resource:
+        # Seed-only opt-in for a proven single-file HTTP artifact. The flag is
+        # consumed here and is never part of the generated asset-plan entry.
+        if resource["entry_file_pin"] is not True:
+            raise _fail("entry_file_pin must be true")
+        if page_fallback or len(sources) != 1 or sources[0].get("kind") != "http" or requires:
+            raise _fail("entry_file_pin requires exactly one download source and no git requirement")
+        pinned = sources[0]
+        size = pinned.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise _fail("entry_file_pin requires a non-negative integer download bytes")
+        digest = _hex(pinned.get("sha256"), "entry_file_pin.sha256")
+        entry["size"] = size
+        entry["sha256"] = digest
     if sources:
         entry["sources"] = sources
     if requires:
@@ -955,8 +1044,6 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
             raise _fail("plan entry carries unknown fields")
         if not required <= set(entry):
             raise _fail("plan entry is missing selector fields")
-        if not (operator_plan or library_plan) and ("sha256" not in entry or "size" not in entry):
-            raise _fail("lock and capsule plans must declare sha256 and size")
         if not isinstance(entry["id"], str) or not entry["id"]:
             raise _fail("entry id must be a non-empty string")
         if not isinstance(entry["version"], str) or not entry["version"]:
@@ -987,7 +1074,8 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
             raise _fail(f"duplicate plan entry {key}")
         seen.add(key)
         total += size
-    if plan.get("bytes_total") != total:
+    declared_total = plan.get("bytes_total")
+    if declared_total is not None and declared_total != total:
         raise _fail("bytes_total does not match the entries")
     requires = plan.get("requires")
     if requires is not None:
@@ -1006,8 +1094,15 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
     if origin is not None:
         _validate_origin(origin)
     expected = _digest({key: value for key, value in plan.items()
-                        if key not in ("plan_id", "created_at", "origin")})
-    if plan["plan_id"] != expected:
+                        if key not in ("plan_id", "created_at", "origin", "content_sha256")})
+    content_digest = plan.get("content_sha256")
+    if content_digest is not None:
+        _hex(content_digest, "content_sha256")
+        if content_digest != expected:
+            raise _fail("content_sha256 does not match its content", "asset_plan_id_mismatch")
+    elif plan["plan_id"] != expected:
+        # Purely content-addressed plans (including resolver plans validated by
+        # their own dialect) retain the original strict identity check.
         raise _fail("plan_id does not match its content", "asset_plan_id_mismatch")
     return dict(plan)
 
@@ -1043,6 +1138,20 @@ def verification_report(plan, registry=None):
 
 def load_plan(path: str | os.PathLike[str]) -> dict[str, Any]:
     return validate_plan(strict_loads(Path(path).read_text(encoding="utf-8")))
+
+
+def load_any_plan(path: str | os.PathLike[str]) -> dict[str, Any]:
+    """Load either a strict plan or a resolved capsule plan.
+
+    This is for listing/display only.  Deploying and publishing strict plans
+    keep using :func:`load_plan` / :func:`validate_plan`.
+    """
+
+    document = strict_loads(Path(path).read_text(encoding="utf-8"))
+    from . import resolver
+    if resolver.is_resolver_plan(document):
+        return resolver.validate_resolved(document)
+    return validate_plan(document)
 
 
 def resolve_plan(assets_root: str | os.PathLike[str], reference: str) -> dict[str, Any]:
@@ -1114,6 +1223,9 @@ def publish_plan(assets_root: str | os.PathLike[str], plan: Mapping[str, Any], *
         return target
 
 
+_RESOLVED_PLAN_NAME = re.compile(r"asp1_[0-9a-f]{32}\.json")
+
+
 def _plan_files(assets_root: str | os.PathLike[str]) -> list[Path]:
     root = Path(assets_root)
     files: list[Path] = []
@@ -1121,7 +1233,8 @@ def _plan_files(assets_root: str | os.PathLike[str]) -> list[Path]:
         folder = root / directory
         if folder.is_dir():
             files.extend(path for path in sorted(folder.glob("*.json"))
-                         if _PLAN_NAME.fullmatch(path.name) is not None)
+                         if _PLAN_NAME.fullmatch(path.name) is not None
+                         or _RESOLVED_PLAN_NAME.fullmatch(path.name) is not None)
     return files
 
 
@@ -1129,11 +1242,25 @@ def list_plans(assets_root: str | os.PathLike[str]) -> list[dict[str, Any]]:
     plans: dict[str, dict[str, Any]] = {}
     for path in _plan_files(assets_root):
         try:
-            plan = load_plan(path)
+            plan = load_any_plan(path)
         except AssetError:
             continue
         plans.setdefault(plan["plan_id"], plan)
     return [plans[key] for key in sorted(plans, key=lambda key: (plans[key]["created_at"], key))]
+
+
+def completeness(plan: Mapping[str, Any]) -> dict[str, Any]:
+    """Return non-persistent completeness fields for a saved asset plan."""
+
+    entries = plan.get("entries")
+    unresolved = plan.get("unresolved")
+    entry_count = len(entries) if isinstance(entries, list) else 0
+    unresolved_count = len(unresolved) if isinstance(unresolved, list) else 0
+    return {
+        "complete": unresolved_count == 0,
+        "entry_count": entry_count,
+        "unresolved_count": unresolved_count,
+    }
 
 
 def remove_plan(assets_root: str | os.PathLike[str], plan_id: str) -> bool:
@@ -1307,7 +1434,8 @@ def prepare_store_plan(plan: Mapping[str, Any],
         expected = entry.get("sha256")
         recorded = record.get("sha256")
         if (expected and recorded and expected != recorded) or (
-                entry.get("unpack") == "none" and path.is_dir()):
+                entry.get("unpack") == "none" and path.is_dir()
+                and record.get("layout") != "files"):
             mismatch.append(entry["id"])
             checks.append({"id": entry["id"], "state": STATUS_MISMATCH,
                            "reason": "store record does not match the plan entry",

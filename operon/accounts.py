@@ -50,6 +50,7 @@ _SCOPE_PATTERN = re.compile(r"^[A-Za-z0-9_.*-]+$")
 import secrets
 import string
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -138,6 +139,43 @@ def _ensure_dir(path):
     _chmod(path, 0o700)
 
 
+def _hide_path_windows(path):
+    """Set the Windows hidden attribute on a secret path (best effort)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
+        kernel32.GetFileAttributesW.restype = ctypes.c_uint32
+        kernel32.SetFileAttributesW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32]
+        kernel32.SetFileAttributesW.restype = ctypes.c_int
+        name = str(Path(path))
+        attributes = kernel32.GetFileAttributesW(name)
+        if attributes == 0xFFFFFFFF:
+            return
+        if not attributes & 0x2:
+            kernel32.SetFileAttributesW(name, attributes | 0x2)
+    except Exception:
+        pass
+
+
+def _hide_secrets_tree(directory):
+    """Hide the secrets directory and everything inside it on Windows."""
+    path = Path(directory)
+    _hide_path_windows(path)
+    try:
+        children = list(path.iterdir())
+    except OSError:
+        return
+    for child in children:
+        if child.is_dir():
+            _hide_secrets_tree(child)
+        else:
+            _hide_path_windows(child)
+
+
 def _write_bytes(path, payload, mode=0o600):
     """Write bytes atomically with a same-directory temporary file."""
     path = Path(path)
@@ -151,7 +189,14 @@ def _write_bytes(path, payload, mode=0o600):
             handle.flush()
             os.fsync(handle.fileno())
         _chmod(temporary, mode)
-        os.replace(temporary, path)
+        for attempt in range(6):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
         _chmod(path, mode)
     except BaseException:
         try:
@@ -168,13 +213,19 @@ def _write_json(path, value, mode=0o600):
 
 def _read_json(path, default, code="state_corrupt"):
     path = Path(path)
-    try:
-        with open(path, encoding="utf-8") as handle:
-            value = json.load(handle)
-    except FileNotFoundError:
-        return default
-    except (OSError, ValueError) as error:
-        raise AccountsError(code, "cannot read %s: %s" % (path.name, error)) from error
+    for attempt in range(6):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                value = json.load(handle)
+            break
+        except FileNotFoundError:
+            return default
+        except PermissionError as error:
+            if attempt == 5:
+                raise AccountsError(code, "cannot read %s: %s" % (path.name, error)) from error
+            time.sleep(0.01 * (attempt + 1))
+        except (OSError, ValueError) as error:
+            raise AccountsError(code, "cannot read %s: %s" % (path.name, error)) from error
     if not isinstance(value, dict):
         raise AccountsError(code, "%s is not a JSON object" % path.name)
     return value
@@ -366,6 +417,10 @@ class Accounts:
         self.audit_path = self.audit_dir / "audit.jsonl"
         self.session_key_path = self.secrets_root / "session.key"
         self._clock = now
+        if self.secrets_root.is_dir():
+            _hide_secrets_tree(self.secrets_root)
+        if self.bootstrap_path.is_file():
+            _hide_path_windows(self.bootstrap_path)
 
     # -- clock ---------------------------------------------------------
     def _now(self):
@@ -451,10 +506,13 @@ class Accounts:
 
     # -- secrets -------------------------------------------------------
     def _session_key(self):
+        if self.secrets_root.is_dir():
+            _hide_secrets_tree(self.secrets_root)
         try:
             payload = self.session_key_path.read_bytes()
         except FileNotFoundError:
             _ensure_dir(self.secrets_root)
+            _hide_path_windows(self.secrets_root)
             group = secrets.token_bytes(32)
             try:
                 descriptor = os.open(
@@ -468,6 +526,7 @@ class Accounts:
                     handle.flush()
                     os.fsync(handle.fileno())
                 _chmod(self.session_key_path, 0o600)
+                _hide_secrets_tree(self.secrets_root)
                 return group
         except OSError as error:
             raise AccountsError("secrets_unavailable", str(error)) from error
@@ -1147,8 +1206,9 @@ class Accounts:
             sessions["sessions"].pop(sid, None)
             self._save_sessions(sessions)
             raise AccountsError("invalid_token", "session expired")
-        record["last_seen"] = _iso(now)
-        self._save_sessions(sessions)
+        if now - last_seen >= timedelta(seconds=1):
+            record["last_seen"] = _iso(now)
+            self._save_sessions(sessions)
         return self._public(account, recovery=payload["recovery"])
 
     def logout(self, token):
@@ -1163,12 +1223,15 @@ class Accounts:
         """Issue a scoped MCP key; only its SHA-256 digest is stored."""
         scope = _clean_scope(scope)
         username = _clean_username(username)
-        try:
-            days = float(ttl_days)
-        except (TypeError, ValueError) as error:
-            raise AccountsError("ttl_invalid", "ttl_days must be a number") from error
-        if not days > 0:
-            raise AccountsError("ttl_invalid", "ttl_days must be positive")
+        if ttl_days is None:
+            days = None
+        else:
+            try:
+                days = float(ttl_days)
+            except (TypeError, ValueError) as error:
+                raise AccountsError("ttl_invalid", "ttl_days must be a number") from error
+            if not days > 0:
+                raise AccountsError("ttl_invalid", "ttl_days must be positive")
         document = self._load_accounts()
         account = document["accounts"].get(username)
         if account is None:
@@ -1176,7 +1239,8 @@ class Accounts:
         if account.get("status") != "active":
             raise AccountsError("account_disabled", "account is disabled")
         now = self._now()
-        expires = now + timedelta(days=days)
+        expires = None if days is None else now + timedelta(days=days)
+        expires_at = _iso(expires) if expires is not None else None
         key_id = secrets.token_hex(8)
         key = "mcp." + key_id + "." + secrets.token_urlsafe(32)
         store = self._load_mcp_keys()
@@ -1185,7 +1249,7 @@ class Accounts:
             "sub": username,
             "sha256": hashlib.sha256(key.encode("utf-8")).hexdigest(),
             "created_at": _iso(now),
-            "expires_at": _iso(expires),
+            "expires_at": expires_at,
             "scope": scope,
             "revoked": False,
         }
@@ -1193,9 +1257,9 @@ class Accounts:
         self._audit(
             "mcp-key-issue",
             account=username,
-            details={"key_id": key_id, "expires_at": _iso(expires), "scope": scope},
+            details={"key_id": key_id, "expires_at": expires_at, "scope": scope},
         )
-        return {"key": key, "key_id": key_id, "expires_at": _iso(expires), "scope": scope}
+        return {"key": key, "key_id": key_id, "expires_at": expires_at, "scope": scope}
 
     def verify_mcp_key(self, key):
         """Return the account for a live MCP key or raise ``invalid_mcp_key``."""
@@ -1208,12 +1272,13 @@ class Accounts:
         if not isinstance(record, dict) or record.get("revoked"):
             raise AccountsError("invalid_mcp_key", "MCP key is not valid")
         now = self._now()
-        try:
-            expires = _parse_iso(record["expires_at"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise AccountsError("invalid_mcp_key", "MCP key is not valid") from error
-        if now >= expires:
-            raise AccountsError("invalid_mcp_key", "MCP key has expired")
+        if record.get("expires_at") is not None:
+            try:
+                expires = _parse_iso(record["expires_at"])
+            except (KeyError, TypeError, ValueError) as error:
+                raise AccountsError("invalid_mcp_key", "MCP key is not valid") from error
+            if now >= expires:
+                raise AccountsError("invalid_mcp_key", "MCP key has expired")
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
         if not hmac.compare_digest(str(record.get("sha256", "")), digest):
             raise AccountsError("invalid_mcp_key", "MCP key is not valid")

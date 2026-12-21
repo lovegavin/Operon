@@ -256,7 +256,12 @@ def test_remote_add_list_show_remove_and_connect(tmp_path):
     assert profile["name"] == "prod"
     assert profile["channel"] == "https"
     assert profile["root_id"] == ""
-    assert profile["account"] == "admin"
+    # --account is the saved default login name, not an authenticated session.
+    # The anonymous CLI view therefore exposes no active account, while the
+    # stored profile retains the requested default for a later login.
+    assert profile["account"] == ""
+    assert profile["accounts"] == {}
+    assert profile["session_token"] == ""
 
     profiles_path = root / "data" / "root" / "remotes" / "prod.json"
     document = json.loads(profiles_path.read_text(encoding="utf-8"))
@@ -711,11 +716,19 @@ if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
 
 
+def test_version_flag_prints_identity(tmp_path):
+    result = invoke(tmp_path, ["--version"])
+    assert result.code == 0, result.err
+    assert result.out.startswith("Operon 1.0.0 (build ")
+    assert "data schema data/1" in result.out
+    assert "18 protocols" in result.out
+
+
 def test_version_reports_product_identity(tmp_path):
     result = invoke(tmp_path, ["version", "--json"])
     assert result.code == 0, result.err
     payload = json.loads(result.out)
-    assert payload["product"] == "0.0.0"
+    assert payload["product"] == "1.0.0"
     assert isinstance(payload["build"], int)
     assert payload["data_schema"] == "data/1"
     assert len(payload["protocols"]) == 18
@@ -731,3 +744,39 @@ def test_unknown_data_schema_is_refused(tmp_path):
     result = invoke(tmp_path, ["root", "status"])
     assert result.code == 4
     assert "data_schema_unsupported" in result.err
+
+
+def test_mailbox_put_infers_plan_kind_from_payload(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+    plan = {"schema": "envelope/1", "kind": "env-status", "payload": {}}
+    plan_file = tmp_path / "env-status.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    put = invoke(
+        root,
+        ["--json", "mailbox", "put", "--module", "env", "--version", "1", "--file", str(plan_file)],
+    )
+    assert put.code == 0, put.err
+    out = json.loads(put.out)
+    assert out["kind"] == "env-status"
+    envelope = list((root / "data" / "mailbox" / "env" / "1" / "inbox").glob("*.json"))[0]
+    assert json.loads(envelope.read_text(encoding="utf-8"))["plan_type"] == "env-status"
+
+
+def test_mailbox_put_canonicalizes_inferred_kind_and_honors_explicit_override(tmp_path):
+    root = tmp_path / "root"
+    password = bootstrap(root)
+    assert login(root, password).code == 0
+    plan = {"schema": "envelope/1", "plan_type": "graph.save", "kind": "save", "payload": {}}
+    plan_file = tmp_path / "graph-save.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    inferred = invoke(root, ["--json", "mailbox", "put", "--file", str(plan_file)])
+    assert inferred.code == 0, inferred.err
+    assert json.loads(inferred.out)["kind"] == "graph"
+    override = invoke(
+        root,
+        ["--json", "mailbox", "put", "--module", "graph", "--version", "1", "--kind", "graph-show", "--file", str(plan_file)],
+    )
+    assert override.code == 0, override.err
+    assert json.loads(override.out)["kind"] == "graph-show"

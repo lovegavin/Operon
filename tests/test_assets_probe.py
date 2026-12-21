@@ -248,19 +248,15 @@ def test_install_local_rejects_mismatched_link(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-def test_cli_install_max_bytes_skips_oversized_entry(tmp_path):
+def test_install_max_bytes_skips_oversized_entry(tmp_path):
     (tmp_path / "small.bin").write_bytes(b"small")
     (tmp_path / "large.bin").write_bytes(b"large-payload")
     plan = _plan([_local("small", filename="small.bin", size=5),
                   _local("large", filename="large.bin", size=13)])
-    plan_file = _write_plan(tmp_path, plan)
     store = tmp_path / "store"
 
-    result = _run("assets", "install", "--plan-file", str(plan_file),
-                  "--store", str(store), "--mode", "link", "--max-bytes", "10")
+    receipt = install_plan(plan, store, mode="link", base_dir=tmp_path, max_bytes=10)
 
-    assert result.returncode == 0, result.stderr
-    receipt = json.loads(result.stdout)
     assert [item["id"] for item in receipt["installed"]] == ["small"]
     assert receipt["skipped"] == [{"id": "large", "version": "1.0.0", "size": 13,
                                   "mode": "skipped",
@@ -268,22 +264,15 @@ def test_cli_install_max_bytes_skips_oversized_entry(tmp_path):
     assert not (store / "resources" / "large").exists()
 
 
-def test_cli_assets_probe_exit_codes(tmp_path):
+def test_probe_plan_reports_reachable_and_missing(tmp_path):
     (tmp_path / "payload.bin").write_bytes(b"payload-bytes")
-    store = tmp_path / "store"
-    present = _write_plan(tmp_path, _plan([_local(size=13)]))
-    ok = _run("assets", "probe", "--plan-file", str(present), "--store", str(store))
-    assert ok.returncode == 0, ok.stderr
-    body = json.loads(ok.stdout)
+    present = _plan([_local(size=13)])
+    body = probe_plan(present, base_dir=tmp_path)
     assert body["summary"] == {"entries": 1, "reachable": 1, "missing": 0}
     assert body["entries"][0]["sources"][0]["reachable"] is True
 
-    missing_plan = tmp_path / "missing-plan.json"
-    missing_plan.write_text(json.dumps(_plan([_local(filename="absent.bin")])),
-                            encoding="utf-8")
-    missing = _run("assets", "probe", str(missing_plan), "--store", str(store))
-    assert missing.returncode == 3, missing.stderr
-    assert json.loads(missing.stdout)["summary"]["missing"] == 1
+    missing = probe_plan(_plan([_local(filename="absent.bin")]), base_dir=tmp_path)
+    assert missing["summary"]["missing"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -303,17 +292,20 @@ class _RecordingDownloader:
         return Path(destination)
 
 
-def test_install_requires_digest_unless_explicitly_recording(tmp_path):
+def test_install_records_digest_when_plan_omits_sha256(tmp_path):
     entry = _entry("raw", {"kind": "http",
                            "url": "https://example.invalid/raw.bin", "size": 4})
     plan = _plan([entry])
     downloader = _RecordingDownloader(b"data")
 
-    with pytest.raises(AssetError) as failure:
-        install_plan(plan, tmp_path / "store", downloader=downloader, base_dir=tmp_path)
+    receipt = install_plan(plan, tmp_path / "store", downloader=downloader,
+                           base_dir=tmp_path)
 
-    assert failure.value.code == "asset_plan_unverifiable"
-    assert downloader.calls == []
+    digest = hashlib.sha256(b"data").hexdigest()
+    assert receipt["recorded_sha256"] == 1
+    stored = next(Path(receipt["installed"][0]["path"]).rglob("*.bin"))
+    assert hashlib.sha256(stored.read_bytes()).hexdigest() == digest
+    assert downloader.calls and downloader.calls[0][1] is True
 
 
 def test_install_records_sha256_and_writes_out_plan(tmp_path):

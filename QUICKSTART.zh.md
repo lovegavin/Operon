@@ -1,7 +1,7 @@
-# 快速开始（0.0.0）
+# 快速开始（1.0.0）
 
 本页是从零到"跑通一条链路"的最短路径；完整分步走查与预期输出见
-[试用指南](docs/user/TRIAL-GUIDE-0.0.0.md)，命令全集见
+[试用指南](docs/user/TRIAL-GUIDE-1.0.0.md)，命令全集见
 [命令目录](docs/design/COMMAND-CATALOG.md)。
 
 ## 1. 拿到构建
@@ -9,7 +9,7 @@
 已有 `.release/` 产物时，安装根产品：
 
 ```bat
-python scripts\install_server.py install --source .release\operon-0.0.0-8.zip --install-root D:\\Operon
+python scripts\install_server.py install --source .release\operon-1.0.0-128.zip --install-root D:\\Operon
 D:\\Operon\\bin\\operon.cmd version --json
 ```
 

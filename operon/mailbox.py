@@ -1,4 +1,4 @@
-"""Mailbox kernel for Operon 0.0.0 (model sections 7 and 8).
+"""Mailbox kernel for Operon 1.0.0 (model sections 7 and 8).
 
 There is one mailbox per module version under
 ``<data_root>/mailbox/<module>/<version>/{inbox,running,done}/``. The root
@@ -37,6 +37,7 @@ PLAN_TYPES = {
     "library-install",
     "library-uninstall",
     "library-build",
+    "library-deploy-assets",
     "asset-plan",
     "asset-query",
     "asset-install",
@@ -48,6 +49,7 @@ PLAN_TYPES = {
     "graph-list",
     "graph-show",
     "capsule-build",
+    "capsule-remove",
     "run",
     "run-remote",
     "run-resume",
@@ -68,6 +70,9 @@ PLAN_TYPES = {
     "capsule-verify",
     "library-query",
     "slot-query",
+    "library-fetch-assets",
+    "library-fetch-status",
+    "library-verify-assets",
 }
 
 STATES = ("inbox", "running", "done")

@@ -173,3 +173,27 @@ def test_graph_requirements_convert_to_asset_requirements(tmp_path) -> None:
     graph_store.save_graph(data, document)
     loaded = graph_store.load_graph(data, "demo")
     assert asset_requirements.from_graph_requirements(loaded) == requirements
+
+
+def test_layout_positions_are_validated_and_persisted(tmp_path) -> None:
+    document = graph_document()
+    document["layout"] = {
+        "nodes": {"load": {"x": 120, "y": 80}, "write": {"x": 420, "y": 80}}
+    }
+    record = graph_store.save_graph(tmp_path, document)
+    assert record["revision"] == 1
+    loaded = graph_store.load_graph(tmp_path, "demo")
+    assert loaded["layout"]["nodes"]["write"] == {"x": 420.0, "y": 80.0}
+    assert loaded["layout"]["nodes"]["load"] == {"x": 120.0, "y": 80.0}
+
+    unknown = graph_document()
+    unknown["layout"] = {"nodes": {"missing": {"x": 1, "y": 2}}}
+    with pytest.raises(graph_store.GraphError) as error:
+        graph_store.save_graph(tmp_path, unknown)
+    assert error.value.code == "graph_invalid"
+
+    non_numeric = graph_document()
+    non_numeric["layout"] = {"nodes": {"load": {"x": "left", "y": 0}}}
+    with pytest.raises(graph_store.GraphError) as error:
+        graph_store.save_graph(tmp_path, non_numeric)
+    assert error.value.code == "graph_invalid"

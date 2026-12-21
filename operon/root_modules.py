@@ -33,7 +33,9 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from .assets import blob_store
 from .assets.errors import AssetError
+from .assets.index import AssetIndex
 from .capsule import CapsuleError
 from .capsule.service import CapsuleService
 from .capsules import build as capsule_build
@@ -168,6 +170,7 @@ _KIND_BY_PLAN_TYPE = {
     "graph-list": "list",
     "graph-show": "show",
     "capsule-build": "build",
+    "capsule-remove": "remove",
     "capsule-export": "export",
     "capsule-import": "import",
     "capsule-query": "list",
@@ -344,6 +347,123 @@ def _target(
 # -- graph ----------------------------------------------------------------
 
 
+def _ctx_admin(ctx: Mapping[str, Any]) -> bool:
+    return str(ctx.get("role") or "") in ("owner", "admin")
+
+
+def _owner_of(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        for key in ("account", "username", "name"):
+            owner = value.get(key)
+            if isinstance(owner, str) and owner.strip():
+                return owner.strip()
+    return ""
+
+
+def _root_owner(ctx: Mapping[str, Any]) -> str:
+    """Return the root's owner account; legacy unowned rows belong to it."""
+
+    try:
+        document = json.loads(
+            (Path(ctx["data"]) / "accounts" / "accounts.json").read_text(encoding="utf-8")
+        )
+        accounts = document.get("accounts") if isinstance(document, Mapping) else None
+        if isinstance(accounts, Mapping):
+            for username in sorted(accounts):
+                account = accounts[username]
+                if (
+                    isinstance(account, Mapping)
+                    and str(account.get("role") or "").strip().lower() == "owner"
+                ):
+                    return str(account.get("username") or username)
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    if str(ctx.get("role") or "").strip().lower() == "owner":
+        return str(ctx.get("account") or "")
+    return "owner"
+
+
+def _effective_owner(value: Any, ctx: Mapping[str, Any]) -> str:
+    return _owner_of(value) or _root_owner(ctx)
+
+
+class _ScopedAccount(str):
+    """Account text with the owning root kept out-of-band for JSON views."""
+
+    root_id = ""
+
+    def __new__(cls, account: str, root_id: str = ""):
+        value = str.__new__(cls, account)
+        value.root_id = str(root_id or "")
+        return value
+
+
+def _owner_value(value: Any, ctx: Mapping[str, Any]) -> Any:
+    """Return a comparable owner, retaining root qualification when present."""
+    if isinstance(value, Mapping):
+        account = _owner_of(value) or _root_owner(ctx)
+        return _ScopedAccount(account, str(value.get("root_id") or ""))
+    return _effective_owner(value, ctx)
+
+
+def _visible_owner(owner: Any, ctx: Mapping[str, Any]) -> bool:
+    """Admin sees every record; an account sees only its own qualified owner."""
+    if _ctx_admin(ctx):
+        return True
+    account = _owner_of(owner) if isinstance(owner, Mapping) else str(owner or "")
+    if not account or account != str(ctx.get("account") or ""):
+        return False
+    owner_root = owner.get("root_id") if isinstance(owner, Mapping) else getattr(owner, "root_id", "")
+    ctx_root = str(ctx.get("root_id") or "")
+    if owner_root and ctx_root:
+        return str(owner_root) == ctx_root
+    return True
+
+
+def _graph_owner(ctx: Mapping[str, Any], graph_id: str) -> tuple[str, Mapping[str, Any] | None]:
+    try:
+        document = graph_store.load_graph(ctx["data"], graph_id)
+    except graph_store.GraphError:
+        return "", None
+    return _effective_owner(document.get("created_by"), ctx), document
+
+
+def _capsule_owner(ctx: Mapping[str, Any], capsule_id: str) -> str | None:
+    try:
+        document = capsule_build.load_capsule(ctx["data"], capsule_id)
+    except (capsule_build.CapsuleError, OSError):
+        return None
+    # Every root holds its own native record.  Delegated work records the
+    # initiating account (root-qualified) in created_by and the executor only
+    # in its neutral delegation sidecar; no sidecar overrides pool ownership.
+    return _owner_value(document.get("created_by"), ctx)
+
+
+def _asset_plan_owner(ctx: Mapping[str, Any], plan_id: str) -> str | None:
+    """Recorded creator of a stored plan, or None when it cannot be read.
+
+    Plans saved by the resolver live in ``plans/`` while extracted/published
+    plans live in ``asset-plans/``; ownership checks must cover both stores.
+    This predicate drives the per-account pool boundary for ordinary accounts.
+    """
+    candidate = str(plan_id or "")
+    if not candidate or "/" in candidate or "\\" in candidate or candidate.startswith("."):
+        return None
+    for directory in (ctx["data"] / "asset-plans", ctx["data"] / "plans"):
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.json")):
+            try:
+                document = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(document, Mapping) and document.get("plan_id") == candidate:
+                return _effective_owner(document.get("created_by"), ctx)
+    return None
+
+
 def _graph_document(payload: Mapping[str, Any]) -> dict:
     """Return the graph document a plan carries: a file path or the inline body."""
 
@@ -377,9 +497,15 @@ def _graph_failure(kind: str, error: Exception) -> dict:
 
 def _graph_save(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     document = _graph_document(payload)
+    created_by = str(ctx["account"] or "")
+    existing_owner, existing = _graph_owner(ctx, str(document.get("graph_id") or ""))
+    if existing is not None and not _visible_owner(existing_owner, ctx):
+        return failure("graph", "save", "forbidden", "graph belongs to another account")
+    if existing_owner:
+        created_by = existing_owner
     try:
         record = graph_store.save_graph(
-            ctx["data"], document, created_by=ctx["account"] or ""
+            ctx["data"], document, created_by=created_by
         )
     except graph_store.GraphError as error:
         return _graph_failure("save", error)
@@ -401,6 +527,9 @@ def _graph_delete(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     graph_id = payload.get("graph_id") or payload.get("graph")
     if not isinstance(graph_id, str) or not graph_id.strip():
         raise _Invalid("invalid_plan", "plan.graph_id must be a non-empty string")
+    owner, existing = _graph_owner(ctx, graph_id.strip())
+    if existing is not None and not _visible_owner(owner, ctx):
+        return failure("graph", "delete", "forbidden", "graph belongs to another account", graph_id=graph_id.strip())
     try:
         record = graph_store.delete_graph(ctx["data"], graph_id.strip())
     except graph_store.GraphError as error:
@@ -420,7 +549,17 @@ def _graph_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         graphs = graph_store.list_graphs(ctx["data"])
     except graph_store.GraphError as error:
         return _graph_failure("list", error)
-    return success("graph", "list", graphs=graphs, count=len(graphs))
+    visible = []
+    for row in graphs:
+        owner, document = _graph_owner(ctx, row.get("graph_id", ""))
+        if document is not None and _visible_owner(owner, ctx):
+            visible.append({
+                **row,
+                "created_by": owner,
+                "node_count": len(document.get("nodes") or []),
+                "edge_count": len(document.get("edges") or []),
+            })
+    return success("graph", "list", graphs=visible, count=len(visible))
 
 
 def _graph_show(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
@@ -437,6 +576,9 @@ def _graph_show(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         document = graph_store.load_graph(ctx["data"], graph_id.strip(), revision)
     except graph_store.GraphError as error:
         return _graph_failure("show", error)
+    owner = _effective_owner(document.get("created_by"), ctx)
+    if not _visible_owner(owner, ctx):
+        return failure("graph", "show", "forbidden", "graph belongs to another account", graph_id=graph_id.strip())
     print("graph " + graph_id.strip() + ": revision " + str(document.get("revision")))
     return success(
         "graph",
@@ -445,6 +587,7 @@ def _graph_show(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         graph_id=document.get("graph_id"),
         revision=document.get("revision"),
         graph_sha256=document.get("graph_sha256"),
+        created_by=owner,
         nodes=len(document.get("nodes") or []),
         edges=len(document.get("edges") or []),
     )
@@ -453,13 +596,28 @@ def _graph_show(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
 # -- asset ----------------------------------------------------------------
 
 
+def _materialized_asset_rows(data: Path) -> list[dict[str, Any]]:
+    document = AssetIndex(data / "assets").load()
+    return [dict(record, key=key) for key, record in sorted(document["entries"].items())]
+
+
 def _asset_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     data = ctx["data"]
     plans = _count_files(data / "plans")
     assets = len(_entry_names(data / "assets"))
+    try:
+        store = blob_store.summary(data)
+        materialized = _materialized_asset_rows(data)
+    except blob_store.BlobStoreError as error:
+        return failure("asset", "status", error.code, error.message)
+    except AssetError as error:
+        return failure("asset", "status", getattr(error, "code", "asset_index_invalid"), str(error))
     return success(
         "asset", "status", plans=plans, assets=assets,
         plans_root=str(data / "plans"), assets_root=str(data / "assets"),
+        store_assets=store["assets"], blobs=store["blobs"], store_bytes=store["bytes"],
+        materialized=len(materialized),
+        materialized_bytes=sum(int(row.get("size") or 0) for row in materialized),
     )
 
 
@@ -467,7 +625,36 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     data = ctx["data"]
     plans = [name for name in _entry_names(data / "plans") if name.endswith(".json")]
     assets = _entry_names(data / "assets")
-    return success("asset", "list", plans=plans, assets=assets)
+    try:
+        stored = blob_store.list_assets(data)
+        materialized = _materialized_asset_rows(data)
+    except blob_store.BlobStoreError as error:
+        return failure("asset", "list", error.code, error.message)
+    except AssetError as error:
+        return failure("asset", "list", getattr(error, "code", "asset_index_invalid"), str(error))
+    return success("asset", "list", plans=plans, assets=assets, store=stored, materialized=materialized)
+
+
+def _asset_add(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
+    try:
+        record = blob_store.add_asset(ctx["data"], payload.get("file"), payload.get("media_type"))
+    except blob_store.BlobStoreError as error:
+        return failure("asset", "add", error.code, error.message)
+    return success(
+        "asset", "add",
+        asset=record,
+        sha256=record["sha256"],
+        size=record["size"],
+        media_type=record["media_type"],
+    )
+
+
+def _asset_remove(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
+    try:
+        removed = blob_store.remove_asset(ctx["data"], payload.get("sha256"), payload.get("force", False))
+    except blob_store.BlobStoreError as error:
+        return failure("asset", "remove", error.code, error.message)
+    return success("asset", "remove", **removed)
 
 
 def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
@@ -480,9 +667,107 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     if not actor:
         return failure("asset", "resolve", "not_logged_in",
                        "asset resolve needs a logged in account")
+    library_name = payload.get("library")
+    if library_name is not None:
+        if not isinstance(library_name, str) or not library_name.strip():
+            raise _Invalid("invalid_plan", "plan.library must be a library name")
+        library_name = library_name.strip()
+        requested_operators = payload.get("operators")
+        if isinstance(requested_operators, str):
+            selected = [
+                item.strip()
+                for item in requested_operators.split(",")
+                if item.strip()
+            ]
+        elif isinstance(requested_operators, (list, tuple)):
+            selected = [
+                str(item).strip()
+                for item in requested_operators
+                if str(item).strip()
+            ]
+        else:
+            selected = []
+        if not selected:
+            return failure("asset", "resolve", "invalid_plan",
+                           "library asset resolution needs at least one operator")
+        from .assets import plan as plan_lib
+        from .libraries.installer import _scan_libraries
+        from .libraries.package import WHEEL_DIST
+        from .slots.installer import parse_version
+
+        installed = _scan_libraries(data, name=library_name)
+        if not installed:
+            return failure("asset", "resolve", "library_not_installed",
+                           f"library {library_name!r} is not installed")
+        requested_version = payload.get("version")
+        if isinstance(requested_version, str) and requested_version.strip():
+            matching = [
+                row for row in installed
+                if row.get("version") == requested_version.strip()
+            ]
+            if not matching:
+                return failure(
+                    "asset", "resolve", "library_version_unavailable",
+                    f"library {library_name} version {requested_version.strip()} is not installed",
+                )
+            chosen = matching[0]
+        else:
+            chosen = sorted(
+                installed, key=lambda row: parse_version(row["version"])
+            )[-1]
+        library_root = Path(chosen["path"]) / WHEEL_DIST / library_name
+        try:
+            plan = plan_lib.build_library_plan(library_root, operators=selected)
+            # Library extraction by any authenticated account creates a plan
+            # owned by the extracting account on this root.  Include the
+            # creator in the digest (finalize) before publishing so a reload
+            # keeps the same owner and valid plan identity.
+            plan["created_by"] = {"username": actor}
+            plan = plan_lib.finalize_plan(plan)
+        except AssetError as error:
+            return failure("asset", "resolve", error.code, error.message)
+        plan_path = None
+        if payload.get("save"):
+            try:
+                plan_path = plan_lib.publish_plan(
+                    data,
+                    plan,
+                    origin={
+                        "kind": "library",
+                        "name": library_name,
+                        "library_version": str(chosen.get("version") or ""),
+                    },
+                )
+            except AssetError as error:
+                return failure("asset", "resolve", error.code, error.message)
+        result = success(
+            "asset", "resolve",
+            plan=plan,
+            plan_id=plan["plan_id"],
+            unresolved=plan.get("unresolved", []),
+            entries=plan["entries"],
+        )
+        if plan_path is not None:
+            result["plan_path"] = str(plan_path)
+        return result
     capsule_id = payload.get("capsule")
     if capsule_id is not None and not isinstance(capsule_id, str):
         raise _Invalid("invalid_plan", "plan.capsule must be a capsule id")
+    if not _ctx_admin(ctx):
+        # An ordinary account may extract library plans (above) or its own
+        # capsule's requirements (below).  Arbitrary raw requirements remain
+        # an administrator operation.
+        if not capsule_id:
+            return failure(
+                "asset", "resolve", "permission_denied",
+                "only an administrator may resolve requirements other than an owned capsule",
+            )
+        owner = _capsule_owner(ctx, capsule_id)
+        if owner != actor:
+            return failure(
+                "asset", "resolve", "permission_denied",
+                "an agent may only resolve assets for a capsule it owns",
+            )
     requested = payload.get("requirements")
     if isinstance(requested, str):
         try:
@@ -500,6 +785,11 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         }
     elif capsule_id:
         document = capsule_build.load_capsule(data, capsule_id)
+        # ``load_capsule`` returns its storage index with the validated capsule
+        # document nested under ``document``; asset requirements live in the
+        # validated document (``requirements.assets``), never in the index.
+        if isinstance(document.get("document"), Mapping):
+            document = document["document"]
         block = document.get("requirements") or {}
         requirements = block.get("assets") if isinstance(block, Mapping) else None
         if requirements is None:
@@ -584,6 +874,21 @@ def _capsule_build(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         raise _Invalid(
             "invalid_plan", "plan.graph must be a graph reference or a saved revision"
         )
+    graph_id = ""
+    try:
+        if isinstance(graph, str):
+            graph_id = graph_store.parse_graph_ref(graph)[0]
+        else:
+            graph_id = str(graph.get("graph_id") or "")
+    except (graph_store.GraphError, TypeError, ValueError):
+        graph_id = ""
+    if graph_id:
+        owner, existing = _graph_owner(ctx, graph_id)
+        if existing is not None and not _visible_owner(owner, ctx):
+            return failure(
+                "capsule", "build", "forbidden",
+                "graph belongs to another account", graph_id=graph_id,
+            )
     try:
         document = capsule_build.build_capsule(
             ctx["data"],
@@ -591,6 +896,7 @@ def _capsule_build(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
             slots=_capsule_slots(payload),
             lock=_capsule_lock(payload),
             created_by=ctx["account"] or "",
+            on_progress=lambda event: _report_capsule_progress(ctx, event),
         )
     except capsule_build.CapsuleError as error:
         return _capsule_failure("build", error)
@@ -613,6 +919,14 @@ def _capsule_build(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     )
 
 
+def _report_capsule_progress(ctx: Mapping[str, Any], event: Mapping[str, Any]) -> None:
+    """Connect the local command bridge to real capsule build boundaries."""
+
+    from . import command_tasks
+
+    command_tasks.progress_from_environment(ctx["data"], dict(event))
+
+
 def _capsule_import(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     lock = _capsule_lock(payload)
     target = payload.get("file")
@@ -630,7 +944,10 @@ def _capsule_import(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
             "invalid_plan", "capsule import needs a capsule document (or plan.file)"
         )
     try:
-        record = capsule_build.import_capsule(ctx["data"], source, lock=lock)
+        actor = str(ctx.get("account") or "").strip() or _root_owner(ctx)
+        record = capsule_build.import_capsule(
+            ctx["data"], source, lock=lock, created_by=actor
+        )
     except capsule_build.CapsuleError as error:
         return _capsule_failure("import", error)
     except OSError as error:
@@ -653,6 +970,9 @@ def _capsule_export(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     if not isinstance(capsule_id, str) or not capsule_id.strip():
         raise _Invalid("invalid_plan", "plan.id must be a capsule id")
     capsule_id = capsule_id.strip()
+    owner = _capsule_owner(ctx, capsule_id)
+    if owner is not None and not _visible_owner(owner, ctx):
+        return failure("capsule", "export", "forbidden", "capsule belongs to another account", capsule_id=capsule_id)
     out = payload.get("out")
     if not isinstance(out, str) or not out.strip():
         raise _Invalid("invalid_plan", "plan.out must be a target file path")
@@ -708,6 +1028,10 @@ def _capsule_verify(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     capsule_id = payload.get("id") or payload.get("capsule_id")
     if capsule_id is not None and not isinstance(capsule_id, str):
         raise _Invalid("invalid_plan", "plan.id must be a capsule id")
+    if capsule_id:
+        owner = _capsule_owner(ctx, capsule_id)
+        if owner is not None and not _visible_owner(owner, ctx):
+            return failure("capsule", "verify", "forbidden", "capsule belongs to another account", capsule_id=capsule_id)
     lock = _capsule_lock(payload)
     file_arg = payload.get("file")
     document = None
@@ -725,12 +1049,18 @@ def _capsule_verify(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
                 "invalid_plan", "capsule verify needs an id or a capsule document"
             )
     try:
-        checked = (
-            capsule_build.validate_capsule(document)
-            if document is not None
-            else None
-        )
-        context = _capsule_context(ctx, checked) if checked is not None else None
+        # Resolve the target document for an id or file too, so capability
+        # checks use this root's real installed slots/operators rather than
+        # claiming a green verify from a missing context.
+        if document is not None:
+            checked = capsule_build.validate_capsule(document)
+        elif capsule_id:
+            checked = capsule_build.load_capsule(ctx["data"], capsule_id)["document"]
+        else:
+            checked = capsule_build.validate_capsule(
+                capsule_build._read_json(Path(path))
+            )
+        context = _capsule_context(ctx, checked)
         record = capsule_build.verify_capsule(
             ctx["data"],
             capsule_id,
@@ -756,22 +1086,132 @@ def _capsule_verify(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     )
 
 
+def _capsule_remove(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
+    capsule_id = payload.get("id") or payload.get("capsule_id")
+    if not isinstance(capsule_id, str) or not capsule_id.strip():
+        raise _Invalid("invalid_plan", "plan.id must be a non-empty capsule id")
+    capsule_id = capsule_id.strip()
+    # Load and validate before checking visibility. A damaged capsule still has
+    # a declared owner; treating unreadable records as ownerless would let any
+    # ordinary account bypass the capsule pool boundary and delete them.
+    try:
+        loaded = capsule_build.load_capsule(ctx["data"], capsule_id)
+    except capsule_build.CapsuleError as error:
+        return _capsule_failure("remove", error)
+    except OSError as error:
+        return failure("capsule", "remove", "io_error", str(error))
+    owner = _owner_value(loaded.get("created_by"), ctx)
+    if not _visible_owner(owner, ctx):
+        return failure(
+            "capsule", "remove", "forbidden",
+            "capsule belongs to another account", capsule_id=capsule_id,
+        )
+    try:
+        record = capsule_build.remove_capsule(ctx["data"], loaded["capsule_id"])
+    except capsule_build.CapsuleError as error:
+        return _capsule_failure("remove", error)
+    except OSError as error:
+        return failure("capsule", "remove", "io_error", str(error))
+    return success("capsule", "remove", **record)
+
+
 def _capsule_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     try:
-        capsules = capsule_build.list_capsules(ctx["data"])
+        capsules, invalid = capsule_build.scan_capsules(ctx["data"])
     except capsule_build.CapsuleError as error:
         return _capsule_failure("list", error)
-    return success("capsule", "list", capsules=capsules, count=len(capsules))
+    visible = []
+    invalid_visible = []
+    from .capsules import provenance
+
+    for row in capsules:
+        capsule_id = str(row.get("capsule_id") or "")
+        owner = _capsule_owner(ctx, capsule_id)
+        if _visible_owner(owner, ctx):
+            item = {**row, "created_by": owner, "owner": owner}
+            delegation = provenance.load_delegation(ctx["data"], "capsule", capsule_id)
+            if delegation:
+                item["delegation"] = delegation
+            visible.append(item)
+    for row in invalid:
+        declared = _owner_value(row.get("created_by"), ctx)
+        if not _visible_owner(declared, ctx):
+            continue
+        item = {
+            key: row.get(key)
+            for key in ("capsule_id", "path", "status", "code", "message")
+        }
+        item["created_by"] = declared
+        item["owner"] = declared
+        invalid_visible.append(item)
+    return success(
+        "capsule",
+        "list",
+        capsules=visible,
+        count=len(visible),
+        invalid_capsules=invalid_visible,
+        invalid_count=len(invalid_visible),
+    )
 
 
 # -- run ------------------------------------------------------------------
 
 
-def _run(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
-    capsule_id = _text(payload.get("capsule_id"), "plan.capsule_id")
-    execute = payload.get("execute", False)
+def _run_failure(kind: str, error: Any, *, capsule_id: str = "", run_id: str = "") -> dict:
+    detail: dict[str, Any] = {}
+    if capsule_id:
+        detail["capsule_id"] = capsule_id
+    if run_id:
+        detail["run_id"] = run_id
+    if getattr(error, "detail", None):
+        detail["detail"] = dict(error.detail)
+    return failure("run", kind, error.code, error.message, **detail)
+
+
+def _run_execute_flag(payload: Mapping[str, Any], *, default: bool) -> bool:
+    execute = payload.get("execute", default)
     if not isinstance(execute, bool):
         raise _Invalid("invalid_plan", "plan.execute must be a boolean")
+    return execute
+
+
+def _run(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
+    capsule_id = _text(payload.get("capsule") or payload.get("capsule_id"), "plan.capsule_id")
+    owner = _capsule_owner(ctx, capsule_id)
+    if owner is not None and not _visible_owner(owner, ctx):
+        return failure("run", "run", "forbidden", "capsule belongs to another account", capsule_id=capsule_id)
+    requested_plan = payload.get("asset_plan")
+    if isinstance(requested_plan, str) and requested_plan.strip():
+        plan_owner = _asset_plan_owner(ctx, requested_plan.strip())
+        if plan_owner is not None and not _visible_owner(plan_owner, ctx):
+            return failure("run", "run", "forbidden", "asset plan belongs to another account")
+    if capsule_id.startswith(capsule_build.CAPSULE_ID_PREFIX):
+        if not _run_execute_flag(payload, default=True):
+            raise _Invalid("invalid_plan", "cap1 capsule runs execute synchronously; plan.execute must be true")
+        asset_plan = payload.get("asset_plan")
+        if asset_plan is not None and (not isinstance(asset_plan, str) or not asset_plan.strip()):
+            raise _Invalid("invalid_plan", "plan.asset_plan must be a non-empty string")
+        target = _text(payload.get("target", "local"), "plan.target")
+        compute_node = payload.get("compute_node")
+        if compute_node is not None and not isinstance(compute_node, str):
+            raise _Invalid("invalid_plan", "plan.compute_node must be a string")
+        from . import run_service
+
+        try:
+            record = run_service.start(
+                ctx["data"], capsule_id,
+                asset_plan=asset_plan.strip() if asset_plan else None,
+                target=target, actor=ctx["account"] or "unknown",
+                compute_node=compute_node,
+            )
+        except run_service.RunError as error:
+            return _run_failure("run", error, capsule_id=capsule_id)
+        return success(
+            "run", "run", capsule_id=capsule_id,
+            run_id=str(record.get("run_id") or ""),
+            run_status=str(record.get("status") or ""), executed=True,
+        )
+    execute = _run_execute_flag(payload, default=False)
     store = ctx["data"] / "capsules"
     service = CapsuleService(store, application=None, library_check=_library_check(ctx))
     try:
@@ -797,11 +1237,48 @@ def _run(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
 
 
 def _run_resume(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
-    capsule_id = _text(payload.get("capsule") or payload.get("capsule_id"), "plan.capsule")
     run_id = _text(payload.get("run") or payload.get("run_id"), "plan.run")
-    execute = payload.get("execute", True)
-    if not isinstance(execute, bool):
-        raise _Invalid("invalid_plan", "plan.execute must be a boolean")
+    requested_capsule = payload.get("capsule") or payload.get("capsule_id")
+    capsule_id = _text(requested_capsule, "plan.capsule") if requested_capsule else ""
+    if not capsule_id or capsule_id.startswith(capsule_build.CAPSULE_ID_PREFIX):
+        if not _run_execute_flag(payload, default=True):
+            raise _Invalid("invalid_plan", "cap1 capsule resumes execute synchronously; plan.execute must be true")
+        # Validate a caller-supplied capsule before looking up a run. A
+        # cross-account run id must not reveal whether that run exists.
+        if capsule_id:
+            owner = _capsule_owner(ctx, capsule_id)
+            if owner is not None and not _visible_owner(owner, ctx):
+                return failure(
+                    "run", "resume", "forbidden", "capsule belongs to another account",
+                    capsule_id=capsule_id,
+                )
+        from . import run_service
+
+        try:
+            current = run_service.status(ctx["data"], run_id)
+        except run_service.RunError as error:
+            return _run_failure("resume", error, capsule_id=capsule_id, run_id=run_id)
+        actual_capsule_id = str(current.get("capsule_id") or "")
+        if capsule_id and capsule_id != actual_capsule_id:
+            raise _Invalid("invalid_plan", "plan.capsule does not match the run record")
+        owner = _capsule_owner(ctx, actual_capsule_id)
+        if owner is not None and not _visible_owner(owner, ctx):
+            return failure(
+                "run", "resume", "forbidden", "capsule belongs to another account",
+                capsule_id=actual_capsule_id,
+            )
+        try:
+            record = run_service.resume(ctx["data"], run_id)
+        except run_service.RunError as error:
+            return _run_failure("resume", error, capsule_id=actual_capsule_id, run_id=run_id)
+        return success(
+            "run", "resume", capsule_id=actual_capsule_id, run_id=run_id,
+            run_status=str(record.get("status") or ""), executed=True, resumed=True,
+        )
+    owner = _capsule_owner(ctx, capsule_id)
+    if owner is not None and not _visible_owner(owner, ctx):
+        return failure("run", "resume", "forbidden", "capsule belongs to another account", capsule_id=capsule_id)
+    execute = _run_execute_flag(payload, default=True)
     store = ctx["data"] / "capsules"
     service = CapsuleService(store, application=None, library_check=_library_check(ctx))
     try:
@@ -1121,6 +1598,65 @@ def _env_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     )
 
 
+def _env_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
+    """Validate an environment lock and derive its deterministic plan.
+
+    This command does not install or probe an interpreter.  It proves that the
+    supplied lock is internally consistent and returns a digest-bound plan.
+    ``save`` persists that plan under the root data directory for later use.
+    """
+    from .assets.canonical import canonical_bytes
+    from .assets.errors import AssetError
+    from .assets.lock import validate_lock
+
+    save = payload.get("save", False)
+    if not isinstance(save, bool):
+        raise _Invalid("invalid_plan", "plan.save must be a boolean")
+    control = ("save", "module", "kind", "version", "plan_type", "action")
+    lock = {key: value for key, value in payload.items() if key not in control}
+    try:
+        validate_lock(lock)
+    except AssetError as error:
+        return failure("env", "resolve", error.code, error.message)
+
+    plan = {
+        "schema": "environment-plan/1",
+        "lock_id": lock["lock_id"],
+        "fingerprint": lock.get("fingerprint"),
+        "interpreter": dict(lock["interpreter"]),
+        "dependencies": [dict(item) for item in lock["dependencies"]],
+        "resources": [dict(item) for item in lock["resources"]],
+        "platforms": list(lock.get("platforms") or []),
+    }
+    encoded = canonical_bytes(plan)
+    plan["plan_id"] = hashlib.sha256(encoded).hexdigest()
+    path = None
+    if save:
+        directory = Path(ctx["data"]) / "environment-plans"
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            destination = directory / (plan["plan_id"] + ".json")
+            temporary = directory / ("." + plan["plan_id"] + "." + uuid.uuid4().hex + ".tmp")
+            temporary.write_bytes(canonical_bytes(plan) + b"\n")
+            os.replace(temporary, destination)
+            path = destination
+        except OSError as error:
+            return failure("env", "resolve", "io_error", str(error))
+    result = success(
+        "env",
+        "resolve",
+        plan=plan,
+        plan_id=plan["plan_id"],
+        lock_id=lock["lock_id"],
+        fingerprint=lock.get("fingerprint"),
+        validated=True,
+        installed=False,
+    )
+    if path is not None:
+        result["plan_path"] = str(path)
+    return result
+
+
 # -- slot-pack ------------------------------------------------------------
 
 
@@ -1168,6 +1704,8 @@ _HANDLERS: dict[tuple[str, str], Callable[[Mapping[str, Any], Mapping[str, Any]]
     ("library-installer", "uninstall"): _library_uninstall,
     ("asset", "status"): _asset_status,
     ("asset", "list"): _asset_list,
+    ("asset", "add"): _asset_add,
+    ("asset", "remove"): _asset_remove,
     ("asset", "resolve"): _asset_resolve,
     ("graph", "save"): _graph_save,
     ("graph", "delete"): _graph_delete,
@@ -1177,10 +1715,12 @@ _HANDLERS: dict[tuple[str, str], Callable[[Mapping[str, Any], Mapping[str, Any]]
     ("capsule", "import"): _capsule_import,
     ("capsule", "export"): _capsule_export,
     ("capsule", "verify"): _capsule_verify,
+    ("capsule", "remove"): _capsule_remove,
     ("capsule", "list"): _capsule_list,
     ("run", "run"): _run,
     ("run", "resume"): _run_resume,
     ("env", "status"): _env_status,
+    ("env", "resolve"): _env_resolve,
     ("slot-build", "build"): _slot_pack,
 }
 
@@ -1200,11 +1740,17 @@ def handle(plan: Any, ctx: Mapping[str, Any]) -> dict:
         "root": root,
         "data": data,
         "account": account,
+        "role": str(ctx.get("role") or ""),
         "version": str(ctx.get("version") or ""),
     }
     try:
         payload, envelope = _payload_of(plan)
         module, kind = _target(payload, ctx, envelope)
+        if module in NOT_IMPLEMENTED:
+            return failure(
+                module, kind, "not_implemented",
+                module + " is not implemented in 1.0.0; the plan was not executed",
+            )
         if module not in MODULE_INDEX:
             from .module_runtime import ModuleRuntimeError, run_external
             try:
@@ -1214,11 +1760,6 @@ def handle(plan: Any, ctx: Mapping[str, Any]) -> dict:
                     module, kind, "unknown_plan", "unknown module: " + (module or "<empty>")
                 )
             return {"status": "succeeded", "module": module, "kind": kind, "result": detail}
-        if module in NOT_IMPLEMENTED:
-            return failure(
-                module, kind, "not_implemented",
-                module + " is not implemented in 0.0.0; the plan was not executed",
-            )
         handler = _HANDLERS.get((module, kind))
         if handler is None:
             from .module_runtime import ModuleRuntimeError, run_external

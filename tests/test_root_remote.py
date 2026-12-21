@@ -234,7 +234,7 @@ def test_offline_channels_are_stored_but_unsupported(tmp_path):
     assert [item["name"] for item in listed.json()["profiles"]] == ["h", "v"]
 
 
-def test_remote_cli_add_show_list_remove(tmp_path):
+def test_remote_cli_add_show_list_remove(tmp_path, monkeypatch):
     client, server, _server_password = make_pair(tmp_path)
     command = loopback_exec(server)
 
@@ -258,9 +258,15 @@ def test_remote_cli_add_show_list_remove(tmp_path):
     profile = added.json()
     assert profile["root_id"] == adapter_for(server).local_root_id()
 
+    def forbidden_rpc(*_args, **_kwargs):
+        raise AssertionError("remote show must read the local profile only; no remote RPC")
+
+    monkeypatch.setattr(RemoteAdapter, "execute_named", forbidden_rpc)
     shown = invoke(client, ["--json", "remote", "show", "b"])
     assert shown.code == 0, shown.err
-    assert shown.json()["channel"] == "loopback"
+    view = shown.json()
+    assert view["channel"] == "loopback"
+    assert not ({"inventory", "slots", "libraries", "assets", "asset_plans", "capsules", "graphs"} & view.keys())
 
     listed = invoke(client, ["--json", "remote", "list"])
     assert listed.code == 0, listed.err
@@ -379,25 +385,44 @@ def test_remote_exec_protocol_root_info(tmp_path):
     assert unknown.returncode == 0
     missing = json.loads(unknown.stdout)
     assert missing["ok"] is False
-    assert missing["error"]["code"] == "remote_unknown_method"
+    assert missing["error"]["code"] == "remote_method_forbidden"
+
+
+def test_remote_transport_is_run_only(tmp_path):
+    """The cross-root transport never exposes management or reads.
+
+    Dispatch rejects these methods before authentication or any handler can
+    run, so neither root admin nor root owner status on the receiving root can
+    turn remote execution into remote administration.
+    """
+    server = tmp_path / "b"
+    bootstrap(server)
+    forbidden = [
+        "root.inventory", "library.install", "library.uninstall",
+        "slot.install", "slot.uninstall", "capsule.build", "capsule.remove",
+        "capsule.list", "capsule.document", "graph.list", "graph.show",
+        "asset.plan.list", "asset.plan.save", "asset.plan.delete",
+        "asset.deploy_plan", "library.deploy_assets", "file.list",
+        "mailbox.put", "receipt.get",
+    ]
+    for method in forbidden:
+        completed = __remote_exec__(server, {"method": method, "params": {}})
+        answer = json.loads(completed.stdout)
+        assert answer["ok"] is False, method
+        assert answer["error"]["code"] == "remote_method_forbidden", method
+        assert "only accepts capsule run requests" in answer["error"]["message"]
 
 
 # -- mailbox put -------------------------------------------------------
 
 
-def test_mailbox_put_remote_is_recorded_and_executed(tmp_path):
+def test_mailbox_put_remote_is_forbidden_without_inbox_side_effects(tmp_path):
     client, server, server_password = make_pair(tmp_path)
     adapter_for(client).add(
         "b", "loopback", exec=loopback_exec(server), account="admin"
     )
     signed_in = remote_login(client, "b", server_password)
     assert signed_in.code == 0, signed_in.err
-    stored = json.loads(
-        (client / "data" / "root" / "remotes" / "b.json").read_text(encoding="utf-8")
-    )
-    assert stored["session_token"].startswith("rses1_")
-    assert stored["session_expires_at"]
-    client_id = adapter_for(client).local_root_id()
 
     plan = write_plan(tmp_path)
     put = invoke(
@@ -405,51 +430,32 @@ def test_mailbox_put_remote_is_recorded_and_executed(tmp_path):
         ["--json", "mailbox", "put", "--module", "graph", "--version", "1",
          "--file", str(plan), "--kind", "graph", "--remote", "b"],
     )
-    assert put.code == 0, put.err
-    summary = put.json()
-    plan_id = summary["plan_id"]
-    assert summary["remote"] == "b"
-    assert summary["actor"]["account"] == "admin"
-
-    inbox = Mailbox(server / "data").list("graph", "1", "inbox")
-    assert [item["plan_id"] for item in inbox] == [plan_id]
-    assert inbox[0]["origin"]["root_id"] == client_id
-    assert inbox[0]["origin"]["account"] == "admin"
-    assert inbox[0]["origin"]["remote"] == "b"
-    assert inbox[0]["origin"]["channel"] == "remote"
-
-    loop = RootLoop(server, interval=0.01)
-    assert loop.run_once() == 1
-    receipt = receipt_for(Mailbox(server / "data"), plan_id)
-    assert receipt["status"] == "ok"
-    assert receipt["detail"]["status"] == "succeeded"
-    assert sorted((server / "data" / "graphs" / "g1").glob("*.json"))
+    assert put.code == root_cli.EXIT_AUTH, (put.out, put.err)
+    error = json.loads(put.err)["error"]
+    assert error["code"] == "remote_method_forbidden"
+    assert error["details"] == {"method": "mailbox.put"}
+    assert "only accepts capsule run requests" in error["message"]
+    assert Mailbox(server / "data").list("graph", "1", "inbox") == []
+    assert not list((server / "data" / "graphs" / "g1").glob("*"))
 
 
-def test_receipt_get_and_module_list_over_the_channel(tmp_path):
+def test_remote_receipt_and_module_queries_are_denied_at_the_transport(tmp_path):
     client, server, _server_password = make_pair(tmp_path)
     adapter = adapter_for(client)
     adapter.add("b", "loopback", exec=loopback_exec(server), account="admin")
-    client_id = adapter.local_root_id()
 
-    modules = adapter.execute_named("b", "module.list", {})
-    assert "graph" in json.dumps(modules)
-
-    mailbox = Mailbox(server / "data")
-    submit_with_origin(mailbox, client_id, "plan-channel")
-    assert RootLoop(server, interval=0.01).run_once() == 1
-
-    receipt = adapter.execute_named("b", "receipt.get", {"plan_id": "plan-channel"})
-    assert receipt["plan_id"] == "plan-channel"
-    assert receipt["status"] == "ok"
-
-    with pytest.raises(RemoteError) as caught:
-        adapter.execute_named("b", "receipt.get", {"plan_id": "no-such-plan"})
-    assert caught.value.code == "receipt_unknown"
-    assert caught.value.exit_code == 4
+    for method, params in (
+        ("module.list", {}),
+        ("receipt.get", {"plan_id": "plan-channel"}),
+    ):
+        with pytest.raises(RemoteError) as caught:
+            adapter.execute_named("b", method, params)
+        assert caught.value.code == "remote_method_forbidden", method
+        assert caught.value.details == {"method": method}
+        assert "only accepts capsule run requests" in caught.value.message
 
 
-def test_remote_mailbox_put_without_a_remote_session_is_rejected(tmp_path):
+def test_remote_mailbox_put_is_denied_before_remote_session_validation(tmp_path):
     client, server, _server_password = make_pair(tmp_path)
     adapter_for(client).add(
         "b", "loopback", exec=loopback_exec(server), account="admin"
@@ -465,7 +471,8 @@ def test_remote_mailbox_put_without_a_remote_session_is_rejected(tmp_path):
             },
             "payload": {"plan": {"nodes": [], "edges": []}},
         })
-    assert caught.value.code == "remote_session_invalid"
+    assert caught.value.code == "remote_method_forbidden"
+    assert caught.value.details == {"method": "mailbox.put"}
     assert caught.value.exit_code == 3, caught.value
     assert Mailbox(server / "data").list("graph", "1", "inbox") == []
 
@@ -486,3 +493,511 @@ def test_remote_mailbox_put_requires_local_login(tmp_path):
     assert Mailbox(server / "data").list("graph", "1", "inbox") == []
 
 
+
+
+def test_ssh_transport_uses_the_remote_roots_own_launcher():
+    from operon.root_remote import _ssh_remote_command
+
+    command = _ssh_remote_command({"remote_root": "/public/home/lihj/Operon"})
+    parts = shlex.split(command)
+    assert parts[:2] == ["bash", "-lc"]
+    assert parts[2] == (
+        "exec /public/home/lihj/Operon/bin/operon "
+        "--root /public/home/lihj/Operon __remote-exec"
+    )
+
+    spaced = _ssh_remote_command({"remote_root": "/opt/Operon Root/"})
+    assert shlex.split(spaced)[2] == (
+        "exec '/opt/Operon Root/bin/operon' "
+        "--root '/opt/Operon Root' __remote-exec"
+    )
+
+
+# -- per-local-account remote sign-ins -----------------------------------
+
+
+def test_remote_saved_signins_are_isolated_by_local_actor(tmp_path):
+    from operon.accounts import Accounts
+
+    client = make_client(tmp_path)
+    server = tmp_path / "b"
+    server_password = bootstrap(server)
+    local_accounts = Accounts(client / "data", client / "secrets")
+    local_accounts.create("analyst80", "agent", password="analyst-pass-1")
+    server_accounts = Accounts(server / "data", server / "secrets")
+    server_accounts.create("analyst80", "agent", password="analyst-pass-1")
+
+    owner_adapter = RemoteAdapter(client, client / "data", actor="admin")
+    owner_adapter.add(
+        "b", "loopback", exec=loopback_exec(server), account="admin"
+    )
+    signed = owner_adapter.login("b", server_password)
+    assert signed["account"] == "admin"
+    assert signed["accounts"] == ["admin"]
+    owner_view = owner_adapter.get("b")
+    owner_token = owner_view["session_token"]
+    assert owner_view["account"] == "admin"
+    assert set(owner_view["accounts"]) == {"admin"}
+    assert owner_token.startswith("rses1_")
+
+    raw = json.loads(
+        (client / "data" / "root" / "remotes" / "b.json").read_text(encoding="utf-8")
+    )
+    assert set(raw["actor_sessions"]) == {"admin"}
+    assert raw["actor_sessions"]["admin"]["accounts"]["admin"][
+        "session_token"
+    ] == owner_token
+    assert raw["session_token"] == ""
+    assert raw["session_expires_at"] == ""
+
+    analyst_adapter = RemoteAdapter(client, client / "data", actor="analyst80")
+    analyst_view = analyst_adapter.get("b")
+    assert analyst_view["account"] == ""
+    assert analyst_view["accounts"] == {}
+    assert analyst_view["session_token"] == ""
+    assert analyst_view["session_expires_at"] == ""
+    assert analyst_adapter.list()[0]["session_token"] == ""
+    with pytest.raises(RemoteError) as caught:
+        analyst_adapter.execute_named("b", "root.inventory", {})
+    assert caught.value.code == "remote_method_forbidden"
+    assert caught.value.details == {"method": "root.inventory"}
+    with pytest.raises(RemoteError) as caught:
+        analyst_adapter.use_account("b", "admin")
+    assert caught.value.code == "remote_account_not_signed_in"
+
+    analyst_signed = analyst_adapter.login(
+        "b", "analyst-pass-1", username="analyst80"
+    )
+    assert analyst_signed["account"] == "analyst80"
+    assert analyst_signed["accounts"] == ["analyst80"]
+    analyst_view = analyst_adapter.get("b")
+    assert analyst_view["account"] == "analyst80"
+    assert set(analyst_view["accounts"]) == {"analyst80"}
+    assert analyst_view["session_token"].startswith("rses1_")
+    assert analyst_view["session_token"] != owner_token
+
+    # Signing in as another local account did not change the owner's bucket.
+    assert owner_adapter.get("b")["session_token"] == owner_token
+    assert owner_adapter.get("b")["account"] == "admin"
+    for signed_adapter in (owner_adapter, analyst_adapter):
+        with pytest.raises(RemoteError) as caught:
+            signed_adapter.execute_named("b", "root.inventory", {})
+        assert caught.value.code == "remote_method_forbidden"
+        assert caught.value.details == {"method": "root.inventory"}
+
+    # Logging out locally drops the actor and the scoped view together.
+    assert invoke(client, ["logout"]).code == 0
+    assert analyst_adapter.get("b")["session_token"].startswith("rses1_")
+    anonymous = RemoteAdapter(client, client / "data", actor="")
+    assert anonymous.get("b")["account"] == ""
+    assert anonymous.get("b")["session_token"] == ""
+    assert anonymous.get("b")["accounts"] == {}
+    with pytest.raises(RemoteError) as caught:
+        anonymous.use_account("b", "analyst80")
+    assert caught.value.code == "remote_account_not_signed_in"
+
+
+
+def test_agent_can_sign_in_and_use_remote_without_admin_privileges(tmp_path):
+    """Ordinary local actors can sign in to their own remote session bucket.
+
+    build89 regression: the catalog allowed agents to build/run remote capsules
+    but omitted them from remote.login/remote.use.  This exercises the real CLI
+    role gate with a loopback peer, then proves the actor bucket is isolated
+    from the owner's and that admin-only profile operations stay forbidden.
+    """
+
+    from operon.accounts import Accounts
+
+    client = make_client(tmp_path)
+    server = tmp_path / "b"
+    server_password = bootstrap(server)
+    local_accounts = Accounts(client / "data", client / "secrets")
+    local_accounts.create("poolanalyst81", "agent", password="analyst-pass-81")
+    server_accounts = Accounts(server / "data", server / "secrets")
+    server_accounts.create("poolanalyst81", "agent", password="analyst-pass-81")
+
+    # The owner added the shared profile and has an owner peer session.
+    owner_adapter = RemoteAdapter(client, client / "data", actor="admin")
+    owner_adapter.add("b", "loopback", exec=loopback_exec(server), account="admin")
+    assert owner_adapter.login("b", server_password)["account"] == "admin"
+    owner_token = owner_adapter.get("b")["session_token"]
+
+    assert invoke(client, ["logout"]).code == 0
+    agent_login = login(client, "analyst-pass-81", user="poolanalyst81")
+    assert agent_login.code == 0, agent_login.err
+
+    profile_path = client / "data" / "root" / "remotes" / "b.json"
+    before_ops = profile_path.read_bytes()
+
+    # Before build89 this was rejected by _authorize_command with "forbidden".
+    signed = invoke(
+        client,
+        ["remote", "login", "b", "--username", "poolanalyst81", "--password-stdin"],
+        stdin_text="analyst-pass-81\n",
+    )
+    assert signed.code == 0, signed.err
+
+    shown = invoke(client, ["--json", "remote", "show", "b"])
+    assert shown.code == 0, shown.err
+    view = json.loads(shown.out)
+    assert view["account"] == "poolanalyst81"
+    assert set(view["accounts"]) == {"poolanalyst81"}
+    assert view["session_token"].startswith("rses1_")
+    assert view["session_token"] != owner_token
+
+    raw = json.loads(profile_path.read_text(encoding="utf-8"))
+    assert raw["actor_sessions"]["poolanalyst81"]["account"] == "poolanalyst81"
+    assert raw["actor_sessions"]["poolanalyst81"]["accounts"]["poolanalyst81"][
+        "session_token"
+    ] == view["session_token"]
+    # The owner's bucket and active peer account were not touched.
+    assert raw["actor_sessions"]["admin"]["account"] == "admin"
+    assert raw["actor_sessions"]["admin"]["accounts"]["admin"]["session_token"] == owner_token
+    assert raw["session_token"] == ""
+
+    before_inventory = profile_path.read_bytes()
+    inventory = invoke(client, ["--json", "remote", "inventory", "b"])
+    assert inventory.code == root_cli.EXIT_USAGE, (inventory.out, inventory.err)
+    inventory_error = json.loads(inventory.err)["error"]
+    assert inventory_error["code"] == "remote_management_removed"
+    assert inventory_error["details"]["command"] == "remote.inventory"
+    assert inventory_error["details"]["allowed"] == sorted(root_cli._ALLOWED_REMOTE_COMMANDS)
+    assert profile_path.read_bytes() == before_inventory
+
+    # `remote.use` is also allowed for an agent, but only within its own bucket.
+    second = invoke(
+        client,
+        ["remote", "login", "b", "--username", "admin", "--password-stdin"],
+        stdin_text=server_password + "\n",
+    )
+    assert second.code == 0, second.err
+    switched = invoke(client, ["remote", "use", "b", "--account", "poolanalyst81"])
+    assert switched.code == 0, switched.err
+    assert json.loads(invoke(client, ["--json", "remote", "show", "b"]).out)[
+        "account"
+    ] == "poolanalyst81"
+    raw = json.loads(profile_path.read_text(encoding="utf-8"))
+    assert raw["actor_sessions"]["poolanalyst81"]["account"] == "poolanalyst81"
+    assert raw["actor_sessions"]["admin"]["account"] == "admin"
+    assert raw["actor_sessions"]["admin"]["accounts"]["admin"]["session_token"] == owner_token
+
+    # Admin-only profile operations remain denied to the ordinary account.
+    remotes_dir = profile_path.parent
+    before_names = sorted(p.name for p in remotes_dir.glob("*.json"))
+    for argv in (
+        ["remote", "add", "--name", "evil", "--channel", "loopback"],
+        ["remote", "connect", "b"],
+        ["remote", "remove", "b"],
+    ):
+        denied = invoke(client, argv)
+        assert denied.code == root_cli.EXIT_AUTH, (argv, denied.code, denied.err)
+        assert "forbidden" in denied.err, (argv, denied.err)
+    assert sorted(p.name for p in remotes_dir.glob("*.json")) == before_names
+    assert raw == json.loads(profile_path.read_text(encoding="utf-8"))
+    removed = invoke(
+        client,
+        ["--json", "remote", "install", "b", "--kind", "library", "--file", str(tmp_path / "missing.whl")],
+    )
+    assert removed.code == root_cli.EXIT_USAGE, (removed.out, removed.err)
+    removed_error = json.loads(removed.err)["error"]
+    assert removed_error["code"] == "remote_management_removed"
+    assert removed_error["details"]["command"] == "remote.install"
+
+    # Successful sign-ins and switches still seal normal receipts attributed
+    # to the agent; refused calls stay failed receipts and authorization audits.
+    from operon.receipts import ReceiptStore
+
+    receipt_docs = ReceiptStore(client / "data").list()
+    logins = [
+        row for row in receipt_docs
+        if row.get("command") == "remote.login" and row.get("state") == "succeeded"
+    ]
+    assert logins
+    assert all((row.get("executor") or {}).get("account") == "poolanalyst81" for row in logins)
+    assert any(
+        row.get("command") == "remote.use" and row.get("state") == "succeeded"
+        and (row.get("executor") or {}).get("account") == "poolanalyst81"
+        for row in receipt_docs
+    )
+    denied_commands = {"remote.add", "remote.connect", "remote.remove"}
+    denied_docs = [row for row in receipt_docs if row.get("command") in denied_commands]
+    assert len(denied_docs) == len(denied_commands)
+    assert all(row.get("state") == "failed" for row in denied_docs)
+
+    audit_lines = [
+        json.loads(line)
+        for line in (client / "data" / "audit" / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    denials = [entry for entry in audit_lines if entry.get("event") == "authorization-denied"]
+    assert len(denials) == len(denied_commands)
+    assert {entry.get("details", {}).get("capability") for entry in denials} == denied_commands
+    assert all(entry.get("account") == "poolanalyst81" for entry in denials)
+    assert before_ops != b""
+
+def _targets_graph():
+    return {
+        "graph_id": "demo",
+        "name": "Demo graph",
+        "nodes": [
+            {
+                "id": "only",
+                "operator": {
+                    "library": {"name": "demo", "version": "1.0.0"},
+                    "operator": "demo.only",
+                },
+                "params": {},
+            }
+        ],
+        "edges": [],
+    }
+
+
+def _target_declaration():
+    return {
+        "title": "stub operator",
+        "entry": "demo.operators",
+        "params_schema": {"type": "object", "properties": {}},
+        "outputs": [{"name": "result", "media_type": "application/json"}],
+        "artifacts": [],
+        "runtime": {"slot": {"name": "python", "protocol": 1}},
+    }
+
+
+def _target_resolver(name, version, operator):
+    if (name, version, operator) == ("demo", "1.0.0", "demo.only"):
+        return _target_declaration()
+    return None
+
+
+def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from operon.accounts import Accounts
+    from operon.capsules import build as capsule_build
+    from operon.graphs import store as graph_store
+    from src.web.v0 import create_app
+
+    client = tmp_path / "a"
+    admin_password = bootstrap(client)
+    server = tmp_path / "b"
+    server_password = bootstrap(server)
+    local_accounts = Accounts(client / "data", client / "secrets")
+    local_accounts.create("analyst80", "agent", password="analyst-pass-1")
+    server_accounts = Accounts(server / "data", server / "secrets")
+    server_accounts.create("analyst80", "agent", password="analyst-pass-1")
+
+    graph_store.save_graph(server / "data", _targets_graph(), created_by="admin")
+    built = capsule_build.build_capsule(
+        server / "data",
+        "demo",
+        created_by="admin",
+        resolver=_target_resolver,
+        created_at="2026-01-01T00:00:00Z",
+    )
+    owner_capsule = built["capsule_id"]
+
+    adapter = RemoteAdapter(client, client / "data", actor="admin")
+    adapter.add("lima80", "loopback", exec=loopback_exec(server), account="admin")
+    assert adapter.login("lima80", server_password)["account"] == "admin"
+    # No CLI session is saved here: /api/execute must bind through its bearer token.
+
+    with TestClient(create_app(client)) as web:
+        def web_headers(account, password):
+            response = web.post(
+                "/api/auth/login",
+                json={"account": account, "password": password},
+            )
+            assert response.status_code == 200, response.text
+            return {"Authorization": "Bearer " + response.json()["token"]}
+
+        owner = web_headers("admin", admin_password)
+        analyst = web_headers("analyst80", "analyst-pass-1")
+
+        owner_response = web.post(
+            "/api/execute", headers=owner, json={"command": "root.targets", "args": {}}
+        )
+        assert owner_response.status_code == 200, owner_response.text
+        owner_body = owner_response.json()
+        assert owner_body["ok"] is True, owner_body
+        owner_row = next(
+            row for row in owner_body["result"]["targets"] if row.get("name") == "lima80"
+        )
+        assert owner_row["ok"] is True, owner_row
+        assert owner_row["admin"] is False
+        assert owner_row["account"] == "admin"
+        assert owner_row["logged_in"] is True
+        assert "capsules" not in owner_row
+        assert "libraries" not in owner_row
+        assert "slots" not in owner_row
+        assert "compute_nodes" not in owner_row
+
+        analyst_response = web.post(
+            "/api/execute", headers=analyst, json={"command": "root.targets", "args": {}}
+        )
+        assert analyst_response.status_code == 200, analyst_response.text
+        analyst_body = analyst_response.json()
+        assert analyst_body["ok"] is True, analyst_body
+        analyst_row = next(
+            row
+            for row in analyst_body["result"]["targets"]
+            if row.get("name") == "lima80"
+        )
+        assert analyst_row["admin"] is False
+        assert analyst_row["logged_in"] is False
+        assert analyst_row["account"] == ""
+        assert "capsules" not in analyst_row
+        assert "libraries" not in analyst_row
+        assert "slots" not in analyst_row
+        assert "compute_nodes" not in analyst_row
+
+        # Remote asset-plan administration is gone from Studio.  The old
+        # owner path now sees the same server-side denial as everyone else.
+        for headers in (owner, analyst):
+            denied = web.get(
+                "/api/asset-plans", params={"target": "lima80"}, headers=headers
+            )
+            assert denied.status_code == 403, denied.text
+            assert denied.json()["error"]["code"] == "permission_denied"
+        with pytest.raises(RemoteError) as caught:
+            adapter.execute_named("lima80", "asset.plan.list", {})
+        assert caught.value.code == "remote_method_forbidden"
+        assert caught.value.details == {"method": "asset.plan.list"}
+        assert capsule_build.load_capsule(server / "data", owner_capsule)["capsule_id"] == owner_capsule
+
+
+
+def test_remote_capsule_management_is_forbidden_without_side_effects(tmp_path):
+    from operon.capsules import build as capsule_build
+    from operon.graphs import store as graph_store
+
+    client, server, server_password = make_pair(tmp_path)
+    graph_store.save_graph(server / "data", _targets_graph(), created_by="admin")
+    built = capsule_build.build_capsule(
+        server / "data",
+        "demo",
+        created_by="admin",
+        resolver=_target_resolver,
+        created_at="2026-01-01T00:00:00Z",
+    )
+    capsule_id = built["capsule_id"]
+    adapter = RemoteAdapter(client, client / "data", actor="admin")
+    adapter.add("b", "loopback", exec=loopback_exec(server), account="admin")
+    assert adapter.login("b", server_password)["account"] == "admin"
+
+    before = sorted(p.name for p in capsule_build.capsules_root(server / "data").glob("*.json"))
+    for method, params in (
+        ("capsule.build", {"graph": _targets_graph()}),
+        ("capsule.list", {}),
+        ("capsule.document", {"capsule_id": capsule_id}),
+        ("capsule.remove", {"capsule_id": capsule_id}),
+    ):
+        with pytest.raises(RemoteError) as caught:
+            adapter.execute_named("b", method, params)
+        assert caught.value.code == "remote_method_forbidden", method
+        assert caught.value.details == {"method": method}
+
+    # The transport denial happened before any capsule handler could write the
+    # target pool or pull a copy into the initiator's local pool.
+    assert sorted(p.name for p in capsule_build.capsules_root(server / "data").glob("*.json")) == before
+    assert capsule_build.load_capsule(server / "data", capsule_id)["capsule_id"] == capsule_id
+    assert capsule_build.list_capsules(client / "data") == []
+
+
+def test_remote_cli_remove_capsule_is_removed_and_keeps_server_capsule(tmp_path):
+    from operon.capsules import build as capsule_build
+    from operon.graphs import store as graph_store
+
+    client, server, server_password = make_pair(tmp_path)
+    graph_store.save_graph(server / "data", _targets_graph(), created_by="admin")
+    built = capsule_build.build_capsule(
+        server / "data",
+        "demo",
+        created_by="admin",
+        resolver=_target_resolver,
+        created_at="2026-01-01T00:00:00Z",
+    )
+    capsule_id = built["capsule_id"]
+    adapter = RemoteAdapter(client, client / "data", actor="admin")
+    adapter.add("b", "loopback", exec=loopback_exec(server), account="admin")
+    assert adapter.login("b", server_password)["account"] == "admin"
+    capsule_file = capsule_build.capsules_root(server / "data") / (capsule_id + ".json")
+    assert capsule_file.exists()
+
+    result = invoke(
+        client,
+        ["--json", "remote", "remove-capsule", "b", "--capsule", capsule_id],
+    )
+    assert result.code == root_cli.EXIT_USAGE, (result.out, result.err)
+    error = json.loads(result.err)["error"]
+    assert error["code"] == "remote_management_removed"
+    assert error["details"]["command"] == "remote.remove-capsule"
+
+    # The removed CLI command leaves the peer capsule (and its index entry)
+    # exactly where it was; repeating it is still rejected before dispatch.
+    assert capsule_file.exists()
+    assert capsule_build.load_capsule(server / "data", capsule_id)["capsule_id"] == capsule_id
+    again = invoke(client, ["--json", "remote", "remove-capsule", "b", "--capsule", capsule_id])
+    assert again.code == root_cli.EXIT_USAGE
+    assert json.loads(again.err)["error"]["code"] == "remote_management_removed"
+    assert capsule_file.exists()
+
+
+def test_remote_command_catalog_is_run_only():
+    """The shipped catalog, not just argparse, exposes only the run-only surface."""
+    from operon.command_catalog import load_commands
+
+    commands = load_commands()
+    remote = {command.id for command in commands if command.id.startswith("remote.")}
+    assert remote == {
+        "remote.add",
+        "remote.connect",
+        "remote.list",
+        "remote.login",
+        "remote.remove",
+        "remote.run",
+        "remote.show",
+        "remote.use",
+    }
+    for retired in (
+        "remote.build-capsule",
+        "remote.deploy-assets",
+        "remote.deploy-plan",
+        "remote.install",
+        "remote.inventory",
+        "remote.remove-capsule",
+        "remote.uninstall-library",
+        "remote.uninstall-slot",
+    ):
+        assert retired not in remote
+    run = next(command for command in commands if command.id == "remote.run")
+    assert "asset_plan" not in {argument.name for argument in run.args}
+    assert "asset-plan" not in run.usage.lower()
+
+
+@pytest.mark.parametrize(
+    "verb",
+    [
+        "build-capsule",
+        "deploy-assets",
+        "deploy-plan",
+        "install",
+        "inventory",
+        "remove-capsule",
+        "uninstall-library",
+        "uninstall-slot",
+    ],
+)
+def test_retired_remote_cli_verb_fails_with_run_only_guidance(tmp_path, verb):
+    result = invoke(tmp_path, ["--json", "remote", verb])
+    assert result.code == root_cli.EXIT_USAGE, (result.out, result.err)
+    error = json.loads(result.err)["error"]
+    assert error["code"] == "remote_management_removed"
+    assert error["details"] == {
+        "command": "remote." + verb,
+        "allowed": sorted(root_cli._ALLOWED_REMOTE_COMMANDS),
+    }
+    assert "removed" in error["message"]
+    assert "remote.run" in error["message"]
+    assert "remote." + verb not in root_cli._ALLOWED_REMOTE_COMMANDS

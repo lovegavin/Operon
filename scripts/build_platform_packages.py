@@ -3,22 +3,29 @@
 The root ZIP is platform neutral (pure Python entry points); this script wraps
 it into two clearly named, checksummed trial packages:
 
-* ``operon-0.0.0-<build>-windows-x86_64.zip`` - the release ZIP plus
+* ``operon-1.0.0-<build>-windows-x86_64.zip`` - the release ZIP plus
   ``install.cmd`` (calls the installer through ``python -m``).
-* ``operon-0.0.0-<build>-linux-x86_64.tar.gz`` - the release ZIP plus
-  ``install.sh`` for a clean Linux root install, with fixed tar metadata so the
-  archive is reproducible.
+* ``operon-1.0.0-<build>-linux-x86_64.tar.gz`` - the release ZIP, bundled
+  portable Python runtime, Studio, documentation and ``install.sh`` for a clean
+  Linux root install, with fixed tar metadata.
+
+The Linux archive is self-contained: it does not depend on the host Python
+packages.  Installation and uninstallation do not require sudo; when started by
+root (for example through sudo) the installer records that and protects the
+program tree, otherwise the files simply remain owned by the installing user.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import io
+import os
 import tarfile
 import zipfile
 from pathlib import Path
 
 FIXED = (1980, 1, 1, 0, 0, 0)
+TAR_MTIME = 315532800  # 1980-01-01 UTC; GNU tar 1.26 warns on mtime 0
 
 INSTALL_CMD = """@echo off
 setlocal
@@ -26,9 +33,7 @@ if "%~1"=="" (
   echo usage: install.cmd INSTALL_ROOT
   exit /b 2
 )
-pushd "%~dp0"
-python scripts\install_server.py install --install-root "%~1" --source "%~dp0operon-%BUILD%.zip"
-popd
+python "%~dp0install.py" "%~1"
 """
 
 INSTALL_SH = """#!/bin/sh
@@ -37,14 +42,69 @@ root="${1:-/opt/operon}"
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-python3 - "$here/operon-0.0.0-%BUILD%.zip" "$tmp" <<'PY'
+PY="$here/python/bin/python3"
+if [ ! -x "$PY" ]; then
+    PY=python3
+fi
+"$PY" - "$here/operon-1.0.0-%BUILD%.zip" "$tmp" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as handle:
     handle.extractall(sys.argv[2])
 PY
-python3 "$tmp/scripts/install_server.py" install --install-root "$root" --source "$here/operon-0.0.0-%BUILD%.zip"
-python3 "$tmp/scripts/install_server.py" status --install-root "$root"
+set -- install --install-root "$root" --source "$here/operon-1.0.0-%BUILD%.zip"
+if [ -f "$here/studio-1.0.0-%BUILD%.zip" ]; then
+    set -- "$@" --studio "$here/studio-1.0.0-%BUILD%.zip"
+fi
+if [ -d "$here/python" ]; then
+    set -- "$@" --runtime "$here/python"
+fi
+if [ -d "$here/docs" ]; then
+    set -- "$@" --docs "$here/docs"
+fi
+if [ -t 0 ]; then
+    set -- "$@" --interactive-admin
+fi
+"$PY" "$tmp/scripts/install_server.py" "$@"
 """
+
+UNINSTALL_SH = """#!/bin/sh
+set -eu
+root="/opt/operon"
+if [ "$#" -gt 0 ]; then
+    case "$1" in
+        -*) ;;
+        *) root="$1"; shift ;;
+    esac
+fi
+entry="$root/uninstall.sh"
+if [ ! -x "$entry" ]; then
+    echo "error: no executable uninstall.sh in $root" >&2
+    exit 3
+fi
+exec "$entry" "$@"
+"""
+
+INSTALL_PY = """import pathlib, subprocess, sys, tempfile, zipfile
+
+here = pathlib.Path(__file__).resolve().parent
+archive = next(here.glob("operon-1.0.0-*.zip"))
+target = sys.argv[1] if len(sys.argv) > 1 else str(pathlib.Path.home() / "Operon")
+work = pathlib.Path(tempfile.mkdtemp(prefix="operon-install-"))
+with zipfile.ZipFile(archive) as handle:
+    handle.extractall(work)
+installer = work / "scripts" / "install_server.py"
+raise SystemExit(subprocess.call([sys.executable, str(installer), "install",
+                                  "--install-root", target, "--source", str(archive)]))
+"""
+
+README_LINUX = (
+    "Run ./install.sh <INSTALL_ROOT>. The archive bundles its own Python runtime, Studio and docs, "
+    "so no system Python is required. Installation and uninstallation do not require sudo: run as an "
+    "ordinary user and the files stay user-owned; run via sudo and the program tree becomes root-owned "
+    "read-only while data and secrets are chowned to the invoking account. On a terminal the installer "
+    "asks for the first administrator id and password. <INSTALL_ROOT>/bin/operon is the CLI; open "
+    "<INSTALL_ROOT>/studio/index.html for Studio. Docs are under <INSTALL_ROOT>/docs/user/.\n"
+)
 
 
 def _read(path: Path) -> bytes:
@@ -55,42 +115,106 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _add_tree(tar: tarfile.TarFile, source: Path, arcroot: str) -> None:
+    """Add a directory tree with fixed tar metadata.
+
+    Symlinks that resolve inside the tree are embedded as regular files with
+    the same content.  Links that leave the tree are skipped (for example the
+    host's /etc/python3.12/sitecustomize.py symlink).
+    """
+    source = Path(source).resolve()
+    for path in sorted(source.rglob("*")):
+        rel = path.relative_to(source)
+        if "__pycache__" in rel.parts or path.suffix == ".pyc":
+            continue
+        arcname = f"{arcroot}/{rel.as_posix()}"
+        info = tarfile.TarInfo(arcname)
+        info.mtime = TAR_MTIME
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        if path.is_symlink():
+            try:
+                target = path.resolve(strict=True)
+            except OSError:
+                continue
+            if not target.is_relative_to(source) or not target.is_file():
+                continue
+            info.size = target.stat().st_size
+            info.mode = 0o755 if os.access(target, os.X_OK) else 0o644
+            with open(target, "rb") as handle:
+                tar.addfile(info, handle)
+            continue
+        if path.is_dir():
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            tar.addfile(info)
+            continue
+        if not path.is_file():
+            continue
+        info.size = path.stat().st_size
+        info.mode = 0o755 if os.access(path, os.X_OK) else 0o644
+        with open(path, "rb") as handle:
+            tar.addfile(info, handle)
+
+
 def build_windows(release_zip: Path, out_dir: Path, build: int) -> Path:
-    data = _read(release_zip)
-    target = out_dir / f"operon-0.0.0-{build}-windows-x86_64.zip"
-    install = INSTALL_CMD.replace("%BUILD%", str(build)).encode("utf-8")
-    with zipfile.ZipFile(release_zip) as source, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as handle:
-        for name in sorted(source.namelist()):
+    target = out_dir / f"operon-1.0.0-{build}-windows-x86_64.zip"
+    payload = _read(release_zip)
+    members = {
+        f"operon-1.0.0-{build}.zip": payload,
+        "install.cmd": INSTALL_CMD.encode("utf-8"),
+        "install.py": INSTALL_PY.encode("utf-8"),
+        "README-WINDOWS.txt": b"Run install.cmd <INSTALL_ROOT>; bin\\operon.cmd is the CLI. Needs Python 3.12+ on PATH (or use the Setup exe).\n",
+    }
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as handle:
+        for name, data in members.items():
             info = zipfile.ZipInfo(name, FIXED)
             info.external_attr = 0o644 << 16
             info.compress_type = zipfile.ZIP_DEFLATED
-            handle.writestr(info, source.read(name))
-        for name, payload in (("install.cmd", install), ("README-WINDOWS.txt", b"Run install.cmd <INSTALL_ROOT>; bin\\operon.cmd is the CLI.\n")):
-            info = zipfile.ZipInfo(name, FIXED)
-            info.external_attr = 0o644 << 16
-            info.compress_type = zipfile.ZIP_DEFLATED
-            handle.writestr(info, payload)
+            handle.writestr(info, data)
     return target
 
 
-def build_linux(release_zip: Path, out_dir: Path, build: int) -> Path:
+def build_linux(
+    release_zip: Path,
+    out_dir: Path,
+    build: int,
+    *,
+    runtime: Path | None = None,
+    studio: Path | None = None,
+    docs: Path | None = None,
+) -> Path:
     payload = _read(release_zip)
     install = INSTALL_SH.replace("%BUILD%", str(build)).encode("utf-8")
-    target = out_dir / f"operon-0.0.0-{build}-linux-x86_64.tar.gz"
+    target = out_dir / f"operon-1.0.0-{build}-linux-x86_64.tar.gz"
+    if runtime is not None and not (Path(runtime) / "bin" / "python3").is_file():
+        raise SystemExit(f"missing Linux Python runtime: {runtime}")
+    if studio is not None and not Path(studio).is_file():
+        raise SystemExit(f"missing studio bundle: {studio}")
+    if docs is not None and not Path(docs).is_dir():
+        raise SystemExit(f"missing documentation directory: {docs}")
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
         def add(name: str, data: bytes, mode: int) -> None:
             info = tarfile.TarInfo(name)
             info.size = len(data)
-            info.mtime = 0
+            info.mtime = TAR_MTIME
             info.uid = info.gid = 0
             info.uname = info.gname = ""
             info.mode = mode
             tar.addfile(info, io.BytesIO(data))
 
-        add(f"operon-{build}/operon-0.0.0-{build}.zip", payload, 0o644)
-        add(f"operon-{build}/install.sh", install, 0o755)
-        add(f"operon-{build}/README-LINUX.txt", b"Run install.sh <INSTALL_ROOT>; <INSTALL_ROOT>/bin/operon is the CLI.\n", 0o644)
+        root = f"operon-{build}"
+        add(f"{root}/operon-1.0.0-{build}.zip", payload, 0o644)
+        add(f"{root}/install.sh", install, 0o755)
+        add(f"{root}/uninstall.sh", UNINSTALL_SH.encode("utf-8"), 0o755)
+        add(f"{root}/README-LINUX.txt", README_LINUX.encode("utf-8"), 0o644)
+        if studio is not None:
+            add(f"{root}/{Path(studio).name}", _read(Path(studio)), 0o644)
+        if docs is not None:
+            _add_tree(tar, Path(docs), f"{root}/docs/user")
+        if runtime is not None:
+            _add_tree(tar, Path(runtime), f"{root}/python")
     target.write_bytes(buffer.getvalue())
     return target
 
@@ -99,13 +223,29 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", type=int, required=True)
     parser.add_argument("--release-dir", default=".release")
+    parser.add_argument("--linux-runtime", default="build/python-runtime-linux",
+                        help="bundled portable Linux Python runtime (default: build/python-runtime-linux)")
+    parser.add_argument("--studio", default=None,
+                        help="Studio bundle (default: <release-dir>/studio-1.0.0-<build>.zip)")
+    parser.add_argument("--docs", default="docs/user",
+                        help="documentation directory to bundle (default: docs/user)")
     args = parser.parse_args(argv)
     release_dir = Path(args.release_dir)
-    release_zip = release_dir / f"operon-0.0.0-{args.build}.zip"
+    release_zip = release_dir / f"operon-1.0.0-{args.build}.zip"
     if not release_zip.is_file():
         raise SystemExit(f"missing {release_zip}")
+    runtime = Path(args.linux_runtime) if args.linux_runtime else None
+    if runtime is not None and not (runtime / "bin" / "python3").is_file():
+        raise SystemExit(f"missing Linux Python runtime: {runtime}")
+    studio = Path(args.studio) if args.studio else release_dir / f"studio-1.0.0-{args.build}.zip"
+    if not studio.is_file():
+        raise SystemExit(f"missing studio bundle: {studio}")
+    docs = Path(args.docs) if args.docs else None
+    if docs is not None and not docs.is_dir():
+        raise SystemExit(f"missing documentation directory: {docs}")
     windows = build_windows(release_zip, release_dir, args.build)
-    linux = build_linux(release_zip, release_dir, args.build)
+    linux = build_linux(release_zip, release_dir, args.build,
+                        runtime=runtime, studio=studio, docs=docs)
     for path in (windows, linux):
         print(f"built {path} sha256={_sha(_read(path))} bytes={path.stat().st_size}")
     return 0

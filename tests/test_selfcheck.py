@@ -10,7 +10,8 @@ import pytest
 
 from operon import selfcheck
 from operon.assets import plan as asset_plan
-from operon.version import FROZEN_PROTOCOLS, PROTOCOL_REVISION
+from operon import protocols as protocol_registry
+from operon.version import APP_VERSION
 
 
 def _bundle(path, *, protocol_version=4, packages=None):
@@ -20,7 +21,7 @@ def _bundle(path, *, protocol_version=4, packages=None):
         "format": "operon.library",
         "version": "3.0.0",
         "protocol_version": protocol_version,
-        "minimum_application": "6.0.0",
+        "minimum_application": APP_VERSION,
         "packages": packages if packages is not None else [{"name": "example"}],
         "files": files,
     }
@@ -28,17 +29,6 @@ def _bundle(path, *, protocol_version=4, packages=None):
         archive.writestr("library.json", json.dumps(library))
         archive.writestr("packages/example-1.0-py3-none-any.whl", payload)
     return path
-
-
-def _protocols(tmp_path, version=PROTOCOL_REVISION):
-    directory = tmp_path / "protocols"
-    directory.mkdir()
-    (directory / "PROTOCOL-STATUS.md").write_text(
-        f"# Protocol freeze status\n\nFreeze version: **{version}**\n", encoding="utf-8")
-    for name in FROZEN_PROTOCOLS:
-        (directory / name).write_text(
-            f"# {name}\n\nStatus: frozen at {version}\n", encoding="utf-8")
-    return directory
 
 
 def _run(tmp_path, *, stable=None, assets=None, bundle=None, docs=None, installation=True):
@@ -58,7 +48,7 @@ def test_healthy_installation_reports_ok(tmp_path):
     (stable / "installation.json").write_text(
         json.dumps({"schema_version": 1, "root": str(tmp_path)}), encoding="utf-8")
     bundle = _bundle(tmp_path / "library.operon-library.zip")
-    report = _run(tmp_path, stable=stable, bundle=bundle, docs=_protocols(tmp_path))
+    report = _run(tmp_path, stable=stable, bundle=bundle)
     assert report["status"] == "ok", report
     assert selfcheck.exit_code(report) == 0
     checks = {item["check"] for item in report["findings"]}
@@ -70,8 +60,7 @@ def test_healthy_installation_reports_ok(tmp_path):
 
 def test_missing_installation_record_is_broken_and_exits_2(tmp_path):
     report = _run(tmp_path, installation=False,
-                  bundle=_bundle(tmp_path / "library.operon-library.zip"),
-                  docs=_protocols(tmp_path))
+                  bundle=_bundle(tmp_path / "library.operon-library.zip"))
     assert report["status"] == "broken"
     assert selfcheck.exit_code(report) == 2
     finding = next(item for item in report["findings"] if item["check"] == "installation")
@@ -85,8 +74,7 @@ def test_corrupt_asset_index_and_plan_are_reported(tmp_path):
     (assets / "index.json").write_text("{not json", encoding="utf-8")
     (assets / "plans" / "bad.json").write_text("{}", encoding="utf-8")
     report = _run(tmp_path, assets=assets,
-                  bundle=_bundle(tmp_path / "library.operon-library.zip"),
-                  docs=_protocols(tmp_path))
+                  bundle=_bundle(tmp_path / "library.operon-library.zip"))
     assert report["status"] == "broken"
     checks = {item["check"]: item["status"] for item in report["findings"]}
     assert checks["assets.index"] == "broken"
@@ -110,8 +98,7 @@ def test_valid_empty_library_plan_is_readable(tmp_path):
         {key: value for key, value in document.items() if key not in ("plan_id", "created_at")})
     asset_plan.publish_plan(assets, document)
     report = _run(tmp_path, assets=assets,
-                  bundle=_bundle(tmp_path / "library.operon-library.zip"),
-                  docs=_protocols(tmp_path))
+                  bundle=_bundle(tmp_path / "library.operon-library.zip"))
     assert report["status"] == "ok", json.dumps(report, indent=2)
     finding = next(item for item in report["findings"] if item["check"] == "assets.plans")
     assert finding["status"] == "ok"
@@ -120,28 +107,26 @@ def test_valid_empty_library_plan_is_readable(tmp_path):
 
 def test_version_constant_mismatch_is_broken(tmp_path, monkeypatch):
     monkeypatch.setattr(selfcheck, "__version__", "5.0.0")
-    report = _run(tmp_path, bundle=_bundle(tmp_path / "library.operon-library.zip"),
-                  docs=_protocols(tmp_path))
+    report = _run(tmp_path, bundle=_bundle(tmp_path / "library.operon-library.zip"))
     assert report["status"] == "broken"
     finding = next(item for item in report["findings"] if item["check"] == "version")
-    assert finding["expected"] == "6.0.0"
+    assert finding["expected"] == APP_VERSION
     assert finding["actual"] == "5.0.0"
 
 
-def test_protocol_mismatch_is_broken(tmp_path):
-    report = _run(tmp_path, bundle=_bundle(tmp_path / "library.operon-library.zip"),
-                  docs=_protocols(tmp_path, version="2.4"))
+def test_protocol_registry_drift_is_broken(tmp_path, monkeypatch):
+    monkeypatch.setitem(protocol_registry.PROTOCOLS, "operator-sdk", 0)
+    report = _run(tmp_path, bundle=_bundle(tmp_path / "library.operon-library.zip"))
     assert report["status"] == "broken"
     finding = next(item for item in report["findings"] if item["check"] == "protocol")
-    assert finding["expected"] == PROTOCOL_REVISION
-    assert finding["actual"] == "2.4"
+    assert "operator-sdk" in finding["actual"]["invalid"]
 
 
 def test_corrupt_bundle_is_broken(tmp_path):
     bundle = tmp_path / "library.operon-library.zip"
     with zipfile.ZipFile(bundle, "w") as archive:
         archive.writestr("library.json", json.dumps({"format": "not-a-library"}))
-    report = _run(tmp_path, bundle=bundle, docs=_protocols(tmp_path))
+    report = _run(tmp_path, bundle=bundle)
     finding = next(item for item in report["findings"] if item["check"] == "library.bundle")
     assert finding["status"] == "broken"
 

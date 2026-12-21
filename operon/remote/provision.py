@@ -173,7 +173,7 @@ class Shell:
 def deployment_root(profile, home):
     """Deployment root that owns ``managed-v1``; explicit roots are never guessed.
 
-    A 0.0.0 default root is ``<home>/.local/share/Operon``; 5.x deployments used
+    A 1.0.0 default root is ``<home>/.local/share/Operon``; 5.x deployments used
     the lowercase spelling.  An explicitly configured root is used as is.
     """
     configured = str(profile.get('managed_root') or '').strip().rstrip('/')
@@ -217,7 +217,7 @@ def locate(connection, profile, progress, cancel, expected=None):
         base = deployment_root(profile, found[1])
     base = str(base).rstrip('/')
     managed = base + '/managed-v1'
-    # 0.0.0 registers in the stable data root; the two older spellings keep a
+    # 1.0.0 registers in the stable data root; the two older spellings keep a
     # 5.x server readable until the next installation upgrades it.
     receipts = [managed + '/data/installation.json', managed + '/server.json',
                 base + '/server.json']

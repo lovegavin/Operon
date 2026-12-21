@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Install, update or uninstall Operon 0.0.0 on Windows.
+  Install, update or uninstall Operon 1.0.0 on Windows.
 
 .DESCRIPTION
   Thin wrapper around ``scripts/install_server.py`` (the only component that
@@ -10,7 +10,7 @@
   command is not available in this build it falls back to a logon scheduled
   task so the root still drains its mailbox.
 
-  Layout and exit codes follow docs/design/OPERON-MODEL-0.0.0.md section 10:
+  Layout and exit codes follow docs/design/OPERON-MODEL-1.0.0.md section 10:
   0 success, 1 runtime failure, 2 usage, 3 target, 4 port.
 #>
 [CmdletBinding()]

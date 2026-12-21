@@ -3,7 +3,7 @@
   "id": "capsule",
   "version": "1",
   "protocol": 1,
-  "summary": "Import, export, verify, list and build capsules from stored graphs.",
+  "summary": "Build, import, export, verify, list and remove stored capsules.",
   "commands": [
     {
       "name": "build",
@@ -85,6 +85,22 @@
           "required": false,
           "type": "boolean",
           "help": "Emit JSON."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "remove",
+      "summary": "Remove a stored capsule from this root.",
+      "kind": "capsule-remove",
+      "args": [
+        {
+          "name": "id",
+          "flag": "--id",
+          "required": true,
+          "type": "string",
+          "help": "Capsule id."
         }
       ],
       "file_flag": null,

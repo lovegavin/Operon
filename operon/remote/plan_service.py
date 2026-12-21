@@ -48,7 +48,7 @@ CAPSULE_LIMIT = 8 * 1024 * 1024 * 1024
 # archive is roughly 85 MB of base64 and far below the 8 GiB upload limit.
 RESULT_ARCHIVE_LIMIT = 64 * 1024 * 1024
 PLAN_ID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-CAPSULE_ID_PATTERN = re.compile(r"^sbx1_[0-9a-f]{64}$")
+CAPSULE_ID_PATTERN = re.compile(r"^(?:cap1|sbx1)_[0-9a-f]{64}$")
 JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 METHODS = frozenset({

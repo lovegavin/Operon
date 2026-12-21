@@ -424,7 +424,7 @@ def main():
         from operon.plugins import PluginManager
         manager = PluginManager(workspace / '.studio', manifest_only=True,
                                 python=sys.executable, library_root=library_root)
-        seed_version = (expected or {}).get('library', {}).get('library_version') or '0.0.0'
+        seed_version = (expected or {}).get('library', {}).get('library_version') or '1.0.0'
         install_source(manager, code, version=seed_version, replace=True)
     if has_library:
         from operon.build_identity import compose_identity, library_identity, build_identity

@@ -1,6 +1,6 @@
 """Synchronous execution of one plan against one root.
 
-The 0.0.0 model (``docs/design/OPERON-MODEL-0.0.0.md``, D18) no longer treats
+The 1.0.0 model (``docs/design/OPERON-MODEL-1.0.0.md``, D18) no longer treats
 the root as a polling daemon: a command that arrives over the local socket, the
 CLI or MCP is executed by the root immediately, and the caller receives the
 receipt in the same exchange.  This module owns that synchronous path: it

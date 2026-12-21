@@ -1,6 +1,6 @@
 """Application-level authorization for administrator-only operations.
 
-The 0.0.0 account model has two roles, ``admin`` and ``user``
+The 1.0.0 account model has two roles, ``admin`` and ``user``
 (:data:`operon.accounts.ROLES`).  Authentication alone (a valid session or MCP
 key) is not enough for the operations in :data:`ADMIN_ONLY`: changing the
 account table, installing or removing code under the fixed root, publishing

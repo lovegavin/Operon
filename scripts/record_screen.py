@@ -7,7 +7,7 @@ the recording can be cited as evidence.
 
 Usage::
 
-    python scripts/record_screen.py --out docs/audit/0.0.0/e2e-evidence/run-1/screen
+    python scripts/record_screen.py --out docs/audit/1.0.0/e2e-evidence/run-1/screen
     python scripts/record_screen.py --out DIR --seconds 300      # bounded capture
     python scripts/record_screen.py --out DIR --stop-file DIR/stop  # stop on flag
 """
@@ -73,6 +73,22 @@ def main(argv=None) -> int:
         loop=0,
         optimize=True,
     )
+    video = None
+    try:
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+
+        video_size = Image.open(paths[0]).size
+        video = out / "recording.mp4"
+        writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), args.fps, (video_size))
+        for path in paths:
+            frame_image = Image.open(path).convert("RGB")
+            writer.write(cv2.cvtColor(np.array(frame_image), cv2.COLOR_RGB2BGR))
+        writer.release()
+    except Exception as error:  # noqa: BLE001 - video is a review copy, never evidence
+        print("video encoder unavailable: %s" % error)
+        video = None
+
     manifest = {
         "schema": "screen-recording/1",
         "started_at": started,
@@ -84,6 +100,9 @@ def main(argv=None) -> int:
         "gif_bytes": gif.stat().st_size,
         "gif_sha256": _sha256(gif),
         "frames_sha256": {path.name: _sha256(path) for path in paths},
+        "video": str(video) if video else None,
+        "video_bytes": video.stat().st_size if video else None,
+        "video_sha256": _sha256(video) if video else None,
     }
     (out / "recording.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: manifest[key] for key in ("duration_seconds", "frames", "gif", "gif_sha256")}))

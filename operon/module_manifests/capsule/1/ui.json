@@ -18,7 +18,9 @@
         ],
         "actions": [
           {"command": "capsule.verify", "label": "Verify",
-           "args": {"capsule_id": "{{row.capsule_id}}"}}
+           "args": {"id": "{{row.capsule_id}}"}},
+          {"command": "capsule.remove", "label": "Delete", "confirm": "Delete this capsule?",
+           "args": {"id": "{{row.capsule_id}}"}}
         ]
       }
     }

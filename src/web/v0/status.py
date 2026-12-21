@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 PRODUCT_NAME = "operon"
-PRODUCT_VERSION = "0.0.0"
+from operon.version import PRODUCT as PRODUCT_VERSION
 BOOTSTRAP_SCHEMA = "bootstrap/1"
 STATUS_SCHEMA = "status/1"
 
@@ -145,8 +145,20 @@ def counts(root: Path) -> dict[str, int]:
     }
 
 
-def status_document(root: Path, *, authenticated: bool = True, mode_name: str | None = None) -> dict[str, Any]:
+def status_document(
+    root: Path,
+    *,
+    authenticated: bool = True,
+    mode_name: str | None = None,
+    serving_pid: int | None = None,
+    serving_since: str | None = None,
+) -> dict[str, Any]:
     host = host_state(root)
+    if serving_pid is not None:
+        # The HTTP layer calls this while its process is actively answering.
+        # A manually started root API host has no root_loop host.json file, so
+        # the absence of that file must not label the live server as stopped.
+        host = {"state": "running", "pid": int(serving_pid), "since": serving_since}
     warnings: list[str] = []
     if host.get("state") != "running":
         warnings.append("host_not_running")

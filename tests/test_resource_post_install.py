@@ -197,4 +197,4 @@ def test_manifest_presses_the_databases_it_declares(tmp_path):
     assert steps("antismash", "tigrfam/TIGRFam.hmm")[0]["command"][0] == "{tool:hmmpress}"
     assert steps("antismash", "resfam/Resfams.hmm")[0]["command"][0] == "{tool:hmmpress}"
     assert steps("vina", "vina_1.2.5_linux_x86_64")[0][:2] == ["/bin/chmod", "0755"]
-    assert steps("prodigal", "Makefile")[0]["optional"] is True
+    assert [item["path"] for item in entries["prodigal"]["downloads"]] == ["prodigal.linux"]

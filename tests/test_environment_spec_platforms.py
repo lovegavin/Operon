@@ -19,6 +19,7 @@ LINUX_ONLY = {
     "cudnn",
     "libcusolver",
     "libcusparse",
+    "libcufft",
     "hmmer",
     "kalign2",
     "hhsuite",
@@ -68,3 +69,9 @@ def test_alphafold2_and_colabfold_are_linux_only():
     entries = _entries()
     for name in ("alphafold2", "colabfold"):
         assert entries[name].get("platforms") == ["linux"], name
+
+
+def test_colabfold_declares_cuda_cufft_runtime():
+    """JAX's CUDA backend loads cuFFT at startup; keep the runtime in the environment."""
+    packages = _entries()["colabfold"].get("conda_packages") or ()
+    assert "libcufft=11.0.8.103" in packages

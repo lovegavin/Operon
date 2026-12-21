@@ -1,6 +1,6 @@
 # Working with Operon
 
-This repository is Operon 0.0.0, a full rewrite. The previous 4.x / 6.0.0 line
+This repository is Operon 1.0.0, a full rewrite. The previous 4.x / 6.0.0 line
 is removed: treat everything older than 2026-12-12 in `docs/` as historical
 evidence, not as a specification. The operator library has become a separately
 installed product (`libraries`); graphs and capsules never bundle it, and the
@@ -8,18 +8,21 @@ application no longer carries the old workflow-engine compatibility layers.
 
 ## Read first
 
-1. `docs/design/OPERON-0.0.0-GOALS.md` — scope, locked decisions D1–D27 and
+1. `docs/design/OPERON-1.0.0-GOALS.md` — scope, locked decisions D1–D27 and
    acceptance criteria AC1–AC19; the single source of the intended product.
-2. `docs/design/OPERON-MODEL-0.0.0.md` — authoritative semantics (19 sections
+2. `docs/design/OPERON-MODEL-1.0.0.md` — authoritative semantics (19 sections
    plus appendices). If an older document contradicts it, the model wins.
-3. `docs/audit/0.0.0/GAPS.md` and `docs/audit/0.0.0/CLOSURE.md` — open P0
+3. `docs/audit/1.0.0/GAPS.md` and `docs/audit/1.0.0/CLOSURE.md` — open P0
    backlog; a release is blocked while any P0 is open.
-4. `docs/user/TRIAL-GUIDE-0.0.0.md` — the step-by-step guide (Phase D
+4. `docs/user/TRIAL-GUIDE-1.0.0.md` — the step-by-step guide (Phase D
    deliverable); production documentation describes only what actually ships.
+5. `docs/design/PROJECT-INDEX.md` — module and surface index: where each
+   behaviour lives and which file owns a change. Read it before touching
+   an unfamiliar area.
 
 ## Rules
 
-- Versions: every product reports `0.0.0` plus a monotonic build integer;
+- Versions: every product reports `1.0.0` plus a monotonic build integer;
   protocols are namespaced and start at `1` — `operator-sdk/1`,
   `slot-interpreter/1`, `slot-manifest/1`, `capsule/1`,
   `asset-requirements/1`, `asset-plan/1`, `envelope/1`, `receipt/1`,

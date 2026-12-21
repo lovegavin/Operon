@@ -258,17 +258,17 @@
     },
     {
       "id": "colabfold",
-      "title": "ColabFold local installation",
-      "kind": "binary+databases",
-      "url": "https://github.com/sokrypton/ColabFold",
-      "install": "pip install \"colabfold[alphafold]\" && download the MMseqs2/UniRef databases as described in docs/large_resources.md",
+      "title": "ColabFold 1.6.3 Python wheel",
+      "kind": "python-wheel",
+      "url": "https://files.pythonhosted.org/packages/3f/bb/915b13ad2b9e8cd31e07f980d7b0095ef9d801ff510a9c2fe60299220258/colabfold-1.6.3-py3-none-any.whl",
+      "install": "download the pinned wheel, then install it with pip (pip install colabfold-1.6.3-py3-none-any.whl); Python, transitive dependencies and the MMseqs2/UniRef databases are separate prerequisites",
       "env": "OPERON_COLABFOLD_PATH",
       "roots": [
         "~/.local/share/operon/resources/colabfold",
         "/usr/local/bin"
       ],
       "files": [
-        "colabfold/batch.py"
+        "colabfold-1.6.3-py3-none-any.whl"
       ],
       "link_unit": "items",
       "link_root": "colabfold",
@@ -276,33 +276,31 @@
         {
           "name": "colabfold",
           "path": "",
-          "mode": "tree",
-          "kind": "binary+databases",
-          "bytes": 0,
-          "url": "https://github.com/sokrypton/ColabFold",
+          "mode": "file",
+          "kind": "python-wheel",
+          "bytes": 84890,
+          "url": "https://files.pythonhosted.org/packages/3f/bb/915b13ad2b9e8cd31e07f980d7b0095ef9d801ff510a9c2fe60299220258/colabfold-1.6.3-py3-none-any.whl",
           "files": [
-            "colabfold/batch.py"
+            "colabfold-1.6.3-py3-none-any.whl"
           ],
-          "note": "colabfold_batch is a pip console script (pyproject.toml, [tool.poetry.scripts] colabfold_batch = 'colabfold.batch:main'), not a file; install it with pip install \"colabfold[alphafold]\"."
+          "note": "ColabFold 1.6.3 PyPI wheel; installing it provides the colabfold_batch console script. The wheel is not the database or dependency closure."
         }
       ],
       "downloads": [
         {
-          "git": {
-            "url": "https://github.com/sokrypton/ColabFold",
-            "branch": "main",
-            "subdir": "",
-            "note": "ColabFold 1.6.3 source tree, including colabfold/batch.py"
-          },
-          "path": "colabfold",
+          "url": "https://files.pythonhosted.org/packages/3f/bb/915b13ad2b9e8cd31e07f980d7b0095ef9d801ff510a9c2fe60299220258/colabfold-1.6.3-py3-none-any.whl",
+          "path": "colabfold-1.6.3-py3-none-any.whl",
+          "bytes": 84890,
+          "sha256": "0f632a456c29d72600cb3f578b6585c1b25d1ab60ca95a463dd3a76b793347a4",
           "unit": "colabfold",
-          "note": "verified 2026-11-20: api.github.com repository listing 200; pyproject.toml version 1.6.3"
+          "note": "Provenance: the PyPI JSON API for colabfold 1.6.3 publishes this size and sha256 (uploaded 2026-09-14, not yanked); a fresh GET matched, zipfile.testzip() returned None and the wheel listed 27 members."
         }
       ],
       "expected_files": [
-        "colabfold/batch.py"
+        "colabfold-1.6.3-py3-none-any.whl"
       ],
-      "notes": "colabfold_batch is created by the ColabFold installer (pip console script declared in pyproject.toml as colabfold_batch = 'colabfold.batch:main'); it is not shipped as a file. The git entry downloads the source tree the binary runs from. Database provisioning stays with setup_databases.sh / the ColabFold docs."
+      "notes": "Pinned artifact: the ColabFold 1.6.3 universal wheel (84,890 bytes, sha256 0f632a456c29d72600cb3f578b6585c1b25d1ab60ca95a463dd3a76b793347a4). The wheel is a Python package, not a full runtime closure: Python/conda, transitive dependencies and the MMseqs2/UniRef databases must be installed separately, and installing the wheel creates code directories and console scripts outside this single-file plan slot.",
+      "entry_file_pin": true
     },
     {
       "id": "alphafold2",
@@ -461,7 +459,7 @@
           "path": "pdb_seqres",
           "mode": "tree",
           "kind": "database",
-          "bytes": 68464969,
+          "bytes": 69077590,
           "url": "https://files.wwpdb.org/pub/pdb/derived_data/pdb_seqres.txt.gz",
           "files": [
             "pdb_seqres.txt"
@@ -502,12 +500,13 @@
           "url": [
             "https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar"
           ],
-          "note": "verified 2026-11-23: ranged request answers 206 and the whole file is 5,587,968,000 bytes"
+          "note": "verified 2026-11-23: ranged request answers 206 and the whole file is 5,587,968,000 bytes",
+          "bytes": 5587968000
         },
         {
           "unit": "uniref90",
           "path": "uniref90/uniref90.fasta",
-          "bytes": 87723921386,
+          "bytes": 32692271968,
           "archive": "gz",
           "url": [
             "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/uniref/uniref90/uniref90.fasta.gz"
@@ -521,7 +520,8 @@
           "url": [
             "https://wwwuser.gwdg.de/~compbiol/uniclust/2023_02/UniRef30_2023_02_hhsuite.tar.gz"
           ],
-          "note": "verified 2026-11-23: 206; opendata.mmseqs.org answers 429 to single requests"
+          "note": "verified 2026-11-23: 206; opendata.mmseqs.org answers 429 to single requests",
+          "bytes": 70555922504
         },
         {
           "unit": "bfd",
@@ -530,7 +530,8 @@
           "url": [
             "https://storage.googleapis.com/alphafold-databases/reduced_dbs/bfd-first_non_consensus_sequences.fasta.gz"
           ],
-          "note": "verified 2026-11-23: 206"
+          "note": "verified 2026-11-23: 206",
+          "bytes": 10331373891
         },
         {
           "unit": "mgnify",
@@ -539,7 +540,8 @@
           "url": [
             "https://ftp.ebi.ac.uk/pub/databases/metagenomics/peptide_database/2022_05/mgy_clusters.fa.gz"
           ],
-          "note": "verified 2026-11-23: 206; the published name is mgy_clusters.fa.gz"
+          "note": "verified 2026-11-23: 206; the published name is mgy_clusters.fa.gz",
+          "bytes": 72741135623
         },
         {
           "unit": "pdb70",
@@ -548,22 +550,24 @@
           "url": [
             "https://wwwuser.gwdg.de/~compbiol/data/hhsuite/databases/hhsuite_dbs/pdb70_from_mmcif_latest.tar.gz"
           ],
-          "note": "verified 2026-11-23: 206"
+          "note": "verified 2026-11-23: 206",
+          "bytes": 28627472935
         },
         {
           "unit": "pdb_seqres",
           "path": "pdb_seqres/pdb_seqres.txt",
-          "bytes": 284922899,
+          "bytes": 69077590,
           "archive": "gz",
           "url": [
             "https://files.wwpdb.org/pub/pdb/derived_data/pdb_seqres.txt.gz"
           ],
-          "note": "verified 2026-11-23: 206; ftp.wwpdb.org does not answer from this host"
+          "note": "verified 2026-11-23: 206; ftp.wwpdb.org does not answer from this host",
+          "sha256": "169b626a45aaa58736c25785efe9b20764b2711edbfcb6f66449398c008f43fd"
         },
         {
           "unit": "uniprot",
           "path": "uniprot/uniprot_sprot.fasta",
-          "bytes": 284812502,
+          "bytes": 93867502,
           "archive": "gz",
           "url": [
             "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.fasta.gz"
@@ -580,17 +584,17 @@
           "note": "verified 2026-11-21: rsync --list-only succeeds"
         }
       ],
-      "notes": "AlphaFold 2 used to be one 2.78 TB unit pointing at the GitHub repository, so the panel could never download it. It is now split into its real components, and every HTTP link was verified on 2026-11-23 by a one-megabyte ranged request: parameters 5.6 GB, UniRef90 32.7 GB, UniRef30 70.6 GB, reduced BFD 10.3 GB, MGnify 72.7 GB, PDB70 28.6 GB, PDB seqres 68 MB, Swiss-Prot 94 MB, plus the PDB mmCIF mirror over rsync. Nothing is pre-installed.",
-      "bytes": 220698477392,
+      "notes": "AlphaFold 2 is split into its real components. On 2026-12-20 the PDB seqres gzip was freshly downloaded and pinned at 69,077,590 bytes with sha256 169b626a45aaa58736c25785efe9b20764b2711edbfcb6f66449398c008f43fd; its unit bytes, download bytes and generated source size agree. The other HTTP links were verified on 2026-11-23 by a one-megabyte ranged request, and their download bytes now match their declared unit sizes. component_bytes and bytes are the sums of the component payload sizes: parameters 5.6 GB, UniRef90 32.7 GB, UniRef30 70.6 GB, reduced BFD 10.3 GB, MGnify 72.7 GB, PDB70 28.6 GB, PDB seqres 69.1 MB, Swiss-Prot 94 MB, plus the PDB mmCIF mirror over rsync (0 HTTP bytes). Nothing is pre-installed. This multi-file entry is not entry-pinned; only the PDB seqres source carries a digest.",
+      "bytes": 220699090013,
       "component_bytes": {
-        "params": 0,
-        "uniref90": 87723921386,
-        "uniref30": 0,
-        "bfd": 0,
-        "mgnify": 0,
-        "pdb70": 0,
-        "pdb_seqres": 284922899,
-        "uniprot": 284812502,
+        "params": 5587968000,
+        "uniref90": 32692271968,
+        "uniref30": 70555922504,
+        "bfd": 10331373891,
+        "mgnify": 72741135623,
+        "pdb70": 28627472935,
+        "pdb_seqres": 69077590,
+        "uniprot": 93867502,
         "pdb_mmcif": 0
       }
     },
@@ -652,10 +656,10 @@
     },
     {
       "id": "prodigal",
-      "title": "Prodigal gene predictor",
+      "title": "Prodigal 2.6.3 prebuilt Linux binary",
       "kind": "binary",
-      "url": "https://github.com/hyattpd/Prodigal",
-      "install": "conda install -c bioconda prodigal  (or build from the official source)",
+      "url": "https://github.com/hyattpd/Prodigal/releases/download/v2.6.3/prodigal.linux",
+      "install": "download the pinned prodigal.linux v2.6.3 release asset, set its executable bit (chmod +x prodigal.linux), check shared-library dependencies with ldd, and smoke-run it (./prodigal.linux -v)",
       "env": "OPERON_PRODIGAL_PATH",
       "roots": [
         "~/.local/share/operon/resources/prodigal",
@@ -663,7 +667,7 @@
         "/usr/bin"
       ],
       "files": [
-        "prodigal"
+        "prodigal.linux"
       ],
       "link_unit": "items",
       "link_root": "prodigal",
@@ -671,38 +675,31 @@
         {
           "name": "prodigal",
           "path": "",
-          "mode": "tree",
+          "mode": "file",
           "kind": "binary",
-          "bytes": 0,
-          "url": "https://github.com/hyattpd/Prodigal",
-          "files": [],
-          "note": "prodigal is produced by building the downloaded source (make); the release also ships a prebuilt prodigal.linux, but that asset could not be fetched from this host."
+          "bytes": 13599280,
+          "url": "https://github.com/hyattpd/Prodigal/releases/download/v2.6.3/prodigal.linux",
+          "files": [
+            "prodigal.linux"
+          ],
+          "note": "Official v2.6.3 GitHub release ELF64 x86-64; dynamically linked, so on-target ldd and an executable-bit smoke check are required."
         }
       ],
       "downloads": [
         {
-          "git": {
-            "url": "https://github.com/hyattpd/Prodigal",
-            "branch": "master",
-            "subdir": "",
-            "note": "v2.6.3 C sources (Makefile, main.c, ...); build the binary with make"
-          },
-          "path": "Makefile",
+          "url": "https://github.com/hyattpd/Prodigal/releases/download/v2.6.3/prodigal.linux",
+          "path": "prodigal.linux",
+          "bytes": 13599280,
+          "sha256": "80a3d7acb08ba9f63dde6b6ef4e95ec356128ac355f36960ea722f381150f246",
           "unit": "prodigal",
-          "note": "verified 2026-11-20: codeload zip of master is 631,098 bytes and contains the sources and Makefile",
-          "after": [
-            {
-              "command": [
-                "{tool:make}",
-                "-C",
-                "{root}"
-              ],
-              "optional": true
-            }
-          ]
+          "note": "Provenance: official hyattpd/Prodigal v2.6.3 release asset. GitHub reports 13,599,280 bytes but no digest; a fresh download measured this sha256 and the ELF64 x86-64 smoke run printed Prodigal V2.6.3: February, 2016. This is not the older remote ELF candidate."
         }
       ],
-      "notes": "Prodigal is a compiled binary; the writable resource root comes first so the UI can link it, and the two system directories remain as read-only fallbacks for a distro install."
+      "expected_files": [
+        "prodigal.linux"
+      ],
+      "notes": "Pinned artifact: the official v2.6.3 prebuilt prodigal.linux ELF64 x86-64 binary (13,599,280 bytes, sha256 80a3d7acb08ba9f63dde6b6ef4e95ec356128ac355f36960ea722f381150f246). It is dynamically linked and is not a full runtime closure: the target host must have compatible libc/shared libraries, the file must be executable (chmod +x), and operators must verify it with ldd and a smoke run. A locally rebuilt binary from source would have a different sha256. The writable resource root comes first so the UI can link the file; the two system directories remain read-only fallbacks for a distro install.",
+      "entry_file_pin": true
     },
     {
       "id": "pfam",
@@ -1362,24 +1359,48 @@
     },
     {
       "id": "alphafold2_code",
-      "title": "AlphaFold-2 source checkout",
+      "title": "AlphaFold2 v2.3.1 source archive",
       "kind": "code",
-      "url": "https://github.com/google-deepmind/alphafold",
-      "install": "check out the AlphaFold-2 source (run_alphafold.py) and link the checkout",
+      "url": "https://github.com/google-deepmind/alphafold/archive/refs/tags/v2.3.1.tar.gz",
+      "install": "download and extract the pinned AlphaFold v2.3.1 source archive (v2.3.1.tar.gz), then follow its documented installation steps; the archive is source only and does not include a Python environment or model parameters",
       "env": "OPERON_ALPHAFOLD2_HOME",
       "roots": [
         "~/.local/share/operon/resources/alphafold2_code"
       ],
       "files": [
-        "run_alphafold.py"
+        "v2.3.1.tar.gz"
       ],
       "expected_files": [
-        "run_alphafold.py"
+        "v2.3.1.tar.gz"
       ],
       "link_unit": "tree",
       "link_root": "alphafold2_code",
-      "notes": "A checkout is usually shared and read-only, so it is linked rather than copied; workers export OPERON_ALPHAFOLD2_HOME from the linked root and the operator locates run_alphafold.py without a per-run parameter. link_only: there are no downloadable artifacts; the route reports download_supported=false and 409 for /download.",
-      "link_only": true
+      "units": [
+        {
+          "name": "v2.3.1.tar.gz",
+          "path": "",
+          "mode": "file",
+          "kind": "code",
+          "bytes": 16455925,
+          "url": "https://github.com/google-deepmind/alphafold/archive/refs/tags/v2.3.1.tar.gz",
+          "files": [
+            "v2.3.1.tar.gz"
+          ],
+          "note": "Official GitHub-generated tag archive (source only); extraction and dependency installation are required before use."
+        }
+      ],
+      "downloads": [
+        {
+          "url": "https://github.com/google-deepmind/alphafold/archive/refs/tags/v2.3.1.tar.gz",
+          "path": "v2.3.1.tar.gz",
+          "bytes": 16455925,
+          "sha256": "1161b2609fa896b16399b900ec2b813e5a0b363fe4e2b26bd826953ba234736a",
+          "unit": "v2.3.1.tar.gz",
+          "note": "Provenance: official Google DeepMind GitHub tag archive; the API identifies tag commit a3941673e90b8d1d75c60b16a4b3707ebf7ba527, and a fresh GET matched this size and sha256."
+        }
+      ],
+      "notes": "Pinned artifact: the official GitHub v2.3.1 source archive (tag commit a3941673e90b8d1d75c60b16a4b3707ebf7ba527), 16,455,925 bytes, sha256 1161b2609fa896b16399b900ec2b813e5a0b363fe4e2b26bd826953ba234736a. The tar.gz archive must be extracted and its Python dependencies installed before any operator can use it; the archive is source only, not a runnable environment or full runtime closure.",
+      "entry_file_pin": true
     }
   ]
 }

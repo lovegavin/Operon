@@ -859,7 +859,9 @@ def _application_version():
     try:
         from . import __version__
     except Exception:  # pragma: no cover - the client also works standalone
-        return '0.0.0'
+        from .version import PRODUCT
+
+        return PRODUCT
     return str(__version__)
 
 

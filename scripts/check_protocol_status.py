@@ -1,144 +1,115 @@
 #!/usr/bin/env python3
-"""M1-0 gate: five protocols, design and an owner approval agree on one freeze.
+"""Protocol gate for Operon 1.0.0.
 
-Usage:
-  python scripts/check_protocol_status.py          # verify (exit 1 on drift)
-  python scripts/check_protocol_status.py --write  # refresh freeze.json (approval must match)
+The live contract is the namespaced registry in :mod:`operon.protocols`,
+pinned here against the frozen table in OPERON-MODEL-1.0.0 section 1.2.
+The 2.5-era freeze ledger under ``docs/design/protocols`` and the legacy
+``scripts/protocol_registry.py`` are historical evidence and are deliberately
+outside this gate.  Strictly read-only: this gate never writes approvals or
+regenerates hashes.
+
+Run from the repository root.  Exit 0 = the protocol registry is coherent.
 """
+
 from __future__ import annotations
 
-import hashlib
-import json
-import subprocess
+from collections.abc import Mapping, Callable
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-DESIGN = ROOT / "docs/design/sandbox-capsule.md"
-PROTOCOLS = ROOT / "docs/design/protocols"
-STATUS = PROTOCOLS / "PROTOCOL-STATUS.md"
-FREEZE = PROTOCOLS / "freeze.json"
-NAMES = [
-    "CAPSULE-MANIFEST-v1.md",
-    "RECEIPT-STATE-v1.md",
-    "SLOT-ABI-v1.md",
-    "REMOTE-CAPSULE-v1.md",
-    "ASSET-MANIFEST-v1.md",
-]
-VERSION = "2.5"
-APPROVAL = PROTOCOLS / f"APPROVAL-{VERSION}.json"
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+#: Frozen protocol registry for this epoch (OPERON-MODEL-1.0.0 section 1.2).
+EXPECTED_PROTOCOLS: dict[str, int] = {
+    "operator-sdk": 1,
+    "slot-interpreter": 1,
+    "slot-manifest": 1,
+    "capsule": 1,
+    "asset-requirements": 1,
+    "asset-plan": 1,
+    "asset-store": 1,
+    "envelope": 1,
+    "receipt": 1,
+    "remote-handshake": 1,
+    "mcp-token": 1,
+    "ui": 1,
+    "module": 1,
+    "graph": 1,
+    "env-lock": 1,
+    "builtin": 1,
+    "release": 1,
+    "data": 1,
+}
 
 
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def check(table: Mapping[str, int] | None = None,
+          protocol_id: Callable[[str], str] | None = None) -> list[str]:
+    """Validate a protocol registry against the frozen 18-family table.
 
+    The injectable ``table`` / ``protocol_id`` arguments exist so tests can
+    exercise malformed registries without mutating ``operon.protocols``.
+    """
+    from operon import protocols
+    from operon.version import identity
 
-def main(argv: list[str]) -> int:
-    if not DESIGN.exists() or not STATUS.exists():
-        print("FAIL: design or PROTOCOL-STATUS.md missing")
-        return 1
-    header = DESIGN.read_text(encoding="utf-8").splitlines()[:8]
-    if not any(f"revision {VERSION}" in line or f"Revision {VERSION}" in line for line in header):
-        print(f"FAIL: design header does not state revision {VERSION}")
-        return 1
-    observed: dict[str, str] = {"design": digest(DESIGN)}
+    if table is None:
+        table = protocols.PROTOCOLS
+    if protocol_id is None:
+        protocol_id = protocols.protocol_id
+
     problems: list[str] = []
-    for name in NAMES:
-        path = PROTOCOLS / name
-        if not path.exists():
-            problems.append(f"{name}: missing")
+    if not isinstance(table, Mapping) or not table:
+        return ["operon.protocols.PROTOCOLS is empty or not a mapping"]
+    for name in EXPECTED_PROTOCOLS:
+        if name not in table:
+            problems.append(f"required protocol family missing: {name}")
+    for name in sorted(set(table) - set(EXPECTED_PROTOCOLS)):
+        problems.append(f"unexpected protocol family: {name}")
+    for name, major in table.items():
+        if not isinstance(name, str) or not name:
+            problems.append(f"invalid protocol family name: {name!r}")
             continue
-        text = path.read_text(encoding="utf-8")
-        if f"frozen at {VERSION}" not in text:
-            problems.append(f"{name}: status is not 'frozen at {VERSION}'")
-        observed[name] = digest(path)
-    if f"| {VERSION} |" not in STATUS.read_text(encoding="utf-8"):
-        problems.append(f"PROTOCOL-STATUS.md: no row pinning {VERSION}")
-
-    approval = None
-    if APPROVAL.exists():
-        approval = json.loads(APPROVAL.read_text(encoding="utf-8"))
-    if approval is None:
-        print(f"BLOCKED: {APPROVAL.name} missing; the owner has not signed the freeze")
-        return 1
-    for field in ("schema", "revision", "decision", "approved_by", "approved_at",
-                  "approval_ref", "design_sha256", "protocols"):
-        if not approval.get(field):
-            problems.append(f"{APPROVAL.name}: missing '{field}'")
-    if approval.get("decision") != "approved":
-        print(f"BLOCKED: {APPROVAL.name} decision is not 'approved'")
-        return 1
-    if approval.get("revision") != VERSION:
-        problems.append(f"{APPROVAL.name}: signed revision differs from {VERSION}")
-    if approval.get("design_sha256") != observed["design"]:
-        problems.append("design changed since approval; the owner must re-approve this revision")
-    for name in NAMES:
-        if approval.get("protocols", {}).get(name) != observed[name]:
-            problems.append(f"{name}: content changed since approval; owner must re-approve")
-
-    def last_commit(path: Path) -> str:
+        if not isinstance(major, int) or isinstance(major, bool) or major < 1:
+            problems.append(f"{name}: invalid protocol major {major!r}")
+            continue
+        expected = EXPECTED_PROTOCOLS.get(name)
+        if expected is not None and major != expected:
+            problems.append(f"{name}: expected major {expected}, found {major}")
         try:
-            result = subprocess.run(
-                ["git", "log", "-1", "--format=%H", "--", str(path.relative_to(ROOT))],
-                cwd=ROOT, capture_output=True, text=True, check=True,
-            )
-            return result.stdout.strip()
-        except Exception:
-            return ""
+            identifier = protocol_id(name)
+        except Exception as error:  # a broken lookup is a gate failure, not a crash
+            problems.append(f"{name}: protocol_id failed: {error}")
+            continue
+        if identifier != f"{name}/{major}":
+            problems.append(f"{name}: protocol_id returned {identifier!r}, expected {name}/{major}")
+        if not protocols.is_current(f"{name}/{major}") and table is protocols.PROTOCOLS:
+            problems.append(f"{name}/{major} is not reported as current")
+    try:
+        ids = [protocol_id(name) for name in table]
+    except Exception:
+        ids = []
+    if len(set(ids)) != len(ids):
+        problems.append("duplicate protocol identifiers")
+    if table is protocols.PROTOCOLS:
+        document = identity()
+        if document.get("protocols") != dict(table):
+            problems.append("version.identity() protocols disagree with operon.protocols")
+        if document.get("version") != "1.0.0":
+            problems.append(f"identity version is {document.get('version')!r}, expected 1.0.0")
+    return problems
 
-    def dirty(path: Path) -> bool:
-        try:
-            result = subprocess.run(
-                ["git", "status", "--porcelain", "--", str(path.relative_to(ROOT))],
-                cwd=ROOT, capture_output=True, text=True, check=True,
-            )
-            return bool(result.stdout.strip())
-        except Exception:
-            return True
 
-    design_commit = ""
-    approval_commit = ""
-    if "--write" not in argv:
-        if dirty(DESIGN) or dirty(APPROVAL):
-            problems.append("provenance: approval and design must be committed before the gate can judge them")
-        else:
-            design_commit = last_commit(DESIGN)
-            approval_commit = last_commit(APPROVAL)
-            if not design_commit or not approval_commit:
-                problems.append("provenance: approval and design must both be committed")
-            elif design_commit == approval_commit:
-                problems.append(
-                    "provenance: approval is committed together with the design it approves"
-                )
-
-    if "--write" in argv:
-        if problems:
-            for problem in problems:
-                print(f"FAIL: {problem}")
-            print("FAIL: refusing --write because the approval does not match this tree")
-            return 1
-        FREEZE.write_text(json.dumps(observed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(f"wrote {FREEZE.relative_to(ROOT)}")
-    expected = json.loads(FREEZE.read_text(encoding="utf-8")) if FREEZE.exists() else {}
-    if not expected:
-        problems.append("freeze.json: missing")
-    else:
-        for key, value in observed.items():
-            if expected.get(key) != value:
-                problems.append(f"{key}: sha256 drift from freeze.json")
+def main() -> int:
+    problems = check()
     if problems:
         for problem in problems:
             print(f"FAIL: {problem}")
         return 1
-    for key in ["design"] + NAMES:
-        print(f"ok {key} {observed[key][:12]}")
-    print(
-        f"PASS protocol status {VERSION} (approved {approval['approved_at']} by "
-        f"{approval['approved_by']}; approval commit {approval_commit[:12]}, "
-        f"design commit {design_commit[:12]})"
-    )
+    print(f"PASS protocol status 1.0.0: {len(EXPECTED_PROTOCOLS)} namespaced protocols at major 1")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    raise SystemExit(main())

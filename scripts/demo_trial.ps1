@@ -12,6 +12,14 @@ function Step($text) {
   Start-Sleep -Seconds 2
 }
 function Show($text) { Write-Host $text; Start-Sleep -Seconds 1 }
+function OperonRun([string]$StdinFile, [string[]]$Arguments) {
+  $out = Join-Path $Work ("operon-{0}.out" -f [guid]::NewGuid().ToString('N').Substring(0,8))
+  $argv = @('/c', "`"$root\bin\operon.cmd`"") + $Arguments
+  $proc = Start-Process -FilePath cmd.exe -ArgumentList $argv -RedirectStandardInput $StdinFile -RedirectStandardOutput $out -NoNewWindow -Wait -PassThru
+  $text = Get-Content -LiteralPath $out -Raw
+  Remove-Item -LiteralPath $out -Force
+  return @{ rc = $proc.ExitCode; text = $text }
+}
 
 Step '1/6 list trial downloads'
 $listing = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/downloads'
@@ -52,7 +60,32 @@ if ($match.Count -gt 0) {
   Show 'owner password captured for the UI sign-in step'
 }
 
-Step '4/6 SSH to the Linux server and install the Linux package'
+Step '4c/6 install the operator library from the shipped wheel (Windows)'
+$wheelName = 'operon_library-operon-seed-0.0.0-py3-none-any.whl'
+$wheel = Join-Path $Work $wheelName
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot ".release\$wheelName") -Destination $wheel -Force
+$pw = (Get-Content -LiteralPath (Join-Path $Work 'admin-password.txt') -Raw).Trim()
+$pwFile = Join-Path $Work 'pw.tmp'
+Set-Content -LiteralPath $pwFile -Value $pw -NoNewline
+$empty = Join-Path $Work 'empty.tmp'
+Set-Content -LiteralPath $empty -Value '' -NoNewline
+$login = OperonRun $pwFile @('login', '--user', 'admin', '--password-stdin', '--json')
+Show ("login rc={0} logged_in={1}" -f $login.rc, (($login.text | ConvertFrom-Json).logged_in))
+$issued = OperonRun $pwFile @('elevated', 'issue', '--purpose', 'library-installer.install', '--password-stdin', '--json')
+$ticket = ($issued.text | ConvertFrom-Json).token
+$install = OperonRun $empty @('--ticket', $ticket, '--json', 'library-installer', 'install', '--file', $wheel)
+$doc = $install.text | ConvertFrom-Json
+$ops = OperonRun $empty @('--json', 'operator', 'list')
+$opCount = @(($ops.text | ConvertFrom-Json).operators).Count
+Show ("Windows library {0} {1} digest={2}; operators={3}" -f $doc.name, $doc.version, $doc.digest, $opCount)
+Remove-Item -LiteralPath $pwFile, $empty -Force
+
+Step '4d/6 install the same library on the Linux server (from scratch)'
+& scp -i $SshKey -P $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes $wheel "gavin@localhost:/tmp/$wheelName"
+& scp -i $SshKey -P $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes (Join-Path $PSScriptRoot 'install_seed_library.sh') "gavin@localhost:/tmp/install_seed_library.sh"
+& ssh -i $SshKey -p $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes gavin@localhost "for i in 1 2 3 4 5; do [ -f /tmp/install_seed_library.sh ] && [ -f /tmp/$wheelName ] && break; sleep 1; done; bash /tmp/install_seed_library.sh ~/operon-$Build /tmp/$wheelName"
+
+Step '4e/6 SSH to the Linux server and install the Linux package'
 & scp -i $SshKey -P $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes $linPath "gavin@localhost:/tmp/$($lin.name)"
 & ssh -i $SshKey -p $SshPort -o StrictHostKeyChecking=no -o BatchMode=yes gavin@localhost "rm -rf ~/operon-pkg-$Build ~/operon-$Build && mkdir -p ~/operon-pkg-$Build && tar xzf /tmp/$($lin.name) -C ~/operon-pkg-$Build --strip-components=1 && sh ~/operon-pkg-$Build/install.sh ~/operon-$Build && ~/operon-$Build/bin/operon version --json"
 

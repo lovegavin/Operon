@@ -1,4 +1,4 @@
-"""Console entry for the 0.0.0 root.
+"""Console entry for the 1.0.0 root.
 
 Every command is a catalog command: this module forwards the invocation to
 :func:`operon.root_cli.main`, so the CLI, MCP and HTTP surfaces share one

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "operon-studio"
-version = "0.0.0"
+version = "1.0.0"
 description = "Operon: typed bioinformatics workflows, desktop canvas and agent interfaces"
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -27,3 +27,8 @@ include = ["operon*", "src*"]
 "operon" = ["bundled_history.json", "guides/*.md", "viewers.json", "contracts/schemas/*.json", "module_manifests/*/*/module.json"]
 "operon_sdk" = ["schemas/*.json"]
 "operon.cluster" = ["migrations/*.sql"]
+
+[tool.operon-version-guard]
+# Directories scanned by scripts/check_version_consistency.py --strict for
+# stale pre-1.0 product-version literals. The guard reads this table.
+roots = ["operon", "operon_sdk", "src", "slots/python", "scripts/windows_setup", "library/seed"]

@@ -4,6 +4,7 @@ The relative layout inside a seed is stable so v3 source hashes, entry points an
 offline provider bundles remain portable. No operator code runs during discovery.
 """
 import importlib.util
+import os
 from pathlib import Path
 
 INDEX = Path('operon/builtin_packages.json')
@@ -29,6 +30,13 @@ def source_root(root=None):
         if (installed / 'src/task/step/steps').is_dir():
             _CHECKOUT_ROOT = installed
             return installed
+    libraries = os.environ.get('OPERON_LIBRARIES_ROOT')
+    if libraries:
+        seed_root = Path(libraries) / 'operon-seed'
+        for candidate in sorted(seed_root.glob('*/operon_library/operon-seed')):
+            if (candidate / 'src/task/step/steps').is_dir():
+                _CHECKOUT_ROOT = candidate
+                return candidate
     return None
 
 

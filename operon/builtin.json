@@ -1,13 +1,28 @@
 {
   "schema": "builtin/1",
   "module": "root",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "commands": [
     {
       "name": "account.bootstrap",
       "kind": "invoke",
       "description": "Consume the one-time bootstrap token and create the first owner account.",
-      "args": [],
+      "args": [
+        {
+          "name": "user",
+          "flag": "--user",
+          "type": "string",
+          "required": false,
+          "description": "Initial administrator name (root CLI default: admin)."
+        },
+        {
+          "name": "recovery_file",
+          "flag": "--recovery-file",
+          "type": "string",
+          "required": false,
+          "description": "Optional path to file holding the initial recovery secret."
+        }
+      ],
       "file_flag": "--token-file",
       "file_required": true,
       "roles": [
@@ -119,7 +134,9 @@
         }
       ],
       "roles": [
-        "owner"
+        "owner",
+        "admin",
+        "agent"
       ],
       "mutates": false,
       "requires_receipt": false,
@@ -131,17 +148,24 @@
       "description": "Change the caller's own password after a password step-up.",
       "args": [
         {
+          "name": "user",
+          "flag": "--user",
+          "type": "string",
+          "required": false,
+          "description": "Account whose password to change; defaults to the current account."
+        },
+        {
           "name": "old",
           "flag": "--old",
           "type": "boolean",
-          "required": true,
+          "required": false,
           "description": "Prompt for the current password."
         },
         {
           "name": "new",
           "flag": "--new",
           "type": "boolean",
-          "required": true,
+          "required": false,
           "description": "Prompt for the new password."
         }
       ],
@@ -159,6 +183,13 @@
       "kind": "invoke",
       "description": "Set, rotate or consume a per-account recovery secret.",
       "args": [
+        {
+          "name": "username",
+          "type": "string",
+          "positional": true,
+          "required": true,
+          "description": "Account to recover or whose recovery secret is being set."
+        },
         {
           "name": "set",
           "flag": "--set",
@@ -215,7 +246,7 @@
       ],
       "mutates": true,
       "requires_receipt": true,
-      "ticket": "none"
+      "ticket": "command"
     },
     {
       "name": "asset.add",
@@ -281,7 +312,8 @@
           "name": "sha256",
           "type": "string",
           "required": true,
-          "description": "Asset digest."
+          "description": "Asset digest.",
+          "flag": "--sha256"
         },
         {
           "name": "force",
@@ -303,7 +335,7 @@
       "name": "asset.resolve",
       "owner": "asset",
       "kind": "invoke",
-      "description": "Resolve capsule asset requirements into a plan.",
+      "description": "Resolve capsule requirements or selected library operators into an asset plan.",
       "args": [
         {
           "name": "capsule",
@@ -311,6 +343,27 @@
           "type": "string",
           "required": false,
           "description": "Capsule id."
+        },
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name for a merged operator plan."
+        },
+        {
+          "name": "operators",
+          "flag": "--operators",
+          "type": "string",
+          "required": false,
+          "description": "Comma-separated operator ids to merge."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Installed library version (default latest)."
         },
         {
           "name": "save",
@@ -358,7 +411,15 @@
       "name": "auth.login",
       "kind": "invoke",
       "description": "Authenticate an account and create a local session.",
-      "args": [],
+      "args": [
+        {
+          "name": "user",
+          "flag": "--user",
+          "type": "string",
+          "required": true,
+          "description": "Account username to sign in."
+        }
+      ],
       "roles": [
         "anonymous"
       ],
@@ -518,6 +579,29 @@
       "ticket": "none"
     },
     {
+      "name": "capsule.remove",
+      "owner": "capsule",
+      "kind": "invoke",
+      "description": "Remove a stored capsule from this root.",
+      "args": [
+        {
+          "name": "id",
+          "flag": "--id",
+          "type": "string",
+          "required": true,
+          "description": "Capsule id."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
       "name": "capsule.verify",
       "owner": "capsule",
       "kind": "query",
@@ -547,6 +631,13 @@
       "kind": "invoke",
       "description": "Issue a single-use elevated ticket after a password step-up.",
       "args": [
+        {
+          "name": "purpose",
+          "flag": "--purpose",
+          "type": "string",
+          "required": false,
+          "description": "Optional purpose label for the elevated ticket."
+        },
         {
           "name": "password_stdin",
           "flag": "--password-stdin",
@@ -652,7 +743,8 @@
           "name": "graph_id",
           "type": "string",
           "required": true,
-          "description": "Graph id."
+          "description": "Graph id.",
+          "flag": "--graph-id"
         }
       ],
       "roles": [
@@ -696,7 +788,8 @@
       "file_required": true,
       "roles": [
         "owner",
-        "admin"
+        "admin",
+        "agent"
       ],
       "mutates": true,
       "requires_receipt": true,
@@ -735,8 +828,23 @@
     {
       "name": "host.run",
       "kind": "invoke",
-      "description": "Run the foreground executor loop for this root.",
-      "args": [],
+      "description": "Run the executor loop for this root; MCP requires once=true to process one round without blocking the server.",
+      "args": [
+        {
+          "name": "interval",
+          "flag": "--interval",
+          "type": "number",
+          "required": false,
+          "description": "Idle poll interval in seconds (default 30; relevant only to the long-running CLI loop)."
+        },
+        {
+          "name": "once",
+          "flag": "--once",
+          "type": "boolean",
+          "required": true,
+          "description": "Process one inbox round and return. Required for MCP calls so one request cannot hold the server open indefinitely."
+        }
+      ],
       "roles": [
         "owner"
       ],
@@ -845,6 +953,105 @@
       "ticket": "command"
     },
     {
+      "name": "library-installer.deploy-assets",
+      "owner": "library-installer",
+      "kind": "invoke",
+      "description": "Materialise an installed library's asset plan into the asset store.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": false,
+          "description": "Deploy this asset-plan/1 file instead of a library's."
+        },
+        {
+          "name": "store",
+          "flag": "--store",
+          "type": "string",
+          "required": false,
+          "description": "Asset store directory; defaults to <data>/assets."
+        },
+        {
+          "name": "mode",
+          "flag": "--mode",
+          "type": "string",
+          "required": false,
+          "enum": [
+            "auto",
+            "link",
+            "copy"
+          ],
+          "description": "How local sources are attached (default auto)."
+        },
+        {
+          "name": "max-bytes",
+          "flag": "--max-bytes",
+          "type": "integer",
+          "required": false,
+          "description": "Skip entries larger than this many bytes."
+        },
+        {
+          "name": "budget-bytes",
+          "flag": "--budget-bytes",
+          "type": "integer",
+          "required": false,
+          "description": "Stop selecting entries after this many bytes; the rest are skipped."
+        },
+        {
+          "name": "force",
+          "flag": "--force",
+          "type": "boolean",
+          "required": false,
+          "description": "Re-materialise entries that already exist."
+        },
+        {
+          "name": "dry-run",
+          "flag": "--dry-run",
+          "type": "boolean",
+          "required": false,
+          "description": "Report what would be materialised without writing."
+        },
+        {
+          "name": "allow-unverified",
+          "flag": "--allow-unverified",
+          "type": "boolean",
+          "required": false,
+          "description": "Install sources without a declared sha256; the digest is recorded as unknown (opt-in, risk accepted)."
+        },
+        {
+          "name": "fetched-dir",
+          "flag": "--fetched-dir",
+          "type": "string",
+          "required": false,
+          "description": "Materialise files already fetched under this directory instead of re-reading their sources."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
       "name": "library-installer.list",
       "owner": "library-installer",
       "kind": "query",
@@ -902,6 +1109,32 @@
       "description": "List mailbox plans and their states.",
       "args": [
         {
+          "name": "module",
+          "flag": "--module",
+          "type": "string",
+          "required": false,
+          "description": "Module whose mailbox to list; requires version and otherwise lists all modules."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Module version to list together with module."
+        },
+        {
+          "name": "state",
+          "flag": "--state",
+          "type": "string",
+          "required": false,
+          "enum": [
+            "inbox",
+            "running",
+            "done"
+          ],
+          "description": "Mailbox state to list (default inbox)."
+        },
+        {
           "name": "json",
           "flag": "--json",
           "type": "boolean",
@@ -936,6 +1169,13 @@
           "type": "string",
           "required": false,
           "help": "Module version; the latest installed version when omitted."
+        },
+        {
+          "name": "kind",
+          "flag": "--kind",
+          "type": "string",
+          "required": false,
+          "help": "Plan kind. When omitted, inferred from the payload kind or plan_type and canonicalized (for example save on graph maps to graph); bare run plans remain run."
         }
       ],
       "file_flag": "--file",
@@ -973,7 +1213,7 @@
           "flag": "--expires",
           "type": "string",
           "required": true,
-          "description": "Token lifetime, for example 7d."
+          "description": "Token lifetime, for example 7d, or never for a permanent token."
         }
       ],
       "roles": [
@@ -1154,13 +1394,15 @@
           "name": "library",
           "type": "string",
           "required": true,
-          "description": "Installed library name."
+          "description": "Installed library name.",
+          "flag": "--library"
         },
         {
           "name": "operator",
           "type": "string",
           "required": true,
-          "description": "Operator name."
+          "description": "Operator name.",
+          "flag": "--operator"
         }
       ],
       "roles": [
@@ -1253,10 +1495,11 @@
     {
       "name": "remote.add",
       "kind": "invoke",
-      "description": "Add a remote root profile.",
+      "description": "Add a remote root profile (ssh, loopback, https or vpn).",
       "args": [
         {
           "name": "name",
+          "flag": "--name",
           "type": "string",
           "required": true,
           "description": "Remote profile name."
@@ -1266,28 +1509,62 @@
           "flag": "--channel",
           "type": "string",
           "required": true,
+          "enum": [
+            "ssh",
+            "loopback",
+            "https",
+            "vpn"
+          ],
           "description": "Transport channel."
         },
         {
-          "name": "host",
-          "flag": "--host",
-          "type": "string",
-          "required": true,
-          "description": "Remote host name or address."
-        },
-        {
-          "name": "port",
-          "flag": "--port",
-          "type": "integer",
-          "required": true,
-          "description": "Remote port."
-        },
-        {
-          "name": "fingerprint",
-          "flag": "--fingerprint",
+          "name": "ssh_host",
+          "flag": "--ssh-host",
           "type": "string",
           "required": false,
-          "description": "Expected peer identity fingerprint."
+          "description": "SSH host name or address."
+        },
+        {
+          "name": "ssh_user",
+          "flag": "--ssh-user",
+          "type": "string",
+          "required": false,
+          "description": "SSH user name."
+        },
+        {
+          "name": "identity",
+          "flag": "--identity",
+          "type": "string",
+          "required": false,
+          "description": "Path to the SSH identity file."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": false,
+          "description": "Target endpoint (default 127.0.0.1:8443)."
+        },
+        {
+          "name": "account",
+          "flag": "--account",
+          "type": "string",
+          "required": false,
+          "description": "Account name on the remote root."
+        },
+        {
+          "name": "remote_root",
+          "flag": "--remote-root",
+          "type": "string",
+          "required": false,
+          "description": "Root directory on the remote host."
+        },
+        {
+          "name": "exec",
+          "flag": "--exec",
+          "type": "string",
+          "required": false,
+          "description": "Local command used by the loopback channel."
         }
       ],
       "roles": [
@@ -1307,6 +1584,7 @@
           "name": "name",
           "type": "string",
           "required": true,
+          "positional": true,
           "description": "Remote profile name."
         }
       ],
@@ -1349,12 +1627,57 @@
           "name": "name",
           "type": "string",
           "required": true,
+          "positional": true,
           "description": "Remote profile name."
+        },
+        {
+          "name": "username",
+          "flag": "--username",
+          "type": "string",
+          "required": false,
+          "description": "Peer account to sign in; defaults to the profile's last account."
+        },
+        {
+          "name": "password_stdin",
+          "flag": "--password-stdin",
+          "type": "boolean",
+          "required": false,
+          "description": "Read the remote password from stdin."
         }
       ],
       "roles": [
         "owner",
-        "admin"
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.use",
+      "kind": "invoke",
+      "description": "Switch the active signed-in account for a remote root.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "account",
+          "flag": "--account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in peer account to use."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
       ],
       "mutates": true,
       "requires_receipt": true,
@@ -1369,6 +1692,7 @@
           "name": "name",
           "type": "string",
           "required": true,
+          "positional": true,
           "description": "Remote profile name."
         }
       ],
@@ -1389,14 +1713,8 @@
           "name": "name",
           "type": "string",
           "required": true,
+          "positional": true,
           "description": "Remote profile name."
-        },
-        {
-          "name": "fingerprint",
-          "flag": "--fingerprint",
-          "type": "boolean",
-          "required": false,
-          "description": "Print the stored fingerprint only."
         }
       ],
       "roles": [
@@ -1781,8 +2099,8 @@
           "name": "asset_plan",
           "flag": "--asset-plan",
           "type": "string",
-          "required": true,
-          "description": "Asset plan id."
+          "required": false,
+          "description": "Asset plan id. Omit to auto-resolve the capsule requirements on the target root."
         },
         {
           "name": "target",
@@ -1790,6 +2108,13 @@
           "type": "string",
           "required": false,
           "description": "Execution target."
+        },
+        {
+          "name": "compute_node",
+          "flag": "--compute-node",
+          "type": "string",
+          "required": false,
+          "description": "Compute node name; omit to select the best-scored node automatically."
         }
       ],
       "roles": [
@@ -1950,6 +2275,372 @@
         "agent",
         "anonymous"
       ],
+      "ticket": "none"
+    },
+    {
+      "name": "host.serve",
+      "kind": "invoke",
+      "description": "Serve Studio, the HTTP API and MCP from one process.",
+      "args": [
+        {
+          "name": "host",
+          "type": "string",
+          "required": false,
+          "flag": "--host",
+          "description": "Bind host (default 127.0.0.1)."
+        },
+        {
+          "name": "port",
+          "type": "integer",
+          "required": false,
+          "flag": "--port",
+          "description": "Bind port (default 8765)."
+        },
+        {
+          "name": "mcp-token",
+          "type": "string",
+          "required": false,
+          "flag": "--mcp-token",
+          "description": "Enable the MCP endpoint with this token."
+        },
+        {
+          "name": "releases",
+          "type": "string",
+          "required": false,
+          "flag": "--releases",
+          "description": "Directory served by /downloads."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "flag": "--open",
+          "description": "Open the Studio URL in a browser."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.fetch-assets",
+      "owner": "library-installer",
+      "kind": "invoke",
+      "description": "Download every file an installed library's asset plan declares.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": false,
+          "description": "Fetch this asset-plan/1 file instead of a library's."
+        },
+        {
+          "name": "dest",
+          "flag": "--dest",
+          "type": "string",
+          "required": false,
+          "description": "Destination directory; defaults to <data>/asset-files."
+        },
+        {
+          "name": "concurrency",
+          "flag": "--concurrency",
+          "type": "integer",
+          "required": false,
+          "description": "Parallel downloads (default 8)."
+        },
+        {
+          "name": "resume",
+          "flag": "--no-resume",
+          "type": "boolean",
+          "required": false,
+          "description": "Do not reuse .part files or the fetch state file."
+        },
+        {
+          "name": "dry-run",
+          "flag": "--dry-run",
+          "type": "boolean",
+          "required": false,
+          "description": "List pending files without downloading."
+        },
+        {
+          "name": "only",
+          "flag": "--only",
+          "type": "string",
+          "required": false,
+          "description": "Only fetch these asset ids (repeatable).",
+          "repeatable": true
+        },
+        {
+          "name": "max-entries",
+          "flag": "--max-entries",
+          "type": "integer",
+          "required": false,
+          "description": "Only consider the first N plan entries."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.verify-assets",
+      "owner": "library-installer",
+      "kind": "query",
+      "description": "Check fetched asset-plan files against declared sizes and digests without the network.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": false,
+          "description": "Verify this asset-plan/1 file instead of a library's."
+        },
+        {
+          "name": "dest",
+          "flag": "--dest",
+          "type": "string",
+          "required": false,
+          "description": "Directory to check; defaults to <data>/asset-files."
+        },
+        {
+          "name": "digest-limit",
+          "flag": "--digest-limit",
+          "type": "integer",
+          "required": false,
+          "description": "Hash at most N files whose plan declares a sha256."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.fetch-status",
+      "owner": "library-installer",
+      "kind": "query",
+      "description": "Summarise a fetch loop's durable state: files done/partial/failed and bytes on disk, without the network.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name; defaults to the only installed library."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Installed library version; defaults to the newest installed."
+        },
+        {
+          "name": "plan",
+          "flag": "--plan",
+          "type": "string",
+          "required": false,
+          "description": "Read this asset-plan/1 file instead of a library's."
+        },
+        {
+          "name": "dest",
+          "flag": "--dest",
+          "type": "string",
+          "required": false,
+          "description": "Fetch destination; defaults to <data>/asset-files."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false,
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "library-installer.search",
+      "owner": "library-installer",
+      "kind": "query",
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none",
+      "args": [
+        {
+          "name": "name",
+          "flag": "--name",
+          "type": "string",
+          "required": false,
+          "description": "Filter by id substring."
+        },
+        {
+          "name": "query",
+          "flag": "--query",
+          "type": "string",
+          "required": false,
+          "description": "Filter by id substring."
+        },
+        {
+          "name": "id",
+          "flag": "--id",
+          "type": "string",
+          "required": false,
+          "description": "Exact artifact id."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Exact artifact version."
+        },
+        {
+          "name": "platform",
+          "flag": "--platform",
+          "type": "string",
+          "required": false,
+          "description": "windows, linux or any."
+        },
+        {
+          "name": "registries",
+          "flag": "--registries",
+          "type": "string",
+          "required": false,
+          "description": "Registries file path (default <data>/asset-registries.json)."
+        },
+        {
+          "name": "limit",
+          "flag": "--limit",
+          "type": "integer",
+          "required": false,
+          "description": "Maximum results."
+        }
+      ],
+      "file_flag": null,
+      "description": "Search configured asset registries"
+    },
+    {
+      "name": "operator.readers",
+      "kind": "query",
+      "description": "List readers from installed libraries.",
+      "args": [
+        {
+          "name": "library",
+          "flag": "--library",
+          "type": "string",
+          "required": false,
+          "description": "Installed library name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "root.targets",
+      "kind": "query",
+      "description": "List this root and signed-in remote roots with their installed capabilities.",
+      "args": [],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "remote.run",
+      "kind": "invoke",
+      "description": "Start a capsule stored on a remote root.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Capsule id built on that root."
+        },
+        {
+          "name": "compute_node",
+          "flag": "--compute-node",
+          "type": "string",
+          "required": false,
+          "description": "Compute node name on the remote root; omit to select the best-scored node automatically."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
       "ticket": "none"
     }
   ]

@@ -1,4 +1,4 @@
-"""Runtime loader for the 0.0.0 command catalog.
+"""Runtime loader for the 1.0.0 command catalog.
 
 The catalog has one source of truth: ``operon/builtin.json`` for root built-in
 commands plus one manifest per core module under
@@ -19,7 +19,7 @@ BUILTIN_SCHEMA = "builtin/1"
 MANIFEST_SCHEMAS = frozenset({"operon.module/1", "module/1"})
 CATALOG_MODULE = "root"
 MANIFEST_GLOB = "*/1/module.json"
-ARG_TYPES = frozenset({"string", "integer", "boolean"})
+ARG_TYPES = frozenset({"string", "integer", "number", "boolean"})
 
 ROOT_FAMILIES = (
     "account",
@@ -64,6 +64,7 @@ class ArgSpec:
     flag: str | None = None
     enum: tuple[str, ...] = ()
     repeatable: bool = False
+    positional: bool = False
     help: str = ""
 
     @classmethod
@@ -85,6 +86,7 @@ class ArgSpec:
             flag=flag,
             enum=tuple(enum),
             repeatable=bool(raw.get("repeatable", False)),
+            positional=bool(raw.get("positional", False)),
             help=str(raw.get("description") or raw.get("help") or ""),
         )
 

@@ -195,3 +195,29 @@ def test_probe_reports_reachability_without_download(tmp_path):
     assert result["accept_ranges"] == "bytes"
     assert result["method"] == "HEAD"
     assert not (tmp_path / "tool.zip").exists()
+
+
+def test_sources_only_streams_without_declared_size_or_digest(tmp_path):
+    entry = _entry()
+    entry.pop("size")
+    entry.pop("sha256")
+    entry["urls"] = [{"url": URL}]
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse())
+    target = downloader.download(entry, tmp_path / "tool.zip", manifest=MANIFEST,
+                                 unverified=True)
+    assert target.read_bytes() == PAYLOAD
+    assert downloader.last_digest == DIGEST
+    assert not target.with_name("tool.zip.part").exists()
+
+
+def test_sources_only_still_respects_the_download_budget(tmp_path):
+    entry = _entry()
+    entry.pop("size")
+    entry.pop("sha256")
+    entry["urls"] = [{"url": URL}]
+    downloader = Downloader(opener=lambda url, headers=None: FakeResponse(),
+                            max_bytes=10)
+    with pytest.raises(AssetError) as error:
+        downloader.download(entry, tmp_path / "tool.zip", manifest=MANIFEST,
+                            unverified=True)
+    assert error.value.code == "asset_quota_exceeded"

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_PATH = ROOT / "docs" / "design" / "OPERON-MODEL-0.0.0.md"
+MODEL_PATH = ROOT / "docs" / "design" / "OPERON-MODEL-1.0.0.md"
 CATALOG_PATH = ROOT / "operon" / "builtin.json"
 CATALOG_DOC_PATH = ROOT / "docs" / "design" / "COMMAND-CATALOG.md"
 GENERATOR_PATH = ROOT / "scripts" / "gen_command_catalog.py"
@@ -26,7 +26,7 @@ CODE_SPAN = re.compile(r"`([^`]+)`")
 COMMAND_NAME = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
 ROLES = {"owner", "admin", "agent", "anonymous"}
 TICKETS = {"none", "plan", "command"}
-ARG_TYPES = {"string", "integer", "boolean"}
+ARG_TYPES = {"string", "integer", "number", "boolean"}
 CORE_MODULES = {
     "asset",
     "capsule",
@@ -258,7 +258,7 @@ def test_builtin_catalog_schema_and_metadata() -> None:
     data = _load_catalog()
     assert data.get("schema") == "builtin/1", f"unexpected schema: {data.get('schema')!r}"
     assert data.get("module") == "root", f"unexpected module: {data.get('module')!r}"
-    assert data.get("version") == "0.0.0", f"unexpected version: {data.get('version')!r}"
+    assert data.get("version") == "1.0.0", f"unexpected version: {data.get('version')!r}"
 
     commands = _catalog_commands(data)
     assert commands, "catalog contains no commands"
@@ -356,7 +356,7 @@ def test_generated_catalog_document_is_current() -> None:
     )
     assert CATALOG_DOC_PATH.is_file(), f"generated document not found: {CATALOG_DOC_PATH}"
     head = CATALOG_DOC_PATH.read_text(encoding="utf-8").splitlines()[:1]
-    assert head and head[0] == "# Operon 0.0.0 Command Catalog", (
+    assert head and head[0] == "# Operon 1.0.0 Command Catalog", (
         f"unexpected catalog document title: {head!r}"
     )
 
@@ -427,3 +427,21 @@ def test_runtime_catalog_loader_matches_the_files() -> None:
         assert [arg.name for arg in spec.args] == [
             arg.get("name") for arg in config.get("args", [])
         ]
+
+
+
+def test_account_mutation_ticket_flags_match_documented_policy():
+    """Account mutations are human-signed one-shot commands (AGENTS.md D21)."""
+    data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    commands = _catalog_commands(data)
+    for name in (
+        "account.create",
+        "account.delete",
+        "account.disable",
+        "account.enable",
+        "account.reset",
+        "account.unlock",
+    ):
+        assert commands[name]["ticket"] == "command", name
+    # root.gc is explicitly allowed without a ticket by the model; do not gate it.
+    assert commands["root.gc"]["ticket"] == "none"

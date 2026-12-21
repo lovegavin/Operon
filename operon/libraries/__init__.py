@@ -12,6 +12,11 @@ from operon.libraries.binding import (
     validate_graph_bindings,
 )
 from operon.libraries.installer import (
+    deploy_assets,
+    fetch_library_assets,
+    search_library_asset,
+    fetch_status,
+    verify_library_assets,
     install_library,
     libraries_root,
     library_path,
@@ -51,6 +56,7 @@ __all__ = [
     "build_library_wheel",
     "canonical_json_bytes",
     "canonical_library",
+    "deploy_assets",
     "ensure_bindings_present",
     "ensure_bindings_valid",
     "install_library",

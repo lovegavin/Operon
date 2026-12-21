@@ -1,6 +1,6 @@
-"""Operon 0.0.0 HTTP API (v0).
+"""Operon 1.0.0 HTTP API (v0).
 
-One authenticated surface for the 0.0.0 Studio UI. Every mutating call goes
+One authenticated surface for the 1.0.0 Studio UI. Every mutating call goes
 through the same command implementation the CLI uses; this package only
 translates HTTP into the command catalog and back.
 

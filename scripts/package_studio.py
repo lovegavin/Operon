@@ -1,7 +1,7 @@
 """Build the deterministic Studio (React UI) release archive.
 
 Studio ships as a standalone web bundle, separately from the root application:
-``studio-0.0.0-<build>.zip`` holds the Vite production build rooted at
+``studio-1.0.0-<build>.zip`` holds the Vite production build rooted at
 ``index.html``; the machine-readable manifest is written next to the archive as
 ``studio-<build>.json`` (schema ``studio-release/1``) and the archive digest is
 added to the shared ``SHA256SUMS`` file without dropping the lines of other
@@ -25,9 +25,13 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+_SRC_ROOT = Path(__file__).resolve().parent.parent
+if str(_SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SRC_ROOT))
+from operon.version import PRODUCT as VERSION
+
 STUDIO_SCHEMA = "studio-release/1"
 PRODUCT = "studio"
-VERSION = "0.0.0"
 ENTRY = "index.html"
 
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)
@@ -179,7 +183,7 @@ def update_sums(path: Path, name: str, digest: str) -> Path:
 
 def build_studio(source: Path | None = None, build: int | None = None,
                  out_dir: Path | None = None) -> dict:
-    """Build ``studio-0.0.0-<build>.zip``, its metadata and ``SHA256SUMS``."""
+    """Build ``studio-1.0.0-<build>.zip``, its metadata and ``SHA256SUMS``."""
     root = repo_root()
     dist = Path(source) if source else root / "src" / "web" / "v0" / "studio"
     number = resolve_build(build)

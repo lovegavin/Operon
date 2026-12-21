@@ -136,7 +136,7 @@ def test_root_module_handler_wires_resolver(tmp_path):
         "schema": "asset-requirements/1",
         "requirements": [_require("rows", path_hint="input.csv")],
     }
-    ctx = {"root": str(root), "data": str(data), "account": "alice"}
+    ctx = {"root": str(root), "data": str(data), "account": "alice", "role": "owner"}
     result = root_modules.handle(payload, ctx)
     assert result["status"] == "succeeded", result
     assert result["plan"]["entries"][0]["requirement_id"] == "rows"
@@ -153,3 +153,36 @@ def test_root_module_handler_wires_resolver(tmp_path):
     assert missing["status"] == "failed"
     assert missing["code"] == "asset_unresolved"
     assert missing["unresolved"][0]["requirement_id"] == "absent"
+
+
+def test_asset_resolution_allows_owned_library_but_keeps_raw_and_foreign_capsules_admin_only(tmp_path):
+    data = _workspace(tmp_path)
+    root = tmp_path / "root"
+    root.mkdir()
+    agent = {"root": str(root), "data": str(data), "account": "alice", "role": "agent"}
+
+    library = root_modules.handle(
+        {"module": "asset", "kind": "resolve", "library": "demo",
+         "operators": ["example"], "save": True},
+        agent,
+    )
+    # Library extraction is available to ordinary authenticated accounts;
+    # reaching the lookup (rather than a permission denial) proves the gate.
+    assert library["status"] == "failed"
+    assert library["code"] == "library_not_installed"
+
+    raw = root_modules.handle(
+        {"module": "asset", "kind": "resolve", "schema": "asset-requirements/1",
+         "requirements": [_require("rows")]},
+        agent,
+    )
+    assert raw["status"] == "failed"
+    assert raw["code"] == "permission_denied"
+
+    foreign = root_modules.handle(
+        {"module": "asset", "kind": "resolve", "capsule": "cap1_unknown",
+         "save": True},
+        agent,
+    )
+    assert foreign["status"] == "failed"
+    assert foreign["code"] == "permission_denied"

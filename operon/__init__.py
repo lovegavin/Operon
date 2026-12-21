@@ -13,7 +13,7 @@ from importlib import metadata
 from pathlib import Path
 
 _DECLARED_VERSION = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
-_UNKNOWN_VERSION = "0.0.0+unknown"
+_UNKNOWN_VERSION = "1.0.0+unknown"
 
 
 def read_declared_version(pyproject: Path) -> str | None:

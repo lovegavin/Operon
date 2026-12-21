@@ -1,8 +1,8 @@
-"""Catalog-driven MCP server for Operon 0.0.0.
+"""Catalog-driven MCP server for Operon 1.0.0.
 
 There is exactly one tool list in the product: :mod:`operon.command_catalog`.
-This adapter exposes the catalog entries the model marks as agent surfaces and
-nothing else; it never keeps its own command names.
+This adapter exposes every catalog entry; it never keeps its own command
+names.  The authenticated account role and catalog scope decide what may run.
 
 One call walks five gates:
 
@@ -12,7 +12,10 @@ One call walks five gates:
 2. the account role must appear in the catalog ``roles`` of that command;
 3. a command whose catalog ``ticket`` is not ``none`` must carry a one-shot
    ticket in the ``ticket`` argument; the ticket is consumed here and the
-   human who signed it is audited by :mod:`operon.accounts`;
+   human who signed it is audited by :mod:`operon.accounts`.  Active
+   admin/owner MCP sessions are the narrow exception for ``ticket == "command"``
+   writes: after validation the server issues and consumes that one-shot
+   ticket itself.  Plan tickets and all other callers keep the human flow;
 4. the arguments are validated against the catalog, never against free text;
 5. the command runs through the same CLI entry a terminal uses
    (``operon/root_cli.py:main``), in-process, and its JSON reply is returned.
@@ -27,14 +30,15 @@ import argparse
 import asyncio
 import contextlib
 import io
+import math
 import json
 import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
-from . import command_catalog
+from . import authorization, command_catalog
 from .accounts import Accounts, AccountsError
 from .paths import data_dir, secrets_dir
 from .command_catalog import ArgSpec, Catalog, CommandSpec
@@ -72,7 +76,9 @@ INSTRUCTIONS = (
     "Operon root tools. Every tool is one command from the root command catalog. "
     "Pass a valid MCP key with the server (--mcp-token or OPERON_MCP_TOKEN); the "
     "key's account and role decide what runs. Commands that need a human ticket "
-    "take a 'ticket' argument issued by 'operon elevated issue --purpose <command>'."
+    "take a 'ticket' argument issued by 'operon elevated issue --purpose <command>'. "
+    "Active admin/owner sessions automatically receive a server-side one-shot "
+    "ticket for command-ticket writes; plan tickets still need a human ticket."
 )
 
 
@@ -131,16 +137,14 @@ def tool_name(command_id: str) -> str:
 
 
 def is_exposed(command: CommandSpec) -> bool:
-    """True when the agent surface owns this catalog entry (model 7.5).
+    """Every catalog command is served by MCP (UI/HTTP/MCP/CLI parity).
 
-    Module commands are all exposed; their dangerous ones carry a ticket in the
-    catalog row.  Root-owned commands are exposed only when they are safe
-    queries the ``agent`` role may run - never accounts, root settings, tokens,
-    tickets or remote profiles.
+    Visibility is role-based, not command-class-based: the effective MCP token
+    is resolved for every tools/list request and the catalog ``roles`` list is
+    checked with the shared account policy.  Tickets, scopes and argument
+    validation still apply on every call.
     """
-    if command.owner != command_catalog.CATALOG_MODULE:
-        return True
-    return command.kind == "query" and "agent" in command.roles
+    return True
 
 
 def _file_argument(command: CommandSpec) -> tuple[str, str, bool] | None:
@@ -148,6 +152,81 @@ def _file_argument(command: CommandSpec) -> tuple[str, str, bool] | None:
         return None
     name = command.file_flag[2:].replace("-", "_")
     return name, command.file_flag, bool(command.file_required)
+
+
+# Some credentials are accepted only on stdin by the root CLI.  The raw CLI
+# flags (for example ``password_stdin`` or the ``--old``/``--new`` prompts) are
+# implementation details of an interactive shell, not useful MCP arguments.
+# Expose explicit write-only strings instead and translate them to stdin here.
+# Values are never placed in argv, returned in an error, or stored in audit
+# records.
+_CREDENTIAL_INPUTS: dict[str, tuple[str, ...]] = {
+    "auth.login": ("password",),
+    "account.password": ("old_password", "new_password"),
+    "elevated.issue": ("password",),
+    "remote.login": ("password",),
+    "account.recover": ("new_password",),
+}
+
+_CREDENTIAL_DESCRIPTIONS: dict[str, str] = {
+    "password": "Secret password, sent to the CLI on stdin (never in argv).",
+    "old_password": "Secret current password, sent to the CLI on stdin (never in argv).",
+    "new_password": "Secret new password, sent to the CLI on stdin (never in argv).",
+}
+
+_CREDENTIAL_CONTROL_FLAGS: dict[str, tuple[str, ...]] = {
+    "auth.login": ("--password-stdin",),
+    # CLI requires the two prompt switches; MCP supplies the values through
+    # stdin because an API caller must never have to pass boolean placeholders.
+    "account.password": ("--old", "--new"),
+    "elevated.issue": ("--password-stdin",),
+    "remote.login": ("--password-stdin",),
+    "account.recover": ("--new-password-stdin",),
+}
+
+
+def _hidden_credential_control(command: CommandSpec, name: str) -> bool:
+    """Whether a CLI prompt flag is replaced by an MCP secret field."""
+    return command.id in _CREDENTIAL_INPUTS and name in {
+        "old",
+        "new",
+        "password_stdin",
+    }
+
+
+def _credential_inputs(command: CommandSpec) -> tuple[str, ...]:
+    return _CREDENTIAL_INPUTS.get(command.id, ())
+
+
+def _credential_stdin(command: CommandSpec, arguments: Mapping[str, Any]) -> str | None:
+    """Validate write-only credential fields and render their stdin payload."""
+    names = _credential_inputs(command)
+    if not names:
+        return None
+    if command.id == "account.recover" and arguments.get("set") is True:
+        # Setting a new recovery secret needs no password.  Only the consume
+        # branch asks the CLI to read a replacement password from stdin.
+        return None
+    values: dict[str, str] = {}
+    for name in names:
+        value = arguments.get(name)
+        if not isinstance(value, str) or not value:
+            raise ToolError("invalid_arguments", "%r must be a non-empty string" % name)
+        if any(char in value for char in "\r\n\x00"):
+            raise ToolError("invalid_arguments", "%r must contain a single line" % name)
+        values[name] = value
+    if command.id == "account.password":
+        # The human CLI confirms interactively; an API has no mistyped second
+        # field to catch.  Send the confirmation the CLI requests from stdin.
+        return "%s\n%s\n%s\n" % (
+            values["old_password"],
+            values["new_password"],
+            values["new_password"],
+        )
+    if command.id == "account.recover":
+        # The recovery prompt asks for the new password twice.
+        return "%s\n%s\n" % (values["new_password"], values["new_password"])
+    return values[names[0]] + "\n"
 
 
 def _argument_schema(arg: ArgSpec) -> dict[str, Any]:
@@ -163,8 +242,55 @@ def _argument_schema(arg: ArgSpec) -> dict[str, Any]:
     return schema
 
 
-def input_schema(command: CommandSpec) -> dict[str, Any]:
-    """JSON schema for one tool, derived only from the catalog row."""
+def _is_read_only_root_update(
+    command: CommandSpec, arguments: Mapping[str, Any] | None = None
+) -> bool:
+    """True for root.update's read-only inspection forms (no apply/rollback)."""
+    if command.id != "root.update":
+        return False
+    supplied = arguments or {}
+    return not (supplied.get("apply") or supplied.get("rollback"))
+
+
+def _admin_ticket_command(
+    command: CommandSpec,
+    account: Mapping[str, Any] | None,
+    arguments: Mapping[str, Any] | None = None,
+) -> bool:
+    """True when an active admin/owner MCP session self-authorizes this command.
+
+    Only catalog ``ticket == "command"`` commands qualify.  Plan tickets keep
+    their mailbox-bound human flow, and read-only ``root.update`` checks never
+    consume or issue a ticket.  ``arguments is None`` is the schema view; a
+    concrete dispatch always supplies the validated payload.
+    """
+    if account is None or command.ticket != "command":
+        return False
+    if not authorization.is_admin(account):
+        return False
+    return not _is_read_only_root_update(command, arguments)
+
+
+def _redact_ticket(value: Any, ticket: str) -> Any:
+    """Remove the server-issued ticket from CLI text/results before returning."""
+    if isinstance(value, str):
+        return value.replace(ticket, "[redacted]")
+    if isinstance(value, list):
+        return [_redact_ticket(item, ticket) for item in value]
+    if isinstance(value, dict):
+        return {
+            _redact_ticket(key, ticket) if isinstance(key, str) else key: _redact_ticket(
+                item, ticket
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
+def input_schema(
+    command: CommandSpec, account: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """JSON schema for one tool, derived from the catalog and effective account."""
     properties: dict[str, Any] = {}
     required: list[str] = []
     file_argument = _file_argument(command)
@@ -177,9 +303,26 @@ def input_schema(command: CommandSpec) -> dict[str, Any]:
         if is_required:
             required.append(name)
     for arg in command.args:
+        if _hidden_credential_control(command, arg.name):
+            continue
         properties[arg.name] = _argument_schema(arg)
         if arg.required:
             required.append(arg.name)
+    for name in _credential_inputs(command):
+        description = _CREDENTIAL_DESCRIPTIONS[name]
+        if command.id == "account.recover":
+            description += " Required when set is false; omit for set=true."
+        properties[name] = {
+            "type": "string",
+            "writeOnly": True,
+            "description": description,
+        }
+        if command.id != "account.recover":
+            required.append(name)
+    if command.id == "host.run" and "once" not in required:
+        # MCP is synchronous: the CLI's default foreground loop would hold
+        # the request open indefinitely.  Expose only its bounded one-shot mode.
+        required.append("once")
     if command.ticket != "none":
         properties["ticket"] = {
             "type": "string",
@@ -188,7 +331,15 @@ def input_schema(command: CommandSpec) -> dict[str, Any]:
                 "it is consumed by this call." % command.id
             ),
         }
-        required.append("ticket")
+        # root.update has read-only status/check forms that the root CLI
+        # deliberately refuses to consume a ticket for.  Mirrored here so MCP
+        # clients can inspect status without being told a ticket is mandatory.
+        # An active admin/owner session self-authorizes command-ticket writes,
+        # so the ticket is optional in its served schema.
+        if not _is_read_only_root_update(command) and not _admin_ticket_command(
+            command, account
+        ):
+            required.append("ticket")
     schema: dict[str, Any] = {
         "type": "object",
         "properties": properties,
@@ -196,13 +347,39 @@ def input_schema(command: CommandSpec) -> dict[str, Any]:
     }
     if required:
         schema["required"] = sorted(required)
+    if command.id == "root.update" and command.ticket == "command":
+        # A payload-dependent mutation form still needs a ticket for accounts
+        # that cannot self-authorize; keep the schema aligned with dispatch.
+        conditions = []
+        for flag in ("apply", "rollback"):
+            if flag not in properties:
+                continue
+            if not _admin_ticket_command(command, account, {flag: True}):
+                conditions.append(
+                    {
+                        "if": {
+                            "properties": {flag: {"const": True}},
+                            "required": [flag],
+                        },
+                        "then": {"required": ["ticket"]},
+                    }
+                )
+        if conditions:
+            schema["allOf"] = conditions
     return schema
 
 
 def tool_definitions(
-    catalog: Catalog | None = None, module: str | None = None
+    catalog: Catalog | None = None,
+    module: str | None = None,
+    account: Mapping[str, Any] | None = None,
 ) -> tuple[ToolSpec, ...]:
-    """Return every tool this adapter serves, in catalog order."""
+    """Return the served tools in catalog order.
+
+    With no account this is the complete catalog surface for documentation and
+    schema tooling.  With an authenticated account, only commands its role may
+    execute are listed.  The latter is what an MCP client receives.
+    """
     loaded = catalog if catalog is not None else command_catalog.load_catalog()
     if module is not None and module not in loaded.manifests:
         raise ToolError(
@@ -216,12 +393,17 @@ def tool_definitions(
             continue
         if module is not None and command.owner != module:
             continue
+        if account is not None:
+            if not authorization.role_allows(account, command.roles):
+                continue
+            if not _scope_allows(account.get("scope", "*"), command.id):
+                continue
         specs.append(
             ToolSpec(
                 name=tool_name(command.id),
                 command=command,
                 description=f"{command.description} (command {command.id})".strip(),
-                input_schema=input_schema(command),
+                input_schema=input_schema(command, account=account),
             )
         )
     return tuple(specs)
@@ -241,7 +423,12 @@ def _scope_allows(scope, command_id):
 
 
 def _argument_names(command: CommandSpec) -> set[str]:
-    names = {arg.name for arg in command.args}
+    names = {
+        arg.name
+        for arg in command.args
+        if not _hidden_credential_control(command, arg.name)
+    }
+    names.update(_credential_inputs(command))
     file_argument = _file_argument(command)
     if file_argument is not None:
         names.add(file_argument[0])
@@ -264,6 +451,8 @@ def _build_arguments(command: CommandSpec, arguments: Mapping[str, Any]) -> list
         elif is_required:
             raise ToolError("invalid_arguments", "missing required argument %r" % name)
     for arg in command.args:
+        if _hidden_credential_control(command, arg.name):
+            continue
         if arg.name not in arguments:
             if arg.required:
                 raise ToolError("invalid_arguments", "missing required argument %r" % arg.name)
@@ -291,6 +480,11 @@ def _build_arguments(command: CommandSpec, arguments: Mapping[str, Any]) -> list
         if arg.type == "integer":
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ToolError("invalid_arguments", "%r must be an integer" % arg.name)
+        elif arg.type == "number":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ToolError("invalid_arguments", "%r must be a number" % arg.name)
+            if not math.isfinite(value):
+                raise ToolError("invalid_arguments", "%r must be finite" % arg.name)
         elif not isinstance(value, str):
             raise ToolError("invalid_arguments", "%r must be a string" % arg.name)
         if arg.enum and str(value) not in arg.enum:
@@ -303,6 +497,10 @@ def _build_arguments(command: CommandSpec, arguments: Mapping[str, Any]) -> list
             tail.extend([arg.flag, token])
         else:
             tail.append(token)
+    for flag in _CREDENTIAL_CONTROL_FLAGS.get(command.id, ()):
+        if command.id == "account.recover" and arguments.get("set") is True:
+            continue
+        tail.append(flag)
     return tail
 
 
@@ -317,6 +515,35 @@ def _clip(text: str) -> str:
     if len(text) <= MAX_RESULT_BYTES:
         return text
     return text[:MAX_RESULT_BYTES] + "\n...[truncated]"
+
+
+def payload_is_error(payload: Any) -> bool:
+    """Whether a command reply represents a failure rather than success.
+
+    MCP transports this separately from the JSON body.  Historically the
+    adapter handed every reply to the SDK as unstructured text, causing all
+    business/tool failures to appear with ``isError: false``.  Classify only
+    explicit machine-readable failure markers; domain records may contain an
+    ``error`` key with a null value, which is not a failure.
+    """
+    if not isinstance(payload, Mapping):
+        return True
+    error = payload.get("error")
+    if error not in (None, False, "", {}, []):
+        return True
+    if payload.get("ok") is False:
+        return True
+    for key in ("exit_code", "exit"):
+        value = payload.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value != 0:
+            return True
+    receipt = payload.get("receipt")
+    if isinstance(receipt, Mapping) and receipt.get("status") == "failed":
+        return True
+    result = payload.get("result")
+    if isinstance(result, Mapping) and result.get("ok") is False:
+        return True
+    return False
 
 
 def _decode_json(text: str) -> Any:
@@ -364,33 +591,78 @@ def _cli_target(command: CommandSpec) -> tuple[str, str]:
     return family, verb
 
 
-def _run_cli(root: Path, token: str, command: CommandSpec, tail: list[str]) -> dict[str, Any]:
-    """Run one command through the root CLI and return its JSON reply."""
+def _run_cli(
+    root: Path,
+    token: str,
+    command: CommandSpec,
+    tail: list[str],
+    *,
+    stdin_text: str | None = None,
+    ticket_secret: str | None = None,
+) -> dict[str, Any]:
+    """Run one command through the root CLI and return its JSON reply.
+
+    ``ticket_secret`` is the server-issued one-shot ticket, when present.  It
+    is scrubbed from raw captures before decoding/clipping, because a complete
+    ticket cut at ``MAX_RESULT_BYTES`` can no longer be matched after clipping.
+    """
     from . import root_cli
 
     family, verb = _cli_target(command)
-    # Single-word catalog commands (``version.version``) are reached through a
-    # verb-less CLI family: repeating the verb makes argparse reject it.
-    words = [family] if verb == family else [family, verb]
+    # Root-owned single-word catalog commands (``version.version``) are reached
+    # through a verb-less CLI family: repeating the verb makes argparse reject
+    # it.  A module-owned command may legitimately be self-named too: for
+    # example ``run.run`` must be dispatched as ``run run`` so that the module
+    # CLI sees the verb followed by ``--capsule``.
+    words = (
+        [family]
+        if verb == family and command.owner == command_catalog.CATALOG_MODULE
+        else [family, verb]
+    )
     argv = ["--root", str(root), "--json", "--token", token, *words, *tail]
     out, err = io.StringIO(), io.StringIO()
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            exit_code = root_cli.main(argv)
+            if stdin_text is None:
+                exit_code = root_cli.main(argv)
+            else:
+                # Pass an ephemeral text stream; never persist credentials in
+                # argv, audit rows, or the caller-visible result.
+                exit_code = root_cli.main(argv, stdin=io.StringIO(stdin_text))
     except SystemExit as exc:  # argparse in the CLI can still call sys.exit
         exit_code = exc.code if isinstance(exc.code, int) else 1
     except Exception as exc:  # keep the transport alive; report the failure
-        return _error("internal_error", str(exc))
-    payload = _decode_json(out.getvalue())
+        message = str(exc)
+        if ticket_secret:
+            message = _redact_ticket(message, ticket_secret)
+        return _error("internal_error", message)
+    raw_out = out.getvalue()
+    raw_err = err.getvalue()
+    if ticket_secret:
+        # Redact before _decode_json/_clip.  A ticket crossing the clip
+        # boundary otherwise survives only as a prefix, which the complete
+        # token scrub in dispatch can no longer recognise.
+        raw_out = _redact_ticket(raw_out, ticket_secret)
+        raw_err = _redact_ticket(raw_err, ticket_secret)
+    payload = _decode_json(raw_out)
     if payload is None:
-        payload = _decode_json(err.getvalue())
+        payload = _decode_json(raw_err)
     if isinstance(payload, dict):
+        # CLI commands report their machine-readable business result on stdout
+        # and may put human/one-time material on stderr.  A transport caller
+        # cannot see the subprocess stderr, so retain non-empty diagnostics in
+        # the MCP result.  In particular account.create/reset deliver generated
+        # passwords only here; dropping them makes those MCP tools unusable.
+        error_text = raw_err
+        if error_text:
+            payload = dict(payload)
+            payload["stderr"] = _clip(error_text)
         return payload
     return {
         "ok": False,
         "exit": exit_code,
-        "stdout": _clip(out.getvalue()),
-        "stderr": _clip(err.getvalue()),
+        "stdout": _clip(raw_out),
+        "stderr": _clip(raw_err),
     }
 
 
@@ -425,7 +697,7 @@ def dispatch_tool(
             "MCP token scope %r does not allow %s" % (scope, command.id),
             {"scope": scope},
         )
-    if role not in command.roles:
+    if not authorization.role_allows(account, command.roles):
         return _error(
             "permission_denied",
             "role %r may not run %s" % (role, command.id),
@@ -439,8 +711,29 @@ def dispatch_tool(
             "unknown argument(s): %s" % ", ".join(unknown),
             {"arguments": sorted(_argument_names(command))},
         )
+    if command.id == "host.run" and payload.get("once") is not True:
+        return _error(
+            "invalid_arguments",
+            "host.run via MCP requires once=true (one bounded round); "
+            "use the host service or CLI for a long-running foreground loop",
+        )
+    if command.id == "host.serve":
+        return _error(
+            "invalid_arguments",
+            "host.serve starts a foreground HTTP server and cannot run inside an MCP request; "
+            "start it with the CLI or a host service instead",
+        )
     ticket: str | None = None
-    if command.ticket != "none":
+    issued_ticket_id: str | None = None
+    admin_session = _admin_ticket_command(command, account, payload)
+    read_only_root_update = _is_read_only_root_update(command, payload)
+    if admin_session:
+        # Active admin/owner MCP sessions self-authorize command-ticket writes.
+        # A client-supplied ticket is deliberately ignored (dropped, not
+        # forwarded or consumed); a fresh ticket is issued only after argument
+        # validation and argv building both succeed below.
+        payload.pop("ticket", None)
+    elif command.ticket != "none" and not read_only_root_update:
         raw = payload.pop("ticket", None)
         if not isinstance(raw, str) or not raw.strip():
             return _error(
@@ -449,10 +742,28 @@ def dispatch_tool(
                 "(operon elevated issue --purpose %s)" % (command.id, command.id),
             )
         ticket = raw.strip()
+    elif read_only_root_update:
+        # Applying/rolling back is the ticket-bearing mutation.  The root CLI
+        # rejects tickets on inspection calls, so never forward one here.
+        payload.pop("ticket", None)
     try:
+        # Secret inputs are consumed here and deliberately excluded from the
+        # argv-building payload.  Errors name the field, never its value.
+        stdin_text = _credential_stdin(command, payload)
+        for name in _credential_inputs(command):
+            payload.pop(name, None)
         tail = _build_arguments(command, payload)
     except ToolError as exc:
         return _error(exc.code, str(exc), exc.details)
+    if admin_session:
+        try:
+            issued = accounts.issue_elevated(
+                str(account.get("username")), purpose=command.id
+            )
+        except AccountsError as exc:
+            return _error(_TICKET_ERRORS.get(exc.code, exc.code), str(exc))
+        ticket = str(issued["token"])
+        issued_ticket_id = str(issued["token_id"])
     if ticket is not None:
         # The root CLI catalog gate consumes the ticket exactly once.
         tail = [*tail, "--ticket", ticket]
@@ -460,22 +771,38 @@ def dispatch_tool(
         str(account.get("username")), source="mcp", channel="mcp"
     )
     try:
-        result = _run_cli(root_path, session["token"], command, tail)
+        cli_options: dict[str, Any] = {}
+        if stdin_text is not None:
+            cli_options["stdin_text"] = stdin_text
+        if issued_ticket_id is not None and ticket is not None:
+            # The server-issued ticket must be scrubbed from raw CLI output
+            # before _run_cli decodes or clips it; a clipped prefix can no
+            # longer be matched by the post-dispatch scrub below.
+            cli_options["ticket_secret"] = ticket
+        result = _run_cli(
+            root_path, session["token"], command, tail, **cli_options
+        )
     finally:
         try:
             accounts.logout(session["token"])
         except Exception:
             pass
+    if issued_ticket_id is not None and ticket is not None:
+        # The server-issued ticket is internal even if a lower layer echoes
+        # argv or stderr; scrub the exact value from the returned payload.
+        result = _redact_ticket(result, ticket)
+    details: dict[str, Any] = {
+        "command": command.id,
+        "role": role,
+        "ticket": bool(ticket),
+        "result": "error" if "error" in result else "ok",
+    }
+    if issued_ticket_id is not None:
+        details["authorization"] = "mcp_admin_session"
+        details["ticket_id"] = issued_ticket_id
     try:
         accounts.record_audit(
-            "mcp-call",
-            account=str(account.get("username")),
-            details={
-                "command": command.id,
-                "role": role,
-                "ticket": bool(ticket),
-                "result": "error" if "error" in result else "ok",
-            },
+            "mcp-call", account=str(account.get("username")), details=details
         )
     except Exception:
         pass
@@ -489,22 +816,25 @@ def _product_version() -> str:
 
         return str(value)
     except Exception:
-        return "0.0.0"
+        from .version import PRODUCT
+
+        return PRODUCT
 
 
 def build_server(
     root: str | Path,
-    token: str,
+    token: str | None = None,
     *,
     catalog: Catalog | None = None,
     module: str | None = None,
+    token_provider: Callable[[], str | None] | None = None,
 ):
     """Create the low-level MCP server that serves the catalog to stdio."""
     from .mcp_compat import require as require_mcp_sdk
 
     require_mcp_sdk()
     from mcp.server.lowlevel import Server
-    from mcp.types import TextContent, Tool
+    from mcp.types import CallToolResult, TextContent, Tool
 
     loaded = catalog if catalog is not None else command_catalog.load_catalog()
     specs = tool_definitions(loaded, module=module)
@@ -526,6 +856,24 @@ def build_server(
             )
         ]
 
+    def _listed_specs() -> tuple[ToolSpec, ...]:
+        """Resolve the effective token on every tools/list request.
+
+        The Studio-selected gateway swaps the effective token through
+        ``token_provider`` while one MCP server is alive.  Account status,
+        expiry, revocation and role changes therefore take effect on the next
+        list/call without restarting the server.
+        """
+        effective = token_provider() if token_provider is not None else token
+        if not isinstance(effective, str) or not effective.strip():
+            return ()
+        try:
+            accounts = Accounts(data_dir(root_path), secrets_dir(root_path))
+            account = accounts.verify_mcp_key(effective.strip())
+        except (AccountsError, OSError, ValueError):
+            return ()
+        return tool_definitions(loaded, module=module, account=account)
+
     @server.list_tools()
     async def _list_tools() -> list[Any]:
         return [
@@ -534,15 +882,22 @@ def build_server(
                 description=spec.description,
                 inputSchema=spec.input_schema,
             )
-            for spec in specs
+            for spec in _listed_specs()
         ]
 
+    def _result(payload: Mapping[str, Any]) -> Any:
+        return CallToolResult(
+            content=_text(payload),
+            isError=payload_is_error(payload),
+        )
+
     @server.call_tool()
-    async def _call_tool(name: str, arguments: dict[str, Any] | None) -> list[Any]:
+    async def _call_tool(name: str, arguments: dict[str, Any] | None) -> Any:
         spec = by_name.get(name) or by_command.get(name)
         if spec is None:
-            return _text(_error("tool_unknown", "no tool named %r" % name))
-        return _text(dispatch_tool(root_path, token, spec.command.id, arguments, catalog=loaded))
+            return _result(_error("tool_unknown", "no tool named %r" % name))
+        effective = token_provider() if token_provider is not None else token
+        return _result(dispatch_tool(root_path, effective, spec.command.id, arguments, catalog=loaded))
 
     return server
 

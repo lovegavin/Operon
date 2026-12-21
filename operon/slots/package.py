@@ -11,6 +11,7 @@ import zipfile
 from pathlib import Path
 
 from operon.assets.canonical import canonical_bytes
+from operon.version import PRODUCT
 
 from .manifest import (
     SLOT_MANIFEST_FILE,
@@ -124,7 +125,7 @@ def build_slot_package(
         raise _invalid(f"{SLOT_MANIFEST_FILE} must contain a JSON object")
     raw = dict(raw)
     raw.setdefault("created_at", _build_timestamp())
-    raw.setdefault("built_by", "operon.slots/0.0.0")
+    raw.setdefault("built_by", f"operon.slots/{PRODUCT}")
     payload_dir = source / PAYLOAD_DIR
     manifest = validate_manifest(raw, payload_dir, where=str(manifest_path))
     files = payload_files(payload_dir)

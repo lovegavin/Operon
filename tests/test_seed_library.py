@@ -32,7 +32,7 @@ MANIFEST_PATH = SEED_DIR / "library.json"
 GENERATOR = REPO_ROOT / "scripts" / "gen_library_manifest.py"
 
 NAME = "operon-seed"
-VERSION = "0.0.0"
+VERSION = "1.0.0"
 
 
 def _sha256(path: Path) -> str:

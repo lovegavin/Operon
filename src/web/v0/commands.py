@@ -1,6 +1,6 @@
 """The command bridge: HTTP arguments -> one CLI invocation -> one outcome.
 
-There is exactly one execution path in 0.0.0: a command id resolves to a
+There is exactly one execution path in 1.0.0: a command id resolves to a
 :class:`operon.command_catalog.CommandSpec`, the arguments are mapped back onto
 CLI flags, and the same ``root_cli`` implementation the terminal uses runs
 in-process. Nothing in this module writes state directly; receipts are observed
@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 from typing import Any, Iterable
 
-from operon import root_cli
+from operon import command_tasks, root_cli
 from operon.command_catalog import CommandSpec, load_catalog
 from operon.paths import data_dir
 from operon.receipts import ReceiptStore
@@ -24,11 +24,34 @@ from operon.receipts import ReceiptStore
 from src.web.v0.auth import is_query
 from src.web.v0.errors import ApiError
 
-#: 0.0.0 exposes every module command under its own family name, so no mapping
+#: 1.0.0 exposes every module command under its own family name, so no mapping
 #: is needed; the table stays for adapters that still alias a family.
 MODULE_FAMILIES: dict[str, str] = {}
 
 _SCALAR_TYPES = {"string", "integer", "number", "boolean"}
+
+
+class _TaskConsole(io.StringIO):
+    """A real stdout/stderr sink that also feeds the running task record."""
+
+    def __init__(self, data_dir: Path, task_id: str, channel: str) -> None:
+        super().__init__()
+        self._data_dir = data_dir
+        self._task_id = task_id
+        self._channel = channel
+
+    def write(self, text: str) -> int:
+        written = super().write(text)
+        if text and self._task_id:
+            try:
+                command_tasks.append_console(
+                    self._data_dir, self._task_id, self._channel, text
+                )
+            except OSError:
+                # A progress sink must never turn a successful command into a
+                # failure. The full outcome is still written by its caller.
+                pass
+        return written
 
 
 def catalog_for(root: Path | None = None):
@@ -125,7 +148,7 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
             if not isinstance(values, (list, tuple)):
                 values = [values]
             for value in values:
-                argv.append(str(arg.flag or arg.name))
+                argv.append(arg.flag or "--" + str(arg.name).replace("_", "-"))
                 argv.append(_scalar(arg, value))
             continue
         if not present:
@@ -133,10 +156,19 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
                 raise ApiError("invalid_argument", f"missing required argument {arg.name!r}")
             continue
         value = args[arg.name]
-        if arg.flag:
+        owner = str(getattr(spec, "owner", "") or "root")
+        if getattr(arg, "positional", False) or (
+            arg.flag is None and owner in ("root", "operon")
+        ):
+            # Positional arguments are passed bare (``account disable NAME``,
+            # ``slot-installer uninstall NAME VERSION``).
+            argv.append(_scalar(arg, value))
+            continue
+        flag = arg.flag or "--" + str(arg.name).replace("_", "-")
+        if flag:
             if (getattr(arg, "type", "string") or "string") == "boolean":
                 if value is True:
-                    argv.append(str(arg.flag))
+                    argv.append(flag)
                 elif value in (False, None):
                     continue
                 else:
@@ -145,7 +177,7 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
                         f"argument {arg.name!r} must be true or false",
                     )
             else:
-                argv.append(str(arg.flag))
+                argv.append(flag)
                 argv.append(_scalar(arg, value))
         else:
             argv.append(_scalar(arg, value))
@@ -243,6 +275,7 @@ def execute(
     args: dict[str, Any],
     token: str | None = None,
     ticket: str | None = None,
+    stdin: str | None = None,
 ) -> dict[str, Any]:
     """Run one command through ``root_cli`` and normalize the outcome."""
     argv = argv_for(spec, args)
@@ -274,7 +307,13 @@ def execute(
 
     store = ReceiptStore(data_dir(root))
     before = set() if query else _receipt_ids(store)
-    out_buffer, err_buffer = io.StringIO(), io.StringIO()
+    task_id = os.environ.get("OPERON_COMMAND_TASK_ID", "").strip()
+    task_data = data_dir(root)
+    if task_id:
+        out_buffer = _TaskConsole(task_data, task_id, "stdout")
+        err_buffer = _TaskConsole(task_data, task_id, "stderr")
+    else:
+        out_buffer, err_buffer = io.StringIO(), io.StringIO()
     previous_ticket = os.environ.get("OPERON_TICKET")
     if ticket:
         os.environ["OPERON_TICKET"] = str(ticket)
@@ -282,7 +321,8 @@ def execute(
     try:
         with contextlib.redirect_stdout(out_buffer), contextlib.redirect_stderr(err_buffer):
             try:
-                code = _exit_code(root_cli.main(cli_argv))
+                stream_in = io.StringIO(stdin) if stdin is not None else None
+                code = _exit_code(root_cli.main(cli_argv, stdin=stream_in))
             except SystemExit as exc:  # a command that exits explicitly
                 code = _exit_code(exc.code)
             except Exception as error:  # pragma: no cover - defensive

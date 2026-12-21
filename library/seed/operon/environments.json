@@ -125,7 +125,8 @@
         "numpy==1.26.4",
         "psutil>=5.9",
         "jax==0.4.23",
-        "jaxlib==0.4.23; sys_platform == 'win32'",
+        "jaxlib==0.4.23; sys_platform == 'linux'",
+        "scipy==1.12.0",
         "chex==0.1.86"
       ],
       "conda_packages": [
@@ -134,14 +135,16 @@
         "cuda-cupti=12.2",
         "cudnn=8.9",
         "libcusolver=11.5.2",
-        "libcusparse=12.1.2"
+        "libcusparse=12.1.2",
+        "libcufft=11.0.8.103",
+        "cuda-nvcc-tools=12.2.140"
       ],
       "torch_cpu": true,
       "wired": true,
       "platforms": [
         "linux"
       ],
-      "notes": "colabfold 1.5.5 requires pandas<2 and dm-haiku==0.0.10, so this environment pins pandas 1.5.3 and lets the colabfold extra choose dm-haiku; colabfold_batch lives in the environment bin directory and the MMseqs2/UniRef databases remain external (resources.json colabfold). mmseqs2 provides the mmseqs binary that builds MSAs locally from the colabfold_msa resource. jax is pinned to 0.4.23 with chex 0.1.86 because dm-haiku 0.0.10 (required by colabfold 1.5.5) calls jax.linear_util, which jax removed after 0.4.23; chex 0.1.90 would pull jax>=0.4.27 back in. jaxlib is installed from the CUDA12 wheel index so ColabFold runs on the GPU.",
+      "notes": "colabfold 1.5.5 requires pandas<2 and dm-haiku==0.0.10, so this environment pins pandas 1.5.3 and lets the colabfold extra choose dm-haiku; colabfold_batch lives in the environment bin directory and the MMseqs2/UniRef databases remain external (resources.json colabfold). mmseqs2 provides the mmseqs binary that builds MSAs locally from the colabfold_msa resource. jax is pinned to 0.4.23 with chex 0.1.86 because dm-haiku 0.0.10 (required by colabfold 1.5.5) calls jax.linear_util, which jax removed after 0.4.23; chex 0.1.90 would pull jax>=0.4.27 back in. jaxlib is installed from the CUDA12 wheel index so ColabFold runs on the GPU. libcufft provides the cuFFT runtime that the JAX CUDA backend loads at startup. cuda-nvcc-tools provides ptxas and nvlink for JAX CUDA JIT compilation. SciPy is pinned to 1.12.0 because JAX 0.4.23 references scipy.linalg.tril, which SciPy 1.13 removed.",
       "torch_version": "2.3.1",
       "torch_index_url": "https://download.pytorch.org/whl/cu121",
       "resources": [
@@ -1827,7 +1830,7 @@
       "requirements": [
         "biopython==1.79",
         "jax==0.4.23",
-        "jaxlib==0.4.23; sys_platform == 'win32'",
+        "jaxlib==0.4.23; sys_platform == 'linux'",
         "dm-haiku==0.0.10",
         "dm-tree==0.1.8",
         "ml-collections",

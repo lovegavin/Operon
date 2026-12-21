@@ -1,25 +1,23 @@
 {
-  "bytes_total": 0,
+  "bytes_total": 13599280,
   "created_at": "2026-12-10T19:06:10Z",
   "entries": [
     {
       "id": "prodigal",
       "kind": "resource",
       "platform": "any",
-      "requires": [
-        {
-          "type": "git",
-          "url": "https://github.com/hyattpd/Prodigal"
-        }
-      ],
+      "sha256": "80a3d7acb08ba9f63dde6b6ef4e95ec356128ac355f36960ea722f381150f246",
+      "size": 13599280,
       "sources": [
         {
-          "type": "http",
-          "url": "https://github.com/hyattpd/Prodigal"
+          "kind": "http",
+          "sha256": "80a3d7acb08ba9f63dde6b6ef4e95ec356128ac355f36960ea722f381150f246",
+          "size": 13599280,
+          "url": "https://github.com/hyattpd/Prodigal/releases/download/v2.6.3/prodigal.linux"
         }
       ],
       "unpack": "none",
-      "version": "529b40aa28bb"
+      "version": "06bf2ac949a0"
     }
   ],
   "environment": {
@@ -33,7 +31,7 @@
     "weights": []
   },
   "manifest": null,
-  "plan_id": "1f55cd1c5924733a09231bcd6c94c821204caeaec9dbaa1cdb9aa41235f58e90",
+  "plan_id": "5a9a4fed0b74b006b434a187718765103b94f34f0c6a8e73c491181b2f543a10",
   "platform": "any",
   "schema": "asset-plan/1",
   "source": {

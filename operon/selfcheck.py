@@ -18,15 +18,13 @@ from typing import Any
 from packaging.version import InvalidVersion, Version
 
 from . import __version__, installation
-from .assets.plan import PLAN_DIR, load_plan
+from .assets.plan import ASSET_PLAN_DIR, PLAN_DIR, load_plan
 from .assets.store import AssetStore
-from .version import APP_VERSION, FROZEN_PROTOCOLS, PROTOCOL_REVISION
+from .version import APP_VERSION
 from operon_sdk.protocol import PROTOCOL_VERSION
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 _AUTO = object()
-_FREEZE = re.compile(r"Freeze version:\s*\*\*([^*]+)\*\*")
-_FROZEN_LINE = re.compile(r"frozen at ([0-9][0-9A-Za-z.+-]*)")
 _INDEX_SCHEMA = "asset-index/1"
 
 
@@ -106,20 +104,23 @@ def _assets_check(root: Path, stable: Path | None, assets_root: Path | None) -> 
     if not findings:
         findings.append(_finding("assets.index", "ok", path=index_path, detail="absent; empty store"))
 
-    plans = path / PLAN_DIR
-    if plans.is_dir():
+    plan_dirs = [directory for directory in (path / ASSET_PLAN_DIR, path / PLAN_DIR)
+                 if directory.is_dir()]
+    if plan_dirs:
+        plan_paths = [plan_path for directory in plan_dirs
+                      for plan_path in sorted(directory.glob("*.json"))]
         broken = []
-        for plan_path in sorted(plans.glob("*.json")):
+        for plan_path in plan_paths:
             try:
                 load_plan(plan_path)
             except Exception as error:  # plan validation raises AssetError
                 broken.append(f"{plan_path.name}: {error}")
         if broken:
-            findings.append(_finding("assets.plans", "broken", path=plans,
+            findings.append(_finding("assets.plans", "broken", path=plan_dirs[0],
                                      actual="; ".join(broken), detail="corrupt asset plan records"))
         else:
-            findings.append(_finding("assets.plans", "ok", path=plans,
-                                     detail=f"{len(list(plans.glob('*.json')))} plans"))
+            findings.append(_finding("assets.plans", "ok", path=plan_dirs[0],
+                                     detail=f"{len(plan_paths)} plans"))
     if not any(item["status"] == "broken" for item in findings):
         findings.insert(0, _finding("assets", "ok", path=path))
     return findings
@@ -220,7 +221,7 @@ def _library_check(root: Path, stable: Path | None, bundle: Path | None) -> list
 
 def _version_check(root: Path, stable: Path | None) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
-    if not isinstance(__version__, str) or not __version__ or __version__.startswith("0.0.0"):
+    if not isinstance(__version__, str) or not __version__ or __version__.endswith("+unknown"):
         findings.append(_finding("version", "degraded", expected=APP_VERSION, actual=__version__,
                                  detail="package version is unknown in this environment"))
     elif __version__ != APP_VERSION:
@@ -256,36 +257,19 @@ def _version_check(root: Path, stable: Path | None) -> list[dict[str, Any]]:
     return findings
 
 
-def _protocol_check(root: Path, docs: Path | None = None) -> list[dict[str, Any]]:
-    directory = docs or root / "docs" / "design" / "protocols"
-    status = directory / "PROTOCOL-STATUS.md"
-    if not status.is_file():
-        return [_finding("protocol", "skipped", path=status,
-                         detail="protocol documentation is not shipped in this layout")]
-    text = status.read_text(encoding="utf-8", errors="replace")
-    match = _FREEZE.search(text)
-    if match is None:
-        return [_finding("protocol", "broken", path=status, expected="Freeze version",
-                         actual="missing")]
-    declared = match.group(1).strip()
-    if declared != PROTOCOL_REVISION:
-        return [_finding("protocol", "broken", path=status, expected=PROTOCOL_REVISION,
-                         actual=declared, repairable=True)]
-    missing, wrong = [], []
-    for name in FROZEN_PROTOCOLS:
-        document = directory / name
-        if not document.is_file():
-            missing.append(name)
-            continue
-        body = document.read_text(encoding="utf-8", errors="replace")
-        found = _FROZEN_LINE.search(body)
-        if found is None or found.group(1) != PROTOCOL_REVISION:
-            wrong.append(name)
-    if missing or wrong:
-        return [_finding("protocol", "broken", path=directory,
-                         actual={"missing": missing, "wrong_revision": wrong},
-                         expected=list(FROZEN_PROTOCOLS))]
-    return [_finding("protocol", "ok", path=status, detail=f"frozen at {declared}")]
+def _protocol_check() -> list[dict[str, Any]]:
+    from .protocols import PROTOCOLS, protocol_id
+
+    invalid = sorted(
+        name for name, major in PROTOCOLS.items()
+        if not isinstance(major, int) or isinstance(major, bool) or major < 1
+        or protocol_id(name) != f"{name}/{major}"
+    )
+    if not PROTOCOLS or invalid:
+        return [_finding("protocol", "broken", expected="namespaced protocol identifiers",
+                         actual={"invalid": invalid} if invalid else "empty registry")]
+    return [_finding("protocol", "ok", expected="name/1",
+                     actual=f"{len(PROTOCOLS)} namespaced protocols")]
 
 
 def run(code_root: str | os.PathLike[str] | None = None, *, stable_root: Any = _AUTO,
@@ -307,7 +291,7 @@ def run(code_root: str | os.PathLike[str] | None = None, *, stable_root: Any = _
     findings += _assets_check(root, stable, assets)
     findings += _library_check(root, stable, library_bundle)
     findings += _version_check(root, stable)
-    findings += _protocol_check(root, docs)
+    findings += _protocol_check()
 
     broken = any(item["status"] == "broken" for item in findings)
     degraded = any(item["status"] == "degraded" for item in findings)

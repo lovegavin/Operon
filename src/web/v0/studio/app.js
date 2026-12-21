@@ -1,4 +1,4 @@
-/* Operon 0.0.0 shell: one authenticated command surface (v0 HTTP API). */
+/* Operon 1.0.0 shell: one authenticated command surface (v0 HTTP API). */
 "use strict";
 
 const state = {
@@ -16,9 +16,77 @@ const state = {
   keys: [],
   graphSelected: null,
   modulePages: [],
+  moduleCatalog: [],
+  moduleActionNotice: null,
+  rootTargets: [],
+  assetPlan: null,
+  // Last raw server snapshots. Language switches re-render these in place
+  // instead of waiting for a refetch (old translated rows must not linger).
+  profile: null,
+  accountsLoaded: false,
+  tokensLoaded: false,
+  profileLoadSeq: 0,
+  accountsLoadSeq: 0,
+  tokensLoadSeq: 0,
+  // A session generation invalidates every in-flight authenticated read or
+  // mutation after logout/reset. Account/token mutations additionally use a
+  // latest request sequence; one-time secret displays have their own epoch.
+  sessionEpoch: 0,
+  accountOpSeq: 0,
+  tokenOpSeq: 0,
+  tokenGeneration: 0,
+  // Structured, non-secret transient notices. They are rendered from the
+  // current language instead of caching a translated string that goes stale.
+  profileNotice: null,
+  accountDetail: null,
+  accountListError: null,
+  tokenDetail: null,
+  tokenListError: null,
+  mcpServiceError: null,
+  // The last root-status outcome is language-neutral render state. Keep it
+  // separate from the last successful snapshot so a language switch can
+  // repaint immediately without waiting for another /api/status round trip.
+  status: null,
+  statusOutcome: { kind: "idle" },
+  statusSeq: 0,
 };
 
 const $ = (selector) => document.querySelector(selector);
+
+const OPERATOR_CATEGORY_ICONS = {"statistics":["M184,72V56H80.65l53.6,67a8,8,0,0,1,0,10l-53.6,67H184V184a8,8,0,0,1,16,0v24a8,8,0,0,1-8,8H64a8,8,0,0,1-6.25-13l60-75-60-75A8,8,0,0,1,64,40H192a8,8,0,0,1,8,8V72a8,8,0,0,1-16,0Z","M188,72V52H72.32l58.8,73.5a4,4,0,0,1,0,5L72.32,204H188V184a4,4,0,0,1,8,0v24a4,4,0,0,1-4,4H64a4,4,0,0,1-3.12-6.5l62-77.5-62-77.5A4,4,0,0,1,64,44H192a4,4,0,0,1,4,4V72a4,4,0,0,1-8,0Z"],"quality_control":["M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM224,48V208a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V48A16,16,0,0,1,48,32H208A16,16,0,0,1,224,48ZM208,208V48H48V208H208Z","M170.83,101.17a4,4,0,0,1,0,5.66l-56,56a4,4,0,0,1-5.66,0l-24-24a4,4,0,0,1,5.66-5.66L112,154.34l53.17-53.17A4,4,0,0,1,170.83,101.17ZM220,48V208a12,12,0,0,1-12,12H48a12,12,0,0,1-12-12V48A12,12,0,0,1,48,36H208A12,12,0,0,1,220,48Zm-8,0a4,4,0,0,0-4-4H48a4,4,0,0,0-4,4V208a4,4,0,0,0,4,4H208a4,4,0,0,0,4-4Z"],"data":["M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H135a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16Zm64-24A16,16,0,1,1,88,80,16,16,0,0,1,104,64ZM216,168H199a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16h97a32,32,0,0,0,62,0h17a8,8,0,0,0,0-16Zm-48,24a16,16,0,1,1,16-16A16,16,0,0,1,168,192Z","M40,84H76.29a28,28,0,0,0,55.42,0H216a4,4,0,0,0,0-8H131.71a28,28,0,0,0-55.42,0H40a4,4,0,0,0,0,8Zm64-24A20,20,0,1,1,84,80,20,20,0,0,1,104,60ZM216,172H195.71a28,28,0,0,0-55.42,0H40a4,4,0,0,0,0,8H140.29a28,28,0,0,0,55.42,0H216a4,4,0,0,0,0-8Zm-48,24a20,20,0,1,1,20-20A20,20,0,0,1,168,196Z"],"visualization":["M224,200h-8V40a8,8,0,0,0-8-8H152a8,8,0,0,0-8,8V80H96a8,8,0,0,0-8,8v40H48a8,8,0,0,0-8,8v64H32a8,8,0,0,0,0,16H224a8,8,0,0,0,0-16ZM160,48h40V200H160ZM104,96h40V200H104ZM56,144H88v56H56Z","M224,204H212V40a4,4,0,0,0-4-4H152a4,4,0,0,0-4,4V84H96a4,4,0,0,0-4,4v44H48a4,4,0,0,0-4,4v68H32a4,4,0,0,0,0,8H224a4,4,0,0,0,0-8ZM156,44h48V204H156ZM100,92h48V204H100ZM52,140H92v64H52Z"],"omics":["M200,204.5V232a8,8,0,0,1-16,0V204.5a63.67,63.67,0,0,0-35.38-57.25l-48.4-24.19A79.58,79.58,0,0,1,56,51.5V24a8,8,0,0,1,16,0V51.5a63.67,63.67,0,0,0,35.38,57.25l48.4,24.19A79.58,79.58,0,0,1,200,204.5ZM160,200H72.17a63.59,63.59,0,0,1,3.23-16h72.71a8,8,0,0,0,0-16H83.46a63.71,63.71,0,0,1,14.65-15.08A8,8,0,1,0,88.64,140,80.27,80.27,0,0,0,56,204.5V232a8,8,0,0,0,16,0V216h88a8,8,0,0,0,0-16ZM192,16a8,8,0,0,0-8,8V40H96a8,8,0,0,0,0,16h87.83a63.59,63.59,0,0,1-3.23,16H107.89a8,8,0,1,0,0,16h64.65a63.71,63.71,0,0,1-14.65,15.08,8,8,0,0,0,9.47,12.9A80.27,80.27,0,0,0,200,51.5V24A8,8,0,0,0,192,16Z","M196,204.5V232a4,4,0,0,1-8,0V204.5a67.62,67.62,0,0,0-37.59-60.82L102,119.48a75.6,75.6,0,0,1-42-68V24a4,4,0,0,1,8,0V51.5a67.62,67.62,0,0,0,37.59,60.82l48.4,24.2A75.6,75.6,0,0,1,196,204.5Zm-36-.5H68a67.74,67.74,0,0,1,4.59-24h75.51a4,4,0,0,0,0-8H76.3a67.91,67.91,0,0,1,19.45-22.31A4,4,0,0,0,91,143.24,76.26,76.26,0,0,0,60,204.5V232a4,4,0,0,0,8,0V212h92a4,4,0,0,0,0-8ZM192,20a4,4,0,0,0-4,4V44H96a4,4,0,0,0,0,8h92a67.74,67.74,0,0,1-4.59,24H107.89a4,4,0,1,0,0,8H179.7a67.91,67.91,0,0,1-19.45,22.31,4,4,0,0,0,4.74,6.45A76.26,76.26,0,0,0,196,51.5V24A4,4,0,0,0,192,20Z"],"machine_learning":["M160,112h48a16,16,0,0,0,16-16V48a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16V64H128a24,24,0,0,0-24,24v32H72v-8A16,16,0,0,0,56,96H24A16,16,0,0,0,8,112v32a16,16,0,0,0,16,16H56a16,16,0,0,0,16-16v-8h32v32a24,24,0,0,0,24,24h16v16a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V160a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16v16H128a8,8,0,0,1-8-8V88a8,8,0,0,1,8-8h16V96A16,16,0,0,0,160,112ZM56,144H24V112H56v32Zm104,16h48v48H160Zm0-112h48V96H160Z","M160,108h48a12,12,0,0,0,12-12V48a12,12,0,0,0-12-12H160a12,12,0,0,0-12,12V68H128a20,20,0,0,0-20,20v36H68V112a12,12,0,0,0-12-12H24a12,12,0,0,0-12,12v32a12,12,0,0,0,12,12H56a12,12,0,0,0,12-12V132h40v36a20,20,0,0,0,20,20h20v20a12,12,0,0,0,12,12h48a12,12,0,0,0,12-12V160a12,12,0,0,0-12-12H160a12,12,0,0,0-12,12v20H128a12,12,0,0,1-12-12V88a12,12,0,0,1,12-12h20V96A12,12,0,0,0,160,108ZM60,144a4,4,0,0,1-4,4H24a4,4,0,0,1-4-4V112a4,4,0,0,1,4-4H56a4,4,0,0,1,4,4Zm96,16a4,4,0,0,1,4-4h48a4,4,0,0,1,4,4v48a4,4,0,0,1-4,4H160a4,4,0,0,1-4-4Zm0-112a4,4,0,0,1,4-4h48a4,4,0,0,1,4,4V96a4,4,0,0,1-4,4H160a4,4,0,0,1-4-4Z"],"structure":["M220.27,158.54a8,8,0,0,0-7.7-.46,20,20,0,1,1,0-36.16A8,8,0,0,0,224,114.69V72a16,16,0,0,0-16-16H171.78a35.36,35.36,0,0,0,.22-4,36.11,36.11,0,0,0-11.36-26.24,36,36,0,0,0-60.55,23.62,36.56,36.56,0,0,0,.14,6.62H64A16,16,0,0,0,48,72v32.22a35.36,35.36,0,0,0-4-.22,36.12,36.12,0,0,0-26.24,11.36,35.7,35.7,0,0,0-9.69,27,36.08,36.08,0,0,0,33.31,33.6,35.68,35.68,0,0,0,6.62-.14V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V165.31A8,8,0,0,0,220.27,158.54ZM208,208H64V165.31a8,8,0,0,0-11.43-7.23,20,20,0,1,1,0-36.16A8,8,0,0,0,64,114.69V72h46.69a8,8,0,0,0,7.23-11.43,20,20,0,1,1,36.16,0A8,8,0,0,0,161.31,72H208v32.23a35.68,35.68,0,0,0-6.62-.14A36,36,0,0,0,204,176a35.36,35.36,0,0,0,4-.22Z","M218.14,161.93a4,4,0,0,0-3.86-.24,24,24,0,0,1-34.23-23.25,24,24,0,0,1,34.23-20.13A4,4,0,0,0,220,114.7V72a12,12,0,0,0-12-12H167a32,32,0,1,0-62.91-10.33A32.57,32.57,0,0,0,105,60H64A12,12,0,0,0,52,72v37a32,32,0,1,0-10.33,62.91A32.28,32.28,0,0,0,52,171v37a12,12,0,0,0,12,12H208a12,12,0,0,0,12-12V165.31A4,4,0,0,0,218.14,161.93ZM212,208a4,4,0,0,1-4,4H64a4,4,0,0,1-4-4V165.31a4,4,0,0,0-1.86-3.38,4,4,0,0,0-3.85-.24,24,24,0,0,1-34.24-20.13,24,24,0,0,1,34.24-23.25A4,4,0,0,0,60,114.7V72a4,4,0,0,1,4-4h46.69a4,4,0,0,0,3.62-5.71,24,24,0,0,1,20.13-34.24,24,24,0,0,1,23.25,34.24A4,4,0,0,0,161.31,68H208a4,4,0,0,1,4,4v37a32.57,32.57,0,0,0-10.33-.94A32,32,0,1,0,212,171Z"],"other":["M104,40H56A16,16,0,0,0,40,56v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V56A16,16,0,0,0,104,40Zm0,64H56V56h48v48Zm96-64H152a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,64H152V56h48v48Zm-96,32H56a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V152A16,16,0,0,0,104,136Zm0,64H56V152h48v48Zm96-64H152a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V152A16,16,0,0,0,200,136Zm0,64H152V152h48v48Z","M104,44H56A12,12,0,0,0,44,56v48a12,12,0,0,0,12,12h48a12,12,0,0,0,12-12V56A12,12,0,0,0,104,44Zm4,60a4,4,0,0,1-4,4H56a4,4,0,0,1-4-4V56a4,4,0,0,1,4-4h48a4,4,0,0,1,4,4Zm92-60H152a12,12,0,0,0-12,12v48a12,12,0,0,0,12,12h48a12,12,0,0,0,12-12V56A12,12,0,0,0,200,44Zm4,60a4,4,0,0,1-4,4H152a4,4,0,0,1-4-4V56a4,4,0,0,1,4-4h48a4,4,0,0,1,4,4ZM104,140H56a12,12,0,0,0-12,12v48a12,12,0,0,0,12,12h48a12,12,0,0,0,12-12V152A12,12,0,0,0,104,140Zm4,60a4,4,0,0,1-4,4H56a4,4,0,0,1-4-4V152a4,4,0,0,1,4-4h48a4,4,0,0,1,4,4Zm92-60H152a12,12,0,0,0-12,12v48a12,12,0,0,0,12,12h48a12,12,0,0,0,12-12V152A12,12,0,0,0,200,140Zm4,60a4,4,0,0,1-4,4H152a4,4,0,0,1-4-4V152a4,4,0,0,1,4-4h48a4,4,0,0,1,4,4Z"]};
+const OPERATOR_CATEGORY_LABELS = {"statistics":["统计分析","Statistics"],"quality_control":["质量控制","Quality control"],"data":["数据整理","Data"],"visualization":["可视化","Visualization"],"omics":["组学分析","Omics"],"machine_learning":["机器学习","Machine learning"],"structure":["结构分析","Structural biology"],"other":["其他","Other"]};
+const OPERATOR_CATEGORY_ALIASES = {"statistics":"statistics","statistical analysis":"statistics","statistical":"statistics","统计分析":"statistics","causal inference":"statistics","causal_inference":"statistics","analysis":"statistics","survival":"statistics","epidemiology":"statistics","quality control":"quality_control","质量控制":"quality_control","qc":"quality_control","data":"data","数据整理":"data","data preparation":"data","data processing":"data","visualization":"visualization","visualisation":"visualization","可视化":"visualization","omics":"omics","single cell":"omics","single_cell":"omics","transcriptomics":"omics","proteomics":"omics","proteomics ms":"omics","epigenomics":"omics","metagenomics":"omics","genome":"omics","genomics":"omics","genetics":"omics","genome annotation":"omics","genome editing":"omics","comparative genomics":"omics","population genetics":"omics","phylogenetics":"omics","sequence":"omics","microbiome":"omics","immunology":"omics","metabolomics":"omics","metabolism":"omics","metabolic modelling":"omics","microbial":"omics","epigenetics":"omics","表观遗传学":"omics","微生物组":"omics","machine learning":"machine_learning","机器学习":"machine_learning","ml":"machine_learning","structure":"structure","structural":"structure","chemistry":"structure","docking":"structure","ligand":"structure","antibody":"structure","protein":"structure","molecular":"structure","imaging":"structure","network":"other","other":"other","其他":"other"};
+const OPERATOR_CATEGORY_BY_ID = {"acf":"statistics","ada_boost_classifier":"machine_learning","ada_boost_regressor":"machine_learning","additive_glm":"statistics","additive_spline_regression":"statistics","adf_test":"statistics","adjusted_mutual_info":"machine_learning","adjusted_rand":"machine_learning","adjusted_rand_index":"machine_learning","aft":"statistics","agglomerative":"machine_learning","aggregate":"data","agostino_skewness":"statistics","agostino_test":"statistics","aldex2":"omics","align_reads":"data","alignment_coverage":"quality_control","alignment_insert_size":"quality_control","allele_specific_methylation":"omics","alphafold2_batch_predict":"machine_learning","alphafold2_msa_search":"omics","alphafold2_predict":"machine_learning","alphafold2_rank_models":"structure","alternative_polyadenylation":"omics","amrfinder_plus":"omics","analyze_contacts":"statistics","ancom_bc":"omics","anderson_darling":"statistics","ani_from_kmers":"omics","annotate":"data","annotation_completeness":"omics","annotation_gaps":"statistics","annotation_gene_length":"omics","annotation_overlap_check":"omics","anosim":"omics","anova":"statistics","ansari_bradley":"statistics","anscombe_glynn":"statistics","anscombe_test":"statistics","antibody_cdr_graft":"machine_learning","antibody_cdr_hydrophobicity":"machine_learning","antibody_cdr_kabat":"machine_learning","antibody_cdr_length_profile":"machine_learning","antibody_cdr_motifs":"machine_learning","antibody_cdr_physchem":"machine_learning","antibody_cdr_redesign":"machine_learning","antibody_developability":"machine_learning","antibody_numbering_imgt":"machine_learning","antibody_numbering_kabat":"machine_learning","antifold_design":"machine_learning","antifold_score":"machine_learning","antismash_bgc":"omics","approx_entropy":"statistics","arch_lm":"statistics","arch_test":"statistics","arima":"statistics","assembly_contig_stats":"omics","assembly_contiguity":"omics","assembly_gap_stats":"omics","assembly_length_bins":"omics","assembly_ngx_curve":"omics","assembly_ngx_metrics":"omics","assembly_stats":"omics","atac_fragment_size":"quality_control","atac_peak_call":"quality_control","atac_peak_quality":"quality_control","atac_tss_enrichment":"quality_control","attach_info":"data","autoencoder_anomaly":"machine_learning","bai_perron":"statistics","bam_alignment_summary":"quality_control","bam_flagstat":"quality_control","bam_gene_bias":"omics","bam_gene_counts":"omics","bam_mapq_distribution":"quality_control","bam_read_length_stats":"quality_control","barnard_test":"statistics","barplot":"visualization","bartels_rank":"statistics","bartlett":"statistics","bartlett_sphericity":"statistics","bayesian_linear_regression":"statistics","bayesian_ridge_regressor":"machine_learning","bcr_clonotype":"omics","bds_test":"statistics","beta_regression":"statistics","betadisper":"statistics","betadiver":"omics","bh_adjust":"statistics","bhapkar_test":"statistics","bin":"data","binomial_test":"statistics","bioenv":"omics","birch":"machine_learning","bisulfite_conversion_rate":"omics","bland_altman":"statistics","boltz_affinity_summary":"machine_learning","boltz_complex_confidence":"machine_learning","boltz_predict":"machine_learning","bonett_seier":"statistics","bonferroni":"statistics","bootstrap_ci":"statistics","boschloo_exact":"statistics","box_cox":"data","box_m":"statistics","box_pierce":"statistics","boxplot":"visualization","bracken_reestimate":"omics","brennan_prediger":"statistics","breusch_godfrey":"statistics","breusch_pagan":"statistics","brier_score":"statistics","brown_forsythe":"statistics","brunner_munzel":"statistics","build_contacts":"data","by_adjust":"statistics","calibration_curve":"visualization","calibration_slope":"statistics","calinski_harabasz":"machine_learning","canonical_correlation":"statistics","causal_forest_ate":"statistics","causal_forest_cate":"statistics","causal_forest_importance":"statistics","cca":"statistics","cdr3_properties":"omics","cell_communication":"omics","cell_cycle_score":"omics","chacko_test":"statistics","chain_coverage_summary":"omics","changepoint_pelt":"statistics","chao1":"omics","checkm_quality_parse":"omics","chi_square":"statistics","chi_square_gof":"statistics","chisq_gof":"statistics","chisq_out_test":"statistics","chow_test":"statistics","chromatin_state_segmentation":"omics","circrna_detect":"omics","classification_metrics":"statistics","cliffs_delta":"statistics","cluster_axis":"statistics","cnn_image_classifier":"machine_learning","cochran_armitage":"statistics","cochran_c_test":"statistics","cochran_q":"statistics","coding_variant_filter":"omics","codon_adaptation":"omics","codon_design_qc":"omics","codon_gc_harmonize":"omics","codon_optimize":"omics","codon_usage":"omics","codon_usage_bias":"omics","coexpression_modules":"omics","cohens_d":"statistics","cohens_h":"statistics","cohens_kappa":"statistics","colabfold_predict":"machine_learning","combat":"data","compare_groups":"statistics","complement_nb_classifier":"machine_learning","complex_clash_qc":"structure","concat":"data","concordance_correlation":"statistics","concordance_index":"statistics","conditional_logistic":"statistics","conditional_logit":"statistics","conformal_classification_sets":"machine_learning","conformal_split_regression":"machine_learning","confusion_matrix":"statistics","conger_kappa":"statistics","conover_test":"statistics","consensus_sequence":"quality_control","conserved_gene_order":"omics","construct_sequence_qc":"omics","cooks_distance":"statistics","cophenetic_correlation":"statistics","core_genome_size":"omics","correction":"statistics","correlation":"statistics","corresp":"statistics","correspondence_analysis":"statistics","counts_normalize":"omics","covratio":"statistics","cox_regression":"statistics","cox_stuart":"statistics","cox_stuart_test":"statistics","cramer_v":"statistics","cramer_von_mises":"statistics","crispr_array_detect":"omics","crispr_mit_specificity":"omics","cronbach_alpha":"statistics","cross_correlation":"statistics","cumulative_incidence":"statistics","cusum_chart":"statistics","cuzick":"statistics","cuzick_test":"statistics","davies_bouldin":"machine_learning","dbrda":"statistics","dbscan":"machine_learning","dca":"statistics","decision_curve":"statistics","decision_tree_classifier":"machine_learning","decision_tree_regressor":"machine_learning","deep_quantile_regressor":"machine_learning","deep_survival":"machine_learning","delong_auc":"statistics","deming_regression":"statistics","describe":"data","dfbetas":"statistics","dffits":"statistics","dfgls":"statistics","difference_in_differences":"statistics","difference_sign":"statistics","distance_correlation":"statistics","distance_matrix":"statistics","diversity":"statistics","diversity_simpson":"omics","dmr_window_scan":"omics","dotplot":"visualization","doublet_detect":"quality_control","doubly_robust_ate":"statistics","drop":"data","dunn_index":"machine_learning","dunn_test":"statistics","durbin_test":"statistics","durbin_watson":"statistics","dxy":"omics","effective_population_size":"omics","egger_test":"statistics","elastic_net_regressor":"machine_learning","engle_granger":"statistics","enrich_go":"statistics","enrichment_plot":"visualization","envfit":"statistics","epidemic_case_fatality":"statistics","epidemic_growth_rate":"statistics","epidemic_r0":"statistics","epidemic_seir_fit":"statistics","epidemic_sir_fit":"statistics","epitope_conservation":"omics","esm3_embedding":"machine_learning","esm3_fold":"machine_learning","esm3_inverse_folding":"machine_learning","esm3_sasa_prediction":"machine_learning","esm3_secondary_structure":"machine_learning","esm3_sequence_generation":"machine_learning","esm_embedding":"machine_learning","esm_embedding_autoencoder":"machine_learning","esm_embedding_isolation_forest":"machine_learning","esm_embedding_kmeans_silhouette":"machine_learning","esm_embedding_knn_density":"machine_learning","esm_embedding_linear_probe":"machine_learning","esm_embedding_mlp_probe":"machine_learning","esm_embedding_neighbors":"machine_learning","esm_embedding_outlier_scan":"machine_learning","esm_embedding_pca":"machine_learning","esm_embedding_pca_loadings":"machine_learning","esm_embedding_pca_reconstruction":"machine_learning","esm_embedding_ridge_probe":"machine_learning","esm_embedding_umap_projection":"machine_learning","esm_if_design":"machine_learning","esm_if_interface_redesign":"machine_learning","esm_if_masked_region_scan":"machine_learning","esm_if_mutation_scan":"machine_learning","esm_if_position_entropy":"machine_learning","esm_if_redesign":"machine_learning","esm_if_score":"machine_learning","esm_masked_marginal":"machine_learning","esm_pseudo_likelihood":"machine_learning","esm_variant_effect":"machine_learning","esmfold_predict":"machine_learning","eta_squared":"statistics","event_study":"statistics","ewma_chart":"statistics","exon_skipping":"omics","explode":"data","export_results":"data","extra_trees_classifier":"machine_learning","extra_trees_regressor":"machine_learning","factor_analysis":"machine_learning","faith_pd":"omics","fastq_adapter_scan":"quality_control","fastq_adapter_trim":"quality_control","fastq_deduplicate":"quality_control","fastq_duplication_profile":"quality_control","fastq_gc_distribution":"quality_control","fastq_overrepresented":"quality_control","fastq_quality_profile":"quality_control","fastq_quality_trim":"quality_control","fastq_stats":"quality_control","fba_flux_balance":"omics","fba_flux_distribution":"omics","fba_flux_variability":"omics","fba_gene_knockout":"omics","filter_by":"data","filter_min":"data","find_orfs":"statistics","fine_gray":"statistics","fisher_alpha":"omics","fisher_combined":"statistics","fisher_exact":"statistics","fleiss_kappa":"statistics","fligner_killeen":"statistics","fligner_kruskal":"statistics","fligner_wolfe":"statistics","flow_compensate":"quality_control","flow_gate":"quality_control","flow_transform":"data","flye_assemble":"omics","foldseek_align":"structure","foldseek_cluster":"structure","foldseek_search":"structure","forest_plot":"visualization","fowlkes_mallows":"machine_learning","friedman":"statistics","fst":"omics","fst_outlier_scan":"omics","g_test":"statistics","games_howell":"statistics","gamma_regression":"statistics","garch":"statistics","gaussian_mixture":"machine_learning","gaussian_process_regressor":"machine_learning","gaussian_random_projection":"machine_learning","gc_skew_profile":"omics","gcn_node_classifier":"machine_learning","gene_list_to_hits":"omics","gene_structure":"statistics","genome_alignment_stats":"omics","genome_cds_check":"omics","genome_gene_density":"omics","genome_intergenic_regions":"omics","genome_kmer_similarity":"omics","genome_kmer_spectrum":"omics","genome_mash_distance":"omics","genome_promoter_extract":"omics","genome_rearrangement":"omics","genome_rearrangement_summary":"omics","genome_synteny_blocks":"omics","genomic_selection_rrblup":"omics","genotype_allele_balance":"omics","genotype_call_rate_qc":"omics","genotype_filter":"omics","genotype_grm":"omics","genotype_mendelian_error":"omics","genotype_pca":"omics","genotype_pca_loadings":"omics","gff_feature_stats":"statistics","glmm_logistic":"statistics","go_gene_similarity":"omics","go_ic_profile":"omics","go_term_similarity":"omics","goldfeld_quandt":"statistics","goodman_kruskal_gamma":"statistics","gower_distance":"statistics","gradient_boosting_classifier":"machine_learning","gradient_boosting_regressor":"machine_learning","granger_causality":"statistics","graph_pseudotime":"omics","grubbs_test":"statistics","gsea":"omics","gsva_plage":"omics","gtdb_taxonomy_parse":"omics","gwas_association":"statistics","gwas_inflation":"statistics","gwas_top_hits":"statistics","gwet_ac1":"statistics","haplotype_blocks":"omics","haplotype_diversity":"omics","hardy_weinberg":"omics","harvey_collier":"statistics","hdbscan":"machine_learning","hdbscan_cluster":"machine_learning","heatmap":"visualization","heterozygosity":"omics","hic_contact_matrix":"omics","hic_distance_decay":"omics","hic_pair_stats":"omics","hidden_markov_viterbi":"machine_learning","hierarchical_clustering":"machine_learning","histogram":"visualization","hmm_baum_welch":"statistics","hmmer_domains":"omics","holm_adjust":"statistics","homogeneity_completeness_v_measure":"machine_learning","hosmer_lemeshow":"statistics","hotelling_t2":"statistics","huber_regressor":"machine_learning","humann_pathway_abundance":"omics","humann_pathway_collapse":"omics","hurst_exponent":"statistics","hvg":"omics","hwe":"quality_control","ibd_segments":"omics","ica":"machine_learning","ihs_selection":"omics","image_connected_components":"statistics","image_gaussian_blur":"structure","image_histogram_equalization":"statistics","image_otsu_threshold":"statistics","image_sobel_gradient":"statistics","impute":"data","indicator_species":"omics","integrated_brier_score":"statistics","integrated_discrimination_improvement":"statistics","interface_alanine_scan":"structure","interface_bsa":"machine_learning","interface_contact_map":"machine_learning","interface_distance_histogram":"machine_learning","interface_hbond_network":"machine_learning","interface_hotspots":"machine_learning","interface_hydrophobic_patch":"machine_learning","interface_mmgbsa_delta":"structure","interpro_domain_summary":"omics","interval_annotate":"omics","interval_censored_regression":"statistics","interval_coverage":"omics","interval_jaccard":"omics","interval_merge":"statistics","interval_overlap":"statistics","interval_stats":"statistics","intraclass_correlation":"statistics","intron_retention":"omics","inverse_gaussian_regression":"statistics","iptw_effect":"statistics","isoform_quantification_em":"omics","isolation_forest":"machine_learning","isolation_forest_anomaly":"machine_learning","isomap":"machine_learning","isotonic":"statistics","iv_2sls":"statistics","jarque_bera":"statistics","johansen":"statistics","join":"data","jonckheere_terpstra":"statistics","kalman_local_level":"statistics","kalman_smoother":"statistics","kaplan_meier":"visualization","kendall_tau":"statistics","kendall_w":"statistics","kernel_pca":"machine_learning","kernel_shap":"machine_learning","kmer_count":"statistics","kmo_test":"statistics","knn":"machine_learning","kpss_test":"statistics","kraken_kreport_parse":"omics","krippendorff_alpha":"statistics","kruskal":"statistics","ks_2samp":"statistics","lasso_regression":"machine_learning","ld_decay":"omics","ld_matrix":"omics","ld_prune":"quality_control","lda":"machine_learning","lda_classifier":"machine_learning","leave_one_out":"statistics","levene":"statistics","levene_test":"statistics","leverage":"statistics","lfq_median_normalize":"omics","lfq_quantile_normalize":"omics","liftover_intervals":"omics","liftover_variants":"omics","ligand_adduct_mz":"structure","ligand_brics_fragments":"structure","ligand_contact_profile":"machine_learning","ligand_dbe":"structure","ligand_efficiency":"machine_learning","ligand_exact_mass":"structure","ligand_formula_parse":"structure","ligand_isotope_pattern":"structure","ligand_mass_fraction":"structure","ligand_molecular_formula":"structure","ligand_nitrogen_rule":"structure","ligand_pdbqt_flexible":"structure","ligand_pdbqt_prepare":"structure","ligand_rgroup_decomposition":"structure","ligandmpnn_active_site_design":"machine_learning","ligandmpnn_design":"machine_learning","ligandmpnn_score":"machine_learning","ligandmpnn_side_chain_packing":"machine_learning","lightgbm_classifier":"machine_learning","lillie_test":"statistics","lilliefors_test":"statistics","limma_de":"omics","line":"visualization","linear_mixed_model":"statistics","linear_regression":"machine_learning","ljung_box":"statistics","locally_linear_embedding":"machine_learning","lof_outlier_score":"machine_learning","log_transform":"data","logistic_regression":"machine_learning","logrank_test":"statistics","lowess":"statistics","ma_plot":"visualization","mack_wolfe":"statistics","maf":"quality_control","mahalanobis_distance":"statistics","manhattan":"visualization","mann_kendall":"statistics","mann_whitney":"statistics","manova":"statistics","mantel":"statistics","mantel_haenszel":"statistics","mardia_test":"statistics","marker_score":"omics","mauchly_test":"statistics","mcnemar":"statistics","mds":"machine_learning","mediation_analysis":"statistics","meta_analysis":"statistics","meta_regression":"statistics","metabolite_adduct_annotation":"omics","metabolite_mass_match":"omics","metabolite_set_enrichment":"omics","metagenomics_bray_curtis":"omics","metagenomics_clr":"omics","metaphlan_profile_merge":"omics","metaphlan_profile_parse":"omics","methylation_beta_value":"omics","methylation_m_value":"omics","mhc_anchor_score":"omics","mhc_binding_motif":"omics","min_max_scale":"data","minibinder_interface":"machine_learning","mismatch_distribution":"omics","missing":"quality_control","ml_feature_ablation":"machine_learning","ml_grid_search":"machine_learning","ml_learning_curve":"machine_learning","ml_logistic_fit":"machine_learning","ml_partial_dependence":"machine_learning","ml_stratified_folds":"machine_learning","ml_train_test_split":"machine_learning","mlp_classifier":"machine_learning","mlp_regressor":"machine_learning","mlst_typing":"omics","module_eigengenes":"omics","module_trait_correlation":"omics","mood_median":"statistics","mood_median_test":"statistics","mood_scale":"statistics","moran":"statistics","morisita":"omics","moses_test":"statistics","motif_discovery_em":"omics","motif_enrichment":"omics","motif_scan":"statistics","motif_scan_pwm":"omics","mrpp":"omics","ms1_feature_detect":"omics","ms1_isotope_pattern":"omics","ms2_cosine_similarity":"omics","ms2_spectral_angle":"omics","ms_missing_filter":"omics","msa_column_stats":"omics","msa_consensus":"omics","msa_identity_matrix":"omics","msa_trim":"omics","multinomial_logit":"statistics","multinomial_nb_classifier":"machine_learning","mutational_signature_decomposition":"omics","mutual_information":"machine_learning","negative_binomial_regression":"statistics","neighbor_joining":"omics","nelson_aalen":"statistics","nemenyi_test":"statistics","nestedness":"statistics","net_reclassification_improvement":"statistics","network_centrality":"other","network_communities":"other","network_summary":"other","nmds":"statistics","nmf":"machine_learning","normalize":"data","normalized_mutual_info":"machine_learning","normalizing_flow_density":"machine_learning","normaltest":"statistics","nucleosome_positioning":"omics","nucleotide_diversity":"omics","nucleotide_transformer_embedding":"machine_learning","nucleotide_transformer_variant_effect":"machine_learning","numeric_gini_coefficient":"statistics","odds_ratio":"statistics","openfold_predict":"machine_learning","optics":"machine_learning","ora":"omics","order_axis":"data","ordinal_logistic":"statistics","ortholog_cluster":"omics","pacf":"statistics","paga_connectivity":"omics","page_test":"statistics","pains_filter":"machine_learning","pair_confusion_matrix":"machine_learning","pairwise_alignment":"omics","pam":"statistics","pangenome_curve":"omics","pangenome_matrix":"omics","partial_correlation":"statistics","partial_mantel":"statistics","particle_filter_bootstrap":"statistics","passing_bablok":"statistics","patristic_distance":"omics","patterson_fst":"omics","pca":"statistics","pca_loadings":"machine_learning","pcnm":"statistics","pcoa":"statistics","peak_annotate":"omics","peak_chrom_summary":"omics","peak_density_profile":"omics","peak_gap_stats":"omics","peak_merge":"omics","peak_nearest_gene":"statistics","peak_overlap_count":"omics","peak_overlap_matrix":"omics","peak_peak_distance":"omics","peak_signal_stats":"omics","peak_strand_bias":"omics","peak_summit_offset":"omics","peak_tss_distance":"omics","peak_tss_enrichment":"omics","peak_width_signal_correlation":"omics","peak_width_stats":"omics","pearson_test":"statistics","pedigree_inbreeding":"omics","peptide_coverage":"omics","peptide_fragment_ions":"omics","peptide_isotope_envelope":"omics","peptide_mass":"omics","peptide_modified_mass":"omics","peptide_qvalue":"omics","peptide_spectrum_annotation":"omics","periodogram":"statistics","permanova":"statistics","permutation_test":"statistics","pettitt_test":"statistics","pfam_architecture":"omics","phillips_perron":"statistics","phylo_ancestral":"omics","phylo_bootstrap":"omics","phylo_contrasts":"omics","phylo_distance_matrix":"omics","phylo_lambda":"omics","phylo_neighbor_joining":"omics","phylo_support_filter":"omics","phylo_support_summary":"omics","phylo_tree_distance":"omics","phylogenetics_gtr_likelihood":"omics","phylogenetics_jc69_likelihood":"omics","pileup_variants":"quality_control","pivot":"data","plasmid_contig_filter":"omics","pls_regression":"machine_learning","poisson_means_test":"statistics","poisson_regression":"statistics","poisson_test":"statistics","power_anova":"statistics","power_prop_test":"statistics","power_t_test":"statistics","power_transform":"data","precision_recall_curve":"statistics","press":"statistics","primer_design":"omics","primer_specificity":"omics","primer_tm":"omics","prioritize":"data","probit_regression":"statistics","procrustes":"statistics","prodigal_genes":"omics","propensity_score":"statistics","propensity_score_matching":"statistics","proportion_ci":"statistics","prosite_scan":"machine_learning","protein_aliphatic_index":"omics","protein_charge_curve":"omics","protein_composition":"omics","protein_digest":"omics","protein_er_retention":"omics","protein_extinction":"omics","protein_gravy_window":"omics","protein_inference":"omics","protein_instability":"omics","protein_kinase_motifs":"omics","protein_mitochondrial_targeting":"omics","protein_nglyc_sequons":"omics","protein_nls_motifs":"omics","protein_nuclear_export_signal":"omics","protein_properties":"omics","protein_pts1_signal":"omics","protein_rollup":"omics","proteinmpnn_bias_matrix":"machine_learning","proteinmpnn_bias_scan":"machine_learning","proteinmpnn_design":"machine_learning","proteinmpnn_design_cluster":"machine_learning","proteinmpnn_design_diversity":"machine_learning","proteinmpnn_design_profile":"machine_learning","proteinmpnn_ensemble_score":"machine_learning","proteinmpnn_hotspot_masked_design":"machine_learning","proteinmpnn_interface_design":"machine_learning","proteinmpnn_interface_redesign":"machine_learning","proteinmpnn_interface_scan":"machine_learning","proteinmpnn_interface_temperature_scan":"machine_learning","proteinmpnn_masked_design":"machine_learning","proteinmpnn_masked_interface_design":"machine_learning","proteinmpnn_masked_interface_score":"machine_learning","proteinmpnn_multi_model_consensus":"machine_learning","proteinmpnn_native_recovery_scan":"machine_learning","proteinmpnn_noise_robustness":"machine_learning","proteinmpnn_omit_design":"machine_learning","proteinmpnn_perplexity":"machine_learning","proteinmpnn_position_entropy":"machine_learning","proteinmpnn_probability_profile":"machine_learning","proteinmpnn_score":"machine_learning","proteinmpnn_temperature_ladder":"machine_learning","proteinmpnn_tied_design":"machine_learning","proteomics_ibaq":"omics","prs":"omics","prs_af_filter":"omics","prs_harmonize":"omics","prs_ld_clump":"omics","pseudobulk":"data","pseudotime_dpt":"omics","psm_balance":"statistics","psm_effect":"statistics","psm_match":"statistics","ptm_localization_score":"omics","ptm_occupancy":"omics","pwm_from_counts":"omics","pwm_information":"omics","pwm_scan":"omics","qc_metrics":"quality_control","qda":"machine_learning","qtl_interval_mapping":"omics","quade_test":"statistics","quantile_regression":"machine_learning","quantile_transform":"data","rainbow_test":"statistics","random_forest_classifier":"machine_learning","random_forest_regressor":"machine_learning","rank_axis":"data","rank_biserial":"statistics","rank_test":"statistics","rank_transform":"data","rarefaction":"omics","rda":"statistics","rdd":"statistics","rdkit_admet_rules":"machine_learning","rdkit_atom_environment_histogram":"machine_learning","rdkit_charge_profile":"machine_learning","rdkit_conformer_cluster":"machine_learning","rdkit_conformer_energy":"machine_learning","rdkit_descriptors":"machine_learning","rdkit_esol":"machine_learning","rdkit_fragment_overlap":"machine_learning","rdkit_fragment_profile":"machine_learning","rdkit_functional_group_counts":"machine_learning","rdkit_mcs":"machine_learning","rdkit_mcs_cluster":"machine_learning","rdkit_morgan_fingerprint":"machine_learning","rdkit_murcko_fingerprint":"machine_learning","rdkit_oral_bioavailability":"machine_learning","rdkit_pharmacophore_features":"machine_learning","rdkit_qed":"machine_learning","rdkit_reaction_pairwise_enumerate":"machine_learning","rdkit_reaction_smarts_apply":"machine_learning","rdkit_ring_systems":"machine_learning","rdkit_sa_score":"machine_learning","rdkit_scaffold":"machine_learning","rdkit_scaffold_diversity":"machine_learning","rdkit_scaffold_tree":"machine_learning","rdkit_similarity":"machine_learning","rdkit_smarts_matches":"machine_learning","rdkit_smiles_augment":"machine_learning","rdkit_tautomer":"machine_learning","recombination_rate":"omics","reduce":"statistics","reduce_axis":"statistics","redundancy_analysis":"statistics","regress":"statistics","regression_discontinuity":"statistics","relatedness":"omics","remove_batch_effect":"data","rename_dim":"data","renyi":"omics","reset_test":"statistics","resource_fetch":"data","resource_preflight":"data","restriction_digest":"omics","restriction_fragment_stats":"omics","restriction_sites":"omics","result_report":"data","reverse_complement":"omics","rfam_scan":"omics","rfdiffusion_design":"machine_learning","ridge_regression":"machine_learning","risk_ratio":"statistics","rmst":"statistics","rna_editing_detect":"omics","rna_structure_consensus":"omics","rna_structure_distance":"omics","rna_structure_features":"omics","robinson_foulds":"omics","robust_regression":"statistics","robust_scale":"data","roc_comparison":"statistics","roc_curve":"statistics","roh_detect":"omics","rscu_table":"omics","rt_alignment":"omics","runs_test":"statistics","sarima":"statistics","sarimax_forecast":"statistics","sasa_per_residue":"machine_learning","sc_batch_ilisi":"omics","sc_batch_kbet":"omics","sc_cluster_profile":"omics","sc_cnv_score":"omics","sc_deconvolution":"omics","sc_knn_graph":"omics","sc_leiden_cluster":"omics","sc_marker_specificity":"omics","sc_pseudobulk_de":"omics","sc_rank_genes":"omics","sc_spatial_domains":"omics","sc_spatial_neighbors":"omics","sc_spatial_variable_genes":"omics","scale_features":"data","scatter":"visualization","scheffe_test":"statistics","seasonal_decompose":"statistics","select":"data","selection_index":"omics","sen_slope":"statistics","sequence_aggregation_propensity":"omics","sequence_beta_propensity":"omics","sequence_cai":"omics","sequence_codon_adaptation":"machine_learning","sequence_complexity":"machine_learning","sequence_cpg_island":"machine_learning","sequence_cysteine_pairing":"omics","sequence_dinucleotide_frequency":"machine_learning","sequence_disorder_predictor":"omics","sequence_dnds":"omics","sequence_g4_quadruplex_scan":"omics","sequence_gc_profile":"omics","sequence_gc_skew_profile":"machine_learning","sequence_hydrophobic_moment":"omics","sequence_hydrophobicity_profile":"machine_learning","sequence_isoelectric_point":"omics","sequence_kmer_enrichment":"omics","sequence_kmer_profile":"machine_learning","sequence_liability_scan":"omics","sequence_net_charge":"omics","sequence_orf_finder":"omics","sequence_repeat_finder":"machine_learning","sequence_restriction_sites":"omics","sequence_rna_accessibility":"omics","sequence_rna_cofold":"omics","sequence_rna_cofold_ensemble":"omics","sequence_rna_duplex":"omics","sequence_rna_ensemble":"omics","sequence_rna_fold":"omics","sequence_signal_peptide":"omics","sequence_signal_peptide_v2":"omics","sequence_stats":"statistics","sequence_tm_segments":"omics","sequence_transmembrane_topology":"omics","sgd_classifier":"machine_learning","sgd_regressor":"machine_learning","shapiro":"statistics","shapiro_francia":"statistics","shapiro_wilk":"statistics","siegel_tukey":"statistics","sign_test":"statistics","silhouette":"machine_learning","silhouette_samples":"machine_learning","silhouette_score":"machine_learning","simper":"omics","site_frequency_spectrum":"omics","skillings_mack":"statistics","smiles_standardize":"machine_learning","snk_test":"statistics","softmax":"data","somers_d":"statistics","specaccum":"omics","specpool":"omics","spectral_embedding":"machine_learning","spectral_entropy":"omics","spectrum_library_match":"omics","splicing_psi":"omics","spline_regression":"statistics","ssgsea":"omics","standardized_residuals":"statistics","stats_fdr":"statistics","storey_qvalue":"statistics","structure_altloc_inventory":"structure","structure_amide_pi_bonds":"machine_learning","structure_anm_modes":"structure","structure_aromatic_stacking":"machine_learning","structure_bfactor_profile":"machine_learning","structure_ca_distance_matrix":"machine_learning","structure_cation_pi":"machine_learning","structure_cavity_druggability":"structure","structure_cavity_lining":"structure","structure_cavity_scan":"machine_learning","structure_chi_angles":"machine_learning","structure_cis_peptides":"structure","structure_contact_order":"machine_learning","structure_contacts":"machine_learning","structure_convert_format":"structure","structure_disorder_profile":"structure","structure_disulfide_bonds":"machine_learning","structure_dockq":"structure","structure_domain_boundary":"structure","structure_dssp_segments":"structure","structure_extract_chain":"structure","structure_glycosylation_sites":"structure","structure_gnm_flexibility":"structure","structure_halogen_bond_scan":"machine_learning","structure_hbonds":"machine_learning","structure_helix_bend":"machine_learning","structure_helix_geometry":"machine_learning","structure_helix_helix_angle":"machine_learning","structure_interface_core":"structure","structure_interface_residue_energy":"structure","structure_lddt":"structure","structure_ligand_burial":"machine_learning","structure_ligand_clash":"machine_learning","structure_ligand_geometry_qc":"structure","structure_ligand_interaction_fingerprint":"structure","structure_ligand_pose_qc":"structure","structure_ligand_pose_rmsd":"structure","structure_ligand_redock_qc":"structure","structure_ligand_residue_map":"machine_learning","structure_ligand_strain":"structure","structure_md_communication_path":"structure","structure_md_conformational_clusters":"structure","structure_md_contact_occupancy":"structure","structure_md_dihedral_occupancy":"structure","structure_md_dssp_transitions":"structure","structure_md_free_energy_landscape":"structure","structure_md_hbond_lifetime":"structure","structure_md_hbond_occupancy":"structure","structure_md_interface_occupancy":"structure","structure_md_ligand_rmsd":"structure","structure_md_markov_states":"structure","structure_md_pca":"structure","structure_md_quasiharmonic_entropy":"structure","structure_md_rotamer_states":"structure","structure_md_salt_bridge_occupancy":"structure","structure_md_sasa_occupancy":"structure","structure_md_ss_occupancy":"structure","structure_md_tica":"structure","structure_metal_coordination":"machine_learning","structure_missing_residues":"structure","structure_openmm_energy":"structure","structure_openmm_md_rmsf":"structure","structure_openmm_md_stability":"structure","structure_packing_density":"machine_learning","structure_pae_summary":"structure","structure_paratope_predict":"structure","structure_pdbqt_flexible_receptor":"structure","structure_phi_psi":"machine_learning","structure_plddt_profile":"structure","structure_pocket_detect":"structure","structure_protonation_pka":"structure","structure_protonation_sites":"structure","structure_radius_of_gyration":"structure","structure_relax_openmm":"structure","structure_rmsd":"machine_learning","structure_salt_bridges":"machine_learning","structure_secondary_structure":"machine_learning","structure_ss_bridge_network":"machine_learning","structure_stack":"structure","structure_surface_hydrophobicity":"machine_learning","structure_tm_score":"structure","structure_trim":"structure","structure_zinc_sites":"structure","stuart_maxwell":"statistics","stuart_maxwell_test":"statistics","studentized_residuals":"statistics","svm_classifier":"machine_learning","svm_regressor":"machine_learning","synthetic_control":"statistics","tajimas_d":"omics","tamhane_t2":"statistics","taxon_abundance_collapse":"omics","tcr_diversity":"omics","theil_sen_regressor":"machine_learning","theil_u":"statistics","time_dependent_auc":"statistics","tmm_normalize":"data","tobit":"statistics","topic_lda":"machine_learning","tost_equivalence":"statistics","trajectory_gene_trends":"omics","transformer_classifier":"machine_learning","translate":"omics","transpose":"data","tree_balance":"omics","tree_consensus":"omics","tree_dating":"omics","tree_mrca":"omics","tree_outgroup_root":"omics","tree_parsimony_score":"omics","tree_prune_tips":"omics","tree_quartet_support":"omics","tree_robinson_foulds":"omics","tree_root_midpoint":"omics","tree_ultrametric":"omics","trnascan_se":"omics","truncated_svd":"machine_learning","tsallis":"omics","tsne":"machine_learning","ttest_one_sample":"statistics","ttest_paired":"statistics","tukey_hsd":"statistics","tukey_test":"statistics","turning_point":"statistics","turning_point_test":"statistics","umap":"machine_learning","unweighted_unifrac":"omics","upgma":"omics","uplift_qini_curve":"statistics","uplift_t_learner":"statistics","vae_anomaly":"machine_learning","van_waerden":"statistics","var_model":"statistics","var_test":"statistics","variance_ratio":"statistics","variant_consequence":"omics","variant_impact_summary":"omics","variation_of_information":"machine_learning","varimax_rotation":"statistics","varpart":"omics","vcf_concat":"omics","vcf_concordance":"omics","vcf_filter":"omics","vcf_hardy_weinberg":"omics","vcf_merge":"omics","vcf_normalize":"omics","vcf_relatedness":"omics","vcf_sample_stats":"omics","vcf_site_missingness":"omics","vcf_stats":"omics","vecm":"statistics","vhh_humanization_mutations":"machine_learning","vhh_humanization_score":"structure","vif":"statistics","vina_dock":"machine_learning","vina_dock_batch":"machine_learning","vina_dock_python":"structure","vina_pose_cluster":"machine_learning","vina_pose_rmsd":"structure","violin":"visualization","volcano":"visualization","von_neumann":"statistics","watterson_theta":"omics","weighted_kappa":"statistics","weighted_unifrac":"omics","welch_anova":"statistics","wgcna_soft_threshold":"omics","white_test":"statistics","wilcoxon":"statistics","winsorize":"data","woolf_test":"statistics","xgboost_regressor":"machine_learning","xic_extract":"omics","youden_index":"statistics","yuen_test":"statistics","zero_inflated_negative_binomial":"statistics","zero_inflated_poisson":"statistics","zivot_andrews":"statistics","zscore":"data"};
+function operatorCategoryKey(category) {
+  const text = String(category || "").trim().toLowerCase();
+  if (!text) return "";
+  const direct = OPERATOR_CATEGORY_ALIASES[text];
+  if (direct) return direct;
+  for (const [needle, key] of [["stat", "statistics"], ["causal", "statistics"], ["统计", "statistics"], ["quality", "quality_control"], ["control", "quality_control"], ["machine", "machine_learning"], ["learn", "machine_learning"], ["visual", "visualization"], ["plot", "visualization"], ["可视", "visualization"], ["omic", "omics"], ["genom", "omics"], ["transcript", "omics"], ["proteom", "omics"], ["epigen", "omics"], ["metagen", "omics"], ["microb", "omics"], ["sequence", "omics"], ["structure", "structure"], ["protein", "structure"], ["chem", "structure"], ["docking", "structure"], ["ligand", "structure"], ["antibody", "structure"], ["基因", "omics"], ["蛋白", "omics"], ["表观", "omics"]]) {
+    if (text.includes(needle)) return key;
+  }
+  return "other";
+}
+function operatorCategoryFor(row) {
+  const explicit = operatorCategoryKey(row && (row.category || row.group));
+  if (explicit) return explicit;
+  const id = row && row.id ? String(row.id) : "";
+  const short = id.split(".").pop() || "";
+  return OPERATOR_CATEGORY_BY_ID[short] || operatorCategoryKey(short);
+}
+function operatorCategoryIcon(key) {
+  const paths = OPERATOR_CATEGORY_ICONS[key] || OPERATOR_CATEGORY_ICONS.other;
+  return `<svg viewBox="0 0 256 256" aria-hidden="true" focusable="false">${paths.map((d) => `<path d="${d}"></path>`).join("")}</svg>`;
+}
+function operatorCategoryLabel(key) {
+  const pair = OPERATOR_CATEGORY_LABELS[key] || OPERATOR_CATEGORY_LABELS.other;
+  return currentLanguage() === "zh" ? pair[0] : pair[1];
+}
+function operatorIconHtml(row) {
+  const key = operatorCategoryFor(row);
+  return `<span class="op-icon op-${key}" title="${esc(operatorCategoryLabel(key))}">${operatorCategoryIcon(key)}</span>`;
+}
+
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -37,8 +105,11 @@ async function api(path, options = {}) {
   let document = null;
   try { document = await response.json(); } catch (_) { document = {}; }
   if (!response.ok) {
-    const error = new Error(document.message || document.error || `HTTP ${response.status}`);
-    error.code = document.error || "http_error";
+    const detail = document.error && typeof document.error === "object" ? document.error : null;
+    const code = detail ? detail.code : document.error;
+    const message = document.message || (detail && detail.message) || `HTTP ${response.status}`;
+    const error = new Error(message);
+    error.code = code || "http_error";
     error.status = response.status;
     throw error;
   }
@@ -51,20 +122,241 @@ function setConnection(ok, text) {
   pill.textContent = text;
 }
 
+function canManageAccounts() {
+  // Account creation/reset/disable/unlock remain owner-only commands. Other
+  // signed-in accounts may still open the page to inspect their own row.
+  const role = String(state.account && state.account.role || "").toLowerCase();
+  return role === "owner";
+}
+
+function canAccessAdminPages() {
+  // The three installable surfaces (slots, libraries and assets) are visible
+  // to every signed-in account.  Whether an individual action is allowed is
+  // decided when its command runs, against the identity on the target root.
+  return Boolean(state.account);
+}
+
+function syncAccountNav() {
+  const allowed = Boolean(state.account);
+  for (const selector of ["#nav-accounts", "#menu-accounts"]) {
+    const link = $(selector);
+    if (link) link.hidden = !allowed;
+  }
+  // Account administration is an owner-only entry point.  Keep it visible in
+  // the top bar and the profile menu as soon as an owner signs in.
+  const owner = canManageAccounts();
+  for (const selector of ["#menu-accounts", "#topbar-accounts"]) {
+    const link = $(selector);
+    if (link) link.hidden = !owner;
+  }
+  const adminPages = canAccessAdminPages();
+  for (const link of document.querySelectorAll("#nav a")) {
+    const href = link.getAttribute("href");
+    if (href === "#/slots" || href === "#/libraries" || href === "#/root") {
+      link.hidden = !adminPages;
+    }
+  }
+}
+
+function toggleProfileMenu(open) {
+  const menu = $("#profile-menu");
+  const toggle = $("#profile-menu-toggle");
+  if (!menu || !toggle) return;
+  const show = open === undefined ? menu.hidden : Boolean(open);
+  menu.hidden = !show;
+  toggle.setAttribute("aria-expanded", show ? "true" : "false");
+}
+
+function resetSessionView() {
+  // Drop every cache and open detail that belongs to the account that was
+  // just signed out.  Without this, owner -> analyst kept the owner's root
+  // targets (and their capsule dropdown) and old detail panels on screen.
+  // The asset editor is a separate form with account-scoped capabilities;
+  // clear its DOM and every capability flag before another principal signs in.
+  state.sessionEpoch += 1;
+  resetAccountAuthorityView();
+  state.tokenOpSeq += 1;
+  state.tokenGeneration += 1;
+  closeAssetPlanEditor();
+  state.selected = null;
+  state.catalog = [];
+  state.libraries = [];
+  state.operators = [];
+  state.graphs = [];
+  state.capsules = [];
+  state.invalidCapsules = [];
+  state.plans = [];
+  state.slots = [];
+  state.accounts = [];
+  state.keys = [];
+  state.profile = null;
+  state.profileNotice = null;
+  state.accountDetail = null;
+  state.accountListError = null;
+  state.tokenDetail = null;
+  state.tokenListError = null;
+  state.accountsLoaded = false;
+  state.tokensLoaded = false;
+  state.profileLoadSeq += 1;
+  state.accountsLoadSeq += 1;
+  state.tokensLoadSeq += 1;
+  state.graphSelected = null;
+  state.modulePages = [];
+  state.moduleCatalog = [];
+  state.moduleActionNotice = null;
+  state.rootTargets = [];
+  state.assetPlan = null;
+  state.assetFiles = null;
+  state.assetFileEntries = [];
+  state.assetFileEntry = null;
+  state.assetLibraries = [];
+  state.assetOperators = [];
+  state.assetOperatorLibrary = "";
+  state.editingAssetPlan = null;
+  state.editingAssetPlanTarget = null;
+  state.savedAssetPlans = [];
+  state.savedAssetTarget = "local";
+  canvasGraphPool.rows = [];
+  canvasGraphPool.loaded = false;
+  canvasGraphPool.error = "";
+  canvasGraphPool.search = "";
+  canvasState.nodes = [];
+  canvasState.edges = [];
+  canvasState.history = [];
+  canvasState.future = [];
+  canvasState.selected = null;
+  canvasState.selectedReader = null;
+  canvasState.drag = null;
+  canvasState.link = null;
+  canvasState.graphs = [];
+  canvasState.filter = "";
+  canvasState.schemas = {};
+  state.capsuleGraphLoading = false;
+  state.capsuleGraphError = "";
+  b80ReceiptView.family = "all";
+  b80ReceiptView.page = 1;
+  b80ReceiptView.families = [];
+  b80ReceiptView.familyCounts = {};
+  b80ReceiptView.loading = false;
+  state.mcpService = null;
+  state.mcpServiceError = null;
+  state.status = null;
+  state.statusOutcome = { kind: "idle" };
+  state.statusSeq += 1;
+  b80TaskId = null;
+  b80ReceiptId = null;
+  b80Tasks = [];
+  b80ReceiptItems = [];
+  b80TaskBusy = false;
+  b80ReceiptBusy = false;
+  b80DetailSeq += 1;
+  b80LastTasksAt = null;
+  b80LastReceiptsAt = null;
+  b80RenderedDetail = "";
+  b80RenderedReceipt = "";
+  for (const selector of [
+    "#task-detail", "#receipt-detail", "#account-detail", "#capsule-detail",
+    "#operator-detail", "#library-detail", "#slot-detail", "#plan-detail",
+    "#remote-detail", "#root-audit-detail", "#token-detail",
+  ]) {
+    const node = $(selector);
+    // Detail renderers use textContent (the secret/client-config receipt is
+    // plain text, never HTML). Clear both storage slots: clearing only
+    // innerHTML leaves the previous session's plaintext recipient visible in
+    // the detached DOM after logout.
+    if (node) { node.hidden = true; node.innerHTML = ""; node.textContent = ""; }
+  }
+  for (const selector of [
+    "#task-rows", "#receipt-rows", "#overview-task-rows", "#account-rows",
+    "#capsule-rows", "#slot-rows", "#library-rows", "#plan-rows", "#token-rows",
+    "#profile-rows", "#remote-rows", "#root-audit-rows", "#operator-rows",
+    "#asset-saved-rows", "#asset-operators", "#asset-deps-list",
+    "#asset-resources-list", "#asset-file-rows", "#canvas-saved-rows",
+  ]) {
+    const node = $(selector);
+    if (node) node.innerHTML = "";
+  }
+  for (const selector of [
+    "#account-status", "#profile-message", "#asset-status", "#asset-result",
+    "#capsule-result", "#run-result", "#command-result", "#remote-status",
+    "#slot-status", "#library-status", "#asset-saved-status",
+    "#asset-upload-status", "#asset-file-status", "#asset-dep-editor-status",
+    "#asset-saved-count", "#asset-operator-count", "#asset-deps-count",
+    "#asset-deps-meta", "#asset-deps-foot", "#asset-deps-empty",
+    "#asset-res-count", "#asset-res-empty", "#asset-file-summary",
+    "#asset-editor-title", "#asset-plan-edit-summary", "#asset-editor-kind",
+    "#asset-editor-note", "#asset-editor-access", "#asset-dep-editor-title",
+    "#asset-dep-editor-meta", "#asset-dep-editor-selector",
+    "#asset-saved-summary",
+    "#token-status", "#mcp-service-state", "#mcp-service-url",
+  ]) {
+    const node = $(selector);
+    if (node) node.textContent = "";
+  }
+  for (const selector of [
+    "#profile-current-password", "#profile-new-password",
+    "#profile-new-password-repeat", "#login-password",
+    "#asset-saved-id", "#asset-operator-filter", "#asset-dep-filter",
+    "#asset-dep-editor-requirements", "#asset-file-path",
+    "#canvas-saved-search", "#capsule-graph-search", "#asset-upload-file",
+    "#token-account", "#token-scope", "#token-expires",
+  ]) {
+    const node = $(selector);
+    if (node) node.value = "";
+  }
+  const tokenStatus = $("#token-status");
+  if (tokenStatus) {
+    delete tokenStatus.dataset.ownerGate;
+    tokenStatus.hidden = true;
+  }
+  const showRevoked = $("#token-show-revoked");
+  if (showRevoked) { showRevoked.checked = false; showRevoked.disabled = true; }
+  // Keep owner-only token controls hidden until the next session's profile
+  // gate explicitly proves owner access again.
+  for (const selector of ["#token-issue-form", "#token-issue"]) {
+    const node = $(selector);
+    if (node) node.hidden = true;
+  }
+  const refreshTokens = $("#refresh-tokens");
+  if (refreshTokens) refreshTokens.disabled = true;
+  const mcpDisable = $("#mcp-service-disable");
+  if (mcpDisable) mcpDisable.hidden = true;
+  const mcpCard = $("#mcp-service-card");
+  if (mcpCard) mcpCard.hidden = true;
+  hideMcpClientConfig();
+  refreshRootSelectors();
+  toggleProfileMenu(false);
+  paintStatus(state.statusOutcome);
+}
+
 function showLogin(hint = "") {
+  resetSessionView();
   $("#login-view").hidden = false;
   $("#app-view").hidden = true;
   $("#whoami").textContent = "";
+  const identity = $("#menu-identity");
+  if (identity) identity.textContent = "";
   $("#logout").hidden = true;
+  const hideProfileToggle = $("#profile-menu-toggle");
+  if (hideProfileToggle) hideProfileToggle.hidden = true;
+  const hideProfileMenu = $("#profile-menu");
+  if (hideProfileMenu) hideProfileMenu.hidden = true;
+  syncAccountNav();
   $("#bootstrap-hint").textContent = hint;
   $("#login-error").textContent = "";
+  applyPageTitle("login");
 }
 
 function showApp() {
   $("#login-view").hidden = true;
   $("#app-view").hidden = false;
   $("#logout").hidden = false;
-  $("#whoami").textContent = state.account ? `${state.account.username} (${state.account.role})` : "";
+  const showProfileToggle = $("#profile-menu-toggle");
+  if (showProfileToggle) showProfileToggle.hidden = false;
+  $("#whoami").textContent = state.account ? state.account.username : "";
+  const identity = $("#menu-identity");
+  if (identity) identity.textContent = state.account ? state.account.username : "";
+  syncAccountNav();
 }
 
 async function login(event) {
@@ -78,12 +370,20 @@ async function login(event) {
         password: $("#login-password").value,
       }),
     });
+    // A successful login is a new authorization boundary, even when the
+    // previous view did not go through the normal sign-out path.
+    state.sessionEpoch += 1;
+    state.tokenOpSeq += 1;
+    state.tokenGeneration += 1;
+    state.tokensLoadSeq += 1;
+    state.profileLoadSeq += 1;
+    resetAccountAuthorityView();
     state.token = session.token;
     state.account = session.account;
     sessionStorage.setItem("operon.token", session.token);
     await enterApp();
   } catch (error) {
-    $("#login-error").textContent = `${error.code}: ${error.message}`;
+    $("#login-error").textContent = `${b80ErrorBrief(error)}`;
   }
 }
 
@@ -91,8 +391,8 @@ async function bootstrapHint() {
   try {
     const document = await api("/api/bootstrap");
     if (document.bootstrap_required) {
-      return "No account exists yet. In a terminal: operon --root <root> account bootstrap "
-        + "--user admin --token-file <root>/data/root/bootstrap-token";
+      return "尚未创建管理员账号：请重新运行安装程序，或在安装目录执行 "
+        + "bin\\operon.cmd account bootstrap --token-file <root>/data/root/bootstrap-token";
     }
     return "";
   } catch (_) {
@@ -102,7 +402,10 @@ async function bootstrapHint() {
 
 async function enterApp() {
   showApp();
-  setConnection(true, "connected");
+  paintStatus(state.statusOutcome);
+  // Remote inventory can take up to several network timeouts when a saved
+  // remote root is unreachable.  It must never hold the first page hostage:
+  // pages that need root targets load them on demand.
   await Promise.all([refreshStatus(), refreshCatalog(), refreshReceipts()]);
   route();
 }
@@ -126,16 +429,79 @@ async function refreshCatalog() {
   } catch (_) { /* surface through status pill */ }
 }
 
+const COMMAND_FAMILY_ZH = {
+  account: "账户", auth: "认证", elevated: "提权", "mcp-token": "MCP 令牌", module: "模块",
+  mailbox: "邮箱", receipt: "回执", root: "根", operator: "算子", host: "主机", remote: "远端",
+  graph: "图", capsule: "胶囊", "slot-installer": "槽位", "slot-build": "槽位构建",
+  "library-installer": "算子库", "library-build": "算子库构建", run: "运行", env: "环境", asset: "资产",
+  command: "命令", actions: "动作", status: "状态", version: "版本", help: "帮助", doctor: "自检",
+};
+const COMMAND_VERB_ZH = {
+  list: "列出", create: "创建", delete: "删除", disable: "禁用", enable: "启用", reset: "重置",
+  unlock: "解锁", password: "修改密码", recover: "恢复", bootstrap: "引导", "bootstrap-token": "生成引导令牌",
+  issue: "签发", revoke: "撤销", adopt: "接管", detach: "分离", switch: "切换", show: "查看",
+  backup: "备份", restore: "恢复", verify: "校验", install: "安装", uninstall: "卸载", build: "构建",
+  "deploy-assets": "部署资产", "fetch-assets": "下载资产", "verify-assets": "校验资产",
+  "fetch-status": "查看下载进度", search: "搜索", save: "保存", open: "打开", run: "运行", serve: "启动服务",
+  describe: "查看说明", pages: "查看页面", help: "帮助", status: "查看状态", upgrade: "升级", update: "更新",
+  stop: "停止", start: "启动", health: "健康检查", token: "签发令牌", rename: "重命名", export: "导出",
+  "remove-capsule": "移除胶囊", "remove-library": "移除算子库",
+  "uninstall-library": "卸载算子库", "uninstall-slot": "卸载槽位",
+};
+const ARG_ZH = {
+  user: "用户名", username: "用户名", name: "名称", role: "角色", account: "账户", version: "版本",
+  file: "文件", path: "路径", scope: "权限范围", expires: "有效期", json: "JSON 输出", token: "令牌",
+  ticket: "一次性票据", source: "来源", out: "输出目录", library: "算子库", graph: "图", capsule: "胶囊",
+  mode: "模式", force: "强制", yes: "确认", silent: "静默", host: "主机", port: "端口", week: "周",
+};
+function commandSummaryZh(command) {
+  const parts = String(command.id || "").split(".");
+  const family = COMMAND_FAMILY_ZH[parts[0]] || parts[0];
+  const verb = COMMAND_VERB_ZH[parts[1]] || parts[1];
+  return verb ? family + "：" + verb : family;
+}
+function argLabel(name) {
+  if (currentLanguage() !== "zh") return name;
+  const zh = ARG_ZH[name];
+  return zh ? zh + " (" + name + ")" : name;
+}
+
 function renderCatalog() {
   const needle = $("#command-filter").value.trim().toLowerCase();
-  const rows = state.catalog.filter((command) =>
-    !needle || command.id.toLowerCase().includes(needle) || command.summary.toLowerCase().includes(needle));
-  $("#command-list").innerHTML = rows.map((command) => `
+  const kindLabels = { query: "查询", invoke: "执行" };
+  const executionAndConnection = new Set([
+    "remote.list", "remote.add", "remote.connect", "remote.login", "remote.use", "remote.remove", "remote.run",
+  ]);
+  const entries = state.catalog
+    .filter((command) => {
+      const id = String(command.id || "");
+      return !id.startsWith("remote.") || executionAndConnection.has(id);
+    })
+    .map((command) => ({
+      command,
+      label: currentLanguage() === "zh" ? commandSummaryZh(command) : command.summary,
+    }));
+  // Search what is actually shown, including the Chinese label (37 queries / 60 invokes are both searchable).
+  const rows = entries.filter(({ command, label }) => !needle || [
+    command.id, command.summary, commandSummaryZh(command), label,
+  ].join(" ").toLowerCase().includes(needle));
+  if (state.selected && !rows.some(({ command }) => command.id === state.selected.id)) {
+    state.selected = null;
+    const form = $("#command-form");
+    if (form) form.hidden = true;
+    const title = $("#command-title");
+    if (title) title.textContent = "";
+    const fields = $("#command-fields");
+    if (fields) fields.innerHTML = "";
+    const result = $("#command-result");
+    if (result) result.textContent = "";
+  }
+  $("#command-list").innerHTML = rows.map(({ command, label }) => `
     <li data-id="${esc(command.id)}">
       <span class="id">${esc(command.id)}</span>
-      <span class="muted">${esc(command.summary)}</span>
-      <span class="badge">${esc(command.kind)}</span>
-    </li>`).join("");
+      <span class="muted">${esc(label)}</span>
+      <span class="badge">${esc(currentLanguage() === "zh" ? (kindLabels[command.kind] || "命令") : (command.kind || "command"))}</span>
+    </li>`).join("") || `<li class="muted" role="status">${esc(L("没有匹配的命令。请清空筛选条件查看全部命令。", "No matching commands. Clear the filter to see all commands."))}</li>`;
 }
 
 function fieldValue(field) {
@@ -148,11 +514,15 @@ function fieldValue(field) {
 function openCommand(command) {
   state.selected = command;
   $("#command-form").hidden = false;
-  $("#command-title").textContent = `${command.id} — ${command.kind}`;
+  const kindLabels = { query: L("查询", "query"), invoke: L("执行", "invoke") };
+  const typeLabels = { string: L("文本", "string"), number: L("数字", "number"), integer: L("整数", "integer"), boolean: L("布尔", "boolean"), object: L("对象", "object"), array: L("列表", "array") };
+  $("#command-title").textContent = currentLanguage() === "zh"
+    ? `${commandSummaryZh(command)} · ${command.id} — ${kindLabels[command.kind] || "命令"}`
+    : `${command.id} — ${command.kind || "command"}`;
   $("#command-result").textContent = "";
   $("#command-fields").innerHTML = command.args.map((field) => {
-    const label = `<label>${esc(field.name)}${field.required ? " *" : ""} `
-      + `<span class="muted">${esc(field.type)}${field.enum ? ` (${esc(field.enum.join(", "))})` : ""}</span>`;
+    const label = `<label>${esc(argLabel(field.name))}${field.required ? " *" : ""} `
+      + `<span class="muted">${esc(typeLabels[field.type] || L("值", "value"))}${field.enum ? ` (${esc(field.enum.join(", "))})` : ""}</span>`;
     if (field.type === "boolean") {
       return `${label}<input id="arg-${esc(field.name)}" type="checkbox"></label>`;
     }
@@ -161,7 +531,7 @@ function openCommand(command) {
       return `${label}<select id="arg-${esc(field.name)}"><option value=""></option>${options}</select></label>`;
     }
     return `${label}<input id="arg-${esc(field.name)}"></label>`;
-  }).join("") || `<p class="muted">This command takes no arguments.</p>`;
+  }).join("") || `<p class="muted">${esc(L("该命令没有参数。", "This command takes no arguments."))}</p>`;
 }
 
 async function runCommand(event) {
@@ -177,26 +547,84 @@ async function runCommand(event) {
   const output = $("#command-result");
   output.textContent = "running…";
   try {
-    const document = await api("/api/execute", {
-      method: "POST",
-      body: JSON.stringify({ command: command.id, args }),
-    });
+    const document = await commandWithTicket(command.id, args);
     output.textContent = pretty(document);
     await refreshReceipts();
   } catch (error) {
-    output.textContent = `${error.code}: ${error.message}`;
+    output.textContent = `${b80ErrorBrief(error)}`;
   }
+}
+
+let taskCache = [];
+
+function taskLabel(kind) {
+  if (kind === "asset-plan") return L("资产计划", "asset plan");
+  if (kind === "capsule-build") return L("胶囊打包", "capsule build");
+  if (kind === "capsule-run") return L("胶囊运行", "capsule run");
+  return kind;
+}
+
+function taskStatusText(task) {
+  const state = b80StateLabel(task.state || "unknown");
+  const progress = task.progress ? ` → ${b80StateLabel(task.progress.state || "unknown")}` : "";
+  return `${state}${progress}`;
+}
+
+function renderTaskRows() {
+  const body = $("#task-rows");
+  if (!body) return;
+  const filter = (($("#receipt-account-filter") || {}).value) || "all";
+  const rows = (taskCache || []).filter((item) => filter === "all" || item.account === filter);
+  body.innerHTML = rows.length ? rows.map((item) => `
+    <tr data-task-id="${esc(item.task_id || "")}">
+      <td>${esc(item.created_at || "")}</td>
+      <td>${esc(item.account || "")}</td>
+      <td>${esc(taskLabel(item.kind))}</td>
+      <td>${esc(taskStatusText(item))}</td>
+      <td>${esc(item.target || "")}</td>
+      <td>${esc(item.finished_at || "")}</td>
+    </tr>`).join("") : `<tr><td colspan="6" class="muted">${esc(L("暂无后台任务。", "No background tasks yet."))}</td></tr>`;
+}
+
+function syncTaskAccountFilter() {
+  const select = $("#receipt-account-filter");
+  if (!select) return;
+  const current = select.value || "all";
+  const accounts = Array.from(new Set((taskCache || []).map((item) => item.account).filter(Boolean))).sort();
+  select.innerHTML = `<option value="all">${esc(L("全部账户", "All accounts"))}</option>` + accounts.map((account) => `<option value="${esc(account)}">${esc(account)}</option>`).join("");
+  select.value = accounts.includes(current) || current === "all" ? current : "all";
+}
+
+async function refreshTasks() {
+  try {
+    const document = await api("/api/tasks?limit=100");
+    taskCache = document.tasks || [];
+    syncTaskAccountFilter();
+    renderTaskRows();
+  } catch (_) { /* keep current rows */ }
+}
+
+function showTask(taskId) {
+  const task = (taskCache || []).find((item) => item.task_id === taskId);
+  if (!task) return;
+  const detail = $("#task-detail");
+  detail.hidden = false;
+  detail.textContent = pretty(task);
 }
 
 async function refreshReceipts() {
   try {
     const document = await api("/api/receipts?limit=50");
-    $("#receipt-rows").innerHTML = (document.items || []).map((item) => `
-      <tr data-id="${esc(item.id)}">
-        <td>${esc(item.id)}</td><td>${esc(item.command)}</td>
-        <td>${esc(item.status)}</td><td>${esc(item.seq)}</td><td>${esc(item.created_at)}</td>
-      </tr>`).join("");
+    $("#receipt-rows").innerHTML = (document.items || []).map((item) => {
+      const id = item.receipt_id || item.id || "";
+      return `
+      <tr data-id="${esc(id)}">
+        <td>${esc(id)}</td><td>${esc(item.account || "")}</td><td>${esc(item.command)}</td>
+        <td>${esc(item.state || item.status || "")}</td><td>${esc(item.seq)}</td><td>${esc(item.started_at || item.created_at || "")}</td>
+      </tr>`;
+    }).join("");
   } catch (_) { /* keep current rows */ }
+  await refreshTasks();
 }
 
 async function showReceipt(id) {
@@ -204,7 +632,7 @@ async function showReceipt(id) {
     const document = await api(`/api/receipts/${encodeURIComponent(id)}`);
     $("#receipt-detail").textContent = pretty(document);
   } catch (error) {
-    $("#receipt-detail").textContent = `${error.code}: ${error.message}`;
+    $("#receipt-detail").textContent = `${b80ErrorBrief(error)}`;
   }
 }
 
@@ -235,10 +663,80 @@ async function loadLibraries() {
   select.innerHTML = state.libraries.length
     ? state.libraries.map((library) => {
       const value = `${library.name}@${library.version}`;
-      return `<option value="${esc(value)}">${esc(value)} (${(library.operators || []).length} operators)</option>`;
+      return `<option value="${esc(value)}">${esc(value)}（${(library.operators || []).length} 个算子）</option>`;
     }).join("")
     : `<option value="">No library installed</option>`;
-  if (state.libraries.length) await loadOperators();
+  if (state.libraries.length) {
+    await loadOperators();
+  } else {
+    state.operators = [];
+    clearOperatorDetail();
+    $("#operator-list").innerHTML = `<li class="muted">${esc(L("尚未安装算子库。请先到 Libraries 页安装，再回来查看算子。", "No operator library is installed yet. Install one on the Libraries page, then come back to inspect operators."))}</li>`;
+    $("#operator-status").hidden = true;
+    clearOperatorListPager();
+  }
+}
+
+const OPERATOR_PAGE_SIZE = 40;
+let operatorPage = 0;
+let operatorDetailRequest = 0;
+let operatorDetailSelection = null;
+
+function operatorSearchText(row) {
+  return [row.id, row.title, row.entry_point, operatorCategoryLabel(operatorCategoryFor(row))]
+    .filter(Boolean).join(" ").toLowerCase();
+}
+
+function clearOperatorDetail() {
+  operatorDetailRequest += 1;
+  operatorDetailSelection = null;
+  const detail = $("#operator-detail");
+  if (!detail) return;
+  detail.hidden = true;
+  detail.textContent = "";
+}
+
+function renderOperatorList() {
+  const list = $("#operator-list");
+  const library = libraryFromSelect();
+  const term = ($("#operator-search").value || "").trim().toLowerCase();
+  const all = state.operators || [];
+  const matched = term ? all.filter((row) => operatorSearchText(row).includes(term)) : all;
+  const pages = Math.max(1, Math.ceil(matched.length / OPERATOR_PAGE_SIZE));
+  operatorPage = Math.max(0, Math.min(operatorPage, pages - 1));
+  const visible = matched.slice(operatorPage * OPERATOR_PAGE_SIZE, (operatorPage + 1) * OPERATOR_PAGE_SIZE);
+  // A detail pane for a row that the current filter/page hides is stale and
+  // must not keep presenting the previous operator as the selected one.
+  const selected = operatorDetailSelection;
+  const stillShown = selected && visible.some((row) =>
+    row.id === selected.operator && (row.library || library?.name || "") === selected.library);
+  if (selected && !stillShown) clearOperatorDetail();
+  list.innerHTML = visible.length
+    ? visible.map((row) => `
+      <li data-library="${esc(row.library || library?.name || "")}" data-operator="${esc(row.id)}">
+        ${operatorIconHtml(row)}
+        <span class="id">${esc(row.id)}</span>
+        <span class="muted">${esc(row.title || "")}</span>
+        <span class="op-category">${esc(operatorCategoryLabel(operatorCategoryFor(row)))}</span>
+        <span class="badge">${esc(row.entry_point || "")}</span>
+      </li>`).join("")
+    : `<li class="muted">${term
+      ? esc(L("没有匹配的算子。可清空搜索词或切换算子库。", "No matching operators. Clear the search or choose another library."))
+      : esc(L("该算子库没有算子。", "This library contains no operators."))}</li>`;
+  const status = $("#operator-status");
+  if (library) {
+    status.hidden = false;
+    const summaryEn = term
+      ? `${all.length} operators, ${matched.length} matching; page ${operatorPage + 1} of ${pages}`
+      : `${all.length} operators; page ${operatorPage + 1} of ${pages}`;
+    const summaryZh = term
+      ? `共 ${all.length} 个算子，匹配 ${matched.length} 个；第 ${operatorPage + 1} / ${pages} 页`
+      : `共 ${all.length} 个算子；第 ${operatorPage + 1} / ${pages} 页`;
+    status.textContent = L(summaryZh, summaryEn);
+  }
+  $("#operator-page-info").textContent = L(`第 ${operatorPage + 1} / ${pages} 页`, `Page ${operatorPage + 1} of ${pages}`);
+  $("#operator-prev").disabled = operatorPage <= 0;
+  $("#operator-next").disabled = operatorPage >= pages - 1;
 }
 
 function libraryFromSelect() {
@@ -248,343 +746,1693 @@ function libraryFromSelect() {
   return cut > 0 ? { name: raw.slice(0, cut), version: raw.slice(cut + 1) } : null;
 }
 
+function clearOperatorListPager() {
+  $("#operator-page-info").textContent = "";
+  $("#operator-prev").disabled = true;
+  $("#operator-next").disabled = true;
+}
+
 async function loadOperators() {
   const library = libraryFromSelect();
   const list = $("#operator-list");
   const status = $("#operator-status");
-  $("#operator-detail").hidden = true;
+  clearOperatorDetail();
   if (!library) {
     state.operators = [];
-    list.innerHTML = `<li class="muted">Install a library with <code>operon library-build build</code> and <code>operon library-installer install</code> first.</li>`;
+    list.innerHTML = `<li class="muted">${esc(L("请先安装算子库，再选择要查看的库。", "Install an operator library, then choose one to inspect."))}</li>`;
     status.hidden = true;
+    clearOperatorListPager();
     return;
   }
   status.hidden = false;
-  status.textContent = "loading operators…";
+  status.textContent = L("正在加载算子…", "Loading operators…");
   try {
     const document = await runQuery("operator.list", { library: library.name });
     state.operators = document.operators || [];
-    list.innerHTML = state.operators.length
-      ? state.operators.map((row) => `
-        <li data-library="${esc(row.library || library.name)}" data-operator="${esc(row.id)}">
-          <span class="id">${esc(row.id)}</span>
-          <span class="muted">${esc(row.title || "")}</span>
-          <span class="badge">${esc(row.entry_point || "")}</span>
-        </li>`).join("")
-      : `<li class="muted">This library has no operators.</li>`;
-    status.textContent = `${state.operators.length} operators in ${library.name}@${library.version}`;
+    operatorPage = 0;
+    renderOperatorList();
   } catch (error) {
-    status.textContent = `${error.code}: ${error.message}`;
-    list.innerHTML = "";
+    state.operators = [];
+    status.textContent = `${b80ErrorBrief(error)}`;
+    list.innerHTML = `<li class="muted">${esc(L("无法读取算子列表。请检查权限或稍后重试。", "Could not load the operator list. Check permissions or try again."))}</li>`;
+    clearOperatorListPager();
   }
 }
 
 async function showOperator(library, operator) {
+  operatorDetailSelection = { library, operator };
+  const request = ++operatorDetailRequest;
   const detail = $("#operator-detail");
   detail.hidden = false;
-  detail.textContent = "loading…";
+  detail.textContent = L("正在读取算子详情…", "Loading operator details…");
   try {
-    const document = await runQuery("operator.show", { library, operator });
-    detail.textContent = pretty(document);
+    // operator.show takes the local operator name; the list carries the
+    // library-qualified identifier (e.g. ``operon-seed.acf``). Passing the
+    // full identifier made the backend prepend the library a second time.
+    const localName = String(operator).startsWith(`${library}.`)
+      ? String(operator).slice(String(library).length + 1)
+      : String(operator);
+    const document = await runQuery("operator.show", { library, operator: localName });
+    if (request !== operatorDetailRequest) return;
+    detail.innerHTML = operatorDetailHtml(document);
+    const raw = detail.querySelector(".operator-raw-json");
+    if (raw) raw.textContent = pretty(document);
   } catch (error) {
-    detail.textContent = `${error.code}: ${error.message}`;
+    if (request !== operatorDetailRequest) return;
+    detail.textContent = L("读取算子详情失败：", "Could not read operator details: ") + `${error.code || "error"}: ${error.message || ""}`;
   }
 }
 
-async function loadGraphs() {
-  const select = $("#graph-select");
-  const document = await runQuery("graph.list");
-  state.graphs = document.graphs || [];
-  select.innerHTML = `<option value="">No graph</option>` + state.graphs.map((row) => {
-    const tag = `${row.graph_id} (r${row.revision})`;
-    return `<option value="${esc(row.graph_id)}">${esc(tag)}</option>`;
+function operatorDetailHtml(document) {
+  const schema = document.params_schema || {};
+  const properties = schema.properties || {};
+  const typeName = {
+    number: L("数值", "number"), integer: L("整数", "integer"), string: L("文本", "string"),
+    boolean: L("布尔值", "boolean"), array: L("列表", "array"), object: L("对象", "object"),
+  };
+  const comma = L("、", ", ");
+  const rows = Object.entries(properties).map(([name, spec]) => {
+    const rules = [];
+    if (spec.type) rules.push(typeName[spec.type] || spec.type);
+    if (spec.minimum !== undefined) rules.push(L("不小于 ", "at least ") + spec.minimum);
+    if (spec.maximum !== undefined) rules.push(L("不大于 ", "at most ") + spec.maximum);
+    if (spec.default !== undefined) rules.push(L("默认 ", "default ") + (typeof spec.default === "object" ? JSON.stringify(spec.default) : spec.default));
+    if (Array.isArray(spec.enum)) rules.push(L("可选 ", "one of ") + spec.enum.join(comma));
+    return `<tr><td><strong>${esc(spec.title || name)}</strong><code>${esc(name)}</code></td><td>${esc(spec.description || L("未填写说明", "No description provided"))}</td><td>${esc(rules.join(L("；", "; ")) || L("未声明约束", "No declared constraints"))}</td></tr>`;
   }).join("");
-  if (state.graphSelected) select.value = state.graphSelected;
+  const params = rows
+    ? `<table class="operator-param-table"><thead><tr><th>${esc(L("参数", "Parameter"))}</th><th>${esc(L("说明", "Description"))}</th><th>${esc(L("取值规则", "Rules"))}</th></tr></thead><tbody>${rows}</tbody></table>`
+    : `<p class="muted">${esc(L("此算子没有声明参数。", "This operator declares no parameters."))}</p>`;
+  const required = (schema.required || []).join(comma) || L("无", "None");
+  const outputName = (output) => typeof output === "string"
+    ? output
+    : ((output && (output.name || output.id || output.title)) || JSON.stringify(output));
+  const outputs = Array.isArray(document.outputs) && document.outputs.length
+    ? (currentLanguage() === "zh" ? `${document.outputs.length} 项：${document.outputs.map(outputName).join(comma)}` : `${document.outputs.length}: ${document.outputs.map(outputName).join(comma)}`)
+    : L("未声明（以实际执行结果为准）", "Not declared (see actual execution results)");
+  const declaredInputs = Array.isArray(document.inputs) ? document.inputs : null;
+  const inputs = declaredInputs
+    ? (declaredInputs.length ? declaredInputs.map(outputName).join(comma) : L("未声明输入", "No declared inputs"))
+    : L("接口未提供输入清单（参见下方参数定义）", "The API returned no input list; see the parameter definitions below.");
+  return `<div class="operator-detail-view">
+    <p class="eyebrow">${esc(L("算子详情", "Operator details"))}</p>
+    <h3>${esc(document.title || document.id)}</h3>
+    <p class="muted">${esc(document.description || L("服务未返回文字说明。", "The service returned no description."))}</p>
+    <dl class="operator-detail-meta">
+      <div><dt>${esc(L("算子标识", "Operator ID"))}</dt><dd>${esc(document.id || "—")}</dd></div>
+      <div><dt>${esc(L("所属算子库", "Library"))}</dt><dd>${esc(document.library || "—")} ${esc(document.library_version || "")}</dd></div>
+      <div><dt>${esc(L("入口", "Entry point"))}</dt><dd>${esc(document.entry_point || "—")}</dd></div>
+      <div><dt>${esc(L("输入", "Inputs"))}</dt><dd>${esc(inputs)}</dd></div>
+      <div><dt>${esc(L("必填参数", "Required parameters"))}</dt><dd>${esc(required)}</dd></div>
+      <div><dt>${esc(L("输出", "Outputs"))}</dt><dd>${esc(outputs)}</dd></div>
+    </dl>
+    <h4>${esc(L("参数定义", "Parameter schema"))}</h4>${params}
+    <details class="operator-raw-details"><summary>${esc(L("查看技术详情（JSON）", "View technical details (JSON)"))}</summary><pre class="operator-raw-json"></pre></details>
+  </div>`;
 }
 
-async function openGraph(graphId) {
-  const area = $("#graph-document");
-  const output = $("#graph-result");
-  if (!graphId) {
-    area.value = "";
-    output.hidden = true;
+
+function assetStatus(text, error) {
+  const el = $("#asset-status");
+  el.hidden = false;
+  el.textContent = text;
+  el.classList.toggle("error", Boolean(error));
+}
+
+// -- local-root management; root.targets is used only for run placement ------
+function rootsForWork() {
+  return (state.rootTargets || []).filter((row) => row.local || row.ok);
+}
+
+function localRootRow() {
+  return (state.rootTargets || []).find((row) => row.local) || null;
+}
+
+function setRootSelect(selector, rows, autoLabel) {
+  const select = $(selector);
+  if (!select) return;
+  const previous = select.value;
+  const head = autoLabel ? `<option value="auto">${esc(autoLabel)}</option>` : "";
+  select.innerHTML = head + rows.map((row) => {
+    const label = row.local ? L("本根", "This root") : (row.label || row.target || "");
+    return `<option value="${esc(row.target || "")}">${esc(label)}</option>`;
+  }).join("");
+  if (Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
+}
+
+function refreshRunCapsules() {
+  const select = $("#run-capsule");
+  if (!select) return;
+  const previous = select.value;
+  // The capsule pool is account-visible and local. No other root's capsule
+  // inventory is read or copied into this selector.
+  const rows = Array.isArray(state.capsules) ? state.capsules : [];
+  select.innerHTML = `<option value="">${esc(rows.length ? L("选择胶囊", "Select a capsule") : L("没有可用的胶囊", "No capsules available"))}</option>` + rows.map((row) => {
+    const id = row.capsule_id || row.id || "";
+    const owner = b80RecordOwnerName(row.owner) || b80RecordOwnerName(row.created_by);
+    return `<option value="${esc(id)}">${esc(id)}${owner ? ` · ${esc(owner)}` : ""} (${esc(String(row.step_count ?? row.steps ?? ""))} ${L("步", "steps")})</option>`;
+  }).join("");
+  if (previous && Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
+}
+
+function refreshRunComputeNodes() {
+  const select = $("#run-compute-node");
+  if (!select) return;
+  const previous = select.value;
+  const target = (($("#run-target") || {}).value) || "auto";
+  // Automatic placement uses the local execution root only. For an explicitly
+  // chosen execution target, only its own node list (if returned) is used.
+  const root = target === "auto"
+    ? (localRootRow() || rootsForWork().find((row) => row.local) || null)
+    : rootsForWork().find((row) => row.target === target) || null;
+  const nodes = (root && Array.isArray(root.compute_nodes)) ? root.compute_nodes : [];
+  select.innerHTML = `<option value="">${esc(L("自动 — 最佳节点", "Auto — best node"))}</option>` +
+    nodes.filter((node) => node && node.name).map((node) => {
+      const score = typeof node.score === "number" ? ` (${node.score})` : "";
+      return `<option value="${esc(node.name)}">${esc(node.name + score)}</option>`;
+    }).join("");
+  select.disabled = nodes.length === 0;
+  if (previous && Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
+}
+
+function refreshRootSelectors() {
+  const work = rootsForWork();
+  setRootSelect("#run-target", work, L("自动（本根优先）", "Automatic (prefer this root)"));
+  const note = $("#run-hint");
+  if (note) {
+    const hasLocal = work.some((row) => row.local);
+    note.hidden = hasLocal || work.length > 0;
+    note.textContent = work.length ? "" : L("未找到可用的执行位置。请稍后重试；远端执行位置可在“远端”页连接并登录。", "No execution location is currently available. Try again later; a remote execution target can be connected and signed in from Remotes.");
+  }
+  if (typeof renderCapsuleGraphPicker === "function") renderCapsuleGraphPicker();
+  refreshRunCapsules();
+  refreshRunComputeNodes();
+}
+
+async function loadRootTargets() {
+  try {
+    const document = await runQuery("root.targets");
+    state.rootTargets = Array.isArray(document.targets) ? document.targets : [];
+  } catch (error) {
+    state.rootTargets = [];
+    const note = $("#run-hint");
+    if (note) {
+      note.hidden = false;
+      note.textContent = `${b80ErrorBrief(error)}`;
+    }
+  }
+  refreshRootSelectors();
+  syncAccountNav();
+  return state.rootTargets;
+}
+
+async function withTicket(command, args, run) {
+  let outcome = await run(command, args);
+  if (!outcome.ok && outcome.error && outcome.error.code === "ticket_required") {
+    const who = state.account ? `${state.account.username} (${accountRoleLabel(String(state.account.role || "").toLowerCase())})` : "";
+    const detail = L(
+      `请输入本根所有者/管理员 ${who} 的密码以确认执行 ${command}：`,
+      `Enter the password of this root's owner/administrator ${who} to confirm ${command}:`,
+    );
+    const ticket = await requestTicket(command, detail, "local", state.account ? state.account.username : "");
+    if (!ticket) {
+      const cancelled = new Error("cancelled");
+      cancelled.code = "cancelled";
+      throw cancelled;
+    }
+    outcome = await run(command, args, ticket);
+  }
+  return outcome;
+}
+
+async function commandWithTicket(command, args) {
+  return withTicket(command, args, executeCommand);
+}
+
+async function submitTask(command, args, ticket) {
+  const body = { command, args };
+  if (ticket) body.ticket = ticket;
+  return api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
+}
+
+async function taskWithTicket(command, args) {
+  return withTicket(command, args, submitTask);
+}
+
+async function loadRemotes() {
+  const status = $("#remote-status");
+  const tree = $("#remote-rows");
+  status.hidden = false;
+  status.textContent = L("正在读取远端配置…", "loading remote profiles…");
+  try {
+    const document = await runQuery("remote.list");
+    const profiles = document.profiles || [];
+    tree.innerHTML = profiles.length ? profiles.map((row) => {
+      const name = row.name || "";
+      const active = row.account || "";
+      const accounts = Object.entries(row.accounts || {});
+      if (!accounts.length && active) accounts.push([active, {}]);
+      accounts.sort((a, b) => (a[0] === active ? -1 : b[0] === active ? 1 : a[0].localeCompare(b[0])));
+      const accountRows = accounts.length ? accounts.map(([username, session]) => {
+        const isActive = username === active;
+        const expires = (session && session.expires_at) || "";
+        return `<li class="remote-account${isActive ? " active" : ""}">
+          <span class="remote-account-name">${esc(username)}</span>
+          ${isActive ? `<span class="remote-active">${esc(L("当前", "active"))}</span>` : ""}
+          ${expires ? `<span class="remote-expiry">${esc(L("会话到期", "session until"))} ${esc(expires)}</span>` : ""}
+          <span class="remote-account-actions">
+            ${isActive ? "" : `<button class="ghost" type="button" data-remote-use="${esc(name)}" data-remote-account="${esc(username)}">${esc(L("切换到此账号", "Switch to this account"))}</button>`}
+            <button class="ghost" type="button" data-remote-login="${esc(name)}" data-remote-account="${esc(username)}">${esc(L("重新登录", "Sign in again"))}</button>
+          </span>
+        </li>`;
+      }).join("") : `<li class="remote-account empty">${esc(L("尚未登录账号。", "No signed-in account."))}</li>`;
+      return `<div class="remote-branch">
+        <div class="remote-root-row">
+          <span class="remote-caret" aria-hidden="true">▾</span>
+          <span class="remote-root-name">${esc(name)}</span>
+          <span class="remote-channel">${esc(row.channel || "")}</span>
+          <span class="remote-target">${esc(row.target || row.exec || row.ssh_host || "")}</span>
+          <span class="remote-meta">${esc(L("根", "root"))} ${esc(row.root_id || "-")}</span>
+          <span class="remote-meta">${esc(L("上次连接", "last connected"))} ${esc(row.last_connected || "-")}</span>
+          <span class="remote-root-actions">
+            <button class="ghost" type="button" data-remote-connect="${esc(name)}">${esc(L("连接", "Connect"))}</button>
+            <button class="ghost" type="button" data-remote-login="${esc(name)}">${esc(L("登录账号", "Sign in"))}</button>
+            <button class="ghost" type="button" data-remote-remove="${esc(name)}">${esc(L("删除", "Remove"))}</button>
+          </span>
+        </div>
+        <ul class="remote-accounts">${accountRows}</ul>
+      </div>`;
+    }).join("") : `<p class="muted">${esc(L("暂无远端配置。", "No remote profiles."))}</p>`;
+    status.textContent = profiles.length
+      ? L(`共 ${profiles.length} 个远端配置`, `${profiles.length} remote profile(s)`)
+      : L("暂无远端配置。", "No remote profiles.");
+  } catch (error) {
+    status.textContent = `${b80ErrorBrief(error)}`;
+  }
+}
+
+async function addRemote() {
+  const status = $("#remote-status");
+  const detail = $("#remote-detail");
+  const args = {
+    name: $("#remote-name").value.trim(),
+    channel: $("#remote-channel").value,
+  };
+  if (!args.name) {
+    status.hidden = false;
+    status.textContent = L("请填写远端名称。", "Remote name is required.");
     return;
   }
+  for (const [field, selector] of [
+    ["ssh_host", "#remote-ssh-host"],
+    ["ssh_user", "#remote-ssh-user"],
+    ["identity", "#remote-identity"],
+    ["target", "#remote-target"],
+    ["remote_root", "#remote-root"],
+  ]) {
+    const value = $(selector).value.trim();
+    if (value) args[field] = value;
+  }
+  status.hidden = false;
+  status.textContent = L("正在添加远端配置…", "adding remote profile…");
   try {
-    const document = await runQuery("graph.show", { graph_id: graphId });
-    state.graphSelected = graphId;
-    area.value = pretty(document.graph);
-    output.hidden = true;
+    const outcome = await executeCommand("remote.add", args);
+    detail.hidden = false;
+    detail.textContent = pretty(outcome);
+    const error = outcome.error || { code: "error", message: "add failed" };
+    status.textContent = outcome.ok
+      ? L(`已添加远端 ${args.name}`, `added remote ${args.name}`)
+      : `${b80ErrorBrief(error)}`;
+    if (outcome.ok) await loadRemotes();
   } catch (error) {
+    status.textContent = `${b80ErrorBrief(error)}`;
+  }
+}
+
+async function remoteAction(action, name, account) {
+  const detail = $("#remote-detail");
+  const status = $("#remote-status");
+  if (!["connect", "login", "use", "remove"].includes(action)) return;
+  if (action === "remove" && !window.confirm(L(`确定删除远端配置 ${name} 吗？`, `Remove remote profile ${name}?`))) return;
+  let stdin;
+  let args = { name };
+  if (action === "login") {
+    let username = (account || "").trim();
+    if (!username) {
+      const answer = window.prompt(L("要登录的远端账户名：", "Remote account name to sign in:"));
+      if (!answer || !answer.trim()) return;
+      username = answer.trim();
+    }
+    const password = window.prompt(L(`远端账户 ${username} 的密码：`, `Password for remote account ${username}:`));
+    if (!password) return;
+    stdin = password + "\n";
+    args = { name, username, password_stdin: true };
+  }
+  if (action === "use") {
+    let username = (account || "").trim();
+    if (!username) {
+      const answer = window.prompt(L("切换到哪个已登录账号？", "Switch to which signed-in account?"));
+      if (!answer || !answer.trim()) return;
+      username = answer.trim();
+    }
+    args = { name, account: username };
+  }
+  const command = `remote.${action}`;
+  status.hidden = false;
+  status.textContent = L(`正在${action === "connect" ? "连接" : action === "login" ? "登录" : action === "use" ? "切换账号" : "删除"}…`, `${action}…`);
+  try {
+    const outcome = await executeCommand(command, args, undefined, stdin);
+    if (detail) { detail.hidden = true; detail.textContent = ""; }
+    const error = outcome.error || { code: "error", message: "failed" };
+    status.textContent = outcome.ok
+      ? L(`${name}: ${action} 完成`, `${name}: ${action} finished`)
+      : `${b80ErrorBrief(error)}`;
+    if (outcome.ok) {
+      await loadRemotes();
+      await loadRootTargets().catch(() => {});
+    }
+  } catch (error) {
+    status.textContent = `${b80ErrorBrief(error)}`;
+  }
+}
+
+async function deployAssets() {
+  const plan = state.assetPlan;
+  const status = $("#asset-status");
+  const output = $("#asset-result");
+  if (!plan || !plan.path) {
+    assetStatus(L("请先生成资产计划。", "Generate an asset plan first."), true);
+    return;
+  }
+  if (!targetRootCanAdmin("local")) {
+    assetStatus(L("只有本根所有者/管理员可以部署资产计划；当前账户没有该权限。", "Only a root owner/administrator may deploy an asset plan; this account lacks permission."), true);
+    return;
+  }
+  status.hidden = false;
+  status.textContent = L("正在提交本根部署任务…", "Submitting local deploy task…");
+  output.hidden = true;
+  try {
+    const outcome = await taskWithTicket("library-installer.deploy-assets", { plan: plan.path });
     output.hidden = false;
-    output.textContent = `${error.code}: ${error.message}`;
-  }
-}
-
-async function saveGraph() {
-  const output = $("#graph-result");
-  output.hidden = false;
-  let document;
-  try {
-    document = JSON.parse($("#graph-document").value || "{}");
+    output.textContent = pretty(outcome);
+    if (outcome.ok) {
+      const task = outcome.task || {};
+      assetStatus(L(`已提交本根后台任务 ${task.task_id || ""}，请在回执页查看进度。`, `Submitted local background task ${task.task_id || ""}; follow progress on the Receipts page.`));
+      await refreshReceipts().catch(() => {});
+      location.hash = "#/receipts";
+    } else {
+      const error = outcome.error || { code: "command_failed", message: "deploy failed" };
+      assetStatus(`${b80ErrorBrief(error)}`, true);
+    }
   } catch (error) {
-    output.textContent = `graph_invalid: ${error.message}`;
-    return;
-  }
-  try {
-    const upload = await uploadPlan(document, `${document.graph_id || "graph"}.json`);
-    const result = await runQuery("graph.save", { file: upload.path, json: true });
-    state.graphSelected = result.graph_id || document.graph_id || null;
-    output.textContent = pretty(result);
-    await loadGraphs();
-  } catch (error) {
-    output.textContent = `${error.code}: ${error.message}`;
+    assetStatus(`${b80ErrorBrief(error)}`, true);
   }
 }
 
 async function buildCapsule() {
-  const output = $("#graph-result");
+  const output = $("#capsule-result") || $("#capsule-detail");
   output.hidden = false;
-  const graph = $("#graph-select").value;
-  if (!graph) {
-    output.textContent = "graph_not_found: select or save a graph first";
+  const graphId = (($("#capsule-graph") || {}).value) || "";
+  if (!graphId) {
+    output.textContent = L("请先选择一个已保存的图，或保存当前画布后再构建胶囊。", "Choose a saved graph first, or save the canvas and then build the capsule.");
     return;
   }
-  output.textContent = "building…";
+  output.textContent = L("正在本根提交打包任务…", "Submitting local build task…");
   try {
-    const result = await runQuery("capsule.build", { graph });
-    output.textContent = pretty(result);
-    await refreshReceipts();
+    const outcome = await taskWithTicket("capsule.build", { graph: graphId });
+    if (outcome.ok) {
+      const task = outcome.task || {};
+      output.textContent = JSON.stringify(outcome, null, 2);
+      await refreshReceipts().catch(() => {});
+      location.hash = "#/receipts";
+      if (task.task_id) showTask(task.task_id);
+      return;
+    }
+    const error = outcome.error || { code: "command_failed", message: "capsule build failed" };
+    output.textContent = `${b80ErrorBrief(error)}`;
   } catch (error) {
-    output.textContent = `${error.code}: ${error.message}`;
+    output.textContent = `${b80ErrorBrief(error)}`;
   }
 }
 
+/* Local capsule pool. Graph candidates come from local graph.list only. */
+
+function capsuleRecordOwner(row) {
+  if (!row || typeof row !== "object") return "";
+  return b80RecordOwnerName(row.owner) || b80RecordOwnerName(row.created_by) || b80RecordOwnerName(row.account) || "";
+}
+
+/* graph.list returns latest_revision; graph.show returns revision. */
+function capsuleGraphRevision(row) {
+  if (!row) return null;
+  const value = row.revision !== undefined && row.revision !== null ? row.revision : row.latest_revision;
+  return value === undefined || value === null || value === "" ? null : value;
+}
+
+function renderCapsuleGraphPicker() {
+  const select = $("#capsule-graph");
+  const context = $("#capsule-graph-context");
+  const input = $("#capsule-graph-search");
+  const clear = $("#capsule-graph-clear");
+  const count = $("#capsule-graph-count");
+  const list = $("#capsule-graph-candidates");
+  const note = $("#capsule-graph-source-note");
+  if (!select || !context || !input || !clear || !count || !list || !note) return;
+
+  context.textContent = L(
+    "当前构建位置：本根。图从本根当前账户可见的已保存 graph 池选择，胶囊在本根构建。",
+    "Current build location: This root. Pick from saved graphs visible to this account on this root; the capsule is built here.",
+  );
+  context.classList.remove("error");
+
+  const allGraphs = Array.isArray(state.graphs) ? state.graphs : [];
+  const previous = select.value || "";
+  select.innerHTML = `<option value="">${esc(L("未选择图", "No graph"))}</option>` + allGraphs.map((row) => {
+    const id = String(row.graph_id || row.id || "");
+    const name = row.name ? String(row.name) : "";
+    const revisionValue = capsuleGraphRevision(row);
+    const rev = revisionValue === null ? "" : ` r${revisionValue}`;
+    const label = id + (name && name !== id ? ` — ${name}` : "") + rev;
+    return `<option value="${esc(id)}">${esc(label)}</option>`;
+  }).join("");
+  if (previous && Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
+
+  const query = String(input.value || "").trim();
+  const needle = query.toLowerCase();
+  const visible = allGraphs.filter((row) => {
+    if (!needle) return true;
+    const id = String(row.graph_id || row.id || "");
+    const name = String(row.name || "");
+    const revisionValue = capsuleGraphRevision(row);
+    const revision = revisionValue === null ? "" : `r${revisionValue} ${revisionValue}`;
+    return `${id} ${name} ${revision}`.toLowerCase().includes(needle);
+  });
+
+  input.placeholder = L("按图标识、名称或修订筛选…", "Filter by graph id, name or revision…");
+  input.setAttribute("aria-label", L("搜索本根当前账户可见的图", "Search graphs visible to this account on this root"));
+  const searchLabel = $("#capsule-graph-search-label");
+  if (searchLabel) searchLabel.textContent = L("搜索本根可见图", "Search visible graphs on this root");
+  clear.textContent = L("清除搜索", "Clear search");
+  clear.hidden = !query;
+
+  let countText = "";
+  const selectedId = select.value ? `${L("已选图", "Selected graph")}: ${select.value}` : L("尚未选择图", "No graph selected");
+  if (state.capsuleGraphLoading) {
+    countText = L("正在读取本根可见图…", "Loading visible graphs on this root…");
+  } else if (state.capsuleGraphError) {
+    countText = L(`读取图列表失败：${state.capsuleGraphError}`, `Could not load graphs: ${state.capsuleGraphError}`);
+  } else {
+    countText = query
+      ? L(`显示 ${visible.length} / ${allGraphs.length} 个本根可见图 · 搜索“${query}” · ${selectedId}`, `Showing ${visible.length} of ${allGraphs.length} visible graphs on this root · search "${query}" · ${selectedId}`)
+      : L(`本根可见图 ${allGraphs.length} 个 · ${selectedId}`, `${allGraphs.length} visible graphs on this root · ${selectedId}`);
+  }
+  count.textContent = countText;
+
+  let empty = "";
+  if (state.capsuleGraphLoading) {
+    empty = L("正在读取本根当前账户可见的已保存图…", "Loading saved graphs visible to this account on this root…");
+  } else if (state.capsuleGraphError) {
+    empty = L(`读取图列表失败：${state.capsuleGraphError}。可点击“刷新”重试；不会展示不可见或虚构的图。`, `Could not load graphs: ${state.capsuleGraphError}. Use Refresh to retry; no hidden or fabricated graphs are listed.`);
+  } else if (!allGraphs.length) {
+    empty = L("本根当前账户还没有可见的已保存图。请先在画布保存图，再刷新。", "This account has no visible saved graphs on this root yet. Save a graph in Canvas, then refresh.");
+  } else if (!visible.length) {
+    empty = L(`没有与“${query}”匹配的本根可见图。请清除搜索或修改关键词。`, `No visible graphs on this root match "${query}". Clear the search or change it.`);
+  }
+  if (empty) {
+    list.innerHTML = `<div class="capsule-graph-empty muted" role="status">${esc(empty)}</div>`;
+  } else {
+    list.innerHTML = visible.map((row) => {
+      const id = String(row.graph_id || row.id || "");
+      const name = row.name ? String(row.name) : "";
+      const revisionValue = capsuleGraphRevision(row);
+      const revision = revisionValue === null ? "—" : `r${revisionValue}`;
+      const active = select.value === id;
+      return `<button type="button" class="capsule-graph-choice${active ? " selected" : ""}" data-capsule-graph-choice="${esc(id)}" aria-pressed="${active ? "true" : "false"}">` +
+        `<span class="capsule-graph-choice-id">${esc(id)}</span>` +
+        (name && name !== id ? `<span class="capsule-graph-choice-name">${esc(name)}</span>` : "") +
+        `<span class="capsule-graph-choice-meta">${esc(L(`本根可见 · 修订 ${revision}`, `Visible on this root · revision ${revision}`))}</span>` +
+        `</button>`;
+    }).join("");
+  }
+  note.textContent = L(
+    "图来源：只读本根 graph.list 返回的当前账户可见图；选中的图只在本根构建。",
+    "Graph source: only graphs visible to this account from this root's graph.list response; the selected graph is built on this root only.",
+  );
+}
+
+async function loadCapsuleGraphs() {
+  state.capsuleGraphLoading = true;
+  state.capsuleGraphError = "";
+  renderCapsuleGraphPicker();
+  try {
+    const listing = await runQuery("graph.list");
+    state.graphs = Array.isArray(listing && listing.graphs) ? listing.graphs : [];
+  } catch (error) {
+    state.graphs = [];
+    state.capsuleGraphError = `${(error && error.code) || "error"}: ${(error && error.message) || String(error)}`;
+  } finally {
+    state.capsuleGraphLoading = false;
+  }
+  renderCapsuleGraphPicker();
+}
+
+function renderCapsulePool() {
+  const rows = Array.isArray(state.capsules) ? state.capsules : [];
+  const isAdmin = targetRootCanAdmin("local");
+  const scopeNote = $("#capsule-scope-note");
+  if (scopeNote) {
+    scopeNote.textContent = isAdmin
+      ? L("本根所有者/管理员视图：显示本根全部账户的胶囊；打开、运行与删除仍由服务端按权限校验。", "Owner/admin view for this root: showing capsules for all accounts on this root; opening, running and deleting remain subject to server-side permission checks.")
+      : L("当前账户视图：只显示当前账户在本根可见的胶囊；其他账户的胶囊不可见。", "This account's view: only capsules visible to your account on this root are shown; other accounts' capsules are not visible.");
+  }
+  const body = $("#capsule-rows");
+  if (!body) return;
+  body.innerHTML = rows.map((row) => {
+    const id = row.capsule_id || row.id || "";
+    const owner = capsuleRecordOwner(row) || "—";
+    return `<tr><td>${esc(id)}</td><td>${esc((row.graph && row.graph.name) || row.graph_id || "")}</td>` +
+      `<td>${esc(String(row.step_count === undefined ? (row.steps === undefined ? "" : row.steps) : row.step_count))}</td>` +
+      `<td>${esc(row.created_at || "")}</td>` +
+      `<td>${esc(owner)}</td>` +
+      `<td><button class="ghost" type="button" data-capsule="${esc(id)}">${esc(L("校验", "Verify"))}</button> ` +
+      `<button class="ghost" type="button" data-capsule-remove="${esc(id)}">${esc(L("删除", "Delete"))}</button></td></tr>`;
+  }).join("") + (Array.isArray(state.invalidCapsules) ? state.invalidCapsules : []).map((row) => {
+    const id = row.capsule_id || row.id || "";
+    const owner = capsuleRecordOwner(row) || "—";
+    const reason = [row.code, row.message].filter(Boolean).join(": ") || L("无法读取胶囊记录", "The capsule record cannot be read");
+    return `<tr class="capsule-invalid-record"><td>${esc(id)}</td><td colspan="3"><span class="pill bad">${esc(L("记录不可读", "Unreadable record"))}</span> <span class="muted small">${esc(reason)}</span></td>` +
+      `<td>${esc(owner)}</td><td>—</td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="muted">${esc(isAdmin
+    ? L("本根还没有胶囊。可在上方构建胶囊，或刷新重试。", "No capsules in this root yet. Build one above or refresh to retry.")
+    : L("当前账户在本根还没有可见胶囊。可在上方构建胶囊，或刷新重试。", "This account has no visible capsules on this root yet. Build one above or refresh to retry."))}</td></tr>`;
+}
 
 async function loadCapsules() {
+  await loadCapsuleGraphs();
   const body = await runQuery("capsule.list");
-  state.capsules = body.capsules || [];
-  const rows = state.capsules.map((row) => {
-    const id = row.capsule_id || row.id || "";
-    return `<tr><td>${esc(id)}</td><td>${esc(row.graph_id || "")}</td>` +
-      `<td>${esc(String(row.steps === undefined ? "" : row.steps))}</td>` +
-      `<td>${esc(row.created_at || "")}</td>` +
-      `<td><button class="ghost" data-capsule="${esc(id)}">Verify</button></td></tr>`;
-  }).join("");
-  $("#capsule-rows").innerHTML = rows;
+  state.capsules = Array.isArray(body && body.capsules) ? body.capsules : [];
+  state.invalidCapsules = Array.isArray(body && body.invalid_capsules) ? body.invalid_capsules : [];
+  renderCapsulePool();
+  refreshRunCapsules();
+  refreshRunComputeNodes();
 }
 
-async function verifyCapsule(capsuleId) {
+async function loadCapsulesPage() {
+  // The run capsule selector reads root targets, so warm that cache before
+  // the first capsule list render.  Arriving directly on #/capsules must not
+  // require pressing Refresh to populate the local root.
+  await loadRootTargets();
+  await loadCapsules();
+}
+
+const CAPSULE_CHECK_ZH = {
+  "schema and fields": "结构与字段",
+  "capsule_id recomputes": "胶囊标识重算一致",
+  "graph_sha256 present": "图摘要存在",
+  "steps topologically ordered": "步骤拓扑有序",
+  "slot protocols union matches": "槽位协议并集一致",
+  "slot_protocols union matches": "槽位协议并集一致",
+  "asset requirements valid": "资源需求有效",
+  "local capability preflight": "本地能力预检",
+  "slot protocols available": "槽位协议可用",
+  "operators installed": "算子已安装",
+  "parameters validate": "参数校验通过",
+  "resources within ceilings": "资源在上限内",
+  "environment lock digest": "环境锁摘要",
+  "slot alternatives": "槽位候选",
+};
+
+function capsuleCheckLabel(name, index) {
+  return CAPSULE_CHECK_ZH[String(name || "")] || (currentLanguage() === "zh" ? `完整性检查 ${index + 1}` : `Integrity check ${index + 1}`);
+}
+
+async function verifyCapsule(id) {
   const output = $("#capsule-detail");
+  if (!output || !id) return;
   output.hidden = false;
+  output.dataset.capsuleRoot = "local";
+  output.dataset.capsuleId = String(id);
+  output.setAttribute("aria-busy", "true");
+  output.textContent = L("正在校验胶囊并读取实际步骤…", "Verifying capsule and loading its actual steps…");
   try {
-    output.textContent = pretty(await runQuery("capsule.verify", { id: capsuleId }));
+    const [verification, detail] = await Promise.all([
+      runQuery("capsule.verify", { id }),
+      api(`/api/capsules/${encodeURIComponent(id)}`),
+    ]);
+    const capsule = (detail && detail.capsule) || {};
+    const steps = Array.isArray(capsule.steps) ? capsule.steps : [];
+    const checks = Array.isArray(verification && verification.checks) ? verification.checks : [];
+    const passed = verification && verification.ok === true;
+    const graph = capsule.graph || {};
+    const creator = typeof capsule.created_by === "object" && capsule.created_by !== null
+      ? (capsule.created_by.username || "") : (capsule.created_by || "");
+    const listed = (state.capsules || []).find((row) => String(row.capsule_id || row.id || "") === String(id)) || {};
+    const owner = b80RecordOwnerName(capsule.owner) || b80RecordOwnerName(listed.owner) || b80RecordOwnerName(capsule.created_by) || creator;
+    const checkHtml = checks.length ? checks.map((check, index) => {
+      const label = capsuleCheckLabel(check.name, index);
+      const skipped = Boolean(check.skipped);
+      const outcome = skipped ? L("未验证", "not verified")
+        : (check.ok === false ? L("未通过", "failed") : L("通过", "passed"));
+      const detailText = typeof check.skipped === "string" ? b80CheckDetail(check.skipped, true)
+        : (check.skipped ? L("未提供所需上下文", "required context is not available") : b80CheckDetail(check.message));
+      return `<li class="capsule-check ${skipped ? "skipped" : (check.ok === false ? "bad" : "ok")}">` +
+        `<span class="capsule-check-mark" aria-hidden="true">${skipped ? "–" : (check.ok === false ? "×" : "✓")}</span>` +
+        `<span>${esc(label)}</span><span class="muted small">${esc(outcome + (detailText ? " · " + detailText : ""))}</span></li>`;
+    }).join("") : `<li class="muted">${esc(L("运行上下文不可用，未返回校验项。", "Verification returned no checks."))}</li>`;
+    const stepHtml = steps.map((step, index) => {
+      const operator = typeof step.operator === "object" && step.operator !== null ? step.operator : {};
+      const slot = typeof step.slot === "object" && step.slot !== null ? step.slot : {};
+      const inputs = Array.isArray(step.inputs) ? step.inputs : [];
+      const outputs = Array.isArray(step.outputs) ? step.outputs : [];
+      const inputText = inputs.length ? inputs.map((item) => typeof item === "string" ? item
+        : [item.from, item.to || item.input].filter(Boolean).join(" → ") || item.name || JSON.stringify(item)).join(", ") : "—";
+      const outputText = outputs.length ? outputs.map((item) => item.name || item).join(", ") : "—";
+      const slotText = [slot.name, slot.protocol === undefined ? "" : `协议 ${slot.protocol}`].filter(Boolean).join(" · ") || "—";
+      const parameters = JSON.stringify(step.params === undefined ? {} : step.params);
+      return `<tr><td><strong>${esc(String((step.index === undefined ? index : step.index) + 1))}</strong><div class="muted small">${esc(step.id || `stage${index + 1}`)}</div></td>` +
+        `<td><code>${esc((operator.name || step.operator_id || "—"))}</code><div class="muted small">${esc([operator.library, operator.version].filter(Boolean).join(" · ") || "—")}</div></td>` +
+        `<td>${esc(slotText)}</td><td><code class="capsule-param">${esc(parameters)}</code></td>` +
+        `<td>${esc(inputText)}</td><td>${esc(outputText)}</td></tr>`;
+    }).join("");
+    output.innerHTML = `<div class="capsule-detail-head"><div><span class="eyebrow">${esc(L("胶囊校验", "CAPSULE VERIFICATION"))}</span>` +
+      `<h3>${esc(graph.name || capsule.graph_id || id)}</h3></div>` +
+      `<span class="pill ${passed ? "ok" : "bad"}">${esc(passed ? L("校验通过", "Verified") : L("校验未通过", "Not verified"))}</span></div>` +
+      `<div class="capsule-detail-meta"><div><span class="muted small">${esc(L("胶囊标识", "Capsule id"))}</span><code>${esc(capsule.capsule_id || id)}</code></div>` +
+      `<div><span class="muted small">${esc(L("图版本", "Graph revision"))}</span><span>r${esc(String(graph.revision ?? "—"))}</span></div>` +
+      `<div><span class="muted small">${esc(L("实际步骤", "Actual steps"))}</span><strong>${esc(String(steps.length))}</strong></div>` +
+      `<div><span class="muted small">${esc(L("所有者", "Owner"))}</span><span>${esc(owner || "—")}</span></div>` +
+      `<div><span class="muted small">${esc(L("创建时间", "Created at"))}</span><span>${esc(capsule.created_at || "—")}</span></div></div>` +
+      `<h4>${esc(L("完整性校验", "Integrity checks"))}</h4><ul class="capsule-checks">${checkHtml}</ul>` +
+      `<h4>${esc(L("实际执行步骤", "Actual execution steps"))} <span class="muted small">${esc(String(steps.length))} ${esc(L("步", "steps"))}</span></h4>` +
+      `<div class="ledger-wrap capsule-steps-wrap"><table class="ledger-table capsule-step-table"><thead><tr>` +
+      `<th>${esc(L("步骤", "Step"))}</th><th>${esc(L("算子", "Operator"))}</th><th>${esc(L("执行槽位", "Slot"))}</th>` +
+      `<th>${esc(L("参数", "Parameters"))}</th><th>${esc(L("输入", "Inputs"))}</th><th>${esc(L("输出", "Outputs"))}</th></tr></thead>` +
+      `<tbody>${stepHtml || `<tr><td colspan="6" class="muted">${esc(L("该胶囊没有步骤。", "This capsule has no steps."))}</td></tr>`}</tbody></table></div>`;
+    output.dataset.capsuleRoot = "local";
+    output.dataset.capsuleId = String(id);
+    output.removeAttribute("aria-busy");
   } catch (error) {
-    output.textContent = `${error.code}: ${error.message}`;
+    output.removeAttribute("aria-busy");
+    output.dataset.capsuleRoot = "local";
+    output.dataset.capsuleId = String(id);
+    output.innerHTML = `<div class="capsule-detail-head"><span class="pill bad">${esc(L("校验未完成", "Verification failed"))}</span></div>` +
+      `<p class="error-text">${esc((error && error.code ? error.code + " · " : "") + (error && error.message || L("未知错误", "Unknown error")))}</p>`;
   }
 }
 
+let capsuleRemoveInFlight = false;
 
-async function loadPlans() {
-  const rows = $("#plan-rows");
-  const status = $("#plan-status");
-  const document = await api("/api/plans", { method: "GET" });
-  state.plans = document.plans || [];
-  status.hidden = state.plans.length !== 0;
-  status.textContent = state.plans.length ? "" : "No plans yet. Upload one from Graphs (Save revision) or POST /api/plans.";
-  rows.innerHTML = state.plans.length
-    ? state.plans.map((row) => `
-      <tr>
-        <td>${esc(row.name)}</td>
-        <td><code>${esc(row.sha256.slice(0, 16))}…</code></td>
-        <td>${row.bytes}</td>
-        <td>
-          <button class="ghost" type="button" data-plan="${esc(row.name)}">View</button>
-          <button class="ghost" type="button" data-delete="${esc(row.name)}">Delete</button>
-        </td>
-      </tr>`).join("")
-    : "";
-}
-
-async function showPlan(name) {
-  const detail = $("#plan-detail");
-  detail.hidden = false;
-  detail.textContent = "loading…";
+async function removeCapsule(id) {
+  const output = $("#capsule-detail");
+  if (!id || capsuleRemoveInFlight) return;
+  const confirmed = window.confirm(L(
+    `确认从本根删除胶囊 ${id}？\n只会移除胶囊及其索引；运行、回执、结果与审计记录会保留。`,
+    `Delete capsule ${id} from this root?\nOnly the capsule and its index are removed; runs, receipts, results and audit records remain.`,
+  ));
+  if (!confirmed) return;
+  capsuleRemoveInFlight = true;
+  if (output) {
+    output.hidden = false;
+    output.dataset.capsuleRoot = "local";
+    output.dataset.capsuleId = String(id);
+    output.setAttribute("aria-busy", "true");
+    output.textContent = L("正在删除胶囊…", "Deleting capsule…");
+  }
+  let removed = false;
   try {
-    const document = await api(`/api/plans/${encodeURIComponent(name)}`, { method: "GET" });
-    detail.textContent = pretty(document);
+    await runQuery("capsule.remove", { id });
+    removed = true;
+    await loadCapsules();
+    if (output && String(output.dataset.capsuleId || "") === String(id)) {
+      output.hidden = true;
+      output.textContent = "";
+      delete output.dataset.capsuleRoot;
+      delete output.dataset.capsuleId;
+      output.removeAttribute("aria-busy");
+    }
   } catch (error) {
-    detail.textContent = `${error.code}: ${error.message}`;
+    if (output) {
+      output.hidden = false;
+      output.dataset.capsuleRoot = "local";
+      output.dataset.capsuleId = String(id);
+      output.removeAttribute("aria-busy");
+      output.innerHTML = `<div class="capsule-detail-head"><span class="pill bad">${esc(removed
+        ? L("删除已生效，但列表刷新失败", "Deleted, but refreshing the list failed")
+        : L("删除未完成", "Deletion failed"))}</span></div>` +
+        `<p class="error-text">${esc((error && error.code ? error.code + " · " : "") + (error && error.message || L("未知错误", "Unknown error")))}</p>`;
+    }
+  } finally {
+    capsuleRemoveInFlight = false;
   }
 }
 
-async function deletePlan(name) {
-  const status = $("#plan-status");
-  if (!window.confirm(`Delete plan ${name}?`)) return;
+async function runCapsule() {
+  if (runCapsuleInFlight) return;
+  runCapsuleInFlight = true;
+  const startButton = $("#run-capsule-start");
+  if (startButton) startButton.disabled = true;
   try {
-    await api(`/api/plans/${encodeURIComponent(name)}`, { method: "DELETE" });
-    status.hidden = false;
-    status.textContent = `deleted ${name}`;
-    $("#plan-detail").hidden = true;
-    await loadPlans();
-  } catch (error) {
-    status.hidden = false;
-    status.textContent = `${error.code}: ${error.message}`;
+    await runCapsuleOnce();
+  } finally {
+    runCapsuleInFlight = false;
+    if (startButton) startButton.disabled = false;
   }
 }
 
+async function runCapsuleOnce() {
+  const status = $("#run-status");
+  const output = $("#run-result");
+  status.hidden = false;
+  output.hidden = true;
+  const capsuleId = (($("#run-capsule") || {}).value) || "";
+  if (!capsuleId) { status.textContent = L("请选择一个胶囊。", "Choose a capsule first."); return; }
+  const target = (($("#run-target") || {}).value) || "auto";
+  const computeNode = (($("#run-compute-node") || {}).value) || "";
+  await loadRootTargets();
+  const work = rootsForWork();
+  const row = target === "auto"
+    ? (work.find((item) => item.local) || work[0] || null)
+    : (work.find((item) => item.target === target) || null);
+  if (!row) { status.textContent = L("所选的执行位置当前不可用。", "The selected execution location is not available."); return; }
+  const args = { capsule: capsuleId };
+  if (computeNode) args.compute_node = computeNode;
+  let command = "run.run";
+  if (!row.local) { command = "remote.run"; args.name = row.target; }
+  status.textContent = L(`正在执行位置 ${row.target || "local"} 上提交运行任务…`, `Submitting run task at ${row.target || "local"} …`);
+  try {
+    const outcome = await taskWithTicket(command, args);
+    output.hidden = false;
+    output.textContent = pretty(outcome);
+    if (outcome.ok) {
+      const task = outcome.task || {};
+      status.textContent = L(`已提交后台任务 ${task.task_id || ""}，请在回执页查看进度。`, `Submitted background task ${task.task_id || ""}; follow progress on the Receipts page.`);
+      await refreshReceipts().catch(() => {});
+      location.hash = "#/receipts";
+      if (task.task_id) showTask(task.task_id);
+    } else {
+      const error = outcome.error || { code: "command_failed", message: "run failed" };
+      status.textContent = `${b80ErrorBrief(error)}`;
+    }
+  } catch (error) {
+    status.textContent = `${b80ErrorBrief(error)}`;
+  }
+}
 
 async function loadSlots() {
-  const document = await runQuery("slot-installer.list");
-  state.slots = document.slots || [];
+  const root = localRootRow();
+  const rows = (root && Array.isArray(root.slots)) ? root.slots : [];
+  state.slots = rows;
   const status = $("#slot-status");
-  status.hidden = state.slots.length !== 0;
-  status.textContent = state.slots.length ? "" : "No slots installed. Build one from a source directory or .opslot.";
-  $("#slot-rows").innerHTML = state.slots.map((row) => `
+  if (!status) return;
+  status.hidden = rows.length !== 0;
+  status.textContent = rows.length ? "" : L("本根尚未安装槽位。请在上方安装槽位包。", "No slots installed on this root. Install a slot package above.");
+  const canAdmin = targetRootCanAdmin("local");
+  $("#slot-rows").innerHTML = rows.map((row) => {
+    const label = `${row.name || ""} ${row.version || ""}`.trim();
+    const disabled = canAdmin ? "" : ` disabled title="${esc(L("仅本根所有者/管理员可以卸载槽位。", "Only a root owner/admin may uninstall slots."))}"`;
+    return `
     <tr>
       <td>${esc(row.name || "")}</td>
       <td>${esc(row.version || "")}</td>
       <td>${esc(String(row.protocol ?? ""))}</td>
       <td>${esc(row.sdk || "")}</td>
-      <td><code>${esc(row.path || "")}</code></td>
-      <td><button class="ghost" type="button" data-uninstall="${esc(row.name || "")}" data-version="${esc(row.version || "")}">Uninstall</button></td>
-    </tr>`).join("");
+      <td>${esc((row.capabilities || []).join(", "))}</td>
+      <td><button class="ghost" type="button" data-uninstall="${esc(row.name || "")}" data-version="${esc(row.version || "")}"${disabled}>卸载</button></td>
+    </tr>`;
+  }).join("");
 }
 
-async function executeCommand(command, args, ticket) {
+async function executeCommand(command, args, ticket, stdin) {
   const body = { command, args };
   if (ticket) body.ticket = ticket;
+  if (stdin !== undefined && stdin !== null) body.stdin = stdin;
   return api("/api/execute", { method: "POST", body: JSON.stringify(body) });
 }
 
-async function requestTicket(purpose) {
-  const password = window.prompt(`Password required for ${purpose}`);
+async function requestTicket(purpose, detail, target, username) {
+  const password = window.prompt(detail || `请输入执行「${b80CommandLabel(purpose, purpose)}」所需的管理员密码：`);
   if (!password) return null;
-  const issued = await api("/api/elevated", {
-    method: "POST",
-    body: JSON.stringify({ password, purpose }),
-  });
+  const body = { password, purpose };
+  if (target && target !== "local") {
+    body.target = target;
+    if (username) body.username = username;
+  }
+  const issued = await api("/api/elevated", { method: "POST", body: JSON.stringify(body) });
   return issued.ticket;
 }
 
-async function buildSlot() {
-  const detail = $("#slot-detail");
-  const args = { source: $("#slot-source").value.trim() };
-  const out = $("#slot-out").value.trim();
-  if (out) args.out = out;
-  if (!args.source) return;
-  detail.hidden = false;
-  detail.textContent = "building…";
-  try {
-    const document = await executeCommand("slot-build.build", args);
-    detail.textContent = pretty(document);
-    if (document.ok) await loadSlots();
-  } catch (error) {
-    detail.textContent = `${error.code}: ${error.message}`;
-  }
+async function loadSlotsPage() {
+  await loadRootTargets();
+  await loadSlots();
+}
+
+async function loadLibrariesPage() {
+  await loadRootTargets();
+  await refreshInstalledLibraries();
 }
 
 async function uninstallSlot(name, version) {
   const detail = $("#slot-detail");
-  const target = version ? `${name} ${version}` : name;
-  if (!window.confirm(`Uninstall ${target}?`)) return;
+  if (!targetRootCanAdmin("local")) {
+    detail.hidden = false;
+    detail.textContent = L("仅本根所有者/管理员可以卸载槽位；当前账户没有该权限。", "Only a root owner/admin may uninstall slots; this account lacks permission.");
+    return;
+  }
+  const label = version ? `${name} ${version}` : name;
+  if (!window.confirm(L(`确认卸载本根槽位 ${label}？`, `Uninstall the local slot ${label}?`))) return;
   detail.hidden = false;
-  detail.textContent = "uninstalling…";
+  detail.textContent = L("正在卸载本根槽位…", "Uninstalling local slot…");
   const args = { name };
   if (version) args.version = version;
   try {
-    const document = await executeCommand(
-      "slot-installer.uninstall", args, $("#slot-ticket").value.trim(),
-    );
-    detail.textContent = pretty(document);
-    if (document.ok) await loadSlots();
+    const outcome = await commandWithTicket("slot-installer.uninstall", args);
+    detail.textContent = outcome.ok ? pretty(outcome) : b80FailureText(outcome.error || { code: "command_failed", message: "uninstall failed" });
+    if (outcome.ok) await loadSlots();
   } catch (error) {
-    detail.textContent = `${error.code}: ${error.message}`;
+    detail.textContent = b80FailureText(error);
   }
 }
 
+function noticeError(error) {
+  if (!error) return { code: "error", message: "" };
+  return { code: String(error.code || "error"), message: String(error.message || "") };
+}
+function errorNotice(error) {
+  return { key: "error", error: noticeError(error), errorState: true };
+}
+function accountActionLabel(action) {
+  return {
+    disable: L("禁用", "Disable"),
+    enable: L("启用", "Enable"),
+    unlock: L("解锁", "Unlock"),
+    delete: L("删除", "Delete"),
+  }[action] || String(action || "");
+}
+function noticeText(spec) {
+  if (!spec) return "";
+  const p = spec.params || {};
+  switch (spec.key) {
+    case "error": return `${b80ErrorBrief(spec.error || {})}`;
+    case "profile.currentRequired": return L("请输入当前密码（初始密码）。", "Enter the current password.");
+    case "profile.newRequired": return L("请输入新密码。", "Enter a new password.");
+    case "profile.mismatch": return L("两次输入的新密码不一致。", "The new passwords do not match.");
+    case "profile.changing": return L("正在修改密码…", "changing password…");
+    case "account.actionLoading": return L(`正在${accountActionLabel(p.action)}账户 ${p.name}…`, `${accountActionLabel(p.action)} ${p.name} ...`);
+    case "account.actionDone": return L(`已${accountActionLabel(p.action)}账户：${p.name}`, `${accountActionLabel(p.action)} account: ${p.name}`);
+    case "account.creating": return L("正在创建…", "creating…");
+    case "account.resetting": return L("正在重置密码…", "resetting password…");
+    case "token.issuing": return L("正在签发…", "issuing…");
+    case "token.revoking": return L("正在撤销…", "revoking…");
+    case "token.configuring": return L("正在配置 MCP 服务…", "configuring MCP service…");
+    case "token.disabling": return L("正在停用 MCP 服务…", "disabling MCP service…");
+    case "token.revoked": return L(`已撤销 MCP 令牌 ${p.keyId}。`, `Revoked MCP token ${p.keyId}.`);
+    case "token.configured": return L(`已将令牌 ${p.keyId} 设为 MCP 服务令牌。`, `Token ${p.keyId} is now the MCP service token.`);
+    case "token.disabled": return L("已停用 MCP 服务。", "MCP service disabled.");
+    default: return "";
+  }
+}
+function tokenListErrorText(error) {
+  return L(`无法读取 MCP 令牌：${b80ErrorBrief(error)}`, `Could not load MCP tokens: ${b80ErrorBrief(error)}`);
+}
+function mcpServiceErrorText(error) {
+  return L(`无法读取 MCP 服务状态：${b80ErrorBrief(error)}`, `Could not load MCP service status: ${b80ErrorBrief(error)}`);
+}
+function accountListErrorText(error) {
+  return L(`无法读取账户：${b80ErrorBrief(error)}`, `Could not load accounts: ${b80ErrorBrief(error)}`);
+}
+function renderProfileNotice() {
+  const element = $("#profile-message");
+  if (!element) return;
+  const spec = state.profileNotice;
+  const text = noticeText(spec);
+  element.hidden = !text;
+  element.textContent = text;
+  element.className = spec && spec.errorState ? "error" : "muted";
+}
+function setProfileNotice(spec) {
+  state.profileNotice = spec;
+  renderProfileNotice();
+}
+function renderAccountDetail() {
+  const detail = $("#account-detail");
+  if (!detail) return;
+  const spec = state.accountDetail;
+  if (!spec) { detail.hidden = true; detail.textContent = ""; return; }
+  if (spec.ephemeral) {
+    // One-time passwords are never cached in state or re-rendered after a
+    // language change; the visible receipt is discarded instead.
+    state.accountDetail = null;
+    detail.hidden = true;
+    detail.textContent = "";
+    return;
+  }
+  const text = noticeText(spec);
+  detail.hidden = !text;
+  detail.textContent = text;
+}
 
-async function loadAccounts() {
-  const document = await runQuery("account.list");
-  state.accounts = document.accounts || [];
+function resetAccountAuthorityView() {
+  // Fail closed: no account rows/detail or owner-only control may survive a
+  // session boundary, login, or role downgrade. Retire both account read and
+  // mutation generations so already-issued responses cannot restore any of it.
+  state.accountOpSeq += 1;
+  state.accountsLoadSeq += 1;
+  state.accounts = [];
+  state.accountsLoaded = false;
+  state.accountListError = null;
+  state.accountDetail = null;
+  renderAccountDetail();
+  const rows = $("#account-rows");
+  if (rows) rows.innerHTML = "";
   const status = $("#account-status");
-  status.hidden = state.accounts.length !== 0;
-  status.textContent = state.accounts.length ? "" : "No accounts.";
-  $("#account-rows").innerHTML = state.accounts.map((row) => `
+  if (status) { status.hidden = true; status.textContent = ""; }
+  const createForm = $("#account-create-form");
+  if (createForm) createForm.hidden = true;
+  const actionHead = $("#page-accounts thead th:last-child");
+  if (actionHead) actionHead.hidden = true;
+}
+
+function syncAccountOwnerGate() {
+  if (canManageAccounts()) return;
+  resetAccountAuthorityView();
+  renderAccounts();
+}
+
+function accountOperationCurrent(op, epoch) {
+  return op === state.accountOpSeq && epoch === state.sessionEpoch && canManageAccounts();
+}
+
+function renderProfileRows() {
+  const data = state.profile;
+  const table = $("#profile-rows");
+  if (!table) return;
+  if (!data) {
+    table.innerHTML = "";
+    return;
+  }
+  const rows = [
+    [L("用户名", "Username"), data.username || "", true],
+    [L("角色", "Role"), accountRoleLabel(data.role), false],
+    [L("状态", "Status"), accountStatusLabel(data.status), false],
+    [L("锁定", "Locked"), data.locked ? L("是", "yes") : L("否", "no"), false],
+    [L("创建时间", "Created"), data.created_at || "", true],
+    [L("登录到期", "Session expires"), data.expires_at || "", true],
+  ];
+  table.innerHTML = rows.map(([label, value, raw]) => `
     <tr>
-      <td>${esc(row.username || "")}</td>
-      <td>${esc(row.role || "")}</td>
-      <td>${esc(row.status || "")}</td>
-      <td>${esc(row.created_at || "")}</td>
+      <th>${esc(label)}</th>
+      <td${raw ? " data-no-i18n" : ""}>${esc(value)}</td>
     </tr>`).join("");
 }
 
+async function loadProfile() {
+  const seq = ++state.profileLoadSeq;
+  const epoch = state.sessionEpoch;
+  let data;
+  try {
+    data = await runQuery("auth.profile");
+  } catch (error) {
+    if (seq !== state.profileLoadSeq || epoch !== state.sessionEpoch) return;
+    setProfileNotice(Object.assign(errorNotice(error), { scope: "load" }));
+    return;
+  }
+  if (seq !== state.profileLoadSeq || epoch !== state.sessionEpoch) return;
+  state.profile = data;
+  const hadOwner = canManageAccounts();
+  if (data && (data.username || data.role)) {
+    state.account = Object.assign({}, state.account || {}, {
+      username: data.username || (state.account && state.account.username) || "",
+      role: data.role || (state.account && state.account.role) || "",
+    });
+    $("#whoami").textContent = state.account.username;
+    const identity = $("#menu-identity");
+    if (identity) identity.textContent = state.account.username;
+    syncAccountNav();
+  }
+  if (state.profileNotice && state.profileNotice.scope === "load") state.profileNotice = null;
+  if (hadOwner && !canManageAccounts()) {
+    // A downgrade also makes older profile responses stale, so an owner
+    // response already in flight cannot promote this account again.
+    state.profileLoadSeq += 1;
+  }
+  syncAccountOwnerGate();
+  syncTokenOwnerGate();
+  renderProfileRows();
+  renderProfileNotice();
+  renderTokenRows();
+}
+
+async function changePassword(event) {
+  if (event) event.preventDefault();
+  const current = $("#profile-current-password").value;
+  const next = $("#profile-new-password").value;
+  const repeat = $("#profile-new-password-repeat").value;
+  if (!current) {
+    setProfileNotice(Object.assign({ key: "profile.currentRequired" }, { errorState: true }));
+    return;
+  }
+  if (!next) {
+    setProfileNotice(Object.assign({ key: "profile.newRequired" }, { errorState: true }));
+    return;
+  }
+  if (next !== repeat) {
+    setProfileNotice(Object.assign({ key: "profile.mismatch" }, { errorState: true }));
+    return;
+  }
+  setProfileNotice({ key: "profile.changing" });
+  const epoch = state.sessionEpoch;
+  try {
+    const outcome = await executeCommand(
+      "account.password",
+      { old: true, new: true },
+      null,
+      `${current}\n${next}\n${repeat}\n`,
+    );
+    if (epoch !== state.sessionEpoch) return;
+    if (!outcome.ok) {
+      const error = outcome.error || { code: "password_failed", message: "change password failed" };
+      setProfileNotice(errorNotice(error));
+      return;
+    }
+    const username = state.account ? state.account.username : "";
+    state.token = "";
+    state.account = null;
+    sessionStorage.removeItem("operon.token");
+    showLogin();
+    if (username) $("#login-account").value = username;
+    $("#login-password").value = "";
+    $("#login-error").textContent = L(
+      "密码已修改，请使用新密码重新登录。",
+      "Password changed; sign in again with the new password.",
+    );
+  } catch (error) {
+    if (epoch !== state.sessionEpoch) return;
+    setProfileNotice(errorNotice(error));
+  }
+}
+
+function generatedPassword(document) {
+  const stderr = (document && document.console && document.console.stderr) || "";
+  const match = stderr.match(/(?:new one-time password|one-time password) for '[^']+': ([^\r\n]+)/);
+  if (match) return match[1].trim();
+  const stdout = (document && document.console && document.console.stdout) || "";
+  const line = stdout.match(/One-time password: ([^\r\n]+)/);
+  return line ? line[1].trim() : "";
+}
+
+function accountRoleLabel(role) {
+  return { owner: L("所有者", "Owner"), admin: L("管理员", "Admin"), agent: L("普通用户", "Agent") }[role] || L("未知", "Unknown");
+}
+function accountStatusLabel(status) {
+  return { active: L("正常", "Active"), disabled: L("已禁用", "Disabled"), locked: L("已锁定", "Locked") }[status] || L("未知", "Unknown");
+}
+
+function renderAccounts() {
+  const manager = canManageAccounts();
+  const status = $("#account-status");
+  const createForm = $("#account-create-form");
+  if (createForm) createForm.hidden = !manager;
+  const actionHead = $("#page-accounts thead th:last-child");
+  if (actionHead) actionHead.hidden = !manager;
+  const listError = state.accountListError;
+  if (!state.accountsLoaded) {
+    $("#account-rows").innerHTML = "";
+    if (status) {
+      if (listError) {
+        status.hidden = false;
+        status.textContent = accountListErrorText(listError);
+      } else {
+        status.hidden = true;
+        status.textContent = "";
+      }
+    }
+    return;
+  }
+  if (status) {
+    if (listError) {
+      status.hidden = false;
+      status.textContent = accountListErrorText(listError);
+    } else {
+      status.hidden = state.accounts.length !== 0;
+      status.textContent = state.accounts.length ? "" : L("暂无账户。", "No accounts.");
+    }
+  }
+  $("#account-rows").innerHTML = state.accounts.map((row) => {
+    const name = esc(row.username || "");
+    const stateName = String(row.status || "").toLowerCase();
+    // account.list exposes a separate locked flag while status stays active.
+    // Lock must win over the persistent status until an owner unlocks it.
+    // Keep this outside the manager branch: read-only account rows still render.
+    const displayState = row.locked ? "locked" : stateName;
+    const buttons = [];
+    if (manager) {
+      buttons.push(`<button class="ghost" type="button" data-reset-password="${name}">${L("改密", "Change password")}</button>`);
+      if (row.locked) buttons.push(`<button class="ghost" type="button" data-account-action="unlock" data-account-name="${name}">${L("解锁", "Unlock")}</button>`);
+      if (!row.locked && stateName === "disabled") buttons.push(`<button class="ghost" type="button" data-account-action="enable" data-account-name="${name}">${L("启用", "Enable")}</button>`);
+      else if (!row.locked && stateName === "active") buttons.push(`<button class="ghost" type="button" data-account-action="disable" data-account-name="${name}">${L("禁用", "Disable")}</button>`);
+      buttons.push(`<button class="ghost danger" type="button" data-account-action="delete" data-account-name="${name}">${L("删除", "Delete")}</button>`);
+    }
+    return `
+    <tr>
+      <td data-no-i18n>${esc(row.username || "")}</td>
+      <td>${esc(accountRoleLabel(String(row.role || "").toLowerCase()))}</td>
+      <td>${esc(accountStatusLabel(displayState))}</td>
+      <td data-no-i18n>${esc(row.created_at || "")}</td>
+      <td><div class="row-actions">${buttons.join(" ")}</div></td>
+    </tr>`;
+  }).join("");
+}
+
+async function loadAccounts() {
+  const seq = ++state.accountsLoadSeq;
+  const epoch = state.sessionEpoch;
+  let result;
+  try {
+    result = await runQuery("account.list");
+  } catch (error) {
+    if (seq !== state.accountsLoadSeq || epoch !== state.sessionEpoch) return;
+    state.accountListError = noticeError(error);
+    renderAccounts();
+    return;
+  }
+  if (seq !== state.accountsLoadSeq || epoch !== state.sessionEpoch) return;
+  state.accounts = result.accounts || [];
+  state.accountsLoaded = true;
+  state.accountListError = null;
+  renderAccounts();
+}
+
+async function accountAction(action, name) {
+  if (!canManageAccounts()) { syncAccountOwnerGate(); return; }
+  const actionLabel = accountActionLabel(action);
+  if (action === "delete" && !window.confirm(L(`确定删除账户 ${name} 吗？`, `Delete account ${name}?`))) return;
+  const op = ++state.accountOpSeq;
+  const epoch = state.sessionEpoch;
+  state.accountDetail = { key: "account.actionLoading", params: { action, name } };
+  renderAccountDetail();
+  try {
+    const outcome = await commandWithTicket("account." + action, { name });
+    if (!accountOperationCurrent(op, epoch)) return;
+    if (!outcome.ok) {
+      state.accountDetail = errorNotice(outcome.error || { code: "error", message: "account action failed" });
+      renderAccountDetail();
+      return;
+    }
+    state.accountDetail = { key: "account.actionDone", params: { action, name } };
+    renderAccountDetail();
+    if (action === "delete" && state.account && state.account.username === name) {
+      signOutLocal();
+      return;
+    }
+    await loadAccounts();
+  } catch (error) {
+    if (!accountOperationCurrent(op, epoch)) return;
+    state.accountDetail = errorNotice(error);
+    renderAccountDetail();
+  }
+}
+
 async function createAccount() {
-  const detail = $("#account-detail");
+  if (!canManageAccounts()) { syncAccountOwnerGate(); return; }
   const name = $("#account-name").value.trim();
   if (!name) return;
-  detail.hidden = false;
-  detail.textContent = "creating…";
+  const role = $("#account-role").value;
+  const op = ++state.accountOpSeq;
+  const epoch = state.sessionEpoch;
+  state.accountDetail = { key: "account.creating" };
+  renderAccountDetail();
   try {
-    const document = await executeCommand(
-      "account.create",
-      { name, role: $("#account-role").value },
-      $("#account-ticket").value.trim(),
-    );
-    detail.textContent = pretty(document);
-    if (document.ok) {
-      $("#account-detail").textContent = pretty(document) + "\n\nstore the one-time password / recovery secret now; they are not shown again.";
-      await loadAccounts();
+    const document = await commandWithTicket("account.create", { name, role });
+    if (!accountOperationCurrent(op, epoch)) return;
+    if (!document.ok) {
+      state.accountDetail = errorNotice(document.error || { code: "error", message: "create failed" });
+      renderAccountDetail();
+      return;
     }
+    const result = document.result || {};
+    const account = result.account || {};
+    const username = account.username || name;
+    const roleValue = account.role || role;
+    const roleLabel = accountRoleLabel(String(roleValue).toLowerCase());
+    const password = generatedPassword(document);
+    const lines = [L(`已创建账户：${username}（${roleLabel}）`, `Created account: ${username} (${roleLabel})`)];
+    if (password) lines.push(L(`随机密码：${password}`, `Password: ${password}`));
+    lines.push(L("请立即保存，该密码只显示这一次。", "Store it now; it is not shown again."));
+    const detail = $("#account-detail");
+    state.accountDetail = { ephemeral: true };
+    if (detail) {
+      detail.hidden = false;
+      detail.textContent = lines.join("\n");
+    }
+    $("#account-name").value = "";
+    await loadAccounts();
   } catch (error) {
-    detail.textContent = `${error.code}: ${error.message}`;
+    if (!accountOperationCurrent(op, epoch)) return;
+    state.accountDetail = errorNotice(error);
+    renderAccountDetail();
+  }
+}
+
+async function resetAccount(name) {
+  if (!canManageAccounts()) { syncAccountOwnerGate(); return; }
+  if (!window.confirm(L(`确定重置账户 ${name} 的密码吗？`, `Reset password for ${name}?`))) return;
+  const op = ++state.accountOpSeq;
+  const epoch = state.sessionEpoch;
+  state.accountDetail = { key: "account.resetting" };
+  renderAccountDetail();
+  try {
+    const document = await commandWithTicket("account.reset", { name });
+    if (!accountOperationCurrent(op, epoch)) return;
+    if (!document.ok) {
+      state.accountDetail = errorNotice(document.error || { code: "error", message: "reset failed" });
+      renderAccountDetail();
+      return;
+    }
+    const password = generatedPassword(document);
+    const self = state.account && state.account.username === name;
+    const lines = [L(`已重置账户：${name}`, `Reset password for: ${name}`)];
+    if (password) lines.push(L(`新随机密码：${password}`, `New password: ${password}`));
+    lines.push(L("请立即保存，该密码只显示这一次。", "Store it now; it is not shown again."));
+    if (self) lines.push(L("当前登录会话已失效，请保存新密码后重新登录。", "The current session was revoked; save the password and sign in again."));
+    const detail = $("#account-detail");
+    state.accountDetail = { ephemeral: true };
+    if (detail) {
+      detail.hidden = false;
+      detail.textContent = lines.join("\n");
+    }
+    if (!self && accountOperationCurrent(op, epoch)) await loadAccounts();
+  } catch (error) {
+    if (!accountOperationCurrent(op, epoch)) return;
+    state.accountDetail = errorNotice(error);
+    renderAccountDetail();
+  }
+}
+
+function tokenExpired(row) {
+  if (!row || !row.expires_at) return false;
+  const when = Date.parse(row.expires_at);
+  return Number.isFinite(when) && when <= Date.now();
+}
+
+function renderTokenDetail() {
+  const detail = $("#token-detail");
+  if (!detail) return;
+  const spec = state.tokenDetail;
+  if (!spec) { detail.hidden = true; detail.textContent = ""; return; }
+  if (spec.ephemeral) {
+    // Issued secrets (and any one-time client config) exist only in the
+    // current DOM rendering, never in state, and disappear on re-render.
+    state.tokenDetail = null;
+    detail.hidden = true;
+    detail.textContent = "";
+    return;
+  }
+  const text = noticeText(spec);
+  detail.hidden = !text;
+  detail.textContent = text;
+}
+
+function renderTokenRows() {
+  if (!Array.isArray(state.keys)) return;
+  const status = $("#token-status");
+  const rows = $("#token-rows");
+  const listError = state.tokenListError;
+  if (!state.tokensLoaded) {
+    if (status && status.dataset.ownerGate !== "1") {
+      status.hidden = false;
+      status.textContent = listError
+        ? tokenListErrorText(listError)
+        : L("正在读取 MCP 令牌…", "Loading MCP tokens…");
+    }
+    if (rows) rows.innerHTML = "";
+    return;
+  }
+  if (status && status.dataset.ownerGate !== "1") {
+    if (listError) {
+      status.hidden = false;
+      status.textContent = tokenListErrorText(listError);
+    } else {
+      status.hidden = state.keys.length !== 0;
+      status.textContent = state.keys.length ? "" : L("尚未签发 MCP 令牌。", "No MCP tokens issued.");
+    }
+  }
+  const capability = (state.mcpService && state.mcpService.capability) || {};
+  const serviceKeyId = capability.available ? (capability.effective_key_id || "") : "";
+  if (!rows) return;
+  rows.innerHTML = state.keys.map((row) => {
+    const revoked = Boolean(row.revoked);
+    const expired = tokenExpired(row);
+    const usable = !revoked && !expired;
+    const stateLabel = revoked ? L("已撤销", "revoked") : (expired ? L("已过期", "expired") : L("有效", "active"));
+    const serving = usable && serviceKeyId && row.key_id === serviceKeyId;
+    const stateBadge = serving ? ` <span class="profile-token-badge">${esc(L("当前服务令牌", "service token"))}</span>` : "";
+    const expires = row.expires_at
+      ? `<td data-no-i18n>${esc(row.expires_at)}</td>`
+      : `<td>${esc(L("永久", "never"))}</td>`;
+    const actions = usable
+      ? `<button class="ghost" type="button" data-revoke="${esc(row.key_id || "")}">${esc(L("撤销", "Revoke"))}</button> <button class="ghost" type="button" data-use-mcp="${esc(row.key_id || "")}">${esc(L("设为 MCP 服务令牌", "Use for MCP"))}</button>`
+      : "";
+    return `
+    <tr>
+      <td data-no-i18n><code>${esc(row.key_id || "")}</code></td>
+      <td data-no-i18n>${esc(row.sub || "")}</td>
+      <td data-no-i18n>${esc(row.created_at || "")}</td>
+      ${expires}
+      <td>${esc(stateLabel)}${stateBadge}</td>
+      <td>${actions}</td>
+    </tr>`;
+  }).join("");
+}
+
+function syncTokenOwnerGate() {
+  const allowed = canManageAccounts();
+  const issueForm = $("#token-issue-form");
+  const issue = $("#token-issue");
+  const refresh = $("#refresh-tokens");
+  const revoked = $("#token-show-revoked");
+  const detail = $("#token-detail");
+  const card = $("#mcp-service-card");
+  const status = $("#token-status");
+  if (issueForm) issueForm.hidden = !allowed;
+  if (issue) issue.hidden = !allowed;
+  if (refresh) refresh.disabled = !allowed;
+  if (revoked) revoked.disabled = !allowed;
+  if (card) card.hidden = !allowed;
+  if (!allowed) {
+    // Fail closed synchronously. Every token read/mutation and every cached
+    // token/mcp detail of the previous role or session is now stale.
+    state.tokensLoadSeq += 1;
+    state.tokenOpSeq += 1;
+    state.tokenGeneration += 1;
+    state.keys = [];
+    state.tokensLoaded = false;
+    state.tokenListError = null;
+    state.mcpService = null;
+    state.mcpServiceError = null;
+    state.tokenDetail = null;
+    hideMcpClientConfig();
+    if (detail) { detail.hidden = true; detail.textContent = ""; }
+    const rows = $("#token-rows");
+    if (rows) rows.innerHTML = "";
+    const url = $("#mcp-service-url");
+    if (url) url.textContent = "";
+    const serviceState = $("#mcp-service-state");
+    if (serviceState) serviceState.textContent = "";
+    const disable = $("#mcp-service-disable");
+    if (disable) disable.hidden = true;
+    if (status) {
+      status.hidden = false;
+      status.textContent = L(
+        "仅根所有者（owner）可以查看、签发或撤销 MCP 令牌；当前账户只能查看自己的个人资料。",
+        "Only the root owner can view, issue, or revoke MCP tokens; this account can only view its profile."
+      );
+      status.dataset.ownerGate = "1";
+    }
+  } else if (status && status.dataset.ownerGate === "1") {
+    delete status.dataset.ownerGate;
+    status.hidden = true;
+    status.textContent = "";
   }
 }
 
 async function loadTokens() {
-  const document = await runQuery("mcp-token.list", { all: $("#token-show-revoked").checked });
+  syncTokenOwnerGate();
+  if (!canManageAccounts()) return;
+  const seq = ++state.tokensLoadSeq;
+  const epoch = state.sessionEpoch;
+  state.tokenListError = null;
+  renderTokenRows();
+  let document;
+  try {
+    document = await runQuery("mcp-token.list", { all: $("#token-show-revoked").checked });
+  } catch (error) {
+    if (seq !== state.tokensLoadSeq || epoch !== state.sessionEpoch || !canManageAccounts()) return;
+    state.tokenListError = noticeError(error);
+    renderTokenRows();
+    return;
+  }
+  if (seq !== state.tokensLoadSeq || epoch !== state.sessionEpoch || !canManageAccounts()) return;
   state.keys = document.keys || [];
-  const status = $("#token-status");
-  status.hidden = state.keys.length !== 0;
-  status.textContent = state.keys.length ? "" : "No MCP tokens issued.";
-  $("#token-rows").innerHTML = state.keys.map((row) => `
-    <tr>
-      <td><code>${esc(row.key_id || "")}</code></td>
-      <td>${esc(row.sub || "")}</td>
-      <td>${esc(row.created_at || "")}</td>
-      <td>${esc(row.expires_at || "")}</td>
-      <td>${row.revoked ? "revoked" : "active"}</td>
-      <td>${row.revoked ? "" : `<button class="ghost" type="button" data-revoke="${esc(row.key_id || "")}">Revoke</button>`}</td>
-    </tr>`).join("");
+  state.tokensLoaded = true;
+  state.tokenListError = null;
+  renderTokenRows();
+  await loadMcpService(seq, epoch);
+  if (seq !== state.tokensLoadSeq || epoch !== state.sessionEpoch || !canManageAccounts()) return;
+  renderTokenRows();
+}
+
+function renderMcpServiceState() {
+  const snapshot = state.mcpService;
+  const url = $("#mcp-service-url");
+  const status = $("#mcp-service-state");
+  const disable = $("#mcp-service-disable");
+  if (state.mcpServiceError) {
+    // A failed request is a real, localizable state: keep it cached in
+    // structured form so a language switch re-renders the error, not loading.
+    if (url) url.textContent = "";
+    if (status) status.textContent = mcpServiceErrorText(state.mcpServiceError);
+    if (disable) disable.hidden = true;
+    return;
+  }
+  if (!snapshot) {
+    if (url) url.textContent = "";
+    if (status) status.textContent = L("正在读取 MCP 服务状态…", "Loading MCP service status…");
+    if (disable) disable.hidden = true;
+    return;
+  }
+  const service = snapshot.service || {};
+  const capability = snapshot.capability || {};
+  const mode = String(capability.mode || "none");
+  const available = Boolean(capability.available);
+  const selectable = Boolean(capability.selectable);
+  const effective = capability.effective_key_id || "";
+  if (url) {
+    url.textContent = available ? `${location.origin}${capability.endpoint || "/mcp"}` : L("不可用（服务未启用 MCP）", "unavailable (MCP is not served)");
+  }
+  if (status) {
+    if (!available) {
+      status.textContent = L(
+        "当前服务进程未启用 MCP 接口。请通过支持 /mcp 的网关或 operon host serve 启动 Studio 后再选择令牌。",
+        "The running process does not serve MCP. Start Studio through an /mcp-capable gateway or operon host serve before selecting a token.",
+      );
+    } else if (mode === "static") {
+      status.textContent = L(
+        `MCP 服务由启动参数固定使用令牌 ${effective || "（未指定）"}；此页面的令牌选择不会生效。`,
+        `MCP service uses the startup token ${effective || "(none)"}; the selection here is not active.`,
+      );
+    } else if (effective) {
+      status.textContent = L(`MCP 服务已启用，正在使用令牌 ${effective}。`, `MCP service is enabled and using token ${effective}.`);
+    } else {
+      status.textContent = L("尚未选择令牌。", "No token selected yet.");
+    }
+  }
+  if (disable) disable.hidden = !(selectable && service.enabled);
+}
+
+function renderMcpService(document) {
+  const source = document || {};
+  const service = source.service || {};
+  const capability = source.capability || {};
+  state.mcpServiceError = null;
+  state.mcpService = { service, capability };
+  renderMcpServiceState();
+}
+
+async function loadMcpService(seq, epochValue) {
+  const epoch = epochValue === undefined ? state.sessionEpoch : epochValue;
+  const current = () =>
+    (seq === undefined || seq === state.tokensLoadSeq) &&
+    epoch === state.sessionEpoch && canManageAccounts();
+  if (!current()) return;
+  state.mcpServiceError = null;
+  renderMcpServiceState();
+  let document;
+  try {
+    document = await api("/api/mcp-service");
+  } catch (error) {
+    if (!current()) return;
+    state.mcpServiceError = noticeError(error);
+    renderMcpServiceState();
+    return;
+  }
+  if (!current()) return;
+  state.mcpServiceError = null;
+  renderMcpService(document);
+}
+
+function tokenOperationCurrent(op, epoch) {
+  return op === state.tokenOpSeq && epoch === state.sessionEpoch && canManageAccounts();
+}
+
+async function configureMcpService(keyId) {
+  if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
+  const op = ++state.tokenOpSeq;
+  const epoch = state.sessionEpoch;
+  state.tokenGeneration += 1;
+  hideMcpClientConfig();
+  state.tokenDetail = { key: "token.configuring" };
+  renderTokenDetail();
+  try {
+    const outcome = await api("/api/mcp-service", {
+      method: "POST",
+      body: JSON.stringify({ key_id: keyId }),
+    });
+    if (!tokenOperationCurrent(op, epoch)) return;
+    state.tokensLoadSeq += 1;
+    renderMcpService(outcome);
+    renderTokenRows();
+    state.tokenDetail = { key: "token.configured", params: { keyId } };
+    renderTokenDetail();
+  } catch (error) {
+    if (!tokenOperationCurrent(op, epoch)) return;
+    state.tokenDetail = errorNotice(error);
+    renderTokenDetail();
+  }
+}
+
+async function disableMcpService() {
+  if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
+  const op = ++state.tokenOpSeq;
+  const epoch = state.sessionEpoch;
+  state.tokenGeneration += 1;
+  hideMcpClientConfig();
+  state.tokenDetail = { key: "token.disabling" };
+  renderTokenDetail();
+  try {
+    const outcome = await api("/api/mcp-service", {
+      method: "POST",
+      body: JSON.stringify({ key_id: null }),
+    });
+    if (!tokenOperationCurrent(op, epoch)) return;
+    state.tokensLoadSeq += 1;
+    renderMcpService(outcome);
+    renderTokenRows();
+    state.tokenDetail = { key: "token.disabled" };
+    renderTokenDetail();
+  } catch (error) {
+    if (!tokenOperationCurrent(op, epoch)) return;
+    state.tokenDetail = errorNotice(error);
+    renderTokenDetail();
+  }
+}
+
+function hideMcpClientConfig() {
+  const card = $("#token-client-config");
+  const text = $("#token-client-config-text");
+  const copy = $("#token-copy-config");
+  if (card) card.hidden = true;
+  if (text) text.textContent = "";
+  if (copy) { copy.disabled = true; copy.textContent = L("复制配置", "Copy config"); }
+}
+
+function renderMcpClientConfig(token, serverConfig) {
+  const card = $("#token-client-config");
+  const text = $("#token-client-config-text");
+  const copy = $("#token-copy-config");
+  if (!card || !text || !token) { hideMcpClientConfig(); return; }
+  let config = serverConfig;
+  if (!config || typeof config !== "object") {
+    const capability = (state.mcpService && state.mcpService.capability) || {};
+    const endpoint = capability.endpoint || "/mcp";
+    const url = /^https?:/i.test(endpoint) ? endpoint : `${location.origin}${endpoint}`;
+    config = { mcpServers: { operon: { type: "http", url, headers: { Authorization: `Bearer ${token}` } } } };
+  }
+  text.textContent = JSON.stringify(config, null, 2);
+  card.hidden = false;
+  if (copy) { copy.disabled = false; copy.textContent = L("复制配置", "Copy config"); }
+}
+
+async function copyMcpClientConfig() {
+  const text = $("#token-client-config-text");
+  const copy = $("#token-copy-config");
+  const value = text ? text.textContent || "" : "";
+  if (!value) return;
+  let copied = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    }
+  } catch (_) { copied = false; }
+  if (!copied) {
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    try { copied = document.execCommand("copy"); } catch (_) { copied = false; }
+    area.remove();
+  }
+  if (copy) copy.textContent = copied ? L("已复制", "Copied") : L("复制失败，请手动选择配置文本", "Copy failed; select the configuration text manually");
 }
 
 async function issueToken() {
-  const detail = $("#token-detail");
-  detail.hidden = false;
-  detail.textContent = "issuing…";
+  if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
+  const op = ++state.tokenOpSeq;
+  const epoch = state.sessionEpoch;
+  state.tokenGeneration += 1;
+  hideMcpClientConfig();
+  state.tokenDetail = { key: "token.issuing" };
+  renderTokenDetail();
   try {
     const document = await executeCommand("mcp-token.issue", {
       account: $("#token-account").value.trim(),
       scope: $("#token-scope").value.trim(),
-      expires: $("#token-expires").value.trim(),
+      expires: $("#token-expires").value,
     });
-    detail.textContent = pretty(document) + "\n\ncopy this token now; it is shown once.";
-    if (document.ok) await loadTokens();
+    if (!tokenOperationCurrent(op, epoch)) return;
+    if (!document || !document.ok) {
+      state.tokenDetail = errorNotice((document && document.error) || { code: "error", message: "token issue failed" });
+      renderTokenDetail();
+      return;
+    }
+    const generation = ++state.tokenGeneration;
+    state.tokenDetail = { key: "token.issuedSecret", ephemeral: true };
+    const detail = $("#token-detail");
+    if (detail) {
+      detail.hidden = false;
+      detail.textContent = pretty(document) + "\n\n" + L("请立即复制此令牌；它只显示这一次。", "Copy this token now; it is shown only once.");
+    }
+    await loadTokens();
+    if (!tokenOperationCurrent(op, epoch) || generation !== state.tokenGeneration) return;
+    renderMcpClientConfig(
+      document.result && typeof document.result.key === "string" ? document.result.key : "",
+      document.result && document.result.mcp_config
+    );
   } catch (error) {
-    detail.textContent = `${error.code}: ${error.message}`;
+    if (!tokenOperationCurrent(op, epoch)) return;
+    hideMcpClientConfig();
+    state.tokenDetail = errorNotice(error);
+    renderTokenDetail();
   }
 }
 
 async function revokeToken(keyId) {
-  if (!window.confirm(`Revoke MCP token ${keyId}?`)) return;
-  const detail = $("#token-detail");
-  detail.hidden = false;
-  detail.textContent = "revoking…";
+  if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
+  if (!window.confirm(L(`确定撤销 MCP 令牌 ${keyId} 吗？`, `Revoke MCP token ${keyId}?`))) return;
+  const op = ++state.tokenOpSeq;
+  const epoch = state.sessionEpoch;
+  state.tokenGeneration += 1;
+  hideMcpClientConfig();
+  state.tokenDetail = { key: "token.revoking" };
+  renderTokenDetail();
   try {
-    detail.textContent = pretty(await executeCommand("mcp-token.revoke", { key_id: keyId }));
+    const document = await executeCommand("mcp-token.revoke", { key_id: keyId });
+    if (!tokenOperationCurrent(op, epoch)) return;
+    if (!document || !document.ok) {
+      state.tokenDetail = errorNotice((document && document.error) || { code: "error", message: "token revoke failed" });
+      renderTokenDetail();
+      return;
+    }
+    state.tokenDetail = { key: "token.revoked", params: { keyId } };
+    renderTokenDetail();
     await loadTokens();
   } catch (error) {
-    detail.textContent = `${error.code}: ${error.message}`;
+    if (!tokenOperationCurrent(op, epoch)) return;
+    state.tokenDetail = errorNotice(error);
+    renderTokenDetail();
   }
 }
 
@@ -595,7 +2443,7 @@ async function refreshRoot() {
 async function loadRootAudit() {
   const detail = $("#root-audit-detail");
   detail.hidden = false;
-  detail.textContent = "reading audit chain…";
+  detail.textContent = L("正在读取审计链…", "reading audit chain…");
   const args = { limit: Number($("#root-audit-limit").value) || 20 };
   if ($("#root-audit-verify").checked) args.verify = true;
   try {
@@ -606,11 +2454,11 @@ async function loadRootAudit() {
       <tr>
         <td>${esc(String(row.seq ?? ""))}</td>
         <td>${esc(row.action || row.event || "")}</td>
-        <td>${esc(row.actor || "")}</td>
+        <td>${esc(row.account || row.actor || "")}</td>
         <td>${esc(row.created_at || row.at || "")}</td>
       </tr>`).join("");
   } catch (error) {
-    detail.textContent = `${error.code}: ${error.message}`;
+    detail.textContent = `${b80ErrorBrief(error)}`;
   }
 }
 
@@ -630,6 +2478,194 @@ function fillTemplate(template, row) {
   ));
 }
 
+const MODULE_TAG_LABELS = {
+  "asset": ["资产", "Assets"],
+  "capsule": ["胶囊", "Capsule"],
+  "env": ["环境", "Environment"],
+  "graph": ["图", "Graph"],
+  "library-build": ["算子库构建", "Library build"],
+  "library-installer": ["算子库", "Operator libraries"],
+  "run": ["运行", "Runs"],
+  "slot-build": ["槽位构建", "Slot build"],
+  "slot-installer": ["槽位", "Slots"],
+};
+
+function moduleTagLabel(name) {
+  const pair = MODULE_TAG_LABELS[String(name || "")];
+  return pair ? L(pair[0], pair[1]) : String(name || "");
+}
+
+function moduleInventory(catalog, pageRows) {
+  const byKey = new Map();
+  for (const item of pageRows || []) {
+    if (!item || typeof item !== "object") continue;
+    byKey.set(`${item.module}@${item.version ?? ""}`, item);
+  }
+  const rows = [];
+  const seen = new Set();
+  for (const item of catalog || []) {
+    if (!item || typeof item !== "object" || !item.module) continue;
+    const key = `${item.module}@${item.version ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({
+      module: item.module,
+      version: item.version ?? "",
+      description: item.description || "",
+      pageItem: byKey.get(key) || null,
+    });
+  }
+  for (const item of pageRows || []) {
+    if (!item || typeof item !== "object" || !item.module) continue;
+    const key = `${item.module}@${item.version ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({
+      module: item.module,
+      version: item.version ?? "",
+      description: "",
+      pageItem: item,
+    });
+  }
+  return rows;
+}
+
+function moduleAvailability(pageItem) {
+  if (pageItem && pageItem.error) return "error";
+  if (pageItem && pageItem.page) return "ready";
+  return "missing";
+}
+
+function moduleStatusText(pageItem) {
+  const availability = moduleAvailability(pageItem);
+  if (availability === "ready") return L("状态：声明式页面可用", "Status: declarative page available");
+  if (availability === "error") return L("状态：页面不可用", "Status: page unavailable");
+  return L("状态：无声明式页面", "Status: no declarative page");
+}
+
+function renderModuleInventory(rows) {
+  const box = document.createElement("section");
+  box.id = "module-inventory";
+  box.className = "module-inventory";
+  const header = document.createElement("div");
+  header.className = "module-inventory-head";
+  const title = document.createElement("h3");
+  title.textContent = L("已发现的模块", "Discovered modules");
+  const count = document.createElement("span");
+  count.className = "muted module-inventory-count";
+  const ready = rows.filter((row) => moduleAvailability(row.pageItem) === "ready").length;
+  count.textContent = L(
+    `${rows.length} 个模块，${ready} 个声明式页面可用`,
+    `${rows.length} modules, ${ready} declarative pages available`,
+  );
+  header.append(title, count);
+  const list = document.createElement("ul");
+  list.className = "module-inventory-list";
+  for (const entry of rows) {
+    const availability = moduleAvailability(entry.pageItem);
+    const item = document.createElement("li");
+    item.className = "module-inventory-row";
+    item.dataset.module = entry.module;
+    item.dataset.version = String(entry.version ?? "");
+    item.dataset.status = availability;
+    const name = document.createElement("code");
+    name.className = "module-name";
+    name.textContent = entry.module;
+    const version = document.createElement("span");
+    version.className = "module-version";
+    version.textContent = `v${entry.version}`;
+    const status = document.createElement("span");
+    status.className = `module-status module-status-${availability}`;
+    status.textContent = moduleStatusText(entry.pageItem);
+    item.append(name, version, status);
+    if (entry.description) {
+      const description = document.createElement("span");
+      description.className = "muted module-description";
+      description.textContent = entry.description;
+      item.append(description);
+    }
+    list.appendChild(item);
+  }
+  box.append(header, list);
+  return box;
+}
+
+function renderModulePending(outcome) {
+  const line = document.createElement("p");
+  line.id = "module-pending-state";
+  line.className = "module-pending";
+  if (!outcome || outcome.status !== "fulfilled") {
+    const error = (outcome && outcome.reason) || {};
+    line.classList.add("error");
+    line.textContent = L(
+      `待处理模块状态不可用：${error.code || "error"}: ${error.message || ""}`,
+      `Pending-module status unavailable: ${error.code || "error"}: ${error.message || ""}`,
+    );
+    return line;
+  }
+  const rootStatus = outcome.value || {};
+  if (!Object.prototype.hasOwnProperty.call(rootStatus, "pending_modules") || rootStatus.pending_modules === null || rootStatus.pending_modules === undefined) {
+    line.classList.add("muted");
+    line.textContent = L("当前根未提供待处理模块状态。", "This root did not provide pending-module status.");
+    return line;
+  }
+  const pending = Number(rootStatus.pending_modules);
+  if (!Number.isFinite(pending)) {
+    line.classList.add("muted");
+    line.textContent = L("待处理模块状态不可用。", "Pending-module status is unavailable.");
+    return line;
+  }
+  if (pending === 0) {
+    line.classList.add("muted");
+    line.textContent = L("没有待处理的模块操作。", "No pending module actions.");
+    return line;
+  }
+  let text = L(`待处理模块：${pending} 个`, `Pending modules: ${pending}`);
+  const backlog = Number(rootStatus.mailbox_backlog);
+  const hasBacklog = Object.prototype.hasOwnProperty.call(rootStatus, "mailbox_backlog")
+    && rootStatus.mailbox_backlog !== null && rootStatus.mailbox_backlog !== undefined && Number.isFinite(backlog);
+  if (hasBacklog) {
+    text += L(`；待处理邮箱条目：${backlog} 条。`, `; pending mailbox items: ${backlog}.`);
+  } else {
+    text += ".";
+  }
+  line.classList.add("has-pending");
+  line.dataset.pending = String(pending);
+  line.textContent = text;
+  return line;
+}
+
+function renderModuleActionNotice() {
+  const notice = state.moduleActionNotice;
+  if (!notice) return null;
+  const box = document.createElement("section");
+  box.id = "module-action-result";
+  box.className = `module-action-result ${notice.ok ? "is-ok" : "is-error"}`;
+  box.setAttribute("role", "status");
+  box.setAttribute("aria-live", "polite");
+  box.dataset.ok = notice.ok ? "true" : "false";
+  box.dataset.command = notice.command;
+  const title = document.createElement("h3");
+  title.textContent = L("最近一次模块操作", "Last module action");
+  const meta = document.createElement("p");
+  meta.className = "module-action-meta";
+  const command = document.createElement("code");
+  command.textContent = notice.command;
+  const outcome = document.createElement("strong");
+  outcome.className = "module-action-mark";
+  outcome.textContent = `${notice.ok ? "ok: true" : "ok: false"} · ${notice.ok ? L("成功", "success") : L("失败", "failure")}`;
+  meta.append(command, document.createTextNode(" · "), outcome);
+  const output = document.createElement("pre");
+  const failure = notice.error || (notice.outcome && notice.outcome.ok === false ? notice.outcome.error : null);
+  if (failure) {
+    output.textContent = `${failure.code || "error"}: ${failure.message || ""}`;
+  } else {
+    output.textContent = pretty(notice.outcome && notice.outcome.result !== undefined ? notice.outcome.result : notice.outcome);
+  }
+  box.append(title, meta, output);
+  return box;
+}
+
 function renderPanel(body, panel, result) {
   body.innerHTML = "";
   if (panel.kind === "table") {
@@ -637,7 +2673,7 @@ function renderPanel(body, panel, result) {
     if (!rows.length) {
       const empty = document.createElement("p");
       empty.className = "muted";
-      empty.textContent = "no rows";
+      empty.textContent = L("暂无记录。", "no rows");
       body.appendChild(empty);
       return;
     }
@@ -655,7 +2691,7 @@ function renderPanel(body, panel, result) {
     const actions = panel.actions || [];
     if (actions.length) {
       const th = document.createElement("th");
-      th.textContent = "actions";
+      th.textContent = L("操作", "actions");
       headRow.appendChild(th);
     }
     head.appendChild(headRow);
@@ -677,7 +2713,10 @@ function renderPanel(body, panel, result) {
           button.className = "ghost";
           button.textContent = action.label || action.command;
           button.addEventListener("click", async () => {
-            if (action.confirm && !window.confirm(action.confirm)) return;
+            if (action.confirm) {
+              const translated = currentLanguage() === "zh" ? I18N_ZH[normalizeText(action.confirm)] : null;
+              if (!window.confirm(translated || action.confirm)) return;
+            }
             const args = {};
             for (const [key, value] of Object.entries(action.args || {})) {
               args[key] = fillTemplate(value, row);
@@ -688,12 +2727,31 @@ function renderPanel(body, panel, result) {
                 ticket = await requestTicket(action.command);
                 if (!ticket) return;
               }
-              await executeCommand(action.command, args, ticket);
+              const outcome = await executeCommand(action.command, args, ticket);
+              const outcomeError = outcome && outcome.ok !== true ? outcome.error : null;
+              state.moduleActionNotice = {
+                command: action.command,
+                args,
+                ok: Boolean(outcome && outcome.ok === true),
+                outcome,
+                error: outcomeError
+                  ? { code: outcomeError.code || "error", message: outcomeError.message || String(outcomeError) }
+                  : null,
+              };
+            } catch (error) {
+              state.moduleActionNotice = {
+                command: action.command,
+                args,
+                ok: false,
+                error: { code: error.code || "error", message: error.message || String(error) },
+              };
+            }
+            try {
               await loadModules();
             } catch (error) {
               const status = $("#modules-status");
               status.hidden = false;
-              status.textContent = `${error.code}: ${error.message}`;
+              status.textContent = `${b80ErrorBrief(error)}`;
             }
           });
           td.appendChild(button);
@@ -719,7 +2777,7 @@ function renderPanel(body, panel, result) {
     if (!dl.children.length) {
       const empty = document.createElement("p");
       empty.className = "muted";
-      empty.textContent = "no data";
+      empty.textContent = L("暂无数据。", "no data");
       body.appendChild(empty);
     } else {
       body.appendChild(dl);
@@ -737,18 +2795,27 @@ async function renderModule(item) {
   const heading = document.createElement("h3");
   if (!item.page) {
     heading.textContent = item.module;
-    const error = document.createElement("p");
-    error.className = "error";
-    error.textContent = `${item.error.code}: ${item.error.message}`;
-    section.append(heading, error);
+    const note = document.createElement("p");
+    note.className = item.error ? "error" : "muted";
+    note.textContent = item.error
+      ? L(`页面暂不可用：${item.error.code}: ${item.error.message}`, `Page unavailable: ${item.error.code}: ${item.error.message}`)
+      : L("该模块没有提供声明式页面", "This module provides no declarative page");
+    section.append(heading, note);
     return section;
   }
   const page = item.page.page;
   heading.textContent = page.title || item.module;
+  const pageHead = document.createElement("div");
+  pageHead.className = "module-page-head";
   const badge = document.createElement("span");
-  badge.className = "muted";
-  badge.textContent = ` ${item.module}`;
-  heading.appendChild(badge);
+  badge.className = "module-tag";
+  badge.dataset.noI18n = "";
+  badge.textContent = moduleTagLabel(item.module);
+  const meta = document.createElement("span");
+  meta.className = "muted module-page-meta";
+  meta.dataset.noI18n = "";
+  meta.textContent = `${item.module} · v${item.version ?? ""}`;
+  pageHead.append(heading, badge, meta);
   const grid = document.createElement("div");
   grid.className = "module-grid";
   const layout = page.layout && page.layout.length
@@ -760,7 +2827,8 @@ async function renderModule(item) {
     box.className = "module-panel";
     box.style.gridColumn = `span ${Number(slot.span) || 12}`;
     const title = document.createElement("h4");
-    title.textContent = panel.title || slot.panel;
+    title.dataset.noI18n = "";
+    title.textContent = panel.title || (slot.panel === "list" ? L("列表", "list") : slot.panel);
     box.appendChild(title);
     const body = document.createElement("div");
     box.appendChild(body);
@@ -771,27 +2839,64 @@ async function renderModule(item) {
     } catch (error) {
       const failure = document.createElement("p");
       failure.className = "error";
-      failure.textContent = `${error.code}: ${error.message}`;
+      failure.textContent = `${b80ErrorBrief(error)}`;
       body.appendChild(failure);
     }
   }
-  section.append(heading, grid);
+  section.append(pageHead, grid);
   return section;
 }
 
 async function loadModules() {
   const status = $("#modules-status");
-  status.hidden = true;
   const root = $("#modules-root");
-  const document = await runQuery("module.pages");
-  const pages = document.pages || [];
+  status.hidden = true;
+  status.textContent = "";
+  const outcomes = await Promise.allSettled([
+    runQuery("module.list"),
+    runQuery("module.pages"),
+    runQuery("root.status"),
+  ]);
+  if (outcomes[1].status === "rejected") throw outcomes[1].reason;
+  const pagesDocument = outcomes[1].value || {};
+  const allPages = Array.isArray(pagesDocument.pages) ? pagesDocument.pages : [];
+  const pages = allPages.filter((item) => item && (item.page || item.error));
   state.modulePages = pages;
+  const catalogDocument = outcomes[0].status === "fulfilled" ? (outcomes[0].value || {}) : {};
+  state.moduleCatalog = Array.isArray(catalogDocument.modules) ? catalogDocument.modules : [];
+  const inventory = moduleInventory(state.moduleCatalog, allPages);
   root.innerHTML = "";
-  if (!pages.length) {
+  if (outcomes[0].status === "rejected") {
+    const error = outcomes[0].reason || {};
+    const warning = document.createElement("p");
+    warning.className = "error module-inventory-warning";
+    warning.textContent = L(
+      `模块目录不可用：${error.code || "error"}: ${error.message || ""}`,
+      `Module catalog unavailable: ${error.code || "error"}: ${error.message || ""}`,
+    );
+    root.appendChild(warning);
+  }
+  if (!inventory.length) {
     const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = "No declarative module pages are installed.";
+    empty.className = "muted module-empty";
+    empty.textContent = L("未发现模块。", "No modules discovered.");
     root.appendChild(empty);
+  } else {
+    root.appendChild(renderModuleInventory(inventory));
+  }
+  root.appendChild(renderModulePending(outcomes[2]));
+  const notice = renderModuleActionNotice();
+  if (notice) root.appendChild(notice);
+  if (!pages.length) {
+    if (inventory.length) {
+      const none = document.createElement("p");
+      none.className = "muted module-pages-empty";
+      none.textContent = L(
+        "当前身份没有可查看的声明式模块页面。",
+        "No declarative module pages are visible to this identity.",
+      );
+      root.appendChild(none);
+    }
     return;
   }
   for (const item of pages) {
@@ -799,63 +2904,1241 @@ async function loadModules() {
   }
 }
 
+
+// ---------------------------------------------------------------- canvas (node editor)
+const canvasState = {
+  nodes: [], edges: [], seq: 1, drag: null, link: null, selected: null, selectedReader: null,
+  operators: [], readers: [], libraries: [], slots: [], schemas: {}, graphs: [], filter: "", history: [], future: [],
+  view: { x: 0, y: 0, zoom: 1 }, pan: null,
+};
+
+// Canvas view/node coordinates are unscaled layout pixels. getBoundingClientRect
+// includes CSS zoom, so pointer/rect geometry must be normalised with these ratios.
+function canvasViewportMetrics() {
+  const canvas = $("#canvas");
+  if (!canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.offsetWidth ? rect.width / canvas.offsetWidth : 1;
+  const scaleY = canvas.offsetHeight ? rect.height / canvas.offsetHeight : 1;
+  return {
+    left: rect.left + (canvas.clientLeft || 0) * scaleX,
+    top: rect.top + (canvas.clientTop || 0) * scaleY,
+    width: canvas.clientWidth || rect.width / (scaleX || 1),
+    height: canvas.clientHeight || rect.height / (scaleY || 1),
+    scaleX: scaleX || 1,
+    scaleY: scaleY || 1,
+  };
+}
+
+function canvasSnapshot() {
+  return JSON.stringify({
+    nodes: canvasState.nodes.map((node) => ({ ...node })),
+    edges: canvasState.edges.map((edge) => ({ ...edge })),
+    seq: canvasState.seq,
+    view: { x: canvasState.view.x, y: canvasState.view.y, zoom: canvasState.view.zoom },
+  });
+}
+
+function canvasPushHistory() {
+  canvasState.history.push(canvasSnapshot());
+  if (canvasState.history.length > 80) canvasState.history.shift();
+  canvasState.future = [];
+  canvasSyncHistoryButtons();
+}
+
+function canvasSyncHistoryButtons() {
+  const undo = $("#canvas-undo");
+  const redo = $("#canvas-redo");
+  if (undo) undo.disabled = canvasState.history.length === 0;
+  if (redo) redo.disabled = canvasState.future.length === 0;
+}
+
+function canvasRestore(snapshot) {
+  const parsed = JSON.parse(snapshot);
+  canvasState.nodes = parsed.nodes || [];
+  canvasState.edges = parsed.edges || [];
+  canvasState.seq = parsed.seq || canvasState.nodes.length + 1;
+  if (parsed.view && Number.isFinite(parsed.view.x) && Number.isFinite(parsed.view.y) && Number.isFinite(parsed.view.zoom)) {
+    canvasState.view = { x: parsed.view.x, y: parsed.view.y, zoom: canvasClampZoom(parsed.view.zoom) };
+  }
+  canvasState.selected = null;
+  canvasState.link = null;
+  renderCanvas();
+  renderCanvasInspector();
+}
+
+function canvasUndo() {
+  if (!canvasState.history.length) return canvasStatus("没有可撤销的操作", "Nothing to undo");
+  canvasState.future.push(canvasSnapshot());
+  canvasRestore(canvasState.history.pop());
+  canvasSyncHistoryButtons();
+  canvasStatus("已撤销", "Undone");
+}
+
+function canvasRedo() {
+  if (!canvasState.future.length) return canvasStatus("没有可重做的操作", "Nothing to redo");
+  canvasState.history.push(canvasSnapshot());
+  canvasRestore(canvasState.future.pop());
+  canvasSyncHistoryButtons();
+  canvasStatus("已重做", "Redone");
+}
+
+let canvasStatusPair = null;
+function canvasStatus(zhMessage, enMessage) {
+  const el = $("#canvas-status");
+  if (!el) return;
+  canvasStatusPair = {
+    zh: zhMessage || "",
+    en: enMessage === undefined ? (zhMessage || "") : (enMessage || ""),
+  };
+  el.hidden = false;
+  el.textContent = currentLanguage() === "zh" ? canvasStatusPair.zh : canvasStatusPair.en;
+}
+
+function refreshCanvasStatus() {
+  const el = $("#canvas-status");
+  if (!el || !canvasStatusPair) return;
+  el.hidden = false;
+  el.textContent = currentLanguage() === "zh" ? canvasStatusPair.zh : canvasStatusPair.en;
+}
+
+function canvasResult(message) {
+  const el = $("#canvas-result");
+  if (!el) return;
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+async function canvasLoadOperators() {
+  const listing = await runQuery("library-installer.list");
+  const libraries = (listing.libraries || []).map((row) => ({ name: row.name, version: row.version }));
+  const rows = [];
+  for (const library of libraries) {
+    const detail = await runQuery("operator.list", { library: library.name });
+    for (const row of detail.operators || []) {
+      rows.push({ id: row.id, library: row.library || library.name, title: row.title || String(row.id).split(".").pop() });
+    }
+  }
+  let readers = [];
+  try {
+    const response = await runQuery("operator.readers", {});
+    readers = response.readers || [];
+  } catch (_) {
+    readers = [];
+  }
+  let slots = [];
+  try {
+    const response = await runQuery("slot-installer.list");
+    slots = response.slots || [];
+  } catch (_) {
+    slots = [];
+  }
+  return { rows, libraries, readers, slots };
+}
+
+function canvasSlotOptions() {
+  const seen = new Set();
+  const rows = [];
+  for (const row of canvasState.slots || []) {
+    const key = `${row.name}|${row.protocol}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ name: row.name, protocol: Number(row.protocol) });
+  }
+  rows.sort((a, b) => `${a.name}|${a.protocol}`.localeCompare(`${b.name}|${b.protocol}`));
+  return rows;
+}
+
+/* build80 v2 — saved-graph pool: searchable listing over the real graph.list/graph.show catalog. */
+const canvasGraphPool = { rows: [], loaded: false, error: "", search: "" };
+
+function canvasGraphOwner(row) {
+  return b80RecordOwnerName(row && row.created_by) || L("未记录", "Not recorded");
+}
+
+function renderCanvasSavedGraphs() {
+  const body = $("#canvas-saved-rows");
+  const summary = $("#canvas-saved-summary");
+  if (!body) return;
+  if (canvasGraphPool.error && !canvasGraphPool.rows.length) {
+    body.innerHTML = `<tr><td colspan="6" class="muted">${L(`读取图列表失败：${esc(canvasGraphPool.error)}`, `Could not read graph list: ${esc(canvasGraphPool.error)}`)}</td></tr>`;
+    if (summary) summary.textContent = L("读取已保存的图失败，请检查连接后重试。", "Could not read saved graphs. Check the connection and retry.");
+    return;
+  }
+  const isAdmin = targetRootCanAdmin("local");
+  const username = String((state.account && state.account.username) || "");
+  const searchInput = $("#canvas-saved-search");
+  const needle = String((searchInput && searchInput.value) || canvasGraphPool.search || "").trim().toLowerCase();
+  const all = canvasGraphPool.rows || [];
+  const shown = all.filter((row) => {
+    if (!needle) return true;
+    return [row.name, row.graph_id, canvasGraphOwner(row)].some((value) => String(value || "").toLowerCase().includes(needle));
+  });
+  if (summary) {
+    summary.textContent = all.length
+      ? L(`共 ${all.length} 张已保存的图${needle ? `，匹配 ${shown.length} 张` : ""}。${isAdmin ? "本根所有者/管理员可见并管理全部账户的图。" : "普通账户只看到自己的图；本根所有者/管理员可见全部账户的图。"}`,
+          `${all.length} saved graph${all.length === 1 ? "" : "s"}${needle ? `, ${shown.length} matching` : ""}. ${isAdmin ? "Root owners/admins can view and manage all accounts' graphs." : "Ordinary accounts see only their own graphs; root owners/admins can see all accounts' graphs."}`)
+      : L("本根还没有已保存的图。在画布中添加节点后点击“保存修订”即可创建。", "This root has no saved graphs yet. Add nodes on the canvas and click Save revision to create one.");
+  }
+  if (!all.length) {
+    body.innerHTML = `<tr><td colspan="6" class="muted">${L("本根还没有已保存的图。普通账户只看到自己的图；本根所有者/管理员可见全部账户的图。", "This root has no saved graphs yet. Ordinary accounts see only their own graphs; root owners/admins can see all accounts' graphs.")}</td></tr>`;
+    return;
+  }
+  if (!shown.length) {
+    body.innerHTML = `<tr><td colspan="6" class="muted">${L(`没有匹配“${esc(needle)}”的已保存图。`, `No saved graph matches “${esc(needle)}”.`)}</td></tr>`;
+    return;
+  }
+  body.innerHTML = shown.map((row) => {
+    const id = String(row.graph_id || "");
+    const owner = canvasGraphOwner(row);
+    const mine = Boolean(username) && (owner === username || owner.endsWith(`:${username}`));
+    const counts = row._show_error
+      ? `<span class="error-text">${L(`详情读取失败：${esc(row._show_error)}`, `Could not read details: ${esc(row._show_error)}`)}</span>`
+      : L(`${esc(String(row.node_count))} 个节点 · ${esc(String(row.edge_count))} 条连接`, `${esc(String(row.node_count))} node${String(row.node_count) === "1" ? "" : "s"} · ${esc(String(row.edge_count))} edge${String(row.edge_count) === "1" ? "" : "s"}`);
+    const visibility = isAdmin ? (mine ? L("本人 · 管理员可见全部", "Mine · all admins can view") : L("管理员可见全部账户", "Visible to all admins")) : L("仅本人及管理员可见", "Only me and admins");
+    return `<tr data-canvas-graph-id="${esc(id)}">
+      <td><strong>${esc(row.name || id)}</strong><span class="b80-row-target"><code>${esc(id)}</code></span></td>
+      <td>${esc(owner)}</td>
+      <td>r${esc(String(row.revision ?? "—"))}</td>
+      <td>${counts}</td>
+      <td><span class="muted small">${esc(visibility)}</span></td>
+      <td class="canvas-saved-actions"><button class="ghost" type="button" data-canvas-graph-load="${esc(id)}">${L("载入", "Load")}</button><button class="ghost asset-danger" type="button" data-canvas-graph-delete="${esc(id)}" data-canvas-graph-name="${esc(String(row.name || id))}">${L("删除", "Delete")}</button></td>
+    </tr>`;
+  }).join("");
+}
+
+async function refreshCanvasGraphPool() {
+  const body = $("#canvas-saved-rows");
+  if (body && !canvasGraphPool.rows.length) body.innerHTML = `<tr><td colspan="6" class="muted">${L("正在读取已保存的图…", "Loading saved graphs…")}</td></tr>`;
+  try {
+    const listing = await runQuery("graph.list");
+    const rows = Array.isArray(listing.graphs) ? listing.graphs : [];
+    const detailed = await Promise.all(rows.map(async (row) => {
+      const id = String(row.graph_id || row.id || "");
+      const hasListCounts = Number.isInteger(row.node_count) && row.node_count >= 0 &&
+        Number.isInteger(row.edge_count) && row.edge_count >= 0;
+      if (hasListCounts) {
+        // graph.list now carries authoritative counts from the latest saved
+        // revision.  Listing a pool must not load every graph body.
+        return {
+          ...row, graph_id: id, name: row.name || id,
+          created_by: row.created_by || "",
+          revision: row.latest_revision ?? row.revision ?? "—",
+          node_count: row.node_count,
+          edge_count: row.edge_count,
+          _show_error: "",
+        };
+      }
+      try {
+        const shown = await runQuery("graph.show", { graph_id: id });
+        const doc = shown.graph || {};
+        return {
+          ...row, graph_id: id, name: row.name || doc.name || id,
+          created_by: shown.created_by || row.created_by || doc.created_by || "",
+          revision: shown.revision ?? row.latest_revision ?? row.revision ?? "—",
+          node_count: Number.isFinite(Number(shown.nodes)) ? Number(shown.nodes) : (Array.isArray(doc.nodes) ? doc.nodes.length : 0),
+          edge_count: Number.isFinite(Number(shown.edges)) ? Number(shown.edges) : (Array.isArray(doc.edges) ? doc.edges.length : 0),
+          _show_error: "",
+        };
+      } catch (error) {
+        return { ...row, graph_id: id, revision: row.latest_revision ?? row.revision ?? "—", node_count: "—", edge_count: "—", _show_error: assetErrorText(error) || L("读取失败", "read failed") };
+      }
+    }));
+    detailed.sort((a, b) => String(a.name || a.graph_id).localeCompare(String(b.name || b.graph_id)));
+    canvasGraphPool.rows = detailed;
+    canvasGraphPool.loaded = true;
+    canvasGraphPool.error = "";
+    canvasState.graphs = detailed;
+  } catch (error) {
+    canvasGraphPool.rows = [];
+    canvasGraphPool.loaded = false;
+    canvasGraphPool.error = assetErrorText(error) || String((error && error.message) || L("读取失败", "read failed"));
+  }
+  renderCanvasSavedGraphs();
+}
+
+function canvasTryLoadPoolItem(graphId) {
+  loadCanvasSavedGraph(graphId).then(() => {
+    renderCanvasSavedGraphs();
+  }).catch((error) => {
+    const message = assetErrorText(error) || String((error && error.message) || L("载入失败", "load failed"));
+    canvasResult(`${error.code || "error"}${currentLanguage() === "zh" ? "：" : ": "}${message}`);
+    canvasStatus(`载入图失败：${message}${error.code ? `（${error.code}）` : ""}`, `Could not load graph: ${message}${error.code ? ` (${error.code})` : ""}`);
+  });
+}
+
+async function deleteCanvasSavedGraph(graphId) {
+  if (!graphId) return;
+  const row = (canvasGraphPool.rows || []).find((item) => String(item.graph_id) === String(graphId));
+  const label = row && row.name ? `${row.name} (${graphId})` : graphId;
+  if (!window.confirm(L(`确定删除图 ${label} 吗？这会删除该图的所有修订，且不可恢复。`, `Delete graph ${label}? This removes all revisions and cannot be undone.`))) return;
+  canvasStatus(`正在删除图 ${graphId}…`, `Deleting graph ${graphId}…`);
+  try {
+    const result = await runQuery("graph.delete", { graph_id: graphId });
+    canvasResult(JSON.stringify(result, null, 2));
+    await refreshCanvasGraphPool();
+    canvasStatus(`已删除图 ${graphId}，已刷新已保存的图列表。`, `Deleted graph ${graphId}; the saved graph list has been refreshed.`);
+  } catch (error) {
+    const message = assetErrorText(error) || String((error && error.message) || L("删除失败", "delete failed"));
+    canvasResult(`${error.code || "error"}${currentLanguage() === "zh" ? "：" : ": "}${message}`);
+    canvasStatus(`删除图失败：${message}${error.code ? `（${error.code}）` : ""}`, `Could not delete graph: ${message}${error.code ? ` (${error.code})` : ""}`);
+  }
+}
+
+async function initCanvas() {
+  if (!canvasState.operators.length) {
+    const loaded = await canvasLoadOperators();
+    canvasState.operators = loaded.rows.sort((a, b) =>
+      `${a.library}|${a.id}`.localeCompare(`${b.library}|${b.id}`));
+    canvasState.libraries = loaded.libraries;
+    canvasState.readers = loaded.readers;
+    canvasState.slots = loaded.slots;
+  } else {
+    try {
+      const listing = await runQuery("library-installer.list");
+      canvasState.libraries = (listing.libraries || []).map((row) => ({ name: row.name, version: row.version }));
+    } catch (_) { /* ignore */ }
+    try {
+      const response = await runQuery("slot-installer.list");
+      canvasState.slots = response.slots || [];
+    } catch (_) { /* ignore */ }
+    try {
+      const response = await runQuery("operator.readers", {});
+      canvasState.readers = response.readers || [];
+    } catch (_) { /* ignore */ }
+  }
+  try {
+    const graphs = await runQuery("graph.list");
+    canvasState.graphs = graphs.graphs || [];
+  } catch (_) {
+    canvasState.graphs = [];
+  }
+  await refreshCanvasGraphPool();
+  renderCanvasPalette();
+  renderCanvas();
+  renderCanvasInspector();
+}
+
+function renderCanvasPalette() {
+  const host = $("#canvas-palette");
+  if (!host) return;
+  const needle = canvasState.filter.trim().toLowerCase();
+  const matches = (row, fields) => !needle || fields.some((value) => String(value || "").toLowerCase().includes(needle));
+  const readerRows = (canvasState.readers || []).filter((row) => matches(row, [row.id, row.title, row.library, row.category]));
+  const operatorRows = (canvasState.operators || []).filter((row) => matches(row, [row.id, row.title, row.library]));
+  const renderGroups = (rows, kind) => {
+    if (!rows.length) {
+      return `<p class="muted small">${kind === "reader" ? L("没有匹配的读取器。", "No reader matches.") : L("没有匹配的算子。", "No operator matches.")}</p>`;
+    }
+    const groups = new Map();
+    for (const row of rows) {
+      const key = row.library || "local";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    return [...groups].map(([group, items]) => {
+      const body = items.map((item) => {
+        const short = String(item.title || String(item.id).split(".").pop());
+        if (kind === "reader") {
+          return `<button type="button" class="palette-item reader-item" data-reader="${esc(item.id)}" data-library="${esc(item.library)}" title="${esc(item.id)}"><span class="palette-head"><span class="op-icon op-data"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="7" ry="3"/><path d="M5 5v7c0 1.7 3.1 3 7 3s7-1.3 7-3V5M5 12v7c0 1.7 3.1 3 7 3s7-1.3 7-3v-7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span><span class="palette-name">${esc(short)}</span></span><span class="palette-id">${esc(item.id)}</span></button>`;
+        }
+        return `<button type="button" class="palette-item" draggable="true" data-operator="${esc(item.id)}" data-library="${esc(item.library)}" title="${esc(item.id)}"><span class="palette-head">${operatorIconHtml(item)}<span class="palette-name">${esc(short)}</span></span><span class="palette-id">${esc(item.id)}</span></button>`;
+      }).join("");
+      return `<div class="palette-group"><div class="palette-group-name">${esc(group)}</div>${body}</div>`;
+    }).join("");
+  };
+  host.innerHTML = `<div class="palette-section"><div class="palette-section-title">${L("Reader", "Readers")}</div>${renderGroups(readerRows, "reader")}</div>` +
+    `<div class="palette-section"><div class="palette-section-title">${L("算子", "Operators")}</div>${renderGroups(operatorRows, "operator")}</div>`;
+  for (const button of host.querySelectorAll("[data-operator]")) {
+    button.addEventListener("click", () => canvasAddNode(button.dataset.operator, button.dataset.library).catch((error) => canvasStatus(`${b80ErrorBrief(error)}`)));
+    button.addEventListener("dragstart", (event) => {
+      event.dataTransfer.setData("text/operator", button.dataset.operator);
+      event.dataTransfer.setData("text/library", button.dataset.library);
+      event.dataTransfer.effectAllowed = "copy";
+    });
+  }
+  for (const button of host.querySelectorAll("[data-reader]")) {
+    button.addEventListener("click", () => canvasShowReader(button.dataset.reader));
+  }
+}
+
+function canvasShowReader(readerId) {
+  canvasState.selectedReader = readerId;
+  canvasState.selected = null;
+  renderCanvas();
+  renderCanvasInspector();
+}
+
+async function canvasSpec(operatorId, library) {
+  if (canvasState.schemas[operatorId]) return canvasState.schemas[operatorId];
+  const document = await runQuery("operator.show", { library, operator: String(operatorId).split(".").pop() });
+  const operator = document.operator || document || {};
+  const schema = operator.params_schema || {};
+  const spec = {
+    library: operator.library || library || "",
+    description: operator.description || "",
+    runtime: operator.runtime || {},
+    properties: schema.properties || {},
+    required: Array.isArray(schema.required) ? schema.required : [],
+    inputs: Object.keys(schema.properties || {}),
+  };
+  canvasState.schemas[operatorId] = spec;
+  return spec;
+}
+
+function canvasDefaults(spec) {
+  const params = {};
+  for (const [name, field] of Object.entries(spec.properties || {})) {
+    if (field && Object.prototype.hasOwnProperty.call(field, "default")) params[name] = field.default;
+  }
+  return params;
+}
+
+function canvasNextPoint() {
+  const index = canvasState.nodes.length;
+  return { x: 48 + (index % 3) * 250, y: 36 + Math.floor(index / 3) * 190 };
+}
+
+async function canvasAddNode(operatorId, library, point) {
+  if (!operatorId) {
+    canvasStatus("请从左侧算子面板选择算子", "Choose an operator from the left palette.");
+    return;
+  }
+  if (point && typeof point === "object" && "x" in point && library && typeof library === "object") {
+    const swap = point; point = library; library = swap;
+  }
+  canvasPushHistory();
+  canvasStatus(`正在载入 ${operatorId}…`, `Loading ${operatorId}…`);
+  const spec = await canvasSpec(operatorId, library);
+  const spot = point || canvasNextPoint();
+  const declared = spec.runtime && spec.runtime.slot && typeof spec.runtime.slot === "object" ? spec.runtime.slot : null;
+  const uniqueSlots = canvasSlotOptions();
+  const initialSlot = declared && declared.name
+    ? { name: declared.name, protocol: Number(declared.protocol) }
+    : (uniqueSlots.length === 1 ? uniqueSlots[0] : null);
+  const node = {
+    key: `n${canvasState.seq++}`, operator: operatorId, title: String(operatorId).split(".").pop(),
+    library: spec.library, inputs: spec.inputs, params: canvasDefaults(spec),
+    slot: initialSlot ? { name: initialSlot.name, protocol: initialSlot.protocol } : null,
+    x: spot.x, y: spot.y,
+  };
+  canvasState.selectedReader = null;
+  canvasState.nodes.push(node);
+  canvasState.selected = node.key;
+  canvasStatus(`${canvasState.nodes.length} 个节点，${canvasState.edges.length} 条连接`, `${canvasState.nodes.length} node(s), ${canvasState.edges.length} edge(s)`);
+  renderCanvas();
+  renderCanvasInspector();
+}
+
+function canvasUpdateMeta() {
+  const nodes = $("#canvas-meta-nodes");
+  const edges = $("#canvas-meta-edges");
+  if (nodes) nodes.textContent = `${canvasState.nodes.length} ${L("个节点", "nodes")}`;
+  if (edges) edges.textContent = `${canvasState.edges.length} ${L("条连接", "edges")}`;
+}
+
+function renderCanvas() {
+  const host = $("#canvas-nodes");
+  const svg = $("#canvas-edges");
+  if (!host || !svg) return;
+  const empty = $("#canvas-empty");
+  if (empty) empty.hidden = canvasState.nodes.length > 0;
+  const view = canvasState.view;
+  const viewport = $("#canvas-viewport");
+  if (viewport) viewport.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+  const zoomLabel = $("#canvas-zoom-label");
+  if (zoomLabel) zoomLabel.textContent = `${Math.round(view.zoom * 100)}%`;
+  host.innerHTML = canvasState.nodes.map((node, index) => {
+    const inputName = node.inputs && node.inputs.length ? node.inputs[0] : "in";
+    const paramCount = Object.keys(node.params || {}).length;
+    return `<div class="workflow-node${canvasState.selected === node.key ? " is-selected selected" : ""}" data-node="${esc(node.key)}" style="left:${node.x}px;top:${node.y}px">
+      <div class="node-port-row input-row">
+        <span class="port-label">IN</span>
+        <button type="button" class="node-remove" data-remove="${esc(node.key)}" title="移除节点">&times;</button>
+        <span class="canvas-handle target port-in" data-node="${esc(node.key)}" data-input="${esc(inputName)}" title="输入端口"></span>
+      </div>
+      <div class="node-body">
+        <div class="node-icon">${operatorIconHtml({ id: node.operator })}</div>
+        <div class="node-copy">
+          <strong title="${esc(node.operator)}">${esc(node.title)}</strong>
+          <p title="${esc(node.library || node.operator)}">${esc(node.library || node.operator)}${paramCount ? ` · ${paramCount} ${L("个参数", "params")}` : ""}</p>
+        </div>
+        <span class="node-state">${String(index + 1).padStart(2, "0")}</span>
+      </div>
+      <div class="node-port-row output-row">
+        <span class="port-label">OUT</span>
+        <span class="canvas-handle source port-out" data-out="${esc(node.key)}" title="输出端口"></span>
+      </div>
+    </div>`;
+  }).join("");
+  const edgePaths = canvasState.edges.map((edge, index) => {
+    const from = canvasState.nodes.find((row) => row.key === edge.from);
+    const to = canvasState.nodes.find((row) => row.key === edge.to);
+    if (!from || !to) return "";
+    const x1 = from.x + 232;
+    const y1 = from.y + 128 - 14;
+    const x2 = to.x - 8;
+    const y2 = to.y + 14;
+    const curve = Math.max(48, Math.abs(x2 - x1) * 0.5);
+    return `<path class="canvas-edge" data-edge="${index}" d="M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}" marker-end="url(#canvas-arrow)" />`;
+  }).join("");
+  svg.innerHTML = `<defs><marker id="canvas-arrow" viewBox="-1 -5 10 10" refX="0" refY="0" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto" overflow="visible"><path d="M 0 -3.5 L 8 0 L 0 3.5 Z" class="canvas-arrow-head"/></marker></defs>${edgePaths}`;
+  wireCanvas();
+  canvasUpdateMeta();
+}
+
+function wireCanvas() {
+  for (const holder of document.querySelectorAll("#canvas-nodes .workflow-node")) {
+    holder.addEventListener("mousedown", (event) => {
+      if (event.target.closest(".canvas-handle") || event.target.closest("button")) return;
+      const node = canvasState.nodes.find((row) => row.key === holder.dataset.node);
+      if (!node) return;
+      event.preventDefault();
+      canvasPushHistory();
+      const metrics = canvasViewportMetrics();
+      canvasState.drag = {
+        key: node.key, sx: event.clientX, sy: event.clientY, ox: node.x, oy: node.y,
+        scaleX: metrics ? metrics.scaleX : 1, scaleY: metrics ? metrics.scaleY : 1,
+      };
+    });
+    holder.addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      const node = canvasState.nodes.find((row) => row.key === holder.dataset.node);
+      canvasSelect(node || null);
+    });
+  }
+  for (const button of document.querySelectorAll("#canvas-nodes [data-remove]")) {
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      canvasRemove(button.dataset.remove);
+    });
+  }
+  for (const output of document.querySelectorAll("#canvas-nodes .port-out")) {
+    output.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      canvasState.link = { node: output.dataset.out };
+      canvasStatus("松开并点击输入端口以连接", "Release on an input port to connect");
+    });
+  }
+  for (const input of document.querySelectorAll("#canvas-nodes .port-in")) {
+    input.addEventListener("mouseup", (event) => {
+      event.stopPropagation();
+      const link = canvasState.link;
+      canvasState.link = null;
+      if (!link) return;
+      const target = input.dataset.node;
+      if (target === link.node) {
+        canvasStatus("节点不能连接自己", "A node cannot feed itself");
+        return;
+      }
+      const toInput = input.dataset.input || "in";
+      if (canvasState.edges.some((edge) => edge.from === link.node && edge.to === target && edge.to_input === toInput)) {
+        canvasStatus("这条连接已存在", "That edge already exists");
+        return;
+      }
+      canvasPushHistory();
+      canvasState.edges.push({ from: link.node, to: target, to_input: toInput });
+      canvasStatus(`${canvasState.nodes.length} 个节点，${canvasState.edges.length} 条连接`, `${canvasState.nodes.length} node(s), ${canvasState.edges.length} edge(s)`);
+      renderCanvas();
+    });
+  }
+  for (const path of document.querySelectorAll("#canvas-edges path.canvas-edge")) {
+    path.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const index = Number(path.dataset.edge);
+      if (Number.isInteger(index)) {
+        canvasPushHistory();
+        canvasState.edges.splice(index, 1);
+        canvasStatus("连接已删除", "Edge removed");
+        renderCanvas();
+      }
+    });
+  }
+}
+
+function canvasSelect(node) {
+  canvasState.selected = node ? node.key : null;
+  if (node) canvasState.selectedReader = null;
+  renderCanvas();
+  renderCanvasInspector();
+}
+
+function renderCanvasInspector() {
+  const host = $("#canvas-inspector");
+  if (!host) return;
+  const node = canvasState.nodes.find((row) => row.key === canvasState.selected);
+  if (canvasState.selectedReader) {
+    const reader = (canvasState.readers || []).find((row) => row.id === canvasState.selectedReader);
+    if (reader) {
+      host.innerHTML = `<div class="inspector-head"><strong>${esc(reader.title)}</strong><button type="button" id="canvas-close-reader" class="ghost" title="关闭">关闭</button></div>` +
+        `<div class="muted small mono" data-no-i18n>${esc(reader.id)}</div>` +
+        (reader.description ? `<p class="muted small">${esc(reader.description)}</p>` : "") +
+        `<p class="muted small">${L("Reader 来自已安装算子库的输入描述；当前 graph/1 画布节点使用算子，并通过资产计划绑定数据。", "Readers come from installed library input descriptors; graph/1 canvas nodes use operators and bind data through asset plans.")}</p>`;
+      const close = $("#canvas-close-reader");
+      if (close) close.addEventListener("click", () => { canvasState.selectedReader = null; renderCanvasInspector(); });
+      return;
+    }
+    canvasState.selectedReader = null;
+  }
+  if (!node) {
+    host.innerHTML = `<p class="muted small">Select a node to edit its parameters.</p>`;
+    return;
+  }
+  const spec = canvasState.schemas[node.operator] || { properties: {}, required: [], description: "" };
+  const fields = Object.entries(spec.properties || {});
+  const header = `<div class="inspector-head"><strong>${esc(node.title)}</strong><button type="button" id="canvas-remove-node" class="ghost" title="移除节点">移除</button></div><div class="muted small mono">${esc(node.operator)}</div>` +
+    (spec.description ? `<p class="muted small">${esc(spec.description)}</p>` : "") +
+    (spec.required.length ? `<p class="muted small">${esc(L("必填：", "Required: "))}${spec.required.map((name) => esc(name)).join(", ")}</p>` : "");
+  const jsonEditorHtml = `<label class="field"><span class="field-label">${esc(L("参数（JSON）", "Parameters (JSON)"))}</span><textarea data-params-json rows="8" spellcheck="false">${esc(JSON.stringify(node.params || {}, null, 2))}</textarea></label>`;
+  let body = fields.length
+    ? fields.map(([name, field]) => canvasFieldHtml(node, name, field || {}, spec.required.includes(name))).join("") +
+      `<details class="canvas-advanced"><summary>${esc(L("高级模式：以 JSON 编辑全部参数", "Advanced: edit all parameters as JSON"))}</summary>${jsonEditorHtml}</details>`
+    : `<p class="muted small">${esc(L("此算子库未声明参数结构，请以 JSON 编辑参数。", "This library does not declare a parameter schema; edit the parameters as JSON."))}</p>${jsonEditorHtml}`;
+  host.innerHTML = header + `<div class="fields">${body}</div>`;
+  for (const input of host.querySelectorAll("[data-param]")) {
+    const apply = () => {
+      if (input.type === "checkbox" || input.type === "number" || input.tagName === "SELECT") {
+        canvasSetParam(node, input.dataset.param, canvasReadField(input));
+        return;
+      }
+      canvasSetParam(node, input.dataset.param, canvasReadField(input));
+    };
+    input.addEventListener("change", apply);
+    input.addEventListener("input", apply);
+  }
+  const jsonEditor = host.querySelector("[data-params-json]");
+  if (jsonEditor) {
+    jsonEditor.addEventListener("change", () => {
+      try {
+        const parsed = JSON.parse(jsonEditor.value);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          node.params = parsed;
+          renderCanvas();
+          renderCanvasInspector();
+        } else {
+          canvasStatus("参数必须是 JSON 对象", "Parameters must be a JSON object");
+        }
+      } catch (error) {
+        canvasStatus(`JSON 无效：${error.message}`, `Invalid JSON: ${error.message}`);
+      }
+    });
+  }
+  const remove = $("#canvas-remove-node");
+  if (remove) remove.addEventListener("click", () => canvasRemove(node.key));
+}
+
+function canvasFieldHtml(node, name, field, required) {
+  const value = Object.prototype.hasOwnProperty.call(node.params, name) ? node.params[name] : field.default;
+  const label = `${esc(field.title || name)}${required ? " *" : ""}`;
+  const type = field.type;
+  let control;
+  if (Array.isArray(field.enum) && field.enum.length) {
+    control = `<select data-param="${esc(name)}">${field.enum.map((option) => `<option value="${esc(String(option))}"${String(option) === String(value) ? " selected" : ""}>${esc(String(option))}</option>`).join("")}</select>`;
+  } else if (type === "boolean") {
+    control = `<input type="checkbox" data-param="${esc(name)}"${value ? " checked" : ""}>`;
+  } else if (type === "integer" || type === "number") {
+    control = `<input type="number" step="${type === "integer" ? "1" : "any"}" data-param="${esc(name)}" value="${value === undefined || value === null ? "" : esc(String(value))}">`;
+  } else if (type === "string") {
+    control = `<input type="text" data-param="${esc(name)}" value="${esc(value === undefined || value === null ? "" : String(value))}">`;
+  } else {
+    control = `<textarea data-param="${esc(name)}" rows="3" spellcheck="false">${esc(value === undefined ? "" : JSON.stringify(value, null, 2))}</textarea>`;
+  }
+  return `<label class="field"><span class="field-label">${label}</span>${control}${field.description ? `<small class="muted">${esc(field.description)}</small>` : ""}</label>`;
+}
+
+function canvasReadField(input) {
+  if (input.type === "checkbox") return input.checked;
+  if (input.type === "number") return input.value === "" ? undefined : Number(input.value);
+  if (input.tagName === "TEXTAREA") {
+    if (!input.value.trim()) return undefined;
+    try {
+      return JSON.parse(input.value);
+    } catch (_) {
+      return input.value;
+    }
+  }
+  return input.value;
+}
+
+function canvasSetParam(node, name, value) {
+  canvasPushHistory();
+  if (value === undefined) delete node.params[name];
+  else node.params[name] = value;
+  renderCanvas();
+  const advanced = document.querySelector("#canvas-inspector [data-params-json]");
+  if (advanced) advanced.value = JSON.stringify(node.params || {}, null, 2);
+}
+
+function canvasRemove(nodeKey) {
+  canvasPushHistory();
+  canvasState.nodes = canvasState.nodes.filter((row) => row.key !== nodeKey);
+  canvasState.edges = canvasState.edges.filter((edge) => edge.from !== nodeKey && edge.to !== nodeKey);
+  if (canvasState.selected === nodeKey) {
+    canvasState.selected = null;
+    renderCanvasInspector();
+  }
+  renderCanvas();
+}
+
+function canvasDocument() {
+  const version = (name) => {
+    const row = (canvasState.libraries || []).find((lib) => lib.name === name);
+    return row ? row.version : "1.0.0";
+  };
+  return {
+    schema: "graph/1",
+    graph_id: $("#canvas-graph-id").value.trim() || "canvas_graph",
+    nodes: canvasState.nodes.map((node) => {
+      const [libraryName, operatorName] = String(node.operator).split(".");
+      return {
+        id: node.key,
+        operator: {
+          library: { name: libraryName, version: version(libraryName) },
+          operator: node.operator,
+        },
+        ...(node.slot && node.slot.name ? { slot: { name: node.slot.name, protocol: Number(node.slot.protocol) } } : {}),
+        params: node.params,
+      };
+    }),
+    edges: canvasState.edges.map((edge) => ({ from: edge.from, to: edge.to, to_input: edge.to_input })),
+    layout: {
+      nodes: Object.fromEntries(
+        canvasState.nodes.map((node) => [node.key, { x: Math.round(node.x), y: Math.round(node.y) }])
+      ),
+    },
+  };
+}
+
+async function saveCanvas() {
+  try {
+    const document = canvasDocument();
+    const upload = await uploadPlan(document, `ui-${document.graph_id}-${Date.now()}.json`);
+    const result = await runQuery("graph.save", { file: upload.path });
+    canvasResult(JSON.stringify(result, null, 2));
+    canvasStatus(`已保存 ${result.graph_id || document.graph_id} 修订 r${result.revision ?? "—"}`, `Saved ${result.graph_id || document.graph_id} revision r${result.revision ?? "—"}`);
+    await refreshCanvasGraphPool();
+  } catch (error) {
+    canvasResult(`${b80ErrorBrief(error)}`);
+  }
+}
+
+async function loadCanvasSavedGraph(graphId) {
+  if (!graphId) return;
+  canvasStatus(`正在载入已保存的图 ${graphId}…`, `Loading saved graph ${graphId}…`);
+  const shown = await runQuery("graph.show", { graph_id: graphId });
+  const document = shown.graph || {};
+  canvasState.nodes = [];
+  canvasState.edges = [];
+  canvasState.seq = 1;
+  canvasState.history = [];
+  canvasState.future = [];
+  canvasState.selectedReader = null;
+  const savedLayout = (document.layout && document.layout.nodes) || {};
+  for (const [index, raw] of (document.nodes || []).entries()) {
+    const operatorId = raw.operator && typeof raw.operator === "object" ? raw.operator.operator : raw.operator;
+    canvasState.nodes.push({
+      key: raw.id || `n${index + 1}`,
+      operator: operatorId,
+      title: String(operatorId).split(".").pop(),
+      library: raw.operator && raw.operator.library ? raw.operator.library.name : "",
+      inputs: [],
+      params: raw.params || {},
+      slot: raw.slot && raw.slot.name ? { name: raw.slot.name, protocol: Number(raw.slot.protocol) } : null,
+      x: savedLayout[raw.id] ? Number(savedLayout[raw.id].x) || 0 : 48 + (index % 3) * 250,
+      y: savedLayout[raw.id] ? Number(savedLayout[raw.id].y) || 0 : 36 + Math.floor(index / 3) * 190,
+    });
+    canvasState.seq += 1;
+  }
+  canvasState.edges = (document.edges || []).map((edge) => ({ from: edge.from, to: edge.to, to_input: edge.to_input }));
+  $("#canvas-graph-id").value = document.graph_id || graphId;
+  canvasStatus(`已载入 ${document.graph_id || graphId}（${canvasState.nodes.length} 个节点）`, `Loaded ${document.graph_id || graphId} (${canvasState.nodes.length} nodes)`);
+  canvasSyncHistoryButtons();
+  renderCanvas();
+  renderCanvasInspector();
+  for (const node of canvasState.nodes) {
+    try {
+      const spec = await canvasSpec(node.operator, String(node.operator).split(".")[0]);
+      node.inputs = spec.inputs;
+      node.library = spec.library;
+    } catch (_) {
+      node.inputs = [];
+    }
+  }
+  renderCanvas();
+}
+
+
+async function openCanvas() {
+  await refreshCanvasGraphPool();
+  const search = $("#canvas-saved-search");
+  if (search) search.focus();
+  if (!canvasGraphPool.rows.length) {
+    canvasStatus("还没有已保存的图，请先保存修订。", "No saved graphs yet. Save a revision first.");
+  } else {
+    canvasStatus(`已刷新已保存的图列表（${canvasGraphPool.rows.length} 张），请在上方选择要载入的图。`, `Saved graph list refreshed (${canvasGraphPool.rows.length}); choose a graph above to load.`);
+  }
+}
+function canvasAutoLayout() {
+  if (!canvasState.nodes.length) return canvasStatus("请先添加节点再进行自动布局", "Add a node before auto-layout");
+  canvasPushHistory();
+  const incoming = new Map(canvasState.nodes.map((node) => [node.key, []]));
+  for (const edge of canvasState.edges) {
+    if (incoming.has(edge.to) && incoming.has(edge.from)) incoming.get(edge.to).push(edge.from);
+  }
+  const depth = new Map();
+  const visit = (key, stack) => {
+    if (depth.has(key)) return depth.get(key);
+    if (stack.has(key)) return 0;
+    stack.add(key);
+    const parents = incoming.get(key) || [];
+    const value = parents.length ? Math.max(...parents.map((parent) => visit(parent, stack))) + 1 : 0;
+    stack.delete(key);
+    depth.set(key, value);
+    return value;
+  };
+  for (const node of canvasState.nodes) visit(node.key, new Set());
+  const layers = new Map();
+  for (const node of canvasState.nodes) {
+    const level = depth.get(node.key) || 0;
+    const row = layers.get(level) || [];
+    row.push(node);
+    layers.set(level, row);
+  }
+  for (const [level, row] of layers) {
+    row.forEach((node, index) => {
+      node.x = 60 + level * 270;
+      node.y = 50 + index * 170;
+    });
+  }
+  canvasFitView();
+  renderCanvasInspector();
+  canvasStatus("已按依赖深度自动布局并适配视图", "Auto-laid out and fitted the view");
+}
+
+function canvasClampZoom(value) {
+  return Math.min(1.6, Math.max(0.2, value));
+}
+
+function canvasZoomAround(factor, clientX, clientY) {
+  const metrics = canvasViewportMetrics();
+  if (!metrics) return;
+  const view = canvasState.view;
+  // Toolbar buttons have no pointer position: zoom around the part of the
+  // workspace the user can actually see (not the centre of a scrolled card).
+  // Convert those viewport pixels into unscaled canvas coordinates first.
+  const viewportWidth = window.innerWidth || document.documentElement.clientWidth || metrics.left + metrics.width * metrics.scaleX;
+  const viewportHeight = window.innerHeight || document.documentElement.clientHeight || metrics.top + metrics.height * metrics.scaleY;
+  const visibleLeft = Math.max(metrics.left, 0);
+  const visibleRight = Math.min(metrics.left + metrics.width * metrics.scaleX, viewportWidth);
+  const visibleTop = Math.max(metrics.top, 0);
+  const visibleBottom = Math.min(metrics.top + metrics.height * metrics.scaleY, viewportHeight);
+  const hasVisibleArea = visibleRight > visibleLeft && visibleBottom > visibleTop;
+  const px = clientX === undefined
+    ? (hasVisibleArea ? (visibleLeft + visibleRight) / 2 - metrics.left : (metrics.width * metrics.scaleX) / 2) / metrics.scaleX
+    : (clientX - metrics.left) / metrics.scaleX;
+  const py = clientY === undefined
+    ? (hasVisibleArea ? (visibleTop + visibleBottom) / 2 - metrics.top : (metrics.height * metrics.scaleY) / 2) / metrics.scaleY
+    : (clientY - metrics.top) / metrics.scaleY;
+  const next = canvasClampZoom(view.zoom * factor);
+  const ratio = next / view.zoom;
+  view.x = px - (px - view.x) * ratio;
+  view.y = py - (py - view.y) * ratio;
+  view.zoom = next;
+  renderCanvas();
+}
+
+function canvasFitView() {
+  const metrics = canvasViewportMetrics();
+  if (!metrics || !metrics.width || !metrics.height) return;
+  const nodes = canvasState.nodes;
+  const view = canvasState.view;
+  if (!nodes.length) {
+    view.x = 0;
+    view.y = 0;
+    view.zoom = 1;
+    renderCanvas();
+    return;
+  }
+  const minX = Math.min(...nodes.map((node) => node.x));
+  const minY = Math.min(...nodes.map((node) => node.y));
+  const maxX = Math.max(...nodes.map((node) => node.x + 232));
+  const maxY = Math.max(...nodes.map((node) => node.y + 128));
+  const padding = 64;
+  const width = Math.max(1, maxX - minX);
+  const height = Math.max(1, maxY - minY);
+  const zoom = canvasClampZoom(Math.min((metrics.width - padding * 2) / width, (metrics.height - padding * 2) / height, 1));
+  view.zoom = zoom;
+  view.x = (metrics.width - width * zoom) / 2 - minX * zoom;
+  view.y = (metrics.height - height * zoom) / 2 - minY * zoom;
+  renderCanvas();
+}
+
+function canvasClear() {
+  if (canvasState.nodes.length || canvasState.edges.length) canvasPushHistory();
+  canvasState.nodes = [];
+  canvasState.edges = [];
+  canvasState.seq = 1;
+  canvasState.selected = null;
+  canvasState.link = null;
+  canvasResult("");
+  canvasStatus("画布已清空", "Canvas cleared");
+  renderCanvas();
+  renderCanvasInspector();
+}
+
+
+// -- bilingual shell -------------------------------------------------
+const I18N_ZH = {"Profile": "个人", "Personal data": "个人数据", "Manage your own account information and password.": "管理个人账户信息和密码。", "Change password": "修改密码", "Username": "用户名", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "Password changed. Please sign in again with the new password.": "密码已修改，请使用新密码重新登录。", "Sign out": "退出", "Sign in": "登录", "Account": "账号", "Password": "密码", "Overview": "总览", "Commands": "命令", "Modules": "模块", "Plans": "计划", "Operators": "算子", "Slots": "槽位", "Libraries": "库", "Accounts": "账户", "Tokens": "令牌", "Root": "根", "Canvas": "画布", "Graphs": "图", "Capsules": "胶囊", "Assets": "资产", "Receipts": "回执", "Run command": "运行命令", "Declarative": "声明式", "ui/1 pages installed with modules. Actions that need a ticket stay in the CLI until a ticket field is provisioned.": "随模块安装的 ui/1 页面。需要票据的动作目前只在 CLI 中使用，直到票据字段可用。", "Refresh": "刷新", "plan": "计划", "bytes": "字节", "actions": "动作", "size": "大小", "file": "文件", "kind": "类型", "digest": "摘要", "Library": "库", "No library": "无库", "Build": "构建", "name": "名称", "version": "版本", "protocol": "协议", "path": "路径", "capabilities": "能力", "Uninstall": "卸载", "account": "账号", "role": "角色", "status": "状态", "created": "创建时间", "agent": "代理", "admin": "管理员", "Create": "创建", "MCP tokens": "MCP 令牌", "show revoked": "显示已撤销", "key": "密钥", "expires": "过期时间", "state": "状态", "Issue": "签发", "Refresh status": "刷新状态", "verify chain": "校验链", "Audit": "审计", "seq": "序号", "action": "操作", "actor": "执行者", "Graph": "图", "Save revision": "保存版本", "Open saved": "打开已保存", "Undo": "撤销", "Redo": "重做", "Auto layout": "自动布局", "Clear": "清空", "Drag an operator from the palette, or click it.": "从左侧拖入算子，或单击添加。", "Select a node to edit its parameters.": "选中节点后可编辑参数。", "No graph": "无图", "Build capsule": "构建胶囊", "capsule": "胶囊", "graph": "图", "steps": "步骤", "Library assets": "库资产", "Deploy an installed library's asset plan into this root's store.": "把已安装库的资产计划部署到本根的资产仓库。", "Version": "版本", "Mode": "模式", "auto": "自动", "link": "链接", "copy": "复制", "Store": "仓库", "Budget bytes": "预算字节", "Max bytes/asset": "单项最大字节", "dry run": "试运行", "Deploy assets": "部署资产", "Fetched files": "已获取文件", "Read a fetch loop's durable state and check downloaded files offline.": "读取抓取循环的持久状态，并离线校验已下载文件。", "Fetch dir": "抓取目录", "Fetch status": "抓取状态", "Verify files": "校验文件", "id": "ID", "command": "命令", "Installed libraries": "已安装的库", "Install": "安装", "Choose file": "选择文件", "No operator library installed.": "尚未安装算子库。", "Language": "语言", "Installed slots": "已安装的槽位", "Slot binding": "槽位绑定", "connected": "已连接", "disconnected": "未连接", "unreachable": "无法连接", "no rows": "暂无数据", "no data": "暂无数据", "this module ships no declarative page": "该模块没有声明式页面", "No declarative module pages are installed.": "尚未安装声明式模块页面。", "No operator matches.": "没有匹配的算子。", "This command takes no arguments.": "该命令没有参数。", "No plans yet. Upload one from Graphs (Save revision) or POST /api/plans.": "暂无计划。请在“图”页保存版本，或调用 POST /api/plans。", "No accounts.": "暂无账户。", "No MCP tokens issued.": "尚未签发 MCP 令牌。", "No library installed": "未安装算子库", "no library installed": "未安装算子库", "install a library first": "请先安装算子库", "This library has no operators.": "该库没有算子。", "no saved graph yet — save one first": "尚未保存图，请先保存。", "Revision": "修订", "Updated": "更新时间", "Capsule": "胶囊", "Steps": "步骤", "Slot": "槽位", "Protocol": "协议", "Digest": "摘要", "Verify": "校验", "Delete": "删除", "Delete this graph?": "确定删除该图吗？", "Delete this capsule?": "确定删除该胶囊吗？", "List": "列表", "list": "列表", "Declarative ui/1 pages installed with modules. Actions that need a ticket prompt for an administrator password.": "随模块安装的声明式 ui/1 页面；需要票据的动作会在执行时提示输入管理员密码。", "Install a slot package (.opslot) from a file path, or uninstall an installed version.": "从文件路径安装槽位包（.opslot），或卸载已安装的版本。", "Install slot package": "安装槽位包", "Install an operator library package (.whl) from a file path, or uninstall an installed version.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。", "Install operator library package": "安装算子库包", "No slots installed. Install a slot package above.": "尚未安装槽位。请在上方安装槽位包。", "Drag or click": "拖拽或单击", "Fit": "适配", "Add operator": "添加算子", "Advanced: edit all parameters as JSON": "高级模式：以 JSON 编辑全部参数", "Copy config": "复制配置", "Copied": "已复制", "Copy failed; select the configuration text manually": "复制失败，请手动选择并复制配置文本", "MCP client configuration": "MCP 客户端配置", "Copy this configuration into your MCP client. The configuration contains the new token and is shown only this time.": "把下方配置复制到 MCP 客户端即可。配置包含新令牌，只显示这一次。", "Zoom in": "放大", "Zoom out": "缩小", "Fit view": "适配画布", "System": "跟随系统", "Light": "浅色", "Dark": "深色", "Theme": "主题", "Readers": "读取器", "No reader matches.": "没有匹配的读取器。", "No slot installed. Install a slot package on Slots page.": "尚未安装槽位，请先在槽位页安装槽位包。", "Remotes": "远端", "Add remote": "添加远端", "SSH host": "SSH 主机", "SSH user": "SSH 用户", "Identity": "身份文件", "Target": "目标地址", "Exec (loopback)": "执行命令（loopback）", "Capsule asset plan": "胶囊提取资产计划", "Extract an asset plan from an installed capsule's declared requirements.": "从已安装胶囊声明的需求中提取资产计划。", "Extract asset plan": "提取资产计划", "Operator library asset plan": "算子库合并资产计划", "Choose an installed library and merge asset plans for selected operators.": "选择已安装的算子库并合并所选算子的资产计划。", "Operator filter": "算子筛选", "Select visible": "全选可见", "Clear selection": "清空选择", "Merge asset plan": "合并资产计划", "Deploy library asset plan": "部署算子库资产计划", "Operon 1.0.0": "Operon 1.0.0", "connecting…": "正在连接…", "Bundled slot packages": "随安装包附带的槽位包", "package": "包", "This root": "本根", "Install a slot package from file": "从文件安装槽位包", "Installed slots on this root": "本根已安装的槽位", "sdk": "SDK", "Bundled operator library packages": "随安装包附带的算子库包", "Install an operator library package from file": "从文件安装算子库包", "Installed libraries on this root": "本根已安装的库", "Saved graph": "已保存的图", "Match roots": "匹配根", "Build capsules": "打包胶囊", "Build on": "打包目标", "Local capsules": "本地胶囊", "Run a capsule": "运行胶囊", "Pick capsule": "选择胶囊", "Choose root / node": "选择根 / 节点", "Run": "运行", "No capsule available": "没有可用胶囊", "Run on": "运行目标", "Best available root": "最佳可用根", "Compute node": "计算节点", "Auto — best node": "自动 — 最佳节点", "Run capsule": "运行胶囊", "Name": "名称", "Channel": "通道", "channel": "通道", "target": "目标", "root id": "根 ID", "last connected": "上次连接", "Pick operators": "选择算子", "Generate asset plan": "生成资产计划", "Deploy to root": "部署到根", "Choose a library and the operators you need, generate an asset plan, then deploy that plan to a root. No dry runs and no extra modes.": "选择算子库和需要的算子，生成资产计划，再将计划部署到根。不需要干运行或额外模式。", "Deploy the plan to a root": "将计划部署到根", "Deploy to": "部署目标", "Deploy plan": "部署计划"};
+Object.assign(I18N_ZH, {"Follow asset plans, capsule builds and capsule runs submitted from this root. Administrators see every account; other accounts see their own submissions.": "跟踪本根提交的资产计划、胶囊打包和胶囊运行。管理员可查看全部账户，其他账户只看到自己的提交。", "All accounts": "全部账户", "submitted": "提交时间", "task": "任务", "finished": "完成时间", "Receipts ledger": "回执记录", "Command receipts": "命令回执", "No background tasks yet.": "暂无后台任务。"});
+Object.assign(I18N_ZH, {"Manage accounts": "管理账户", "Endpoint: ·": "端点：·", "Undo (Ctrl+Z)": "撤销（Ctrl+Z）", "Redo (Ctrl+Shift+Z)": "重做（Ctrl+Shift+Z）", "Lay out nodes by dependency": "按依赖关系自动布局节点", "saved graph pool": "已保存的图库", "Build flow": "构建流程", "Run flow": "运行流程", "Remote connections and signed-in accounts": "远端连接与已登录账户", "Current identity": "当前身份", "Manage your account, preferences, and MCP access in one place.": "集中管理你的账户、偏好设置与 MCP 访问。", "Preferences": "偏好设置", "Saved in this browser only.": "仅保存在此浏览器中。", "Issue a scoped token for an MCP client. Choose permanent access only when the client should keep working without re-issuing a key.": "为 MCP 客户端签发限定范围的令牌。仅当客户端需要在不重新签发密钥的情况下持续工作时，才选择永久有效。", "Expiry": "有效期", "7 days": "7 天", "30 days": "30 天", "90 days": "90 天", "1 year": "1 年", "Permanent (never)": "永久（不过期）", "MCP service": "MCP 服务", "Select an active token in the list with": "在列表中选择一个有效令牌，点击", "Use for MCP": "用于 MCP", ". The built-in MCP endpoint then accepts that token (Bearer).": "。内置 MCP 端点随后即可接受该令牌（Bearer）。", "Endpoint:": "端点：", "Disable MCP service": "停用 MCP 服务", "0 nodes": "0 个节点", "0 edges": "0 条连接"});
+const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\slot.opslot": "槽位包完整路径（.opslot）", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Slot bindings: python=1,align=1": "槽位绑定：python=1,align=1", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};
+/* build80 v3 — English translations for the Chinese-primary Studio chrome. */
+const I18N_EN = {"Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "槽位": "Slots", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "读取获取循环的持久状态并离线检查已下载资源文件。算子库在“算子库”页安装，槽位在“槽位”页安装。": "Read the fetch loop's durable state and check downloaded resource files offline. Install operator libraries on the Libraries page and slots on the Slots page.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
+const LANGUAGE_KEY = "operon.language";
+function normalizeText(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+function currentLanguage() {
+  let stored = null;
+  try { stored = localStorage.getItem(LANGUAGE_KEY); } catch (_) { stored = null; }
+  return stored === "en" ? "en" : "zh";
+}
+function L(zh, en) {
+  return currentLanguage() === "zh" ? zh : en;
+}
+const THEME_KEY = "operon.theme";
+function currentTheme() {
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    return stored === "light" || stored === "dark" ? stored : "auto";
+  } catch (_) {
+    return "auto";
+  }
+}
+function applyTheme() {
+  const theme = currentTheme();
+  if (theme === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  const picker = $("#theme");
+  if (picker) picker.value = theme;
+}
+const PAGE_TITLES = {
+  overview: ["总览", "Overview"], commands: ["命令", "Commands"], modules: ["模块", "Modules"],
+  plans: ["计划", "Plans"], operators: ["算子", "Operators"], slots: ["槽位", "Slots"],
+  libraries: ["算子库", "Libraries"], profile: ["我的", "Profile"], accounts: ["账户", "Accounts"],
+  tokens: ["令牌", "Tokens"], root: ["根", "Root"], canvas: ["画布", "Canvas"],
+  capsules: ["胶囊", "Capsules"], assets: ["资产", "Assets"], receipts: ["回执", "Receipts"],
+  remotes: ["远端", "Remotes"],
+};
+function applyPageTitle(name) {
+  let page = name;
+  if (!page) {
+    const appVisible = $("#app-view") && !$("#app-view").hidden;
+    page = appVisible ? ((location.hash || "#/overview").slice(2) || "overview") : "login";
+  }
+  if (page === "login") {
+    document.title = `${L("登录", "Sign in")} · Operon 1.0.0`;
+    return;
+  }
+  if (!PAGE_TITLES[page]) page = "overview";
+  const labels = PAGE_TITLES[page];
+  document.title = `${currentLanguage() === "zh" ? labels[0] : labels[1]} · Operon 1.0.0`;
+}
+function applyLanguage() {
+  const language = currentLanguage();
+  document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
+  const picker = $("#lang");
+  if (picker) picker.value = language;
+  const themePicker = $("#theme");
+  if (themePicker) themePicker.value = currentTheme();
+  applyPageTitle();
+  for (const element of document.querySelectorAll("[placeholder]")) {
+    if (element.dataset.originalPlaceholder === undefined) element.dataset.originalPlaceholder = element.placeholder;
+    let source = element.dataset.originalPlaceholder;
+    if (element.placeholder !== source && element.placeholder !== element.dataset.renderedPlaceholder) {
+      source = element.placeholder;
+      element.dataset.originalPlaceholder = source;
+    }
+    const key = normalizeText(source);
+    const target = language === "zh"
+      ? (I18N_PLACEHOLDERS[key] || I18N_ZH[key] || source)
+      : (I18N_EN[key] || source);
+    if (element.placeholder !== target) element.placeholder = target;
+    element.dataset.renderedPlaceholder = target;
+  }
+  for (const element of document.querySelectorAll("[title], [aria-label]")) {
+    for (const [attr, key] of [["title", "originalTitle"], ["aria-label", "originalAriaLabel"]]) {
+      const value = element.getAttribute(attr);
+      if (value === null) continue;
+      if (element.dataset[key] === undefined) element.dataset[key] = value;
+      let original = element.dataset[key];
+      const renderedKey = key + "Rendered";
+      if (value !== original && value !== element.dataset[renderedKey]) {
+        original = value;
+        element.dataset[key] = original;
+      }
+      const normalized = normalizeText(original);
+      const target = language === "zh"
+        ? (I18N_ZH[normalized] || I18N_PLACEHOLDERS[normalized] || original)
+        : (I18N_EN[normalized] || original);
+      if (element.getAttribute(attr) !== target) element.setAttribute(attr, target);
+      element.dataset[renderedKey] = target;
+    }
+  }
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      if (parent.closest("pre, code, script, style, textarea, [data-no-i18n]")) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    if (node.originalText === undefined) node.originalText = node.nodeValue;
+    else if (node.nodeValue !== node.originalText && node.nodeValue !== node.originalRendered) node.originalText = node.nodeValue;
+    const source = node.originalText;
+    const key = normalizeText(source);
+    const target = language === "zh"
+      ? (I18N_ZH[key] || source)
+      : (I18N_EN[key] || source);
+    if (node.nodeValue !== target) node.nodeValue = target;
+    node.originalRendered = target;
+  }
+}
+let languageWatcher = null;
+function watchLanguageChanges() {
+  if (languageWatcher || typeof MutationObserver === "undefined") return;
+  let busy = false;
+  languageWatcher = new MutationObserver(() => {
+    if (busy) return;
+    busy = true;
+    try { applyLanguage(); } finally { busy = false; }
+  });
+  languageWatcher.observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+
+// -- operator libraries page ----------------------------------------
+async function refreshInstalledLibraries() {
+  const root = localRootRow();
+  const rows = (root && Array.isArray(root.libraries)) ? root.libraries : [];
+  const canAdmin = targetRootCanAdmin("local");
+  const tbody = $("#library-rows");
+  if (!tbody) return;
+  tbody.innerHTML = rows.length ? rows.map((row) => {
+    const disabled = canAdmin ? "" : ` disabled title="${esc(L("仅本根所有者/管理员可以卸载算子库。", "Only a root owner/admin may uninstall an operator library."))}"`;
+    return `
+    <tr>
+      <td>${esc(row.name || "")}</td>
+      <td>${esc(row.version || "")}</td>
+      <td>${esc(String(row.digest || "").slice(0, 24))}…</td>
+      <td><button class="ghost" type="button" data-uninstall="${esc(row.name || "")}" data-version="${esc(row.version || "")}"${disabled}>卸载</button></td>
+    </tr>`;
+  }).join("") : `<tr><td colspan="4" class="muted">${esc(L("本根尚未安装算子库。", "No operator library installed on this root."))}</td></tr>`;
+}
+
+async function elevate(password, purpose) {
+  const issued = await api("/api/elevated", { method: "POST", body: JSON.stringify({ password, purpose }) });
+  return issued.ticket;
+}
+
+function packageTarget(kind) {
+  const isSlot = kind === "slot";
+  return {
+    isSlot,
+    input: $(isSlot ? "#slot-file" : "#library-file"),
+    picker: $(isSlot ? "#slot-picker" : "#library-picker"),
+    status: $(isSlot ? "#slot-status" : "#library-status"),
+    detail: $(isSlot ? "#slot-detail" : "#library-detail"),
+    accept: isSlot ? ".opslot" : ".whl",
+  };
+}
+
+function browsePackage(kind) {
+  const target = packageTarget(kind);
+  if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
+    window.chrome.webview.postMessage({ action: "pick-package", kind, accept: target.accept });
+    return;
+  }
+  target.picker.click();
+}
+
+function applyPickedPackage(kind, path) {
+  const target = packageTarget(kind);
+  if (!path) return;
+  target.input.value = path;
+  target.input.dispatchEvent(new Event("input", { bubbles: true }));
+  target.status.hidden = false;
+  target.status.textContent = L(`已选择 ${path}`, `selected ${path}`);
+}
+
+async function handlePickedPackage(kind, file) {
+  const target = packageTarget(kind);
+  if (!file) return;
+  target.status.hidden = false;
+  target.status.textContent = L(`正在读取 ${file.name} …`, `reading ${file.name} ...`);
+  try {
+    const staged = await api(`/api/packages/stage?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: await file.arrayBuffer(),
+    });
+    applyPickedPackage(kind, staged.path || "");
+  } catch (error) {
+    target.status.textContent = `${b80ErrorBrief(error)}`;
+  }
+}
+
+async function installExternalPackage(kind) {
+  const isSlot = kind === "slot";
+  const input = $(isSlot ? "#slot-file" : "#library-file");
+  const status = $(isSlot ? "#slot-status" : "#library-status");
+  const detail = $(isSlot ? "#slot-detail" : "#library-detail");
+  const file = input.value.trim();
+  status.hidden = false;
+  if (!targetRootCanAdmin("local")) {
+    status.textContent = L("仅本根所有者/管理员可以安装槽位/算子库；当前账户没有该权限。", "Only a root owner/admin may install slots or operator libraries; this account lacks permission.");
+    return;
+  }
+  if (!file) {
+    status.textContent = L("请指定包文件路径。", "Specify a package file path.");
+    return;
+  }
+  status.textContent = L(`正在安装 ${file} 到本根…`, `installing ${file} on this root…`);
+  try {
+    const outcome = await commandWithTicket(isSlot ? "slot-installer.install" : "library-installer.install", { file });
+    detail.hidden = false;
+    detail.textContent = pretty(outcome);
+    if (outcome.ok) {
+      status.textContent = L(`已安装到本根：${file}`, `installed on this root: ${file}`);
+      await loadRootTargets();
+      if (isSlot) await loadSlots(); else await refreshInstalledLibraries();
+      if (isSlot) await refreshRunCapsules(); else await refreshRunComputeNodes();
+    } else {
+      const error = outcome.error || { code: "command_failed", message: "install failed" };
+      status.textContent = `${b80ErrorBrief(error)}`;
+    }
+  } catch (error) {
+    status.textContent = `${b80ErrorBrief(error)}`;
+  }
+}
+
+async function uninstallLibrary(name, version) {
+  const status = $("#library-status");
+  status.hidden = false;
+  if (!targetRootCanAdmin("local")) {
+    status.textContent = L("仅本根所有者/管理员可以卸载算子库；当前账户没有该权限。", "Only a root owner/admin may uninstall operator libraries; this account lacks permission.");
+    return;
+  }
+  status.textContent = L(`正在卸载本根算子库 ${name} ${version} …`, `uninstalling local operator library ${name} ${version} …`);
+  try {
+    let outcome = await api("/api/libraries/uninstall", { method: "POST", body: JSON.stringify({ name, version }) });
+    if (!outcome.ok && outcome.error && outcome.error.code === "ticket_required") {
+      const password = window.prompt(`Password for ${name} ${version}:`);
+      if (!password) throw Object.assign(new Error("cancelled"), { code: "cancelled" });
+      const ticket = await elevate(password, "library-installer.uninstall");
+      outcome = await api("/api/libraries/uninstall", { method: "POST", body: JSON.stringify({ name, version, ticket }) });
+    }
+    $("#library-detail").hidden = false;
+    $("#library-detail").textContent = pretty(outcome);
+    status.textContent = outcome.ok ? L(`已从本根卸载 ${name} ${version}`, `uninstalled ${name} ${version} from this root`) : `${b80ErrorBrief(outcome.error)}`;
+  } catch (error) {
+    if ($("#library-detail") && error.code) { $("#library-detail").hidden = false; $("#library-detail").textContent = b80FailureText(error); }
+    status.textContent = b80FailureText(error);
+  }
+  await refreshInstalledLibraries().catch(() => {});
+}
+
 function route() {
   const page = (location.hash || "#/overview").slice(2);
-  const names = ["overview", "commands", "modules", "plans", "operators", "slots", "accounts", "tokens", "root", "graphs", "capsules", "receipts"];
-  const name = names.includes(page) ? page : "overview";
+  const names = ["overview", "canvas", "commands", "modules", "plans", "operators", "slots", "libraries", "profile", "accounts", "root", "capsules", "remotes", "assets", "receipts"];
+  let name = names.includes(page) ? page : "overview";
+  if (page === "tokens") {
+    // The old standalone token page is gone; keep old bookmarks working by
+    // landing on the unified profile page's MCP section.
+    name = "profile";
+    try { history.replaceState(null, "", "#/profile"); } catch (_) { location.hash = "#/profile"; }
+  }
+  if (page === "plans") {
+    // 旧版“计划”页已并入资产工作台；保留旧链接可用的重定向，不再渲染旧页面。
+    name = "assets";
+    try { history.replaceState(null, "", "#/assets"); } catch (_) { location.hash = "#/assets"; }
+  }
+  document.body.classList.toggle("canvas-mode", name === "canvas");
+  if (name === "accounts" && !state.account) {
+    name = "overview";
+    if ((location.hash || "") === "#/accounts") location.hash = "#/overview";
+  }
+  if (["slots", "libraries", "root"].includes(name) && !canAccessAdminPages()) {
+    name = "overview";
+    location.hash = "#/overview";
+  }
+  applyPageTitle(name);
   for (const candidate of names) {
     $(`#page-${candidate}`).hidden = candidate !== name;
   }
   for (const link of document.querySelectorAll("#nav a")) {
     link.classList.toggle("active", link.getAttribute("href") === `#/${name}`);
   }
+  if (name !== "receipts" && b80ReceiptId) b80ClearReceiptDetail();
   if (name === "overview") refreshStatus();
+  if (name === "canvas") initCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`));
   if (name === "receipts") refreshReceipts();
   if (name === "modules") loadModules().catch((error) => {
     $("#modules-status").hidden = false;
-    $("#modules-status").textContent = `${error.code}: ${error.message}`;
+    $("#modules-status").textContent = `${b80ErrorBrief(error)}`;
   });
-  if (name === "slots") loadSlots().catch((error) => {
+  if (name === "slots") loadSlotsPage().catch((error) => {
     $("#slot-status").hidden = false;
-    $("#slot-status").textContent = `${error.code}: ${error.message}`;
+    $("#slot-status").textContent = `${b80ErrorBrief(error)}`;
   });
+  if (name === "libraries") {
+    loadLibrariesPage().catch((error) => {
+      $("#library-status").hidden = false;
+      $("#library-status").textContent = `${b80ErrorBrief(error)}`;
+    });
+  }
   if (name === "plans") loadPlans().catch((error) => {
     $("#plan-status").hidden = false;
-    $("#plan-status").textContent = `${error.code}: ${error.message}`;
+    $("#plan-status").textContent = `${b80ErrorBrief(error)}`;
   });
   if (name === "capsules") {
-    loadCapsules().catch((error) => {
+    loadCapsulesPage().catch((error) => {
       $("#capsule-detail").hidden = false;
-      $("#capsule-detail").textContent = `${error.code}: ${error.message}`;
+      $("#capsule-detail").textContent = `${b80ErrorBrief(error)}`;
     });
   }
   if (name === "operators") {
     loadLibraries().catch((error) => {
       $("#operator-status").hidden = false;
-      $("#operator-status").textContent = `${error.code}: ${error.message}`;
+      $("#operator-status").textContent = `${b80ErrorBrief(error)}`;
     });
+  }
+  if (name === "profile") {
+    syncTokenOwnerGate();
+    loadProfile().catch(() => {});
+    if (canManageAccounts()) loadTokens().catch(() => {});
   }
   if (name === "accounts") {
-    loadAccounts().catch((error) => {
-      $("#account-status").hidden = false;
-      $("#account-status").textContent = `${error.code}: ${error.message}`;
-    });
-  }
-  if (name === "tokens") {
-    loadTokens().catch((error) => {
-      $("#token-status").hidden = false;
-      $("#token-status").textContent = `${error.code}: ${error.message}`;
-    });
+    loadAccounts().catch(() => {});
   }
   if (name === "root") {
     refreshRoot().catch((error) => {
-      $("#root-status").textContent = `${error.code}: ${error.message}`;
+      $("#root-status").textContent = `${b80ErrorBrief(error)}`;
     });
   }
-  if (name === "graphs") {
-    loadGraphs().catch((error) => {
-      $("#graph-result").hidden = false;
-      $("#graph-result").textContent = `${error.code}: ${error.message}`;
+  if (name === "remotes") {
+    loadRemotes().catch((error) => {
+      $("#remote-status").hidden = false;
+      $("#remote-status").textContent = `${b80ErrorBrief(error)}`;
+    });
+  }
+  if (name === "assets") {
+    loadAssets().catch((error) => {
+      $("#asset-status").hidden = false;
+      $("#asset-status").textContent = `${b80ErrorBrief(error)}`;
     });
   }
 }
@@ -868,13 +4151,65 @@ function signOutLocal() {
 }
 
 async function logout() {
-  try { await api("/api/auth/logout", { method: "POST" }); } catch (_) { /* ignore */ }
+  // Start the server request first so api() still sees the authorization
+  // header, then erase the local session synchronously. Waiting for the
+  // logout round trip would leave an issued plaintext token/config on screen
+  // and let an in-flight response arrive during that await.
+  const request = api("/api/auth/logout", { method: "POST" });
   signOutLocal();
+  try { await request; } catch (_) { /* local sign-out is authoritative */ }
+}
+
+// Re-render all cached server-derived rows from their raw snapshots in the
+// newly selected language. Never await here: the language change must replace
+// every localized label in the same turn as the chrome, without clearing rows
+// that are already valid. Async callers refresh the snapshots afterwards.
+function renderLocalizedSnapshots() {
+  // A language refresh invalidates any in-flight issue whose post-load work
+  // would otherwise re-show the one-time secret/client config after the
+  // language handler hid and cleared it. Text already on screen is localized
+  // or cleared before any async snapshot refresh starts.
+  state.tokenGeneration += 1;
+  if (state.tokenDetail && state.tokenDetail.ephemeral) state.tokenDetail = null;
+  hideMcpClientConfig();
+  renderProfileRows();
+  renderProfileNotice();
+  renderAccounts();
+  renderAccountDetail();
+  if (canManageAccounts()) {
+    renderTokenRows();
+    renderMcpServiceState();
+    renderTokenDetail();
+  } else {
+    syncTokenOwnerGate();
+  }
 }
 
 function bind() {
   $("#login-form").addEventListener("submit", login);
   $("#logout").addEventListener("click", logout);
+  const profileLogout = $("#profile-logout");
+  if (profileLogout) profileLogout.addEventListener("click", logout);
+  const profileMenuToggle = $("#profile-menu-toggle");
+  if (profileMenuToggle) {
+    profileMenuToggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleProfileMenu();
+    });
+    document.addEventListener("click", (event) => {
+      if (!event.target.closest || !event.target.closest(".profile-menu-wrap")) toggleProfileMenu(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") toggleProfileMenu(false);
+    });
+    for (const link of document.querySelectorAll("#profile-menu a")) {
+      link.addEventListener("click", () => toggleProfileMenu(false));
+    }
+  }
+  $("#theme").addEventListener("change", (event) => {
+    try { localStorage.setItem(THEME_KEY, event.target.value); } catch (_) { /* ignore */ }
+    applyTheme();
+  });
   window.addEventListener("hashchange", route);
   $("#command-filter").addEventListener("input", renderCatalog);
   $("#command-list").addEventListener("click", (event) => {
@@ -885,48 +4220,240 @@ function bind() {
   });
   $("#command-form").addEventListener("submit", runCommand);
   $("#receipts-refresh").addEventListener("click", refreshReceipts);
-  $("#refresh-capsules").addEventListener("click", () => loadCapsules().catch(() => {}));
+  const receiptAccountFilter = $("#receipt-account-filter");
+  if (receiptAccountFilter) receiptAccountFilter.addEventListener("change", renderTaskRows);
+  const taskRows = $("#task-rows");
+  if (taskRows) taskRows.addEventListener("click", (event) => {
+    const row = event.target.closest("tr[data-task-id]");
+    if (row) showTask(row.dataset.taskId);
+  });
+
+  setInterval(() => {
+    const page = document.getElementById("page-receipts");
+    // A receipts response can be slow (the API reads up to 500 receipts and
+    // joins tasks). Do not start overlapping refreshes: each one bumps seq and
+    // makes the previous in-flight response stale, leaving the list loading
+    // forever. Wait for the current request to finish first.
+    if (page && !page.hidden && !b80ReceiptView.loading) refreshReceipts().catch(() => {});
+  }, 3000);
+  $("#refresh-capsules").addEventListener("click", () => loadCapsulesPage().catch((error) => {
+    const output = $("#capsule-detail");
+    output.hidden = false;
+    output.textContent = `${b80ErrorBrief(error)}`;
+  }));
+  $("#asset-plan-library").addEventListener("change", () => {
+    resetAssetPlan();
+    loadAssetPlanOperators().catch((error) => assetStatus(`${b80ErrorBrief(error)}`, true));
+  });
+  $("#asset-operator-filter").addEventListener("input", filterAssetOperators);
+  $("#asset-select-visible").addEventListener("click", () => {
+    for (const label of document.querySelectorAll("#asset-operators label[data-operator-entry]")) {
+      if (!label.hidden) {
+        const box = label.querySelector("input[data-asset-operator]");
+        if (box) box.checked = true;
+      }
+    }
+    renderAssetOperatorCount();
+  });
+  $("#asset-clear-operators").addEventListener("click", () => {
+    for (const box of document.querySelectorAll("#asset-operators input[data-asset-operator]")) box.checked = false;
+    renderAssetOperatorCount();
+  });
+  $("#asset-resolve-library").addEventListener("click", () => resolveLibraryAssetPlan());
+  $("#asset-resolve-capsule").addEventListener("click", () => resolveCapsuleAssetPlan());
+  $("#asset-operators").addEventListener("change", (event) => {
+    if (event.target && event.target.matches && event.target.matches("input[data-asset-operator]")) {
+      resetAssetPlan();
+      renderAssetOperatorCount();
+    }
+  });
+  $("#remote-add").addEventListener("click", () => addRemote());
+  $("#refresh-remotes").addEventListener("click", () => loadRemotes().catch((error) => {
+    $("#remote-status").hidden = false;
+    $("#remote-status").textContent = `${b80ErrorBrief(error)}`;
+  }));
+  $("#remote-rows").addEventListener("click", (event) => {
+    const target = event.target.closest ? event.target.closest("button") : null;
+    if (!target) return;
+    for (const action of ["show", "connect", "login", "use", "remove"]) {
+      const name = target.getAttribute(`data-remote-${action}`);
+      if (name) {
+        remoteAction(action, name, target.getAttribute("data-remote-account") || "");
+        return;
+      }
+    }
+  });
+  $("#fetch-status-btn").addEventListener("click", () => loadFetchStatus().catch((error) => {
+    const summary = $("#fetch-summary");
+    summary.hidden = false;
+    summary.textContent = `${b80ErrorBrief(error)}`;
+  }));
+  $("#verify-assets-btn").addEventListener("click", () => verifyFetchedAssets().catch((error) => {
+    const summary = $("#fetch-summary");
+    summary.hidden = false;
+    summary.textContent = `${b80ErrorBrief(error)}`;
+  }));
   $("#capsule-rows").addEventListener("click", (event) => {
-    const id = event.target && event.target.getAttribute && event.target.getAttribute("data-capsule");
+    const target = event.target && event.target.closest ? event.target.closest("button") : null;
+    if (!target) return;
+    const removeId = target.getAttribute("data-capsule-remove");
+    if (removeId) {
+      removeCapsule(removeId);
+      return;
+    }
+    const id = target.getAttribute("data-capsule");
     if (id) verifyCapsule(id);
   });
   $("#refresh-accounts").addEventListener("click", () => {
-    loadAccounts().catch((error) => {
-      $("#account-status").hidden = false;
-      $("#account-status").textContent = `${error.code}: ${error.message}`;
-    });
+    loadAccounts().catch(() => {});
   });
+  $("#profile-password-form").addEventListener("submit", changePassword);
   $("#account-create").addEventListener("click", createAccount);
+  $("#account-rows").addEventListener("click", (event) => {
+    if (!event.target || !event.target.getAttribute) return;
+    const action = event.target.getAttribute("data-account-action");
+    const actionName = event.target.getAttribute("data-account-name");
+    if (action && actionName) {
+      accountAction(action, actionName);
+      return;
+    }
+    const name = event.target.getAttribute("data-reset-password");
+    if (name) resetAccount(name);
+  });
   $("#refresh-tokens").addEventListener("click", () => {
-    loadTokens().catch((error) => {
-      $("#token-status").hidden = false;
-      $("#token-status").textContent = `${error.code}: ${error.message}`;
+    if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
+    loadTokens().catch(() => {});
+  });
+  $("#token-issue").addEventListener("click", () => { if (canManageAccounts()) issueToken(); });
+  const copyConfig = $("#token-copy-config");
+  if (copyConfig) copyConfig.addEventListener("click", copyMcpClientConfig);
+  $("#token-show-revoked").addEventListener("change", () => {
+    if (canManageAccounts()) loadTokens().catch(() => {});
+    else syncTokenOwnerGate();
+  });
+  if ($("#lang")) {
+    $("#lang").addEventListener("change", () => {
+      try { localStorage.setItem(LANGUAGE_KEY, $("#lang").value); } catch (_) { /* ignore */ }
+      applyLanguage();
+      renderLocalizedSnapshots();
+      if (typeof refreshCanvasStatus === "function") refreshCanvasStatus();
+      // Dynamic canvas labels built with L() need a re-render to switch back too.
+      if (typeof renderCanvasSavedGraphs === "function") renderCanvasSavedGraphs();
+      if (typeof renderCanvasPalette === "function") renderCanvasPalette();
+      renderCatalog();
+      // Re-render server-derived labels (status overview and root-selector
+      // notes) in the newly selected language; applyLanguage only rewrites
+      // static/chrome dictionary text.
+      if (typeof refreshRootSelectors === "function") refreshRootSelectors();
+      // Status text is cached as an outcome (never as translated strings), so
+      // repaint it immediately with the new language before refreshing.
+      paintStatus(state.statusOutcome);
+      refreshStatus().catch(() => {});
+      // Re-render records that are already in memory immediately in the new
+      // language. Do not start a network refresh here: the receipts/tasks API
+      // can be slow and an extra call would race with the current request.
+      if (typeof b80RenderTaskLists === "function") b80RenderTaskLists();
+      if (typeof b80ReceiptsRender === "function") b80ReceiptsRender();
+      if (state.selected) openCommand(state.selected);
+      if (!$("#page-modules").hidden) loadModules().catch(() => {});
+      if (!$("#page-profile").hidden) {
+        loadProfile().catch(() => {});
+        if (canManageAccounts()) loadTokens().catch(() => {});
+        else syncTokenOwnerGate();
+      }
+      if (!$("#page-accounts").hidden) loadAccounts().catch(() => {});
+    });
+  }
+  $("#refresh-libraries").addEventListener("click", () => {
+    loadLibrariesPage().catch((error) => {
+      $("#library-status").hidden = false;
+      $("#library-status").textContent = `${b80ErrorBrief(error)}`;
     });
   });
-  $("#token-issue").addEventListener("click", issueToken);
-  $("#token-show-revoked").addEventListener("change", loadTokens);
-  $("#token-rows").addEventListener("click", (event) => {
-    const button = event.target && event.target.closest && event.target.closest("button[data-revoke]");
-    if (button) revokeToken(button.getAttribute("data-revoke"));
+  $("#library-browse").addEventListener("click", () => browsePackage("library"));
+  $("#library-picker").addEventListener("change", () => {
+    const picker = $("#library-picker");
+    const file = picker.files && picker.files[0];
+    picker.value = "";
+    handlePickedPackage("library", file);
   });
-  $("#refresh-root").addEventListener("click", refreshRoot);
+  $("#library-install").addEventListener("click", () => installExternalPackage("library"));
+  $("#library-file").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") installExternalPackage("library");
+  });
+  $("#library-rows").addEventListener("click", (event) => {
+    const button = event.target.closest && event.target.closest("button[data-uninstall]");
+    if (button) uninstallLibrary(button.getAttribute("data-uninstall"), button.getAttribute("data-version"), button.getAttribute("data-target") || "local");
+  });
+  applyLanguage();
+  watchLanguageChanges();
+
+
+  if ($("#run-target")) $("#run-target").addEventListener("change", () => { refreshRunCapsules(); refreshRunComputeNodes(); });
+  if ($("#run-capsule")) $("#run-capsule").addEventListener("change", () => refreshRunComputeNodes());
+  if ($("#run-capsule-start")) $("#run-capsule-start").addEventListener("click", () => runCapsule());
+  if ($("#refresh-runs")) $("#refresh-runs").addEventListener("click", () => {
+    loadRootTargets().then(() => loadCapsules()).catch((error) => {
+      $("#run-status").hidden = false;
+      $("#run-status").textContent = `${b80ErrorBrief(error)}`;
+    });
+  });
+
+  $("#token-rows").addEventListener("click", (event) => {
+    if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
+    if (!event.target || !event.target.closest) return;
+    const revoke = event.target.closest("button[data-revoke]");
+    if (revoke) { revokeToken(revoke.getAttribute("data-revoke")); return; }
+    const use = event.target.closest("button[data-use-mcp]");
+    if (use) configureMcpService(use.getAttribute("data-use-mcp"));
+  });
+  if ($("#mcp-service-disable")) $("#mcp-service-disable").addEventListener("click", disableMcpService);
+  // refreshRoot is replaced later by installReadableRootStatus; resolve it at click time.
+  $("#refresh-root").addEventListener("click", () => {
+    Promise.resolve(refreshRoot()).catch((error) => {
+      const status = $("#root-status");
+      if (status) {
+        status.hidden = false;
+        status.textContent = `${b80ErrorBrief(error)}`;
+      }
+    });
+  });
   $("#root-audit").addEventListener("click", loadRootAudit);
   $("#refresh-slots").addEventListener("click", () => {
-    loadSlots().catch((error) => {
+    loadSlotsPage().catch((error) => {
       $("#slot-status").hidden = false;
-      $("#slot-status").textContent = `${error.code}: ${error.message}`;
+      $("#slot-status").textContent = `${b80ErrorBrief(error)}`;
     });
   });
-  $("#slot-build").addEventListener("click", buildSlot);
+  $("#slot-browse").addEventListener("click", () => browsePackage("slot"));
+  $("#slot-picker").addEventListener("change", () => {
+    const picker = $("#slot-picker");
+    const file = picker.files && picker.files[0];
+    picker.value = "";
+    handlePickedPackage("slot", file);
+  });
+  $("#slot-install").addEventListener("click", () => installExternalPackage("slot"));
+  $("#slot-file").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") installExternalPackage("slot");
+  });
+  if (window.chrome && window.chrome.webview && typeof window.chrome.webview.addEventListener === "function") {
+    window.chrome.webview.addEventListener("message", (event) => {
+      let data = event.data;
+      if (typeof data === "string") {
+        try { data = JSON.parse(data); } catch (_) { return; }
+      }
+      if (data && data.action === "picked-package") applyPickedPackage(data.kind, data.path);
+    });
+  }
   $("#slot-rows").addEventListener("click", (event) => {
     const button = event.target && event.target.closest && event.target.closest("button[data-uninstall]");
     if (!button) return;
-    uninstallSlot(button.getAttribute("data-uninstall"), button.getAttribute("data-version"));
+    uninstallSlot(button.getAttribute("data-uninstall"), button.getAttribute("data-version"), button.getAttribute("data-target") || "local");
   });
   $("#refresh-plans").addEventListener("click", () => {
     loadPlans().catch((error) => {
       $("#plan-status").hidden = false;
-      $("#plan-status").textContent = `${error.code}: ${error.message}`;
+      $("#plan-status").textContent = `${b80ErrorBrief(error)}`;
     });
   });
   $("#plan-rows").addEventListener("click", (event) => {
@@ -938,32 +4465,118 @@ function bind() {
   $("#refresh-operators").addEventListener("click", () => {
     loadLibraries().catch((error) => {
       $("#operator-status").hidden = false;
-      $("#operator-status").textContent = `${error.code}: ${error.message}`;
+      $("#operator-status").textContent = `${b80ErrorBrief(error)}`;
     });
   });
   $("#operator-library").addEventListener("change", () => {
+    $("#operator-search").value = "";
+    operatorPage = 0;
     loadOperators().catch((error) => {
       $("#operator-status").hidden = false;
-      $("#operator-status").textContent = `${error.code}: ${error.message}`;
+      $("#operator-status").textContent = `${b80ErrorBrief(error)}`;
     });
   });
+  $("#operator-search").addEventListener("input", () => { operatorPage = 0; renderOperatorList(); });
+  $("#operator-prev").addEventListener("click", () => { if (operatorPage > 0) { operatorPage -= 1; renderOperatorList(); } });
+  $("#operator-next").addEventListener("click", () => { operatorPage += 1; renderOperatorList(); });
   $("#operator-list").addEventListener("click", (event) => {
     const row = event.target.closest("li[data-operator]");
     if (row) showOperator(row.dataset.library, row.dataset.operator);
   });
-  $("#refresh-graphs").addEventListener("click", () => {
-    loadGraphs().catch((error) => {
-      $("#graph-result").hidden = false;
-      $("#graph-result").textContent = `${error.code}: ${error.message}`;
-    });
-  });
-  $("#graph-select").addEventListener("change", () => openGraph($("#graph-select").value));
-  $("#save-graph").addEventListener("click", saveGraph);
   $("#build-capsule").addEventListener("click", buildCapsule);
-  $("#clear-graph").addEventListener("click", () => {
-    $("#graph-document").value = "";
-    $("#graph-result").hidden = true;
-    state.graphSelected = null;
+  $("#canvas-search").addEventListener("input", (event) => {
+    canvasState.filter = event.target.value;
+    renderCanvasPalette();
+  });
+  $("#canvas").addEventListener("dragover", (event) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  });
+  $("#canvas").addEventListener("drop", (event) => {
+    event.preventDefault();
+    const operator = event.dataTransfer.getData("text/operator");
+    const library = event.dataTransfer.getData("text/library");
+    if (!operator) return;
+    const metrics = canvasViewportMetrics();
+    if (!metrics) return;
+    const view = canvasState.view;
+    const x = ((event.clientX - metrics.left) / metrics.scaleX - view.x) / view.zoom - 116;
+    const y = ((event.clientY - metrics.top) / metrics.scaleY - view.y) / view.zoom - 64;
+    canvasAddNode(operator, library, { x: Math.max(0, x), y: Math.max(0, y) })
+      .catch((error) => canvasStatus(`${b80ErrorBrief(error)}`));
+  });
+  $("#canvas-undo").addEventListener("click", canvasUndo);
+  $("#canvas-redo").addEventListener("click", canvasRedo);
+  $("#canvas-autolayout").addEventListener("click", canvasAutoLayout);
+  $("#canvas-zoom-in").addEventListener("click", () => canvasZoomAround(1.15));
+  $("#canvas-zoom-out").addEventListener("click", () => canvasZoomAround(1 / 1.15));
+  $("#canvas-zoom-fit").addEventListener("click", canvasFitView);
+  $("#canvas-empty-add").addEventListener("click", () => {
+    $("#canvas-search").focus();
+    canvasStatus("从左侧选择算子并拖入画布", "Choose an operator from the left palette and drag it onto the canvas.");
+  });
+  $("#canvas").addEventListener("wheel", (event) => {
+    event.preventDefault();
+    canvasZoomAround(event.deltaY < 0 ? 1.1 : 1 / 1.1, event.clientX, event.clientY);
+  }, { passive: false });
+  $("#canvas").addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    if (event.target.closest(".workflow-node, button, input, select, textarea, .canvas-empty, .zoom-controls")) return;
+    event.preventDefault();
+    const metrics = canvasViewportMetrics();
+    canvasState.pan = {
+      sx: event.clientX, sy: event.clientY, x: canvasState.view.x, y: canvasState.view.y,
+      scaleX: metrics ? metrics.scaleX : 1, scaleY: metrics ? metrics.scaleY : 1,
+    };
+    $("#canvas").classList.add("is-panning");
+  });
+  $("#canvas").addEventListener("dblclick", (event) => {
+    if (event.target.closest(".workflow-node, button, input, select, textarea")) return;
+    canvasFitView();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    if (event.key === "z" || event.key === "Z") {
+      event.preventDefault();
+      if (event.shiftKey) canvasRedo(); else canvasUndo();
+    } else if (event.key === "y" || event.key === "Y") {
+      event.preventDefault();
+      canvasRedo();
+    }
+  });
+  $("#canvas-save").addEventListener("click", () => saveCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`)));
+  $("#canvas-open").addEventListener("click", () => openCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`)));
+  $("#canvas-clear").addEventListener("click", canvasClear);
+  document.addEventListener("mousemove", (event) => {
+    const pan = canvasState.pan;
+    if (pan) {
+      canvasState.view.x = pan.x + (event.clientX - pan.sx) / (pan.scaleX || 1);
+      canvasState.view.y = pan.y + (event.clientY - pan.sy) / (pan.scaleY || 1);
+      const viewport = $("#canvas-viewport");
+      if (viewport) viewport.style.transform = `translate(${canvasState.view.x}px, ${canvasState.view.y}px) scale(${canvasState.view.zoom})`;
+      return;
+    }
+    const drag = canvasState.drag;
+    if (!drag) return;
+    const node = canvasState.nodes.find((row) => row.key === drag.key);
+    if (!node) return;
+    node.x = Math.max(0, drag.ox + (event.clientX - drag.sx) / (canvasState.view.zoom * (drag.scaleX || 1)));
+    node.y = Math.max(0, drag.oy + (event.clientY - drag.sy) / (canvasState.view.zoom * (drag.scaleY || 1)));
+    drag.moved = true;
+    const holder = document.querySelector(`#canvas-nodes .workflow-node[data-node="${drag.key}"]`);
+    if (holder) {
+      holder.style.left = `${node.x}px`;
+      holder.style.top = `${node.y}px`;
+    }
+    renderCanvas();
+  });
+  document.addEventListener("mouseup", () => {
+    if (canvasState.pan) {
+      canvasState.pan = null;
+      const canvas = $("#canvas");
+      if (canvas) canvas.classList.remove("is-panning");
+    }
+    canvasState.drag = null;
   });
   $("#receipt-rows").addEventListener("click", (event) => {
     const row = event.target.closest("tr[data-id]");
@@ -971,9 +4584,26 @@ function bind() {
   });
 }
 
+
+
+
 async function main() {
+  applyTheme();
   bind();
   if (state.token) {
+    const epoch = state.sessionEpoch;
+    let profile = null;
+    try {
+      profile = await runQuery("auth.profile");
+    } catch (_) { /* enterApp surfaces expired sessions */ }
+    // The boot profile lookup is session-scoped as well: a logout/login that
+    // lands while it is in flight must not let the old account claim the new UI.
+    if (epoch !== state.sessionEpoch) return;
+    if (profile && profile.username) {
+      state.account = { username: profile.username, role: profile.role || "" };
+      syncAccountOwnerGate();
+      syncTokenOwnerGate();
+    }
     await enterApp();
     return;
   }
@@ -982,5 +4612,2414 @@ async function main() {
 
 main().catch((error) => {
   $("#fatal").hidden = false;
-  $("#fatal").textContent = `shell failed: ${error.message}`;
+  $("#fatal").textContent = `界面脚本出错：${error.message}`;
 });
+
+
+// -- fetched asset files (fetch-status / verify-assets, read only) ----------
+function fetchDestArg() {
+  const dest = $("#fetch-dest").value.trim();
+  return dest ? { dest } : {};
+}
+
+async function loadFetchStatus() {
+  const out = $("#fetch-result");
+  const summary = $("#fetch-summary");
+  summary.hidden = false;
+  summary.textContent = L("正在读取下载状态…", "reading fetch state…");
+  let result;
+  try {
+    result = await runQuery("library-installer.fetch-status", fetchDestArg());
+  } catch (error) {
+    summary.textContent = L("读取下载状态失败：", "fetch status failed: ") + `${b80ErrorBrief(error)}`;
+    out.hidden = true;
+    return;
+  }
+  const tail = result.remaining_bytes != null
+    ? L(`, 剩余 ${result.remaining_bytes} 字节`, `, ${result.remaining_bytes} bytes remaining`) : "";
+  summary.textContent = L(
+    `${result.files_done || 0}/${result.files_expected || 0} 个文件完成，` +
+    `${result.files_partial || 0} 个部分，${result.files_failed || 0} 个失败，` +
+    `已落盘 ${result.bytes_done || 0} 字节`,
+    `${result.files_done || 0}/${result.files_expected || 0} files done, ` +
+    `${result.files_partial || 0} partial, ${result.files_failed || 0} failed, ` +
+    `${result.bytes_done || 0} bytes on disk`) + tail;
+  out.hidden = false;
+  out.textContent = JSON.stringify(result, null, 2);
+}
+
+async function verifyFetchedAssets() {
+  const out = $("#fetch-result");
+  const summary = $("#fetch-summary");
+  summary.hidden = false;
+  summary.textContent = L("正在校验已下载文件…", "checking fetched files…");
+  const args = Object.assign({ "digest-limit": 8 }, fetchDestArg());
+  let result;
+  try {
+    result = await runQuery("library-installer.verify-assets", args);
+  } catch (error) {
+    summary.textContent = L("校验失败：", "verify failed: ") + `${b80ErrorBrief(error)}`;
+    out.hidden = true;
+    return;
+  }
+  const counts = result.counts || {};
+  summary.textContent = L(
+    `${counts.ok || 0} 个通过，${counts.missing || 0} 个缺失，` +
+    `${counts.size_mismatch || 0} 个大小不符，${counts.digest_mismatch || 0} 个摘要不符`,
+    `${counts.ok || 0} ok, ${counts.missing || 0} missing, ` +
+    `${counts.size_mismatch || 0} size mismatch, ${counts.digest_mismatch || 0} digest mismatch`);
+  out.hidden = false;
+  out.textContent = JSON.stringify(result, null, 2);
+}
+
+
+// -- build80: assets page — full dependency list, editable resources, target-aware file manager --
+const ASSET_SOURCE_LABELS = { https: "HTTPS 下载", http: "HTTP 下载", rsync: "rsync 下载", scp: "SCP 下载", git: "Git 仓库", local: "本地路径" };
+const ASSET_KIND_LABELS = { resource: "资源", file: "文件", directory: "文件夹", interpreter: "解释器", "dependency-set": "依赖集" };
+const ASSET_LOCAL_MODE_LABELS = { link: "链接（直接使用目标根已有文件）", hardlink: "硬链接", copy: "复制到工作区" };
+
+function assetEsc(value) { return esc(value == null ? "" : String(value)); }
+function assetTargetLabel(target) {
+  if (!target || target === "local") return L("本根", "This root");
+  const row = (state.rootTargets || []).find((item) => String(item.target || "") === String(target));
+  return row ? (row.label || row.target || String(target)) : String(target);
+}
+function targetRootRow(target) {
+  const wanted = String(target || "local");
+  return (state.rootTargets || []).find((row) => String(row.target || (row.local ? "local" : "")) === wanted) || null;
+}
+function targetRootCanAdmin(target) {
+  const wanted = target || "local";
+  const row = targetRootRow(wanted);
+  if (row) {
+    if (row.admin === true) return true;
+    // Local root admin status comes from the signed-in local account. A
+    // local-root admin does NOT become an administrator of a remote root.
+    if (row.local) return Boolean(state.account && ["owner", "admin"].includes(state.account.role));
+    return false;
+  }
+  if (!target || target === "local") return Boolean(state.account && ["owner", "admin"].includes(state.account.role));
+  return false;
+}
+function targetAdminDenialText(target) {
+  const label = assetTargetLabel(target || "local");
+  return `只有${label}的所有者（owner）或管理员（admin）可以下令补全/部署资产；当前账户在${label}上没有管理员身份。本根的管理员身份不会延伸到其他根。`;
+}
+function assetPlanOwnerName(plan) {
+  if (!plan || typeof plan !== "object") return "";
+  if (typeof plan.owner === "string" && plan.owner) return plan.owner;
+  const createdBy = plan.created_by;
+  if (createdBy && typeof createdBy === "object") return String(createdBy.username || createdBy.account || createdBy.name || "");
+  if (typeof createdBy === "string") return createdBy;
+  return "";
+}
+function assetPlanRowCanManage(plan, target) {
+  if (!plan || typeof plan !== "object") return false;
+  if (typeof plan.can_manage === "boolean") return plan.can_manage;
+  if (typeof plan.can_edit === "boolean") return plan.can_edit;
+  // Defensive fallback only when the server omitted the capability field.
+  const owner = assetPlanOwnerName(plan);
+  const row = targetRootRow(target || "local");
+  if (!row || row.local) {
+    if (state.account && ["owner", "admin"].includes(state.account.role)) return true;
+    return Boolean(owner && state.account && owner === state.account.username);
+  }
+  if (row.admin === true) return true;
+  return Boolean(owner && row.account && owner === String(row.account));
+}
+function assetPlanCompletenessBits(plan) {
+  if (!plan || typeof plan.complete !== "boolean") return null;
+  const entries = typeof plan.entry_count === "number" ? plan.entry_count : null;
+  const unresolved = typeof plan.unresolved_count === "number" ? plan.unresolved_count : null;
+  if (plan.complete) return { ok: true, text: `清单完整${entries !== null ? ` · ${entries} 条` : ""}` };
+  return { ok: false, text: `清单未完整 · 未解析 ${unresolved !== null ? unresolved : "?"} 项${entries !== null ? ` / 共 ${entries} 条` : ""}` };
+}
+function assetErrorText(error) {
+  const code = String((error && error.code) || "");
+  const known = {
+    cancelled: "已取消操作",
+    forbidden: "当前账户没有此操作的权限",
+    permission_denied: "当前账户没有此操作的权限",
+    unauthorized: "登录已失效，请重新登录",
+    unauthorised: "登录已失效，请重新登录",
+    ticket_required: "需要管理员确认",
+    plan_not_found: "未找到资产计划",
+    asset_plan_invalid: "资产计划校验未通过",
+    invalid_plan: "资产计划校验未通过",
+    invalid_request: "请求参数不完整",
+    not_found: "未找到目标资源",
+  };
+  const prefix = known[code] || "操作未完成";
+  const message = (error && error.message) ? String(error.message) : "";
+  if (!message || message === prefix) return prefix;
+  return `${prefix}：${message}`;
+}
+function assetBytes(value) {
+  const n = Number(value);
+  if (!isFinite(n) || n < 0) return "—";
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return `${v.toFixed(v >= 10 ? 1 : 2)} ${units[i]}`;
+}
+function assetKindLabel(kind) {
+  const key = String(kind || "");
+  return ASSET_KIND_LABELS[key] || (key || "资源");
+}
+function assetShortSha(value) {
+  const text = String(value || "");
+  return text.length > 16 ? `${text.slice(0, 16)}…` : text;
+}
+
+function resetAssetPlan() {
+  state.assetPlan = null;
+}
+
+function selectedAssetOperators() {
+  return Array.from(document.querySelectorAll("#asset-operators input[data-asset-operator]:checked")).map((box) => box.value);
+}
+
+function renderAssetOperatorCount() {
+  const boxes = Array.from(document.querySelectorAll("#asset-operators input[data-asset-operator]"));
+  const picked = boxes.filter((box) => box.checked).length;
+  const visible = boxes.filter((box) => {
+    const label = box.closest("label[data-operator-entry]");
+    return label && !label.hidden;
+  }).length;
+  const count = $("#asset-operator-count");
+  if (count) {
+    count.textContent = boxes.length
+      ? L(`已选择 ${picked} / ${boxes.length} 个算子${visible < boxes.length ? ` · 筛选显示 ${visible} 个` : ""}`, `${picked} / ${boxes.length} operators selected${visible < boxes.length ? ` · ${visible} match the filter` : ""}`)
+      : L("没有可选的算子。", "No operators available.");
+  }
+  const toggle = $("#asset-operators-toggle");
+  if (toggle) {
+    toggle.textContent = state.assetOperatorsCollapsed ? "展开清单" : "折叠清单";
+    toggle.setAttribute("aria-expanded", state.assetOperatorsCollapsed ? "false" : "true");
+    toggle.disabled = boxes.length === 0;
+  }
+  const host = $("#asset-operators");
+  if (host) host.hidden = Boolean(state.assetOperatorsCollapsed);
+}
+
+function filterAssetOperators() {
+  const input = $("#asset-operator-filter");
+  const term = String((input && input.value) || "").trim().toLowerCase();
+  for (const label of document.querySelectorAll("#asset-operators label[data-operator-entry]")) {
+    label.hidden = Boolean(term) && !String(label.dataset.operatorEntry || "").includes(term);
+  }
+  renderAssetOperatorCount();
+}
+
+async function loadAssetPlanOperators() {
+  const select = $("#asset-plan-library");
+  const host = $("#asset-operators");
+  if (!select || !host) return;
+  const library = select.value || "";
+  state.assetOperatorLibrary = library;
+  state.assetOperators = [];
+  if (!library) {
+    host.innerHTML = `<p class="asset-empty small">${esc(L("本根还没有已安装的算子库。请先到“算子库”页安装，再回来提取。", "No operator library is installed on this root yet. Install one on the Libraries page, then come back to extract."))}</p>`;
+    host.hidden = false;
+    renderAssetOperatorCount();
+    return;
+  }
+  host.hidden = false;
+  host.innerHTML = `<p class="asset-empty small">${esc(L("正在读取该算子库的算子清单…", "Loading operators for this library…"))}</p>`;
+  renderAssetOperatorCount();
+  try {
+    const result = await runQuery("operator.list", { library });
+    const operators = result.operators || [];
+    state.assetOperators = operators;
+    if (!operators.length) {
+      host.innerHTML = `<p class="asset-empty small">${esc(L("该算子库没有可选算子。", "This operator library has no available operators."))}</p>`;
+      renderAssetOperatorCount();
+      return;
+    }
+    host.innerHTML = operators.map((op) => {
+      const id = op.id || "";
+      const title = op.title || "";
+      const haystack = `${id} ${title} ${op.category || ""}`.toLowerCase();
+      return `<label class="asset-operator-row" data-operator-entry="${esc(haystack)}"><input type="checkbox" data-asset-operator value="${esc(id)}"><span class="asset-operator-id">${esc(id)}</span>${title ? `<span class="asset-operator-title">${esc(title)}</span>` : ""}</label>`;
+    }).join("");
+    state.assetOperatorsCollapsed = false;
+    const toggle = $("#asset-operators-toggle");
+    if (toggle) toggle.disabled = false;
+    filterAssetOperators();
+  } catch (error) {
+    state.assetOperators = [];
+    host.innerHTML = `<p class="asset-empty small error">无法读取算子清单：${esc(assetErrorText(error))}</p>`;
+    renderAssetOperatorCount();
+  }
+}
+
+async function loadAssets() {
+  const status = $("#asset-status");
+  if (status) { status.hidden = true; status.textContent = ""; status.classList.remove("error"); }
+  let libraries = [];
+  let libraryError = null;
+  try {
+    const document = await runQuery("library-installer.list");
+    libraries = document.libraries || [];
+  } catch (error) { libraryError = error; }
+  state.assetLibraries = libraries;
+  const librarySelect = $("#asset-plan-library");
+  const previousLibrary = librarySelect ? librarySelect.value : "";
+  const names = Array.from(new Set(libraries.map((row) => row.name).filter(Boolean)));
+  if (librarySelect) {
+    if (!names.length) {
+      librarySelect.innerHTML = `<option value="">${esc(L("没有已安装的算子库", "No library installed"))}</option>`;
+    } else {
+      librarySelect.innerHTML = names.map((name) => {
+        const rows = libraries.filter((row) => row.name === name);
+        const versions = Array.from(new Set(rows.map((row) => row.version).filter(Boolean))).join(" / ");
+        return `<option value="${esc(name)}">${esc(name)}${versions ? ` · ${esc(versions)}` : ""}</option>`;
+      }).join("");
+      if (names.includes(previousLibrary)) librarySelect.value = previousLibrary;
+    }
+  }
+  const installed = $("#asset-dependencies");
+  if (installed) {
+    if (libraryError) {
+      installed.innerHTML = `<span class="asset-installed-error">${esc(L("无法读取本根已安装依赖", "Could not read libraries installed on this root"))}：${esc(assetErrorText(libraryError))}</span>`;
+    } else if (libraries.length) {
+      installed.innerHTML = `<span class="asset-installed-label">${esc(L("本根已安装", "Installed on this root"))}</span>${libraries.map((row) => `<span class="asset-installed-chip"><strong>${esc(row.name || "")}</strong><span>${esc(row.version || "")}</span></span>`).join("")}`;
+    } else {
+      installed.innerHTML = `<span class="asset-installed-label">${esc(L("本根已安装", "Installed on this root"))}</span><span class="muted small">${esc(L("尚未安装算子库", "No operator library installed yet"))}</span>`;
+    }
+  }
+  const capsuleSelect = $("#asset-plan-capsule");
+  let capsules = [];
+  let capsuleError = null;
+  try {
+    const document = await runQuery("capsule.list");
+    capsules = document.capsules || [];
+    state.capsules = capsules;
+  } catch (error) { capsuleError = error; }
+  if (capsuleSelect) {
+    if (capsuleError) capsuleSelect.innerHTML = `<option value="">${esc(L("无法读取本根胶囊", "Could not read local capsules"))}</option>`;
+    else if (!capsules.length) capsuleSelect.innerHTML = `<option value="">${esc(L("没有可用的本根胶囊", "No local capsules available"))}</option>`;
+    else capsuleSelect.innerHTML = capsules.map((row) => {
+      const id = row.capsule_id || row.id || "";
+      const steps = Number(row.step_count || 0);
+      return `<option value="${esc(id)}">${esc(id)} · ${steps} ${esc(L("步", "steps"))}</option>`;
+    }).join("");
+  }
+  if (libraryError) assetStatus(`读取本根算子库失败：${assetErrorText(libraryError)}，请稍后刷新或检查权限。`, true);
+  else if (capsuleError) assetStatus(`读取本根胶囊失败：${assetErrorText(capsuleError)}，请稍后刷新。`, true);
+  resetAssetPlan();
+  if (names.length) await loadAssetPlanOperators();
+  else {
+    state.assetOperators = [];
+    const host = $("#asset-operators");
+    if (host) { host.hidden = false; host.innerHTML = `<p class="asset-empty small">${esc(L("本根还没有安装算子库。请先到“算子库”页安装，再回来提取。", "No operator library is installed on this root yet. Install one on the Libraries page, then come back to extract."))}</p>`; }
+    renderAssetOperatorCount();
+  }
+  await loadSavedAssetPlans();
+}
+
+function assetOutcomeError(outcome, fallbackCode, fallbackMessage) {
+  if (outcome && outcome.error) return outcome.error;
+  return { code: fallbackCode, message: fallbackMessage };
+}
+
+async function resolveLibraryAssetPlan() {
+  const button = $("#asset-resolve-library");
+  const output = $("#asset-result");
+  const librarySelect = $("#asset-plan-library");
+  const library = librarySelect ? librarySelect.value : "";
+  const selected = selectedAssetOperators();
+  if (!library) { assetStatus("请先选择要提取的已安装算子库。", true); return; }
+  if (!selected.length) { assetStatus("请至少勾选一个算子；可先筛选，再点击“筛选结果全选”。", true); return; }
+  resetAssetPlan();
+  if (output) output.hidden = true;
+  assetStatus(`正在从本根算子库 ${library} 提取 ${selected.length} 个算子的资产计划，请稍候…`);
+  const label = button ? button.textContent : "";
+  if (button) { button.disabled = true; button.textContent = "正在提取…"; }
+  try {
+    const outcome = await executeCommand("asset.resolve", { library, operators: selected.join(","), save: true });
+    const result = (outcome && outcome.result) || {};
+    if (!outcome || !outcome.ok || !result.plan_path) {
+      const error = assetOutcomeError(outcome, "asset_resolve_failed", "提取未返回计划文件");
+      assetStatus(`提取失败：${assetErrorText(error)}`, true);
+      if (output) { output.hidden = false; output.textContent = pretty(outcome); }
+      return;
+    }
+    if (output) { output.hidden = false; output.textContent = pretty(outcome); }
+    const plan = result.plan || {};
+    state.assetPlan = { path: result.plan_path, plan };
+    const planId = plan.plan_id || result.plan_id || "";
+    await loadSavedAssetPlans().catch(() => {});
+    assetStatus(`已从本根算子库提取并保存资产计划 ${planId}（${(plan.entries || []).length} 条资源）。` + (targetRootCanAdmin("local")
+      ? "可在下方编辑器中检查资源并点击“保存并部署”，或在上方计划列表操作。"
+      : "当前账户在本根没有管理员身份，不能下令补全/部署；计划已保存，可由本根管理员在同一列表打开并部署。"));
+    await openAssetPlanEditor(plan).catch(() => {});
+  } catch (error) {
+    assetStatus(`提取失败：${assetErrorText(error)}`, true);
+  } finally {
+    if (button) { button.disabled = false; button.textContent = label; }
+  }
+}
+
+async function resolveCapsuleAssetPlan() {
+  const button = $("#asset-resolve-capsule");
+  const output = $("#asset-result");
+  const capsuleSelect = $("#asset-plan-capsule");
+  const capsule = capsuleSelect ? capsuleSelect.value : "";
+  if (!capsule) { assetStatus("请先选择本根胶囊。", true); return; }
+  resetAssetPlan();
+  if (output) output.hidden = true;
+  assetStatus(`正在从本根胶囊 ${capsule} 提取资产计划…`);
+  const label = button ? button.textContent : "";
+  if (button) { button.disabled = true; button.textContent = "正在提取…"; }
+  try {
+    const outcome = await executeCommand("asset.resolve", { capsule, save: true });
+    const result = (outcome && outcome.result) || {};
+    if (!outcome || !outcome.ok || !result.plan_path) {
+      const error = assetOutcomeError(outcome, "asset_resolve_failed", "提取未返回计划文件");
+      assetStatus(`提取失败：${assetErrorText(error)}`, true);
+      if (output) { output.hidden = false; output.textContent = pretty(outcome); }
+      return;
+    }
+    if (output) { output.hidden = false; output.textContent = pretty(outcome); }
+    const plan = result.plan || {};
+    state.assetPlan = { path: result.plan_path, plan };
+    const planId = plan.plan_id || result.plan_id || "";
+    await loadSavedAssetPlans().catch(() => {});
+    assetStatus(`已从本根胶囊提取并保存资产计划 ${planId}（${(plan.entries || []).length} 条资源）。` + (targetRootCanAdmin("local")
+      ? "可在下方编辑器中检查资源并点击“保存并部署”，或在上方计划列表操作。"
+      : "当前账户在本根没有管理员身份，不能下令补全/部署；计划已保存，可由本根管理员在同一列表打开并部署。"));
+    await openAssetPlanEditor(plan).catch(() => {});
+  } catch (error) {
+    assetStatus(`提取失败：${assetErrorText(error)}`, true);
+  } finally {
+    if (button) { button.disabled = false; button.textContent = label; }
+  }
+}
+
+async function submitAssetDeploy(planPath, feedback) {
+  if (!targetRootCanAdmin("local")) { feedback(targetAdminDenialText("local"), true); return null; }
+  try {
+    feedback("正在提交本根部署任务…");
+    const outcome = await taskWithTicket("library-installer.deploy-assets", { plan: planPath });
+    if (outcome && outcome.ok) {
+      const task = outcome.task || {};
+      feedback(`已提交本根部署任务 ${task.task_id || ""}。请前往“回执”页查看实时进度。`);
+      await refreshReceipts().catch(() => {});
+      return outcome;
+    }
+    const error = (outcome && outcome.error) || { code: "deploy_failed", message: "服务未返回任务信息" };
+    feedback(`部署任务未提交：${assetErrorText(error)}`, true);
+    return outcome;
+  } catch (error) {
+    feedback(`部署任务未提交：${assetErrorText(error)}`, true);
+    return null;
+  }
+}
+
+/* build80 — API rows are the persisted plan plus non-persistent decorations
+ * (owner / can_manage / manifest completeness). The plan digest covers every
+ * other top-level key, so strip those decorations before saving or deploying;
+ * never write them back into the plan document itself. */
+function assetPlanOutboundPayload(plan) {
+  const copy = JSON.parse(JSON.stringify(plan));
+  for (const key of ["owner", "can_manage", "complete", "entry_count", "unresolved_count", "can_edit", "can_deploy", "can_delete", "editable"]) delete copy[key];
+  return copy;
+}
+
+async function deployPlanDocument(plan, feedback) {
+  if (!targetRootCanAdmin("local")) { feedback(targetAdminDenialText("local"), true); return null; }
+  feedback("正在准备部署材料…");
+  try {
+    const material = await api("/api/plans", { method: "POST", body: JSON.stringify({ document: assetPlanOutboundPayload(plan) }) });
+    if (material && material.ok === false) {
+      const error = material.error || { code: "plan_upload_failed", message: "服务未返回部署材料路径" };
+      throw Object.assign(new Error(error.message || String(error)), { code: error.code || "plan_upload_failed" });
+    }
+    if (!material || !material.path) throw Object.assign(new Error("服务未返回部署材料路径"), { code: "plan_upload_failed" });
+    return await submitAssetDeploy(material.path, feedback);
+  } catch (error) {
+    feedback(`部署未提交：${assetErrorText(error)}`, true);
+    return null;
+  }
+}
+
+function assetSavedTarget() {
+  return "local";
+}
+function assetSavedStatus(text, error) {
+  const el = $("#asset-saved-status");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("error", Boolean(error));
+  el.classList.toggle("success", Boolean(text) && !error);
+}
+function assetPlanStatus(text, error) {
+  const el = $("#asset-plan-edit-status");
+  if (!el) return;
+  if (!text) { el.hidden = true; el.textContent = ""; el.classList.remove("error"); return; }
+  el.hidden = false;
+  el.classList.toggle("error", Boolean(error));
+  el.textContent = text;
+}
+function assetPlanIsLibrary(plan) {
+  return Boolean(plan && (plan.operators || plan.environments || plan.source) && !plan.requirements_sha256 && !plan.capsule_id);
+}
+function assetPlanLibraryName(plan) {
+  if (!plan) return "";
+  const source = plan.source || {};
+  if (source.library || source.name) return String(source.library || source.name);
+  const origin = plan.origin || {};
+  if (origin.name) return String(origin.name);
+  if (origin.library) return String(origin.library);
+  const keys = Object.keys(plan.operators || {});
+  const dotted = keys.find((key) => String(key).includes("."));
+  if (dotted) return String(dotted).split(".")[0];
+  const first = keys[0];
+  if (first) {
+    const lib = (state.assetLibraries || []).find((row) => Array.isArray(row.operators) && row.operators.includes(first));
+    if (lib && lib.name) return String(lib.name);
+  }
+  return "";
+}
+
+function assetDepsSummary(plan) {
+  if (!plan) return "";
+  if (assetPlanIsLibrary(plan)) return `${Object.keys(plan.operators || {}).length} 条算子依赖`;
+  if (plan.capsule_id) return "个人胶囊解析计划";
+  return "资产计划";
+}
+
+function buildAssetDepRows(plan, opMap, libName) {
+  const operators = plan.operators || {};
+  const environments = plan.environments || {};
+  const originVersion = (plan.origin && (plan.origin.library_version || plan.origin.version)) || "";
+  const libRow = (state.assetLibraries || []).find((row) => row.name === libName);
+  const fallbackVersion = originVersion || (libRow && libRow.version) || "";
+  const keys = Object.keys(operators).sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase()));
+  return keys.map((key, index) => {
+    const shortKey = String(key).split(".").pop();
+    const op = (opMap && (opMap.get(key) || opMap.get(shortKey))) || {};
+    const fullName = op.id || (libName && !String(key).includes(".") ? `${libName}.${key}` : String(key));
+    const libVersion = op.library_version || fallbackVersion || "未标注版本";
+    const lib = libName || op.library || "算子库";
+    let envKey = null;
+    if (Object.prototype.hasOwnProperty.call(environments, key)) envKey = key;
+    else if (Object.prototype.hasOwnProperty.call(environments, shortKey)) envKey = shortKey;
+    const env = envKey ? environments[envKey] : null;
+    return {
+      index,
+      key,
+      shortKey,
+      fullName,
+      title: op.title || "",
+      versionLabel: `${lib} ${libVersion}`,
+      versionKey: `${lib} ${libVersion}`,
+      requirements: Array.isArray(env && env.requirements) ? env.requirements.slice() : [],
+      hasEnvironment: Boolean(env && typeof env === "object"),
+      envKey,
+      envPython: (env && env.python) || "",
+      envName: (env && env.name) || "",
+      selector: operators[key],
+    };
+  });
+}
+
+async function prepareAssetDepRows() {
+  const plan = state.editingAssetPlan;
+  if (!plan || !state.editingAssetPlanIsLibrary) { state.assetDepRows = []; return; }
+  const libName = assetPlanLibraryName(plan);
+  const opMap = new Map();
+  if (libName) {
+    try {
+      const document = await runQuery("operator.list", { library: libName });
+      for (const op of document.operators || []) {
+        if (op.id) {
+          opMap.set(op.id, op);
+          const short = String(op.id).split(".").pop();
+          if (short) opMap.set(short, op);
+        }
+      }
+    } catch (_) { /* 元数据读取失败时仍按计划中的完整名称与版本展示 */ }
+  }
+  state.assetDepRows = buildAssetDepRows(plan, opMap, libName);
+}
+
+function renderAssetDependencies() {
+  const plan = state.editingAssetPlan;
+  if (!plan) return;
+  const count = $("#asset-deps-count");
+  const meta = $("#asset-deps-meta");
+  const filter = $("#asset-dep-filter");
+  const versionFilter = $("#asset-dep-version-filter");
+  const toggle = $("#asset-deps-toggle");
+  const list = $("#asset-deps-list");
+  const empty = $("#asset-deps-empty");
+  const foot = $("#asset-deps-foot");
+  const editor = $("#asset-dep-editor");
+  if (!count || !meta || !filter || !versionFilter || !toggle || !list || !empty || !foot) return;
+  if (!state.editingAssetPlanIsLibrary) {
+    count.textContent = "0 条";
+    meta.textContent = "胶囊个人计划不记录算子依赖";
+    filter.disabled = true;
+    filter.value = "";
+    versionFilter.disabled = true;
+    versionFilter.innerHTML = '<option value="">全部版本</option>';
+    toggle.disabled = true;
+    toggle.textContent = "没有依赖条目";
+    toggle.setAttribute("aria-expanded", "false");
+    list.innerHTML = "";
+    list.hidden = true;
+    empty.hidden = false;
+    empty.textContent = "该胶囊解析计划只保存实体资源条目，没有算子依赖记录；依赖由目标根在执行时解析。";
+    foot.textContent = "";
+    if (editor) editor.hidden = true;
+    return;
+  }
+  const rows = state.assetDepRows || [];
+  filter.disabled = false;
+  versionFilter.disabled = false;
+  toggle.disabled = rows.length === 0;
+  const versions = Array.from(new Set(rows.map((row) => row.versionKey))).sort();
+  versionFilter.innerHTML = '<option value="">全部版本</option>' + versions.map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
+  if (versions.includes(state.assetDepVersion)) versionFilter.value = state.assetDepVersion;
+  else { state.assetDepVersion = ""; versionFilter.value = ""; }
+  if (document.activeElement !== filter) filter.value = state.assetDepQuery || "";
+  const query = String(state.assetDepQuery || "").trim().toLowerCase();
+  const filtered = rows.filter((row) => {
+    if (state.assetDepVersion && row.versionKey !== state.assetDepVersion) return false;
+    if (!query) return true;
+    return `${row.fullName} ${row.shortKey} ${row.title} ${row.versionLabel}`.toLowerCase().includes(query);
+  });
+  count.textContent = `${filtered.length} 条`;
+  meta.textContent = (query || state.assetDepVersion) ? `筛选后显示 ${filtered.length} 条，共 ${rows.length} 条` : `共 ${rows.length} 条 · ${versions.length} 个版本`;
+  toggle.textContent = state.assetDepsCollapsed ? `展开依赖（${filtered.length}）` : "折叠依赖";
+  toggle.setAttribute("aria-expanded", state.assetDepsCollapsed ? "false" : "true");
+  if (state.assetDepsCollapsed) {
+    list.hidden = true;
+    list.innerHTML = "";
+    empty.hidden = true;
+    foot.textContent = `依赖清单已折叠，共 ${filtered.length} 条。`;
+    return;
+  }
+  list.hidden = false;
+  if (!rows.length) {
+    list.innerHTML = "";
+    empty.hidden = false;
+    empty.textContent = "该算子库计划没有声明算子依赖。";
+    foot.textContent = "";
+    return;
+  }
+  if (!filtered.length) {
+    list.innerHTML = "";
+    empty.hidden = false;
+    empty.textContent = "没有符合筛选条件的依赖。";
+    foot.textContent = "";
+    return;
+  }
+  empty.hidden = true;
+  const shown = Math.min(Math.max(Number(state.assetDepShown) || 160, 160), filtered.length);
+  state.assetDepShown = shown;
+  list.innerHTML = filtered.slice(0, shown).map((row) => {
+    const active = state.assetDepEditing === row.index;
+    const title = row.title ? `<span class="asset-dep-title">${esc(row.title)}</span>` : "";
+    return `<div class="asset-dep-row${active ? " is-editing" : ""}" data-dep-index="${row.index}"><div class="asset-dep-main"><code class="asset-dep-id">${esc(row.fullName)}</code><span class="asset-dep-version">${esc(row.versionLabel)}</span>${title}</div><div class="asset-dep-side"><span class="asset-dep-req-count">${row.requirements.length} 项环境依赖</span><button class="ghost asset-mini" type="button" data-asset-dep-edit="${row.index}">编辑</button></div></div>`;
+  }).join("");
+  if (filtered.length > shown) {
+    foot.innerHTML = `<span>已显示前 ${shown} 条，共 ${filtered.length} 条。</span> <button id="asset-deps-more" class="ghost asset-mini" type="button">再显示 ${Math.min(240, filtered.length - shown)} 条</button>`;
+  } else {
+    foot.textContent = `已显示全部 ${filtered.length} 条依赖。`;
+  }
+}
+
+function setAssetDepEditorStatus(text, error) {
+  const el = $("#asset-dep-editor-status");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("error", Boolean(error));
+}
+function openAssetDepEditor(index) {
+  const plan = state.editingAssetPlan;
+  const row = (state.assetDepRows || [])[index];
+  const editor = $("#asset-dep-editor");
+  if (!plan || !row || !editor) return;
+  if (!row.hasEnvironment || !row.envKey) {
+    editor.hidden = false;
+    state.assetDepEditing = index;
+    const title = $("#asset-dep-editor-title");
+    if (title) title.textContent = `${row.fullName} · ${row.versionLabel}`;
+    const meta = $("#asset-dep-editor-meta");
+    if (meta) meta.textContent = "该算子在计划中没有 Python 环境记录，无需调整。";
+    const textarea = $("#asset-dep-editor-requirements");
+    if (textarea) { textarea.value = ""; textarea.disabled = true; }
+    const selector = $("#asset-dep-editor-selector");
+    if (selector) selector.textContent = `算子选择器（只读）：${JSON.stringify(row.selector || [])}`;
+    const apply = $("#asset-dep-editor-apply");
+    if (apply) apply.disabled = true;
+    setAssetDepEditorStatus("", false);
+    renderAssetDependencies();
+    return;
+  }
+  state.assetDepEditing = index;
+  const title = $("#asset-dep-editor-title");
+  if (title) title.textContent = `${row.fullName} · ${row.versionLabel}`;
+  const meta = $("#asset-dep-editor-meta");
+  if (meta) meta.textContent = `Python ${row.envPython || "未指定"} · 环境 ${row.envName || "core"}`;
+  const textarea = $("#asset-dep-editor-requirements");
+  if (textarea) { textarea.disabled = false; textarea.value = row.requirements.join("\n"); }
+  const selector = $("#asset-dep-editor-selector");
+  if (selector) selector.textContent = `算子选择器（只读）：${JSON.stringify(row.selector || [])}`;
+  const apply = $("#asset-dep-editor-apply");
+  if (apply) apply.disabled = false;
+  setAssetDepEditorStatus("", false);
+  editor.hidden = false;
+  renderAssetDependencies();
+  if (textarea) textarea.focus();
+}
+function closeAssetDepEditor() {
+  state.assetDepEditing = -1;
+  const editor = $("#asset-dep-editor");
+  if (editor) editor.hidden = true;
+  const textarea = $("#asset-dep-editor-requirements");
+  if (textarea) textarea.disabled = false;
+  setAssetDepEditorStatus("", false);
+}
+function applyAssetDepEditor() {
+  const plan = state.editingAssetPlan;
+  const row = (state.assetDepRows || [])[state.assetDepEditing];
+  if (!plan || !row || !row.envKey) return;
+  const textarea = $("#asset-dep-editor-requirements");
+  if (!textarea) return;
+  const lines = String(textarea.value || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const env = plan.environments && plan.environments[row.envKey];
+  if (!env) { setAssetDepEditorStatus("该算子没有可编辑的环境记录。", true); return; }
+  plan.environments[row.envKey] = Object.assign({}, env, { requirements: lines });
+  row.requirements = lines.slice();
+  closeAssetDepEditor();
+  renderAssetDependencies();
+  assetPlanStatus(`已修改依赖“${row.fullName}”的 Python 环境要求（${lines.length} 项），尚未保存。`);
+}
+
+function assetEntrySourceInfo(entry) {
+  const sources = Array.isArray(entry && entry.sources) ? entry.sources.filter((item) => item && typeof item === "object") : [];
+  const urls = Array.isArray(entry && entry.urls) ? entry.urls.filter(Boolean) : [];
+  if (sources.length) {
+    const first = sources[0];
+    const kind = String(first.kind || first.type || "");
+    const isLink = kind === "local";
+    const remoteUrls = sources.filter((item) => String(item.kind || item.type || "") !== "local").map((item) => item.url || item.path || "").filter(Boolean);
+    const localSource = sources.find((item) => String(item.kind || item.type || "") === "local");
+    return { mode: isLink ? "link" : "source", kind: isLink ? "local" : kind, first, urls: remoteUrls, urlsText: remoteUrls.join("\n"), path: isLink ? String(first.path || "") : String((localSource && localSource.path) || ""), localMode: String((isLink ? first.mode : "") || "link"), count: sources.length, implicit: false };
+  }
+  if (urls.length) {
+    return { mode: "source", kind: "https", first: { url: urls[0] }, urls, urlsText: urls.join("\n"), path: "", localMode: "link", count: urls.length, implicit: false };
+  }
+  if (entry && entry.path && (entry.requirement_id || entry.kind === "file" || entry.kind === "directory")) {
+    return { mode: "link", kind: "local", first: null, urls: [], urlsText: "", path: String(entry.path), localMode: "link", count: 0, implicit: true };
+  }
+  return { mode: "none", kind: "", first: null, urls: [], urlsText: "", path: "", localMode: "link", count: 0, implicit: false };
+}
+
+function renderAssetResources() {
+  const plan = state.editingAssetPlan;
+  const host = $("#asset-resources-list");
+  if (!plan || !host) return;
+  const entries = plan.entries || [];
+  const count = $("#asset-res-count");
+  if (count) count.textContent = `${entries.length} 条`;
+  const empty = $("#asset-res-empty");
+  if (empty) {
+    empty.hidden = entries.length > 0;
+    empty.textContent = "当前计划没有资源条目。点击下方“添加资源条目”创建，或从上方按算子库 / 胶囊重新提取。";
+  }
+  host.innerHTML = entries.map((entry, index) => {
+    const label = entry.id || entry.requirement_id || "未命名资源";
+    if (state.assetEditingResource === index && state.assetResourceDraft) {
+      const draft = state.assetResourceDraft;
+      const kindOptions = ["https", "http", "rsync", "scp", "git"].map((kind) => `<option value="${kind}"${draft.kind === kind ? " selected" : ""}>${esc(ASSET_SOURCE_LABELS[kind] || kind)}</option>`).join("");
+      const localOptions = ["link", "hardlink", "copy"].map((mode) => `<option value="${mode}"${(draft.localMode || "link") === mode ? " selected" : ""}>${esc(ASSET_LOCAL_MODE_LABELS[mode] || mode)}</option>`).join("");
+      return `<div class="asset-resource-row is-editing" data-resource-index="${index}"><div class="asset-resource-edit"><div class="asset-resource-edit-head"><strong>编辑资源：${esc(label)}</strong><span class="asset-chip">${esc(assetKindLabel(entry.kind))}</span></div><div class="asset-modebar" role="radiogroup" aria-label="来源方式"><label class="asset-mode-option"><input type="radio" name="asset-resource-mode" value="source"${draft.mode === "source" ? " checked" : ""}> 下载源</label><label class="asset-mode-option"><input type="radio" name="asset-resource-mode" value="link"${draft.mode === "link" ? " checked" : ""}> 链接到本根已有资源</label></div><div class="asset-edit-source-fields"${draft.mode === "source" ? "" : " hidden"}><div class="asset-edit-grid"><label class="asset-control">下载方式 <select id="asset-rs-kind">${kindOptions}</select></label><label class="asset-control asset-grow">下载地址（每行一个）<textarea id="asset-rs-urls" rows="2" spellcheck="false" placeholder="https://example.org/resource.tar.gz">${esc(draft.urlsText || "")}</textarea></label></div></div><div class="asset-edit-link-fields"${draft.mode === "link" ? "" : " hidden"}><div class="asset-edit-grid"><label class="asset-control asset-grow">已有资源的绝对路径 <input id="asset-rs-path" value="${esc(draft.path || "")}" placeholder="/本根上的绝对路径" spellcheck="false"></label><label class="asset-control">链接方式 <select id="asset-rs-local-mode">${localOptions}</select></label></div></div><p class="asset-edit-hint muted small">${state.editingAssetPlanIsLibrary ? "保存后会按新来源校验并部署；下载源地址不会自动抓取。" : "胶囊个人计划的资源只能链接到本根工作区内的已有文件或文件夹。"}</p><div class="asset-inline-actions"><button type="button" data-asset-resource-apply="${index}">应用</button><button type="button" class="ghost" data-asset-resource-cancel="${index}">取消</button></div></div><div class="asset-resource-actions"><span class="asset-editing-tag">编辑中</span></div></div>`;
+    }
+    const info = assetEntrySourceInfo(entry);
+    let sourceHtml;
+    if (info.mode === "link") {
+      sourceHtml = `<span class="asset-tag asset-tag-link">链接</span><code class="asset-source-value">${esc(info.path || "（未填写路径）")}</code>${info.count > 1 ? `<span class="muted small"> · 等 ${info.count} 个来源</span>` : ""}`;
+    } else if (info.mode === "source") {
+      const url = info.first ? (info.first.url || info.first.path || "") : "";
+      sourceHtml = `<span class="asset-tag asset-tag-source">下载源</span><span class="asset-source-kind">${esc(ASSET_SOURCE_LABELS[info.kind] || info.kind || "下载")}</span><code class="asset-source-value">${esc(url || "（未填写下载地址）")}</code>${info.count > 1 ? `<span class="muted small"> · 等 ${info.count} 个地址</span>` : ""}`;
+    } else {
+      sourceHtml = '<span class="asset-tag asset-tag-missing">未设置来源</span><span class="muted small">点击右侧“编辑”设置下载源或链接路径。</span>';
+    }
+    const facts = [];
+    if (entry.version) facts.push(`<span class="asset-chip">版本 ${esc(entry.version)}</span>`);
+    if (entry.mount) facts.push(`<span class="asset-chip">挂载 ${esc(entry.mount)}</span>`);
+    if (entry.platform && entry.platform !== "any") facts.push(`<span class="asset-chip">平台 ${esc(entry.platform)}</span>`);
+    if (entry.unpack && entry.unpack !== "none") facts.push(`<span class="asset-chip">解包 ${esc(entry.unpack)}</span>`);
+    if (entry.size != null) facts.push(`<span class="asset-chip">${esc(assetBytes(entry.size))}</span>`);
+    if (entry.sha256) facts.push(`<span class="asset-chip" title="${esc(entry.sha256)}">SHA-256 ${esc(assetShortSha(entry.sha256))}</span>`);
+    if (entry.media_type) facts.push(`<span class="asset-chip">${esc(entry.media_type)}</span>`);
+    if (entry.security_state) facts.push(`<span class="asset-chip">${esc(entry.security_state)}</span>`);
+    return `<div class="asset-resource-row" data-resource-index="${index}"><div class="asset-resource-main"><div class="asset-resource-title"><span class="asset-kind-badge">${esc(assetKindLabel(entry.kind))}</span><code class="asset-resource-id">${esc(label)}</code>${facts.join("")}</div><div class="asset-resource-source">${sourceHtml}</div>${entry.path ? `<div class="asset-resource-path"><span class="asset-resource-path-label">本根路径</span><code>${esc(entry.path)}</code></div>` : ""}${entry.requirement_id && entry.requirement_id !== label ? `<div class="asset-resource-meta muted small">需求标识 ${esc(entry.requirement_id)}</div>` : ""}</div><div class="asset-resource-actions"><button class="ghost asset-edit-btn" type="button" data-asset-resource-edit="${index}" aria-label="编辑资源 ${esc(label)}">编辑</button></div></div>`;
+  }).join("");
+}
+
+function renderAssetPlanEditor() {
+  const plan = state.editingAssetPlan;
+  const editor = $("#asset-plan-editor");
+  if (!plan || !editor) return;
+  editor.hidden = false;
+  const target = state.editingAssetPlanTarget || "local";
+  const entries = plan.entries || [];
+  const deps = state.assetDepRows || [];
+  const title = $("#asset-editor-title");
+  if (title) title.textContent = `计划 ${plan.plan_id || "（无编号）"}`;
+  const owner = assetPlanOwnerName(plan) || state.editingAssetPlanOwner || "未记录";
+  const canEdit = Boolean(state.editingAssetPlanCanManage);
+  const canDeploy = canEdit && targetRootCanAdmin(target);
+  const summary = $("#asset-plan-edit-summary");
+  if (summary) {
+    const bits = [assetTargetLabel(target), state.editingAssetPlanIsLibrary ? `${deps.length} 条依赖` : "胶囊解析计划", `${entries.length} 条资源`];
+    if (plan.created_at) bits.push(`创建于 ${plan.created_at}`);
+    bits.push(`作者/归属 ${owner}`);
+    const completeness = assetPlanCompletenessBits(plan);
+    if (completeness) bits.push(completeness.text);
+    summary.textContent = bits.join(" · ");
+  }
+  const kind = $("#asset-editor-kind");
+  if (kind) kind.textContent = state.editingAssetPlanIsLibrary ? "算子库计划" : "胶囊解析计划";
+  const access = $("#asset-editor-access");
+  if (access) {
+    const row = targetRootRow(target);
+    const currentAccount = row && row.account ? String(row.account) : (target === "local" && state.account ? String(state.account.username) : "");
+    const editingOther = Boolean(owner && owner !== "未记录" && currentAccount && owner !== currentAccount);
+    const accessBits = [canEdit ? "可编辑：当前账户可以修改并保存这份计划。" : "只读：当前账户不能修改或保存这份计划。"];
+    if (canEdit && editingOther) accessBits.push(`当前以${assetTargetLabel(target)}管理员身份编辑其他账户（${owner}）的计划；保存不会更改原作者与计划编号。`);
+    accessBits.push(canDeploy ? "当前账户在本根属于所有者/管理员，可以保存并下令部署。" : "当前账户在本根不是管理员：即使保存，也不能下令部署或补全。");
+    access.textContent = accessBits.join(" ");
+    access.classList.toggle("error", !canEdit);
+    access.hidden = false;
+  }
+  const note = $("#asset-editor-note");
+  if (note) {
+    note.textContent = state.editingAssetPlanIsLibrary
+      ? "此计划由本根算子库合并生成：上段依赖列出算子完整名称与所属库版本，下段资源可逐条修改下载源或链接。保存时由服务端校验并写回计划文件。"
+      : "这是胶囊资产解析计划：资源可逐条改为链接到本根工作区内的已有文件或文件夹，保存后由服务端重新解析并校验路径。";
+  }
+  const depsEditor = $("#asset-dep-editor");
+  if (depsEditor && state.assetDepEditing < 0) depsEditor.hidden = true;
+  renderAssetDependencies();
+  renderAssetResources();
+  setAssetEditorBusy(Boolean(state.assetSaveBusy || state.assetPlanRunBusy));
+}
+
+function closeAssetPlanEditor() {
+  state.editingAssetPlan = null;
+  state.editingAssetPlanCanManage = false;
+  state.editingAssetPlanOwner = "";
+  state.editingAssetPlanTarget = null;
+  state.editingAssetPlanIsLibrary = false;
+  state.editingAssetPlanPlanId = null;
+  state.assetDepRows = [];
+  state.assetEditingResource = -1;
+  state.assetResourceDraft = null;
+  state.assetDepEditing = -1;
+  const editor = $("#asset-plan-editor");
+  if (editor) editor.hidden = true;
+  const depsEditor = $("#asset-dep-editor");
+  if (depsEditor) depsEditor.hidden = true;
+  assetPlanStatus("");
+}
+
+async function openAssetPlanEditor(plan) {
+  if (!plan || typeof plan !== "object") { assetSavedStatus("没有可编辑的资产计划。", true); return; }
+  const listed = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === String(plan.plan_id || ""));
+  const isRootAdmin = targetRootCanAdmin("local");
+  const canManage = typeof plan.can_manage === "boolean"
+    ? plan.can_manage
+    : (listed && typeof listed.can_manage === "boolean" ? listed.can_manage : (isRootAdmin || assetPlanRowCanManage(plan, "local")));
+  const owner = assetPlanOwnerName(plan) || (listed ? assetPlanOwnerName(listed) : "");
+  if (!canManage) {
+    assetSavedStatus(`当前账户不能编辑${owner ? ` ${owner} 的` : "这份"}资产计划：只有计划作者或本根所有者/管理员可以编辑。`, true);
+    return;
+  }
+  state.editingAssetPlan = JSON.parse(JSON.stringify(plan));
+  state.editingAssetPlanCanManage = true;
+  state.editingAssetPlanOwner = owner;
+  state.editingAssetPlanTarget = "local";
+  state.editingAssetPlanPlanId = plan.plan_id || null;
+  state.editingAssetPlanIsLibrary = assetPlanIsLibrary(state.editingAssetPlan);
+  state.assetEditingResource = -1;
+  state.assetResourceDraft = null;
+  state.assetDepEditing = -1;
+  state.assetDepQuery = "";
+  state.assetDepVersion = "";
+  state.assetDepsCollapsed = false;
+  state.assetDepShown = 160;
+  const depsEditor = $("#asset-dep-editor");
+  if (depsEditor) depsEditor.hidden = true;
+  await prepareAssetDepRows();
+  const editor = $("#asset-plan-editor");
+  if (editor) editor.hidden = false;
+  assetPlanStatus("");
+  renderAssetPlanEditor();
+  if (editor && editor.scrollIntoView) editor.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderSavedAssetPlanRows() {
+  const host = $("#asset-saved-rows");
+  if (!host) return;
+  const target = state.savedAssetTarget || assetSavedTarget();
+  const label = assetTargetLabel(target);
+  const plans = state.savedAssetPlans || [];
+  const rootIsAdmin = targetRootCanAdmin(target);
+  const accessNote = $("#asset-saved-access-note");
+  if (accessNote) {
+    accessNote.textContent = rootIsAdmin
+      ? L("当前账户在本根上是所有者/管理员：可见并管理本根下全部账户的资产计划；编辑其他账户的计划不会更改原作者与计划编号。", "This account is an owner/admin on this root: it can view and manage asset plans for all accounts on this root. Editing another account's plan keeps the original author and plan ID unchanged.")
+      : L("当前账户在本根上不是管理员：这里只列出你自己的资产计划。你可以编辑、保存自己的计划；只有本根的所有者/管理员可以下令部署或补全。", "This account is not an admin on this root: only your own asset plans are listed. You can edit and save your own plans; only this root's owner/admin can order deployment/completion.");
+  }
+  if (!plans.length) {
+    host.innerHTML = `<p class="asset-empty small">${esc(rootIsAdmin ? L(`${label}下还没有可查看的资产计划。可用上方 01 / 02 步骤生成计划，或把已有计划上传到本根。`, "There are no asset plans to show on this root yet. Use steps 01 / 02 above to create one, or upload an existing plan to this root.") : L(`${label}下还没有你自己的资产计划。可用上方 01 / 02 步骤生成计划，或把已有计划上传到本根。`, "You do not have any asset plans on this root yet. Use steps 01 / 02 above to create one, or upload an existing plan to this root."))}</p>`;
+    return;
+  }
+  host.innerHTML = plans.map((plan) => {
+    const id = String(plan.plan_id || "");
+    const entries = typeof plan.entry_count === "number" ? plan.entry_count : (plan.entries || []).length;
+    const isLibrary = assetPlanIsLibrary(plan);
+    const depsCount = isLibrary ? Object.keys(plan.operators || {}).length : 0;
+    const badge = isLibrary ? "算子库计划" : "胶囊解析计划";
+    const owner = assetPlanOwnerName(plan) || "未记录";
+    const canManage = assetPlanRowCanManage(plan, target);
+    const canDeploy = canManage && rootIsAdmin;
+    const completeness = assetPlanCompletenessBits(plan);
+    const meta = [];
+    meta.push(`作者/归属 ${owner}`);
+    meta.push(`${entries} 条资源`);
+    if (isLibrary) meta.push(`${depsCount} 条依赖`);
+    if (plan.capsule_id) meta.push(`胶囊 ${String(plan.capsule_id).slice(0, 16)}…`);
+    if (plan.created_at) meta.push(String(plan.created_at));
+    if (plan.origin && plan.origin.name) meta.push(`来源 ${plan.origin.name} ${plan.origin.library_version || ""}`.trim());
+    const accessBadge = `<span class="asset-badge ${canManage ? "is-editable" : "is-readonly"}">${canManage ? "可编辑" : "只读"}</span>`;
+    const completeBadge = completeness ? `<span class="asset-badge ${completeness.ok ? "is-complete" : "is-gap"}">${esc(completeness.text)}</span>` : "";
+    const editTitle = canManage ? "打开计划并编辑" : "只读：仅计划所有者本人或本根的管理员可以编辑";
+    const runTitle = !canManage ? editTitle : (rootIsAdmin ? "保存并部署到本根" : targetAdminDenialText(target));
+    return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main"><div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage ? "" : " disabled"} title="${esc(editTitle)}">编辑</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${canDeploy ? "" : " disabled"} title="${esc(runTitle)}">保存并部署</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled"} title="${esc(editTitle)}">删除</button></div></div>`;
+  }).join("");
+}
+
+async function loadSavedAssetPlans() {
+  const target = assetSavedTarget();
+  const label = assetTargetLabel(target);
+  state.savedAssetTarget = target;
+  const requestSeq = (state.assetSavedPlansRequestSeq = (state.assetSavedPlansRequestSeq || 0) + 1);
+  const count = $("#asset-saved-count");
+  assetSavedStatus(L("正在读取已保存的资产计划…", "Loading saved asset plans…"));
+  try {
+    const document = await api("/api/asset-plans");
+    if (requestSeq !== state.assetSavedPlansRequestSeq) return;
+    if (document && document.ok === false) {
+      const error = document.error || { code: "plan_list_failed", message: "无法读取资产计划" };
+      throw Object.assign(new Error(error.message || String(error)), { code: error.code || "plan_list_failed" });
+    }
+    state.savedAssetPlans = document.plans || [];
+    if (count) count.textContent = `${label} · ${state.savedAssetPlans.length} ${L("条计划", "plans")}`;
+    renderSavedAssetPlanRows();
+    assetSavedStatus(L(`已读取 ${state.savedAssetPlans.length} 条计划。`, `Loaded ${state.savedAssetPlans.length} plan(s).`));
+  } catch (error) {
+    if (requestSeq !== state.assetSavedPlansRequestSeq) return;
+    state.savedAssetPlans = [];
+    renderSavedAssetPlanRows();
+    if (count) count.textContent = `${label} · ${L("读取失败", "load failed")}`;
+    assetSavedStatus(L(`读取计划失败：${assetErrorText(error)}`, `Could not load plans: ${assetErrorText(error)}`), true);
+  }
+}
+
+async function loadSavedAssetPlanById() {
+  const input = $("#asset-saved-id");
+  const id = String((input && input.value) || "").trim();
+  if (!id) { assetSavedStatus("请输入要载入的计划编号。", true); return; }
+  let plan = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === id);
+  if (!plan) {
+    await loadSavedAssetPlans();
+    plan = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === id);
+  }
+  if (!plan) { assetSavedStatus(`未在当前根 ${assetTargetLabel(assetSavedTarget())} 的计划列表中找到编号 ${id}。`, true); return; }
+  await openAssetPlanEditor(plan);
+  assetSavedStatus(`已载入计划 ${id}。`);
+}
+
+function copyPlanForDeploy(plan) {
+  return assetPlanOutboundPayload(plan);
+}
+
+async function runSavedPlanRow(planId, target) {
+  const plan = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === String(planId));
+  if (!plan) { assetSavedStatus("未找到该计划，请刷新列表后重试。", true); return; }
+  if (!assetPlanRowCanManage(plan, target)) { assetSavedStatus("当前账户不能编辑或部署这份计划：只有计划所有者本人或本根的所有者/管理员可以操作。", true); return; }
+  if (!targetRootCanAdmin(target)) { assetSavedStatus(targetAdminDenialText(target), true); return; }
+  if (state.assetPlanRunBusy) { assetSavedStatus("已有部署任务正在提交，请稍候再试。"); return; }
+  state.assetPlanRunBusy = true;
+  try {
+    await deployPlanDocument(copyPlanForDeploy(plan), (text, error) => assetSavedStatus(text, Boolean(error)));
+  } finally { state.assetPlanRunBusy = false; }
+}
+
+async function deleteSavedPlanRow(planId, target) {
+  const label = assetTargetLabel(target);
+  const planRow = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === String(planId));
+  if (planRow && !assetPlanRowCanManage(planRow, target)) { assetSavedStatus("当前账户没有删除这份计划的权限。", true); return; }
+  if (!window.confirm(`确定删除${label}的资产计划 ${planId} 吗？此操作不可恢复。`)) return;
+  assetSavedStatus(`正在删除资产计划 ${planId}…`);
+  try {
+    const document = await api("/api/asset-plans/delete", { method: "POST", body: JSON.stringify({ plan_id: planId }) });
+    if (document && document.ok === false) {
+      const error = document.error || { code: "plan_delete_failed", message: "删除失败" };
+      throw Object.assign(new Error(error.message || String(error)), { code: error.code || "plan_delete_failed" });
+    }
+    if (state.editingAssetPlan && state.editingAssetPlanPlanId === planId && (state.editingAssetPlanTarget || "local") === target) closeAssetPlanEditor();
+    await loadSavedAssetPlans();
+    assetSavedStatus(`已删除资产计划 ${planId}。`);
+  } catch (error) {
+    assetSavedStatus(`删除失败：${assetErrorText(error)}`, true);
+  }
+}
+
+function setAssetEditorBusy(busy) {
+  const canEdit = Boolean(state.editingAssetPlan && state.editingAssetPlanCanManage);
+  const target = state.editingAssetPlanTarget || "local";
+  const canDeploy = canEdit && targetRootCanAdmin(target);
+  for (const selector of ["#asset-plan-save", "#asset-plan-run", "#asset-plan-add-entry"]) {
+    const button = $(selector);
+    if (!button) continue;
+    const allowed = selector === "#asset-plan-run" ? canDeploy : canEdit;
+    button.disabled = Boolean(busy) || !allowed;
+    if (selector === "#asset-plan-run") button.title = canDeploy ? "保存并部署到本根" : targetAdminDenialText(target);
+  }
+}
+
+function captureAssetResourceDraft(index) {
+  const draft = state.assetResourceDraft;
+  if (!draft || state.assetEditingResource !== index) return;
+  const row = document.querySelector(`.asset-resource-row[data-resource-index="${index}"]`);
+  if (!row) return;
+  const checked = row.querySelector('input[name="asset-resource-mode"]:checked');
+  if (checked) draft.mode = checked.value;
+  const kind = row.querySelector("#asset-rs-kind");
+  if (kind) draft.kind = kind.value;
+  const urls = row.querySelector("#asset-rs-urls");
+  if (urls) draft.urlsText = urls.value;
+  const path = row.querySelector("#asset-rs-path");
+  if (path) draft.path = path.value;
+  const localMode = row.querySelector("#asset-rs-local-mode");
+  if (localMode) draft.localMode = localMode.value;
+}
+
+function openAssetResourceEditor(index) {
+  const plan = state.editingAssetPlan;
+  if (!plan) return;
+  const entry = (plan.entries || [])[index];
+  if (!entry) return;
+  const info = assetEntrySourceInfo(entry);
+  const defaultMode = info.mode !== "none" ? info.mode : (state.editingAssetPlanIsLibrary ? "source" : "link");
+  state.assetEditingResource = index;
+  state.assetResourceDraft = {
+    index,
+    mode: defaultMode,
+    kind: info.kind && info.kind !== "local" ? info.kind : "https",
+    urlsText: info.urlsText || "",
+    path: info.path || (info.mode === "link" ? (entry.path || "") : ""),
+    localMode: info.localMode || "link",
+  };
+  assetPlanStatus("");
+  renderAssetResources();
+  const input = document.querySelector("#asset-rs-path, #asset-rs-urls");
+  if (input && input.focus) { try { input.focus(); } catch (_) {} }
+}
+
+function cancelAssetResourceEditor() {
+  state.assetEditingResource = -1;
+  state.assetResourceDraft = null;
+  renderAssetResources();
+}
+
+function applyAssetResourceEditor(index) {
+  const plan = state.editingAssetPlan;
+  if (!plan) return;
+  if (state.assetEditingResource !== index) return;
+  if (!state.assetResourceDraft) return;
+  captureAssetResourceDraft(index);
+  const entry = (plan.entries || [])[index];
+  const draft = state.assetResourceDraft;
+  if (!entry || !draft) return;
+  const label = entry.id || entry.requirement_id || "未命名资源";
+  if (draft.mode === "link") {
+    const path = String(draft.path || "").trim();
+    if (!path) {
+      assetPlanStatus("请填写已有资源的绝对路径，或点击“”浏览选择。", true);
+      return;
+    }
+    if (!/^(\/|[A-Za-z]:[\\/])/.test(path)) {
+      assetPlanStatus("链接路径必须是本根上的绝对路径（以 / 开头）。", true);
+      return;
+    }
+    entry.sources = [{ kind: "local", path, mode: draft.localMode || "link" }];
+    delete entry.urls;
+    state.assetEditingResource = -1;
+    state.assetResourceDraft = null;
+    renderAssetResources();
+    assetPlanStatus(`已更新资源“${label}”为链接到本根已有资源，尚未保存。点击“保存计划”写入本根。`);
+    return;
+  }
+  const urls = String(draft.urlsText || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!urls.length) {
+    assetPlanStatus("请至少填写一个下载地址，或改选“链接到本根已有资源”。", true);
+    return;
+  }
+  const chosenKind = draft.kind || "https";
+  if (chosenKind === "http" || chosenKind === "https") {
+    for (const url of urls) {
+      if (!/^https?:\/\//i.test(url)) {
+        assetPlanStatus("HTTP(S) 下载源必须以 http:// 或 https:// 开头。", true);
+        return;
+      }
+    }
+  }
+  if (!state.editingAssetPlanIsLibrary) {
+    assetPlanStatus("胶囊个人计划仅支持链接到本根工作区内的已有资源，请改选“链接到本根已有资源”。", true);
+    return;
+  }
+  const existing = Array.isArray(entry.sources) ? entry.sources : [];
+  entry.sources = urls.map((url, i) => {
+    const prev = Object.assign({}, existing[i] || {});
+    delete prev.kind;
+    delete prev.type;
+    const perKind = (chosenKind === "http" || chosenKind === "https") ? (/^https:\/\//i.test(url) ? "https" : "http") : chosenKind;
+    return Object.assign(prev, { kind: perKind, url });
+  });
+  delete entry.urls;
+  state.assetEditingResource = -1;
+  state.assetResourceDraft = null;
+  renderAssetResources();
+  assetPlanStatus(`已更新资源“${label}”的下载源（${urls.length} 个地址），尚未保存。点击“保存计划”写入本根。`);
+}
+
+function addAssetPlanEntry() {
+  const plan = state.editingAssetPlan;
+  if (!plan) return;
+  if (!state.editingAssetPlanCanManage) { assetPlanStatus("只读：当前账户不能修改或保存这份计划。", true); return; }
+  if (!Array.isArray(plan.entries)) plan.entries = [];
+  const stamp = Date.now().toString(36) + Math.floor(Math.random() * 1000).toString(36);
+  let entry;
+  if (state.editingAssetPlanIsLibrary) {
+    entry = { id: `new-resource-${stamp}`, kind: "resource", version: "1.0.0", platform: "any", unpack: "none", sources: [] };
+  } else {
+    entry = { requirement_id: `manual-${stamp}`, kind: "file", mount: `new-resource-${stamp}`, path: "", sources: [] };
+  }
+  plan.entries.push(entry);
+  const index = plan.entries.length - 1;
+  state.assetEditingResource = index;
+  state.assetResourceDraft = { index, mode: "source", kind: "https", urlsText: "", path: "", localMode: "link" };
+  if (plan.entries.length > 0) {
+    const count = $("#asset-res-count");
+    if (count) count.textContent = `${plan.entries.length} 条`;
+  }
+  renderAssetResources();
+  assetPlanStatus("已添加一个资源条目，请填写来源后点击“应用”，再保存计划。");
+  const input = document.querySelector("#asset-rs-urls, #asset-rs-path");
+  if (input && input.focus) { try { input.focus(); } catch (_) {} }
+}
+
+async function saveAssetPlanEditor() {
+  const plan = state.editingAssetPlan;
+  if (!plan) return false;
+  if (!state.editingAssetPlanCanManage) { assetPlanStatus("只读：当前账户不能修改或保存这份计划。", true); return false; }
+  if (state.assetEditingResource >= 0) {
+    applyAssetResourceEditor(state.assetEditingResource);
+    if (state.assetEditingResource >= 0) return false;
+  }
+  if (state.assetSaveBusy) return false;
+  const target = state.editingAssetPlanTarget || "local";
+  state.assetSaveBusy = true;
+  setAssetEditorBusy(true);
+  assetPlanStatus("正在校验并保存计划…");
+  try {
+    const document = await api("/api/asset-plans/save", { method: "POST", body: JSON.stringify({ plan: assetPlanOutboundPayload(plan), target }) });
+    if (document && document.ok === false) {
+      const error = document.error || { code: "save_failed", message: "保存失败" };
+      throw Object.assign(new Error(error.message || String(error)), { code: error.code || "save_failed" });
+    }
+    const saved = document && document.plan;
+    if (!saved) throw Object.assign(new Error("服务未返回已保存的计划"), { code: "save_failed" });
+    state.editingAssetPlan = JSON.parse(JSON.stringify(saved));
+    state.editingAssetPlanCanManage = typeof saved.can_manage === "boolean" ? saved.can_manage : true;
+    state.editingAssetPlanTarget = target;
+    state.editingAssetPlanPlanId = saved.plan_id || plan.plan_id;
+    state.editingAssetPlanIsLibrary = assetPlanIsLibrary(state.editingAssetPlan);
+    state.assetEditingResource = -1;
+    state.assetResourceDraft = null;
+    state.assetDepEditing = -1;
+    await prepareAssetDepRows();
+    renderAssetPlanEditor();
+    assetPlanStatus(`计划已保存（${assetTargetLabel(target)}）：${saved.plan_id || ""} · ${(saved.entries || []).length} 条资源。`);
+    await loadSavedAssetPlans().catch(() => {});
+    return true;
+  } catch (error) {
+    assetPlanStatus(`保存失败：${assetErrorText(error)}`, true);
+    return false;
+  } finally {
+    state.assetSaveBusy = false;
+    setAssetEditorBusy(false);
+  }
+}
+
+async function runSavedAssetPlan() {
+  if (!state.editingAssetPlan) return;
+  if (!state.editingAssetPlanCanManage) { assetPlanStatus("只读：当前账户不能修改或保存这份计划。", true); return; }
+  if (!targetRootCanAdmin("local")) { assetPlanStatus(targetAdminDenialText("local"), true); return; }
+  if (!(await saveAssetPlanEditor())) return;
+  if (state.assetPlanRunBusy) { assetPlanStatus("已有部署任务正在提交，请稍候再试。"); return; }
+  state.assetPlanRunBusy = true;
+  setAssetEditorBusy(true);
+  const plan = state.editingAssetPlan;
+  try {
+    await deployPlanDocument(plan, (text, error) => assetPlanStatus(text, Boolean(error)));
+  } finally {
+    state.assetPlanRunBusy = false;
+    setAssetEditorBusy(false);
+  }
+}
+
+function bindAssetPage80Events() {
+  const on = (selector, event, handler) => {
+    const el = document.querySelector(selector);
+    if (el) el.addEventListener(event, handler);
+  };
+  on("#asset-operators-toggle", "click", () => {
+    state.assetOperatorsCollapsed = !state.assetOperatorsCollapsed;
+    renderAssetOperatorCount();
+  });
+  on("#asset-saved-refresh", "click", () => { loadSavedAssetPlans().catch(() => {}); });
+  on("#asset-saved-load", "click", () => { loadSavedAssetPlanById().catch(() => {}); });
+  on("#asset-saved-id", "keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); loadSavedAssetPlanById().catch(() => {}); }
+  });
+  on("#asset-editor-close", "click", closeAssetPlanEditor);
+  on("#asset-plan-add-entry", "click", addAssetPlanEntry);
+  on("#asset-plan-save", "click", () => { saveAssetPlanEditor().catch(() => {}); });
+  on("#asset-plan-run", "click", () => { runSavedAssetPlan().catch(() => {}); });
+  on("#asset-dep-filter", "input", () => {
+    const input = $("#asset-dep-filter");
+    state.assetDepQuery = String((input && input.value) || "");
+    state.assetDepShown = 160;
+    renderAssetDependencies();
+  });
+  on("#asset-dep-version-filter", "change", () => {
+    const select = $("#asset-dep-version-filter");
+    state.assetDepVersion = String((select && select.value) || "");
+    state.assetDepShown = 160;
+    renderAssetDependencies();
+  });
+  on("#asset-deps-toggle", "click", () => {
+    state.assetDepsCollapsed = !state.assetDepsCollapsed;
+    renderAssetDependencies();
+  });
+  on("#asset-deps-foot", "click", (event) => {
+    if (event.target && event.target.closest && event.target.closest("#asset-deps-more")) {
+      state.assetDepShown = (Number(state.assetDepShown) || 160) + 240;
+      renderAssetDependencies();
+    }
+  });
+  on("#asset-deps-list", "click", (event) => {
+    const button = event.target && event.target.closest ? event.target.closest("[data-asset-dep-edit]") : null;
+    if (button) openAssetDepEditor(Number(button.dataset.assetDepEdit));
+  });
+  on("#asset-dep-editor-apply", "click", applyAssetDepEditor);
+  on("#asset-dep-editor-cancel", "click", closeAssetDepEditor);
+  on("#asset-resources-list", "click", (event) => {
+    const button = event.target && event.target.closest ? event.target.closest("button") : null;
+    if (!button) return;
+    if (button.dataset.assetResourceEdit !== undefined) openAssetResourceEditor(Number(button.dataset.assetResourceEdit));
+    else if (button.dataset.assetResourceApply !== undefined) applyAssetResourceEditor(Number(button.dataset.assetResourceApply));
+    else if (button.dataset.assetResourceCancel !== undefined) cancelAssetResourceEditor();
+  });
+  on("#asset-resources-list", "change", (event) => {
+    const target = event.target;
+    if (!target || !target.matches || !target.matches('input[name="asset-resource-mode"]')) return;
+    const row = target.closest ? target.closest(".asset-resource-row") : null;
+    if (!row) return;
+    if (state.assetResourceDraft) state.assetResourceDraft.mode = target.value;
+    const sourceFields = row.querySelector(".asset-edit-source-fields");
+    const linkFields = row.querySelector(".asset-edit-link-fields");
+    if (sourceFields) sourceFields.hidden = target.value !== "source";
+    if (linkFields) linkFields.hidden = target.value !== "link";
+  });
+  on("#asset-saved-rows", "click", (event) => {
+    const button = event.target && event.target.closest ? event.target.closest("button[data-asset-plan-action]") : null;
+    if (!button) return;
+    const id = button.dataset.planId;
+    const action = button.dataset.assetPlanAction;
+    const target = assetSavedTarget();
+    const plan = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === String(id));
+    if (!plan) { assetSavedStatus("未找到该计划，请刷新列表后重试。", true); return; }
+    if (action === "edit") openAssetPlanEditor(plan).catch(() => {});
+    else if (action === "run") runSavedPlanRow(id, target).catch(() => {});
+    else if (action === "delete") deleteSavedPlanRow(id, target).catch(() => {});
+  });
+  on("#asset-upload-submit", "click", () => { uploadAssetPlanFromFile().catch(() => {}); });
+  on("#asset-upload-file", "change", () => { const st = $("#asset-upload-status"); if (st) st.hidden = true; });
+}
+bindAssetPage80Events();
+
+/* Upload a plan JSON file to this root through the local API. The server stamps
+ * the authenticated creator and enforces can_manage / IDOR rules. */
+async function uploadAssetPlanFromFile() {
+  const status = $("#asset-upload-status");
+  const fileInput = $("#asset-upload-file");
+  const button = $("#asset-upload-submit");
+  const show = (text, error) => {
+    if (!status) return;
+    status.hidden = false;
+    status.classList.toggle("error", Boolean(error));
+    status.classList.toggle("success", !error);
+    status.textContent = text;
+  };
+  if (!fileInput) return;
+  const file = fileInput.files && fileInput.files[0];
+  if (!file) { show("请先选择一个 .json 资产计划文件。", true); return; }
+  if (state.assetUploadBusy) { show("已有上传操作正在进行，请稍候。", false); return; }
+  state.assetUploadBusy = true;
+  if (button) button.disabled = true;
+  show(`正在把 ${file.name} 上传到本根……`, false);
+  try {
+    let parsed;
+    try {
+      const text = await file.text();
+      parsed = JSON.parse(text);
+    } catch (parseError) {
+      throw Object.assign(new Error(`文件不是有效的 JSON（${(parseError && parseError.message) || parseError}）`), { code: "invalid_json" });
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw Object.assign(new Error("资产计划文件必须是一个 JSON 对象。"), { code: "invalid_plan_file" });
+    }
+    const document = await api("/api/asset-plans/save", { method: "POST", body: JSON.stringify({ plan: assetPlanOutboundPayload(parsed) }) });
+    const saved = document.plan || null;
+    const savedId = (saved && (saved.plan_id || saved.id)) || parsed.plan_id || "";
+    await loadSavedAssetPlans().catch(() => {});
+    show(`已将计划${savedId ? " " + savedId : ""} 上传到本根；服务端按当前登录账户记录了创建者。`, false);
+    fileInput.value = "";
+    const savedRow = (state.savedAssetPlans || []).find((row) => (row.plan_id || row.id) === savedId) || saved;
+    if (savedRow && assetPlanRowCanManage(savedRow, "local")) openAssetPlanEditor(savedRow);
+  } catch (error) {
+    const invalidFile = error.code === "invalid_json" || error.code === "invalid_plan_file";
+    const detail = invalidFile ? String(error.message || "") : assetErrorText(error);
+    show(`上传资产计划失败：${detail}${error.code && !invalidFile ? `（${error.code}）` : ""}`, true);
+  } finally {
+    state.assetUploadBusy = false;
+    if (button) button.disabled = false;
+  }
+}
+
+/* build80 — neutral cross-root delegation metadata.
+ * Every root keeps its own first-class capsule/run/receipt record. When a
+ * build or run is delegated, both records are originals linked by the same
+ * delegation_id/correlation_id; provenance names the initiator (the record
+ * owner) and the executor root/account. Render only fields the server
+ * returned; never infer verification or links, and never call either side a
+ * copy. */
+function b80RecordOwnerName(owner) {
+  if (!owner) return "";
+  if (typeof owner === "string") return owner;
+  if (typeof owner === "object") return String(owner.username || owner.account || owner.name || owner.id || "");
+  return "";
+}
+/* Receipt summaries and detail may carry the logical owner (the requester or
+ * initiator) separately from the executor account. Legacy rows only have
+ * account, and old sealed documents may have no owner: fall back to the
+ * server-reported executor account only in that case. Never guess an owner. */
+function b80ReceiptOwnerName(receipt) {
+  if (!receipt || typeof receipt !== "object") return "";
+  return b80RecordOwnerName(receipt.owner) || b80RecordOwnerName(receipt.requester)
+    || b80RecordOwnerName(receipt.initiator) || "";
+}
+function b80ReceiptExecutorName(receipt) {
+  if (!receipt || typeof receipt !== "object") return "";
+  const task = receipt.task && typeof receipt.task === "object" ? receipt.task : null;
+  return b80RecordOwnerName(receipt.executor) || (task && b80RecordOwnerName(task.account))
+    || b80RecordOwnerName(receipt.account) || "";
+}
+function b80ReceiptPartyLine(receipt) {
+  const owner = b80ReceiptOwnerName(receipt);
+  const executor = b80ReceiptExecutorName(receipt);
+  if (owner && executor && owner !== executor) return `归属 ${owner} · 执行 ${executor}`;
+  return owner || executor || "未记录账户";
+}
+function b80SyncValue(source, keys) {
+  if (!source || typeof source !== "object") return "";
+  for (const key of keys) {
+    const value = source[key];
+    if ((typeof value === "string" || typeof value === "number") && String(value).trim() !== "") return String(value);
+  }
+  return "";
+}
+function b80DelegationParty(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  if (typeof value !== "object" || Array.isArray(value)) return "";
+  const account = b80SyncValue(value, ["account", "username", "name"]);
+  const root = b80SyncValue(value, ["root_id", "rootId", "root"]);
+  if (account && root) return `${account}（根 ${root}）`;
+  return account || (root ? `根 ${root}` : "");
+}
+function b80DelegationRecordHtml(label, sync, result, recordKind) {
+  if (sync === undefined || sync === null) return "";
+  if (typeof sync !== "object" || Array.isArray(sync)) {
+    return `<div class="b80-sync-record"><strong>${esc(label)}</strong><div class="b80-notice warn">服务端返回的关联数据格式无法识别，暂不能确认本根的记录状态。</div></div>`;
+  }
+  const provenance = sync.provenance && typeof sync.provenance === "object" && !Array.isArray(sync.provenance) ? sync.provenance : {};
+  const delegationId = b80SyncValue(sync, ["delegation_id", "delegationId", "correlation_id", "correlationId"]) || b80SyncValue(provenance, ["delegation_id", "correlation_id", "correlationId"]);
+  const initiator = b80DelegationParty(provenance.initiator || provenance.delegated_from);
+  const executor = b80DelegationParty(provenance.executor);
+  if (sync.synced !== true) {
+    const syncedKnown = sync.synced === false;
+    const errorText = typeof sync.error === "string" ? sync.error : ((sync.error && (sync.error.message || sync.error.code)) || "服务端未返回失败原因");
+    const verdict = syncedKnown ? `本次${label}未在本根建立（synced=false）。` : `服务端未返回明确的 synced 状态，暂不能确认本根是否已建立${label}。`;
+    return `<div class="b80-sync-record"><strong>${esc(label)}</strong><div class="b80-notice warn">${esc(verdict)}${syncedKnown ? `原因：${esc(String(errorText))}` : ""}</div></div>`;
+  }
+  const localId = recordKind === "run"
+    ? (b80SyncValue(sync, ["local_run_id", "localRunId", "run_id"]) || b80SyncValue(result, ["local_run_id", "localRunId"]))
+    : (b80SyncValue(sync, ["local_capsule_id", "localCapsuleId", "capsule_id"]) || b80SyncValue(result, ["local_capsule_id", "localCapsuleId"]));
+  const taskKeys = ["linked_task_id", "linkedTaskId", "local_task_id", "localTaskId", "synced_task_id", "initiator_task_id"];
+  const receiptKeys = ["linked_receipt_id", "linkedReceiptId", "local_receipt_id", "localReceiptId", "synced_receipt_id", "initiator_receipt_id"];
+  const linkedTaskId = b80SyncValue(sync, taskKeys) || b80SyncValue(result, taskKeys)
+    || b80SyncValue(sync.linked_task, ["task_id", "id"]) || b80SyncValue(sync.local_task, ["task_id", "id"])
+    || b80SyncValue(result.linked_task, ["task_id", "id"]) || b80SyncValue(result.local_task, ["task_id", "id"]);
+  const linkedReceiptId = b80SyncValue(sync, receiptKeys) || b80SyncValue(result, receiptKeys)
+    || b80SyncValue(sync.linked_receipt, ["receipt_id", "id"]) || b80SyncValue(sync.local_receipt, ["receipt_id", "id"])
+    || b80SyncValue(result.linked_receipt, ["receipt_id", "id"]) || b80SyncValue(result.local_receipt, ["receipt_id", "id"]);
+  const remoteName = b80SyncValue(sync, ["remote", "remote_name", "executor_root"]) || b80SyncValue(result, ["remote", "name"]);
+  const executorReceipt = b80SyncValue(provenance, ["receipt", "receipt_id"]);
+  const verification = sync.verification && typeof sync.verification === "object" ? sync.verification : null;
+  const verified = sync.verified === true || Boolean(verification && verification.ok === true);
+  const verifyFailed = sync.verified === false || Boolean(verification && verification.ok === false);
+  let verifyText = "";
+  if (verified) verifyText = "服务端报告内容校验通过。";
+  else if (verifyFailed) verifyText = "服务端报告内容校验未通过。";
+  const parts = [];
+  const idLabel = recordKind === "run" ? "本根运行记录" : "本根胶囊记录";
+  if (localId && recordKind !== "run") parts.push(`<div><dt>${esc(idLabel)}</dt><dd><button class="b80-link" type="button" data-open-capsule="${esc(localId)}"><code>${esc(localId)}</code></button></dd></div>`);
+  else if (localId) parts.push(`<div><dt>${esc(idLabel)}</dt><dd><code>${esc(localId)}</code></dd></div>`);
+  else parts.push(`<div><dt>${esc(idLabel)}</dt><dd>服务端未返回编号</dd></div>`);
+  if (delegationId) parts.push(`<div><dt>关联编号（delegation_id）</dt><dd><code>${esc(delegationId)}</code></dd></div>`);
+  if (initiator) parts.push(`<div><dt>发起账户（所有者）</dt><dd>${esc(initiator)}</dd></div>`);
+  if (executor) parts.push(`<div><dt>执行端</dt><dd>${esc(executor)}</dd></div>`);
+  if (remoteName) parts.push(`<div><dt>执行端连接名</dt><dd>${esc(remoteName)}</dd></div>`);
+  if (executorReceipt) parts.push(`<div><dt>执行端回执编号</dt><dd><code>${esc(executorReceipt)}</code></dd></div>`);
+  if (linkedTaskId) parts.push(`<div><dt>关联任务</dt><dd><button class="b80-link" type="button" data-open-task="${esc(linkedTaskId)}"><code>${esc(linkedTaskId)}</code></button></dd></div>`);
+  if (linkedReceiptId) parts.push(`<div><dt>关联回执</dt><dd><button class="b80-link" type="button" data-open-receipt="${esc(linkedReceiptId)}"><code>${esc(linkedReceiptId)}</code></button></dd></div>`);
+  const missingLinks = !linkedTaskId && !linkedReceiptId
+    ? `<p class="b80-muted small">服务端暂未返回关联任务或回执编号；这里不推断不存在的记录。可稍后刷新，在任务或回执列表中核对。</p>`
+    : "";
+  return `<div class="b80-sync-record"><strong>${esc(label)}</strong><div class="b80-notice ${verifyFailed ? "warn" : "good"}">服务端报告已在本根建立${esc(label)}（synced=true）${verifyText ? "；" + esc(verifyText) : "。"}</div><dl class="b80-result-grid b80-sync-grid">${parts.join("")}</dl>${missingLinks}</div>`;
+}
+function b80LocalSyncHtml(result) {
+  if (!result || typeof result !== "object") return "";
+  const hasCapsule = Object.prototype.hasOwnProperty.call(result, "local_sync");
+  const hasRun = Object.prototype.hasOwnProperty.call(result, "local_run_sync");
+  const direct = result.delegation && typeof result.delegation === "object" && !Array.isArray(result.delegation) ? result.delegation : null;
+  if (!hasCapsule && !hasRun && !direct) return "";
+  let records = "";
+  if (hasCapsule) records += b80DelegationRecordHtml("胶囊记录", result.local_sync, result, "capsule");
+  if (hasRun) records += b80DelegationRecordHtml("运行记录", result.local_run_sync, result, "run");
+  if (!hasCapsule && !hasRun && direct) {
+    const bits = [];
+    const delegationId = b80SyncValue(direct, ["delegation_id", "delegationId", "correlation_id"]);
+    if (delegationId) bits.push(`<div><dt>关联编号（delegation_id）</dt><dd><code>${esc(delegationId)}</code></dd></div>`);
+    const initiator = b80DelegationParty(direct.initiator || direct.delegated_from);
+    const executor = b80DelegationParty(direct.executor);
+    const sourceId = b80SyncValue(direct, ["source_id", "item_id"]);
+    const receipt = b80SyncValue(direct, ["receipt", "receipt_id"]);
+    if (initiator) bits.push(`<div><dt>发起账户（所有者）</dt><dd>${esc(initiator)}</dd></div>`);
+    if (executor) bits.push(`<div><dt>执行端</dt><dd>${esc(executor)}</dd></div>`);
+    if (sourceId) bits.push(`<div><dt>关联记录编号（source_id）</dt><dd><code>${esc(sourceId)}</code></dd></div>`);
+    if (receipt) bits.push(`<div><dt>执行端回执编号</dt><dd><code>${esc(receipt)}</code></dd></div>`);
+    if (bits.length) records += `<div class="b80-sync-record"><dl class="b80-result-grid b80-sync-grid">${bits.join("")}</dl></div>`;
+  }
+  if (!records) return "";
+  return `<section class="b80-subsection b80-sync"><h4>跨根执行关联（delegation）</h4><p class="b80-muted small">跨根构建或运行时，发起根与执行根各自保存正式的原生记录；两侧都是原件，通过同一个 delegation_id 关联。发起账户（initiator）是记录所有者，执行端根与账户见 provenance.executor。</p>${records}</section>`;
+}
+
+/* build 80 · 中文工作台、实时任务步骤与回执详情。
+ *
+ * These functions intentionally replace the early build-78/79 display helpers.
+ * A task and its receipt are two views of the same durable command record;
+ * neither view creates its own progress list.  Every timestamp, state, step
+ * and log line below comes from the current root's API.
+ */
+const b80StateLabels = {
+  queued: "排队中", running: "运行中", succeeded: "已完成", failed: "失败",
+  cancelled: "已取消", interrupted: "已中断", succeeded_with_errors: "部分失败",
+  passed: "通过", active: "运行中", sealed: "已签存", live: "执行中",
+  installed: "已就绪", skipped: "已跳过", unknown: "状态未知"
+};
+const b80KindLabels = {
+  "capsule-build": "构建胶囊", "capsule-run": "执行胶囊", "asset-plan": "部署资产",
+  "library-install": "安装算子库", "slot-install": "安装槽位"
+};
+const b80KindLabelsEn = {
+  "capsule-build": "Build capsule", "capsule-run": "Run capsule", "asset-plan": "Deploy asset plan",
+  "library-install": "Install operator library", "slot-install": "Install slot"
+};
+function b80KindLabel(kind, fallbackEn) {
+  return L(b80KindLabels[kind] || "本地操作", b80KindLabelsEn[kind] || fallbackEn || "Local operation");
+}
+const b80PageLabels = { overview: "总览", receipts: "回执中心", runs: "运行中心" };
+const b80Warnings = {
+  host_not_running: "本地宿主当前未运行", build_unknown: "产品构建信息尚不可读"
+};
+let b80TaskId = null;
+let b80ReceiptId = null;
+let b80Tasks = [];
+let b80ReceiptItems = [];
+let b80TaskBusy = false;
+let b80ReceiptBusy = false;
+let runCapsuleInFlight = false;
+let b80DetailSeq = 0;
+let b80LastTasksAt = null;
+let b80LastReceiptsAt = null;
+let b80RenderedDetail = "";
+let b80RenderedReceipt = "";
+
+/* build80 v2 — receipts list window: family tabs + client paging over the bounded API window. */
+const b80ReceiptView = { family: "all", page: 1, pageSize: 25, families: [], familyCounts: {}, seq: 0, loading: false };
+
+function b80ReceiptFamilyOf(item) {
+  if (item && typeof item.family === "string" && item.family.trim()) return item.family.trim();
+  const command = String((item && item.command) || "");
+  const dot = command.indexOf(".");
+  return dot > 0 ? command.slice(0, dot) : (command || "other");
+}
+
+const b80ReceiptFamilyZh = {
+  all: "全部", asset: "资产", capsule: "胶囊", graph: "图", run: "运行", remote: "远端",
+  "library-installer": "算子库", "slot-installer": "槽位", account: "账户", token: "令牌",
+  profile: "个人", audit: "审计", module: "模块", root: "根", system: "系统",
+  "capsule.list": "胶囊列表", "capsule-query": "查询胶囊", "capsule-verify": "校验胶囊",
+  "capsule-build": "构建胶囊", "capsule.remove": "删除胶囊", "graph-list": "图列表", "graph-show": "查看图",
+  "graph.save": "保存图", "asset-resolve": "解析资产", "asset-list": "资产列表",
+  "run.run": "运行胶囊", "remote.login": "远端登录", "remote.connect": "远端连接",
+  "remote.add": "添加远端", "remote.run": "远端运行",
+      "account.create": "创建账户",
+  "account.delete": "删除账户", "account.disable": "禁用账户", "account.enable": "启用账户",
+  "account.reset": "重置账户", "account.unlock": "解锁账户",
+  "library-installer.install": "安装算子库", "library-installer.uninstall": "卸载算子库",
+  "library-installer.deploy-assets": "部署算子库资产", "library-build.build": "构建算子库",
+  "slot-installer.install": "安装槽位", "slot-installer.uninstall": "卸载槽位",
+  "mcp-token.issue": "签发 MCP 令牌", "mcp-token.revoke": "撤销 MCP 令牌"
+};
+
+const b80ReceiptFamilyEn = {
+  all: "All", asset: "Assets", capsule: "Capsules", graph: "Graphs", run: "Runs", remote: "Remote",
+  "library-installer": "Operator libraries", "slot-installer": "Slots", account: "Accounts", token: "Tokens",
+  profile: "Profile", audit: "Audit", module: "Modules", root: "Root", system: "System",
+  "capsule.list": "Capsule list", "capsule-query": "Query capsules", "capsule-verify": "Verify capsules",
+  "capsule-build": "Build capsule", "capsule.remove": "Remove capsule", "graph-list": "List graphs", "graph-show": "View graph",
+  "graph.save": "Save graph", "asset-resolve": "Resolve assets", "asset-list": "List asset plans",
+  "run.run": "Run capsule", "remote.login": "Sign in to remote", "remote.connect": "Connect remote",
+  "remote.add": "Add remote", "remote.run": "Run on remote",
+      "account.create": "Create account",
+  "account.delete": "Delete account", "account.disable": "Disable account", "account.enable": "Enable account",
+  "account.reset": "Reset account", "account.unlock": "Unlock account",
+  "library-installer.install": "Install operator library", "library-installer.uninstall": "Uninstall operator library",
+  "library-installer.deploy-assets": "Deploy operator-library assets", "library-build.build": "Build operator library",
+  "slot-installer.install": "Install slot", "slot-installer.uninstall": "Uninstall slot",
+  "mcp-token.issue": "Issue MCP token", "mcp-token.revoke": "Revoke MCP token"
+};
+
+function b80ReceiptFamilyLabel(family) {
+  if (currentLanguage() === "en") return b80ReceiptFamilyEn[family] || b80CommandLabel(family, family);
+  if (family === "all") return "全部";
+  const zh = b80ReceiptFamilyZh[family];
+  return zh || L("其他", "Other");
+}
+
+function b80ReceiptFamilyCounts(items) {
+  const counts = {};
+  for (const item of (items || [])) {
+    const family = b80ReceiptFamilyOf(item);
+    counts[family] = (counts[family] || 0) + 1;
+  }
+  return counts;
+}
+
+function b80ReceiptsRender() {
+  const view = b80ReceiptView;
+  const all = Array.isArray(b80ReceiptItems) ? b80ReceiptItems : [];
+  const total = all.length;
+  const pages = Math.max(1, Math.ceil(total / view.pageSize));
+  view.page = Math.min(Math.max(1, Number(view.page) || 1), pages);
+  const start = (view.page - 1) * view.pageSize;
+  const pageItems = all.slice(start, start + view.pageSize);
+  const tbody = $("#receipt-rows");
+  if (tbody) {
+    tbody.innerHTML = pageItems.length ? pageItems.map(b80ReceiptRow).join("") : `<tr class="b80-empty-row"><td colspan="4">${b80Empty(
+      view.family === "all"
+        ? L("当前账户可见范围内还没有回执。普通账户只显示自己的回执；本根所有者/管理员可见全部账户的记录。提交任务后，这里会先出现实时回执，完成后存入本根并标明封存状态。",
+            "No receipts are visible within the current account scope. Ordinary accounts see only their own receipts; root owners and admins can see records for all accounts. After you submit a task, a live receipt appears here first; once finished it is stored in this root and marked sealed.")
+        : L(`类型「${b80ReceiptFamilyLabel(view.family)}」下没有已封存的回执。按类型筛选由服务端只返回已封存回执（不含实时任务）；切回“全部”可查看进行中的任务。`,
+            `No sealed receipts of type “${b80ReceiptFamilyLabel(view.family)}”. Filtering by type asks the server for sealed receipts only (no live tasks); switch back to “All” to view tasks in progress.`)
+    )}</td></tr>`;
+  }
+  const tabs = $("#receipt-family-tabs");
+  if (tabs) {
+    const families = Array.isArray(view.families) && view.families.length ? view.families.slice() : Array.from(new Set(all.map(b80ReceiptFamilyOf))).sort((a, b) => a.localeCompare(b));
+    if (view.family !== "all" && !families.includes(view.family)) families.push(view.family);
+    const counts = view.familyCounts || {};
+    const tabsData = [["all", typeof counts.all === "number" ? counts.all : (view.family === "all" ? total : null)], ...families.map((family) => [family, typeof counts[family] === "number" ? counts[family] : null])];
+    tabs.innerHTML = tabsData.map(([family, count]) => `<button type="button" role="tab" class="receipt-tab${view.family === family ? " is-active" : ""}" aria-selected="${view.family === family ? "true" : "false"}" data-receipt-family="${esc(family)}">${esc(b80ReceiptFamilyLabel(family))}${typeof count === "number" ? ` <span class="receipt-tab-count">${count}</span>` : ""}</button>`).join("");
+  }
+  const info = $("#receipt-page-info");
+  if (info) info.textContent = total
+    ? L(`第 ${view.page} / ${pages} 页 · 共 ${total} 条已载入`, `Page ${view.page} / ${pages} · ${total} loaded`)
+    : L("第 1 / 1 页 · 已载入 0 条", "Page 1 / 1 · 0 loaded");
+  const note = $("#receipt-page-note");
+  const scopeNoteZh = view.family === "all" ? "本列表含已封存回执和实时任务回执。" : "按类型筛选时不包含实时任务回执。";
+  const scopeNoteEn = view.family === "all" ? "This list includes sealed receipts and live task receipts." : "Filtering by type excludes live task receipts.";
+  if (note) note.textContent = total >= 500
+    ? L(`已载入 ${total} 条（接口单次读取上限为 500 条）；可能还有更早的回执未载入。类型标签计数仅针对已载入窗口。${scopeNoteZh}`,
+        `Loaded ${total} receipts (the API returns at most 500 per request); earlier receipts may not be loaded. Family tab counts cover only the loaded window. ${scopeNoteEn}`)
+    : L(`已载入全部 ${total} 条匹配回执（按当前可见范围与类型）。${view.family === "all" ? "本列表包含已封存回执和实时任务回执。" : "按类型筛选时由服务端仅返回已封存回执，不含实时任务。"}`,
+        `Loaded all ${total} matching receipts (within the current visible scope and type). ${scopeNoteEn}`);
+  const prev = $("#receipt-page-prev");
+  const next = $("#receipt-page-next");
+  if (prev) prev.disabled = view.page <= 1;
+  if (next) next.disabled = view.page >= pages;
+  const sizeSelect = $("#receipt-page-size");
+  if (sizeSelect) sizeSelect.value = String(view.pageSize);
+  b80UpdateUpdatedTime("#receipts-updated", b80LastReceiptsAt);
+}
+
+const b80StateLabelsEn = {
+  queued: "Queued", running: "Running", succeeded: "Succeeded", failed: "Failed",
+  cancelled: "Cancelled", interrupted: "Interrupted", succeeded_with_errors: "Completed with errors",
+  passed: "Passed", active: "Active", sealed: "Sealed", live: "Live",
+  installed: "Ready", skipped: "Skipped", unknown: "Unknown"
+};
+function b80StateLabel(value) {
+  const key = String(value || "");
+  return L(b80StateLabels[key] || "状态未知", b80StateLabelsEn[key] || "Unknown");
+}
+function b80When(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString(currentLanguage() === "zh" ? "zh-CN" : "en-US", { hour12: false });
+}
+function b80Elapsed(step) {
+  if (typeof step.duration_ms === "number") return b80Duration(step.duration_ms);
+  if (step.status === "running" && step.started_at) {
+    const ms = Date.now() - new Date(step.started_at).getTime();
+    if (Number.isFinite(ms) && ms >= 0) return b80Duration(ms);
+  }
+  return "—";
+}
+function b80Duration(ms) {
+  if (ms < 1000) return L(`${Math.max(0, Math.round(ms))} 毫秒`, `${Math.max(0, Math.round(ms))} ms`);
+  if (ms < 60000) return L(`${(ms / 1000).toFixed(1)} 秒`, `${(ms / 1000).toFixed(1)} s`);
+  return L(`${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒`, `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`);
+}
+function b80Pill(value, extraClass) {
+  const state = String(value || "unknown");
+  return `<span class="b80-pill s-${esc(state)} ${extraClass || ""}">${esc(b80StateLabel(state))}</span>`;
+}
+function b80FailureText(error) {
+  const fallback = () => L("操作没有成功完成，请稍后重试。", "The operation did not complete. Please try again.");
+  if (!error) return L("操作未完成，请稍后重试。", "The operation did not complete. Please try again.");
+  const code = typeof error === "object" ? String(error.code || "") : "";
+  const known = {
+    invalid_credentials: ["账户名或密码不正确。", "Incorrect account name or password."],
+    invalid_request: ["请求内容不完整或格式不正确。", "The request is incomplete or malformed."],
+    forbidden: ["当前账户没有执行此操作的权限。", "The current account is not allowed to perform this operation."],
+    permission_denied: ["当前账户没有执行此操作的权限。", "The current account is not allowed to perform this operation."],
+    unauthorized: ["登录已失效，请重新登录。", "Your session has expired. Sign in again."],
+    task_unknown: ["找不到这条任务，或当前账户无权查看。", "This task could not be found or is not visible to the current account."],
+    receipt_unknown: ["找不到这条回执，或当前账户无权查看。", "This receipt could not be found or is not visible to the current account."],
+    receipt_not_sealed: ["这条回执还没有封存，请稍后刷新。", "This receipt is not sealed yet. Refresh again shortly."],
+    network_error: ["暂时无法连接本地服务，请检查应用是否在运行。", "Cannot reach the local service. Check that the application is running."],
+    command_failed: ["操作没有成功完成，请展开技术详情排查。", "The operation did not complete. Expand Technical details to investigate."],
+    invalid_argument: ["输入内容不符合要求，请检查后重试。", "The entered value is not valid. Check it and try again."],
+    operator_unavailable: ["所需算子当前不可用，请检查安装状态后重试。", "A required operator is unavailable. Check the installed operators and try again."]
+  };
+  if (known[code]) return L(known[code][0], known[code][1]);
+  if (typeof error === "object" && error.message && /[\u3400-\u9fff]/u.test(String(error.message))) {
+    if (currentLanguage() === "zh") return String(error.message);
+    return fallback();
+  }
+  if (code) return L(`操作没有成功完成（错误代码：${code}）。`, `The operation did not complete (error code: ${code}).`);
+  return fallback();
+}
+function b80ErrorBrief(error) {
+  if (currentLanguage() === "zh") return b80FailureText(error);
+  if (!error) return "";
+  return `${error.code || "error"}: ${error.message || ""}`;
+}
+function b80StepDetail(text) {
+  const raw = String(text || "");
+  if (!raw || currentLanguage() !== "zh" || /[\u3400-\u9fff]/u.test(raw)) return raw;
+  const missing = raw.match(/^(\d+)\s*·\s*operator (.+) is not installed$/);
+  if (missing) return `第 ${missing[1]} 步 · 所需算子 ${missing[2]} 尚未安装。`;
+  return "步骤详情暂未提供中文说明，请展开技术数据查看。";
+}
+function b80CheckDetail(text, skipped = false) {
+  const raw = String(text || "");
+  if (!raw || currentLanguage() !== "zh") return raw;
+  const messages = {
+    "no root resource ceilings are available": "未提供本根的资源上限，已跳过此项校验。",
+    "no installed operator parameter schemas are available": "尚未安装可用的算子参数定义，已跳过此项校验。",
+    "parameter validation needs installed operator schemas": "参数校验需要已安装的算子参数定义。",
+    "no installed operator declarations are available": "尚未安装可用的算子声明。",
+    "no installed slot protocols are available": "尚未安装可用的槽位协议。",
+    "no installed slot/library context": "缺少已安装的槽位或算子库上下文。",
+    "no lock bytes supplied": "未提供环境锁内容，已跳过此项校验。",
+    "preflight at run time (see model §6.4)": "将在运行时预检（参见模型 §6.4）。",
+    "no installed operator declaration matches the capsule steps": "没有与胶囊步骤匹配的已安装算子声明。"
+  };
+  if (messages[raw]) return messages[raw];
+  if (/[\u3400-\u9fff]/u.test(raw)) return raw;
+  return skipped ? "校验条件不足，已跳过此项。" : "此项校验未通过，请展开技术数据查看。";
+}
+function b80ErrorNote(error) {
+  return `<div class="b80-notice error" role="alert">${esc(b80FailureText(error))}<details class="b80-technical"><summary>${esc(L("技术详情", "Technical details"))}</summary><code>${esc((error && error.code) || "error")}</code></details></div>`;
+}
+function b80Technical(value) {
+  return `<details class="b80-technical"><summary>${esc(L("查看技术数据", "View technical data"))}</summary><pre>${esc(JSON.stringify(value, null, 2))}</pre></details>`;
+}
+
+function b80CommandLabel(name, fallback) {
+  if (currentLanguage() === "en") {
+    const labelsEn = {
+      plan: "Plan execution", apply: "Apply plan", status: "Check status", list: "List",
+      "mcp-token.issue": "Issue MCP token", "mcp-token.revoke": "Revoke MCP token", "mcp-token.list": "View MCP tokens",
+      "task.progress": "Read task progress", "capsule.build": "Build capsule", "run.start": "Run capsule",
+      "asset.deploy_plan": "Deploy assets", "library.install": "Install operator library", "slot.install": "Install slot",
+      "graph-list": "List graphs", "graph.list": "List graphs", "graph-save": "Save graph version",
+      "capsule-query": "Query capsules", "capsule.list": "List capsules", "run.run": "Run capsule",
+      "root.status": "View root status", "root.audit": "Audit root operations", "library.list": "List operator libraries",
+      "slot.list": "List slots", "asset.list": "List asset plans", "asset.deploy-plan": "Deploy asset plan",
+      "asset.resolve": "Resolve assets", "asset.add": "Add asset", "asset.remove": "Remove asset",
+      "asset.status": "View asset status", "asset.requirements": "View asset requirements",
+      "library-installer.install": "Install operator library", "library-installer.uninstall": "Uninstall operator library",
+      "library-installer.list": "List operator libraries", "library-installer.search": "Search operator libraries",
+      "library-installer.deploy-assets": "Deploy operator-library assets", "library-installer.fetch-assets": "Fetch operator-library assets",
+      "library-installer.fetch-status": "View operator-library download progress", "library-installer.verify-assets": "Verify operator-library assets",
+      "library-build.build": "Build operator library", "slot-installer.install": "Install slot",
+      "slot-installer.uninstall": "Uninstall slot", "slot-installer.list": "List slots", "slot-build.build": "Build slot",
+      "remote.add": "Add remote", "remote.connect": "Connect remote", "remote.list": "List remotes",
+      "remote.login": "Sign in to remote", "remote.remove": "Remove remote", "remote.run": "Run on remote", "remote.use": "Select remote"
+    };
+    if (labelsEn[name]) return labelsEn[name];
+    if (typeof name === "string" && name) {
+      const text = name.replace(/[-._]+/g, " ").trim();
+      if (text) return text.charAt(0).toUpperCase() + text.slice(1);
+    }
+    if (fallback && !/[\u3400-\u9fff]/u.test(String(fallback))) return fallback;
+    return "Local operation";
+  }
+  const labels = {
+    plan: "生成执行计划", apply: "执行计划", status: "查询状态", list: "查看列表",
+    "mcp-token.issue": "签发 MCP 令牌", "mcp-token.revoke": "撤销 MCP 令牌",
+    "mcp-token.list": "查看 MCP 令牌",
+    "task.progress": "读取任务进度", "capsule.build": "构建胶囊", "run.start": "运行胶囊",
+    "asset.deploy_plan": "部署资产", "library.install": "安装算子库", "slot.install": "安装槽位",
+    "graph-list": "查看图列表", "graph.list": "查看图列表", "graph-save": "保存图版本",
+    "capsule-query": "查询胶囊", "capsule.list": "查看胶囊列表", "capsule.build": "构建胶囊",
+    "run.run": "执行胶囊", "run.start": "运行胶囊", "root.status": "查看根状态",
+    "root.audit": "审计根操作", "library.list": "查看算子库", "slot.list": "查看槽位",
+    "asset.list": "查看资产计划", "asset.deploy-plan": "部署资产计划",
+    "asset.resolve": "解析资产", "asset.add": "添加资产", "asset.remove": "移除资产",
+    "asset.status": "查看资产状态", "asset.requirements": "查看资产依赖",
+    "library-installer.install": "安装算子库", "library-installer.uninstall": "卸载算子库",
+    "library-installer.list": "查看算子库", "library-installer.search": "搜索算子库",
+    "library-installer.deploy-assets": "部署算子库资产", "library-installer.fetch-assets": "下载算子库资产",
+    "library-installer.fetch-status": "查看算子库下载进度", "library-installer.verify-assets": "校验算子库资产",
+    "library-build.build": "构建算子库",
+    "slot-installer.install": "安装槽位", "slot-installer.uninstall": "卸载槽位",
+    "slot-installer.list": "查看槽位", "slot-build.build": "构建槽位",
+    "remote.add": "添加远端", "remote.connect": "连接远端", "remote.list": "查看远端",
+    "remote.login": "远端登录", "remote.remove": "移除远端", "remote.run": "在远端运行", "remote.use": "选用远端"
+  };
+  if (labels[name]) return labels[name];
+  if (/^remote[.-]/.test(String(name))) {
+    const retired = {
+      "build-capsule": "远端：构建胶囊（旧版）",
+      "deploy-plan": "远端：部署计划（旧版）",
+      "uninstall-library": "远端：卸载算子库（旧版）",
+      "uninstall-slot": "远端：卸载槽位（旧版）",
+      "remove-capsule": "远端：移除胶囊（旧版）",
+      "install": "远端：旧版安装操作（已停用）"
+    };
+    const action = String(name).replace(/^remote[.-]/, "");
+    if (retired[action]) return retired[action];
+  }
+  if (typeof name === "string" && name) {
+    const words = {
+      graph:"图", graphs:"图", capsule:"胶囊", capsules:"胶囊", list:"列表", query:"查询",
+      get:"查看", show:"查看", save:"保存", delete:"删除", remove:"移除", build:"构建",
+      run:"运行", plan:"计划", plans:"计划", asset:"资产", assets:"资产", deploy:"部署",
+      install:"安装", uninstall:"卸载", library:"算子库", libraries:"算子库", slot:"槽位",
+      slots:"槽位", root:"根", roots:"根", status:"状态", audit:"审计", account:"账户",
+      accounts:"账户", token:"令牌", tokens:"令牌", login:"登录", logout:"退出",
+      fetch:"获取", verify:"校验", download:"下载", read:"读取", save:"保存", journal:"日志",
+      cancel:"取消", create:"创建", update:"更新", enable:"启用", disable:"禁用",
+      password:"密码", reset:"重置", backup:"备份", restore:"恢复", profile:"个人资料",
+      installer:"安装器", build:"构建", resolve:"解析", inventory:"清点", add:"添加",
+      issue:"签发", revoke:"撤销"
+    };
+    const parts = String(name).split(/[-._\s]+/).filter(Boolean).map(part => words[part] || part);
+    if (parts.some(part => /[\u3400-\u9fff]/u.test(part))) return parts.join("");
+  }
+  return fallback || "本地操作";
+}
+function b80Empty(text) {
+  return `<div class="b80-empty"><span aria-hidden="true">○</span><p>${esc(text)}</p></div>`;
+}
+function b80Steps(steps, emptyText) {
+  if (!Array.isArray(steps) || !steps.length) return b80Empty(emptyText || L("还没有可展示的实际步骤", "No recorded steps to display yet"));
+  return `<ol class="b80-steps">${steps.map((step, i) => {
+    const state = String(step.status || "unknown");
+    return `<li class="b80-step s-${esc(state)}">
+      <span class="b80-step-node" aria-hidden="true">${state === "succeeded" ? "✓" : state === "failed" ? "×" : state === "running" ? "●" : "○"}</span>
+      <div class="b80-step-body">
+        <div class="b80-step-head"><strong>${esc(step.label || L(`步骤 ${i + 1}`, `Step ${i + 1}`))}</strong>${b80Pill(state)}</div>
+        ${step.detail ? `<p class="b80-step-detail">${esc(b80StepDetail(step.detail))}</p>` : ""}
+        <div class="b80-step-times"><span>${esc(L("开始 ", "Started "))}${esc(b80When(step.started_at))}</span><span>${step.finished_at ? esc(L("结束 ", "Finished ")) + esc(b80When(step.finished_at)) : (state === "running" ? esc(L("正在进行", "In progress")) : esc(L("尚未开始", "Not started")))}</span><span>${esc(L("用时 ", "Duration "))}${esc(b80Elapsed(step))}</span></div>
+      </div>
+    </li>`;
+  }).join("")}</ol>`;
+}
+function b80ProgressDetail(progress, steps, overallState) {
+  progress = progress && typeof progress === "object" ? progress : {};
+  const list = Array.isArray(steps) ? steps : [];
+  const terminalStates = ["succeeded", "failed", "skipped", "cancelled"];
+  const done = list.filter((step) => terminalStates.includes(step.status)).length;
+  const active = list.find((step) => step.status === "running");
+  let percent = typeof progress.percent === "number"
+    ? Math.max(0, Math.min(100, Math.round(progress.percent))) : null;
+  // The local scheduler exposes actual timeline steps rather than a made-up
+  // percentage. Derive the bar only from those recorded states.
+  if (percent === null && list.length) percent = Math.round(100 * done / list.length);
+  else if (percent === null && overallState === "succeeded") percent = 100;
+  const stage = progress.label || (active && active.label) || b80StateLabel(overallState || progress.state || "running");
+  const total = typeof progress.total === "number" ? progress.total : list.length;
+  const failedCount = list.filter((step) => step.status === "failed").length;
+  const passedCount = list.filter((step) => step.status === "succeeded").length;
+  const unsuccessful = ["failed", "cancelled", "interrupted"].includes(overallState);
+  const shownPercent = unsuccessful ? null : percent;
+  const outcomeText = failedCount
+    ? L(`已成功 ${passedCount}/${list.length} 个实际步骤，${failedCount} 个失败`, `${passedCount} of ${list.length} actual steps succeeded; ${failedCount} failed`)
+    : L(`已完成 ${done}/${list.length} 个实际步骤`, `${done} of ${list.length} actual steps completed`);
+  return `<div class="b80-progress-panel" aria-label="${esc(L("任务进度", "Task progress"))}">
+    <div class="b80-progress-meta">
+      <strong>${esc(L("当前阶段：", "Current stage: "))}${esc(stage)}</strong>
+      <span>${shownPercent === null ? esc(unsuccessful ? L("本次执行未成功", "This execution did not succeed") : L("尚未记录可量化的步骤", "No quantifiable progress recorded yet")) : esc(L(`完成 ${shownPercent}%`, `${shownPercent}% complete`))}</span>
+      <span>${list.length ? esc(outcomeText) : esc(L("尚无实际步骤记录", "No actual steps recorded yet"))}</span>
+      ${typeof progress.total === "number" ? `<span>${esc(L(`共 ${progress.total} 项`, `${progress.total} items total`))}</span>` : ""}
+    </div>
+    <progress max="100" value="${shownPercent === null ? 0 : shownPercent}" aria-label="${esc(stage)}">${shownPercent === null ? 0 : shownPercent}%</progress>
+  </div>`;
+}
+function b80TaskHeader(task, compact) {
+  const title = b80CommandLabel(task.command, b80KindLabel(task.kind));
+  const live = !task.receipt_id && ["queued", "running"].includes(task.state);
+  return `<div class="b80-item-head"><div><span class="b80-eyebrow">${compact ? esc(L("任务", "Task")) : esc(L("任务详情", "Task details"))}</span><strong>${esc(title)}</strong></div>${b80Pill(task.state)}</div>`;
+}
+function b80TaskMeta(task) {
+  return `<dl class="b80-meta">
+    <div><dt>${esc(L("任务类型", "Task type"))}</dt><dd>${esc(b80KindLabel(task.kind))}</dd></div>
+    <div><dt>${esc(L("执行位置", "Target"))}</dt><dd>${esc(!task.target || task.target === "local" ? L("本根", "This root") : L(`远端根「${task.target}」`, `Remote root “${task.target}”`))}</dd></div>
+    <div><dt>${esc(L("提交账户", "Submitted by"))}</dt><dd>${esc(task.account || "—")}</dd></div>
+    <div><dt>${esc(L("创建时间", "Created"))}</dt><dd>${esc(b80When(task.created_at))}</dd></div>
+    <div><dt>${esc(L("开始时间", "Started"))}</dt><dd>${esc(b80When(task.started_at))}</dd></div>
+    <div><dt>${esc(L("结束时间", "Finished"))}</dt><dd>${esc(b80When(task.finished_at))}</dd></div>
+    <div class="wide"><dt>${esc(L("任务编号", "Task ID"))}</dt><dd><code>${esc(task.task_id || "—")}</code></dd></div>
+  </dl>`;
+}
+function b80RenderTask(task) {
+  const localSteps = b80Steps(task.steps, L("本根还没有记录到步骤", "No steps recorded in this root yet"));
+  const remote = task.progress && typeof task.progress === "object" ? task.progress : null;
+  const remoteSteps = remote ? b80Steps(remote.steps, L("远端尚未报告实际步骤", "The remote has not reported actual steps yet")) : "";
+  const link = task.receipt_id
+    ? `<button class="btn small primary" data-open-receipt="${esc(task.receipt_id)}">${esc(L("打开已封存回执", "Open sealed receipt"))}</button>`
+    : (["queued", "running"].includes(task.state) ? `<button class="btn small" data-open-live-receipt="${esc("live:" + task.task_id)}">${esc(L("查看实时回执", "View live receipt"))}</button>` : `<span class="b80-muted">${esc(L("任务结束后可在这里查看对应回执", "The matching receipt will be available here after the task ends"))}</span>`);
+  return `<div class="b80-detail-inner">
+    ${b80TaskHeader(task)}
+    ${b80TaskMeta(task)}
+    ${task.error ? b80ErrorNote(task.error) : ""}
+    ${b80LocalSyncHtml(task.result)}
+    <section class="b80-subsection"><h4>${esc(L("实际进度", "Actual progress"))}</h4>${b80ProgressDetail(task.progress, task.steps, task.state)}</section>
+    <section class="b80-subsection"><h4>${esc(L("本根调度步骤", "Local scheduling steps"))}</h4>${localSteps}</section>
+    ${remote ? `<section class="b80-subsection"><h4>${esc(L("远端实际进度", "Remote actual progress"))}</h4>${b80ProgressDetail(remote, remote.steps, remote.state)}${remoteSteps}</section>` : ""}
+    ${task.progress_error ? `<div class="b80-notice warn">${esc(L("暂时无法读取远端进度：", "Could not read remote progress: "))}${esc(b80FailureText(task.progress_error))}<details class="b80-technical"><summary>${esc(L("技术详情", "Technical details"))}</summary><code>${esc((task.progress_error && task.progress_error.message) || "")}</code></details></div>` : ""}
+    <div class="b80-detail-actions">${link}</div>
+    ${b80Technical(task)}
+  </div>`;
+}
+
+function paintStatusProduct(status) {
+  const brandVersion = document.querySelector(".brand strong .muted");
+  const badge = $("#connection-state");
+  if (status) {
+    if (brandVersion) {
+      const buildLabel = currentLanguage() === "zh" ? "构建" : "build";
+      brandVersion.textContent = `${status.product?.version || "1.0.0"} · ${buildLabel} ${status.product?.build ?? "—"}`;
+    }
+    if (badge) badge.title = L(`产品 ${status.product?.version || ""} · 构建 ${status.product?.build ?? ""}`, `Product ${status.product?.version || ""} · build ${status.product?.build ?? ""}`);
+    return;
+  }
+  if (brandVersion) brandVersion.textContent = "1.0.0";
+  if (badge) badge.title = "";
+}
+
+function paintStatus(outcome) {
+  const result = outcome || { kind: "idle" };
+  const overviewLive = $("#overview-live");
+  const overviewWarnings = $("#overview-warnings");
+  const overviewCards = $("#overview-cards");
+  if (result.kind === "success") {
+    const status = result.status || {};
+    const host = status.host || {};
+    const counts = status.counts || {};
+    if (overviewLive) overviewLive.textContent = host.state === "running"
+      ? L(`本根正在运行 · 进程 ${host.pid ?? "—"} · 自 ${b80When(host.since)}`,
+          `Root running · PID ${host.pid ?? "—"} · since ${b80When(host.since)}`)
+      : L("本根宿主当前未运行；账户与数据仍保留在本机。", "The root host is not running; accounts and data remain on this machine.");
+    const warnings = Array.isArray(status.warnings) ? status.warnings : [];
+    if (overviewWarnings) {
+      overviewWarnings.hidden = false;
+      overviewWarnings.innerHTML = warnings.length
+        ? warnings.map((warning) => {
+            const warningLabels = {
+              host_not_running: ["本地宿主当前未运行", "The local root host is not running"],
+              build_unknown: ["产品构建信息尚不可读", "Build information is not readable yet"]
+            };
+            const pair = warningLabels[warning];
+            return `<p>${esc(pair ? L(pair[0], pair[1]) : L("当前环境有需要留意的情况，请查看运行状态。", "Please check the root status for details."))}</p>`;
+          }).join("")
+        : "";
+    }
+    const cards = [
+      ["accounts", "账户", "可在本根登录的账户", "Accounts", "Accounts that can sign in to this root"],
+      ["slots", "槽位", "已安装的执行槽位", "Slots", "Installed execution slots"],
+      ["libraries", "算子库", "已安装的算子库", "Operator libraries", "Installed operator libraries"],
+      ["receipts", "回执", "已签存的操作凭据", "Receipts", "Signed operation receipts"],
+      ["runs", "运行记录", "已登记的执行记录", "Runs", "Recorded executions"]
+    ];
+    if (overviewCards) overviewCards.innerHTML = cards.map(([key, label, hint, labelEn, hintEn]) =>
+      `<div class="b80-card"><span>${esc(L(label, labelEn))}</span><strong>${esc(String(counts[key] ?? "—"))}</strong><small>${esc(L(hint, hintEn))}</small></div>`
+    ).join("");
+    setConnection(true, L("连接正常", "Connected"));
+    paintStatusProduct(status);
+    return;
+  }
+  if (result.kind === "error") {
+    setConnection(false, L("连接中断", "Connection lost"));
+    if (overviewLive) overviewLive.textContent = L("暂时无法读取本根状态。", "Could not read the root status right now.");
+    if (overviewWarnings) {
+      overviewWarnings.hidden = false;
+      overviewWarnings.innerHTML = `<p>${esc(L("本地服务没有回应，请确认界面服务仍在运行。", "The local service did not respond; make sure the UI service is still running."))}</p>`;
+    }
+    if (overviewCards) overviewCards.innerHTML = "";
+    paintStatusProduct(state.status);
+    return;
+  }
+  const pill = $("#connection");
+  if (pill) {
+    pill.className = "pill";
+    pill.textContent = L("正在连接…", "Connecting…");
+  }
+  if (overviewLive) overviewLive.textContent = L("正在读取本根状态…", "Reading root status…");
+  if (overviewWarnings) {
+    overviewWarnings.hidden = true;
+    overviewWarnings.innerHTML = "";
+  }
+  if (overviewCards) overviewCards.innerHTML = "";
+  paintStatusProduct(null);
+}
+
+async function refreshStatus() {
+  const seq = ++state.statusSeq;
+  try {
+    const status = await api("/api/status");
+    if (seq !== state.statusSeq) return;
+    state.status = status;
+    state.statusOutcome = { kind: "success", status };
+    paintStatus(state.statusOutcome);
+  } catch (error) {
+    if (seq !== state.statusSeq) return;
+    // A transient failure keeps the last successful product identity; the
+    // outcome, not state.status, carries whether the last read succeeded.
+    state.statusOutcome = { kind: "error", error };
+    paintStatus(state.statusOutcome);
+  }
+}
+function b80UpdateUpdatedTime(target, stamp) {
+  const node = $(target);
+  if (!node) return;
+  const time = stamp ? stamp.toLocaleTimeString(currentLanguage() === "zh" ? "zh-CN" : "en-US", { hour12: false }) : "";
+  node.textContent = stamp ? L(`更新于 ${time}`, `Updated ${time}`) : L("等待刷新", "Waiting for refresh");
+}
+function b80TaskRow(task) {
+  const title = b80CommandLabel(task.command, b80KindLabel(task.kind));
+  return `<tr data-task-id="${esc(task.task_id)}" tabindex="0" role="button" aria-label="${esc(L("查看任务：", "View task: "))}${esc(title)}">
+    <td><strong>${esc(title)}</strong><span class="b80-row-target">${esc(task.account || L("未记录账户", "No account recorded"))}</span></td>
+    <td>${b80Pill(task.state)}</td><td>${esc(b80When(task.created_at))}</td><td class="b80-chevron">›</td>
+  </tr>`;
+}
+async function refreshTasks() {
+  if (b80TaskBusy) return;
+  b80TaskBusy = true;
+  try {
+    const document = await api("/api/tasks?limit=50");
+    b80Tasks = Array.isArray(document.tasks) ? document.tasks : [];
+    b80LastTasksAt = new Date();
+    b80RenderTaskLists();
+  } catch (error) {
+    const tbody = $("#task-rows");
+    if (tbody) tbody.innerHTML = `<tr class="b80-empty-row"><td colspan="4">${b80ErrorNote(error)}</td></tr>`;
+  } finally { b80TaskBusy = false; }
+}
+function b80RenderTaskLists() {
+    const tbody = $("#task-rows");
+    if (tbody) tbody.innerHTML = b80Tasks.length
+      ? b80Tasks.map(b80TaskRow).join("")
+      : `<tr class="b80-empty-row"><td colspan="4">${b80Empty(L("当前账户可见范围内还没有任务。普通账户只显示自己的任务；本根所有者/管理员可见全部账户的记录。提交构建、资产部署或运行后，这里会出现真实进度。", "No tasks in the current account-visible scope. Ordinary accounts see only their own tasks; root owners/admins see records for all accounts. Real progress will appear here after you submit a build, asset deployment, or run."))}</td></tr>`;
+    const recent = $("#overview-task-rows");
+    if (recent) recent.innerHTML = b80Tasks.length
+      ? b80Tasks.slice(0, 5).map(b80TaskRow).join("")
+      : `<tr class="b80-empty-row"><td colspan="4">${b80Empty(L("还没有任务记录", "No task records yet"))}</td></tr>`;
+    const summary = $("#overview-task-note");
+    const recentCount = Math.min(5, b80Tasks.length);
+    if (summary) summary.textContent = b80Tasks.length ? L(`最近 ${recentCount} 条任务（当前账户可见范围：本人任务；本根所有者/管理员为全部账户）。`, `Latest ${recentCount} task${recentCount === 1 ? "" : "s"} (visible scope: your own tasks; root owners/admins see all accounts).`) : "";
+    b80UpdateUpdatedTime("#tasks-updated", b80LastTasksAt);
+    if (b80TaskId) {
+      const current = b80Tasks.find((task) => task.task_id === b80TaskId);
+      if (current) {
+        const output = b80RenderTask(current);
+        b80SetTaskDetail(output);
+      }
+    }
+}
+function b80SetTaskDetail(html) {
+  if (html === b80RenderedDetail) return;
+  b80RenderedDetail = html;
+  $("#task-detail").innerHTML = html;
+}
+async function showTask(taskId) {
+  b80TaskId = taskId;
+  b80RenderedDetail = "";
+  const seq = ++b80DetailSeq;
+  $("#task-detail").hidden = false;
+  $("#task-detail").innerHTML = `<div class="b80-loading"><span class="b80-spinner" aria-hidden="true"></span>${esc(L("正在读取任务与最新步骤…", "Loading the task and latest steps…"))}</div>`;
+  try {
+    const document = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
+    if (seq !== b80DetailSeq) return;
+    const task = document.task;
+    if (!task) throw Object.assign(new Error("task missing"), { code: "task_unknown" });
+    const index = b80Tasks.findIndex((item) => item.task_id === task.task_id);
+    if (index >= 0) b80Tasks[index] = task;
+    b80SetTaskDetail(b80RenderTask(task));
+  } catch (error) {
+    if (seq !== b80DetailSeq) return;
+    $("#task-detail").innerHTML = b80ErrorNote(error);
+  }
+}
+function b80ReceiptRow(item) {
+  const isLive = Boolean(item.live);
+  const title = b80CommandLabel(item.command, L("回执", "Receipt"));
+  return `<tr data-receipt-id="${esc(item.receipt_id)}" tabindex="0" role="button" aria-label="${esc(L("查看回执：", "View receipt: "))}${esc(title)}">
+    <td><strong>${esc(title)}</strong><span class="b80-row-target">${esc(b80ReceiptPartyLine(item))}</span></td>
+    <td>${b80Pill(isLive ? "running" : (item.state || "sealed"))}${isLive ? `<span class="b80-live-mark">${esc(L("实时", "Live"))}</span>` : ""}</td>
+    <td>${esc(b80When(item.started_at || item.created_at))}</td><td class="b80-chevron">›</td>
+  </tr>`;
+}
+async function refreshReceipts() {
+  const view = b80ReceiptView;
+  const seq = ++view.seq;
+  view.loading = true;
+  // Task rows are the live progress surface. Refresh them before the slower
+  // receipt-list join, then reconcile again after the join completes.
+  await refreshTasks().catch(() => {});
+  try {
+    const suffix = view.family === "all" ? "" : `&family=${encodeURIComponent(view.family)}`;
+    const document = await api(`/api/receipts?limit=500${suffix}`);
+    if (seq !== view.seq) return;
+    b80ReceiptItems = Array.isArray(document.items) ? document.items : [];
+    b80LastReceiptsAt = new Date();
+    if (view.family === "all") {
+      view.familyCounts = b80ReceiptFamilyCounts(b80ReceiptItems);
+      view.families = Object.keys(view.familyCounts).sort((a, b) => a.localeCompare(b));
+    } else {
+      view.familyCounts = view.familyCounts || {};
+      view.familyCounts[view.family] = b80ReceiptItems.length;
+      if (!view.families.includes(view.family)) view.families.push(view.family);
+    }
+    b80ReceiptsRender();
+    b80UpdateUpdatedTime("#receipts-updated", b80LastReceiptsAt);
+    await refreshTasks();
+    if (seq !== view.seq) return;
+    if (b80ReceiptId) await b80RefreshOpenReceipt();
+  } catch (error) {
+    if (seq !== view.seq) return;
+    const tbody = $("#receipt-rows");
+    if (tbody) tbody.innerHTML = `<tr class="b80-empty-row"><td colspan="4">${b80ErrorNote(error)}</td></tr>`;
+    const info = $("#receipt-page-info");
+    if (info) info.textContent = L("读取失败", "Failed to load");
+    const note = $("#receipt-page-note");
+    if (note) note.textContent = L("回执列表读取失败；请稍后点击“刷新记录”重试。", "Could not load the receipt list. Use Refresh records to retry.");
+  } finally {
+    if (seq === view.seq) view.loading = false;
+  }
+}
+function b80RenderReceipt(receipt) {
+  const isLive = Boolean(receipt.live) || String(receipt.receipt_id || "").startsWith("live:");
+  const task = receipt.task && typeof receipt.task === "object" ? receipt.task : null;
+  const taskProgress = task && task.progress && typeof task.progress === "object" ? task.progress : null;
+  const progress = receipt.progress || taskProgress || null;
+  const steps = task && Array.isArray(task.steps) ? task.steps : (Array.isArray(receipt.steps) ? receipt.steps : (progress && Array.isArray(progress.steps) ? progress.steps : []));
+  const remoteSteps = taskProgress ? b80Steps(taskProgress.steps, L("远端尚未报告实际步骤", "The remote has not reported actual steps yet")) : "";
+  const title = b80CommandLabel(receipt.command, task ? b80KindLabel(task.kind, "Receipt") : L("回执", "Receipt"));
+  const executorAccount = b80ReceiptExecutorName(receipt);
+  const logicalOwner = b80ReceiptOwnerName(receipt) || (task && b80ReceiptOwnerName(task)) || "";
+  // A remote command's local transport receipt is sealed against the local
+  // shell, while the submitter's task knows the actual remote root it drove.
+  const rawTarget = (task && task.target) || receipt.target || "local";
+  const target = rawTarget === "local" ? L("本根", "This root") : L(`远端根「${rawTarget}」`, `Remote root “${rawTarget}”`);
+  const state = isLive ? (task && task.state || receipt.state || "running") : (receipt.state || "sealed");
+  const error = receipt.error || (task && task.error);
+  const result = receipt.result || (task && task.result);
+  return `<div class="b80-detail-inner">
+    <div class="b80-item-head"><div><span class="b80-eyebrow">${isLive ? esc(L("实时回执", "Live receipt")) : esc(L("已封存回执", "Sealed receipt"))}</span><strong>${esc(title)}</strong></div>${b80Pill(state)}</div>
+    ${isLive ? `<div class="b80-notice live"><span class="b80-live-dot" aria-hidden="true"></span>${esc(L("任务仍在执行。下面显示的是本根刚刚读到并同步保存的实际任务与步骤，完成后会自动切换到已封存回执。", "The task is still running. Below are the actual task and steps just read and synced by this root; when it finishes this view switches to the sealed receipt."))}</div>` : `<div class="b80-notice good">${esc(L("这条回执已在本根封存，以下为已保存的执行记录。", "This receipt is sealed in this root. The saved execution record is shown below."))}</div>`}
+    <dl class="b80-meta">
+      <div><dt>${esc(L("归属账户（发起者）", "Logical owner (initiator)"))}</dt><dd>${esc(logicalOwner || executorAccount || "—")}</dd></div>
+      ${logicalOwner && executorAccount && logicalOwner !== executorAccount ? `<div><dt>${esc(L("执行账户", "Executor account"))}</dt><dd>${esc(executorAccount)}</dd></div>` : ""}
+      <div><dt>${esc(L("执行目标", "Target"))}</dt><dd>${esc(target)}</dd></div>
+      <div><dt>${esc(L("开始时间", "Started"))}</dt><dd>${esc(b80When(receipt.started_at || (task && task.started_at)))}</dd></div>
+      <div><dt>${esc(isLive ? L("最近更新", "Last updated") : L("封存时间", "Sealed at"))}</dt><dd>${esc(b80When(receipt.finished_at || receipt.created_at || (task && task.finished_at)))}</dd></div>
+      <div class="wide"><dt>${esc(L("回执编号", "Receipt ID"))}</dt><dd><code>${esc(receipt.receipt_id || "—")}</code></dd></div>
+      ${receipt.task_id ? `<div class="wide"><dt>${esc(L("对应任务", "Related task"))}</dt><dd><code>${esc(receipt.task_id)}</code></dd></div>` : ""}
+    </dl>
+    ${error ? b80ErrorNote(error) : ""}
+    ${b80ProgressDetail(progress, steps, state)}
+    <section class="b80-subsection"><h4>${esc(L("实际执行步骤", "Actual execution steps"))}</h4>${b80Steps(steps, isLive ? L("正在等待第一条真实步骤记录", "Waiting for the first real step record") : L("这条回执没有记录可展示的步骤", "This receipt has no recorded steps to display"))}</section>
+    ${taskProgress ? `<section class="b80-subsection"><h4>${esc(L("远端实际进度", "Remote actual progress"))}</h4>${b80ProgressDetail(taskProgress, taskProgress.steps, taskProgress.state)}${remoteSteps}</section>` : ""}
+    ${task && task.progress_error ? `<div class="b80-notice warn">${esc(L("暂时无法读取远端进度：", "Could not read remote progress: "))}${esc(b80FailureText(task.progress_error))}<details class="b80-technical"><summary>${esc(L("技术详情", "Technical details"))}</summary><code>${esc((task.progress_error && task.progress_error.message) || "")}</code></details></div>` : ""}
+    ${result && typeof result === "object" ? `<section class="b80-subsection"><h4>${esc(L("执行结果摘要", "Execution result summary"))}</h4><div class="b80-result">${b80ResultSummary(result)}</div></section>` : ""}
+    ${b80LocalSyncHtml(result)}
+    <section class="b80-subsection"><h4>${esc(L("命令日志", "Command log"))}</h4><div id="b80-receipt-console">${b80Empty(L("正在读取命令日志…", "Loading command log…"))}</div></section>
+    ${receipt.task && receipt.task_id ? `<a class="b80-link" href="#/receipts" data-open-task="${esc(receipt.task_id)}">${esc(L("从任务视角查看这条记录 →", "View this record as a task →"))}</a>` : ""}
+    ${b80Technical(receipt)}
+  </div>`;
+}
+const b80ResultKeyZh = {
+  bytes: "字节数", capsule_id: "胶囊标识", console_path: "命令日志路径", type: "类型", kind: "类型",
+  module: "模块", path: "路径", status: "状态", state: "状态", step_count: "步骤数",
+  run_id: "运行记录编号", receipt_id: "回执编号", task_id: "任务编号", account: "账户",
+  action: "操作", schema: "数据结构", exit_code: "退出码", expires_at: "到期时间",
+  key_id: "密钥编号", target: "执行目标", library: "算子库", version: "版本", digest: "摘要",
+  uploaded: "已上传", added: "已添加", removed: "已移除", count: "数量", id: "编号"
+};
+const b80ResultValueZh = {
+  build: "构建", capsule: "胶囊", run: "运行", asset: "资产", local: "本根", remote: "远端",
+  succeeded: "已完成", success: "成功", failed: "失败", cancelled: "已取消",
+  mcp_key_issued: "已签发 MCP 令牌", mcp_key_revoked: "已撤销 MCP 令牌",
+  queued: "排队中", running: "运行中", pending: "待处理", passed: "通过", skipped: "已跳过",
+  completed: "已完成", interrupted: "已中断", unknown: "未知"
+};
+function b80ResultSummary(result) {
+  const entries = Object.entries(result).filter(([, value]) => value === null || ["string", "number", "boolean"].includes(typeof value));
+  if (!entries.length) return `<p class="b80-muted">${esc(L("执行已完成；此操作没有可直接展示的结果字段，技术数据中保留了完整结果。", "Execution completed; this operation has no directly displayable result fields. The full result is retained in Technical data."))}</p>`;
+  const zh = currentLanguage() === "zh";
+  return `<dl class="b80-result-grid">${entries.slice(0, 10).map(([key, value]) => {
+    const label = zh ? (b80ResultKeyZh[key] || "结果字段") : key;
+    const raw = String(value);
+    // Translate known execution states/actions, but never erase real identifiers
+    // or user data merely because they happen to look like snake_case words.
+    const shown = zh ? (Object.prototype.hasOwnProperty.call(b80ResultValueZh, raw) ? b80ResultValueZh[raw] : raw) : raw;
+    return `<div><dt>${esc(label)}</dt><dd>${esc(shown)}</dd></div>`;
+  }).join("")}</dl>`;
+}
+async function b80RefreshOpenReceipt() {
+  if (!b80ReceiptId) return;
+  const wanted = b80ReceiptId;
+  const seq = ++b80DetailSeq;
+  try {
+    const document = await api(`/api/receipts/${encodeURIComponent(wanted)}`);
+    if (seq !== b80DetailSeq || b80ReceiptId !== wanted) return;
+    b80SetReceiptDetail(b80RenderReceipt(document));
+    const consoleNode = $("#b80-receipt-console");
+    if (!consoleNode) return;
+    const isLive = document.live === true;
+    try {
+      const log = await api(`/api/receipts/${encodeURIComponent(wanted)}/console`);
+      if (seq !== b80DetailSeq || b80ReceiptId !== wanted) return;
+      const text = String(log.text || "");
+      consoleNode.innerHTML = text ? `<pre class="b80-console">${esc(text)}</pre>${log.truncated ? `<p class="b80-muted">${esc(L("日志较长，仅显示已保存的部分。", "The log is long; only the saved portion is shown."))}</p>` : ""}` : b80Empty(isLive
+        ? (document.task && document.task.progress_error ? L("远端进度暂时无法读取，稍后会自动重试。", "Remote progress is temporarily unavailable; this will retry automatically.") : L("任务仍在执行，目前尚未收到命令输出；日志会自动刷新。", "The task is still running and no command output has been received yet; the log refreshes automatically."))
+        : L("这条回执没有保存命令输出。", "This receipt has no saved command output."));
+    } catch (logError) {
+      if (seq !== b80DetailSeq || b80ReceiptId !== wanted) return;
+      consoleNode.innerHTML = logError.status === 404 ? b80Empty(L("这条回执没有保存命令输出。", "This receipt has no saved command output.")) : b80ErrorNote(logError);
+    }
+  } catch (error) {
+    if (seq !== b80DetailSeq || b80ReceiptId !== wanted) return;
+    if (error.status === 404) { b80ReceiptId = null; $("#receipt-detail").innerHTML = b80ErrorNote(error); }
+    else $("#receipt-detail").innerHTML += b80ErrorNote(error);
+  }
+}
+function b80ClearReceiptDetail() {
+  b80ReceiptId = null;
+  b80RenderedReceipt = "";
+  // Invalidate a slow receipt or console read that started for the old row.
+  b80DetailSeq += 1;
+  const detail = $("#receipt-detail");
+  if (detail) { detail.hidden = true; detail.innerHTML = ""; }
+}
+function b80InvalidateReceiptListForPaging() {
+  // A list response started before the user changed page must not restore the
+  // old slice or its counts. The stale request's finally block is ignored too;
+  // clearing loading allows a later automatic or manual refresh to proceed.
+  b80ReceiptView.seq += 1;
+  b80ReceiptView.loading = false;
+  b80ClearReceiptDetail();
+}
+function b80SetReceiptDetail(html) {
+  if (html === b80RenderedReceipt) return;
+  b80RenderedReceipt = html;
+  $("#receipt-detail").innerHTML = html;
+}
+async function showReceipt(receiptId) {
+  b80ReceiptId = receiptId;
+  b80RenderedReceipt = "";
+  $("#receipt-detail").hidden = false;
+  $("#receipt-detail").innerHTML = `<div class="b80-loading"><span class="b80-spinner" aria-hidden="true"></span>${esc(L("正在读取回执、步骤和日志…", "Loading the receipt, steps and log…"))}</div>`;
+  await b80RefreshOpenReceipt();
+  if (b80ReceiptId !== receiptId) return;
+  // Loading and rendering happen inside the receipt panel; bring the actual
+  // rendered panel into view rather than the button that opened it.
+  const detail = $("#receipt-detail");
+  if (detail && !detail.hidden) detail.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function b80OpenTaskFromElement(element) {
+  const id = element.dataset && (element.dataset.taskId || element.dataset.openTask);
+  if (!id) return;
+  if (location.hash !== "#/receipts") location.hash = "#/receipts";
+  showTask(id);
+  $("#task-detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+document.addEventListener("click", (event) => {
+  const target = event.target.closest ? event.target.closest("button, a") : null;
+  if (!target) return;
+  if (target.dataset.openReceipt) { showReceipt(target.dataset.openReceipt); }
+  else if (target.dataset.openLiveReceipt) { showReceipt(target.dataset.openLiveReceipt); }
+  else if (target.dataset.openTask) { event.preventDefault(); b80OpenTaskFromElement(target); }
+  else if (target.dataset.openCapsule) { const capsuleId = target.dataset.openCapsule; if (location.hash !== "#/capsules") location.hash = "#/capsules"; verifyCapsule(capsuleId); }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const row = event.target.closest ? event.target.closest("tr[data-task-id],tr[data-receipt-id]") : null;
+  if (!row) return;
+  if (event.target !== row) return;
+  event.preventDefault();
+  if (row.dataset.taskId) b80OpenTaskFromElement(row);
+  else if (row.dataset.receiptId) showReceipt(row.dataset.receiptId);
+});
+function b80BindEvents() {
+  const refresh = $("#receipts-refresh");
+  if (refresh && !refresh.dataset.b80Bound) { refresh.dataset.b80Bound = "1"; refresh.addEventListener("click", () => refreshReceipts()); }
+  const taskRows = $("#task-rows");
+  if (taskRows && !taskRows.dataset.b80Bound) { taskRows.dataset.b80Bound = "1"; taskRows.addEventListener("click", (event) => { const row = event.target.closest("tr[data-task-id]"); if (row) b80OpenTaskFromElement(row); }); }
+  const receiptRows = $("#receipt-rows");
+  if (receiptRows && !receiptRows.dataset.b80Bound) { receiptRows.dataset.b80Bound = "1"; receiptRows.addEventListener("click", (event) => { const row = event.target.closest("tr[data-receipt-id]"); if (row) showReceipt(row.dataset.receiptId); }); }
+  const overviewRows = $("#overview-task-rows");
+  if (overviewRows && !overviewRows.dataset.b80Bound) { overviewRows.dataset.b80Bound = "1"; overviewRows.addEventListener("click", (event) => { const row = event.target.closest("tr[data-task-id]"); if (row) b80OpenTaskFromElement(row); }); }
+  const title = document.querySelector("#advanced .receipts-command-card h2, #advanced h2 + .receipts-tools");
+  document.querySelectorAll(".receipts-command-card h2").forEach((h) => { if (/已签发的回执|Issued receipts/i.test(h.textContent)) h.textContent = "回执记录"; });
+  document.querySelectorAll(".tasks-command-card h2").forEach((h) => { if (/任务|Tasks/i.test(h.textContent)) h.textContent = "任务与实时步骤"; });
+  document.querySelectorAll("[data-page-title]").forEach((n) => {});
+}
+b80BindEvents();
+
+/* build80 — visible operator-facing copy.  Keep identifiers in <code>, never in sentences. */
+Object.assign(I18N_ZH, {"1. Extract from this root's operator libraries and deploy here": "1. 从本根已安装的算子库提取资产计划", "Only operator libraries installed in this root are listed. Extracting saves the plan and deploys it to this root immediately.": "这里只列出本根已安装的算子库。任何已登录账户都可以提取并保存资产计划；提取不会自动部署。", "Operator library": "算子库", "Extract and deploy to this root": "从算子库提取资产计划", "2. Extract from this root's capsules and deploy here": "2. 从本根的胶囊提取资产计划", "Capsule": "胶囊", "3. Saved asset plans by root": "3. 按根查看已保存的资产计划", "Plan": "计划", "No saved plan": "没有已保存的计划", "No capsule available": "没有可用的胶囊", "No graph": "没有可用的图", "No library": "没有可用的算子库", "Load / edit": "载入 / 编辑", "Delete plan": "删除计划", "Fetched files and resource status": "已获取文件与资源状态", "No operator library installed.": "尚未安装算子库。", "No saved graphs yet.": "还没有保存的图。", "No capsules installed yet.": "还没有胶囊。", "No active tokens yet.": "还没有有效的令牌。", "No MCP tokens yet.": "还没有 MCP 令牌。", "No matching operators.": "没有匹配的算子。", "Select an operator to inspect its inputs, outputs and parameters.": "选择一个算子查看其输入、输出与参数。", "No audit records yet.": "还没有审计记录。", "No pending module actions.": "没有待处理的模块操作。", "No modules discovered.": "未发现模块。", "No remote profiles.": "还没有远端配置。", "No runnable slots installed.": "还没有可运行的槽位。", "No installed operator libraries.": "还没有已安装的算子库。", "No installed slots.": "还没有已安装的槽位。", "No saved graph.": "没有已保存的图。", "No revision available.": "没有可用的修订。", "No tasks yet.": "还没有任务。", "No receipts yet.": "还没有回执。", "No records.": "没有记录。", "Refresh": "刷新", "Refresh status": "刷新状态", "Refresh catalog": "刷新目录", "Refresh records": "刷新记录", "Refresh plans": "刷新计划", "Refresh tokens": "刷新令牌", "Refresh libraries": "刷新算子库", "Refresh slots": "刷新槽位", "Refresh remotes": "刷新远端", "Refresh capsules": "刷新胶囊", "Refresh accounts": "刷新账户", "Graph": "图", "None": "无", "Uninstall": "卸载", "Install": "安装", "Loading…": "加载中…", "Loading...": "加载中…", "Save plan": "保存计划", "Search": "搜索", "Search…": "搜索…", "Actions": "操作", "Arguments": "参数", "Parameters": "参数", "Inputs": "输入", "Outputs": "输出", "Details": "详情", "Description": "说明", "Name": "名称", "Version": "版本", "Protocol": "协议", "State": "状态", "Status": "状态", "Type": "类型", "Owner": "账户", "Account": "账户", "Role": "角色", "Created": "创建时间", "Updated": "更新时间", "Expires": "到期时间", "Operations": "操作", "Resource": "资源", "Resources": "资源", "Dependencies": "依赖", "Source": "来源", "Target": "目标", "Path": "路径", "Link": "链接", "Download": "下载", "Edit": "编辑", "Save": "保存", "Close": "关闭", "Cancel": "取消", "Submit": "提交", "Confirm": "确认", "Delete": "删除", "Revoke": "撤销", "Enabled": "已启用", "Disabled": "已禁用", "Active": "有效", "Revoked": "已撤销", "Expired": "已过期", "Permanent": "永久有效", "Unknown": "未知", "Admin": "管理员", "Administrator": "管理员", "Agent": "操作员", "Owner admin": "根所有者（管理员）", "Member": "普通账户", "Graphs": "图", "Assets": "资产", "Receipts": "回执", "Remotes": "远端", "Slots": "槽位", "Libraries": "算子库", "Operators": "算子", "Modules": "模块", "Commands": "命令", "Root": "根", "Overview": "总览", "Canvas": "画布", "Capsules": "胶囊", "MCP tokens": "MCP 令牌", "MCP Token": "MCP 令牌", "Personal data": "个人资料", "Preferences": "偏好设置", "Theme": "主题", "Language": "语言", "Light": "浅色", "Dark": "深色", "System": "跟随系统", "Sign out": "退出登录", "Profile": "我的", "GRAPH": "图", "CAPSULE": "胶囊", "SLOT-INSTALLER": "槽位安装器", "LIBRARY-INSTALLER": "算子库安装器", "READER": "读取器", "ui": "界面", "installer": "安装器"});
+Object.assign(COMMAND_VERB_ZH, {
+  login: "登录", logout: "退出登录", profile: "查看个人资料",
+  audit: "查看审计", gc: "回收空间", mode: "查看运行模式",
+  "shared-mount": "查看共享挂载", targets: "查看目标", tls: "查看安全连接",
+  add: "添加", "build-capsule": "构建胶囊", "deploy-assets": "部署资产",
+  "deploy-plan": "部署计划", inventory: "清点", remove: "移除", use: "选用",
+  show: "查看", wait: "等待", put: "暂存", ls: "列出", readers: "列出读取器",
+  pages: "查看页面", describe: "查看说明", version: "查看版本",
+  resolve: "解析", verify: "校验", status: "查看状态", save: "保存",
+  open: "打开", search: "搜索", journal: "查看日志", resume: "继续",
+  cancel: "取消", export: "导出", import: "导入", build: "构建",
+  "fetch-status": "查看下载进度", "verify-assets": "校验资产",
+  "fetch-assets": "下载资产", install: "安装", uninstall: "卸载",
+  list: "列出", create: "创建", delete: "删除", disable: "禁用", enable: "启用",
+  reset: "重置密码", unlock: "解锁", password: "修改密码", recover: "恢复",
+  bootstrap: "引导", issue: "签发", revoke: "撤销", run: "运行", serve: "启动服务",
+  backup: "备份", restore: "恢复", update: "更新", stop: "停止", start: "启动",
+  service: "服务", connect: "连接"
+});
+Object.assign(I18N_ZH, {"Saved graphs visible to this account on this root": "本根当前账户可见的已保存图", "Reader": "读取器", "Reader.": "读取器。", "No capsule": "没有可用的胶囊", "No capsule available": "没有可用的胶囊", "No saved plan": "没有已保存的计划", "No graph": "没有可用的图", "No library installed": "尚未安装算子库", "No library": "没有可用的算子库"});
+/* Structured root summary: never present the root status as an undifferentiated JSON blob. */
+(function installReadableRootStatus(){
+  const labels = {
+    version:["版本", "Version"], build:["构建", "Build"], mode:["运行模式", "Run mode"], root:["根目录", "Root directory"],
+    data_root:["数据目录", "Data directory"], secrets_root:["密钥目录", "Secrets directory"],
+    account_count:["可登录账户", "Sign-in accounts"], accounts:["账户", "Accounts"], hosts:["宿主", "Hosts"],
+    module_count:["模块数量", "Module count"], modules:["模块", "Modules"], module_source:["模块来源", "Module source"],
+    pending_modules:["待安装模块", "Pending modules"], mailbox_backlog:["待处理信箱", "Mailbox backlog"],
+    mailbox_pending:["待领取任务", "Mailbox claims"], host_running:["本地宿主运行中", "Local host running"],
+    protocol:["协议", "Protocol"], schema:["数据格式", "Schema"], identity:["根标识", "Root identity"],
+    public:["公开访问", "Public access"], remote:["远端执行", "Remote execution"]
+  };
+  const values = {
+    loopback:["本机回环（仅本机访问）", "Loopback (this machine only)"], public:["公开访问", "Public access"],
+    local:["本根", "This root"], running:["正在运行", "Running"], stopped:["未运行", "Stopped"]
+  };
+  if (typeof refreshRoot === 'function') {
+    refreshRoot = async function () {
+      const data = await runQuery("root.status");
+      const rows = Object.entries(data && typeof data === "object" && !Array.isArray(data) ? data : {}).map(([key, value]) => {
+        const pair = labels[key];
+        const label = pair ? L(pair[0], pair[1]) : key;
+        const raw = value !== null && typeof value === "object" ? JSON.stringify(value) : String(value);
+        const v = values[raw];
+        const readable = typeof value === "boolean" ? (value ? L("是", "Yes") : L("否", "No")) : (v ? L(v[0], v[1]) : raw);
+        return `<div><dt>${esc(label)}</dt><dd>${esc(readable)}</dd></div>`;
+      });
+      $("#root-status").innerHTML = rows.length ? `<dl class="b80-root-summary">${rows.join("")}</dl>` : `<p class="b80-muted">${esc(L("根没有返回可展示的状态字段。", "The root returned no status fields to display."))}</p>`;
+    };
+  }
+})();
+
+/* Dynamic API fragments bypass the first-pass translator.  Finish only known
+ * UI labels after rendering; never rewrite command ids or technical details. */
+(function polishDynamicChineseLabels(){
+  const exact = {
+    "Reader":"读取器", "Reader.":"读取器。", "No capsule":"没有可用的胶囊",
+    "No capsule available":"没有可用的胶囊", "No saved plan":"没有已保存的计划",
+    "No graph":"没有可用的图", "No library installed":"尚未安装算子库", "No library":"没有可用的算子库"
+  };
+  const tags = { graph:"图", capsule:"胶囊", "slot-installer":"槽位", "library-installer":"算子库" };
+  function polish(root) {
+    if (currentLanguage() !== "zh") return false;
+    if (!root || !document.createTreeWalker) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node, changed = false;
+    while ((node = walker.nextNode())) {
+      const value = node.nodeValue, key = value.trim();
+      if (Object.prototype.hasOwnProperty.call(exact, key)) {
+        node.nodeValue = value.replace(key, exact[key]); changed = true;
+      }
+    }
+    if (root.querySelectorAll) root.querySelectorAll(".module-tag").forEach(tag => {
+      const key = (tag.textContent || "").trim();
+      if (tags[key]) { tag.textContent = tags[key]; changed = true; }
+    });
+    return changed;
+  }
+  polish(document.body);
+  new MutationObserver(() => polish(document.body)).observe(document.body, { childList:true, subtree:true });
+})();
+Object.assign(I18N_ZH, {"Manage accounts": "账户管理", "Current identity": "当前身份", "Manage your account, preferences, and MCP access in one place.": "在一个页面管理个人资料、偏好设置和 MCP 访问。", "Saved in this browser only.": "仅保存在此浏览器中。", "Issue a scoped token for an MCP client. Choose permanent access only when the client should keep working without re-issuing a key.": "为 MCP 客户端签发限定范围的令牌。仅在客户端需要长期免重签时选择永久有效。", "Expiry": "有效期", "7 days": "7 天", "30 days": "30 天", "90 days": "90 天", "1 year": "1 年", "Permanent (never)": "永久有效（永不过期）", "MCP service": "MCP 服务", "Use for MCP": "设为 MCP 服务令牌", "Select an active token in the list with": "在列表中选择有效令牌并点击", ". The built-in MCP endpoint then accepts that token (Bearer).": "。内置 MCP 端点随后接受该令牌（Bearer 认证）。", "Endpoint:": "端点：", "Disable MCP service": "停用 MCP 服务", "0 nodes": "0 个节点", "0 edges": "0 条连接"});
+/* build91 local-only Studio — Chinese labels for the rewritten English-source copy. */
+Object.assign(I18N_ZH, {"Install a slot package (.opslot) from a file path, or uninstall an installed version. Slots are managed on this root only.": "从文件路径安装槽位包（.opslot），或卸载已安装的版本。槽位只在本根管理。", "Install an operator library package (.whl) from a file path, or uninstall an installed version. Operator libraries are managed on this root only.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。算子库只在本根管理。", "Pick a visible graph": "选择可见的图", "Build capsule on this root": "在本根构建胶囊", "Build a capsule on this root from a saved graph visible to your account. Operators declare their own slots; this root must have the operator library and a slot that supports it.": "在本根从当前账户可见的已保存图构建胶囊。算子声明自己需要的槽位；本根必须具备相应算子库和支持该槽位的槽位。", "Local capsules": "本根胶囊", "Run a capsule using the execution root and compute node you choose. The capsule is read from this root; the execution target is used only to run it.": "从本根读取胶囊，并运行在所选执行根与计算节点上；执行目标仅用于运行。", "Add and connect to another Operon root over a remote profile.": "通过远端配置添加并连接另一个 Operon 根。", "Add remote profile": "添加远端配置", "Add remote": "添加远端", "Remote root": "远端根路径", "Owner / executor": "所有者 / 执行端", "Owner / Executor": "所有者 / 执行端", "Steps": "步骤"});
+/* build80 v3 — reuse existing English keys for service-provided labels. Curated
+ * entries in I18N_EN win; filling only gaps keeps technical names stable. */
+for (const [en, zh] of Object.entries(I18N_ZH)) {
+  if (!Object.prototype.hasOwnProperty.call(I18N_EN, zh)) I18N_EN[zh] = en;
+}
+(function applyDeferredTranslations(){
+  if (typeof applyLanguage === 'function') applyLanguage();
+  if (typeof renderCatalog === 'function') renderCatalog();
+})();
+
+/* build88 — V2-49/V2-50 capsule controls (bound once at script end). */
+(function bindCapsulePoolControls() {
+  const search = $("#capsule-graph-search");
+  const clearSearch = $("#capsule-graph-clear");
+  if (search) search.addEventListener("input", () => { renderCapsuleGraphPicker(); });
+  if (clearSearch) clearSearch.addEventListener("click", () => {
+    if (search) { search.value = ""; search.focus(); }
+    renderCapsuleGraphPicker();
+  });
+  const graphCandidates = $("#capsule-graph-candidates");
+  if (graphCandidates) graphCandidates.addEventListener("click", (event) => {
+    const button = event.target && event.target.closest ? event.target.closest("button[data-capsule-graph-choice]") : null;
+    if (!button || !graphCandidates.contains(button)) return;
+    const select = $("#capsule-graph");
+    if (!select) return;
+    select.value = button.dataset.capsuleGraphChoice || "";
+    renderCapsuleGraphPicker();
+  });
+})();
+
+/* build80 v2 — receipt family tabs and pager controls (one-time binding at script end). */
+(function bindReceiptFamilyPager() {
+  const tabs = $("#receipt-family-tabs");
+  if (tabs) tabs.addEventListener("click", (event) => {
+    const button = event.target && event.target.closest ? event.target.closest("button[data-receipt-family]") : null;
+    if (!button) return;
+    const family = button.dataset.receiptFamily || "all";
+    if (family !== b80ReceiptView.family) b80ClearReceiptDetail();
+    b80ReceiptView.family = family;
+    b80ReceiptView.page = 1;
+    refreshReceipts();
+  });
+  const prev = $("#receipt-page-prev");
+  if (prev) prev.addEventListener("click", () => {
+    if (b80ReceiptView.page > 1) { b80ReceiptView.page -= 1; b80InvalidateReceiptListForPaging(); b80ReceiptsRender(); }
+  });
+  const next = $("#receipt-page-next");
+  if (next) next.addEventListener("click", () => {
+    const pages = Math.max(1, Math.ceil((b80ReceiptItems || []).length / b80ReceiptView.pageSize));
+    if (b80ReceiptView.page < pages) { b80ReceiptView.page += 1; b80InvalidateReceiptListForPaging(); b80ReceiptsRender(); }
+  });
+  const size = $("#receipt-page-size");
+  if (size) size.addEventListener("change", () => {
+    const value = Number(size.value) || 25;
+    b80InvalidateReceiptListForPaging();
+    b80ReceiptView.pageSize = value;
+    b80ReceiptView.page = 1;
+    b80ReceiptsRender();
+  });
+})();
+
+/* build80 v2 — bind the saved-graph pool controls that renderCanvasSavedGraphs exposes. */
+(function bindCanvasGraphPoolControls() {
+  const search = $("#canvas-saved-search");
+  if (search) search.addEventListener("input", () => {
+    canvasGraphPool.search = search.value || "";
+    renderCanvasSavedGraphs();
+  });
+  const refresh = $("#canvas-saved-refresh");
+  if (refresh) refresh.addEventListener("click", () => {
+    refreshCanvasGraphPool().catch((error) => {
+      const summary = $("#canvas-saved-summary");
+      if (summary) summary.textContent = L(`读取已保存的图失败：${assetErrorText(error) || String((error && error.message) || "读取失败")}`, `Could not read saved graphs: ${assetErrorText(error) || String((error && error.message) || "read failed")}`);
+    });
+  });
+  const body = $("#canvas-saved-rows");
+  if (body) body.addEventListener("click", (event) => {
+    if (!event.target || !event.target.closest) return;
+    const button = event.target.closest("button[data-canvas-graph-load], button[data-canvas-graph-delete]");
+    if (!button) return;
+    const loadId = button.getAttribute("data-canvas-graph-load");
+    if (loadId) { canvasTryLoadPoolItem(loadId); return; }
+    const deleteId = button.getAttribute("data-canvas-graph-delete");
+    if (deleteId) deleteCanvasSavedGraph(deleteId);
+  });
+})();

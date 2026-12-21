@@ -12,56 +12,66 @@
       "platform": "any",
       "sources": [
         {
-          "type": "http",
+          "kind": "http",
+          "size": 5587968000,
           "url": "https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar"
         },
         {
-          "size": 87723921386,
-          "type": "http",
+          "kind": "http",
+          "size": 32692271968,
           "url": "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/uniref/uniref90/uniref90.fasta.gz"
         },
         {
-          "type": "http",
+          "kind": "http",
+          "size": 70555922504,
           "url": "https://wwwuser.gwdg.de/~compbiol/uniclust/2023_02/UniRef30_2023_02_hhsuite.tar.gz"
         },
         {
-          "type": "http",
+          "kind": "http",
+          "size": 10331373891,
           "url": "https://storage.googleapis.com/alphafold-databases/reduced_dbs/bfd-first_non_consensus_sequences.fasta.gz"
         },
         {
-          "type": "http",
+          "kind": "http",
+          "size": 72741135623,
           "url": "https://ftp.ebi.ac.uk/pub/databases/metagenomics/peptide_database/2022_05/mgy_clusters.fa.gz"
         },
         {
-          "type": "http",
+          "kind": "http",
+          "size": 28627472935,
           "url": "https://wwwuser.gwdg.de/~compbiol/data/hhsuite/databases/hhsuite_dbs/pdb70_from_mmcif_latest.tar.gz"
         },
         {
-          "size": 284922899,
-          "type": "http",
+          "kind": "http",
+          "sha256": "169b626a45aaa58736c25785efe9b20764b2711edbfcb6f66449398c008f43fd",
+          "size": 69077590,
           "url": "https://files.wwpdb.org/pub/pdb/derived_data/pdb_seqres.txt.gz"
         },
         {
-          "size": 284812502,
-          "type": "http",
+          "kind": "http",
+          "size": 93867502,
           "url": "https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.fasta.gz"
         }
       ],
       "unpack": "none",
-      "version": "af0a17b840d8"
+      "version": "d2cfeaefd358"
     },
     {
       "id": "alphafold2_code",
       "kind": "resource",
       "platform": "any",
+      "sha256": "1161b2609fa896b16399b900ec2b813e5a0b363fe4e2b26bd826953ba234736a",
+      "size": 16455925,
       "sources": [
         {
-          "type": "http",
-          "url": "https://github.com/google-deepmind/alphafold"
+          "kind": "http",
+          "sha256": "1161b2609fa896b16399b900ec2b813e5a0b363fe4e2b26bd826953ba234736a",
+          "size": 16455925,
+          "url": "https://github.com/google-deepmind/alphafold/archive/refs/tags/v2.3.1.tar.gz"
         }
       ],
       "unpack": "none",
-      "version": "33dc2c21e9fb"
+      "version": "98abf13a871e"
     },
     {
       "id": "amrfinder",
@@ -117,18 +127,19 @@
       "platform": "any",
       "sources": [
         {
-          "sha256": "4a83153df89ae754533ad7701c7407fc5d4b50fd09fae3654e52cc14e43aa202",
-          "size": 28300,
+          "size": 40648,
           "type": "http",
           "url": "https://dl.secondarymetabolites.org/releases/mite/mite_1.3.tar.xz"
         },
         {
           "type": "http",
-          "url": "https://dl.secondarymetabolites.org/releases/resfams/Resfams.hmm.gz"
+          "url": "https://dl.secondarymetabolites.org/releases/resfams/Resfams.hmm.gz",
+          "size": 2437717
         },
         {
           "type": "http",
-          "url": "https://dl.secondarymetabolites.org/releases/tigrfam/TIGRFam.hmm.gz"
+          "url": "https://dl.secondarymetabolites.org/releases/tigrfam/TIGRFam.hmm.gz",
+          "size": 112512178
         }
       ],
       "unpack": "none",
@@ -169,7 +180,7 @@
       "platform": "any",
       "sources": [
         {
-          "size": 527378519,
+          "size": 529312164,
           "type": "http",
           "url": "https://files.wwpdb.org/pub/pdb/data/monomers/components.cif"
         }
@@ -181,20 +192,18 @@
       "id": "colabfold",
       "kind": "resource",
       "platform": "any",
-      "requires": [
-        {
-          "type": "git",
-          "url": "https://github.com/sokrypton/ColabFold"
-        }
-      ],
+      "sha256": "0f632a456c29d72600cb3f578b6585c1b25d1ab60ca95a463dd3a76b793347a4",
+      "size": 84890,
       "sources": [
         {
-          "type": "http",
-          "url": "https://github.com/sokrypton/ColabFold"
+          "kind": "http",
+          "sha256": "0f632a456c29d72600cb3f578b6585c1b25d1ab60ca95a463dd3a76b793347a4",
+          "size": 84890,
+          "url": "https://files.pythonhosted.org/packages/3f/bb/915b13ad2b9e8cd31e07f980d7b0095ef9d801ff510a9c2fe60299220258/colabfold-1.6.3-py3-none-any.whl"
         }
       ],
       "unpack": "none",
-      "version": "3156d69df1d0"
+      "version": "e5fa2db2097b"
     },
     {
       "id": "colabfold_msa",
@@ -210,6 +219,14 @@
           "size": 117965643010,
           "type": "http",
           "url": "https://opendata.mmseqs.org/colabfold/colabfold_envdb_202108.tar.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://steineggerlab.s3.amazonaws.com/colabfold/uniref30_2302.tar.gz"
+        },
+        {
+          "type": "http",
+          "url": "https://steineggerlab.s3.amazonaws.com/colabfold/colabfold_envdb_202108.tar.gz"
         }
       ],
       "unpack": "none",
@@ -300,7 +317,8 @@
       "sources": [
         {
           "type": "http",
-          "url": "https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz"
+          "url": "https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz",
+          "size": 658389433
         }
       ],
       "unpack": "none",
@@ -310,20 +328,18 @@
       "id": "prodigal",
       "kind": "resource",
       "platform": "any",
-      "requires": [
-        {
-          "type": "git",
-          "url": "https://github.com/hyattpd/Prodigal"
-        }
-      ],
+      "sha256": "80a3d7acb08ba9f63dde6b6ef4e95ec356128ac355f36960ea722f381150f246",
+      "size": 13599280,
       "sources": [
         {
-          "type": "http",
-          "url": "https://github.com/hyattpd/Prodigal"
+          "kind": "http",
+          "sha256": "80a3d7acb08ba9f63dde6b6ef4e95ec356128ac355f36960ea722f381150f246",
+          "size": 13599280,
+          "url": "https://github.com/hyattpd/Prodigal/releases/download/v2.6.3/prodigal.linux"
         }
       ],
       "unpack": "none",
-      "version": "529b40aa28bb"
+      "version": "06bf2ac949a0"
     },
     {
       "id": "proteinmpnn",
@@ -332,15 +348,18 @@
       "sources": [
         {
           "type": "http",
-          "url": "https://ghproxy.net/https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt"
+          "url": "https://ghproxy.net/https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt",
+          "size": 6681301
         },
         {
           "type": "http",
-          "url": "https://cdn.jsdelivr.net/gh/dauparas/ProteinMPNN@main/vanilla_model_weights/v_48_020.pt"
+          "url": "https://cdn.jsdelivr.net/gh/dauparas/ProteinMPNN@main/vanilla_model_weights/v_48_020.pt",
+          "size": 6681301
         },
         {
           "type": "http",
-          "url": "https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt"
+          "url": "https://raw.githubusercontent.com/dauparas/ProteinMPNN/main/vanilla_model_weights/v_48_020.pt",
+          "size": 6681301
         },
         {
           "sha256": "61f2c519a7f73fa12da9eb90da97b97ec2f8d5f31d42605639c7600cbd321cbe",
@@ -424,14 +443,15 @@
       "sources": [
         {
           "type": "http",
-          "url": "https://opig.stats.ox.ac.uk/data/downloads/AntiFold/models/model.pt"
+          "url": "https://opig.stats.ox.ac.uk/data/downloads/AntiFold/models/model.pt",
+          "size": 566838063
         }
       ],
       "unpack": "none",
       "version": "1.0.0"
     }
   ],
-  "bytes_total": 0,
+  "bytes_total": 30140095,
   "operators": {
     "acf": [],
     "ada_boost_classifier": [],
@@ -453,17 +473,17 @@
     "alignment_insert_size": [],
     "allele_specific_methylation": [],
     "alphafold2_batch_predict": [
-      "alphafold2@any@af0a17b840d8"
+      "alphafold2@any@d2cfeaefd358"
     ],
     "alphafold2_msa_search": [
-      "alphafold2@any@af0a17b840d8"
+      "alphafold2@any@d2cfeaefd358"
     ],
     "alphafold2_predict": [
-      "alphafold2@any@af0a17b840d8",
-      "alphafold2_code@any@33dc2c21e9fb"
+      "alphafold2@any@d2cfeaefd358",
+      "alphafold2_code@any@98abf13a871e"
     ],
     "alphafold2_rank_models": [
-      "alphafold2@any@af0a17b840d8"
+      "alphafold2@any@d2cfeaefd358"
     ],
     "alternative_polyadenylation": [],
     "amrfinder_plus": [
@@ -506,7 +526,7 @@
     "antismash_bgc": [
       "antismash@any@51449414b9bd",
       "pfam@any@40e769cf78f2",
-      "prodigal@any@529b40aa28bb"
+      "prodigal@any@06bf2ac949a0"
     ],
     "approx_entropy": [],
     "arch_lm": [],
@@ -620,8 +640,8 @@
     "cohens_h": [],
     "cohens_kappa": [],
     "colabfold_predict": [
-      "alphafold2@any@af0a17b840d8",
-      "colabfold@any@3156d69df1d0",
+      "alphafold2@any@d2cfeaefd358",
+      "colabfold@any@e5fa2db2097b",
       "colabfold_msa@any@b623711c391b"
     ],
     "combat": [],
@@ -1164,7 +1184,7 @@
     "probit_regression": [],
     "procrustes": [],
     "prodigal_genes": [
-      "prodigal@any@529b40aa28bb"
+      "prodigal@any@06bf2ac949a0"
     ],
     "propensity_score": [],
     "propensity_score_matching": [],
@@ -49617,6 +49637,6 @@
       "weights": []
     }
   },
-  "plan_id": "0387accd56004ad1058aee3fec674b78702f87c3a5ce2228b7ae47eb1ec5c1fc",
+  "plan_id": "5ffa2979f5f1f19f36094f741978aef63a8e913260a50f64b04190d601ac877b",
   "created_at": "2026-12-11T02:52:51Z"
 }

@@ -14,7 +14,7 @@ Saving never mutates an existing revision: ``save_graph`` always appends the
 next revision number.  Each revision carries ``graph_sha256``: the sha256 of
 the canonical JSON of the document with the digest field removed.
 
-Normative design: docs/design/OPERON-MODEL-0.0.0.md sections 6.1 and 6.2.
+Normative design: docs/design/OPERON-MODEL-1.0.0.md sections 6.1 and 6.2.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ LIBRARY_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$")
 PARAM_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
 
-NODE_FIELDS = ("id", "operator", "params", "limits")
+NODE_FIELDS = ("id", "operator", "params", "limits", "slot")
 EDGE_FIELDS = ("from", "to", "to_input")
 RESOURCE_FIELDS = ("cpu", "gpu", "memory_mb", "disk_mb", "network")
 
@@ -205,7 +205,24 @@ def validate_node(node: Any, index: int) -> dict[str, Any]:
     result: dict[str, Any] = {"id": node_id, "operator": operator, "params": dict(params)}
     if "limits" in node:
         result["limits"] = _validate_limits(node["limits"], where + ".limits")
+    if "slot" in node:
+        result["slot"] = _validate_node_slot(node["slot"], where + ".slot")
     return result
+
+
+def _validate_node_slot(value: Any, where: str) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise GraphError("graph_invalid", where + " must be an object")
+    unknown = sorted(set(value) - {"name", "protocol"})
+    if unknown:
+        raise GraphError("graph_invalid", where + " has unknown field(s): " + ", ".join(unknown))
+    name = value.get("name")
+    protocol = value.get("protocol")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+        raise GraphError("graph_invalid", where + ".name is not a slot name")
+    if not _is_int(protocol) or protocol < 1:
+        raise GraphError("graph_invalid", where + ".protocol must be a positive integer")
+    return {"name": name, "protocol": protocol}
 
 
 def _validate_edge(edge: Any, index: int, node_ids: set[str], asset_ids: set[str]) -> dict[str, Any]:
@@ -265,6 +282,36 @@ def _validate_resources(resources: Any) -> dict[str, Any]:
     return result
 
 
+def _validate_layout(layout: Any, node_ids: set[str]) -> dict[str, Any] | None:
+    if layout is None:
+        return None
+    if not isinstance(layout, Mapping):
+        raise GraphError("graph_invalid", "layout must be an object")
+    unknown = sorted(set(layout) - {"nodes"})
+    if unknown:
+        raise GraphError("graph_invalid", "layout has unknown field(s): " + ", ".join(unknown))
+    raw_nodes = layout.get("nodes", {})
+    if not isinstance(raw_nodes, Mapping):
+        raise GraphError("graph_invalid", "layout.nodes must be an object")
+    nodes: dict[str, dict[str, float]] = {}
+    for node_id, position in raw_nodes.items():
+        if not isinstance(node_id, str) or node_id not in node_ids:
+            raise GraphError("graph_invalid", "layout.nodes refers to unknown node id: " + repr(node_id))
+        if not isinstance(position, Mapping):
+            raise GraphError("graph_invalid", "layout.nodes[" + node_id + "] must be an object")
+        unknown = sorted(set(position) - {"x", "y"})
+        if unknown:
+            raise GraphError(
+                "graph_invalid",
+                "layout.nodes[" + node_id + "] has unknown field(s): " + ", ".join(unknown),
+            )
+        x, y = position.get("x"), position.get("y")
+        if not _is_number(x) or not _is_number(y):
+            raise GraphError("graph_invalid", "layout.nodes[" + node_id + "] needs numeric x and y")
+        nodes[node_id] = {"x": float(x), "y": float(y)}
+    return {"nodes": nodes}
+
+
 def validate_graph_document(document: Any) -> dict[str, Any]:
     """Validate a graph document and return the normalized, stored shape.
 
@@ -304,6 +351,7 @@ def validate_graph_document(document: Any) -> dict[str, Any]:
         _validate_edge(edge, index, set(node_ids), asset_ids)
         for index, edge in enumerate(raw_edges)
     ]
+    layout = _validate_layout(document.get("layout"), set(node_ids))
     result: dict[str, Any] = {
         "schema": SCHEMA_ID,
         "graph_id": graph_id,
@@ -312,6 +360,8 @@ def validate_graph_document(document: Any) -> dict[str, Any]:
         result["name"] = name.strip()
     result["nodes"] = nodes
     result["edges"] = edges
+    if layout is not None:
+        result["layout"] = layout
     if "requirements" in document:
         result["requirements"] = [dict(entry) for entry in requirement_document["requirements"]]
     if "resources" in document:

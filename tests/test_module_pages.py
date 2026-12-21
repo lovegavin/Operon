@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from operon.command_catalog import load_catalog
+from src.web.v0.commands import argv_for
 from operon.module_pages import (
     PAGES_SCHEMA,
     PageError,
@@ -164,3 +165,68 @@ def test_invalid_runtime_page_reports_first_error_without_hiding_module(tmp_path
     clock = next(item for item in document["pages"] if item["module"] == "clock")
     assert clock["page"] is None
     assert clock["error"]["code"] == "ui_command_unknown"
+
+def _sample_action_arg(spec_arg, field):
+    """Return a type-valid sample for one action-template value."""
+    kind = getattr(spec_arg, "type", "string") or "string"
+    if kind == "boolean":
+        return True
+    if kind == "integer":
+        return 1
+    if kind == "number":
+        return 1
+    choices = getattr(spec_arg, "enum", None) or []
+    if choices:
+        return choices[0]
+    return "sample"
+
+
+def _fill_action_template(value, spec_arg):
+    import re
+    return re.sub(r"\{\{row\.[A-Za-z0-9_]+\}\}", lambda _match: _sample_action_arg(spec_arg, _match.group(0)), value)
+
+
+def test_builtin_ui_action_args_pass_command_argument_validator(tmp_path):
+    """Every shipped ui/1 action must address its command with valid argument names.
+
+    ``validate_page`` checks commands and template syntax; this test also runs
+    each action through the same argument bridge used by /api/execute so a
+    rename in a manifest (for example capsule_id -> id) cannot slip through.
+    """
+    catalog = load_catalog()
+    document = load_module_pages(tmp_path)
+    checked = []
+    for item in document["pages"]:
+        page = (item.get("page") or {}).get("page")
+        if not page:
+            continue
+        for panel in page["panels"].values():
+            for action in panel.get("actions", []):
+                spec = catalog.by_id(action["command"])
+                assert spec is not None, action
+                args = {}
+                for name, template in action["args"].items():
+                    spec_arg = next((candidate for candidate in spec.args if candidate.name == name), None)
+                    if spec_arg is None:
+                        # Keep the invalid name so argv_for reports it as unknown.
+                        args[name] = template
+                        continue
+                    value = template
+                    if isinstance(value, str):
+                        value = _fill_action_template(value, spec_arg)
+                    args[name] = value
+                argv = argv_for(spec, args)
+                assert argv, action
+                checked.append(action["command"])
+    assert {"graph.delete", "capsule.verify", "slot-installer.uninstall", "library-installer.uninstall"} <= set(checked)
+    capsule = next(action for action in _iter_actions(document) if action["command"] == "capsule.verify")
+    assert set(capsule["args"]) == {"id"}, capsule["args"]
+
+
+def _iter_actions(document):
+    for item in document["pages"]:
+        page = (item.get("page") or {}).get("page")
+        if not page:
+            continue
+        for panel in page["panels"].values():
+            yield from panel.get("actions", [])

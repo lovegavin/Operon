@@ -7,7 +7,7 @@ from operon.assets.canonical import canonical_bytes
 
 from .digest import plan_digest, subtree_digest
 from .encoding import check_plan_encoding
-from .identity import load_identity, verify_identity
+from .identity import CAPSULE_ID_PREFIXES, load_identity, verify_identity
 from .errors import (
     CAPSULE_CONTENT_VIOLATION,
     CAPSULE_IDENTITY_MISMATCH,
@@ -61,17 +61,21 @@ def verify_capsule(root: str, *, expected_plan_sha256: str | None = None,
     import os
 
     if identity_path is None:
-        identity_path = os.path.join(
-            os.path.dirname(os.path.abspath(root)),
-            ".studio", "capsules", f"sbx1_{recomputed}", "identity.json",
-        )
+        identities = os.path.join(os.path.dirname(os.path.abspath(root)), ".studio", "capsules")
+        for prefix in CAPSULE_ID_PREFIXES:
+            candidate = os.path.join(identities, f"{prefix}{recomputed}", "identity.json")
+            if os.path.isfile(candidate):
+                identity_path = candidate
+                break
+        if identity_path is None:
+            identity_path = os.path.join(identities, f"sbx1_{recomputed}", "identity.json")
     identity = None
     if os.path.isfile(identity_path):
         identity = load_identity(identity_path)
         verify_identity(identity, recomputed, trust=trust)
     return {
         "identity": identity,
-        "capsule_id": f"sbx1_{recomputed}",
+        "capsule_id": identity["capsule_id"] if identity is not None else f"sbx1_{recomputed}",
         "plan_sha256": recomputed,
         "manifest": manifest,
         "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
