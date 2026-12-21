@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Run the authoritative 0.0.0 focused regression suites.
+"""Run the authoritative 1.0.0 focused regression suites.
 
 The 6.0-era tree still contains thousands of legacy tests that cannot be
 collected; the release gate is this focused list plus ``scripts/e2e_0_0_0.py``.
@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
 
-# Authoritative suites for 0.0.0 (files must exist).
+# Authoritative suites for 1.0.0 (files must exist).
 BATCHES = [
     [
         "test_root_cli.py",

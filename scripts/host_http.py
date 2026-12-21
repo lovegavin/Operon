@@ -1,4 +1,4 @@
-"""Start the Operon 0.0.0 v0 HTTP API for the Studio UI.
+"""Start the Operon 1.0.0 v0 HTTP API for the Studio UI.
 
     python -m scripts.host_http --root <root> --port 0
 

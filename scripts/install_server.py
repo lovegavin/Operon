@@ -541,7 +541,7 @@ def _harden_posix_install_root(install_root: Path, data_root: Path,
 
 
 def _studio_build(zip_path: Path) -> int:
-    match = re.search(r"studio-0\.0\.0-(\d+)\.zip$", zip_path.name)
+    match = re.search(r"studio-%s-(\d+)\.zip$" % re.escape(PRODUCT), zip_path.name)
     if not match:
         raise InstallerError(
             "studio_invalid",

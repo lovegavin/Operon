@@ -16,7 +16,7 @@ INIT = {
     "params": {
         "protocolVersion": "2025-06-18",
         "capabilities": {},
-        "clientInfo": {"name": "trial-mcp", "version": "0.0.0"},
+        "clientInfo": {"name": "trial-mcp", "version": "1.0.0"},
     },
 }
 

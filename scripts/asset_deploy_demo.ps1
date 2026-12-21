@@ -37,7 +37,7 @@ public class OperonCon {
 function Say([string]$line) { Write-Host $line -ForegroundColor Yellow; Start-Sleep -Milliseconds 900 }
 function Fail([string]$line) { Write-Host "FAILED: $line" -ForegroundColor Red; if ($StopFile) { Set-Content -LiteralPath $StopFile -Value 'stop' -NoNewline }; exit 1 }
 
-Say "== Operon 0.0.0: deploy root + operator library + asset plan from zero =="
+Say "== Operon 1.0.0: deploy root + operator library + asset plan from zero =="
 Say ("work dir: {0}" -f $Work)
 if (Test-Path $Root) { Say ("removing previous root: {0}" -f $Root); Remove-Item -Recurse -Force $Root }
 New-Item -ItemType Directory -Force -Path $Work | Out-Null

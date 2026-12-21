@@ -181,11 +181,15 @@ def test_bootstrap_token_copy_is_private(archives, tmp_path):
 
 
 def _studio_zip(directory: Path, build: int = 1, members=("index.html", "app.js", "style.css")) -> Path:
-    path = Path(directory) / ("studio-0.0.0-%d.zip" % build)
+    path = Path(directory) / ("studio-%s-%d.zip" % (install_server.PRODUCT, build))
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in members:
             archive.writestr(name, "<!doctype html><title>%s</title>" % name)
     return path
+
+
+def test_studio_build_parser_reads_the_current_release_archive_name():
+    assert install_server._studio_build(Path("studio-1.0.0-129.zip")) == 129
 
 
 def test_install_ships_studio_bundle(archives, tmp_path):
@@ -432,7 +436,7 @@ def test_linux_tar_embeds_portable_runtime_studio_and_docs(archives, tmp_path):
     (runtime / "lib" / "outside.py").symlink_to("/etc/hostname")
     (runtime / "lib" / "__pycache__").mkdir()
     (runtime / "lib" / "__pycache__" / "real.cpython-312.pyc").write_bytes(b"cache")
-    studio = tmp_path / "studio-0.0.0-1.zip"
+    studio = tmp_path / f"studio-{install_server.PRODUCT}-1.zip"
     studio.write_bytes(b"studio-bundle")
     docs = tmp_path / "docs"
     docs.mkdir()
@@ -452,7 +456,7 @@ def test_linux_tar_embeds_portable_runtime_studio_and_docs(archives, tmp_path):
     assert "operon-1/python/lib/alias.py" in names
     assert "operon-1/python/lib/outside.py" not in names
     assert not any("__pycache__" in name for name in names)
-    assert "operon-1/studio-0.0.0-1.zip" in names
+    assert f"operon-1/studio-{install_server.PRODUCT}-1.zip" in names
     assert "operon-1/docs/user/TRIAL-GUIDE-1.0.0.md" in names
     assert alias == b"value = 1\n"
     assert "--studio" in install and "--runtime" in install and "--docs" in install

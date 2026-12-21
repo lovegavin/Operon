@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+WHEEL_NAME = "operon_library-operon-seed-1.0.0-py3-none-any.whl"
 sys.path.insert(0, str(ROOT / "scripts"))
 from ui_e2e_cdp import Browser  # reuse the CDP client
 
@@ -54,18 +55,27 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--downloads", default="http://127.0.0.1:8765")
     parser.add_argument("--studio", default="http://127.0.0.1:8766")
-    parser.add_argument("--root", default=r"C:\OperonTrial\root-40")
+    parser.add_argument("--root", default=None, help="Windows install root (default: C:\\OperonTrial\\root-<build>)")
     parser.add_argument("--evidence", default="docs/audit/1.0.0/e2e-evidence/ui-round1")
     parser.add_argument("--skip-demo", action="store_true")
-    parser.add_argument("--build", default="40")
+    parser.add_argument("--build", required=True, type=int)
+    parser.add_argument("--release-dir", default=None,
+                        help="directory containing the current operator-library wheel; required unless --skip-demo")
     args = parser.parse_args(argv)
+    if args.build < 1:
+        parser.error("--build must be a positive integer")
+    if not args.skip_demo and not args.release_dir:
+        parser.error("--release-dir is required unless --skip-demo is set")
+    release_dir = Path(args.release_dir).resolve() if args.release_dir else None
+    if release_dir is not None and not (release_dir / WHEEL_NAME).is_file():
+        parser.error(f"--release-dir does not contain {WHEEL_NAME}")
 
     evidence = Path(args.evidence)
     if evidence.exists():
         shutil.rmtree(evidence)
     (evidence / "captures").mkdir(parents=True)
     (evidence / "downloads").mkdir()
-    root = Path(args.root)
+    root = Path(args.root) if args.root else Path(rf"C:\OperonTrial\root-{args.build}")
     log: list[dict] = []
     started = datetime.now(timezone.utc)
 
@@ -83,7 +93,8 @@ def main(argv=None) -> int:
     if not args.skip_demo:
         demo_cmd = [
             "cmd", "/c", "start", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-            "-NoExit", "-File", str(ROOT / "scripts" / "demo_trial.ps1"), "-Build", args.build,
+            "-NoExit", "-File", str(ROOT / "scripts" / "demo_trial.ps1"),
+            "-Build", str(args.build), "-ReleaseDir", str(release_dir),
         ]
         demo = subprocess.Popen(demo_cmd)
         note("demo-console-started")
@@ -178,8 +189,8 @@ def main(argv=None) -> int:
         f"- finished_at: {datetime.now(timezone.utc).isoformat()}",
         f"- downloads origin: {args.downloads}/downloads",
         f"- installed Studio: {args.studio}",
-        f"- Windows install root: {args.root}",
-        f"- Linux install root (SSH): /home/gavin/operon-40 (ssh -p 2222 gavin@localhost)",
+        f"- Windows install root: {root}",
+        f"- Linux install root (SSH): /home/gavin/operon-{args.build} (ssh -p 2222 gavin@localhost)",
         f"- recording: {manifest['frames']} frames, {manifest['duration_seconds']}s, "
         f"gif sha256 {manifest['gif_sha256']}",
         "",

@@ -122,6 +122,30 @@ def _strict_roots(root: Path) -> tuple[str, ...]:
         raise SystemExit("pyproject.toml [tool.operon-version-guard].roots must stay inside the repository")
     return tuple(roots)
 
+
+def _strict_exemptions(root: Path) -> tuple[str, ...]:
+    """Read explicit repository-relative file exemptions from the guard config."""
+    try:
+        document = tomllib.loads(_read(root / "pyproject.toml"))
+    except tomllib.TOMLDecodeError:
+        return ()
+    table = (document.get("tool") or {}).get("operon-version-guard")
+    if not isinstance(table, dict) or "exempt" not in table:
+        return ()
+    exempt = table["exempt"]
+    if not isinstance(exempt, list) or not all(isinstance(item, str) and item for item in exempt):
+        raise SystemExit("pyproject.toml [tool.operon-version-guard].exempt must be a list of repository-relative file paths")
+    paths: list[str] = []
+    for item in exempt:
+        candidate = Path(item)
+        if candidate.is_absolute() or ".." in candidate.parts or not candidate.parts or candidate.as_posix() in ("", "."):
+            raise SystemExit("pyproject.toml [tool.operon-version-guard].exempt must stay inside the repository")
+        if not (root / candidate).is_file():
+            raise SystemExit(f"pyproject.toml [tool.operon-version-guard].exempt names a missing file: {item}")
+        paths.append(candidate.as_posix())
+    return tuple(paths)
+
+
 def _match(pattern: str, text: str) -> str | None:
     found = re.search(pattern, text, re.MULTILINE)
     return found.group(1).strip() if found else None
@@ -267,9 +291,12 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
 
 def _strict_candidates(root: Path):
     seen: set[Path] = set()
+    exempt = set(_strict_exemptions(root))
 
     def emit(path: Path):
         if path in seen or not path.is_file():
+            return None
+        if path.relative_to(root).as_posix() in exempt:
             return None
         if path.suffix.lower() not in _STRICT_SUFFIXES or "__pycache__" in path.parts:
             return None

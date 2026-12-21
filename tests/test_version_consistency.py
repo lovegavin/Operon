@@ -149,6 +149,7 @@ def test_strict_roots_come_from_pyproject(tmp_path):
     guard = _guard_module()
     configured = guard._strict_roots(ROOT)
     assert "operon_sdk" in configured and "operon" in configured
+    assert "scripts" in configured
     text = _text(ROOT / "pyproject.toml")
     assert "[tool.operon-version-guard]" in text
     assert 'roots = ["operon", "operon_sdk", "src"' in text
@@ -164,3 +165,36 @@ def test_strict_roots_come_from_pyproject(tmp_path):
     import pytest
     with pytest.raises(SystemExit):
         guard._strict_roots(tmp_path)
+
+
+def test_strict_exemptions_are_explicit_and_narrow(tmp_path):
+    guard = _guard_module()
+    configured = guard._strict_exemptions(ROOT)
+    assert "scripts/verify_server_cli.py" in configured
+    assert "scripts/demo_cli.ps1" in configured
+    assert "scripts/demo_trial.ps1" not in configured
+    assert "scripts/run_ui_e2e.py" not in configured
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.operon-version-guard]\nroots = ["custom"]\nexempt = ["custom/old.ps1"]\n', encoding="utf-8")
+    (tmp_path / "custom").mkdir()
+    (tmp_path / "custom" / "old.ps1").write_text('OLD = "0.0.0"\n', encoding="utf-8")
+    (tmp_path / "custom" / "active.ps1").write_text('OLD = "0.0.0"\n', encoding="utf-8")
+    assert guard._strict_exemptions(tmp_path) == ("custom/old.ps1",)
+    assert guard.stale_surfaces(tmp_path) == ["custom/active.ps1:1"]
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.operon-version-guard]\nroots = ["custom"]\nexempt = ["../outside.ps1"]\n', encoding="utf-8")
+    import pytest
+    with pytest.raises(SystemExit):
+        guard._strict_exemptions(tmp_path)
+
+
+def test_ui_rehearsal_uses_current_wheel_and_explicit_release_source():
+    demo = _text(ROOT / "scripts" / "demo_trial.ps1")
+    driver = _text(ROOT / "scripts" / "run_ui_e2e.py")
+    assert "operon_library-operon-seed-1.0.0-py3-none-any.whl" in demo
+    assert "0.0.0" not in demo
+    assert "Copy-Item -LiteralPath $releaseWheel -Destination $wheel -Force" in demo
+    assert "[Parameter(Mandatory = $true)]" in demo
+    assert '"--build", required=True, type=int' in driver
+    assert '"--release-dir", default=None' in driver
+    assert '"-ReleaseDir", str(release_dir)' in driver

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate ``library/seed/library.json`` from the seed indexes.
 
-The seed tree predates the 0.0.0 library product: it ships the legacy
+The seed tree predates the 1.0.0 library product: it ships the legacy
 ``operator_index.json`` / ``reader_index.json`` documentation indexes and an
 ``asset-plan/1`` plan, but no ``operator-sdk/1`` manifest.  This script is the
 single source of truth for that manifest, so the seed can be packaged with
@@ -17,7 +17,7 @@ The matching parameter schema is either ``<module>.<Class>.parameters.json`` or
 the older ``<module>.parameters.json`` spelling; exactly one must exist.
 
 Readers are *not* declared in the manifest: the ``operator-sdk/1`` schema has no
-reader kind and 0.0.0 has no Reader noun.  They still ship in the wheel payload;
+reader kind and 1.0.0 has no Reader noun.  They still ship in the wheel payload;
 their indexed docs are checked so packaging cannot silently drop one.
 """
 

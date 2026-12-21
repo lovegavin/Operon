@@ -3,7 +3,11 @@ param(
   [string]$Work = 'C:\OperonTrial',
   [string]$SshKey = "$env:USERPROFILE\.ssh\operon_trial",
   [int]$SshPort = 2222,
-  [int]$Build = 40
+  [Parameter(Mandatory = $true)]
+  [ValidateRange(1, [int]::MaxValue)]
+  [int]$Build,
+  [Parameter(Mandatory = $true)]
+  [string]$ReleaseDir
 )
 $ErrorActionPreference = 'Stop'
 function Step($text) {
@@ -61,9 +65,11 @@ if ($match.Count -gt 0) {
 }
 
 Step '4c/6 install the operator library from the shipped wheel (Windows)'
-$wheelName = 'operon_library-operon-seed-0.0.0-py3-none-any.whl'
+$wheelName = 'operon_library-operon-seed-1.0.0-py3-none-any.whl'
 $wheel = Join-Path $Work $wheelName
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot ".release\$wheelName") -Destination $wheel -Force
+$releaseWheel = Join-Path $ReleaseDir $wheelName
+if (-not (Test-Path -LiteralPath $releaseWheel -PathType Leaf)) { throw "Operator library wheel not found: $releaseWheel" }
+Copy-Item -LiteralPath $releaseWheel -Destination $wheel -Force
 $pw = (Get-Content -LiteralPath (Join-Path $Work 'admin-password.txt') -Raw).Trim()
 $pwFile = Join-Path $Work 'pw.tmp'
 Set-Content -LiteralPath $pwFile -Value $pw -NoNewline

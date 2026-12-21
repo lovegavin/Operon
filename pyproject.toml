@@ -31,4 +31,20 @@ include = ["operon*", "src*"]
 [tool.operon-version-guard]
 # Directories scanned by scripts/check_version_consistency.py --strict for
 # stale pre-1.0 product-version literals. The guard reads this table.
-roots = ["operon", "operon_sdk", "src", "slots/python", "scripts/windows_setup", "library/seed"]
+roots = ["operon", "operon_sdk", "src", "slots/python", "scripts/windows_setup", "library/seed", "scripts"]
+# Historical evidence drivers and the guard's own pattern text keep old
+# literals verbatim; no directory-wide or pattern-level exemption is allowed.
+exempt = [
+    "scripts/build80_release.sh",
+    "scripts/check_version_consistency.py",
+    "scripts/demo_cli.ps1",
+    "scripts/demo_mcp.ps1",
+    "scripts/record_ui_walkthrough.py",
+    "scripts/recover_fetch_ledgers.py",
+    "scripts/run_cli_e2e.py",
+    "scripts/run_mcp_e2e.py",
+    "scripts/validate_assets.py",
+    "scripts/verify_fetch56.ps1",
+    "scripts/verify_fetch56.sh",
+    "scripts/verify_server_cli.py",
+]
