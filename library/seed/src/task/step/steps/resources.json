@@ -1131,7 +1131,7 @@
       "title": "PDB chemical component dictionary",
       "kind": "database",
       "url": "https://files.wwpdb.org/pub/pdb/data/monomers/components.cif",
-      "install": "download components.cif (527 MB) into the resource root; mkdssp reads it through LIBCIFPP_DATA_DIR",
+      "install": "download components.cif (530,201,466 bytes, observed 2026-12-21) into the resource root; mkdssp reads it through LIBCIFPP_DATA_DIR",
       "env": "LIBCIFPP_DATA_DIR",
       "roots": [
         "~/.local/share/operon/resources/ccd"
@@ -1143,9 +1143,10 @@
         {
           "path": "components.cif",
           "url": "https://files.wwpdb.org/pub/pdb/data/monomers/components.cif",
-          "bytes": 527378519,
+          "bytes": 530201466,
+          "sha256": "5de4eac252d7c75ee031de4ebb116dcb8ead033187314e8e25f6604e0ae18311",
           "unit": "components.cif",
-          "note": "verified 2026-11-21: HTTP 200, Content-Length 527,378,519 bytes. The .gz form (121,031,032 bytes) is not enough: mkdssp 4.4.11 only resolves compounds from the uncompressed file."
+          "note": "observed 2026-12-21 by the official asset fetch: 530,201,466 bytes, sha256 5de4eac252d7c75ee031de4ebb116dcb8ead033187314e8e25f6604e0ae18311. The earlier 2026-11-21 pin (527,378,519 bytes) was stale. The .gz form (121,031,032 bytes) is not enough: mkdssp 4.4.11 only resolves compounds from the uncompressed file."
         }
       ],
       "link_unit": "items",
@@ -1156,7 +1157,7 @@
           "path": "",
           "mode": "file",
           "kind": "database",
-          "bytes": 527378519,
+          "bytes": 530201466,
           "url": "https://files.wwpdb.org/pub/pdb/data/monomers/components.cif",
           "files": [
             "components.cif"
@@ -1164,7 +1165,7 @@
           "note": ""
         }
       ],
-      "notes": "mkdssp 4.x reads residue chemistry from components.cif, but the bioconda dssp package only ships the mmCIF dictionaries. Download the uncompressed components.cif (527,378,519 bytes, verified 2026-11-21) into ~/.local/share/operon/resources/ccd; structure_dssp_segments points LIBCIFPP_DATA_DIR at that directory."
+      "notes": "mkdssp 4.x reads residue chemistry from components.cif, but the bioconda dssp package only ships the mmCIF dictionaries. Download the uncompressed components.cif (530,201,466 bytes, sha256 5de4eac252d7c75ee031de4ebb116dcb8ead033187314e8e25f6604e0ae18311, verified 2026-12-21) into ~/.local/share/operon/resources/ccd; structure_dssp_segments points LIBCIFPP_DATA_DIR at that directory."
     },
     {
       "id": "colabfold_msa",

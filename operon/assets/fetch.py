@@ -319,12 +319,18 @@ def _save_chunk_progress(target: Path, total: int, done: set[int],
     _atomic_write(path, payload)
 
 
-_SPARSE_SUPPORTED: bool | None = None
+_SPARSE_SUPPORTED: dict[tuple[str, int], bool] = {}
 _INVALID_HANDLE = (1 << 64) - 1
 
 
 def _allocated_size(path: Path) -> int | None:
-    """Allocated bytes on disk (GetCompressedFileSizeW = logical allocated size)."""
+    """Allocated bytes on disk, or ``None`` when the platform cannot say."""
+    if os.name != "nt":
+        try:
+            blocks = getattr(path.stat(), "st_blocks", None)
+        except OSError:
+            return None
+        return int(blocks) * 512 if blocks is not None else None
     import ctypes
     from ctypes import wintypes
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -360,32 +366,46 @@ def _mark_sparse(path: Path) -> bool:
     return completed.returncode == 0
 
 
-def _sparse_supported() -> bool:
-    """Prove on this volume that a far-offset write does not allocate the gap."""
-    global _SPARSE_SUPPORTED
-    if _SPARSE_SUPPORTED is not None:
-        return _SPARSE_SUPPORTED
-    if os.name != "nt":
-        _SPARSE_SUPPORTED = False
+def _sparse_supported(destination: Path) -> bool:
+    """Prove on ``destination``'s filesystem that far-offset writes leave holes.
+
+    The probe must live beside the payload: a result from ``/tmp`` (often a
+    different tmpfs or mount with different options) says nothing about the
+    asset destination. Cache the answer per device, not process-wide by path.
+    """
+    destination = Path(destination)
+    try:
+        key = ("dev", int(destination.stat().st_dev))
+    except (OSError, AttributeError, ValueError):
         return False
+    if key in _SPARSE_SUPPORTED:
+        return _SPARSE_SUPPORTED[key]
     import tempfile
-    handle, name = tempfile.mkstemp(suffix=".sparsecheck")
+    try:
+        handle, name = tempfile.mkstemp(prefix=".operon-sparsecheck-", suffix=".tmp",
+                                        dir=destination)
+    except OSError:
+        return False
     os.close(handle)
     probe = Path(name)
     try:
-        if not _mark_sparse(probe):
-            _SPARSE_SUPPORTED = False
+        if os.name == "nt" and not _mark_sparse(probe):
+            _SPARSE_SUPPORTED[key] = False
             return False
         with probe.open("r+b") as stream:
             stream.seek(64 * 1024 * 1024)
             stream.write(b"x")
         logical = probe.stat().st_size
         allocated = _allocated_size(probe)
-        _SPARSE_SUPPORTED = bool(allocated is not None and logical >= 64 * 1024 * 1024
-                                 and allocated < 4 * 1024 * 1024)
+        supported = bool(allocated is not None and logical >= 64 * 1024 * 1024
+                         and allocated < 4 * 1024 * 1024)
+        _SPARSE_SUPPORTED[key] = supported
+        return supported
+    except OSError:
+        _SPARSE_SUPPORTED[key] = False
+        return False
     finally:
         probe.unlink(missing_ok=True)
-    return bool(_SPARSE_SUPPORTED)
 
 
 def _ensure_chunk_file(target: Path, total: int) -> None:
@@ -443,9 +463,32 @@ def _download_chunk(item: dict[str, Any], target: Path, index: int, start: int, 
             if response.status_code == 416:
                 raise AssetError("asset_range_invalid",
                                  f"{item['url']}: range not satisfiable, restarting")
-            response.raise_for_status()
+            if response.status_code != 206:
+                raise AssetError(
+                    "asset_range_invalid",
+                    f"{url}: expected HTTP 206 for bytes={begin}-{finish}, "
+                    f"got HTTP {response.status_code}")
+            content_range = str(response.headers.get("content-range") or "")
+            try:
+                unit, span = content_range.split()
+                observed_bytes, observed_total = span.split("/")
+                observed_begin, observed_end = (int(value) for value in observed_bytes.split("-"))
+                observed_total = int(observed_total)
+            except (IndexError, ValueError):
+                raise AssetError(
+                    "asset_range_invalid",
+                    f"{url}: invalid Content-Range {content_range!r} for "
+                    f"bytes={begin}-{finish}/{total}") from None
+            if (unit.lower() != "bytes" or observed_begin != begin
+                    or observed_end != finish or observed_total != total):
+                raise AssetError(
+                    "asset_range_invalid",
+                    f"{url}: Content-Range {content_range!r} does not match "
+                    f"bytes={begin}-{finish}/{total}")
             part_begin = start + part * step
             offset = begin - part_begin
+            received = 0
+            expected = finish - begin + 1
             last_piece = time.monotonic()
             with target.open("r+b") as handle:
                 handle.seek(begin)
@@ -459,7 +502,13 @@ def _download_chunk(item: dict[str, Any], target: Path, index: int, start: int, 
                         raise AssetError("asset_stalled",
                                          f"{url}: stalled for 90s, resuming from {offset}")
                     last_piece = time.monotonic()
+                    if received + len(piece) > expected:
+                        raise AssetError(
+                            "asset_range_invalid",
+                            f"{url}: response exceeds requested range "
+                            f"bytes={begin}-{finish} ({expected} bytes)")
                     handle.write(piece)
+                    received += len(piece)
                     offset += len(piece)
                     live["bytes"] = live.get("bytes", 0) + len(piece)
                     if on_part_progress is not None:
@@ -468,6 +517,11 @@ def _download_chunk(item: dict[str, Any], target: Path, index: int, start: int, 
                         on_progress({"event": "chunk", "path": item["path"],
                                      "chunk": index, "bytes_done": live["bytes"],
                                      "chunk_bytes": size})
+            if received != expected:
+                raise AssetError(
+                    "asset_range_invalid",
+                    f"{url}: incomplete response for bytes={begin}-{finish}: "
+                    f"got {received} of {expected} bytes")
 
     def _worker(part: int, begin: int, finish: int) -> None:
         last: Exception | None = None
@@ -776,7 +830,7 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
         size = int(item.get("size") or 0)
         target = Path(item["target"])
         count = (_chunk_count(size, chunk_min)
-                 if _sparse_supported() else 1)
+                 if _sparse_supported(dest) else 1)
         if count <= 1:
             tasks.append(("file", item))
             continue

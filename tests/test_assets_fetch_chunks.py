@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+
+import pytest
 
 from operon.assets import fetch
 
 
 class _Response:
-    def __init__(self, payload: bytes, status: int = 206) -> None:
+    def __init__(self, payload: bytes, status: int = 206,
+                 headers: dict[str, str] | None = None) -> None:
         self.payload = payload
         self.status_code = status
-        self.headers: dict[str, str] = {}
+        self.headers = {key.lower(): value for key, value in (headers or {}).items()}
 
     def __enter__(self) -> "_Response":
         return self
@@ -40,7 +44,8 @@ class _RangeClient:
         begin, end = headers["Range"].split("=")[1].split("-")
         start, stop = int(begin), int(end)
         self.calls.append((start, stop))
-        return _Response(self.data[start:stop + 1])
+        return _Response(self.data[start:stop + 1],
+                         headers={"Content-Range": f"bytes {start}-{stop}/{len(self.data)}"})
 
 
 def _item(target: Path) -> dict[str, str]:
@@ -180,7 +185,7 @@ def test_fetch_assets_retries_completed_ledger_when_target_is_short(tmp_path, mo
             handle.seek(end)
             handle.write(b"\x00")
 
-    monkeypatch.setattr(fetch, "_sparse_supported", lambda: True)
+    monkeypatch.setattr(fetch, "_sparse_supported", lambda _destination: True)
     monkeypatch.setattr(fetch, "_download_chunk", fake_download)
     monkeypatch.setattr(fetch.shutil, "disk_usage",
                         lambda _: type("Disk", (), {"free": 10**15, "total": 10**15, "used": 0})())
@@ -195,6 +200,89 @@ def test_fetch_assets_retries_completed_ledger_when_target_is_short(tmp_path, mo
     assert len(calls) == 4
     assert target.stat().st_size == total
     assert not fetch._chunk_progress_path(target).exists()
+
+
+def _chunk_failure(tmp_path, monkeypatch, payload: bytes, status: int,
+                   response_headers: dict[str, str] | None) -> fetch.AssetError:
+    total = 1024 * 1024
+    target = tmp_path / "invalid-range.bin"
+    monkeypatch.setenv("OPERON_FETCH_SUBRANGES", "1")
+    monkeypatch.setattr(fetch.time, "sleep", lambda _seconds: None)
+
+    class Client:
+        def stream(self, method: str, url: str, headers: dict[str, str] | None = None):
+            return _Response(payload, status=status, headers=response_headers)
+
+    with pytest.raises(fetch.AssetError) as caught:
+        fetch._download_chunk(_item(target), target, 0, 0, total - 1, client=Client(),
+                              total=total, live={}, on_progress=None,
+                              on_part=lambda part: None)
+    return caught.value
+
+
+def test_download_chunk_rejects_non_206(tmp_path, monkeypatch):
+    total = 1024 * 1024
+    error = _chunk_failure(tmp_path, monkeypatch, b"x" * total, 200,
+                           {"Content-Range": f"bytes 0-{total - 1}/{total}"})
+    assert error.code == "asset_range_invalid"
+    assert "expected HTTP 206" in error.message
+
+
+def test_download_chunk_rejects_wrong_content_range(tmp_path, monkeypatch):
+    total = 1024 * 1024
+    error = _chunk_failure(tmp_path, monkeypatch, b"x" * total, 206,
+                           {"Content-Range": f"bytes 0-{total - 1}/{total + 1}"})
+    assert error.code == "asset_range_invalid"
+    assert "does not match" in error.message
+
+
+def test_download_chunk_rejects_overlong_response(tmp_path, monkeypatch):
+    total = 1024 * 1024
+    error = _chunk_failure(tmp_path, monkeypatch, b"x" * (total + 1), 206,
+                           {"Content-Range": f"bytes 0-{total - 1}/{total}"})
+    assert error.code == "asset_range_invalid"
+    assert "exceeds requested range" in error.message
+
+
+def test_download_chunk_rejects_incomplete_response(tmp_path, monkeypatch):
+    total = 1024 * 1024
+    error = _chunk_failure(tmp_path, monkeypatch, b"x" * (total - 1), 206,
+                           {"Content-Range": f"bytes 0-{total - 1}/{total}"})
+    assert error.code == "asset_range_invalid"
+    assert "incomplete response" in error.message
+
+
+def test_posix_sparse_probe_uses_destination_filesystem(tmp_path, monkeypatch):
+    if os.name != "posix":
+        pytest.skip("POSIX st_blocks probe")
+    monkeypatch.setattr(fetch, "_SPARSE_SUPPORTED", {})
+    observations: list[tuple[Path, int | None]] = []
+    original = fetch._allocated_size
+
+    def observe(path: Path) -> int | None:
+        allocated = original(path)
+        observations.append((Path(path), allocated))
+        return allocated
+
+    monkeypatch.setattr(fetch, "_allocated_size", observe)
+    assert fetch._sparse_supported(tmp_path) is True
+    assert len(observations) == 1
+    probe, allocated = observations[0]
+    assert probe.parent == tmp_path
+    assert allocated is not None and allocated < 4 * 1024 * 1024
+    assert list(tmp_path.iterdir()) == []
+    # The second call is served by the per-device cache.
+    assert fetch._sparse_supported(tmp_path) is True
+    assert len(observations) == 1
+
+
+def test_sparse_probe_rejects_non_sparse_filesystem(tmp_path, monkeypatch):
+    if os.name != "posix":
+        pytest.skip("POSIX st_blocks probe")
+    monkeypatch.setattr(fetch, "_SPARSE_SUPPORTED", {})
+    monkeypatch.setattr(fetch, "_allocated_size", lambda _path: 64 * 1024 * 1024)
+    assert fetch._sparse_supported(tmp_path) is False
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_host_skip_list_and_match(monkeypatch):
@@ -232,7 +320,7 @@ def test_assembly_failure_after_all_chunks_is_reported(tmp_path, monkeypatch):
     def fail_assemble(*args, **kwargs):
         raise RuntimeError("assembly exploded")
 
-    monkeypatch.setattr(fetch, "_sparse_supported", lambda: True)
+    monkeypatch.setattr(fetch, "_sparse_supported", lambda _destination: True)
     monkeypatch.setattr(fetch, "_download_chunk", fake_download)
     monkeypatch.setattr(fetch, "_assemble", fail_assemble)
     monkeypatch.setattr(fetch.shutil, "disk_usage",

@@ -87,11 +87,12 @@ CHANGED_OPERATOR_PLANS = {
     "antismash_bgc.asset-plan.json": "d3514fa021140febdad1df60a259e0b85ff1a668b4a229effc6282cc89023f4b",
     "colabfold_predict.asset-plan.json": "9427fd0db89d9e6479bea48f97494113ca889dcf91ba388769ee775c397751df",
     "prodigal_genes.asset-plan.json": "5a9a4fed0b74b006b434a187718765103b94f34f0c6a8e73c491181b2f543a10",
+    "structure_dssp_segments.asset-plan.json": "9d1139913e5c40cba0ff8cb951a13165b7f6d5118e0f82d5f388dd854dea8840",
 }
 
-# sha256(name + b"\0" + bytes + b"\0") over the 1072 other operator files.
+# sha256(name + b"\0" + bytes + b"\0") over the 1071 other operator files.
 UNCHANGED_OPERATOR_PLAN_AGGREGATE = (
-    "7627de9e7bc53833fca48c3a2cbe607423afe48715fb0158f656ce456eb02e79"
+    "783792503e7313df4893124c8f81d5ad720e1dc82ec34ab608ca26e17ab60b5f"
 )
 
 
@@ -366,7 +367,7 @@ def test_alphafold2_multifile_bytes_and_sources_are_consistent():
 def test_seed_generated_union_has_only_four_affected_entries():
     union = json.loads(UNION_FILE.read_text(encoding="utf-8"))
     validate_plan(union)
-    assert union["plan_id"] == "5ffa2979f5f1f19f36094f741978aef63a8e913260a50f64b04190d601ac877b"
+    assert union["plan_id"] == "686bf54506adb08e79d0081013da899849826fb1ae6b0f0986dcc7d35939d88a"
     assert union["bytes_total"] == 30140095
     assert union["bytes_total"] == sum(entry.get("size", 0) for entry in union["entries"])
     assert len(union["entries"]) == 20
@@ -374,6 +375,7 @@ def test_seed_generated_union_has_only_four_affected_entries():
     assert all("entry_file_pin" not in entry for entry in union["entries"])
 
     changed = {
+        "ccd": "fa326f11e74a->071e55b85ba5",
         "alphafold2": "af0a17b840d8->d2cfeaefd358",
         "alphafold2_code": "33dc2c21e9fb->98abf13a871e",
         "colabfold": "3156d69df1d0->e5fa2db2097b",
@@ -398,6 +400,14 @@ def test_seed_generated_union_has_only_four_affected_entries():
         assert filename in _source_basenames(entries[entry_id])
     assert "size" not in entries["alphafold2"]
     assert "sha256" not in entries["alphafold2"]
+    assert entries["ccd"]["version"] == "071e55b85ba5"
+    assert entries["ccd"]["sources"] == [{
+        "kind": "http",
+        "url": "https://files.wwpdb.org/pub/pdb/data/monomers/components.cif",
+        "size": 530201466,
+        "sha256": "5de4eac252d7c75ee031de4ebb116dcb8ead033187314e8e25f6604e0ae18311",
+    }]
+    assert "size" not in entries["ccd"]
 
     refs = union["operators"]
     expected_ref_changes = {
@@ -419,6 +429,7 @@ def test_seed_generated_union_has_only_four_affected_entries():
             "colabfold_msa@any@b623711c391b",
         ],
         "prodigal_genes": ["prodigal@any@06bf2ac949a0"],
+        "structure_dssp_segments": ["ccd@any@071e55b85ba5"],
     }
     for operator_id, refs_for_operator in expected_ref_changes.items():
         assert refs[operator_id] == refs_for_operator
@@ -429,6 +440,8 @@ def test_seed_generated_union_has_only_four_affected_entries():
     assert not any("@any@3156d69df1d0" in ref for refs_for_operator in refs.values()
                    for ref in refs_for_operator)
     assert not any("@any@529b40aa28bb" in ref for refs_for_operator in refs.values()
+                   for ref in refs_for_operator)
+    assert not any("@any@fa326f11e74a" in ref for refs_for_operator in refs.values()
                    for ref in refs_for_operator)
 
 
@@ -444,7 +457,7 @@ def test_seed_generated_union_preserves_38_required_source_filenames():
     assert "Makefile" not in {name for names in actual.values() for name in names}
 
 
-def test_generated_operator_plans_change_in_only_seven_files():
+def test_generated_operator_plans_change_in_only_eight_files():
     names = sorted(path.name for path in STEPS.glob("*.asset-plan.json"))
     assert len(names) == 1079
     assert set(CHANGED_OPERATOR_PLANS) <= set(names)

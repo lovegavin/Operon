@@ -8,13 +8,14 @@
       "platform": "any",
       "sources": [
         {
-          "size": 527378519,
-          "type": "http",
+          "kind": "http",
+          "sha256": "5de4eac252d7c75ee031de4ebb116dcb8ead033187314e8e25f6604e0ae18311",
+          "size": 530201466,
           "url": "https://files.wwpdb.org/pub/pdb/data/monomers/components.cif"
         }
       ],
       "unpack": "none",
-      "version": "fa326f11e74a"
+      "version": "071e55b85ba5"
     }
   ],
   "environment": {
@@ -65,7 +66,7 @@
     "weights": []
   },
   "manifest": null,
-  "plan_id": "b5c2dd50ea073c9476d2d419524c00f98d15821d3d563f6de0be38016bf0ec67",
+  "plan_id": "9d1139913e5c40cba0ff8cb951a13165b7f6d5118e0f82d5f388dd854dea8840",
   "platform": "any",
   "schema": "asset-plan/1",
   "source": {
