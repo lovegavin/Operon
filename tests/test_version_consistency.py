@@ -198,3 +198,23 @@ def test_ui_rehearsal_uses_current_wheel_and_explicit_release_source():
     assert '"--build", required=True, type=int' in driver
     assert '"--release-dir", default=None' in driver
     assert '"-ReleaseDir", str(release_dir)' in driver
+
+
+def test_windows_runtime_bundle_keeps_package_dll_directories(tmp_path):
+    spec = importlib.util.spec_from_file_location(
+        "build_python_runtime_under_test", ROOT / "scripts" / "build_python_runtime.py")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    # python-dateutil imports six at import time; pandas imports dateutil.
+    assert "six.py" in builder.PACKAGES
+    source = tmp_path / "python-home"
+    site = source / "Lib" / "site-packages"
+    (source / "DLLs").mkdir(parents=True)
+    for name in ("numpy", "numpy.libs", "pandas.libs"):
+        (site / name).mkdir(parents=True)
+    (site / "numpy.libs" / "libscipy_openblas64_.dll").write_bytes(b"dll")
+    (site / "pandas.libs" / "msvcp140.dll").write_bytes(b"dll")
+    output = builder.build(source, tmp_path / "runtime")
+    copied = output / "Lib" / "site-packages"
+    assert (copied / "numpy.libs" / "libscipy_openblas64_.dll").read_bytes() == b"dll"
+    assert (copied / "pandas.libs" / "msvcp140.dll").read_bytes() == b"dll"

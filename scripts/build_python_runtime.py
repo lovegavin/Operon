@@ -24,7 +24,7 @@ PACKAGES = [
     "cryptography", "cffi", "pycparser", "jsonschema",
     "jsonschema_specifications", "referencing", "rpds", "attrs",
     "packaging", "attr", "yaml", "psutil", "numpy", "pandas", "dateutil", "pytz",
-    "tzdata", "paramiko", "bcrypt", "nacl", "mcp", "sse_starlette",
+    "tzdata", "six.py", "paramiko", "bcrypt", "nacl", "mcp", "sse_starlette",
     "pydantic_settings", "dotenv", "httpx_sse", "win32", "pywin32_system32",
     "pywin32.pth",
 ]
@@ -93,6 +93,14 @@ def build(python_home: Path, out: Path) -> Path:
         # anyio only imports sniffio in a sync fallback; vendor the small shim
         # so the bundled runtime never needs the package at run time.
         (target_site / "sniffio.py").write_text(SNIFFIO_SHIM, encoding="utf-8")
+    # Native wheels can place bundled shared libraries in a sibling
+    # ``<distribution>.libs`` directory (for example numpy.libs and pandas.libs).
+    # These directories are part of the installed distribution: omitting them
+    # makes the copied extension modules fail to import at first use.
+    for libs in sorted(site.glob("*.libs")):
+        owner = libs.name.split(".", 1)[0].lower()
+        if libs.is_dir() and any(owner == package.split(".")[0].lower() for package in PACKAGES):
+            copy_tree(libs, target_site / libs.name)
     for pattern in ("*.pyd", "*.dll"):
         for binary in site.glob(pattern):
             shutil.copyfile(binary, target_site / binary.name)
@@ -106,7 +114,8 @@ def build(python_home: Path, out: Path) -> Path:
 
 def verify(runtime: Path) -> None:
     code = ("import fastapi, uvicorn, httpx, pydantic, starlette, click, h11, anyio;"
-            "import win32api, mcp.server.streamable_http_manager;print('runtime ok', fastapi.__version__, uvicorn.__version__)")
+            "import numpy, pandas, win32api, mcp.server.streamable_http_manager;"
+            "print('runtime ok', fastapi.__version__, uvicorn.__version__, numpy.__version__, pandas.__version__)")
     result = subprocess.run([str(runtime / "python.exe"), "-c", code],
                             capture_output=True, text=True)
     if result.returncode != 0:
