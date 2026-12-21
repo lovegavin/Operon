@@ -200,21 +200,155 @@ def test_ui_rehearsal_uses_current_wheel_and_explicit_release_source():
     assert '"-ReleaseDir", str(release_dir)' in driver
 
 
-def test_windows_runtime_bundle_keeps_package_dll_directories(tmp_path):
+def _windows_runtime_builder():
     spec = importlib.util.spec_from_file_location(
         "build_python_runtime_under_test", ROOT / "scripts" / "build_python_runtime.py")
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
-    # python-dateutil imports six at import time; pandas imports dateutil.
-    assert "six.py" in builder.PACKAGES
+    return builder
+
+
+def _runtime_source(tmp_path):
     source = tmp_path / "python-home"
     site = source / "Lib" / "site-packages"
     (source / "DLLs").mkdir(parents=True)
-    for name in ("numpy", "numpy.libs", "pandas.libs"):
-        (site / name).mkdir(parents=True)
-    (site / "numpy.libs" / "libscipy_openblas64_.dll").write_bytes(b"dll")
-    (site / "pandas.libs" / "msvcp140.dll").write_bytes(b"dll")
-    output = builder.build(source, tmp_path / "runtime")
+    site.mkdir(parents=True)
+    return source, site
+
+
+def _runtime_manifest(tmp_path, builder, distributions):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({
+        "format": builder.MANIFEST_FORMAT, "distributions": distributions,
+    }), encoding="utf-8")
+    return manifest
+
+
+def _fake_distribution(site, name, version, files, extra_record_rows=()):
+    import hashlib
+    info = site / f"{name}-{version}.dist-info"
+    info.mkdir()
+    for relative in files:
+        path = site / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture:" + relative.encode())
+    (info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
+    rows = list(files) + [f"{info.name}/METADATA", f"{info.name}/RECORD"]
+    rows.extend(extra_record_rows)
+    lines = []
+    for row in rows:
+        lines.append(f"{row},,")
+    for row in rows:
+        if row == f"{info.name}/METADATA":
+            h = hashlib.sha256((info / "METADATA").read_bytes()).digest()
+            import base64
+            lines[rows.index(row)] = f"{row},sha256={base64.urlsafe_b64encode(h).rstrip(b'=').decode()},23"
+    (info / "RECORD").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return info
+
+
+def test_windows_analysis_runtime_manifest_is_explicitly_pinned():
+    builder = _windows_runtime_builder()
+    entries = builder.load_manifest(ROOT / "scripts" / "windows_analysis_runtime_manifest.json")
+    versions = {builder.canonical_name(entry["name"]): entry["version"] for entry in entries}
+    assert len(entries) == 149 == len(versions)
+    for name in ("rdkit", "numpy", "pandas", "scipy", "scikit-learn", "torch",
+                 "statsmodels", "matplotlib", "mcp", "pywin32", "python-multipart"):
+        assert name in versions
+    assert all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]*", version) for version in versions.values())
+    assert any(entry["name"] == "rdkit" for entry in entries)
+    assert sum(len(entry["imports"]) for entry in entries) == 176
+
+
+def test_windows_runtime_builder_copies_only_selected_record_files(tmp_path):
+    builder = _windows_runtime_builder()
+    source, site = _runtime_source(tmp_path)
+    (source / "Lib" / "unittest").mkdir()
+    (source / "Lib" / "unittest" / "__init__.py").write_text("# stdlib", encoding="utf-8")
+    _fake_distribution(site, "demo_pkg", "1.2.3", [
+        "demo_pkg/__init__.py", "demo_pkg/data.bin", "demo_pkg/helper.pyd",
+        "demo_pkg/__pycache__/ignored.pyc", "demo.libs/libtiny.dll",
+    ], extra_record_rows=("../../escaped.txt",))
+    (site / "demo_pkg" / "unlisted.txt").write_bytes(b"must not be copied")
+    (site / "unpinned").mkdir()
+    (site / "unpinned" / "ignored.py").write_text("ignored", encoding="utf-8")
+    (site / "unpinned-9.dist-info").mkdir()
+    manifest = _runtime_manifest(tmp_path, builder, [
+        {"name": "Demo.Pkg", "version": "1.2.3", "imports": ["demo_pkg"]},
+    ])
+    output = tmp_path / "runtime"
+    builder.build(source, output, manifest)
     copied = output / "Lib" / "site-packages"
-    assert (copied / "numpy.libs" / "libscipy_openblas64_.dll").read_bytes() == b"dll"
-    assert (copied / "pandas.libs" / "msvcp140.dll").read_bytes() == b"dll"
+    assert (copied / "demo_pkg" / "data.bin").read_bytes() == b"fixture:demo_pkg/data.bin"
+    assert (copied / "demo_pkg" / "helper.pyd").read_bytes() == b"fixture:demo_pkg/helper.pyd"
+    assert (copied / "demo.libs" / "libtiny.dll").exists()
+    assert (copied / "demo_pkg-1.2.3.dist-info" / "METADATA").exists()
+    assert not (copied / "demo_pkg" / "unlisted.txt").exists()
+    assert not (copied / "unpinned").exists()
+    assert not (copied / "demo_pkg" / "__pycache__").exists()
+    assert not (output / "escaped.txt").exists()
+    assert (copied / "sniffio.py").exists()
+    # NumPy's public lazy exports import unittest, so it is part of the runtime.
+    assert (output / "Lib" / "unittest" / "__init__.py").exists()
+
+
+def test_windows_runtime_builder_rejects_bad_pins_without_deleting_existing_output(tmp_path):
+    builder = _windows_runtime_builder()
+    source, site = _runtime_source(tmp_path)
+    _fake_distribution(site, "demo_pkg", "1.2.3", ["demo_pkg/__init__.py"])
+    output = tmp_path / "runtime"
+    output.mkdir()
+    (output / "previous.txt").write_text("keep", encoding="utf-8")
+    for pin, message in [
+        ({"name": "absent", "version": "1.0", "imports": ["absent"]}, "missing distribution"),
+        ({"name": "demo-pkg", "version": "9.9.9", "imports": ["demo_pkg"]}, "version mismatch"),
+    ]:
+        manifest = _runtime_manifest(tmp_path, builder, [pin])
+        import pytest
+        with pytest.raises(builder.RuntimeBuildError, match=message):
+            builder.build(source, output, manifest)
+        assert (output / "previous.txt").read_text(encoding="utf-8") == "keep"
+    manifest = tmp_path / "malformed.json"
+    manifest.write_text('{"format":"wrong","distributions":[]}', encoding="utf-8")
+    import pytest
+    with pytest.raises(builder.RuntimeBuildError, match="expected format"):
+        builder.build(source, output, manifest)
+    assert (output / "previous.txt").exists()
+
+
+
+def test_windows_runtime_builder_requires_record_before_deleting_existing_output(tmp_path):
+    builder = _windows_runtime_builder()
+    source, site = _runtime_source(tmp_path)
+    info = _fake_distribution(site, "demo_pkg", "1.2.3", ["demo_pkg/__init__.py"])
+    (info / "RECORD").unlink()
+    manifest = _runtime_manifest(tmp_path, builder, [
+        {"name": "demo-pkg", "version": "1.2.3", "imports": ["demo_pkg"]},
+    ])
+    output = tmp_path / "runtime"
+    output.mkdir()
+    (output / "previous.txt").write_text("keep", encoding="utf-8")
+    import pytest
+    with pytest.raises(builder.RuntimeBuildError, match="has no RECORD"):
+        builder.build(source, output, manifest)
+    assert sorted(path.name for path in output.iterdir()) == ["previous.txt"]
+    assert (output / "previous.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_windows_runtime_builder_requires_record_file_before_deleting_existing_output(tmp_path):
+    builder = _windows_runtime_builder()
+    source, site = _runtime_source(tmp_path)
+    _fake_distribution(site, "demo_pkg", "1.2.3", ["demo_pkg/__init__.py"])
+    (site / "demo_pkg" / "__init__.py").unlink()
+    manifest = _runtime_manifest(tmp_path, builder, [
+        {"name": "demo-pkg", "version": "1.2.3", "imports": ["demo_pkg"]},
+    ])
+    output = tmp_path / "runtime"
+    output.mkdir()
+    (output / "previous.txt").write_text("keep", encoding="utf-8")
+    import pytest
+    with pytest.raises(builder.RuntimeBuildError, match="names a missing file"):
+        builder.build(source, output, manifest)
+    assert sorted(path.name for path in output.iterdir()) == ["previous.txt"]
+    assert (output / "previous.txt").read_text(encoding="utf-8") == "keep"

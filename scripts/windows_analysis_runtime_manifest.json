@@ -1,0 +1,1076 @@
+{
+  "format": "operon-windows-analysis-runtime/1",
+  "source": "Operon 1.0.0 Windows bundled-runtime pins: seed core requirements closure, present best-effort optional packages, and root CLI/Studio HTTP+MCP runtime dependencies, resolved against the pinned CPython 3.12 Windows build source",
+  "distributions": [
+    {
+      "name": "anndata",
+      "version": "0.13.4",
+      "imports": [
+        "anndata",
+        "testing"
+      ]
+    },
+    {
+      "name": "annotated-doc",
+      "version": "0.0.5",
+      "imports": [
+        "annotated_doc"
+      ]
+    },
+    {
+      "name": "annotated-types",
+      "version": "0.8.0",
+      "imports": [
+        "annotated_types"
+      ]
+    },
+    {
+      "name": "anyio",
+      "version": "4.15.1",
+      "imports": [
+        "anyio"
+      ]
+    },
+    {
+      "name": "appdirs",
+      "version": "1.4.4",
+      "imports": [
+        "appdirs"
+      ]
+    },
+    {
+      "name": "arch",
+      "version": "9.0.0",
+      "imports": [
+        "arch"
+      ]
+    },
+    {
+      "name": "array-api-compat",
+      "version": "1.16.0",
+      "imports": [
+        "array_api_compat"
+      ]
+    },
+    {
+      "name": "attrs",
+      "version": "26.1.0",
+      "imports": [
+        "attr",
+        "attrs"
+      ]
+    },
+    {
+      "name": "autograd",
+      "version": "1.9.1",
+      "imports": [
+        "autograd"
+      ]
+    },
+    {
+      "name": "autograd-gamma",
+      "version": "0.5.0",
+      "imports": [
+        "autograd_gamma"
+      ]
+    },
+    {
+      "name": "bcrypt",
+      "version": "5.0.0",
+      "imports": [
+        "bcrypt"
+      ]
+    },
+    {
+      "name": "bed-reader",
+      "version": "1.3.0",
+      "imports": [
+        "bed_reader"
+      ]
+    },
+    {
+      "name": "bgen-reader",
+      "version": "4.0.9",
+      "imports": [
+        "bgen_reader"
+      ]
+    },
+    {
+      "name": "biopython",
+      "version": "1.84",
+      "imports": [
+        "Bio",
+        "BioSQL"
+      ]
+    },
+    {
+      "name": "biotite",
+      "version": "2.0.0",
+      "imports": [
+        "biotite",
+        "rust"
+      ]
+    },
+    {
+      "name": "biotraj",
+      "version": "1.2.2",
+      "imports": [
+        "biotraj"
+      ]
+    },
+    {
+      "name": "cachetools",
+      "version": "5.5.2",
+      "imports": [
+        "cachetools"
+      ]
+    },
+    {
+      "name": "cbgen",
+      "version": "1.0.6",
+      "imports": [
+        "cbgen"
+      ]
+    },
+    {
+      "name": "certifi",
+      "version": "2026.7.22",
+      "imports": [
+        "certifi"
+      ]
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.1",
+      "imports": [
+        "_cffi_backend",
+        "cffi"
+      ]
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.5.2",
+      "imports": [
+        "charset_normalizer"
+      ]
+    },
+    {
+      "name": "click",
+      "version": "8.1.7",
+      "imports": [
+        "click"
+      ]
+    },
+    {
+      "name": "cloudpickle",
+      "version": "3.1.2",
+      "imports": [
+        "cloudpickle"
+      ]
+    },
+    {
+      "name": "colorama",
+      "version": "0.4.6",
+      "imports": [
+        "colorama"
+      ]
+    },
+    {
+      "name": "contourpy",
+      "version": "1.4.0",
+      "imports": [
+        "contourpy"
+      ]
+    },
+    {
+      "name": "cryptography",
+      "version": "50.0.2",
+      "imports": [
+        "cryptography"
+      ]
+    },
+    {
+      "name": "cycler",
+      "version": "0.12.1",
+      "imports": [
+        "cycler"
+      ]
+    },
+    {
+      "name": "dask",
+      "version": "2024.12.1",
+      "imports": [
+        "dask"
+      ]
+    },
+    {
+      "name": "donfig",
+      "version": "0.8.1.post1",
+      "imports": [
+        "donfig"
+      ]
+    },
+    {
+      "name": "econml",
+      "version": "0.17.0",
+      "imports": [
+        "econml"
+      ]
+    },
+    {
+      "name": "et_xmlfile",
+      "version": "2.0.0",
+      "imports": [
+        "et_xmlfile"
+      ]
+    },
+    {
+      "name": "fair-esm",
+      "version": "2.0.0",
+      "imports": [
+        "esm"
+      ]
+    },
+    {
+      "name": "fast-array-utils",
+      "version": "1.5.1",
+      "imports": [
+        "fast_array_utils",
+        "testing"
+      ]
+    },
+    {
+      "name": "fastapi",
+      "version": "0.143.0",
+      "imports": [
+        "fastapi"
+      ]
+    },
+    {
+      "name": "filelock",
+      "version": "4.2.6",
+      "imports": [
+        "filelock"
+      ]
+    },
+    {
+      "name": "fonttools",
+      "version": "4.66.1",
+      "imports": [
+        "fontTools"
+      ]
+    },
+    {
+      "name": "formulaic",
+      "version": "1.2.2",
+      "imports": [
+        "formulaic"
+      ]
+    },
+    {
+      "name": "formulaic-contrasts",
+      "version": "1.0.0",
+      "imports": [
+        "formulaic_contrasts"
+      ]
+    },
+    {
+      "name": "fsspec",
+      "version": "2026.9.0",
+      "imports": [
+        "fsspec"
+      ]
+    },
+    {
+      "name": "google-crc32c",
+      "version": "1.9.0",
+      "imports": [
+        "google_crc32c"
+      ]
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "imports": [
+        "h11"
+      ]
+    },
+    {
+      "name": "h5py",
+      "version": "3.16.0",
+      "imports": [
+        "h5py"
+      ]
+    },
+    {
+      "name": "hdbscan",
+      "version": "0.8.44",
+      "imports": [
+        "hdbscan"
+      ]
+    },
+    {
+      "name": "httpcore",
+      "version": "1.0.9",
+      "imports": [
+        "httpcore"
+      ]
+    },
+    {
+      "name": "httpx",
+      "version": "0.28.1",
+      "imports": [
+        "httpx"
+      ]
+    },
+    {
+      "name": "httpx-sse",
+      "version": "0.4.3",
+      "imports": [
+        "httpx_sse"
+      ]
+    },
+    {
+      "name": "huggingface_hub",
+      "version": "0.36.2",
+      "imports": [
+        "huggingface_hub"
+      ]
+    },
+    {
+      "name": "idna",
+      "version": "3.20",
+      "imports": [
+        "idna"
+      ]
+    },
+    {
+      "name": "igraph",
+      "version": "1.0.0",
+      "imports": [
+        "igraph"
+      ]
+    },
+    {
+      "name": "iniconfig",
+      "version": "2.3.1",
+      "imports": [
+        "iniconfig"
+      ]
+    },
+    {
+      "name": "interface_meta",
+      "version": "2.0.1",
+      "imports": [
+        "interface_meta"
+      ]
+    },
+    {
+      "name": "invoke",
+      "version": "3.0.3",
+      "imports": [
+        "invoke"
+      ]
+    },
+    {
+      "name": "Jinja2",
+      "version": "3.1.6",
+      "imports": [
+        "jinja2"
+      ]
+    },
+    {
+      "name": "joblib",
+      "version": "1.6.0",
+      "imports": [
+        "joblib"
+      ]
+    },
+    {
+      "name": "jsonschema",
+      "version": "4.26.0",
+      "imports": [
+        "jsonschema"
+      ]
+    },
+    {
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "imports": [
+        "jsonschema_specifications"
+      ]
+    },
+    {
+      "name": "kiwisolver",
+      "version": "1.5.1",
+      "imports": [
+        "kiwisolver"
+      ]
+    },
+    {
+      "name": "legacy-api-wrap",
+      "version": "1.5",
+      "imports": [
+        "legacy_api_wrap",
+        "testing"
+      ]
+    },
+    {
+      "name": "leidenalg",
+      "version": "0.12.0",
+      "imports": [
+        "leidenalg"
+      ]
+    },
+    {
+      "name": "lifelines",
+      "version": "0.30.3",
+      "imports": [
+        "lifelines"
+      ]
+    },
+    {
+      "name": "lightgbm",
+      "version": "4.7.0",
+      "imports": [
+        "lightgbm"
+      ]
+    },
+    {
+      "name": "llvmlite",
+      "version": "0.44.0",
+      "imports": [
+        "llvmlite"
+      ]
+    },
+    {
+      "name": "locket",
+      "version": "1.0.0",
+      "imports": [
+        "locket"
+      ]
+    },
+    {
+      "name": "MarkupSafe",
+      "version": "3.0.4",
+      "imports": [
+        "markupsafe"
+      ]
+    },
+    {
+      "name": "matplotlib",
+      "version": "3.11.2",
+      "imports": [
+        "matplotlib",
+        "mpl_toolkits",
+        "pylab"
+      ]
+    },
+    {
+      "name": "mcp",
+      "version": "1.30.0",
+      "imports": [
+        "mcp"
+      ]
+    },
+    {
+      "name": "mmcif-pdbx",
+      "version": "2.1.0",
+      "imports": [
+        "pdbx"
+      ]
+    },
+    {
+      "name": "mpmath",
+      "version": "1.3.0",
+      "imports": [
+        "mpmath"
+      ]
+    },
+    {
+      "name": "msgpack",
+      "version": "1.2.4",
+      "imports": [
+        "msgpack"
+      ]
+    },
+    {
+      "name": "msgspec",
+      "version": "0.22.0",
+      "imports": [
+        "msgspec"
+      ]
+    },
+    {
+      "name": "narwhals",
+      "version": "2.27.1",
+      "imports": [
+        "narwhals"
+      ]
+    },
+    {
+      "name": "natsort",
+      "version": "8.4.0",
+      "imports": [
+        "natsort"
+      ]
+    },
+    {
+      "name": "networkx",
+      "version": "3.7",
+      "imports": [
+        "networkx"
+      ]
+    },
+    {
+      "name": "numba",
+      "version": "0.61.0",
+      "imports": [
+        "numba"
+      ]
+    },
+    {
+      "name": "numcodecs",
+      "version": "0.17.1",
+      "imports": [
+        "numcodecs"
+      ]
+    },
+    {
+      "name": "numpy",
+      "version": "2.1.3",
+      "imports": [
+        "numpy"
+      ]
+    },
+    {
+      "name": "OpenMM",
+      "version": "8.1.1",
+      "imports": [
+        "openmm",
+        "simtk"
+      ]
+    },
+    {
+      "name": "openpyxl",
+      "version": "3.1.5",
+      "imports": [
+        "openpyxl"
+      ]
+    },
+    {
+      "name": "opentelemetry-api",
+      "version": "1.45.1",
+      "imports": [
+        "opentelemetry"
+      ]
+    },
+    {
+      "name": "packaging",
+      "version": "26.3",
+      "imports": [
+        "packaging"
+      ]
+    },
+    {
+      "name": "pandas",
+      "version": "2.3.3",
+      "imports": [
+        "pandas"
+      ]
+    },
+    {
+      "name": "paramiko",
+      "version": "4.0.0",
+      "imports": [
+        "paramiko"
+      ]
+    },
+    {
+      "name": "partd",
+      "version": "1.4.2",
+      "imports": [
+        "partd"
+      ]
+    },
+    {
+      "name": "patsy",
+      "version": "1.0.3",
+      "imports": [
+        "patsy"
+      ]
+    },
+    {
+      "name": "pdb2pqr",
+      "version": "3.8.0",
+      "imports": [
+        "pdb2pqr"
+      ]
+    },
+    {
+      "name": "pillow",
+      "version": "12.3.0",
+      "imports": [
+        "PIL"
+      ]
+    },
+    {
+      "name": "platformdirs",
+      "version": "4.14.9",
+      "imports": [
+        "platformdirs"
+      ]
+    },
+    {
+      "name": "pluggy",
+      "version": "1.6.0",
+      "imports": [
+        "pluggy"
+      ]
+    },
+    {
+      "name": "pooch",
+      "version": "1.9.0",
+      "imports": [
+        "pooch"
+      ]
+    },
+    {
+      "name": "posebusters",
+      "version": "0.6.5",
+      "imports": [
+        "posebusters"
+      ]
+    },
+    {
+      "name": "propka",
+      "version": "3.5.1",
+      "imports": [
+        "propka",
+        "tests"
+      ]
+    },
+    {
+      "name": "psutil",
+      "version": "7.2.2",
+      "imports": [
+        "psutil"
+      ]
+    },
+    {
+      "name": "pyarrow",
+      "version": "26.0.1",
+      "imports": [
+        "pyarrow"
+      ]
+    },
+    {
+      "name": "pycparser",
+      "version": "3.11",
+      "imports": [
+        "pycparser"
+      ]
+    },
+    {
+      "name": "pydantic",
+      "version": "2.14.0",
+      "imports": [
+        "pydantic"
+      ]
+    },
+    {
+      "name": "pydantic-settings",
+      "version": "2.16.2",
+      "imports": [
+        "pydantic_settings"
+      ]
+    },
+    {
+      "name": "pydantic_core",
+      "version": "2.50.0",
+      "imports": [
+        "pydantic_core"
+      ]
+    },
+    {
+      "name": "pydeseq2",
+      "version": "0.5.4",
+      "imports": [
+        "pydeseq2"
+      ]
+    },
+    {
+      "name": "Pygments",
+      "version": "2.21.0",
+      "imports": [
+        "pygments"
+      ]
+    },
+    {
+      "name": "PyJWT",
+      "version": "2.15.1",
+      "imports": [
+        "jwt"
+      ]
+    },
+    {
+      "name": "PyNaCl",
+      "version": "1.6.2",
+      "imports": [
+        "_sodium",
+        "nacl"
+      ]
+    },
+    {
+      "name": "pynndescent",
+      "version": "0.8.0",
+      "imports": [
+        "pynndescent"
+      ]
+    },
+    {
+      "name": "pyparsing",
+      "version": "3.3.3",
+      "imports": [
+        "pyparsing"
+      ]
+    },
+    {
+      "name": "pytest",
+      "version": "9.1.1",
+      "imports": [
+        "_pytest",
+        "py",
+        "pytest"
+      ]
+    },
+    {
+      "name": "python-dateutil",
+      "version": "2.9.0.post0",
+      "imports": [
+        "dateutil"
+      ]
+    },
+    {
+      "name": "python-dotenv",
+      "version": "1.2.4",
+      "imports": [
+        "dotenv"
+      ]
+    },
+    {
+      "name": "python-multipart",
+      "version": "0.0.34",
+      "imports": [
+        "multipart",
+        "python_multipart"
+      ]
+    },
+    {
+      "name": "pytz",
+      "version": "2026.5",
+      "imports": [
+        "pytz"
+      ]
+    },
+    {
+      "name": "pywin32",
+      "version": "312",
+      "imports": [
+        "pythoncom",
+        "pywintypes",
+        "win32api",
+        "win32con",
+        "win32job"
+      ]
+    },
+    {
+      "name": "PyYAML",
+      "version": "6.0.2",
+      "imports": [
+        "_yaml",
+        "yaml"
+      ]
+    },
+    {
+      "name": "rdkit",
+      "version": "2026.9.1",
+      "imports": [
+        "rdkit"
+      ]
+    },
+    {
+      "name": "referencing",
+      "version": "0.37.0",
+      "imports": [
+        "referencing"
+      ]
+    },
+    {
+      "name": "regex",
+      "version": "2026.11.7",
+      "imports": [
+        "regex"
+      ]
+    },
+    {
+      "name": "requests",
+      "version": "2.32.3",
+      "imports": [
+        "requests"
+      ]
+    },
+    {
+      "name": "rpds-py",
+      "version": "2026.9.1",
+      "imports": [
+        "rpds"
+      ]
+    },
+    {
+      "name": "safetensors",
+      "version": "0.8.0",
+      "imports": [
+        "safetensors"
+      ]
+    },
+    {
+      "name": "scanpy",
+      "version": "1.12.6",
+      "imports": [
+        "scanpy",
+        "testing"
+      ]
+    },
+    {
+      "name": "scikit-learn",
+      "version": "1.6.1",
+      "imports": [
+        "sklearn"
+      ]
+    },
+    {
+      "name": "scipy",
+      "version": "1.18.1",
+      "imports": [
+        "scipy"
+      ]
+    },
+    {
+      "name": "scverse-misc",
+      "version": "0.1.8",
+      "imports": [
+        "scverse_misc"
+      ]
+    },
+    {
+      "name": "seaborn",
+      "version": "0.13.2",
+      "imports": [
+        "seaborn"
+      ]
+    },
+    {
+      "name": "session-info2",
+      "version": "0.4.2",
+      "imports": [
+        "session_info2"
+      ]
+    },
+    {
+      "name": "session_info",
+      "version": "1.0.1",
+      "imports": [
+        "session_info"
+      ]
+    },
+    {
+      "name": "setuptools",
+      "version": "84.0.0",
+      "imports": [
+        "_distutils_hack",
+        "setuptools"
+      ]
+    },
+    {
+      "name": "six",
+      "version": "1.17.0",
+      "imports": [
+        "six"
+      ]
+    },
+    {
+      "name": "sparse",
+      "version": "0.19.3",
+      "imports": [
+        "sparse"
+      ]
+    },
+    {
+      "name": "sse-starlette",
+      "version": "3.7.1",
+      "imports": [
+        "sse_starlette"
+      ]
+    },
+    {
+      "name": "starlette",
+      "version": "1.7.0",
+      "imports": [
+        "starlette"
+      ]
+    },
+    {
+      "name": "statsmodels",
+      "version": "0.15.0",
+      "imports": [
+        "statsmodels"
+      ]
+    },
+    {
+      "name": "stdlib-list",
+      "version": "0.12.0",
+      "imports": [
+        "stdlib_list"
+      ]
+    },
+    {
+      "name": "sympy",
+      "version": "1.14.0",
+      "imports": [
+        "isympy",
+        "sympy"
+      ]
+    },
+    {
+      "name": "texttable",
+      "version": "1.7.2",
+      "imports": [
+        "texttable"
+      ]
+    },
+    {
+      "name": "threadpoolctl",
+      "version": "3.7.0",
+      "imports": [
+        "threadpoolctl"
+      ]
+    },
+    {
+      "name": "tokenizers",
+      "version": "0.22.2",
+      "imports": [
+        "tokenizers"
+      ]
+    },
+    {
+      "name": "toolz",
+      "version": "1.2.0",
+      "imports": [
+        "tlz",
+        "toolz"
+      ]
+    },
+    {
+      "name": "torch",
+      "version": "2.15.0",
+      "imports": [
+        "functorch",
+        "torch",
+        "torchgen"
+      ]
+    },
+    {
+      "name": "tqdm",
+      "version": "4.70.1",
+      "imports": [
+        "tqdm"
+      ]
+    },
+    {
+      "name": "transformers",
+      "version": "4.57.6",
+      "imports": [
+        "transformers"
+      ]
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.4",
+      "imports": [
+        "typing_inspection"
+      ]
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0",
+      "imports": [
+        "typing_extensions"
+      ]
+    },
+    {
+      "name": "tzdata",
+      "version": "2026.5",
+      "imports": [
+        "tzdata"
+      ]
+    },
+    {
+      "name": "umap-learn",
+      "version": "0.6.0",
+      "imports": [
+        "umap"
+      ]
+    },
+    {
+      "name": "urllib3",
+      "version": "2.8.0",
+      "imports": [
+        "urllib3"
+      ]
+    },
+    {
+      "name": "uvicorn",
+      "version": "0.54.0",
+      "imports": [
+        "uvicorn"
+      ]
+    },
+    {
+      "name": "ViennaRNA",
+      "version": "2.7.2",
+      "imports": [
+        "RNA",
+        "ViennaRNA"
+      ]
+    },
+    {
+      "name": "wrapt",
+      "version": "2.5.0",
+      "imports": [
+        "wrapt"
+      ]
+    },
+    {
+      "name": "xarray",
+      "version": "2024.11.0",
+      "imports": [
+        "xarray"
+      ]
+    },
+    {
+      "name": "xgboost",
+      "version": "3.4.1",
+      "imports": [
+        "xgboost"
+      ]
+    },
+    {
+      "name": "zarr",
+      "version": "3.4.2",
+      "imports": [
+        "zarr"
+      ]
+    }
+  ]
+}
