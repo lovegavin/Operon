@@ -165,3 +165,40 @@ print(json.dumps(out.data.tolist()))
                             capture_output=True, text=True, encoding='utf-8', timeout=45)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.splitlines()[-1]) == [[1., 2.]]
+
+
+def test_legacy_protocol3_declaration_migrates_with_backup_and_is_idempotent(tmp_path):
+    import ast
+    source = (
+        "from operon_sdk import Form\n"
+        "class R:\n"
+        "    definition = {'id': 'R', 'kind': 'reader', 'protocol_version': 3, "
+        "'protocol_revision': '3.7', 'contracts': {'inputs': [], 'output': {'kind': ['form', 'file']}}}\n"
+        "    def read(self) -> Form: return Form()\n"
+    )
+    path = tmp_path / 'legacy_reader.py'
+    path.write_text(source, encoding='utf-8')
+    (tmp_path / 'legacy_reader.parameters.json').write_text('{"type":"object"}')
+    preview = migrate(tmp_path)
+    assert preview['changed_files'] == ['legacy_reader.py']
+    assert preview['review_required'] == []
+    assert path.read_text(encoding='utf-8') == source
+    migrated = migrate(tmp_path, True)
+    assert migrated['changed_files'] == ['legacy_reader.py']
+    text = path.read_text(encoding='utf-8')
+    tree = ast.parse(text)
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'R')
+    assign = next(n for n in cls.body if isinstance(n, ast.Assign))
+    fields = ast.literal_eval(assign.value)
+    assert fields['protocol_version'] == 1
+    assert fields['protocol_revision'] == '1.0'
+    assert fields['data_formats'] == {
+        'inputs': [],
+        'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
+    }
+    backup = tmp_path / 'legacy_reader.py.pre-protocol1'
+    assert backup.read_bytes() == source.encode('utf-8')
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    assert migrate(tmp_path)['changed_files'] == []
+    assert migrate(tmp_path, True)['changed_files'] == []
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before

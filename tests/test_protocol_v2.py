@@ -265,3 +265,19 @@ def test_sdk_requirement_checks_running_code_not_stale_build_metadata(tmp_path, 
     assert builder.prepare(['operon-studio>=999; python_version < "0"'])["mode"] == "shared"
     with pytest.raises(ValueError, match="incompatible Operon SDK"):
         builder.prepare(["operon-studio>=999"])
+
+
+def test_profile_migration_rejects_unknown_library_protocol_version(tmp_path):
+    root = tmp_path / "profile"
+    directory = root / "workspace/.studio"
+    manager = PluginManager(directory)
+    state = manager.state()
+    state["protocol_version"] = state["package_protocol_version"] = 99
+    manager.registry.write_text(json.dumps(state), encoding="utf-8")
+    before = {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="unknown library protocol version"):
+        migrate(profile_dir=root, apply=True)
+    after = {p: p.read_bytes() for p in directory.rglob("*") if p.is_file() and p.name != ".migration.lock"}
+    assert after == before
+    assert manager.registry.read_bytes() == before[manager.registry]
+    assert not (directory / "migrations").exists()

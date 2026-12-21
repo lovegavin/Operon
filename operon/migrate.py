@@ -284,6 +284,8 @@ def _profile_plan(directory, current):
         external = [p["name"] for p in old.get("packages", []) if p.get("origin") != "bundled"]
         if external and old.get("package_protocol_version") != PROTOCOL_VERSION:
             raise ValueError("Rebuild old external providers for the current operator protocol before profile conversion: " + ", ".join(external) + ". Keep the old profile; install rebuilt providers into a separate profile and migrate exported workflows there.")
+        if old.get("package_protocol_version") not in (None, 1, 2, 4):
+            raise ValueError("Cannot migrate an unknown library protocol version")
         if old.get("package_protocol_version") == PROTOCOL_VERSION:
             active = deepcopy(old)
         else:
