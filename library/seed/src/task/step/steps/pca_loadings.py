@@ -14,11 +14,11 @@ class PcaLoadingsStep(Step):
     provider = 'operon-core'
     parameters_file = 'pca_loadings.PcaLoadingsStep.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'pca_loadings',
      'version': '1.0.0',
      'kind': 'operator',

@@ -17,11 +17,11 @@ class GarchStep(Step):
     """Fit a GARCH(p, q) model with a constant or zero mean."""
     parameters_file = 'garch.GarchStep.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'garch',
      'version': '1.0.0',
      'kind': 'operator',

@@ -84,7 +84,7 @@ class VcfConcordanceStep(Step):
     provider = "operon-core"
     parameters_file = "vcf_concordance.parameters.json"
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
@@ -93,7 +93,7 @@ class VcfConcordanceStep(Step):
                      'representations': ['file_artifact'],
                      'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "vcf_concordance",
         "version": "1.0.1",
         "kind": "operator",

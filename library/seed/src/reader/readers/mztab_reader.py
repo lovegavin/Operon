@@ -19,11 +19,11 @@ class MztabReader(Reader):
     """One section of an mzTab file as a record x feature table."""
     parameters_file = 'mztab_reader.MztabReader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'MztabReader',
      'version': '1.0.0',
      'kind': 'reader',

@@ -10,8 +10,8 @@ from ._ms66_common import numeric_column, result_form, string_column
 
 class SpectrumLibraryMatchStep(Step):
     definition = {
-    "protocol_version": 4,
-    "protocol_revision": "4.0",
+    "protocol_version": 1,
+    "protocol_revision": "1.0",
     'required_assets': [],
     "id": "spectrum_library_match",
     "version": "1.0.0",

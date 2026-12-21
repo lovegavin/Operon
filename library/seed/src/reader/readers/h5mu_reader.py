@@ -127,11 +127,11 @@ class H5muReader(Reader):
     provider = 'operon-readers'
     parameters_file = 'h5mu_reader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
         'id': 'H5muReader',
         'version': '1.0.2',
         'kind': 'reader',

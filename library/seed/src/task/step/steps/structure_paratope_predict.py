@@ -124,11 +124,11 @@ class StructureParatopePredictStep(Step):
     provider = "operon-core"
     parameters_file = "structure_paratope_predict.StructureParatopePredictStep.parameters.json"
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "structure_paratope_predict",
         "version": "1.0.0",
         "kind": "operator",

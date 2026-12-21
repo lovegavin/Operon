@@ -226,7 +226,7 @@
       "if": {
         "properties": {
           "protocol_revision": {
-            "const": "4.0"
+            "const": "1.0"
           }
         },
         "required": [
@@ -252,23 +252,15 @@
   "description": "Canonical, versioned extension declaration; UI projections are separate.",
   "properties": {
     "protocol_version": {
-      "default": 4,
-      "enum": [
-        3,
-        4
-      ],
+      "const": 1,
+      "default": 1,
       "title": "Protocol Version",
       "type": "integer"
     },
     "protocol_revision": {
       "anyOf": [
         {
-          "enum": [
-            "3.5",
-            "3.6",
-            "3.7",
-            "4.0"
-          ],
+          "const": "1.0",
           "type": "string"
         },
         {
@@ -279,7 +271,7 @@
       "title": "Protocol Revision"
     },
     "required_assets": {
-      "description": "Asset ids this operator requires from its sibling <module>.asset-plan.json plan; protocol 4 operators must declare it explicitly.",
+      "description": "Asset ids this operator requires from its sibling <module>.asset-plan.json plan; protocol 1 operators must declare it explicitly.",
       "items": {
         "type": "string"
       },

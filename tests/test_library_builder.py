@@ -45,7 +45,7 @@ def synthetic_seed(tmp_path: Path) -> Path:
         seed / "operon" / "builtin_packages.json",
         json.dumps(
             {
-                "protocol_version": 4,
+                "protocol_version": 1,
                 "packages": [
                     {"name": "operon-core"},
                     {"name": "operon-microbiome"},
@@ -150,7 +150,7 @@ def test_wheel_is_reproducible() -> None:
 
         install = json.loads(archive.read("operon_demo-0.0.0.dist-info/operon.json"))
         assert install == {
-            "protocol_version": 4,
+            "protocol_version": 1,
             "name": "operon-demo",
             "version": "0.0.0",
             "title": None,
@@ -187,7 +187,7 @@ def test_synthetic_build_manifest_and_descriptors(synthetic_seed: Path, tmp_path
 
     assert set(document) == manifest.LIBRARY_KEYS
     assert document["format"] == "operon.library"
-    assert document["operator_protocol"] == {"version": 4, "revision": "4.0"}
+    assert document["operator_protocol"] == {"version": 1, "revision": "1.0"}
     assert document["descriptor_count"] == result.descriptors == 3
     assert document["operator_count"] == 2
     assert document["reader_count"] == 1

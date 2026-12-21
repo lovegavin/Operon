@@ -21,7 +21,7 @@ def receipt():
 
 def info():
     return {'protocol_version': 1, 'version': '99.2.0', 'catalog': {'operators': [], 'readers': []},
-            'handshake': {'version': 1, 'operator_protocol': 4, 'catalog_digest': 'registry-digest',
+            'handshake': {'version': 1, 'operator_protocol': 1, 'catalog_digest': 'registry-digest',
                           'server_id': 'server-identity', 'capabilities': list(CAPABILITIES)}}
 
 

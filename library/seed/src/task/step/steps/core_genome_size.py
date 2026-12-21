@@ -7,11 +7,11 @@ from ._b71_common import matrix, row_names, result_form
 
 class CoreGenomeSizeStep(Step):
     definition = {
-    "protocol_version": 4,
+    "protocol_version": 1,
     "id": "core_genome_size",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "4.0",
+    "protocol_revision": "1.0",
     'required_assets': [],
     "title": "Core genome size and fractions",
     "category": "Comparative genomics",

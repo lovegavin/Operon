@@ -10,8 +10,8 @@ from ._b59_common import numeric, numeric_any, strings, row_form
 
 class CheckmQualityParseStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "checkm_quality_parse",
         "version": "1.0.1",

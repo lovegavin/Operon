@@ -58,8 +58,8 @@ class SequenceDinucleotideFrequencyStep(Step):
     parameters_file = "sequence_dinucleotide_frequency.SequenceDinucleotideFrequencyStep.parameters.json"
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "sequence_dinucleotide_frequency",
         "version": "1.0.0",

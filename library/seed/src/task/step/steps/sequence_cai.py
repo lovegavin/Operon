@@ -62,8 +62,8 @@ class SequenceCaiStep(Step):
     parameters_file = "sequence_cai.SequenceCaiStep.parameters.json"
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "sequence_cai",
         "version": "1.0.0",

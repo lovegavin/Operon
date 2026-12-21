@@ -9,8 +9,8 @@ from src.task.step.steps._b58b_common import matrix_form, strings
 class HumannPathwayCollapseStep(Step):
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "humann_pathway_collapse",
         "version": "1.0.0",

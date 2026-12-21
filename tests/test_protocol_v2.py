@@ -85,17 +85,17 @@ def test_execution_defaults_are_separate_from_new_node_presets():
     assert convert_documents(converted, list(descriptors.values())) == converted
 
 
-def test_v1_declarations_and_graphs_are_rejected_by_live_protocol():
+def test_legacy_declarations_and_graphs_are_rejected_by_live_protocol():
     d = {k: v for k, v in bundled_state()["descriptors"][0].items()
          if k not in {"distribution", "package_version", "origin", "implementation"}}
     Descriptor.model_validate(d)
-    for bad in ({**d, "protocol_version": 1}, {**d, "name": d["id"]}):
+    for bad in ({**d, "protocol_version": 4}, {**d, "name": d["id"]}):
         with pytest.raises(ValidationError):
             Descriptor.model_validate(bad)
     with pytest.raises(ValidationError):
         Graph.model_validate(graph())
     with pytest.raises(ValidationError):
-        PackageDescriptor.model_validate({"name": "example", "version": "1.0.0", "protocol_version": 1, "descriptors": []})
+        PackageDescriptor.model_validate({"name": "example", "version": "1.0.0", "protocol_version": 4, "descriptors": []})
 
 
 def test_task_numeric_migration_and_nested_graph():
@@ -130,9 +130,9 @@ def test_profile_migration_preserves_disabled_removed_and_historical_jobs(tmp_pa
     directory = root / "workspace/.studio"
     manager = PluginManager(directory)
     state = manager.state()
-    state["protocol_version"] = state["package_protocol_version"] = 1
+    state["protocol_version"] = state["package_protocol_version"] = 4
     for d in state["descriptors"]:
-        d["protocol_version"] = 1
+        d["protocol_version"] = 4
     removed = "operon-microbiome"
     state["packages"] = [p for p in state["packages"] if p["name"] != removed]
     next(p for p in state["packages"] if p["name"] == "operon-genetics")["enabled"] = False
@@ -164,7 +164,7 @@ def test_profile_migration_keeps_agent_presence_and_converts_undo_graphs(tmp_pat
     directory = root / "workspace/.studio"
     manager = PluginManager(directory)
     state = manager.state()
-    state["protocol_version"] = state["package_protocol_version"] = 1
+    state["protocol_version"] = state["package_protocol_version"] = 4
     manager.registry.write_text(json.dumps(state), encoding="utf-8")
     presence = {"document_id": "page", "nodes": selected, "edges": [],
                 "inspected_node": None, "focused_field": "",
@@ -236,7 +236,7 @@ def test_preflight_failure_never_rewrites_valid_files(tmp_path):
     directory = root / "workspace/.studio"
     manager = PluginManager(directory)
     state = manager.state()
-    state.update(protocol_version=1, package_protocol_version=1)
+    state.update(protocol_version=4, package_protocol_version=4)
     state["packages"].append({"name": "external-v1", "origin": "wheel"})
     manager.registry.write_text(json.dumps(state))
     before = manager.registry.read_bytes()

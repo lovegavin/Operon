@@ -42,10 +42,10 @@ def test_single_file_dropin_manifest_upgrades_legacy_descriptor(tmp_path):
     with zipfile.ZipFile(wheel) as archive:
         manifest_name = next(name for name in archive.namelist() if name.endswith('.dist-info/operon.json'))
         manifest = json.loads(archive.read(manifest_name))
-    assert manifest['protocol_version'] == 4
+    assert manifest['protocol_version'] == 1
     descriptor = manifest['descriptors'][0]
-    assert descriptor['protocol_version'] == 4
-    assert descriptor['protocol_revision'] == '4.0'
+    assert descriptor['protocol_version'] == 1
+    assert descriptor['protocol_revision'] == '1.0'
     assert descriptor['required_assets'] == []
     assert descriptor['data_formats'] == {'inputs': [], 'outputs': []}
 
@@ -252,10 +252,10 @@ def test_refresh_api_is_async_token_protected_and_reports_errors(tmp_path, monke
 
 def test_refresh_preserves_installed_independent_library_without_reseeding(tmp_path, monkeypatch):
     """5.x refresh must preserve an imported library, not rebuild the retired seed."""
-    from test_library_install_500 import _library_zip, OPERATOR
+    from test_library_install_500 import _library_wheel, install_library, OPERATOR
 
     manager = PluginManager(tmp_path / 'data')
-    manager.install(_library_zip(tmp_path))
+    install_library(manager, _library_wheel(tmp_path))
     before = manager.state()
     assert any(d['id'] == OPERATOR for d in before['descriptors'])
     assert before['library_detached'] is True

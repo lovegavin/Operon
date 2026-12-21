@@ -138,7 +138,7 @@ Run `operon plugin test .` from this project. The executable example is in tests
 ''', encoding='utf-8')
     (path / 'README.md').write_text(f'''# {package}
 
-Operon SDK v4.0. Edit `{module}/parameters.json` for parameters and `{module}/__init__.md` for scientific guidance;
+Operon SDK 1.0.0. Edit `{module}/parameters.json` for parameters and `{module}/__init__.md` for scientific guidance;
 keep the operator definition with its implementation. Generated parameter tables come from JSON.
 Declare deployment asset ids in `required_assets`; bundled libraries must also ship the sibling
 `<module>.asset-plan.json` plan, while this standalone example declares an empty list.

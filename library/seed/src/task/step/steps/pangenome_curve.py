@@ -7,11 +7,11 @@ from ._b71_common import matrix, row_names, result_form
 
 class PangenomeCurveStep(Step):
     definition = {
-    "protocol_version": 4,
+    "protocol_version": 1,
     "id": "pangenome_curve",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "4.0",
+    "protocol_revision": "1.0",
     'required_assets': [],
     "title": "Pangenome accumulation curve",
     "category": "Comparative genomics",

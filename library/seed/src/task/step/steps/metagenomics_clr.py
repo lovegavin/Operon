@@ -36,8 +36,8 @@ class MetagenomicsClrStep(Step):
     parameters_file = "metagenomics_clr.MetagenomicsClrStep.parameters.json"
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "metagenomics_clr",
         "version": "1.0.0",

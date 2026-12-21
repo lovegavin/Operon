@@ -15,11 +15,11 @@ class ZeroInflatedPoissonStep(Step):
     """Poisson count model with a logistic zero-inflation component."""
     parameters_file = 'zero_inflated_poisson.ZeroInflatedPoissonStep.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'zero_inflated_poisson',
      'version': '1.0.0',
      'kind': 'operator',

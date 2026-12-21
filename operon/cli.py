@@ -291,7 +291,7 @@ def parser():
     gateway_command.add_argument('--port', type=int, default=None,
                                  help='Loopback port for serve; 0 selects an available one')
     commands.add_parser('service').add_argument('action', choices=['start', 'status', 'stop'])
-    migrate = commands.add_parser("migrate", help="Preview explicit protocol migration (v1/v2 graphs, v3 sources to 4.0); --apply backs up and writes")
+    migrate = commands.add_parser("migrate", help="Preview explicit protocol migration (v1/v2 graphs, legacy sources to the current protocol); --apply backs up and writes")
     migrate.add_argument("path", nargs="?", type=Path, help="Graph/workspace JSON, task YAML, or extension Python; omit to migrate the selected profile")
     migrate.add_argument("--manifest", type=Path, help="Old descriptor JSON for Python source conversion")
     migrate.add_argument("--apply", action="store_true")

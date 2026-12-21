@@ -6,11 +6,11 @@ from ._tree_common import parse_newick, tips_path, path_lengths, descendants, nu
 
 class TreeUltrametricStep(Step):
     definition = {
-    "protocol_version": 4,
+    "protocol_version": 1,
     "id": "tree_ultrametric",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "4.0",
+    "protocol_revision": "1.0",
     'required_assets': [],
     "title": "Ultrametricity check for a dated tree",
     "category": "Phylogenetics",

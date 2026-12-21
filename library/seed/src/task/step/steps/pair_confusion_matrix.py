@@ -15,12 +15,12 @@ class PairConfusionMatrixStep(Step):
     """Pair-count confusion matrix behind Rand-type agreement scores."""
     parameters_file = 'pair_confusion_matrix.PairConfusionMatrixStep.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'pair_confusion_matrix',
      'version': '1.0.0',
      'kind': 'operator',

@@ -12,8 +12,8 @@ from ._popgen_common import column, result_form, string_column
 
 class FstOutlierScanStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "fst_outlier_scan",
         "version": "1.0.0",

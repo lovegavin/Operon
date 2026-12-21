@@ -20,8 +20,8 @@ def _batch_column(form):
 
 class ScBatchIlisiStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "sc_batch_ilisi",
         "version": "1.0.0",

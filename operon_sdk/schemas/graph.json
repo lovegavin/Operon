@@ -58,8 +58,11 @@
       "additionalProperties": false,
       "properties": {
         "schema_version": {
-          "const": 2,
           "default": 2,
+          "enum": [
+            2,
+            3
+          ],
           "title": "Schema Version",
           "type": "integer"
         },
@@ -233,6 +236,32 @@
           ],
           "default": null,
           "title": "Operator"
+        },
+        "library": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Library"
+        },
+        "library_version": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9][0-9A-Za-z.+_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Library Version"
         },
         "title": {
           "default": "",

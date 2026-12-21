@@ -18,11 +18,11 @@ class MzdataReader(Reader):
     provider = 'operon-readers'
     parameters_file = 'mzdata_reader.MzdataReader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'MzdataReader',
      'version': '1.0.1',
      'kind': 'reader',

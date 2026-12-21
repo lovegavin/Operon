@@ -18,11 +18,11 @@ class ClustalReader(Reader):
     """Reader for .aln / .clustal block alignments."""
     parameters_file = 'clustal_reader.ClustalReader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'ClustalReader',
      'version': '1.0.2',
      'kind': 'reader',

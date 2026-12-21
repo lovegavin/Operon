@@ -84,11 +84,11 @@ class EsmEmbeddingOutlierScanStep(Step):
     parameters_file = "esm_embedding_outlier_scan.EsmEmbeddingOutlierScanStep.parameters.json"
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "esm_embedding_outlier_scan",
         "version": "1.0.0",
         "kind": "operator",

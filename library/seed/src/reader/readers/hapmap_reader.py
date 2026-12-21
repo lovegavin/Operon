@@ -23,11 +23,11 @@ class HapmapReader(Reader):
     """HapMap genotype table, returned as variant x sample dosage."""
     parameters_file = 'hapmap_reader.HapmapReader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'HapmapReader',
      'version': '1.0.2',
      'kind': 'reader',

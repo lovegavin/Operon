@@ -99,9 +99,9 @@
       "id": "operon.operator-sdk",
       "name_zh": "算子 SDK 协议",
       "name_en": "Operator SDK",
-      "version": "4.0",
+      "version": "1.0",
       "status": "implemented",
-      "status_note": "当前 SDK 契约；声明文件 v4；6.0.0 起资产计划为强制项",
+      "status_note": "当前 SDK 契约；声明协议 1；资产计划为强制项",
       "members": [
         "OPERATOR-SDK-v4.md",
         "OPERATOR-SDK-v4.zh.md"

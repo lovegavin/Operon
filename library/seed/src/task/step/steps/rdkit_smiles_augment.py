@@ -48,11 +48,11 @@ class RdkitSmilesAugmentStep(Step):
     parameters_file = "rdkit_smiles_augment.RdkitSmilesAugmentStep.parameters.json"
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "rdkit_smiles_augment",
         "version": "1.0.0",
         "kind": "operator",

@@ -3,9 +3,30 @@ from operon_sdk import Operator, run_r, register_figure
 
 class ComplexHeatmap(Operator):
     parameters_file = 'complex_heatmap.parameters.json'
-    definition = {'protocol_version': 3, 'version': '0.1.0', 'kind': 'operator', 'category': '可视化', 'icon': 'ChartLine', 'inputs_arity': 1, 'outputs': [], 'output_parameter': None, 'contracts': {'version': 1, 'inputs': [{'kind': 'form', 'numeric': True, 'ndim': 2}], 'output': {'mode': 'report'}}, 'resources': {'memory_modes': ['full'], 'estimate': 'estimate_memory', 'r': {'version': '>=4.3,<5', 'packages': [{'name': 'ComplexHeatmap', 'source': 'bioconductor', 'version': '>=2.18'}]}}, 'id': 'example.complex_heatmap', 'title': 'ComplexHeatmap', 'dependencies': ['numpy>=1.26']}
-
-    def compute(self, inputs, params, context):
+    definition = {'protocol_version': 1,
+     'version': '0.1.0',
+     'kind': 'operator',
+     'category': '可视化',
+     'icon': 'ChartLine',
+     'inputs_arity': 1,
+     'outputs': [],
+     'output_parameter': None,
+     'contracts': {'version': 1,
+                   'inputs': [{'kind': 'form', 'numeric': True, 'ndim': 2}],
+                   'output': {'mode': 'report'}},
+     'resources': {'memory_modes': ['full'],
+                   'estimate': 'estimate_memory',
+                   'r': {'version': '>=4.3,<5',
+                         'packages': [{'name': 'ComplexHeatmap',
+                                       'source': 'bioconductor',
+                                       'version': '>=2.18'}]}},
+     'id': 'example.complex_heatmap',
+     'title': 'ComplexHeatmap',
+     'dependencies': ['numpy>=1.26'],
+     'protocol_revision': '1.0',
+     'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
+                      'outputs': []},
+     'required_assets': []}def compute(self, inputs, params, context):
         import csv
         import uuid
         form = inputs[0]

@@ -27,7 +27,7 @@ _FIELDS = [
 
 class GenomeSyntenyBlocksStep(Step):
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
@@ -35,7 +35,7 @@ class GenomeSyntenyBlocksStep(Step):
         "id": "genome_synteny_blocks",
         "title": "Genome synteny blocks",
         "version": "1.0.0",
-        "protocol_version": 4,
+        "protocol_version": 1,
         "kind": "operator",
         "category": "Genome",
         "icon": "Route",

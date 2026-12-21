@@ -10,8 +10,8 @@ class SplicingPsiStep(Step):
     """PSI = inclusion / (inclusion + skipping) per event with a Jeffreys interval."""
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "splicing_psi",
         "version": "1.0.0",

@@ -75,13 +75,13 @@ class Alphafold2BatchPredictStep(Step):
     parameters_file = "alphafold2_batch_predict.Alphafold2BatchPredictStep.parameters.json"
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
                          'outputs': [{'logical_type': 'file_artifact',
                                       'representations': ['file_artifact'],
                                       'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "alphafold2_batch_predict",
         "version": "1.0.0",
         "kind": "operator",

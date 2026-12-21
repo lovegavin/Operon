@@ -2,8 +2,8 @@
 
 Single-file drop-ins are a compatibility authoring path for existing user
 extensions. They are not part of the bundled library and carry no asset plan;
-the generator projects legacy v3 declarations into the packaged protocol 4
-shape. New extensions should author protocol 4 and use
+the generator projects legacy v3 declarations into the packaged protocol 1
+shape. New extensions should author protocol 1 and use
 `operon plugin build` with a sibling asset plan when they need
 deployment assets.
 """
@@ -26,20 +26,17 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 from operon_sdk.icons import icon_path, is_image_icon
+from operon_sdk.protocol import PROTOCOL_REVISION, PROTOCOL_VERSION
 
 from operon.plugins import run_process
 from operon.bytecode import io_path
-
-PROTOCOL_VERSION = 4
-# Compatibility alias for callers which still use the pre-upgrade name.
-LEGACY_PROTOCOL_VERSION = PROTOCOL_VERSION
 
 IGNORED = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
            ".ruff_cache", "build", "dist", "node_modules"}
 
 
-def _protocol4_descriptor(descriptor):
-    """Project a legacy v3 single-file declaration into the packaged v4 shape.
+def _protocol1_descriptor(descriptor):
+    """Project a legacy v3 single-file declaration into the packaged protocol 1 shape.
 
     Drop-ins stay an authoring convenience, not a library source: they have no
     sibling asset plan, so they declare an empty asset set and derive explicit
@@ -49,7 +46,7 @@ def _protocol4_descriptor(descriptor):
         return descriptor
     from operon_sdk.formats import effective_formats
     descriptor['protocol_version'] = PROTOCOL_VERSION
-    descriptor['protocol_revision'] = '4.0'
+    descriptor['protocol_revision'] = PROTOCOL_REVISION
     descriptor.setdefault('required_assets', [])
     if not descriptor.get('data_formats'):
         fallback = {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}
@@ -68,7 +65,7 @@ def source_files(path):
         yield path
     elif path.is_dir():
         for child in sorted(path.iterdir()):
-            if child.name in IGNORED or child.name.endswith((".egg-info", ".pyc", ".pyo", ".pre-sdk37")):
+            if child.name in IGNORED or child.name.endswith((".egg-info", ".pyc", ".pyo", ".pre-protocol1")):
                 continue
             yield from source_files(child)
 
@@ -161,7 +158,7 @@ def single_file_wheel(source, output):
         errors, warnings = check_source(content.decode('utf-8'), d)
         if errors:
             raise ValueError('; '.join(errors))
-        d = _protocol4_descriptor(d)
+        d = _protocol1_descriptor(d)
         d['entry_point'] = module + ':' + d['entry_point'].split(':')[1]
         d['code_sha'] = code_sha
         d['declaration_sha'] = declaration_hash(d)

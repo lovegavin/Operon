@@ -10,8 +10,8 @@ from src.task.step.steps._lfq_common import labels, matrix
 
 class MsMissingFilterStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "ms_missing_filter",
         "version": "1.0.0",

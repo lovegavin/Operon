@@ -22,12 +22,12 @@ class UnweightedUnifracStep(Step):
     provider = 'operon-microbiome'
     parameters_file = 'unweighted_unifrac.UnweightedUnifracStep.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
         'id': 'unweighted_unifrac',
         'version': '1.0.0',
         'kind': 'operator',

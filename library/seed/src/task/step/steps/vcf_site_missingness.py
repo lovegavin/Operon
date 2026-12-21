@@ -15,7 +15,7 @@ class VcfSiteMissingnessStep(Step):
     """One row per site with called/missing sample counts and call rate."""
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
@@ -27,7 +27,7 @@ class VcfSiteMissingnessStep(Step):
         "category": "Genome",
         "icon": "Table",
         "description": "Per-site called and missing sample counts with the call rate.",
-        "protocol_version": 4,
+        "protocol_version": 1,
         "kind": "operator",
         "inputs_arity": 1,
         "output_parameter": "output",

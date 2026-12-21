@@ -9,8 +9,8 @@ class IsoformQuantificationEmStep(Step):
     """EM over an isoform/exon compatibility matrix and exon read counts."""
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "isoform_quantification_em",
         "version": "1.0.0",

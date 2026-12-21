@@ -50,9 +50,9 @@ class Ms2SpectralAngleStep(Step):
  'kind': 'operator',
  'output_parameter': 'output',
  'outputs': [],
- 'protocol_revision': '4.0',
+ 'protocol_revision': '1.0',
  'required_assets': [],
- 'protocol_version': 4,
+ 'protocol_version': 1,
  'resources': {'estimate': 'estimate_memory', 'memory_modes': ['full'], 'supports_cuda': False},
  'title': 'MS2 spectral angle',
  'version': '1.0.0'}

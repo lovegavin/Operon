@@ -18,15 +18,16 @@ def test_annotation_and_ambiguity():
 
 
 def test_dry_run_apply_backup_without_imports(tmp_path):
-    source = "from operon_sdk import Form\nraise RuntimeError('never import')\nclass R:\n definition = {'id':'R','kind':'reader','protocol_version':3,'contracts':{'inputs':[],'output':{}}}\n def read(self) -> Form: return Form()\n"
+    source = "from operon_sdk import Form\nraise RuntimeError('never import')\nclass R:\n definition = {'id':'R','kind':'reader','protocol_version':1,'contracts':{'inputs':[],'output':{}}}\n def read(self) -> Form: return Form()\n"
     path = tmp_path / 'reader.py'
     path.write_text(source, encoding='utf-8')
     (tmp_path / 'reader.parameters.json').write_text('{"type":"object"}')
     result = migrate(tmp_path)
     assert len(result['proposals']) == 1 and path.read_text() == source
     migrate(tmp_path, True)
-    assert '3.7' in path.read_text()
-    assert path.with_name('reader.py.pre-sdk37').read_text() == source
+    text = path.read_text()
+    assert "'protocol_version':1" in text and "'protocol_revision': '1.0'" in text
+    assert path.with_name('reader.py.pre-protocol1').read_text() == source
     assert not migrate(tmp_path)['changed_files']
 
 
@@ -59,10 +60,10 @@ def test_context_output_alias_and_report_export():
 
 def test_existing_backup_is_never_overwritten(tmp_path):
     path = tmp_path / 'r.py'
-    source = "from operon_sdk import Form\nclass R:\n definition={'id':'R','kind':'reader','protocol_version':3,'contracts':{'inputs':[],'output':{}}}\n def read(self): return Form()\n"
+    source = "from operon_sdk import Form\nclass R:\n definition={'id':'R','kind':'reader','protocol_version':1,'contracts':{'inputs':[],'output':{}}}\n def read(self): return Form()\n"
     path.write_text(source)
     (tmp_path / 'r.parameters.json').write_text('{"type":"object"}')
-    backup = tmp_path / 'r.py.pre-sdk37'
+    backup = tmp_path / 'r.py.pre-protocol1'
     backup.write_bytes(b'previous')
     with pytest.raises(ValueError, match='Backup already exists'):
         migrate(tmp_path, True)
@@ -90,13 +91,13 @@ def test_publication_failure_rolls_back_previous_sources(tmp_path, monkeypatch):
     original = {}
     for name in ('a', 'b'):
         path = tmp_path / (name + '.py')
-        source = "from operon_sdk import Form\nclass R:\n definition={'id':'R','kind':'reader','protocol_version':3,'contracts':{'inputs':[],'output':{}}}\n def read(self): return Form()\n"
+        source = "from operon_sdk import Form\nclass R:\n definition={'id':'R','kind':'reader','protocol_version':1,'contracts':{'inputs':[],'output':{}}}\n def read(self): return Form()\n"
         path.write_text(source)
         original[path] = path.read_bytes()
         path.with_suffix('.parameters.json').write_text('{"type":"object"}')
     replace = migration.os.replace
     def fail_second(source, destination):
-        if destination.name == 'b.py' and '.sdk37-restore-' not in source.name:
+        if destination.name == 'b.py' and '.protocol1-restore-' not in source.name:
             raise PermissionError('simulated publication denial')
         return replace(source, destination)
     monkeypatch.setattr(migration.os, 'replace', fail_second)
@@ -104,8 +105,8 @@ def test_publication_failure_rolls_back_previous_sources(tmp_path, monkeypatch):
         migrate(tmp_path, True)
     for path, data in original.items():
         assert path.read_bytes() == data
-        assert path.with_name(path.name + '.pre-sdk37').read_bytes() == data
-    assert not list(tmp_path.glob('*.sdk37-*'))
+        assert path.with_name(path.name + '.pre-protocol1').read_bytes() == data
+    assert not list(tmp_path.glob('*.protocol1-*'))
 
 
 def test_scaffolds_keep_required_formats_with_localization(tmp_path):
@@ -114,7 +115,7 @@ def test_scaffolds_keep_required_formats_with_localization(tmp_path):
         project = tmp_path / template
         scaffold(project, template)
         descriptor = check_source(project)['descriptors'][0]
-        assert descriptor['protocol_revision'] == '4.0'
+        assert descriptor['protocol_revision'] == '1.0'
         assert descriptor['data_formats']['outputs'][0]['representations'] == ['form']
         assert len(descriptor['data_formats']['inputs']) == (0 if template == 'reader' else 1)
 
@@ -125,14 +126,14 @@ def test_cli_dry_run_and_review_exit_code(tmp_path):
     import sys
     root = tmp_path / 'library'
     root.mkdir()
-    (root / 'demo.py').write_text("raise RuntimeError('never import')\nclass S:\n definition={'protocol_version':3,'id':'lab.s','kind':'operator','inputs_arity':1,'output_parameter':'output','contracts':{'inputs':[{'kind':['form','file']}],'output':{}}}\n def run(self,ctx,inputs): ctx['out']=helper()\n")
+    (root / 'demo.py').write_text("raise RuntimeError('never import')\nclass S:\n definition={'protocol_version':1,'id':'lab.s','kind':'operator','inputs_arity':1,'output_parameter':'output','contracts':{'inputs':[{'kind':['form','file']}],'output':{}}}\n def run(self,ctx,inputs): ctx['out']=helper()\n")
     (root / 'demo.parameters.json').write_text('{"type":"object"}')
-    result = subprocess.run([sys.executable, '-m', 'operon', 'registry', 'formats', str(root)],
+    result = subprocess.run([sys.executable, '-m', 'operon.format_migration', str(root)],
                             capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert result.returncode == 2, result.stderr
     report = json.loads(result.stdout)
     assert report['applied'] is False and len(report['review_required']) == 1
-    assert not list(root.glob('*.pre-sdk37'))
+    assert not list(root.glob('*.pre-protocol1'))
 
 
 def test_reader_scaffold_wheel_install_and_read(tmp_path):
@@ -147,7 +148,7 @@ def test_reader_scaffold_wheel_install_and_read(tmp_path):
     manager = PluginManager(tmp_path / 'profile', source_root=None)
     manager.install(wheel)
     descriptor = next(d for d in manager.state()['descriptors'] if d['id'] == 'example.reader_example')
-    assert descriptor['protocol_revision'] == '4.0'
+    assert descriptor['protocol_revision'] == '1.0'
     code = '''import json,sys,numpy as np
 from pathlib import Path
 from operon.targets import activate

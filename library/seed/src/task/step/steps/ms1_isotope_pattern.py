@@ -11,8 +11,8 @@ from ._formula_common import parse_formula
 
 class Ms1IsotopePatternStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "ms1_isotope_pattern",
         "version": "1.0.0",

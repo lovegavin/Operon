@@ -11,9 +11,9 @@ Checks per descriptor in the frozen builtin manifest:
   * dims bindings name declared string parameters; logical_type is valid
   * adjacent Markdown hash matches the frozen documentation hash
 
-Protocol 4 declarations are required: ``protocol_version`` 4,
-``protocol_revision`` 4.0, explicit ``data_formats`` for every port and
-``required_assets`` on operators. Legacy v3 shapes are failures.
+Protocol 1 declarations are required: ``protocol_version`` 1,
+``protocol_revision`` 1.0, explicit ``data_formats`` for every port and
+``required_assets`` on operators. Legacy declaration shapes are failures.
 """
 from __future__ import annotations
 
@@ -166,11 +166,11 @@ def audit_one(descriptor: dict) -> dict:
     for key in ("id", "kind", "protocol_version"):
         if key not in definition:
             errors.append(f"definition missing {key}")
-    if definition.get("protocol_version") != 4:
-        errors.append("protocol_version is not 4")
+    if definition.get("protocol_version") != 1:
+        errors.append("protocol_version is not 1")
     revision = str(definition.get("protocol_revision", ""))
-    if revision != "4.0":
-        errors.append(f"protocol_revision is {revision!r}, expected '4.0'")
+    if revision != "1.0":
+        errors.append(f"protocol_revision is {revision!r}, expected '1.0'")
     if kind == "operator":
         required = definition.get("required_assets")
         if not isinstance(required, list):

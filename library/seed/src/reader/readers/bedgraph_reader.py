@@ -12,11 +12,11 @@ class BedGraphReader(Reader):
     """Reader for 4-column bedGraph files; output is region x field."""
     parameters_file = 'bedgraph_reader.BedGraphReader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'BedGraphReader',
      'version': '1.0.1',
      'kind': 'reader',

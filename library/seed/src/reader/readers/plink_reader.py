@@ -82,11 +82,11 @@ class Plink1Reader(Reader):
     provider = 'operon-readers'
     parameters_file = 'plink1_reader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'Plink1Reader',
      'version': '1.0.0',
      'kind': 'reader',
@@ -193,11 +193,11 @@ class Plink2Reader(Reader):
     provider = 'operon-readers'
     parameters_file = 'plink2_reader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'Plink2Reader',
      'version': '1.0.0',
      'kind': 'reader',

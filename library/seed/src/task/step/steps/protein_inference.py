@@ -10,8 +10,8 @@ from ._ms66_common import numeric_column, result_form, string_column
 
 class ProteinInferenceStep(Step):
     definition = {
-    "protocol_version": 4,
-    "protocol_revision": "4.0",
+    "protocol_version": 1,
+    "protocol_revision": "1.0",
     'required_assets': [],
     "id": "protein_inference",
     "version": "1.0.0",

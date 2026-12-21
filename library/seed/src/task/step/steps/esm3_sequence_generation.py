@@ -102,11 +102,11 @@ class Esm3SequenceGenerationStep(Step):
     parameters_file = "esm3_sequence_generation.Esm3SequenceGenerationStep.parameters.json"
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "esm3_sequence_generation",
         "version": "1.0.0",
         "kind": "operator",

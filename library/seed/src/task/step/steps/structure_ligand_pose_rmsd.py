@@ -170,12 +170,12 @@ class StructureLigandPoseRmsdStep(Step):
     parameters_file = "structure_ligand_pose_rmsd.StructureLigandPoseRmsdStep.parameters.json"
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "structure_ligand_pose_rmsd",
         "version": "1.0.0",
         "kind": "operator",

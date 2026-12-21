@@ -153,11 +153,11 @@ class BoltzPredictStep(Step):
     parameters_file = "boltz_predict.BoltzPredictStep.parameters.json"
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "boltz_predict",
         "version": "1.0.0",
         "kind": "operator",

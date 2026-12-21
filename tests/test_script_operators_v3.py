@@ -131,8 +131,8 @@ def test_promoted_provider_static_package_and_real_worker(tmp_path, monkeypatch)
     assert host.specifier.contains(__version__, prereleases=True)
     descriptor = manifest['descriptors'][0]
     assert descriptor['id'] == 'lab.repeat_text'
-    assert descriptor['protocol_version'] == 4
-    assert descriptor['protocol_revision'] == '4.0'
+    assert descriptor['protocol_version'] == 1
+    assert descriptor['protocol_revision'] == '1.0'
     assert descriptor['required_assets'] == []
     assert descriptor['data_formats'] == {
         'inputs': [{'logical_type': 'file_artifact', 'representations': ['file_artifact']}],

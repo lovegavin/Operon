@@ -15,8 +15,8 @@ class MediationAnalysisStep(Step):
         "category": "Causal inference",
         "icon": "Table",
         "description": "Product-of-coefficients mediation with delta-method inference.",
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "data_formats": {
             "inputs": [{"logical_type": "form", "representations": ["form"], "metadata": {}}],

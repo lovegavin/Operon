@@ -62,8 +62,8 @@ class PtmOccupancyStep(Step):
     parameters_file = "ptm_occupancy.PtmOccupancyStep.parameters.json"
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "ptm_occupancy",
         "version": "1.0.0",

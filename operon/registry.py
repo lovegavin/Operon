@@ -69,7 +69,7 @@ def read_json(path, default):
 
 
 def verify_operator_asset_plan(root, path, descriptor):
-    """Protocol 4.0 requires a sibling asset plan for every bundled operator."""
+    """Protocol 1 requires a sibling asset plan for every bundled operator."""
 
     from operon.assets import plan as asset_plan
     from operon.assets.errors import AssetError
@@ -80,7 +80,7 @@ def verify_operator_asset_plan(root, path, descriptor):
     if not plan_path.is_file():
         raise AssetError(
             "asset_plan_incomplete",
-            "missing protocol 4.0 asset plan {}; run scripts/build_builtin_packages.py --refresh".format(
+            "missing protocol 1 asset plan {}; run scripts/build_builtin_packages.py --refresh".format(
                 plan_path.relative_to(root).as_posix()))
     document = asset_plan.load_plan(plan_path)
     owner = (document.get('source') or {}).get('operator')

@@ -17,13 +17,13 @@ class InterproDomainSummaryStep(Step):
     parameters_file = "interpro_domain_summary.InterproDomainSummaryStep.parameters.json"
 
     definition = {
-        "protocol_revision": "4.0",
+        "protocol_revision": "1.0",
         'required_assets': [],
         "data_formats": {
             "inputs": [{"logical_type": "form", "representations": ["form"], "metadata": {}}],
             "outputs": [{"logical_type": "form", "representations": ["form"], "metadata": {}}],
         },
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "interpro_domain_summary",
         "version": "1.0.0",
         "kind": "operator",

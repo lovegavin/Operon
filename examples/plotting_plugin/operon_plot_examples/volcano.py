@@ -3,9 +3,25 @@ from operon_sdk import Operator, save_matplotlib, figure_collection, publication
 
 class Volcano(Operator):
     parameters_file = 'volcano.parameters.json'
-    definition = {'protocol_version': 3, 'version': '0.1.0', 'kind': 'operator', 'category': '可视化', 'icon': 'ChartLine', 'inputs_arity': 1, 'outputs': [], 'output_parameter': None, 'contracts': {'version': 1, 'inputs': [{'kind': 'form', 'numeric': True, 'ndim': 2, 'dims': ['feature', 'stat']}], 'output': {'mode': 'report'}}, 'resources': {'memory_modes': ['full'], 'estimate': 'estimate_memory'}, 'id': 'example.volcano', 'title': 'Volcano + significance distribution', 'dependencies': ['numpy>=1.26', 'matplotlib>=3.8']}
-
-    def compute(self, inputs, params, context):
+    definition = {'protocol_version': 1,
+     'version': '0.1.0',
+     'kind': 'operator',
+     'category': '可视化',
+     'icon': 'ChartLine',
+     'inputs_arity': 1,
+     'outputs': [],
+     'output_parameter': None,
+     'contracts': {'version': 1,
+                   'inputs': [{'kind': 'form', 'numeric': True, 'ndim': 2, 'dims': ['feature', 'stat']}],
+                   'output': {'mode': 'report'}},
+     'resources': {'memory_modes': ['full'], 'estimate': 'estimate_memory'},
+     'id': 'example.volcano',
+     'title': 'Volcano + significance distribution',
+     'dependencies': ['numpy>=1.26', 'matplotlib>=3.8'],
+     'protocol_revision': '1.0',
+     'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
+                      'outputs': []},
+     'required_assets': []}def compute(self, inputs, params, context):
         import numpy as np
         import matplotlib.pyplot as plt
         form = inputs[0]

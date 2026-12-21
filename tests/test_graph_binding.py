@@ -39,7 +39,7 @@ OPERATOR = "acf"  # published by operon-core 1.0.0, unique in the bundled seed
 def seed_manifest(root: Path, packages: list[dict]) -> Path:
     target = root / "operon" / "builtin_packages.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps({"protocol_version": 4, "packages": packages}), encoding="utf-8")
+    target.write_text(json.dumps({"protocol_version": 1, "packages": packages}), encoding="utf-8")
     return root
 
 

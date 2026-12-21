@@ -20,9 +20,9 @@ class FileReader(Reader):
     provider = "operon-readers"
     parameters_file = "file.parameters.json"
     definition = {
-        "protocol_revision": "4.0",
+        "protocol_revision": "1.0",
         'required_assets': [],
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "FileReader",
         "version": "1.0.0",
         "kind": "reader",

@@ -12,13 +12,13 @@ from . import _genotype_matrix_utils as geno
 
 class GenotypePcaLoadingsStep(Step):
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
                      'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
         'id': 'genotype_pca_loadings',
         'version': '1.0.0',
         'kind': 'operator',

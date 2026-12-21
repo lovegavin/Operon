@@ -8,9 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .localization import Localization
 from .formats import DataFormats
 
-PROTOCOL_VERSION = 4
-PROTOCOL_REVISION = '4.0'
-LEGACY_REVISIONS = ('3.5', '3.6', '3.7')
+PROTOCOL_VERSION = 1
+PROTOCOL_REVISION = '1.0'
 
 
 class CacheContract(BaseModel):
@@ -50,13 +49,13 @@ class Documentation(BaseModel):
 class Descriptor(BaseModel):
     """Canonical, versioned extension declaration; UI projections are separate."""
     model_config = ConfigDict(extra="forbid", json_schema_extra={
-        'allOf': [{'if': {'properties': {'protocol_revision': {'const': '4.0'}},
+        'allOf': [{'if': {'properties': {'protocol_revision': {'const': '1.0'}},
                          'required': ['protocol_revision']},
                    'then': {'required': ['data_formats'],
                             'properties': {'data_formats': {'type': 'object', 'required': ['inputs', 'outputs']}}}}]})
-    protocol_version: Literal[3, 4] = 4
-    protocol_revision: Literal['3.5', '3.6', '3.7', '4.0'] | None = None
-    required_assets: list[str] = Field(default_factory=list, description="Asset ids this operator requires from its sibling <module>.asset-plan.json plan; protocol 4 operators must declare it explicitly.")
+    protocol_version: Literal[1] = 1
+    protocol_revision: Literal['1.0'] | None = None
+    required_assets: list[str] = Field(default_factory=list, description="Asset ids this operator requires from its sibling <module>.asset-plan.json plan; protocol 1 operators must declare it explicitly.")
     data_formats: DataFormats | None = None
     localization: Localization | None = None
     id: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_.-]{0,79}$")
@@ -90,20 +89,16 @@ class Descriptor(BaseModel):
 
     @model_validator(mode='after')
     def explicit_formats_for_revision(self):
-        if self.protocol_version == 3 and self.protocol_revision == '4.0':
-            raise ValueError('protocol_version 3 cannot declare protocol_revision 4.0')
-        if self.protocol_version == 4 and self.protocol_revision in ('3.5', '3.6', '3.7'):
-            raise ValueError('protocol_version 4 requires protocol_revision 4.0')
         if 'cache' in self.resources:
             cache = CacheContract.model_validate(self.resources['cache'])
             properties = self.parameters_schema.get('properties', {})
             if any(name not in properties for name in cache.seed_parameters):
                 raise ValueError('Cache seed_parameters must reference declared parameters')
-        if self.protocol_revision in ('3.7', '4.0') and self.data_formats is None:
-            raise ValueError('protocol_revision 3.7 or 4.0 requires explicit input/output data_formats')
-        if self.protocol_revision in ('3.7', '4.0'):
+        if self.protocol_revision == '1.0' and self.data_formats is None:
+            raise ValueError('protocol_revision 1.0 requires explicit input/output data_formats')
+        if self.protocol_revision == '1.0':
             if not {'inputs', 'outputs'} <= self.data_formats.model_fields_set:
-                raise ValueError('protocol_revision 3.7 or 4.0 requires explicit inputs and outputs arrays')
+                raise ValueError('protocol_revision 1.0 requires explicit inputs and outputs arrays')
             count = 1 if self.inputs_arity == '*' else self.inputs_arity
             if len(self.data_formats.inputs) != (count if self.kind == 'operator' else 0):
                 raise ValueError('Declare one format capability per input port')
@@ -128,7 +123,7 @@ class Descriptor(BaseModel):
 class PackageDescriptor(BaseModel):
     """One installation unit; operator identities remain independent of origin."""
     model_config = ConfigDict(extra="forbid")
-    protocol_version: Literal[3, 4] = 4
+    protocol_version: Literal[1] = 1
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]*$")
     version: str
     title: str | None = None
@@ -316,12 +311,12 @@ def validate_extension(cls, kind):
         raise ValueError("Plugins must declare parameters_schema, including readers with no options")
     validate_schema(cls.parameters_schema)
     if hasattr(cls, "legacy_parameters"):
-        raise ValueError("legacy_parameters was removed in protocol v2; migrate the source declaration")
+        raise ValueError("legacy_parameters was removed in protocol 1; migrate the source declaration")
     if not cls.output_contract:
         raise ValueError("Plugins must declare output_contract")
     if kind == "operator":
         if cls.output_parameter not in (None, "output"):
-            raise ValueError("Protocol v4 supports only the dynamic output parameter 'output'")
+            raise ValueError("Protocol 1 supports only the dynamic output parameter 'output'")
         arity = cls.inputs_arity
         if arity != "*" and (type(arity) is not int or arity < 0 or arity > 20):
             raise ValueError("inputs_arity must be an integer from 0 to 20 or '*'")
@@ -357,22 +352,22 @@ def validate_declaration(value):
     if value.get('localization'):
         from .localization import validate_parameters as validate_language_parameters
         validate_language_parameters(value['localization'], value['parameters_schema'])
-        if value.get('protocol_revision') not in {'3.5', '3.6', '3.7', '4.0'}:
-            raise ValueError('Language packs require protocol_revision 3.5')
-    if (value.get('protocol_version') == 4 and value.get('kind') == 'operator'
+        if value.get('protocol_revision') != '1.0':
+            raise ValueError('Language packs require protocol_revision 1.0')
+    if (value.get('protocol_version') == 1 and value.get('kind') == 'operator'
             and 'required_assets' not in value):
-        raise ValueError('protocol_version 4 operators require required_assets (use [] when the asset plan is empty)')
+        raise ValueError('protocol_version 1 operators require required_assets (use [] when the asset plan is empty)')
     if 'required_assets' in value:
         required = value['required_assets']
         if not isinstance(required, list) or any(not isinstance(item, str) or not item for item in required):
             raise ValueError('required_assets must be a list of nonempty asset ids')
         if len(set(required)) != len(required):
             raise ValueError('required_assets must be unique')
-    if value.get('protocol_revision') in ('3.7', '4.0') and value.get('data_formats') is None:
-        raise ValueError('protocol_revision 3.7 or 4.0 requires explicit input/output data_formats')
+    if value.get('protocol_revision') == '1.0' and value.get('data_formats') is None:
+        raise ValueError('protocol_revision 1.0 requires explicit input/output data_formats')
     if value.get('data_formats') is not None:
-        if value.get('protocol_revision') not in {'3.6', '3.7', '4.0'}:
-            raise ValueError('data_formats requires protocol_revision 3.6 or later')
+        if value.get('protocol_revision') != '1.0':
+            raise ValueError('data_formats requires protocol_revision 1.0')
         formats = DataFormats.model_validate(value['data_formats'])
         count = 1 if value.get('inputs_arity') == '*' else value.get('inputs_arity', 0)
         if len(formats.inputs) != (count if value['kind'] == 'operator' else 0):

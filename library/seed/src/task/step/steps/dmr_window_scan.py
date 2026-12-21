@@ -9,8 +9,8 @@ from src.task.step.steps._meth_common import numeric_column, probe_form
 
 class DmrWindowScanStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "dmr_window_scan",
         "version": "1.0.0",

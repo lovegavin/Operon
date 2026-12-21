@@ -6,13 +6,13 @@ class SbmlFileReader(Reader):
     provider = "operon-readers"
     parameters_file = "sbml_file.parameters.json"
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'file_artifact',
                       'representations': ['file_artifact'],
                       'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "SbmlFileReader",
         "version": "1.0.0",
         "kind": "reader",

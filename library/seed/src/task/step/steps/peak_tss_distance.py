@@ -7,7 +7,7 @@ from ._peak_overlap_common import intervals, overlap, feature_rows, metric_form,
 
 class PeakTssDistanceStep(Step):
     definition = {
-        "protocol_version": 4, "protocol_revision": "4.0", 'required_assets': [], "id": "peak_tss_distance",
+        "protocol_version": 1, "protocol_revision": "1.0", 'required_assets': [], "id": "peak_tss_distance",
         "version": "1.0.0", "kind": "operator", "title": "Distance from peaks to nearest TSS",
         "category": "Epigenomics", "description": "Summarizes peak distance to the nearest gene TSS.",
         "inputs_arity": 2, "output_parameter": "output", "outputs": [],

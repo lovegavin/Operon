@@ -22,11 +22,11 @@ class GrpReader(Reader):
     """
     parameters_file = 'grp_reader.GrpReader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'GrpReader',
      'version': '1.0.1',
      'kind': 'reader',

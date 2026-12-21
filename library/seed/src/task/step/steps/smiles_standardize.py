@@ -25,11 +25,11 @@ class SmilesStandardizeStep(Step):
     provider = 'operon-core'
     parameters_file = 'smiles_standardize.SmilesStandardizeStep.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
         'id': 'smiles_standardize',
         'version': '1.0.0',
         'kind': 'operator',

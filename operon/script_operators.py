@@ -3,10 +3,10 @@
 Inspection never imports the script. The runtime deliberately refuses to infer
 scientific meaning or turn a full-memory program into a streaming implementation.
 
-Generated workflow-local and exported script operators use the current protocol 4
+Generated workflow-local and exported script operators use the current protocol 1
 descriptor shape. They declare no required deployment assets beyond the frozen
 script itself; reusable operators that need environment assets should use an
-explicit protocol 4 package with an asset plan.
+explicit protocol 1 package with an asset plan.
 """
 import ast
 from copy import deepcopy
@@ -23,11 +23,8 @@ import uuid
 
 LANGUAGES = {'.py': 'python', '.r': 'r', '.c': 'c', '.cpp': 'cpp', '.cc': 'cpp'}
 PREFIX = 'operon.script.'
-PROTOCOL_VERSION = 4
-PROTOCOL_REVISION = '4.0'
-# Compatibility aliases for callers which still use the pre-upgrade names.
-LEGACY_PROTOCOL_VERSION = PROTOCOL_VERSION
-LEGACY_PROTOCOL_REVISION = PROTOCOL_REVISION
+PROTOCOL_VERSION = 1
+PROTOCOL_REVISION = '1.0'
 
 
 def inspect_script(path):

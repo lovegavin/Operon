@@ -11,8 +11,8 @@ from ._sc_common import matrix, row_names, result_form
 
 class ScPseudobulkDeStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "sc_pseudobulk_de",
         "version": "1.0.0",

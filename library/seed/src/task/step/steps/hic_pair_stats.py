@@ -22,13 +22,13 @@ class HicPairStatsStep(Step):
     provider = "operon-core"
     parameters_file = "hic_pair_stats.parameters.json"
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
                      'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "hic_pair_stats",
         "version": "1.0.0",
         "kind": "operator",

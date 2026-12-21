@@ -1,4 +1,4 @@
-"""Propose SDK 3.7 declarations without importing implementation modules."""
+"""Propose protocol 1 declarations without importing implementation modules."""
 import argparse
 import ast
 import json
@@ -38,7 +38,7 @@ def migrate(root, apply=False):
                 starts.append(starts[-1] + len(line))
             for declaration in declarations:
                 name = declaration['entry_point'].split(':')[1]
-                if declaration.get('protocol_revision') == '3.7':
+                if declaration.get('protocol_revision') == '1.0':
                     continue
                 result = infer_legacy_formats(declaration, source, name)
                 if result['data_formats'] is not None:
@@ -58,7 +58,7 @@ def migrate(root, apply=False):
                                   and any(isinstance(t, ast.Name) and t.id == 'definition'
                                           for t in (n.targets if isinstance(n, ast.Assign) else [n.target])))
                 node = assignment.value
-                fields = {'protocol_revision': '3.7', 'data_formats': result['data_formats']}
+                fields = {'protocol_version': 1, 'protocol_revision': '1.0', 'data_formats': result['data_formats']}
                 missing = []
                 indent = ' ' * (assignment.col_offset + 4)
                 for field, value in fields.items():
@@ -87,17 +87,17 @@ def migrate(root, apply=False):
             if path.read_bytes() != original:
                 raise ValueError(f'Source changed during inspection: {path}')
         for path, original, updated in writes:
-            backup = path.with_name(path.name + '.pre-sdk37')
+            backup = path.with_name(path.name + '.pre-protocol1')
             if backup.exists():
                 raise ValueError(f'Backup already exists: {backup}')
         staged, published = [], []
         try:
             for path, original, updated in writes:
-                temporary = path.with_name(path.name + '.sdk37-' + uuid.uuid4().hex)
+                temporary = path.with_name(path.name + '.protocol1-' + uuid.uuid4().hex)
                 temporary.write_bytes(updated)
                 staged.append((path, original, temporary))
             for path, original, _ in staged:
-                with path.with_name(path.name + '.pre-sdk37').open('xb') as backup:
+                with path.with_name(path.name + '.pre-protocol1').open('xb') as backup:
                     backup.write(original)
             for path, original, temporary in staged:
                 if path.read_bytes() != original:
@@ -106,7 +106,7 @@ def migrate(root, apply=False):
                 published.append((path, original))
         except BaseException:
             for path, original in reversed(published):
-                restore = path.with_name(path.name + '.sdk37-restore-' + uuid.uuid4().hex)
+                restore = path.with_name(path.name + '.protocol1-restore-' + uuid.uuid4().hex)
                 restore.write_bytes(original)
                 os.replace(restore, path)
             raise

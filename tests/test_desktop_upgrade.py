@@ -27,7 +27,7 @@ def test_incomplete_canvas_upgrades_once_with_backup_and_keeps_jobs(tmp_path):
     job.parent.mkdir(parents=True)
     job.write_bytes(before)
     result = upgrade_profile(profile)
-    assert result['backup'] and manager.state()['package_protocol_version'] == 4
+    assert result['backup'] and manager.state()['package_protocol_version'] == 1
     assert job.read_bytes() == before
     values = json.loads(route.read_text())['documents'][0]['graph']['nodes'][0]['params']
     assert 'time_label' not in values

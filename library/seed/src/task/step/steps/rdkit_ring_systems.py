@@ -76,11 +76,11 @@ class RdkitRingSystemsStep(Step):
     parameters_file = "rdkit_ring_systems.RdkitRingSystemsStep.parameters.json"
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "rdkit_ring_systems",
         "version": "1.0.0",
         "kind": "operator",

@@ -10,8 +10,8 @@ from ._b60_common import numeric, row_form
 
 class BrackenReestimateStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "bracken_reestimate",
         "version": "1.0.0",

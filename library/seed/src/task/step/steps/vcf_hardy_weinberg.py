@@ -15,7 +15,7 @@ class VcfHardyWeinbergStep(Step):
     """Wigginton exact HWE test plus observed/expected heterozygote counts."""
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
@@ -27,7 +27,7 @@ class VcfHardyWeinbergStep(Step):
         "category": "Genome",
         "icon": "Scale",
         "description": "Per-site exact Hardy-Weinberg test with observed and expected heterozygotes.",
-        "protocol_version": 4,
+        "protocol_version": 1,
         "kind": "operator",
         "inputs_arity": 1,
         "output_parameter": "output",

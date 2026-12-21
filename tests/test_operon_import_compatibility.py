@@ -46,7 +46,7 @@ def test_sidecar_aliases_keep_strict_validation(prefix, malformed):
 
 def wheel(tmp_path, package, identifier='describe'):
     source = tmp_path / (package + '.py')
-    definition = {'protocol_version': 4, 'id': identifier, 'version': '1.0.0', 'kind': 'operator',
+    definition = {'protocol_version': 1, 'id': identifier, 'version': '1.0.0', 'kind': 'operator',
                   'title': identifier, 'inputs_arity': 0, 'outputs': [],
                   'contracts': {'version': 1, 'inputs': [], 'output': {'mode': 'report'}},
                   'resources': {'memory_modes': ['full']},

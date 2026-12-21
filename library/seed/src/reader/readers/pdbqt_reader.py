@@ -50,11 +50,11 @@ class PdbqtReader(Reader):
     """AutoDock PDBQT coordinate reader with partial charges and atom types."""
     parameters_file = 'pdbqt_reader.PdbqtReader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'PdbqtReader',
      'version': '1.0.0',
      'kind': 'reader',

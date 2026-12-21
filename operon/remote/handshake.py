@@ -21,12 +21,12 @@ import threading
 import uuid
 
 from .protocol import VERSION
+from operon_sdk.protocol import PROTOCOL_VERSION
 
 
 HANDSHAKE_VERSION = 1
-# The operator SDK has been 4 since protocol 4.0; a stale 3 here made every
-# protocol-4 client fail the remote handshake after provisioning succeeded.
-OPERATOR_PROTOCOL = 4
+# Operator declarations use the same namespaced protocol major as the SDK.
+OPERATOR_PROTOCOL = PROTOCOL_VERSION
 # Required by every client; keeping this stable lets a new client talk to an
 # older server without failing the whole connection.
 CAPABILITIES = (

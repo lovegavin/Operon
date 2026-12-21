@@ -23,7 +23,7 @@ def test_registry_lists_seven_families_once() -> None:
     assert len(ids) == 7 == len(set(ids))
     assert {"operon.graph", "operon.capsule", "operon.remote-root", "operon.operator-sdk"} <= set(ids)
     sdk = next(f for f in data["families"] if f["id"] == "operon.operator-sdk")
-    assert sdk["version"] == "4.0"
+    assert sdk["version"] == "1.0"
 
 
 def test_registry_retires_with_replacement() -> None:

@@ -53,11 +53,11 @@ class HeatmapStep(Step):
     provider = 'operon-plots'
     parameters_file = 'heatmap.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': []},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'heatmap',
      'version': '1.0.0',
      'kind': 'operator',

@@ -11,8 +11,8 @@ from ._sc_common import matrix, row_names
 
 class ScKnnGraphStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "sc_knn_graph",
         "version": "1.0.0",

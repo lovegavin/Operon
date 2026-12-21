@@ -10,8 +10,8 @@ from ._b60_common import numeric, row_form
 
 class PlasmidContigFilterStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "plasmid_contig_filter",
         "version": "1.0.0",

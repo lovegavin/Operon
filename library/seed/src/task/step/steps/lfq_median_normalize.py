@@ -10,8 +10,8 @@ from src.task.step.steps._lfq_common import labels, matrix
 
 class LfqMedianNormalizeStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "lfq_median_normalize",
         "version": "1.0.0",

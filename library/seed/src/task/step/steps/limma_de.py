@@ -74,12 +74,12 @@ class LimmaDeStep(Step):
     provider = 'operon-expression'
     parameters_file = 'limma_de.LimmaDeStep.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}},
                     {'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'limma_de',
      'version': '1.0.0',
      'kind': 'operator',

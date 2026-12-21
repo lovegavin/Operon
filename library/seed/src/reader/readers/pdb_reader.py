@@ -20,11 +20,11 @@ class PdbReader(Reader):
     """ATOM/HETATM coordinate reader using fixed PDB columns."""
     parameters_file = 'pdb_reader.PdbReader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'PdbReader',
      'version': '1.0.0',
      'kind': 'reader',

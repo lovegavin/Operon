@@ -150,13 +150,13 @@ class Alphafold2RankModelsStep(Step):
     parameters_file = "alphafold2_rank_models.Alphafold2RankModelsStep.parameters.json"
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
                          'outputs': [{'logical_type': 'file_artifact',
                                       'representations': ['file_artifact'],
                                       'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "alphafold2_rank_models",
         "version": "1.0.0",
         "kind": "operator",

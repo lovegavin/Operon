@@ -89,11 +89,11 @@ class RdkitPharmacophoreFeaturesStep(Step):
         return (64 * 1024 * 1024, 0)
 
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "rdkit_pharmacophore_features",
         "version": "1.0.0",
         "kind": "operator",

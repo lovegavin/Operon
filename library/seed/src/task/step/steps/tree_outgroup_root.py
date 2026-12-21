@@ -40,8 +40,8 @@ class TreeOutgroupRootStep(Step):
     parameters_file = "tree_outgroup_root.TreeOutgroupRootStep.parameters.json"
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "tree_outgroup_root",
         "version": "1.0.0",

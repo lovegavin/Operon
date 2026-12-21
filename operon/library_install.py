@@ -922,7 +922,7 @@ def _result(document: dict, *, label: str, libraries: list[str],
 
 
 def complete_bundle_document(path) -> dict | None:
-    """Return the manifest of a complete protocol 4 bundle, else ``None``.
+    """Return the manifest of a complete protocol 1 bundle, else ``None``.
 
     ``operon.library_bundle`` (and ``operon_library_builder``) produce complete
     bundles: a verified ``library.json`` manifest, rebuilt provider wheels under

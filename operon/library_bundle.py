@@ -125,7 +125,7 @@ def unpack_bundle(path, destination):
                 raise ValueError(f"Invalid library archive path: {name}")
         document = json.loads(archive.read("library.json"))
         if document.get("format") != "operon.library" or document.get("protocol_version") != PROTOCOL_VERSION:
-            raise ValueError("A protocol v4 Operon library bundle is required; migrate old declarations first")
+            raise ValueError("A protocol 1 Operon library bundle is required; migrate old declarations first")
         Version(document['version'])
         if Version(__version__) < Version(document['minimum_application']):
             raise ValueError(f"Library requires Operon {document['minimum_application']} or newer")

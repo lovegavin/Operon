@@ -51,7 +51,7 @@ OPERATOR = "synthetic_scale"
 
 def _descriptor() -> dict:
     descriptor = {
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": OPERATOR,
         "version": VERSION,
         "kind": "operator",
@@ -102,7 +102,7 @@ def _wheel_bytes() -> bytes:
         ).encode("utf-8"),
         f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/operon.json": json.dumps(
-            {"protocol_version": 4, "name": NAME, "version": VERSION, "descriptors": [DESCRIPTOR]},
+            {"protocol_version": 1, "name": NAME, "version": VERSION, "descriptors": [DESCRIPTOR]},
             indent=2,
         ).encode("utf-8"),
     }
@@ -131,8 +131,8 @@ from src.reader.base import Reader
 class SyntheticReader(Reader):
     provider = 'synthetic'
     definition = {
-        'protocol_version': 4,
-        'protocol_revision': '4.0',
+        'protocol_version': 1,
+        'protocol_revision': '1.0',
         'id': 'synthetic_reader',
         'version': '1.0.0',
         'kind': 'reader',
@@ -201,7 +201,7 @@ def _synthetic_library_root(directory: Path) -> Path:
     records, errors = scan_sources(root)
     assert not errors, errors
     manifest = {
-        "protocol_version": 4,
+        "protocol_version": 1,
         "packages": [{
             "name": LIBRARY_NAME,
             "version": LIBRARY_VERSION,
@@ -653,7 +653,7 @@ def test_legacy_workspace_registry_is_reset_before_the_first_read(tmp_path, monk
     manager = PluginManager(tmp_path / "data")
     manager.directory.mkdir(parents=True)
     manager.registry.write_text(json.dumps({
-        "protocol_version": 4,
+        "protocol_version": 1,
         "package_protocol_version": 3,
         "packages": [{"name": "operon-core", "version": "1.0.0", "origin": "wheel"}],
         "descriptors": [{"id": "legacy_operator", "distribution": "operon-core"}],
@@ -704,7 +704,7 @@ def _complete_bundle_zip(directory):
     document = {
         "format": "operon.library",
         "version": "3.0.0",
-        "protocol_version": 4,
+        "protocol_version": 1,
         "minimum_application": "2.0.0",
         "packages": [{"name": NAME, "version": VERSION, "file": f"packages/{WHEEL_NAME}"}],
         "files": {f"packages/{WHEEL_NAME}": hashlib.sha256(wheel).hexdigest()},
@@ -719,7 +719,7 @@ def test_complete_bundle_document_is_detected_before_the_5_0_0_layout(tmp_path):
 
     document = complete_bundle_document(_complete_bundle_zip(tmp_path))
     assert document["version"] == "3.0.0"
-    assert document["protocol_version"] == 4
+    assert document["protocol_version"] == 1
     assert complete_bundle_document(_library_wheel(tmp_path)) is None
 
 

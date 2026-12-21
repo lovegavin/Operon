@@ -18,10 +18,10 @@ def test_application_has_no_operator_implementations_or_manifest():
 def test_base_service_without_library_has_empty_valid_registry(tmp_path, monkeypatch):
     from operon.plugins import PluginManager
     monkeypatch.setattr('operon.library_location.source_root', lambda root=None: None)
-    assert packages.bundled_manifest() == {'protocol_version': 4, 'packages': []}
+    assert packages.bundled_manifest() == {'protocol_version': 1, 'packages': []}
     state = PluginManager(tmp_path, source_root=None).state()
     assert state['descriptors'] == state['packages'] == []
-    assert state['package_protocol_version'] == 4
+    assert state['package_protocol_version'] == 1
 
 
 def test_empty_library_can_start_service_and_render_sdk_figure(tmp_path, monkeypatch):

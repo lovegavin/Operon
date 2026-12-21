@@ -10,8 +10,8 @@ from ._b59_common import numeric, strings, row_form
 
 class GtdbTaxonomyParseStep(Step):
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "gtdb_taxonomy_parse",
         "version": "1.0.0",

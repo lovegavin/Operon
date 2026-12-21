@@ -6,7 +6,7 @@ from ._genotype_common import form, index, labels
 
 class GenotypeCallRateQcStep(Step):
     definition = {
-        "protocol_version": 4, "protocol_revision": "4.0", 'required_assets': [], "id": "genotype_call_rate_qc",
+        "protocol_version": 1, "protocol_revision": "1.0", 'required_assets': [], "id": "genotype_call_rate_qc",
         "version": "1.0.0", "kind": "operator", "title": "Per-sample genotype call rate",
         "category": "Population genetics", "description": "Reports called fraction and a pass flag per sample.",
         "inputs_arity": 1, "output_parameter": "output", "outputs": [],

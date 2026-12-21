@@ -1,7 +1,7 @@
 """Explicit protocol migration at the desktop upgrade boundary or CLI.
 
-Graphs and profiles: v1/v2 to v3. Source files: v3 to protocol 4.0, which makes
-the mandatory asset plan and required_assets explicit.
+Graphs and profiles: v1/v2 to v3. Source files: legacy declarations to the
+current protocol 1.0 shape, which makes required_assets explicit.
 
 
 Preflight is read-only. --apply backs up every changed file before publishing;
@@ -110,7 +110,7 @@ def convert_documents(value, catalog, *, implementations=None, changes=None):
         is_v3 = all(isinstance(before.get(k), str) and len(before[k]) == 64 for k in ('code_sha', 'declaration_sha'))
         if not is_v3 and current and before.get("package") == current.get("package") and before != current:
             result["plugin_lock"][key] = deepcopy(current)
-            changes.append({"operator": key, "before": before, "after": current, "reason": "Explicit protocol 4.0 migration"})
+            changes.append({"operator": key, "before": before, "after": current, "reason": "Explicit protocol migration"})
     from src.web.models import Graph
     return Graph.model_validate(result).model_dump(mode="json")
 
@@ -190,7 +190,7 @@ def convert_source(text, manifest):
 
 
 def upgrade_source(source, revision=PROTOCOL_REVISION):
-    """Upgrade literal v3 definitions in one implementation file to protocol 4.0.
+    """Upgrade literal legacy definitions in one implementation file to the current protocol 1.0.
 
     Only the ``protocol_version``/``protocol_revision`` literals are rewritten and
     an explicit empty ``required_assets`` list is added to operators that lack it.
@@ -224,7 +224,7 @@ def upgrade_source(source, revision=PROTOCOL_REVISION):
             return
         version = ast.literal_eval(version_node)
         if version == 3:
-            edits.append((offset(version_node), end_offset(version_node), b'4'))
+            edits.append((offset(version_node), end_offset(version_node), str(PROTOCOL_VERSION).encode()))
             upgraded += 1
         elif version != PROTOCOL_VERSION:
             raise ValueError(f'{label}: cannot upgrade protocol_version {version!r}')
@@ -281,11 +281,9 @@ def _profile_plan(directory, current):
     old = json.loads(registry_bytes.decode("utf-8-sig")) if registry_bytes is not None else None
     active = deepcopy(current)
     if old:
-        if old.get("package_protocol_version") not in (None, 1, 2, PROTOCOL_VERSION):
-            raise ValueError("Cannot migrate an unknown library protocol version")
         external = [p["name"] for p in old.get("packages", []) if p.get("origin") != "bundled"]
         if external and old.get("package_protocol_version") != PROTOCOL_VERSION:
-            raise ValueError("Rebuild old external providers for protocol 4 before profile conversion: " + ", ".join(external) + ". Keep the old profile; install rebuilt providers into a separate profile and migrate exported workflows there.")
+            raise ValueError("Rebuild old external providers for the current operator protocol before profile conversion: " + ", ".join(external) + ". Keep the old profile; install rebuilt providers into a separate profile and migrate exported workflows there.")
         if old.get("package_protocol_version") == PROTOCOL_VERSION:
             active = deepcopy(old)
         else:
@@ -395,7 +393,7 @@ def migrate(*, path=None, profile_dir=None, workspace=None, data_dir=None, manif
                 result = upgraded_source.encode("utf-8")
             else:
                 if _read(manifest).get("protocol_version") == PROTOCOL_VERSION:
-                    raise ValueError("Source migration --manifest is only for v1/v2 descriptors; pass the v4 source alone")
+                    raise ValueError("Source migration --manifest is only for legacy descriptors; pass the current source alone")
                 code, parameter_files = convert_source_parts(source, _read(manifest), source_name=path.stem)
                 result = code.encode("utf-8")
         elif path.suffix.lower() in (".yaml", ".yml"):

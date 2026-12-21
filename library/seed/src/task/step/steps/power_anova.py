@@ -13,11 +13,11 @@ class PowerAnovaStep(Step):
     """Compute achieved power for a balanced one-way ANOVA."""
     parameters_file = 'power_anova.PowerAnovaStep.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'power_anova',
      'version': '1.0.0',
      'kind': 'operator',

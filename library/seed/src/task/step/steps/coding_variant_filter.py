@@ -33,7 +33,7 @@ class CodingVariantFilterStep(Step):
     provider = "operon-core"
     parameters_file = "coding_variant_filter.parameters.json"
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact',
                      'representations': ['file_artifact'],
@@ -41,7 +41,7 @@ class CodingVariantFilterStep(Step):
          'outputs': [{'logical_type': 'file_artifact',
                       'representations': ['file_artifact'],
                       'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "coding_variant_filter",
         "version": "1.0.0",
         "kind": "operator",

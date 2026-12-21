@@ -5,7 +5,7 @@ from operon_sdk import Form, Reader, Step, port, reader_contract
 
 class Sum(Step):
     parameters_file = 'Sum.parameters.json'
-    definition = {'protocol_version': 3,
+    definition = {'protocol_version': 1,
      'id': 'example.stream_sum',
      'version': '1.0.0',
      'kind': 'operator',
@@ -29,7 +29,11 @@ class Sum(Step):
                    'stream_fixed_bytes': 1024},
      'inputs_arity': 1,
      'outputs': [],
-     'output_parameter': None}
+     'output_parameter': None,
+     'protocol_revision': '1.0',
+     'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
+                      'outputs': []},
+     'required_assets': []}
 
     def run(self, ctx, inputs):
         self.total = float(np.nansum(inputs[0].data, dtype=np.float64))
@@ -45,7 +49,7 @@ class Sum(Step):
 
 class NpyReader(Reader):
     parameters_file = 'NpyReader.parameters.json'
-    definition = {'protocol_version': 3,
+    definition = {'protocol_version': 1,
      'id': 'example.disk_npy',
      'version': '1.0.0',
      'kind': 'reader',
@@ -62,13 +66,15 @@ class NpyReader(Reader):
                               'ndim': 2,
                               'axis_fields': [],
                               'info_open': False}},
-     'resources': {'memory_modes': ['full', 'disk'],
-                   'supports_cuda': False,
-                   'disk_protocol': 'dense-writer-v1'},
+     'resources': {'memory_modes': ['full', 'disk'], 'supports_cuda': False, 'disk_protocol': 'dense-writer-v1'},
      'extensions': ['.npy'],
      'requires_siblings': [],
      'excludes_siblings': [],
-     'handles_compression': False}
+     'handles_compression': False,
+     'protocol_revision': '1.0',
+     'data_formats': {'inputs': [],
+                      'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
+     'required_assets': []}
 
     def probe(self, path, **args):
         array = np.load(path, mmap_mode='r', allow_pickle=False)

@@ -97,17 +97,32 @@ The upstream interval_merge operator already sorts chromosome and start.
 
 class GenomeTracks(Step):
     parameters_file = 'tracks.parameters.json'
-    definition = {
-        'protocol_version': 3, 'id': 'example.genome_tracks', 'version': '0.1.0',
-        'kind': 'operator', 'title': 'Export genome tracks', 'category': 'data',
-        'description': 'Export merged intervals as validated BED and bedGraph for IGV or other genome browsers.',
-        'inputs_arity': 1, 'output_parameter': 'output', 'outputs': [],
-        'contracts': {'version': 1, 'inputs': [{'kind': 'form', 'ndim': 2, 'numeric': True,
-                       'info': {'representation': {'const': 'merged_intervals'}}}],
-                      'output': {'mode': 'declare', 'schema': {'kind': 'file', 'numeric': False,
-                                 'info': {'representation': {'const': 'genome_tracks'}}}}},
-        'resources': {'memory_modes': ['full'], 'estimate': 'estimate_memory', 'supports_cuda': False},
-    }
+    definition = {'protocol_version': 1,
+     'id': 'example.genome_tracks',
+     'version': '0.1.0',
+     'kind': 'operator',
+     'title': 'Export genome tracks',
+     'category': 'data',
+     'description': 'Export merged intervals as validated BED and bedGraph for IGV or other genome browsers.',
+     'inputs_arity': 1,
+     'output_parameter': 'output',
+     'outputs': [],
+     'contracts': {'version': 1,
+                   'inputs': [{'kind': 'form',
+                               'ndim': 2,
+                               'numeric': True,
+                               'info': {'representation': {'const': 'merged_intervals'}}}],
+                   'output': {'mode': 'declare',
+                              'schema': {'kind': 'file',
+                                         'numeric': False,
+                                         'info': {'representation': {'const': 'genome_tracks'}}}}},
+     'resources': {'memory_modes': ['full'], 'estimate': 'estimate_memory', 'supports_cuda': False},
+     'protocol_revision': '1.0',
+     'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
+                      'outputs': [{'logical_type': 'file_artifact',
+                                   'representations': ['file_artifact'],
+                                   'metadata': {}}]},
+     'required_assets': []}
 
     @classmethod
     def estimate_memory(cls, inputs, params, profiles):

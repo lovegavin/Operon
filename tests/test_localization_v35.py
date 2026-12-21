@@ -32,7 +32,7 @@ def compile_path(path):
 def test_v4_static_discovery_fallback_and_no_semantic_mutations(tmp_path):
     path, resource = localized(tmp_path, unsafe=True)
     before = compile_path(path)  # Top-level code raises if discovery imports it.
-    assert before['protocol_version'] == 4 and before['protocol_revision'] == '4.0'
+    assert before['protocol_version'] == 1 and before['protocol_revision'] == '1.0'
     assert 'answer.i18n.json' in module_assets(path)
     translated = project(before, 'zh-CN')
     assert translated['title'] == '答案'
@@ -51,7 +51,7 @@ def test_v4_static_discovery_fallback_and_no_semantic_mutations(tmp_path):
 def test_v4_without_language_pack_is_unchanged(tmp_path):
     path, _ = extension(tmp_path)
     value = compile_path(path)
-    assert value['protocol_revision'] == '4.0' and 'localization' not in value
+    assert value['protocol_revision'] == '1.0' and 'localization' not in value
     assert project(value, 'en') == value
 
 

@@ -108,7 +108,7 @@ def _read_payload(path: Path) -> dict[str, Any]:
     if not isinstance(payload, Mapping):
         raise BindingError("library_index_invalid", f"library index {path} is not an object", path=str(path))
     protocol = payload.get("protocol_version")
-    if protocol is not None and protocol not in (3, 4):
+    if protocol is not None and protocol != 1:
         raise BindingError(
             "library_index_invalid",
             f"library index {path} uses unsupported protocol {protocol!r}",

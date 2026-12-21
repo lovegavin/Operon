@@ -31,13 +31,13 @@ class LigandAdductMzStep(Step):
     """Ligand adduct m/z"""
     parameters_file = "ligand_adduct_mz.LigandAdductMzStep.parameters.json"
     definition = {
-        "protocol_revision": "4.0",
+        "protocol_revision": "1.0",
         'required_assets': [],
         "data_formats": {
             "inputs": [{"logical_type": "form", "representations": ["form"], "metadata": {}}],
             "outputs": [{"logical_type": "form", "representations": ["form"], "metadata": {}}],
         },
-        "protocol_version": 4,
+        "protocol_version": 1,
         "version": "1.0.0",
         "id": "ligand_adduct_mz",
         "kind": "operator",

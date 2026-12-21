@@ -9,8 +9,8 @@ class IntronRetentionStep(Step):
     """Length-normalised intron retention ratio per intron."""
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "intron_retention",
         "version": "1.0.0",

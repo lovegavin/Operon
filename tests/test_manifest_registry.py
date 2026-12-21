@@ -10,7 +10,7 @@ from src.web.models import Graph
 
 
 def write_operator(root, name='example'):
-    definition = {'protocol_version': 4, 'id': 'lab.' + name, 'version': '1.0.0',
+    definition = {'protocol_version': 1, 'id': 'lab.' + name, 'version': '1.0.0',
                   'kind': 'operator', 'title': name, 'category': 'Plugins',
                   'contracts': {'version': 1, 'inputs': [], 'output': {'mode': 'report'}},
                   'resources': {'memory_modes': ['full'], 'supports_cuda': False},
@@ -146,7 +146,7 @@ def test_existing_profile_keeps_overlays_and_pins_on_manifest_only_transition(so
     overlay['title'] = 'Saved custom title'
     overlay['parameters_schema'] = {'type': 'object', 'properties': {
         'report_title': {'type': 'string', 'default': 'Saved report default'}}}
-    before = ordinary.update_declarations({'protocol_version': 4, 'descriptors': [overlay]})
+    before = ordinary.update_declarations({'protocol_version': 1, 'descriptors': [overlay]})
     pinned = ordinary.pin(graph())
     if not enabled:
         before = ordinary.manage('lab-example', 'disable')

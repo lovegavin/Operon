@@ -7,7 +7,7 @@ OPERON_PLUGIN = {"name": "example-dropin-scale", "version": "0.1.0", "dependenci
 
 class Scale(Operator):
     parameters_file = 'Scale.parameters.json'
-    definition = {'protocol_version': 3,
+    definition = {'protocol_version': 1,
      'id': 'example.dropin_scale',
      'version': '0.1.0',
      'kind': 'operator',
@@ -29,7 +29,11 @@ class Scale(Operator):
      'dependency_imports': ['numpy'],
      'inputs_arity': 1,
      'outputs': [],
-     'output_parameter': 'output'}
+     'output_parameter': 'output',
+     'protocol_revision': '1.0',
+     'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
+                      'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
+     'required_assets': []}
 
     def compute(self, inputs, params, context):
         form = inputs[0]

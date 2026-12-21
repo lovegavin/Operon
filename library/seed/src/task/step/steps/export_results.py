@@ -125,8 +125,8 @@ class ExportResultsStep(Step):
     provider = 'operon-core'
     parameters_file = 'export_results.parameters.json'
     definition = {
-        'protocol_version': 4,
-        'protocol_revision': '4.0',
+        'protocol_version': 1,
+        'protocol_revision': '1.0',
         'required_assets': [], 'id': 'export_results', 'version': '1.0.0',
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form', 'file_artifact'], 'metadata': {}}],
                          'outputs': [{'logical_type': 'file_artifact', 'representations': ['file_artifact'], 'metadata': {}}]},

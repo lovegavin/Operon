@@ -27,7 +27,7 @@ class ResultReportStep(Step):
     provider = 'operon-core'
     parameters_file = 'result_report.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {
             'inputs': [{'logical_type': 'form',
@@ -35,7 +35,7 @@ class ResultReportStep(Step):
                         'metadata': {}}],
             'outputs': [],
         },
-        'protocol_version': 4,
+        'protocol_version': 1,
         'id': 'result_report',
         'version': '1.0.0',
         'kind': 'operator',

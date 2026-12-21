@@ -15,15 +15,15 @@ def test_build_still_writes_when_file_locking_is_unavailable(tmp_path, monkeypat
 
     monkeypatch.setattr(registry, 'source_root', lambda explicit=None: root)
     descriptor = {
-        'id': 'TinyReader', 'kind': 'reader', 'protocol_version': 4,
-        'protocol_revision': '4.0', 'extensions': ['.txt'],
+        'id': 'TinyReader', 'kind': 'reader', 'protocol_version': 1,
+        'protocol_revision': '1.0', 'extensions': ['.txt'],
         'entry_point': 'src.reader.readers.tiny_reader:TinyReader',
         'code_sha': 'a' * 64, 'declaration_sha': 'b' * 64,
     }
     monkeypatch.setattr(registry, 'scan_sources',
                         lambda root, warnings_out=None, **kwargs: ([(descriptor, None, None)], []))
     monkeypatch.setattr(registry, 'package_manifest', lambda descriptors, previous, root: {
-        'protocol_version': 4, 'packages': [{'name': 'tiny', 'version': '0.0.1'}],
+        'protocol_version': 1, 'packages': [{'name': 'tiny', 'version': '0.0.1'}],
     })
     monkeypatch.setattr('operon_sdk.protocol.catalog_entry',
                         lambda descriptor: {'id': descriptor['id']})
@@ -50,4 +50,4 @@ def test_build_still_writes_when_file_locking_is_unavailable(tmp_path, monkeypat
     assert any('file locking is unavailable' in entry['warning']
                for entry in report['warnings']), report['warnings']
     written = Path(report['written'][0])
-    assert json.loads(written.read_text(encoding='utf-8'))['protocol_version'] == 4
+    assert json.loads(written.read_text(encoding='utf-8'))['protocol_version'] == 1

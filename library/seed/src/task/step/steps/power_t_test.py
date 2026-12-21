@@ -13,11 +13,11 @@ class PowerTTestStep(Step):
     """Compute achieved power for a t test from effect size and sample size."""
     parameters_file = 'power_t_test.PowerTTestStep.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'power_t_test',
      'version': '1.0.0',
      'kind': 'operator',

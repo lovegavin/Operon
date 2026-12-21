@@ -43,7 +43,7 @@ class Identity(Step):
         return {'values': self.values}
 ''', encoding='utf-8')
     from operon_sdk.declarations import compile_declaration
-    common = {'protocol_version': 4, 'version': '1.0.0', 'title': 'Fixture',
+    common = {'protocol_version': 1, 'version': '1.0.0', 'title': 'Fixture',
               'parameters_schema': {'type': 'object', 'properties': {}, 'additionalProperties': False},
               'resources': {'memory_modes': ['full'], 'supports_cuda': False}}
     reader = {**deepcopy(common), 'id': 'OwnedReader', 'kind': 'reader',

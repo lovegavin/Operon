@@ -16,11 +16,11 @@ class ZarrReader(Reader):
     """Read a two-dimensional numeric Zarr array or group member."""
     parameters_file = 'zarr_reader.ZarrReader.parameters.json'
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        'protocol_version': 4,
+        'protocol_version': 1,
      'id': 'ZarrReader',
      'version': '1.0.0',
      'kind': 'reader',

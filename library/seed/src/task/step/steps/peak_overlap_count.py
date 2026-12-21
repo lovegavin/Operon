@@ -7,7 +7,7 @@ from ._peak_overlap_common import intervals, overlap, feature_rows, metric_form,
 
 class PeakOverlapCountStep(Step):
     definition = {
-        "protocol_version": 4, "protocol_revision": "4.0", 'required_assets': [], "id": "peak_overlap_count",
+        "protocol_version": 1, "protocol_revision": "1.0", 'required_assets': [], "id": "peak_overlap_count",
         "version": "1.0.0", "kind": "operator", "title": "Count peaks overlapping genes",
         "category": "Epigenomics", "description": "Counts how many peaks overlap any gene feature.",
         "inputs_arity": 2, "output_parameter": "output", "outputs": [],

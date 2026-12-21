@@ -14,7 +14,7 @@ from operon import protocols as protocol_registry
 from operon.version import APP_VERSION
 
 
-def _bundle(path, *, protocol_version=4, packages=None):
+def _bundle(path, *, protocol_version=1, packages=None):
     payload = b"wheel"
     files = {"packages/example-1.0-py3-none-any.whl": hashlib.sha256(payload).hexdigest()}
     library = {

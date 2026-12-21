@@ -71,10 +71,6 @@ def identity() -> dict[str, Any]:
     }
 
 
-#: Legacy revision string of the pre-1.0.0 frozen protocol set.  Deprecated:
-#: consumers must compare the namespaced ids from :mod:`operon.protocols`.
-PROTOCOL_REVISION = "2.5"
-
 #: Schema identifiers embedded in older documents.  The number is the *major*
 #: schema version; new documents use the namespaced ids in ``protocols``.
 CAPSULE_SCHEMA = 1
@@ -84,16 +80,7 @@ ASSET_MANIFEST_SCHEMA = 1
 ASSET_INDEX_SCHEMA = 1
 REMOTE_SCHEMA = 1
 
-#: Legacy list of frozen documents kept for ``operon.selfcheck``.
-FROZEN_PROTOCOLS = (
-    "CAPSULE-MANIFEST-v1.md",
-    "RECEIPT-STATE-v1.md",
-    "SLOT-ABI-v1.md",
-    "REMOTE-CAPSULE-v1.md",
-    "ASSET-MANIFEST-v1.md",
-)
-
-#: Legacy slot ABI constants kept while the slot-interpreter migration runs.
+#: Slot ABI constants for the current slot-interpreter.
 SLOT_ABI = 1
 SLOT_MINORS = {1: ("1.0.0",)}
 COMPATIBLE_SLOT_ABIS = (1,)
@@ -105,14 +92,12 @@ __all__ = [
     "build_int",
     "identity",
     "DATA_SCHEMA",
-    "PROTOCOL_REVISION",
     "CAPSULE_SCHEMA",
     "CAPSULE_IDENTITY_SCHEMA",
     "RECEIPT_SCHEMA",
     "ASSET_MANIFEST_SCHEMA",
     "ASSET_INDEX_SCHEMA",
     "REMOTE_SCHEMA",
-    "FROZEN_PROTOCOLS",
     "SLOT_ABI",
     "SLOT_MINORS",
     "COMPATIBLE_SLOT_ABIS",

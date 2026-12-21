@@ -62,13 +62,13 @@ class StructureMdTicaStep(Step):
     provider = "operon-core"
     parameters_file = "structure_md_tica.StructureMdTicaStep.parameters.json"
     definition = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'file_artifact', 'representations': ['file_artifact'], 'metadata': {}},
         {'logical_type': 'file_artifact', 'representations': ['file_artifact'], 'metadata': {}},
     ],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "structure_md_tica",
         "version": "1.0.1",
         "kind": "operator",

@@ -7,11 +7,11 @@ from ._b69_common import column_index, numeric_column, string_column, result_for
 
 class Cdr3PropertiesStep(Step):
     definition = {
-    "protocol_version": 4,
+    "protocol_version": 1,
     "id": "cdr3_properties",
     "version": "1.0.0",
     "kind": "operator",
-    "protocol_revision": "4.0",
+    "protocol_revision": "1.0",
     'required_assets': [],
     "title": "CDR3 amino-acid composition and properties",
     "category": "Immunology",

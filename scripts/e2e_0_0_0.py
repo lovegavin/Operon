@@ -1,4 +1,4 @@
-"""End-to-end check for the Operon 0.0.0 trial build.
+"""End-to-end check for the Operon 1.0.0 trial build.
 
 The script creates throwaway roots under the system temp directory and drives
 the real command line through subprocesses.  It never touches ``~/.operon``
@@ -165,7 +165,7 @@ def _run(base: Path, root: Path, peer: Path) -> None:
     # 1. anonymous status exposes version and build only
     result = ok("anonymous root status", cli(root, ["root", "status", "--json"]))
     document = payload(result)
-    assert document.get("version") == "0.0.0", document
+    assert document.get("version") == "1.0.0", document
     assert isinstance(document.get("build"), int), document
     assert document.get("public") is True, document
 
@@ -264,7 +264,7 @@ def _run(base: Path, root: Path, peer: Path) -> None:
     ok("restored login", cli(restored_root, ["login", "--user", "admin", "--password-stdin"], admin_password + "\n"))
     assert (restored_root / "data" / "accounts" / "accounts.json").is_file(), "restored accounts missing"
 
-    # 11. remote loopback: peer root answers auth.login and mailbox.put
+    # 11. remote loopback: peer root answers auth.login; management RPC is forbidden
     peer_token_file = peer / "bootstrap.token"
     ok("peer bootstrap token", cli(peer, ["account", "bootstrap-token", "--token-file", str(peer_token_file)]))
     peer_bootstrap = ok(
@@ -282,13 +282,14 @@ def _run(base: Path, root: Path, peer: Path) -> None:
     assert connected.get("channel") == "loopback", connected
     remote_plan = base / "remote-plan.json"
     remote_plan.write_text(json.dumps({"probe": True}), encoding="utf-8")
-    submitted = payload(
-        ok(
-            "remote mailbox put",
-            cli(root, ["mailbox", "put", "--remote", "peer", "--module", "slot-installer", "--version", "1", "--kind", "slot-install", "--file", str(remote_plan), "--ticket", ticket(root, "mailbox.put", admin_password), "--json"]),
-        )
+    refused = cli(
+        root,
+        ["mailbox", "put", "--remote", "peer", "--module", "slot-installer", "--version", "1", "--kind", "slot-install", "--file", str(remote_plan), "--ticket", ticket(root, "mailbox.put", admin_password), "--json"],
     )
-    assert submitted.get("origin", {}).get("account") == "admin", submitted
+    ok("remote mailbox put forbidden", refused, expect=3)
+    refused_doc = json.loads(refused.stderr)
+    assert refused_doc["error"]["code"] == "remote_method_forbidden", refused_doc
+    assert "only accepts capsule run requests" in refused_doc["error"]["message"], refused_doc
 
     # 12. MCP token: issue, list, revoke
     issued = payload(

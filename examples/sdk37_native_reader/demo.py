@@ -10,16 +10,19 @@ from operon_sdk import Reader, NativeArray
 
 class MappedReader(Reader):
     parameters_file = 'demo.parameters.json'
-    definition = {
-        'protocol_version': 3, 'protocol_revision': '3.7',
-        'id': 'example.mapped_array', 'version': '1.0.0', 'kind': 'reader',
-        'title': 'Mapped numeric array', 'extensions': ['.npy'],
-        'contracts': {'inputs': [], 'output': {'numeric': True, 'ndim': 2}},
-        'data_formats': {'inputs': [], 'outputs': [
-            {'logical_type': 'form', 'representations': ['native.ndarray']}]},
-        'resources': {'memory_modes': ['full'], 'supports_cuda': False},
-        'dependencies': ['numpy>=1.26'], 'dependency_imports': ['numpy'],
-    }
+    definition = {'protocol_version': 1,
+     'protocol_revision': '1.0',
+     'id': 'example.mapped_array',
+     'version': '1.0.0',
+     'kind': 'reader',
+     'title': 'Mapped numeric array',
+     'extensions': ['.npy'],
+     'contracts': {'inputs': [], 'output': {'numeric': True, 'ndim': 2}},
+     'data_formats': {'inputs': [], 'outputs': [{'logical_type': 'form', 'representations': ['native.ndarray']}]},
+     'resources': {'memory_modes': ['full'], 'supports_cuda': False},
+     'dependencies': ['numpy>=1.26'],
+     'dependency_imports': ['numpy'],
+     'required_assets': []}
 
     def read(self, path, dims, labels, **args):
         import numpy as np

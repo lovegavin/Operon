@@ -9,8 +9,8 @@ class ExonSkippingStep(Step):
     """Per-exon inclusion ratio and deviation from the gene mean."""
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "exon_skipping",
         "version": "1.0.0",

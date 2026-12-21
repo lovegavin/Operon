@@ -19,7 +19,7 @@ def test_source_ids_and_parameter_schemas_match_static_manifest():
     assert found.keys() == indexed.keys()
     for key, source in found.items():
         spec = Descriptor.model_validate(indexed[key])
-        assert spec.protocol_version == 4
+        assert spec.protocol_version == 1
         assert spec.parameters_schema == source['parameters_schema']
         assert spec.contracts == source['contracts']
         assert spec.title.strip()

@@ -78,11 +78,11 @@ class AntibodyCdrGraftStep(Step):
     parameters_file = "antibody_cdr_graft.AntibodyCdrGraftStep.parameters.json"
 
     definition: dict[str, Any] = {
-        'protocol_revision': '4.0',
+        'protocol_revision': '1.0',
         'required_assets': [],
         'data_formats': {'inputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}],
          'outputs': [{'logical_type': 'form', 'representations': ['form'], 'metadata': {}}]},
-        "protocol_version": 4,
+        "protocol_version": 1,
         "id": "antibody_cdr_graft",
         "version": "1.0.0",
         "kind": "operator",

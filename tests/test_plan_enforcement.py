@@ -1,4 +1,4 @@
-"""Protocol 4 asset-plan enforcement in refresh and source-library paths."""
+"""Protocol 1 asset-plan enforcement in refresh and source-library paths."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def test_refresh_maps_missing_plan_to_asset_plan_incomplete(monkeypatch):
 
     report = {"errors": [
         {"source": "src/task/step/steps/order_axis.py",
-         "error": "missing protocol 4.0 asset plan src/task/step/steps/order_axis.asset-plan.json",
+         "error": "missing protocol 1 asset plan src/task/step/steps/order_axis.asset-plan.json",
          "code": "asset_plan_incomplete"},
     ]}
     monkeypatch.setattr(registry, "maintain", lambda *args, **kwargs: report)
@@ -47,7 +47,7 @@ def test_source_refresh_requires_operator_asset_plans(tmp_path):
     (root / "src/reader/readers").mkdir(parents=True)
     (root / "operon").mkdir()
     (root / "operon/builtin_packages.json").write_text(
-        json.dumps({"schema_version": 1, "protocol_version": 4, "packages": []}),
+        json.dumps({"schema_version": 1, "protocol_version": 1, "packages": []}),
         encoding="utf-8")
     for name in ("order_axis.py", "order_axis.parameters.json",
                  "order_axis.OrderAxisStep.md"):
@@ -63,10 +63,9 @@ def test_source_refresh_requires_operator_asset_plans(tmp_path):
 def test_generated_adapters_use_the_current_protocol():
     from operon import dropins, script_operators
 
-    assert dropins.PROTOCOL_VERSION == 4
-    assert script_operators.PROTOCOL_VERSION == 4
-    assert script_operators.PROTOCOL_REVISION == "4.0"
-    # Compatibility aliases must not drift back to the legacy protocol.
-    assert dropins.LEGACY_PROTOCOL_VERSION == 4
-    assert script_operators.LEGACY_PROTOCOL_VERSION == 4
-    assert script_operators.LEGACY_PROTOCOL_REVISION == "4.0"
+    assert dropins.PROTOCOL_VERSION == 1
+    assert script_operators.PROTOCOL_VERSION == 1
+    assert script_operators.PROTOCOL_REVISION == "1.0"
+    assert not hasattr(dropins, "LEGACY_PROTOCOL_VERSION")
+    assert not hasattr(script_operators, "LEGACY_PROTOCOL_VERSION")
+    assert not hasattr(script_operators, "LEGACY_PROTOCOL_REVISION")

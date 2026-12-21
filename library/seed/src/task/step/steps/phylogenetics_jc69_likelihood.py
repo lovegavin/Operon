@@ -40,8 +40,8 @@ class PhylogeneticsJc69LikelihoodStep(Step):
     parameters_file = "phylogenetics_jc69_likelihood.PhylogeneticsJc69LikelihoodStep.parameters.json"
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "phylogenetics_jc69_likelihood",
         "version": "1.0.0",

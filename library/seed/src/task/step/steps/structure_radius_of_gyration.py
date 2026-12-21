@@ -36,8 +36,8 @@ class StructureRadiusOfGyrationStep(Step):
     parameters_file = "structure_radius_of_gyration.StructureRadiusOfGyrationStep.parameters.json"
 
     definition = {
-        "protocol_version": 4,
-        "protocol_revision": "4.0",
+        "protocol_version": 1,
+        "protocol_revision": "1.0",
         'required_assets': [],
         "id": "structure_radius_of_gyration",
         "version": "1.0.0",
