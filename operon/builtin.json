@@ -4,6 +4,158 @@
   "version": "1.0.0",
   "commands": [
     {
+      "name": "analysis.discover",
+      "kind": "query",
+      "description": "Start here for local grouped CSV analysis: available operators, graph template and synthetic sample. Adapt group/value columns, then save, build, run. Do not substitute sample data for user data.",
+      "args": [],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.save",
+      "kind": "invoke",
+      "description": "Validate and save one complete graph revision locally, without raw data. Returns revision and normalized graph.",
+      "args": [
+        {
+          "name": "graph",
+          "flag": "--graph",
+          "type": "string",
+          "required": true,
+          "description": "JSON object as a string, based on analysis.discover example.graph. No source, CSV contents or results."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.show",
+      "kind": "query",
+      "description": "Read an exact saved analysis graph for inspection or editing. Save changes as a new revision.",
+      "args": [
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "string",
+          "required": true,
+          "description": "Exact revision from analysis.save or analysis.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.build",
+      "kind": "invoke",
+      "description": "Freeze a saved revision, actual input contents and referenced operators locally. Returns capsule_id; does not run.",
+      "args": [
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "string",
+          "required": true,
+          "description": "Exact revision from analysis.save or analysis.list."
+        },
+        {
+          "name": "inputs",
+          "flag": "--inputs",
+          "type": "string",
+          "required": true,
+          "description": "JSON object as a string mapping input IDs to UTF-8 file contents (not paths), e.g. {\"csv\":\"group,value\\nA,1\\n\"}."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.run",
+      "kind": "invoke",
+      "description": "Run one frozen analysis locally. Each call appends a new run; use result to retrieve an existing one. Returns steps, outputs, digests and run_id.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.result",
+      "kind": "query",
+      "description": "Read the exact recorded analysis outputs and provenance without rerunning.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.run or analysis.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.list",
+      "kind": "query",
+      "description": "List this account’s saved analysis revisions, capsules and run IDs, without input data.",
+      "args": [],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "account.bootstrap",
       "kind": "invoke",
       "description": "Consume the one-time bootstrap token and create the first owner account.",

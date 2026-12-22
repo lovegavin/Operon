@@ -1,0 +1,228 @@
+"""Account-local storage and operations for docs/protocol/{graph,capsule,capsule-run}.md."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+import uuid
+from pathlib import Path
+
+from .capsules import frozen, interpreter
+from .graphs.bindings import normalize
+
+
+TABLES = Path(__file__).resolve().parents[1] / 'library' / 'tables'
+_REVISION = re.compile('[0-9a-f]{64}')
+_CAPSULE = re.compile('cap_[0-9a-f]{64}')
+_RUN = re.compile('run_[0-9a-f]{32}')
+_MAX_INPUT = 1024 * 1024
+_MAX_GRAPH = 65536
+
+
+class AnalysisError(Exception):
+    def __init__(self, code, message, details=None):
+        super().__init__(message)
+        self.code = code
+        self.details = details
+
+
+def _encode(obj):
+    return json.dumps(obj, sort_keys=True, allow_nan=False, ensure_ascii=False,
+                      separators=(',', ':')).encode('utf-8')
+
+
+def _digest(obj):
+    return hashlib.sha256(_encode(obj)).hexdigest()
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('duplicate JSON field')
+    return obj
+
+
+def _parse(text, limit, code):
+    try:
+        if len(text.encode('utf-8')) > limit:
+            raise ValueError(f'JSON exceeds {limit} bytes')
+        obj = json.loads(text, object_pairs_hook=_unique)
+        if not isinstance(obj, dict):
+            raise ValueError('expected a JSON object')
+        _encode(obj)
+        return obj
+    except (ValueError, RecursionError) as exc:
+        raise AnalysisError(code, str(exc)) from exc
+
+
+def _publish(path, obj):
+    """Publish a complete snapshot atomically, never overwriting a prior file."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    data = _encode(obj)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+    try:
+        with tmp.open('wb') as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            if path.is_symlink() or path.read_bytes() != data:
+                raise AnalysisError('integrity_error', 'Existing record does not match its identity')
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read(path):
+    try:
+        if path.is_symlink():
+            raise ValueError('unexpected link')
+        data = path.read_bytes()
+        obj = json.loads(data)
+        if not isinstance(obj, dict) or _encode(obj) != data:
+            raise ValueError('invalid document')
+        return obj
+    except FileNotFoundError as exc:
+        raise AnalysisError('not_found', 'No such analysis record in this account') from exc
+    except (ValueError, RecursionError) as exc:
+        raise AnalysisError('integrity_error', 'Damaged analysis record') from exc
+
+
+def _catalog():
+    operators = {}
+    for name in ('table.group', 'chart.bar', 'report.summary'):
+        directory = TABLES / name
+        if not directory.exists():
+            continue
+        try:
+            metadata = json.loads((directory / 'operator.json').read_bytes(), object_pairs_hook=_unique)
+            source = (directory / 'operator.py').read_text(encoding='utf-8')
+            key = (name, metadata['version'])
+            interpreter.check_trusted({key: (metadata, source)})
+        except (OSError, TypeError, KeyError, ValueError, RecursionError) as exc:
+            raise AnalysisError('library_invalid', f'Cannot verify installed operator {name}') from exc
+        operators[key] = (metadata, source)
+    return operators
+
+
+def discover():
+    catalog = _catalog()
+    payload = {'operators': [meta for meta, _ in catalog.values()], 'target': 'local',
+               'max_inputs_json_bytes': _MAX_INPUT, 'example': None}
+    if len(catalog) == 3:
+        def node(key, name, inputs, **params):
+            return {'id': key, 'operator': {'name': name, 'version': '1.0.0'},
+                    'params': params, 'inputs': inputs}
+
+        graph = {'graph_id': 'grouped_csv', 'name': 'Grouped CSV',
+                 'inputs': {'csv': {'file': 'data.csv', 'type': 'text'}},
+                 'nodes': [node('grouped', 'table.group', {'csv': 'input.csv'}, group='group', value='value'),
+                           node('chart', 'chart.bar', {'groups': 'grouped.groups'}),
+                           node('summary', 'report.summary', {'groups': 'grouped.groups'})],
+                 'outputs': {'groups': 'grouped.groups', 'chart': 'chart.svg', 'report': 'summary.report'}}
+        payload['example'] = {'graph': graph, 'inputs': {'csv': 'group,value\nA,1\nB,4\nA,3\n'}}
+    return payload
+
+
+def _id(pattern, value):
+    if not pattern.fullmatch(value):
+        raise AnalysisError('invalid_argument', 'Invalid analysis identifier')
+    return value
+
+
+class Workspace:
+    def __init__(self, data: Path, account: dict):
+        # Bind the verified account incarnation, not a user-controlled path or a reusable name.
+        if not account.get('username') or not account.get('created_at'):
+            raise AnalysisError('not_logged_in', 'Verified account required')
+        self.base = data / 'analysis' / _digest([account['username'], account['created_at']])
+        self.graphs = self.base / 'graphs'
+        self.capsules = self.base / 'capsules'
+
+    def save(self, graph):
+        obj = _parse(graph, _MAX_GRAPH, 'invalid_graph')
+        catalog = _catalog()
+        try:
+            if isinstance(obj.get('nodes'), list) and len(obj['nodes']) > 16:
+                raise ValueError('At most 16 nodes per local analysis')
+            obj = normalize(obj, {k: meta for k, (meta, _) in catalog.items()})
+        except ValueError as exc:
+            raise AnalysisError('invalid_graph', str(exc)) from exc
+        revision = _digest(obj)
+        _publish(self.graphs / (revision + '.json'), obj)
+        return {'revision': revision, 'graph': obj}
+
+    def show(self, revision):
+        graph = _read(self.graphs / (_id(_REVISION, revision) + '.json'))
+        if _digest(graph) != revision:
+            raise AnalysisError('integrity_error', 'Graph revision digest mismatch')
+        return {'revision': revision, 'graph': graph}
+
+    def build(self, revision, inputs):
+        graph = self.show(revision)['graph']
+        raw = _parse(inputs, _MAX_INPUT, 'invalid_inputs')
+        try:
+            plan = frozen.freeze(graph, raw, _catalog())
+        except ValueError as exc:
+            raise AnalysisError('build_failed', str(exc)) from exc
+        capsule = plan['capsule_id']
+        _publish(self.capsules / capsule / 'plan.json', plan)
+        return {'revision': revision, 'capsule_id': capsule}
+
+    def _verified(self, capsule):
+        plan = _read(self.capsules / _id(_CAPSULE, capsule) / 'plan.json')
+        try:
+            if plan.get('capsule_id') != capsule:
+                raise ValueError('Unexpected capsule identity')
+            graph, raw, operators = frozen.verify(plan)
+            interpreter.check_trusted(operators)
+            return graph, raw, operators
+        except (ValueError, RecursionError) as exc:
+            raise AnalysisError('invalid_plan', str(exc)) from exc
+
+    def run(self, capsule):
+        graph, raw, operators = self._verified(capsule)
+        run = 'run_' + uuid.uuid4().hex
+        record = interpreter.execute(graph, raw, operators, self.base / 'cache')
+        record.update(capsule_id=capsule, revision=_digest(graph), run_id=run)
+        _publish(self.capsules / capsule / 'runs' / (run + '.json'),
+                 {'record': record, 'sha256': _digest(record)})
+        return self._outcome(record)
+
+    @staticmethod
+    def _outcome(record):
+        if record['status'] == 'failed':
+            details = {k: record[k] for k in ('status', 'run_id', 'capsule_id', 'revision')}
+            details['failed_step'] = next((s['id'] for s in record['steps'] if s['status'] == 'failed'), None)
+            raise AnalysisError(record['error']['code'], record['error']['message'], details)
+        return record
+
+    def result(self, capsule, run):
+        graph, _, _ = self._verified(capsule)
+        obj = _read(self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json'))
+        record = obj.get('record')
+        if (not isinstance(record, dict) or obj.get('sha256') != _digest(record)
+                or record.get('capsule_id') != capsule or record.get('run_id') != run
+                or record.get('revision') != _digest(graph)):
+            raise AnalysisError('integrity_error', 'Run record digest or identity mismatch')
+        return self._outcome(record)
+
+    def list(self):
+        graphs, capsules = [], []
+        for path in sorted(self.graphs.glob('*.json')):
+            if _REVISION.fullmatch(path.stem):
+                graph = self.show(path.stem)['graph']
+                graphs.append({'revision': path.stem, 'graph_id': graph['graph_id'],
+                               'name': graph.get('name', graph['graph_id'])})
+        for path in sorted(self.capsules.glob('cap_*/plan.json')):
+            capsule = path.parent.name
+            if _CAPSULE.fullmatch(capsule):
+                graph, _, _ = self._verified(capsule)
+                runs = sorted(p.stem for p in (path.parent / 'runs').glob('*.json') if _RUN.fullmatch(p.stem))
+                capsules.append({'capsule_id': capsule, 'revision': _digest(graph), 'runs': runs})
+        return {'graphs': graphs, 'capsules': capsules}

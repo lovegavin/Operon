@@ -1,0 +1,112 @@
+"""Live analysis via the HTTP configuration distributed by the root."""
+
+import asyncio
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import httpx
+import pytest
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+from operon.accounts import Accounts
+
+
+@pytest.fixture
+def gateway(tmp_path):
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    accounts.create("owner", "owner", password="Owner-Test-12345")
+    accounts.create("alice", "agent", password="Alice-Test-12345")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPERON_")}
+    cwd = Path(__file__).resolve().parents[1]
+    base = [sys.executable, "-B", "-m", "operon.entry", "--root", str(tmp_path)]
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    with subprocess.Popen([*base, "host", "serve", "--port", str(port)], env=env, cwd=cwd) as server:
+        try:
+            with httpx.Client(base_url=url, trust_env=False, timeout=5) as client:
+                deadline = time.monotonic() + 15
+                while True:
+                    assert server.poll() is None and time.monotonic() < deadline
+                    try:
+                        response = client.post("/api/auth/login", json={"account": "owner", "password": "Owner-Test-12345"})
+                        break
+                    except httpx.ConnectError:
+                        time.sleep(.05)
+                response.raise_for_status()
+                token = response.json()["token"]
+                client.headers["Authorization"] = "Bearer " + token
+                def cli(*args):
+                    command = [*base, "--json", *args]
+                    proc = subprocess.run(command, cwd=cwd, env=env, input="Owner-Test-12345\n" if args[0] == "login" else "",
+                                          encoding="utf-8", capture_output=True, timeout=15)
+                    assert proc.returncode == 0, proc.stderr
+                    return json.loads(proc.stdout)
+
+                assert cli("login", "--user", "owner", "--password-stdin")["logged_in"]
+                issued = cli("mcp-token", "issue", "--account", "alice")
+                config = issued["mcp_config"]["mcpServers"]["operon"]
+                assert config["type"] == "http" and config["url"] == url + "/mcp"
+                selection = client.post("/api/mcp-service", json={"key_id": issued["key_id"]})
+                assert selection.json()["capability"]["effective_key_id"] == issued["key_id"]
+                yield config, client
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+                pytest.fail("gateway did not exit after client shutdown")
+
+
+@asynccontextmanager
+async def connect(config):
+    async with httpx.AsyncClient(headers=config["headers"], trust_env=False) as client:
+        async with streamable_http_client(config["url"], http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                async def call(verb, **args):
+                    reply = await session.call_tool("analysis__" + verb, args)
+                    assert not reply.isError, reply.content
+                    return json.loads(reply.content[0].text)
+                yield session, call
+
+
+def test_published_config_to_live_analysis_and_reconnect(gateway):
+    config, admin = gateway
+
+    async def journey():
+        async with connect(config) as (session, call):
+            names = {tool.name for tool in (await session.list_tools()).tools}
+            assert "account__create" not in names
+            assert {"analysis__" + verb for verb in "discover save show build run list result".split()} <= names
+            graph = (await call("discover"))["example"]["graph"]
+            node = next(n for n in graph["nodes"] if n["operator"]["name"] == "table.group")
+            node["params"] = {"group": "地区", "value": "净额"}
+            saved = await call("save", graph=json.dumps(graph, ensure_ascii=False))
+            raw = {"csv": '地区,净额\n"南,区",9\n北,-2\n北,\n北,6\n'}
+            built = await call("build", revision=saved["revision"], inputs=json.dumps(raw))
+            capsule = built["capsule_id"]
+            record = await call("run", capsule=capsule)
+            assert record["result"]["groups"] == [
+                {"group": "北", "count": 2, "sum": 4, "mean": 2},
+                {"group": "南,区", "count": 1, "sum": 9, "mean": 9},
+            ]
+        async with connect(config) as (_, call):
+            assert await call("result", capsule=capsule, run=record["run_id"]) == record
+            assert (await call("list"))["capsules"][0]["runs"] == [record["run_id"]]
+
+    asyncio.run(asyncio.wait_for(journey(), timeout=30))
+    own = admin.post("/api/execute", json={"command": "analysis.list", "args": {}})
+    assert own.json()["result"] == {"graphs": [], "capsules": []}
+    assert admin.post("/api/mcp-service", json={"key_id": None}).json()["service"]["enabled"] is False
+    assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401

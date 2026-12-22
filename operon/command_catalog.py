@@ -22,6 +22,7 @@ MANIFEST_GLOB = "*/1/module.json"
 ARG_TYPES = frozenset({"string", "integer", "number", "boolean"})
 
 ROOT_FAMILIES = (
+    "analysis",
     "account",
     "auth",
     "root",

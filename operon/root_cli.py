@@ -492,6 +492,13 @@ def _pid_alive(pid):
 COMMAND_TREE = """Operon root commands:
 
   version [--json]
+  analysis discover
+  analysis save --graph JSON
+  analysis show --revision REVISION
+  analysis build --revision REVISION --inputs JSON
+  analysis run --capsule ID
+  analysis result --capsule ID --run ID
+  analysis list
   account bootstrap [--user USER] [--token-file FILE]
   account bootstrap-token [--token-file FILE]
   account list
@@ -610,6 +617,13 @@ def _build_parser():
         "--version", action="version", version="operon root " + str(__version__)
     )
     subparsers = parser.add_subparsers(dest="command", metavar="<command>")
+
+    analysis = subparsers.add_parser("analysis", help="work with local frozen analyses")
+    actions = analysis.add_subparsers(dest="analysis_command", required=True)
+    for verb, fields in _ANALYSIS_ARGS.items():
+        action = actions.add_parser(verb)
+        for field in fields:
+            action.add_argument("--" + field, required=True)
 
     account = subparsers.add_parser("account", help="manage local accounts")
     account_sub = account.add_subparsers(dest="account_command", metavar="<action>")
@@ -1075,7 +1089,18 @@ def _build_parser():
     return parser
 
 
+_ANALYSIS_ARGS = {
+    "discover": (),
+    "save": ("graph",),
+    "show": ("revision",),
+    "build": ("revision", "inputs"),
+    "run": ("capsule",),
+    "result": ("capsule", "run"),
+    "list": (),
+}
+
 _HANDLERS = {
+    **{("analysis", verb): "cmd_analysis" for verb in _ANALYSIS_ARGS},
     ("account", "bootstrap"): "cmd_account_bootstrap",
     ("account", "bootstrap-token"): "cmd_account_bootstrap_token",
     ("account", "recover"): "cmd_account_recover",
@@ -3760,6 +3785,22 @@ class RootApp:
         payload = {"action": "remote_assets_deploy", "remote": name}
         payload.update(result)
         self.emit(payload, "remote '%s': deployed asset plan" % name)
+        return EXIT_OK
+
+    def cmd_analysis(self, args):
+        from .analysis import AnalysisError, Workspace, discover
+
+        _, account = self.require_session()
+        verb = args.analysis_command
+        try:
+            workspace = Workspace(self.data, account)
+            fields = {field: getattr(args, field) for field in _ANALYSIS_ARGS[verb]}
+            payload = discover() if verb == "discover" else getattr(workspace, verb)(**fields)
+        except AnalysisError as error:
+            raise CLIError(error.code, str(error), details=error.details) from error
+        except OSError as error:
+            raise CLIError("analysis_io_error", "Cannot read or write local analysis storage") from error
+        self.emit(payload, text=_json_text(payload))
         return EXIT_OK
 
     def cmd_root_targets(self, args):
