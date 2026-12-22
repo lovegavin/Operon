@@ -406,7 +406,7 @@ async function testIssuedSecretIsWipedOnLogout() {
   assert.equal(s.el("#token-client-config-text").textContent, "", "plaintext token config text was cleared");
   for (const selector of [
     "#token-detail", "#account-detail", "#task-detail", "#receipt-detail", "#capsule-detail",
-    "#operator-detail", "#library-detail", "#slot-detail", "#plan-detail", "#remote-detail",
+    "#operator-detail", "#library-detail", "#slot-detail", "#plan-detail", "#workspace-identity", "#remote-workspace",
     "#root-audit-detail",
   ]) {
     assert.equal(s.el(selector).hidden, true, `${selector} hidden after logout`);

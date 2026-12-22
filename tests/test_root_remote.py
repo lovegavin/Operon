@@ -643,14 +643,14 @@ def test_agent_can_sign_in_and_use_remote_without_admin_privileges(tmp_path):
     view = json.loads(shown.out)
     assert view["account"] == "poolanalyst81"
     assert set(view["accounts"]) == {"poolanalyst81"}
-    assert view["session_token"].startswith("rses1_")
-    assert view["session_token"] != owner_token
+    assert "session_token" not in shown.out and "rses1_" not in shown.out
+    assert view["state"] == "saved" and view["selectable"]
+    assert set(view["accounts"]["poolanalyst81"]) == {"account", "expires_at"}
 
     raw = json.loads(profile_path.read_text(encoding="utf-8"))
     assert raw["actor_sessions"]["poolanalyst81"]["account"] == "poolanalyst81"
-    assert raw["actor_sessions"]["poolanalyst81"]["accounts"]["poolanalyst81"][
-        "session_token"
-    ] == view["session_token"]
+    token = raw["actor_sessions"]["poolanalyst81"]["accounts"]["poolanalyst81"]["session_token"]
+    assert token.startswith("rses1_") and token != owner_token
     # The owner's bucket and active peer account were not touched.
     assert raw["actor_sessions"]["admin"]["account"] == "admin"
     assert raw["actor_sessions"]["admin"]["accounts"]["admin"]["session_token"] == owner_token
@@ -828,6 +828,15 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
         assert owner_row["admin"] is False
         assert owner_row["account"] == "admin"
         assert owner_row["logged_in"] is True
+        assert "rses1_" not in owner_response.text and "session_token" not in owner_response.text
+        assert "connected" not in owner_row and "exec" not in owner_row
+        from operon import mcp_server
+        key = local_accounts.issue_mcp_key("admin")["key"]
+        discovered = mcp_server.dispatch_tool(client, key, "root.targets", {})
+        assert next(row for row in discovered["targets"] if not row["local"]) == owner_row
+        public = mcp_server.dispatch_tool(client, key, "remote.show", {"name": "lima80"})
+        assert public["state"] == "saved"
+        assert all(owner_row[k] == v for k, v in public.items())
         assert "capsules" not in owner_row
         assert "libraries" not in owner_row
         assert "slots" not in owner_row
@@ -847,6 +856,10 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
         assert analyst_row["admin"] is False
         assert analyst_row["logged_in"] is False
         assert analyst_row["account"] == ""
+        assert analyst_row["accounts"] == {} and analyst_row["next_action"] == "remote.login"
+        key = local_accounts.issue_mcp_key("analyst80")["key"]
+        discovered = mcp_server.dispatch_tool(client, key, "root.targets", {})
+        assert next(row for row in discovered["targets"] if not row["local"]) == analyst_row
         assert "capsules" not in analyst_row
         assert "libraries" not in analyst_row
         assert "slots" not in analyst_row
@@ -1001,3 +1014,52 @@ def test_retired_remote_cli_verb_fails_with_run_only_guidance(tmp_path, verb):
     assert "removed" in error["message"]
     assert "remote.run" in error["message"]
     assert "remote." + verb not in root_cli._ALLOWED_REMOTE_COMMANDS
+
+
+@pytest.mark.parametrize("expires", ["", "junk", "2024-01-01T00:00:00Z", "2099-01-01T00:00:00"])
+def test_unknown_or_stale_sign_in_does_not_send_a_capsule(tmp_path, monkeypatch, expires):
+    from operon.root_remote import public_profile
+
+    adapter = adapter_for(tmp_path)
+    profile = dict(name="b", channel="ssh", root_id="pinned", last_connected="2026-01-01T00:00:00Z",
+                   account="a", session_token="private", session_expires_at=expires)
+    monkeypatch.setattr(adapter, "get", lambda name: profile)
+    monkeypatch.setattr(adapter, "execute", lambda *a, **kw: pytest.fail("contacted peer"))
+    row = public_profile(profile, can_connect=False)
+    assert not row["selectable"] and row["next_action"] == "remote.login"
+    with pytest.raises(RemoteError) as exc:
+        adapter.execute_named("b", "run.start", {"capsule_document": {"private": True}})
+    assert exc.value.code == "remote_session_expired"
+    profile["root_id"] = ""
+    assert public_profile(profile, can_connect=False)["next_action"] is None
+    assert public_profile(profile, can_connect=True)["next_action"] == "remote.connect"
+
+
+def test_changed_peer_gets_no_credentials_or_capsule(tmp_path, monkeypatch):
+    client, server, password = make_pair(tmp_path)
+    adapter = RemoteAdapter(client, client / "data", actor="admin")
+    adapter.add("b", "loopback", exec=loopback_exec(server), account="admin")
+    adapter.login("b", password)
+    requests = []
+
+    def changed(command, **kwargs):
+        requests.append(json.loads(kwargs["input"]))
+        return subprocess.CompletedProcess(command, 0, b'{"ok":true,"result":{"root_id":"changed"}}', b'')
+
+    monkeypatch.setattr(subprocess, "run", changed)
+    for attempt in (lambda: adapter.login("b", password),
+                    lambda: adapter.execute_named("b", "run.start", {"capsule_document": {"raw": 1}})):
+        with pytest.raises(RemoteError) as exc:
+            attempt()
+        assert exc.value.code == "root_identity_mismatch"
+    assert requests == [{"method": "root.info", "params": {}}] * 2
+
+
+def test_no_ambiguous_target_or_url_credentials(tmp_path):
+    adapter = adapter_for(tmp_path)
+    for name, endpoint in [("local", "example.test"), ("b", "https://user:pass@example.test"),
+                           ("c", "https://example.test/?key=secret")]:
+        with pytest.raises(RemoteError):
+            adapter.add(name, "https", target=endpoint)
+    assert adapter.list() == []
+    assert "StrictHostKeyChecking=yes" in adapter._command({"channel": "ssh", "ssh_host": "worker"})

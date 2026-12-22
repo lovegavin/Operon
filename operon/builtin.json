@@ -1487,7 +1487,7 @@
     {
       "name": "remote.add",
       "kind": "invoke",
-      "description": "Add a remote root profile (ssh, loopback, https or vpn).",
+      "description": "Register a run-only compute target. SSH verifies the host and root, not delegation rights. HTTPS and VPN are storage-only; loopback is for tests.",
       "args": [
         {
           "name": "name",
@@ -1591,7 +1591,7 @@
     {
       "name": "remote.list",
       "kind": "query",
-      "description": "List remote root profiles.",
+      "description": "List saved compute targets and sign-in states for this account without contacting them.",
       "args": [
         {
           "name": "json",
@@ -1699,7 +1699,7 @@
     {
       "name": "remote.show",
       "kind": "query",
-      "description": "Show one remote profile and its fingerprint.",
+      "description": "Show a saved compute target, its pinned identity and next action without connecting.",
       "args": [
         {
           "name": "name",
@@ -2588,7 +2588,7 @@
     {
       "name": "root.targets",
       "kind": "query",
-      "description": "List this root and signed-in remote roots with their installed capabilities.",
+      "description": "Discover this local workspace and run-only compute targets. Check selectable and next_action. Saved sign-ins do not prove connectivity; no remote inventory is queried.",
       "args": [],
       "roles": [
         "owner",
@@ -2602,7 +2602,7 @@
     {
       "name": "remote.run",
       "kind": "invoke",
-      "description": "Start a capsule stored on a remote root.",
+      "description": "Send a local capsule to the selected compute target for execution. Confirm authorization to transfer its inputs first.",
       "args": [
         {
           "name": "name",
@@ -2616,7 +2616,21 @@
           "flag": "--capsule",
           "type": "string",
           "required": true,
-          "description": "Capsule id built on that root."
+          "description": "Capsule id built in this local workspace."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": false,
+          "description": "Reviewed root_id from root.targets. Supply together with expected_account to reject changed targets."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": false,
+          "description": "Reviewed execution account from root.targets. Supply together with expected_root_id."
         },
         {
           "name": "compute_node",

@@ -74,7 +74,7 @@
       <a href="#/canvas"><svg class="nav-icon" aria-hidden="true"><use href="#nav-canvas"></use></svg><span>画布</span></a>
       <a href="#/capsules"><svg class="nav-icon" aria-hidden="true"><use href="#nav-capsules"></use></svg><span>胶囊</span></a>
       <a href="#/receipts"><svg class="nav-icon" aria-hidden="true"><use href="#nav-receipts"></use></svg><span>回执</span></a>
-      <a href="#/remotes"><svg class="nav-icon" aria-hidden="true"><use href="#nav-remotes"></use></svg><span>远端</span></a>
+      <a href="#/remotes"><svg class="nav-icon" aria-hidden="true"><use href="#nav-remotes"></use></svg><span>计算位置</span></a>
     </nav>
 
     <section id="page-overview" class="overview-page" hidden>
@@ -82,7 +82,8 @@
         <div>
           <p class="eyebrow">OPERON · STUDIO</p>
           <h1>总览</h1>
-          <p class="overview-subtitle">让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。</p>
+          <p class="overview-subtitle">This root is your local workspace. Create graphs and build capsules here. Choose a compute location when you run.</p>
+          <p id="workspace-identity" class="small" data-no-i18n></p>
         </div>
         <div id="overview-live" class="overview-live"><span class="live-dot"></span><span>正在读取…</span></div>
       </div>
@@ -99,8 +100,8 @@
           <div class="quick-grid">
             <a href="#/commands"><span class="quick-icon">⌘</span><strong>运行命令</strong><small>在统一命令目录中查找操作</small></a>
             <a href="#/canvas"><span class="quick-icon">◇</span><strong>构建图</strong><small>连接算子，保存可复用的计算图</small></a>
-            <a href="#/capsules"><span class="quick-icon">▣</span><strong>打包与运行胶囊</strong><small>选择匹配的根，查看实时进度</small></a>
-            <a href="#/remotes"><span class="quick-icon">◎</span><strong>连接远端根</strong><small>把工作交给另一台机器</small></a>
+            <a href="#/capsules"><span class="quick-icon">▣</span><strong>打包与运行胶囊</strong><small>Choose where to run and track progress</small></a>
+            <a href="#/remotes"><span class="quick-icon">◎</span><strong>Compute locations</strong><small>Check access before delegating a run</small></a>
           </div>
         </section>
       </div>
@@ -398,7 +399,7 @@
         <span class="flow-step">Pick a visible graph</span><span class="flow-arrow">→</span>
         <span class="flow-step">Build capsule on this root</span>
       </div>
-      <p class="muted">Build a capsule on this root from a saved graph visible to your account. Operators declare their own slots; this root must have the operator library and a slot that supports it.</p>
+      <p class="muted">Build a capsule from a saved graph in this workspace.</p>
       <h3>Build capsule</h3>
       <div class="row">
         <label id="capsule-graph-label" hidden>Graph <select id="capsule-graph"><option value="">No graph</option></select></label>
@@ -437,17 +438,18 @@
       <h2>Run a capsule</h2>
       <div class="flow" aria-label="Run flow">
         <span class="flow-step">Pick capsule</span><span class="flow-arrow">→</span>
-        <span class="flow-step">Choose root / node</span><span class="flow-arrow">→</span>
+        <span class="flow-step">Choose compute location</span><span class="flow-arrow">→</span>
         <span class="flow-step">Run</span>
       </div>
-      <p class="muted">Run a capsule using the execution root and compute node you choose. The capsule is read from this root; the execution target is used only to run it.</p>
+      <p class="muted">The capsule comes from this workspace. Changing the compute location never changes your workspace.</p>
       <div class="row">
         <label>Capsule <select id="run-capsule"><option value="">No capsule available</option></select></label>
-        <label>Run on <select id="run-target"><option value="auto">Best available root</option></select></label>
+        <label>Run on <select id="run-target" data-no-i18n></select></label>
         <label>Compute node <select id="run-compute-node"><option value="">Auto — best node</option></select></label>
       </div>
       <div class="row">
-        <button id="run-capsule-start" type="button">Run capsule</button>
+        <button id="run-capsule-start" type="button" disabled>Run capsule</button>
+        <a class="text-link" href="#/remotes">Compute locations</a>
         <button id="refresh-runs" class="ghost" type="button">Refresh</button>
       </div>
       <p id="run-hint" class="muted small" hidden></p>
@@ -456,31 +458,36 @@
     </section>
 
     <section id="page-remotes" class="card" hidden>
-      <h2>Remotes</h2>
-      <p class="muted">Add and connect to another Operon root over a remote profile.</p>
-      <h3>Add remote profile</h3>
-      <div class="row">
-        <label>Name <input id="remote-name" placeholder="peer"></label>
-        <label>Channel
-          <select id="remote-channel">
-            <option value="ssh">ssh</option>
-          </select>
-        </label>
-        <label>SSH host <input id="remote-ssh-host" placeholder="host"></label>
-        <label>SSH user <input id="remote-ssh-user" placeholder="user"></label>
+      <h2>Compute locations</h2>
+      <p id="remote-workspace" data-no-i18n></p>
+      <p>Starting Operon on another machine after signing in over SSH means working locally there. It does not delegate a run.</p>
+      <p>SSH and HTTPS are two ways to delegate computation from here. Neither gives access to the other workspace. SSH access alone does not authorize delegation.</p>
+      <p class="muted">HTTPS delegation is not implemented. Saved sign-ins do not prove current connectivity.</p>
+      <div id="remote-management" hidden>
+        <h3>Add a compute location</h3>
+        <div class="row">
+          <label>Name <input id="remote-name" placeholder="peer"></label>
+          <label>Channel
+            <select id="remote-channel">
+              <option value="ssh">SSH</option>
+              <option value="https" disabled>HTTPS (unavailable)</option>
+            </select>
+          </label>
+          <label>SSH host <input id="remote-ssh-host" placeholder="host"></label>
+          <label>SSH user <input id="remote-ssh-user" placeholder="user"></label>
+        </div>
+        <div class="row">
+          <label>SSH identity file path <input id="remote-identity" placeholder="~/.ssh/id_ed25519" autocomplete="off"></label>
+          <label>Operon root on SSH host <input id="remote-root" placeholder="~/.operon"></label>
+          <button id="remote-add" type="button">Save location</button>
+        </div>
       </div>
       <div class="row">
-        <label>Identity <input id="remote-identity" placeholder="path"></label>
-        <label>Target <input id="remote-target" placeholder="127.0.0.1:8443"></label>
-        <label>Remote root <input id="remote-root" placeholder="remote root"></label>
-      </div>
-      <div class="row">
-        <button id="remote-add" type="button">Add remote</button>
         <button id="refresh-remotes" class="ghost" type="button">Refresh</button>
+        <a class="text-link" href="#/capsules">Run a capsule</a>
       </div>
-      <p id="remote-status" class="muted small" hidden></p>
-      <div id="remote-rows" class="remote-tree" aria-label="Remote connections and signed-in accounts"></div>
-      <pre id="remote-detail" hidden></pre>
+      <p id="remote-status" class="muted small" role="status" hidden></p>
+      <div id="remote-rows" class="remote-tree" data-no-i18n aria-label="Compute locations"></div>
     </section>
 
     <section id="page-assets" class="card assets-page" hidden>

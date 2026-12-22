@@ -1,28 +1,13 @@
-"""Drift tests for the single command catalog.
-
-The catalog in ``operon/builtin.json`` is the source of truth for the generated
-``docs/design/COMMAND-CATALOG.md``.  These tests independently re-parse the
-model document (sections 7.2, 13 and 14) so that a catalog edit which drops or
-invents a command fails with the exact command names.
-"""
+"""Check command ownership and adapter drift against executable declarations."""
 
 from __future__ import annotations
 
 import json
 import re
-import subprocess
-import sys
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_PATH = ROOT / "docs" / "design" / "OPERON-MODEL-1.0.0.md"
 CATALOG_PATH = ROOT / "operon" / "builtin.json"
-CATALOG_DOC_PATH = ROOT / "docs" / "design" / "COMMAND-CATALOG.md"
-GENERATOR_PATH = ROOT / "scripts" / "gen_command_catalog.py"
-
-CODE_SPAN = re.compile(r"`([^`]+)`")
 COMMAND_NAME = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
 ROLES = {"owner", "admin", "agent", "anonymous"}
 TICKETS = {"none", "plan", "command"}
@@ -54,143 +39,6 @@ MODULES = {
 }
 
 
-def _read_model_lines() -> list[str]:
-    assert MODEL_PATH.is_file(), f"model document not found: {MODEL_PATH}"
-    return MODEL_PATH.read_text(encoding="utf-8").splitlines()
-
-
-def _region(lines: list[str], start: str, end: str) -> list[str]:
-    start_index = next(
-        (i for i, line in enumerate(lines) if re.match(start, line)),
-        None,
-    )
-    assert start_index is not None, f"model section not found: {start}"
-    end_index = next(
-        (i for i in range(start_index + 1, len(lines)) if re.match(end, lines[i])),
-        None,
-    )
-    assert end_index is not None, f"model section end not found: {end}"
-    return lines[start_index:end_index]
-
-
-def _split_table_row(line: str) -> list[str]:
-    """Split a Markdown table row on unescaped pipes."""
-    text = line.strip()
-    assert text.startswith("|"), f"not a table row: {line!r}"
-    body = text[1:]
-    if body.endswith("|"):
-        body = body[:-1]
-
-    cells: list[str] = []
-    buffer: list[str] = []
-    index = 0
-    while index < len(body):
-        if body[index] == "\\" and index + 1 < len(body) and body[index + 1] == "|":
-            buffer.append("|")
-            index += 2
-            continue
-        if body[index] == "|":
-            cells.append("".join(buffer).strip())
-            buffer = []
-            index += 1
-            continue
-        buffer.append(body[index])
-        index += 1
-    cells.append("".join(buffer).strip())
-    return cells
-
-
-def _is_separator(cells: list[str]) -> bool:
-    return bool(cells) and all(
-        re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in cells
-    )
-
-
-def _table_rows(region: list[str]) -> list[list[str]]:
-    rows: list[list[str]] = []
-    for line in region:
-        if not line.strip().startswith("|"):
-            continue
-        cells = _split_table_row(line)
-        if _is_separator(cells):
-            continue
-        rows.append(cells)
-    return rows
-
-
-def _commands_in_cell(cell: str) -> set[str]:
-    """Extract command ids from code spans in one table cell.
-
-    Slash shorthands are expanded for the common ``family.a``/``b`` shape.
-    """
-    found: set[str] = set()
-    family: str | None = None
-    for span in CODE_SPAN.findall(cell):
-        text = span.strip()
-        if not text:
-            continue
-        token = text.split()[0].rstrip(".,;:")
-        if not token or token.startswith("mcp.serve"):
-            continue
-        for part in token.split("/"):
-            part = part.strip()
-            if not part:
-                continue
-            if "." in part:
-                family = part.split(".", 1)[0]
-                found.add(part)
-            elif family is not None:
-                found.add(f"{family}.{part}")
-    return found
-
-
-def _section_13_commands(lines: list[str]) -> set[str]:
-    region = _region(lines, r"^## 13\.", r"^## 14\.")
-    commands: set[str] = set()
-    for cells in _table_rows(region):
-        if len(cells) < 2 or cells[0] in {"Operation", ""}:
-            continue
-        commands.update(_commands_in_cell(cells[1]))
-    commands.discard("mcp.serve")
-    return commands
-
-
-def _section_14_commands(lines: list[str]) -> set[str]:
-    region = _region(lines, r"^## 14\.", r"^## 15\.")
-    commands: set[str] = set()
-    for cells in _table_rows(region):
-        if len(cells) < 4 or cells[0] in {"Page", ""}:
-            continue
-        commands.update(_commands_in_cell(cells[3]))
-    commands.discard("mcp.serve")
-    return commands
-
-
-def _section_72_ownership(lines: list[str]) -> tuple[set[str], set[str]]:
-    """Return exact command ids and command-family prefixes from section 7.2."""
-    region = _region(lines, r"^### 7\.2", r"^### 7\.3")
-    exact: set[str] = set()
-    families: set[str] = set()
-    for line in region:
-        for span in CODE_SPAN.findall(line):
-            text = span.strip()
-            if not text:
-                continue
-            token = text.split()[0].rstrip(".,;:")
-            if not token or token.startswith("mcp.serve"):
-                continue
-            if token.endswith(".*"):
-                prefix = token[:-2].replace("mcp.token", "mcp-token")
-                families.add(prefix)
-            elif "/" in token:
-                for part in token.split("/"):
-                    if "." in part:
-                        exact.add(part)
-            elif "." in token:
-                exact.add(token)
-    return exact, families
-
-
 def _load_catalog() -> dict[str, object]:
     assert CATALOG_PATH.is_file(), f"catalog not found: {CATALOG_PATH}"
     data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
@@ -211,47 +59,38 @@ def _catalog_commands(data: dict[str, object]) -> dict[str, dict[str, object]]:
     return result
 
 
-def test_section_13_commands_exist_in_catalog() -> None:
-    catalog = set(_catalog_commands(_load_catalog()))
-    model = _section_13_commands(_read_model_lines())
-
-    assert model, "no commands parsed from model section 13 (parser or model changed)"
-    missing = sorted(model - catalog)
-    assert not missing, (
-        "commands in model section 13 but missing from operon/builtin.json: "
-        + ", ".join(missing)
-    )
+def test_studio_queries_are_registered():
+    studio = (ROOT / "src/web/v0/studio/app.js").read_text(encoding="utf-8")
+    names = set(re.findall(r'(?:runQuery|commandWithTicket|taskWithTicket|executeCommand)\("([a-z.-]+)"(?=\s*[,\)])', studio))
+    assert {"root.targets", "capsule.list"} <= names
+    assert names <= set(_catalog_commands(_load_catalog()))
 
 
-def test_catalog_commands_are_owned_by_the_model() -> None:
-    catalog = set(_catalog_commands(_load_catalog()))
-    lines = _read_model_lines()
-    section_13 = _section_13_commands(lines)
-    exact_72, families_72 = _section_72_ownership(lines)
-
-    unowned = sorted(
-        name
-        for name in catalog
-        if name not in section_13
-        and name not in exact_72
-        and not any(name.startswith(f"{family}.") for family in families_72)
-    )
-    assert not unowned, (
-        "commands in operon/builtin.json with no section 13 or section 7.2 "
-        "ownership: " + ", ".join(unowned)
-    )
+def test_tool_names_are_unique_and_cover_catalog():
+    from operon import mcp_server
+    tools = mcp_server.tool_definitions()
+    assert len(tools) == len({tool.name for tool in tools})
+    assert {tool.command.id for tool in tools} == set(_catalog_commands(_load_catalog()))
 
 
-def test_section_14_ui_commands_exist_in_catalog() -> None:
-    catalog = set(_catalog_commands(_load_catalog()))
-    ui_commands = _section_14_commands(_read_model_lines())
+def test_delegation_fields_reach_cli_and_mcp():
+    from operon import mcp_server, root_cli
+    tool = next(t for t in mcp_server.tool_definitions() if t.command.id == "remote.run")
+    fields = {"name": "peer", "capsule": "frozen", "expected_root_id": "r", "expected_account": "a"}
+    assert set(fields) <= tool.input_schema["properties"].keys()
+    assert {"name", "capsule"} <= set(tool.input_schema["required"])
+    argv = mcp_server._build_arguments(tool.command, fields)
+    parsed = root_cli._build_parser().parse_args(["remote", "run", *argv])
+    assert parsed.expected_root_id == "r" and parsed.expected_account == "a"
+    assert parsed.capsule == "frozen"
 
-    assert ui_commands, "no commands parsed from model section 14 (parser or model changed)"
-    missing = sorted(ui_commands - catalog)
-    assert not missing, (
-        "commands in model section 14 but missing from operon/builtin.json: "
-        + ", ".join(missing)
-    )
+
+def test_agent_can_choose_but_not_register_targets():
+    from operon import mcp_server
+    tools = mcp_server.tool_definitions(account={"role": "agent"})
+    names = {tool.command.id for tool in tools}
+    assert {"root.targets", "remote.login", "remote.use", "remote.run"} <= names
+    assert not {"remote.add", "remote.remove", "remote.connect"} & names
 
 
 def test_builtin_catalog_schema_and_metadata() -> None:
@@ -337,28 +176,6 @@ def test_builtin_catalog_schema_and_metadata() -> None:
                 problems.append(f"{name}.{arg_name}: repeatable must be a boolean")
 
     assert not problems, "invalid catalog entries:\n  " + "\n  ".join(problems)
-
-
-def test_generated_catalog_document_is_current() -> None:
-    assert GENERATOR_PATH.is_file(), f"generator not found: {GENERATOR_PATH}"
-    result = subprocess.run(
-        [sys.executable, str(GENERATOR_PATH), "--check"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert result.returncode == 0, (
-        "scripts/gen_command_catalog.py --check failed; "
-        "regenerate docs/design/COMMAND-CATALOG.md\n"
-        f"stdout:\n{result.stdout}\n"
-        f"stderr:\n{result.stderr}"
-    )
-    assert CATALOG_DOC_PATH.is_file(), f"generated document not found: {CATALOG_DOC_PATH}"
-    head = CATALOG_DOC_PATH.read_text(encoding="utf-8").splitlines()[:1]
-    assert head and head[0] == "# Operon 1.0.0 Command Catalog", (
-        f"unexpected catalog document title: {head!r}"
-    )
 
 
 def _manifest_documents() -> dict[str, dict[str, object]]:

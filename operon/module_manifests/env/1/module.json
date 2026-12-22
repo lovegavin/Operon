@@ -1,0 +1,41 @@
+{
+  "schema": "operon.module/1",
+  "id": "env",
+  "version": "1",
+  "protocol": 1,
+  "summary": "Resolve environment locks and report resolution status.",
+  "commands": [
+    {
+      "name": "resolve",
+      "summary": "Resolve a lock file into an environment plan.",
+      "kind": "env-resolve",
+      "args": [
+        {
+          "name": "save",
+          "flag": "--save",
+          "required": false,
+          "type": "boolean",
+          "help": "Persist the resolved plan."
+        }
+      ],
+      "file_flag": "--lock",
+      "file_required": false
+    },
+    {
+      "name": "status",
+      "summary": "Show environment resolution status.",
+      "kind": "env-status",
+      "args": [
+        {
+          "name": "json",
+          "flag": "--json",
+          "required": false,
+          "type": "boolean",
+          "help": "Emit JSON."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    }
+  ]
+}

@@ -107,6 +107,7 @@ DIR_MODE = 0o700
 _NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 __all__ = [
+    "public_profile",
     "CHANNELS",
     "CONNECT_TIMEOUT",
     "DEFAULT_TARGET",
@@ -184,6 +185,69 @@ def _now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace(
         "+00:00", "Z"
     )
+
+
+def _session_current(expires_at):
+    if not isinstance(expires_at, str):
+        return False
+    try:
+        expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        return expires > datetime.now(timezone.utc)
+    except (ValueError, TypeError, OverflowError):
+        # A missing, malformed or timezone-free expiry cannot establish validity.
+        return False
+
+
+def _display_target(profile):
+    channel = profile.get("channel")
+    if channel == "loopback":
+        return "loopback"
+    if channel == "ssh":
+        host = profile.get("ssh_host") or ""
+        user = profile.get("ssh_user") or ""
+        if re.fullmatch(r"[\w.:\[\]%-]+", host) and re.fullmatch(r"[\w.-]*", user):
+            return (user + "@" if user else "") + host
+        return "-"
+    # Never echo URL userinfo, paths, queries or fragments from a saved profile.
+    from urllib.parse import urlsplit
+    target = profile.get("target") or ""
+    try:
+        parsed = urlsplit(target if "://" in target else "//" + target)
+        host = parsed.hostname
+        if not host:
+            return "-"
+        label = "[%s]" % host if ":" in host else host
+        return label + (":%s" % parsed.port if parsed.port is not None else "")
+    except ValueError:
+        return "-"
+
+
+def public_profile(profile, *, can_connect):
+    """Project an actor-filtered local snapshot; never probe or return credentials."""
+    row = {key: profile.get(key) or "" for key in (
+        "name", "channel", "account", "root_id", "version", "last_connected",
+        "created_by", "created_at", "session_expires_at",
+    )}
+    supported = row["channel"] in TRANSPORTS
+    verified = bool(supported and row["root_id"].strip() and row["last_connected"])
+    if not supported:
+        state, action = "unsupported", None
+    elif not verified:
+        state, action = "unverified", "remote.connect" if can_connect else None
+    elif not row["account"] or not profile.get("session_token"):
+        state, action = "sign_in_required", "remote.login"
+    elif not _session_current(row["session_expires_at"]):
+        state, action = "expired", "remote.login"
+    else:
+        state, action = "saved", "remote.run"
+    row.update(
+        accounts={name: {"account": name, "expires_at": saved.get("expires_at") or ""}
+                  for name, saved in (profile.get("accounts") or {}).items()},
+        display_target=_display_target(profile), transport_supported=supported,
+        identity_verified=verified, state=state, next_action=action,
+        logged_in=state == "saved", selectable=state == "saved",
+    )
+    return row
 
 
 def _check_name(name):
@@ -482,6 +546,8 @@ class RemoteAdapter:
         """
 
         name = _check_name(name)
+        if name == "local":
+            raise RemoteError("invalid_name", "local is reserved for this root", exit_code=EXIT_USAGE)
         if channel not in CHANNELS:
             raise RemoteError(
                 "invalid_channel",
@@ -499,6 +565,8 @@ class RemoteAdapter:
         account = (account or "").strip()
         command = (exec or "").strip()
         remote_root = (remote_root or "").strip()
+        if any(symbol in target for symbol in ("@", "?", "#", "\n", "\r")):
+            raise RemoteError("invalid_target", "use an endpoint without credentials, query or fragment", exit_code=EXIT_USAGE)
         if channel == "ssh" and not ssh_host:
             raise RemoteError(
                 "invalid_host",
@@ -545,6 +613,7 @@ class RemoteAdapter:
                 "remote %r has no account; supply a username" % name,
                 exit_code=EXIT_USAGE,
             )
+        self._verify_destination(profile)
         result = self.execute(
             profile,
             "auth.login",
@@ -648,11 +717,15 @@ class RemoteAdapter:
             if not host:
                 raise RemoteError("invalid_host", "the ssh profile has no ssh_host")
             user = (profile.get("ssh_user") or "").strip()
+            if host.startswith("-") or user.startswith("-") or _display_target(profile) == "-":
+                raise RemoteError("invalid_host", "invalid SSH destination", exit_code=EXIT_USAGE)
             destination = (user + "@" + host) if user else host
             command = [
                 "ssh",
                 "-o",
                 "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
                 "-o",
                 "ConnectTimeout=%d" % CONNECT_TIMEOUT,
             ]
@@ -707,7 +780,7 @@ class RemoteAdapter:
             )
         params = dict(params or {})
         token = str(profile.get("session_token") or "")
-        if token and method != "auth.login":
+        if token and method not in ("auth.login", "root.info"):
             params.setdefault("remote_session", token)
         correlation = os.environ.get("OPERON_COMMAND_TASK_ID", "").strip()
         if correlation:
@@ -872,7 +945,31 @@ class RemoteAdapter:
             )
         return {"root_id": root_id, "version": str(info.get("version") or "")}
 
-    def execute_named(self, name, method, params=None, *, timeout=None):
+    def _verify_destination(self, profile, *, for_run=False):
+        row = public_profile(profile, can_connect=False)
+        if row["state"] == "unsupported":
+            raise RemoteError("remote_unsupported_channel", "this channel is not supported")
+        if not row["identity_verified"]:
+            raise RemoteError("remote_unverified", "ask an administrator to verify this target", exit_code=EXIT_STATE)
+        if for_run and not row["selectable"]:
+            code = "remote_session_expired" if row["state"] == "expired" else "remote_login_required"
+            raise RemoteError(code, "sign in to this target with remote.login", exit_code=EXIT_AUTH)
+        # Validate the stored pin before sending a password or a local capsule.
+        self.probe(profile)
+
+    def execute_named(self, name, method, params=None, *, timeout=None,
+                      expected_root_id=None, expected_account=None):
         """``execute`` a stored profile by name."""
 
-        return self.execute(self.get(name), method, params, timeout=timeout)
+        profile = self.get(name)
+        if method == "run.start":
+            # Compare against the same actor-scoped snapshot that supplies the session.
+            if expected_root_id is not None or expected_account is not None:
+                if not expected_root_id or not expected_account:
+                    raise RemoteError("invalid_target_confirmation", "supply both expected root id and account",
+                                      exit_code=EXIT_USAGE)
+                if (expected_root_id, expected_account) != (profile.get("root_id"), profile.get("account")):
+                    raise RemoteError("remote_target_changed", "target changed; review root.targets before submitting",
+                                      exit_code=EXIT_STATE)
+            self._verify_destination(profile, for_run=True)
+        return self.execute(profile, method, params, timeout=timeout)

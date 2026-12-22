@@ -1,0 +1,110 @@
+{
+  "schema": "operon.module/1",
+  "id": "run",
+  "version": "1",
+  "protocol": 1,
+  "summary": "Start, resume and cancel capsule runs on this or a remote root.",
+  "commands": [
+    {
+      "name": "cancel",
+      "summary": "Cancel a run.",
+      "kind": "run-cancel",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "required": true,
+          "type": "string",
+          "help": "Run id."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "journal",
+      "summary": "List the append-only journal of one run.",
+      "kind": "run-journal",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "required": true,
+          "type": "string",
+          "help": "Run id."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "resume",
+      "summary": "Resume an interrupted run.",
+      "kind": "run-resume",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "required": true,
+          "type": "string",
+          "help": "Run id."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "run",
+      "summary": "Start a run from a capsule, with an optional asset plan.",
+      "kind": "run",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "required": true,
+          "type": "string",
+          "help": "Capsule id."
+        },
+        {
+          "name": "asset_plan",
+          "flag": "--asset-plan",
+          "required": false,
+          "type": "string",
+          "help": "Asset plan id. Omit to auto-resolve the capsule requirements on the target root."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "required": false,
+          "type": "string",
+          "help": "Execution target."
+        },
+        {
+          "name": "compute_node",
+          "flag": "--compute-node",
+          "required": false,
+          "type": "string",
+          "help": "Compute node name; omit to select the best-scored node automatically."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    },
+    {
+      "name": "status",
+      "summary": "Show one run record and step states.",
+      "kind": "run-status",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "required": true,
+          "type": "string",
+          "help": "Run id."
+        }
+      ],
+      "file_flag": null,
+      "file_required": false
+    }
+  ]
+}

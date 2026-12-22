@@ -1,9 +1,4 @@
-"""Read-only inventory used to pick a root for a target-aware operation.
-
-The document is deliberately small and JSON-only: Studio, CLI and remote
-roots all exchange the same shape.  No files are written and nothing is
-executed while an inventory is collected.
-"""
+"""Local, actor-scoped capability discovery (docs/protocol/README.md)."""
 
 from __future__ import annotations
 
@@ -15,17 +10,16 @@ from . import run_service
 from .assets import resolver as asset_resolver
 from .capsules import build as capsule_build
 from .libraries.installer import list_libraries
-from .slots.installer import list_slots
 
 SCHEMA = "root-inventory/1"
 
 
 def _capsule_rows(
-    data: Path, *, account: str = "", role: str = ""
+    data: Path, *, account: str = "", role: str = "", root_id: str = ""
 ) -> list[dict[str, Any]]:
-    from .root_modules import _effective_owner, _visible_owner
+    from .root_modules import _owner_value, _visible_owner
 
-    ctx = {"data": str(data), "account": account, "role": role}
+    ctx = {"data": str(data), "account": account, "role": role, "root_id": root_id}
     try:
         rows = list(capsule_build.list_capsules(data))
     except Exception:
@@ -41,7 +35,7 @@ def _capsule_rows(
         capsule_id = str(row.get("capsule_id") or "")
         if not capsule_id:
             continue
-        owner = _effective_owner(row.get("created_by"), ctx)
+        owner = _owner_value(row.get("created_by"), ctx)
         if not _visible_owner(owner, ctx):
             continue
         unresolved: int | None = None
@@ -74,7 +68,6 @@ def _capsule_rows(
                 "step_count": int(row.get("step_count") or 0),
                 "created_at": row.get("created_at") or "",
                 "created_by": owner,
-                "slot_protocols": list(row.get("slot_protocols") or []),
                 "asset_unresolved": unresolved,
                 "runs_succeeded": succeeded,
                 "last_run_status": (
@@ -99,7 +92,7 @@ def _compute_nodes(data: Path) -> dict[str, Any]:
             "host_score": 0.0,
             "slurm_available": False,
             "compute_nodes": [],
-            "error": str(error),
+            "compute_error": str(error),
         }
     slurm = snap.get("slurm") or {}
     rows = [dict(row) for row in (slurm.get("nodes") or []) if isinstance(row, dict)]
@@ -114,9 +107,9 @@ def _compute_nodes(data: Path) -> dict[str, Any]:
 
 
 def inventory(
-    data: str | Path, *, account: str = "", role: str = ""
+    data: str | Path, *, account: str = "", role: str = "", root_id: str = ""
 ) -> dict[str, Any]:
-    """Return the actor-visible libraries, slots and capsules for one root.
+    """Return the actor-visible libraries and capsules for one root.
 
     Capsule rows follow the ownership boundary of ``capsule.list``: admins see
     every capsule and other accounts see only their own.  An omitted identity
@@ -136,46 +129,13 @@ def inventory(
         ]
     except Exception:
         libraries = []
-    try:
-        slots = [
-            {
-                "name": item.get("name"),
-                "version": item.get("version"),
-                "protocol": item.get("protocol"),
-                "capabilities": list(item.get("capabilities") or []),
-                "sdk": item.get("sdk"),
-            }
-            for item in list_slots(data_path)
-        ]
-    except Exception:
-        slots = []
     document = {
         "schema": SCHEMA,
         "libraries": libraries,
-        "slots": slots,
-        "capsules": _capsule_rows(data_path, account=account, role=role),
+        "capsules": _capsule_rows(data_path, account=account, role=role, root_id=root_id),
     }
     document.update(_compute_nodes(data_path))
     return document
 
 
-def capsule_matches(
-    inventory_document: dict[str, Any],
-    *,
-    operators: list[str],
-    slots: list[str],
-) -> bool:
-    """Whether a root has every operator id and slot name a graph needs."""
-
-    available_operators: set[str] = set()
-    for library in inventory_document.get("libraries") or []:
-        available_operators.update(str(item) for item in library.get("operators") or [])
-    available_slots = {
-        str(item.get("name") or "") for item in inventory_document.get("slots") or []
-    }
-    return all(item in available_operators for item in operators) and all(
-        item in available_slots for item in slots
-    )
-
-
-__all__ = ["SCHEMA", "capsule_matches", "inventory"]
+__all__ = ["SCHEMA", "inventory"]

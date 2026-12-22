@@ -19,6 +19,8 @@ const state = {
   moduleCatalog: [],
   moduleActionNotice: null,
   rootTargets: [],
+  targetsLoadSeq: 0,
+  targetsError: null,
   assetPlan: null,
   // Last raw server snapshots. Language switches re-render these in place
   // instead of waiting for a refetch (old translated rows must not linger).
@@ -205,6 +207,7 @@ function resetSessionView() {
   state.moduleCatalog = [];
   state.moduleActionNotice = null;
   state.rootTargets = [];
+  state.targetsError = null;
   state.assetPlan = null;
   state.assetFiles = null;
   state.assetFileEntries = [];
@@ -257,7 +260,7 @@ function resetSessionView() {
   for (const selector of [
     "#task-detail", "#receipt-detail", "#account-detail", "#capsule-detail",
     "#operator-detail", "#library-detail", "#slot-detail", "#plan-detail",
-    "#remote-detail", "#root-audit-detail", "#token-detail",
+    "#remote-workspace", "#workspace-identity", "#root-audit-detail", "#token-detail",
   ]) {
     const node = $(selector);
     // Detail renderers use textContent (the secret/client-config receipt is
@@ -278,7 +281,7 @@ function resetSessionView() {
   }
   for (const selector of [
     "#account-status", "#profile-message", "#asset-status", "#asset-result",
-    "#capsule-result", "#run-result", "#command-result", "#remote-status",
+    "#capsule-result", "#run-result", "#run-status", "#command-result", "#remote-status",
     "#slot-status", "#library-status", "#asset-saved-status",
     "#asset-upload-status", "#asset-file-status", "#asset-dep-editor-status",
     "#asset-saved-count", "#asset-operator-count", "#asset-deps-count",
@@ -296,6 +299,7 @@ function resetSessionView() {
   for (const selector of [
     "#profile-current-password", "#profile-new-password",
     "#profile-new-password-repeat", "#login-password",
+    "#remote-name", "#remote-ssh-host", "#remote-ssh-user", "#remote-identity", "#remote-root",
     "#asset-saved-id", "#asset-operator-filter", "#asset-dep-filter",
     "#asset-dep-editor-requirements", "#asset-file-path",
     "#canvas-saved-search", "#capsule-graph-search", "#asset-upload-file",
@@ -403,9 +407,7 @@ async function bootstrapHint() {
 async function enterApp() {
   showApp();
   paintStatus(state.statusOutcome);
-  // Remote inventory can take up to several network timeouts when a saved
-  // remote root is unreachable.  It must never hold the first page hostage:
-  // pages that need root targets load them on demand.
+  // Pages load their local compute-location snapshot on demand.
   await Promise.all([refreshStatus(), refreshCatalog(), refreshReceipts()]);
   route();
 }
@@ -469,14 +471,10 @@ function argLabel(name) {
 function renderCatalog() {
   const needle = $("#command-filter").value.trim().toLowerCase();
   const kindLabels = { query: "查询", invoke: "执行" };
-  const executionAndConnection = new Set([
-    "remote.list", "remote.add", "remote.connect", "remote.login", "remote.use", "remote.remove", "remote.run",
-  ]);
+  // Mutations use the location and capsule forms, which check the current
+  // permissions and ask for confirmation before data leaves this workspace.
   const entries = state.catalog
-    .filter((command) => {
-      const id = String(command.id || "");
-      return !id.startsWith("remote.") || executionAndConnection.has(id);
-    })
+    .filter(({ id }) => !id.startsWith("remote.") || id === "remote.list")
     .map((command) => ({
       command,
       label: currentLanguage() === "zh" ? commandSummaryZh(command) : command.summary,
@@ -859,25 +857,43 @@ function assetStatus(text, error) {
   el.classList.toggle("error", Boolean(error));
 }
 
-// -- local-root management; root.targets is used only for run placement ------
-function rootsForWork() {
-  return (state.rootTargets || []).filter((row) => row.local || row.ok);
-}
-
+// Compute placement never selects a different workspace.
 function localRootRow() {
-  return (state.rootTargets || []).find((row) => row.local) || null;
+  return state.rootTargets.find((row) => row.local === true) || null;
 }
 
-function setRootSelect(selector, rows, autoLabel) {
-  const select = $(selector);
-  if (!select) return;
-  const previous = select.value;
-  const head = autoLabel ? `<option value="auto">${esc(autoLabel)}</option>` : "";
-  select.innerHTML = head + rows.map((row) => {
-    const label = row.local ? L("本根", "This root") : (row.label || row.target || "");
-    return `<option value="${esc(row.target || "")}">${esc(label)}</option>`;
-  }).join("");
-  if (Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
+function canRunAt(row) {
+  if (row.selectable !== true) return false;
+  if (row.local) return row.state === "local";
+  return row.identity_verified === true && row.state === "saved" && row.logged_in === true;
+}
+
+function selectedRunTarget() {
+  const target = $("#run-target").value;
+  return state.rootTargets.find((row) => row.target === target && canRunAt(row));
+}
+
+function runTargetLabel(row) {
+  return row.local ? L("本地工作空间", "Local workspace")
+    : [row.name, row.channel, row.display_target, row.account].filter(Boolean).join(" · ");
+}
+
+function refreshRunTargets() {
+  const select = $("#run-target");
+  const previous = select.selectedOptions[0]?.dataset.identity;
+  const local = localRootRow();
+  const rows = local && canRunAt(local) ? state.rootTargets.filter(canRunAt) : [];
+  const hint = rows.length ? L("选择计算位置", "Choose compute location") : L("没有可用的计算位置", "No compute locations available");
+  select.replaceChildren(new Option(hint, ""));
+  for (const row of rows) {
+    const option = new Option(runTargetLabel(row), row.target);
+    // A reused alias or a different account requires a new choice.
+    option.dataset.identity = JSON.stringify([local.root_id, local.account, row.target, row.local,
+      row.root_id, row.channel, row.display_target, row.account, row.state, row.session_expires_at]);
+    select.add(option);
+    if (previous === option.dataset.identity) option.selected = true;
+  }
+  select.disabled = !rows.length;
 }
 
 function refreshRunCapsules() {
@@ -899,12 +915,13 @@ function refreshRunComputeNodes() {
   const select = $("#run-compute-node");
   if (!select) return;
   const previous = select.value;
-  const target = (($("#run-target") || {}).value) || "auto";
-  // Automatic placement uses the local execution root only. For an explicitly
-  // chosen execution target, only its own node list (if returned) is used.
-  const root = target === "auto"
-    ? (localRootRow() || rootsForWork().find((row) => row.local) || null)
-    : rootsForWork().find((row) => row.target === target) || null;
+  const root = selectedRunTarget();
+  $("#run-capsule-start").disabled = runCapsuleInFlight || !root || !$("#run-capsule").value;
+  const note = $("#run-hint");
+  note.hidden = Boolean(root?.local);
+  note.textContent = state.targetsError ? b80ErrorBrief(state.targetsError)
+    : !root ? L("请选择可用的计算位置。缺少位置？请检查配置和登录状态。", "Choose an available compute location. If it is missing, check its configuration and sign-in.")
+    : root.local ? "" : delegationNotice(root);
   const nodes = (root && Array.isArray(root.compute_nodes)) ? root.compute_nodes : [];
   select.innerHTML = `<option value="">${esc(L("自动 — 最佳节点", "Auto — best node"))}</option>` +
     nodes.filter((node) => node && node.name).map((node) => {
@@ -912,34 +929,31 @@ function refreshRunComputeNodes() {
       return `<option value="${esc(node.name)}">${esc(node.name + score)}</option>`;
     }).join("");
   select.disabled = nodes.length === 0;
+  select.closest("label").hidden = select.disabled;
   if (previous && Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
 }
 
 function refreshRootSelectors() {
-  const work = rootsForWork();
-  setRootSelect("#run-target", work, L("自动（本根优先）", "Automatic (prefer this root)"));
-  const note = $("#run-hint");
-  if (note) {
-    const hasLocal = work.some((row) => row.local);
-    note.hidden = hasLocal || work.length > 0;
-    note.textContent = work.length ? "" : L("未找到可用的执行位置。请稍后重试；远端执行位置可在“远端”页连接并登录。", "No execution location is currently available. Try again later; a remote execution target can be connected and signed in from Remotes.");
-  }
+  refreshRunTargets();
+  renderLocations();
   if (typeof renderCapsuleGraphPicker === "function") renderCapsuleGraphPicker();
   refreshRunCapsules();
   refreshRunComputeNodes();
 }
 
 async function loadRootTargets() {
+  const epoch = state.sessionEpoch;
+  const seq = ++state.targetsLoadSeq;
+  const current = () => epoch === state.sessionEpoch && seq === state.targetsLoadSeq;
   try {
     const document = await runQuery("root.targets");
+    if (!current()) return;
     state.rootTargets = Array.isArray(document.targets) ? document.targets : [];
+    state.targetsError = null;
   } catch (error) {
+    if (!current()) return;
     state.rootTargets = [];
-    const note = $("#run-hint");
-    if (note) {
-      note.hidden = false;
-      note.textContent = `${b80ErrorBrief(error)}`;
-    }
+    state.targetsError = error;
   }
   refreshRootSelectors();
   syncAccountNav();
@@ -979,141 +993,150 @@ async function taskWithTicket(command, args) {
   return withTicket(command, args, submitTask);
 }
 
-async function loadRemotes() {
-  const status = $("#remote-status");
+function locationStateText(row) {
+  switch (row.state) {
+    case "unsupported": return L("当前版本不支持此通道，不能委托。", "This transport is unsupported. Delegation is unavailable.");
+    case "unverified": return row.next_action === "remote.connect"
+      ? L("尚未验证执行方身份，请先验证。", "Verify the executor identity first.")
+      : L("尚未验证执行方身份，请联系本地管理员。", "Identity unverified. Ask a local administrator to verify it.");
+    case "sign_in_required": return L("需要登录执行方的 Operon 账户。", "Sign in to an Operon account on the executor.");
+    case "expired": return L("登录已过期或失效，请重新登录。", "Sign-in expired or invalid. Sign in again.");
+    case "saved": return L("已保存登录，可在胶囊页选择。未检测实时连通性。", "Sign-in saved. Select on the Capsules page. Connectivity not checked.");
+    default: return L("状态未知，请刷新。", "Unknown state. Refresh to check again.");
+  }
+}
+
+function renderLocations() {
+  const local = localRootRow();
+  const admin = local?.admin === true;
+  $("#remote-management").hidden = !admin;
+  for (const selector of ["#workspace-identity", "#remote-workspace"]) {
+    const el = $(selector);
+    el.hidden = !local && !state.targetsError;
+    el.textContent = local ? [L("当前工作空间", "Current workspace"), local.root_id || "—", local.account].join(" · ")
+      : state.targetsError ? L("无法读取当前工作空间。", "Could not read the current workspace.") : "";
+  }
   const tree = $("#remote-rows");
+  if (!local) {
+    tree.textContent = state.targetsError
+      ? L("无法读取计算位置，请刷新重试。", "Could not load compute locations. Refresh to retry.") : "";
+    return;
+  }
+  const peers = state.rootTargets.filter((row) => !row.local);
+  tree.innerHTML = `<div class="remote-branch"><div class="remote-root-row"><strong>${esc(runTargetLabel(local))}</strong>
+    <span>${esc(canRunAt(local) ? L("本地运行，不委托。", "Run here without delegation.")
+      : L("当前工作空间不可用，请检查登录和本地配置。", "Workspace unavailable. Check sign-in and local configuration."))}</span></div></div>`;
+  if (local.profile_error) {
+    tree.insertAdjacentHTML("beforeend", `<p>${esc(L("无法读取委托位置，请刷新重试。", "Could not load delegates. Refresh to retry."))}</p>`);
+    return;
+  }
+  if (!peers.length) {
+    const hint = admin ? L("尚未添加委托位置。请填写 SSH 主机并保存。", "No delegates yet. Enter an SSH host and save it.")
+      : L("尚无委托位置，请联系本地管理员添加。", "No delegates yet. Ask a local administrator to add one.");
+    tree.insertAdjacentHTML("beforeend", `<p class="muted">${esc(hint)}</p>`);
+    return;
+  }
+  tree.insertAdjacentHTML("beforeend", peers.map((row) => {
+    const name = esc(row.name);
+    const verified = row.identity_verified === true;
+    const accounts = verified ? Object.entries(row.accounts || {}) : [];
+    const accountRows = accounts.map(([user, session]) => {
+      const active = user === row.account;
+      const expires = session.expires_at;
+      const canSwitch = !active && Date.parse(expires) > Date.now();
+      return `<li class="remote-account${active ? " active" : ""}">
+        <span class="remote-account-name">${esc(user)}</span>
+        ${active ? `<span>${esc(L("当前账户", "Current account"))}</span>` : ""}
+        <span class="remote-expiry">${esc(L("到期时间", "Expires"))} ${esc(expires || "—")}</span>
+        <span class="remote-account-actions">
+          ${canSwitch ? `<button class="ghost" type="button" data-remote-use="${name}" data-remote-account="${esc(user)}">${esc(L("切换到此账户", "Switch account"))}</button>` : ""}
+          <button class="ghost" type="button" data-remote-login="${name}" data-remote-account="${esc(user)}">${esc(L("重新登录", "Sign in again"))}</button>
+        </span>
+      </li>`;
+    }).join("");
+    return `<div class="remote-branch">
+      <div class="remote-root-row">
+        <span class="remote-root-name">${name}</span>
+        <span class="remote-channel">${esc(row.channel)}</span>
+        <span class="remote-target">${esc(row.display_target)}</span>
+        <span class="remote-meta">${esc(L("执行方标识", "Executor ID"))} ${esc(row.root_id || "—")}</span>
+        <span>${esc(locationStateText(row))}</span>
+        <span class="remote-root-actions">
+          ${admin && row.next_action === "remote.connect" ? `<button type="button" data-remote-connect="${name}">${esc(L("验证身份", "Verify identity"))}</button>` : ""}
+          ${verified ? `<button type="button" data-remote-login="${name}">${esc(accounts.length ? L("登录其他账户", "Sign in to another account") : L("登录", "Sign in"))}</button>` : ""}
+          ${admin ? `<button class="ghost" type="button" data-remote-remove="${name}">${esc(L("移除配置", "Remove profile"))}</button>` : ""}
+        </span>
+      </div>
+      ${accountRows ? `<ul class="remote-accounts">${accountRows}</ul>` : ""}
+    </div>`;
+  }).join(""));
+}
+
+async function loadRemotes() {
+  $("#remote-status").hidden = true;
+  await loadRootTargets();
+}
+
+async function changeLocation(command, args, stdin) {
+  const status = $("#remote-status");
+  const epoch = state.sessionEpoch;
   status.hidden = false;
-  status.textContent = L("正在读取远端配置…", "loading remote profiles…");
+  status.textContent = L("正在更新计算位置…", "Updating compute location…");
   try {
-    const document = await runQuery("remote.list");
-    const profiles = document.profiles || [];
-    tree.innerHTML = profiles.length ? profiles.map((row) => {
-      const name = row.name || "";
-      const active = row.account || "";
-      const accounts = Object.entries(row.accounts || {});
-      if (!accounts.length && active) accounts.push([active, {}]);
-      accounts.sort((a, b) => (a[0] === active ? -1 : b[0] === active ? 1 : a[0].localeCompare(b[0])));
-      const accountRows = accounts.length ? accounts.map(([username, session]) => {
-        const isActive = username === active;
-        const expires = (session && session.expires_at) || "";
-        return `<li class="remote-account${isActive ? " active" : ""}">
-          <span class="remote-account-name">${esc(username)}</span>
-          ${isActive ? `<span class="remote-active">${esc(L("当前", "active"))}</span>` : ""}
-          ${expires ? `<span class="remote-expiry">${esc(L("会话到期", "session until"))} ${esc(expires)}</span>` : ""}
-          <span class="remote-account-actions">
-            ${isActive ? "" : `<button class="ghost" type="button" data-remote-use="${esc(name)}" data-remote-account="${esc(username)}">${esc(L("切换到此账号", "Switch to this account"))}</button>`}
-            <button class="ghost" type="button" data-remote-login="${esc(name)}" data-remote-account="${esc(username)}">${esc(L("重新登录", "Sign in again"))}</button>
-          </span>
-        </li>`;
-      }).join("") : `<li class="remote-account empty">${esc(L("尚未登录账号。", "No signed-in account."))}</li>`;
-      return `<div class="remote-branch">
-        <div class="remote-root-row">
-          <span class="remote-caret" aria-hidden="true">▾</span>
-          <span class="remote-root-name">${esc(name)}</span>
-          <span class="remote-channel">${esc(row.channel || "")}</span>
-          <span class="remote-target">${esc(row.target || row.exec || row.ssh_host || "")}</span>
-          <span class="remote-meta">${esc(L("根", "root"))} ${esc(row.root_id || "-")}</span>
-          <span class="remote-meta">${esc(L("上次连接", "last connected"))} ${esc(row.last_connected || "-")}</span>
-          <span class="remote-root-actions">
-            <button class="ghost" type="button" data-remote-connect="${esc(name)}">${esc(L("连接", "Connect"))}</button>
-            <button class="ghost" type="button" data-remote-login="${esc(name)}">${esc(L("登录账号", "Sign in"))}</button>
-            <button class="ghost" type="button" data-remote-remove="${esc(name)}">${esc(L("删除", "Remove"))}</button>
-          </span>
-        </div>
-        <ul class="remote-accounts">${accountRows}</ul>
-      </div>`;
-    }).join("") : `<p class="muted">${esc(L("暂无远端配置。", "No remote profiles."))}</p>`;
-    status.textContent = profiles.length
-      ? L(`共 ${profiles.length} 个远端配置`, `${profiles.length} remote profile(s)`)
-      : L("暂无远端配置。", "No remote profiles.");
+    const outcome = await executeCommand(command, args, undefined, stdin);
+    if (epoch !== state.sessionEpoch) return;
+    if (!outcome.ok) throw outcome.error || new Error(command);
+    if (command === "remote.add") {
+      for (const input of document.querySelectorAll("#remote-management input")) input.value = "";
+    }
+    status.textContent = L(`已更新计算位置 ${args.name}。`, `Updated compute location ${args.name}.`);
+    await loadRootTargets();
   } catch (error) {
-    status.textContent = `${b80ErrorBrief(error)}`;
+    if (epoch === state.sessionEpoch) status.textContent = b80ErrorBrief(error);
   }
 }
 
 async function addRemote() {
-  const status = $("#remote-status");
-  const detail = $("#remote-detail");
-  const args = {
-    name: $("#remote-name").value.trim(),
-    channel: $("#remote-channel").value,
-  };
-  if (!args.name) {
-    status.hidden = false;
-    status.textContent = L("请填写远端名称。", "Remote name is required.");
-    return;
-  }
+  if (!localRootRow()?.admin) return;
+  const args = { name: $("#remote-name").value.trim(), channel: $("#remote-channel").value };
   for (const [field, selector] of [
-    ["ssh_host", "#remote-ssh-host"],
-    ["ssh_user", "#remote-ssh-user"],
-    ["identity", "#remote-identity"],
-    ["target", "#remote-target"],
-    ["remote_root", "#remote-root"],
+    ["ssh_host", "#remote-ssh-host"], ["ssh_user", "#remote-ssh-user"],
+    ["identity", "#remote-identity"], ["remote_root", "#remote-root"],
   ]) {
     const value = $(selector).value.trim();
     if (value) args[field] = value;
   }
-  status.hidden = false;
-  status.textContent = L("正在添加远端配置…", "adding remote profile…");
-  try {
-    const outcome = await executeCommand("remote.add", args);
-    detail.hidden = false;
-    detail.textContent = pretty(outcome);
-    const error = outcome.error || { code: "error", message: "add failed" };
-    status.textContent = outcome.ok
-      ? L(`已添加远端 ${args.name}`, `added remote ${args.name}`)
-      : `${b80ErrorBrief(error)}`;
-    if (outcome.ok) await loadRemotes();
-  } catch (error) {
-    status.textContent = `${b80ErrorBrief(error)}`;
+  if (!args.name || !args.ssh_host || args.channel !== "ssh") {
+    $("#remote-status").hidden = false;
+    $("#remote-status").textContent = L("请填写位置名称和 SSH 主机。", "Enter a location name and SSH host.");
+    return;
   }
+  await changeLocation("remote.add", args);
 }
 
 async function remoteAction(action, name, account) {
-  const detail = $("#remote-detail");
-  const status = $("#remote-status");
-  if (!["connect", "login", "use", "remove"].includes(action)) return;
-  if (action === "remove" && !window.confirm(L(`确定删除远端配置 ${name} 吗？`, `Remove remote profile ${name}?`))) return;
+  const row = state.rootTargets.find((item) => !item.local && item.name === name);
+  if (!row || !["connect", "login", "use", "remove"].includes(action)) return;
+  if (["remove", "connect"].includes(action) && !localRootRow()?.admin) return;
+  if (action === "connect" && row.next_action !== "remote.connect") return;
+  if (["login", "use"].includes(action) && !row.identity_verified) return;
+  if (action === "remove" && !window.confirm(L(`确定移除计算位置 ${name} 的配置吗？`, `Remove the compute location profile ${name}?`))) return;
   let stdin;
-  let args = { name };
+  const args = { name };
   if (action === "login") {
-    let username = (account || "").trim();
-    if (!username) {
-      const answer = await askCredential(L("要登录的远端账户名：", "Remote account name to sign in:"), { secret: false, title: L("远端登录", "Remote sign-in") });
-      if (!answer || !answer.trim()) return;
-      username = answer.trim();
-    }
-    const password = await askCredential(L(`远端账户 ${username} 的密码：`, `Password for remote account ${username}:`), { title: L("远端账户认证", "Remote account authentication") });
-    if (!password) return;
+    const title = `${name} · ${row.display_target} · ${row.root_id}`;
+    const username = account || await askCredential(L("执行方的 Operon 账户名：", "Operon account on the executor:"), { secret: false, title });
+    if (!username?.trim() || !state.rootTargets.includes(row)) return;
+    const password = await askCredential(L(`执行方账户 ${username} 的密码：`, `Password for executor account ${username}:`), {
+      title, label: L("执行方账户密码", "Executor account password"),
+    });
+    if (!password || !state.rootTargets.includes(row)) return;
     stdin = password + "\n";
-    args = { name, username, password_stdin: true };
+    args.username = username.trim();
+    args.password_stdin = true;
   }
-  if (action === "use") {
-    let username = (account || "").trim();
-    if (!username) {
-      const answer = await askCredential(L("切换到哪个已登录账号？", "Switch to which signed-in account?"), { secret: false, title: L("切换账户", "Switch account") });
-      if (!answer || !answer.trim()) return;
-      username = answer.trim();
-    }
-    args = { name, account: username };
-  }
-  const command = `remote.${action}`;
-  status.hidden = false;
-  status.textContent = L(`正在${action === "connect" ? "连接" : action === "login" ? "登录" : action === "use" ? "切换账号" : "删除"}…`, `${action}…`);
-  try {
-    const outcome = await executeCommand(command, args, undefined, stdin);
-    if (detail) { detail.hidden = true; detail.textContent = ""; }
-    const error = outcome.error || { code: "error", message: "failed" };
-    status.textContent = outcome.ok
-      ? L(`${name}: ${action} 完成`, `${name}: ${action} finished`)
-      : `${b80ErrorBrief(error)}`;
-    if (outcome.ok) {
-      await loadRemotes();
-      await loadRootTargets().catch(() => {});
-    }
-  } catch (error) {
-    status.textContent = `${b80ErrorBrief(error)}`;
-  }
+  if (action === "use") args.account = account;
+  await changeLocation(`remote.${action}`, args, stdin);
 }
 
 async function deployAssets() {
@@ -1328,8 +1351,11 @@ function renderCapsulePool() {
 }
 
 async function loadCapsules() {
+  const epoch = state.sessionEpoch;
   await loadCapsuleGraphs();
+  if (epoch !== state.sessionEpoch) return;
   const body = await runQuery("capsule.list");
+  if (epoch !== state.sessionEpoch) return;
   state.capsules = Array.isArray(body && body.capsules) ? body.capsules : [];
   state.invalidCapsules = Array.isArray(body && body.invalid_capsules) ? body.invalid_capsules : [];
   renderCapsulePool();
@@ -1495,8 +1521,14 @@ async function runCapsule() {
     await runCapsuleOnce();
   } finally {
     runCapsuleInFlight = false;
-    if (startButton) startButton.disabled = false;
+    refreshRunComputeNodes();
   }
+}
+
+function delegationNotice(row) {
+  const target = `${runTargetLabel(row)} · ${row.root_id}`;
+  return L(`委托给 ${target}：将外发胶囊计划（包括清单、参数及其中的原始输入和算子源码）和发起账号。请确认这些内容允许外发。费用和配额未知，请先向执行方确认。`,
+    `Delegate to ${target}: the capsule plan (manifest, parameters, any raw inputs and operator source) and initiating account will leave this workspace. Confirm you may share them. Costs and quotas are unknown; check with the executor first.`);
 }
 
 async function runCapsuleOnce() {
@@ -1504,29 +1536,44 @@ async function runCapsuleOnce() {
   const output = $("#run-result");
   status.hidden = false;
   output.hidden = true;
-  const capsuleId = (($("#run-capsule") || {}).value) || "";
+  const capsuleId = $("#run-capsule").value;
   if (!capsuleId) { status.textContent = L("请选择一个胶囊。", "Choose a capsule first."); return; }
-  const target = (($("#run-target") || {}).value) || "auto";
-  const computeNode = (($("#run-compute-node") || {}).value) || "";
-  await loadRootTargets();
-  const work = rootsForWork();
-  const row = target === "auto"
-    ? (work.find((item) => item.local) || work[0] || null)
-    : (work.find((item) => item.target === target) || null);
-  if (!row) { status.textContent = L("所选的执行位置当前不可用。", "The selected execution location is not available."); return; }
+  const epoch = state.sessionEpoch;
+  const target = $("#run-target").selectedOptions[0]?.dataset.identity;
+  const computeNode = $("#run-compute-node").value;
+  status.textContent = L("正在核对计算位置…", "Checking compute location…");
+  const snapshot = await loadRootTargets();
+  if (epoch !== state.sessionEpoch) return;
+  const row = selectedRunTarget();
+  if (!snapshot || !target || !row || target !== $("#run-target").selectedOptions[0]?.dataset.identity
+      || capsuleId !== $("#run-capsule").value || computeNode !== $("#run-compute-node").value) {
+    status.textContent = L("位置、账号或运行选项已变更或不可用，请重新选择。未提交任务。", "Location, account or run options changed or are unavailable. Choose again. Nothing was submitted.");
+    return;
+  }
+  if (!row.local && !window.confirm(`${delegationNotice(row)}\n${L(`同意外发并运行胶囊 ${capsuleId}？`, `Send and run capsule ${capsuleId}?`)}`)) {
+    status.textContent = L("已取消，未发送数据。", "Cancelled. No data sent.");
+    return;
+  }
   const args = { capsule: capsuleId };
   if (computeNode) args.compute_node = computeNode;
   let command = "run.run";
-  if (!row.local) { command = "remote.run"; args.name = row.target; }
+  if (!row.local) {
+    command = "remote.run";
+    args.name = row.target;
+    args.expected_root_id = row.root_id;
+    args.expected_account = row.account;
+  }
   status.textContent = L(`正在执行位置 ${row.target || "local"} 上提交运行任务…`, `Submitting run task at ${row.target || "local"} …`);
   try {
     const outcome = await taskWithTicket(command, args);
+    if (epoch !== state.sessionEpoch) return;
     output.hidden = false;
     output.textContent = pretty(outcome);
     if (outcome.ok) {
       const task = outcome.task || {};
       status.textContent = L(`已提交后台任务 ${task.task_id || ""}，请在回执页查看进度。`, `Submitted background task ${task.task_id || ""}; follow progress on the Receipts page.`);
       await refreshReceipts().catch(() => {});
+      if (epoch !== state.sessionEpoch) return;
       location.hash = "#/receipts";
       if (task.task_id) showTask(task.task_id);
     } else {
@@ -1534,6 +1581,7 @@ async function runCapsuleOnce() {
       status.textContent = `${b80ErrorBrief(error)}`;
     }
   } catch (error) {
+    if (epoch !== state.sessionEpoch) return;
     status.textContent = `${b80ErrorBrief(error)}`;
   }
 }
@@ -1579,7 +1627,7 @@ async function askCredential(message, options = {}) {
   const secret = options.secret !== false;
   $("#credential-title").textContent = options.title || L("需要管理员确认", "Administrator confirmation");
   $("#credential-detail").textContent = message;
-  $("#credential-label").textContent = secret ? L("管理员密码", "Administrator password") : L("账户名", "Account name");
+  $("#credential-label").textContent = options.label || (secret ? L("管理员密码", "Administrator password") : L("账户名", "Account name"));
   confirm.textContent = options.confirmLabel || L("确认", "Confirm");
   cancel.textContent = L("取消", "Cancel");
   input.type = secret ? "password" : "text";
@@ -1601,7 +1649,9 @@ async function askCredential(message, options = {}) {
     const onSubmit = (event) => { event.preventDefault(); finish(input.value); };
     const onCancelClick = () => finish(null);
     const onNativeCancel = (event) => { event.preventDefault(); finish(null); };
-    const onClose = () => finish(null);
+    // A previous prompt's queued close event can arrive after the password
+    // prompt has already reopened the same dialog.
+    const onClose = () => { if (!dialog.open) finish(null); };
     form.addEventListener("submit", onSubmit);
     cancel.addEventListener("click", onCancelClick);
     dialog.addEventListener("cancel", onNativeCancel);
@@ -3815,7 +3865,25 @@ Object.assign(I18N_ZH, {"Follow asset plans, capsule builds and capsule runs sub
 Object.assign(I18N_ZH, {"Manage accounts": "管理账户", "Endpoint: ·": "端点：·", "Undo (Ctrl+Z)": "撤销（Ctrl+Z）", "Redo (Ctrl+Shift+Z)": "重做（Ctrl+Shift+Z）", "Lay out nodes by dependency": "按依赖关系自动布局节点", "saved graph pool": "已保存的图库", "Build flow": "构建流程", "Run flow": "运行流程", "Remote connections and signed-in accounts": "远端连接与已登录账户", "Current identity": "当前身份", "Manage your account, preferences, and MCP access in one place.": "集中管理你的账户、偏好设置与 MCP 访问。", "Preferences": "偏好设置", "Saved in this browser only.": "仅保存在此浏览器中。", "Issue a scoped token for an MCP client. Choose permanent access only when the client should keep working without re-issuing a key.": "为 MCP 客户端签发限定范围的令牌。仅当客户端需要在不重新签发密钥的情况下持续工作时，才选择永久有效。", "Expiry": "有效期", "7 days": "7 天", "30 days": "30 天", "90 days": "90 天", "1 year": "1 年", "Permanent (never)": "永久（不过期）", "MCP service": "MCP 服务", "Select an active token in the list with": "在列表中选择一个有效令牌，点击", "Use for MCP": "用于 MCP", ". The built-in MCP endpoint then accepts that token (Bearer).": "。内置 MCP 端点随后即可接受该令牌（Bearer）。", "Endpoint:": "端点：", "Disable MCP service": "停用 MCP 服务", "0 nodes": "0 个节点", "0 edges": "0 条连接"});
 const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\slot.opslot": "槽位包完整路径（.opslot）", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Slot bindings: python=1,align=1": "槽位绑定：python=1,align=1", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};
 /* build80 v3 — English translations for the Chinese-primary Studio chrome. */
-const I18N_EN = {"Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "槽位": "Slots", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "读取获取循环的持久状态并离线检查已下载资源文件。算子库在“算子库”页安装，槽位在“槽位”页安装。": "Read the fetch loop's durable state and check downloaded resource files offline. Install operator libraries on the Libraries page and slots on the Slots page.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
+const I18N_EN = {"计算位置": "Compute locations", "Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "槽位": "Slots", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "读取获取循环的持久状态并离线检查已下载资源文件。算子库在“算子库”页安装，槽位在“槽位”页安装。": "Read the fetch loop's durable state and check downloaded resource files offline. Install operator libraries on the Libraries page and slots on the Slots page.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
+Object.assign(I18N_ZH, {
+  "Compute locations": "计算位置",
+  "This root is your local workspace. Create graphs and build capsules here. Choose a compute location when you run.": "当前根是你的本地工作空间。图和胶囊在这里创建，运行时再选择计算位置。",
+  "Choose where to run and track progress": "选择计算位置并查看进度",
+  "Check access before delegating a run": "委托计算前检查权限与登录状态",
+  "Choose compute location": "选择计算位置",
+  "The capsule comes from this workspace. Changing the compute location never changes your workspace.": "胶囊来自当前工作空间。选择计算位置不会切换工作空间。",
+  "Starting Operon on another machine after signing in over SSH means working locally there. It does not delegate a run.": "通过 SSH 登录另一台机器后在那里启动 Operon，是在那台机器上本地工作，不是委托计算。",
+  "SSH and HTTPS are two ways to delegate computation from here. Neither gives access to the other workspace. SSH access alone does not authorize delegation.": "SSH 和 HTTPS 都是从这里委托计算的通道，不会开放对方的工作空间。能登录 SSH 不代表有权委托计算。",
+  "HTTPS delegation is not implemented. Saved sign-ins do not prove current connectivity.": "HTTPS 委托尚未实现。已保存登录不代表此刻可以连接执行方。",
+  "Add a compute location": "添加计算位置",
+  "HTTPS (unavailable)": "HTTPS（不可用）",
+  "SSH identity file path": "SSH 身份文件路径",
+  "Operon root on SSH host": "SSH 主机上的 Operon 根目录",
+  "Save location": "保存位置",
+  "Run on": "计算位置",
+  "Build a capsule from a saved graph in this workspace.": "从本工作空间已保存的图构建胶囊。"
+});
 const LANGUAGE_KEY = "operon.language";
 function normalizeText(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
@@ -3850,7 +3918,7 @@ const PAGE_TITLES = {
   libraries: ["算子库", "Libraries"], profile: ["我的", "Profile"], accounts: ["账户", "Accounts"],
   tokens: ["令牌", "Tokens"], root: ["根", "Root"], canvas: ["画布", "Canvas"],
   capsules: ["胶囊", "Capsules"], assets: ["资产", "Assets"], receipts: ["回执", "Receipts"],
-  remotes: ["远端", "Remotes"],
+  remotes: ["计算位置", "Compute locations"],
 };
 function applyPageTitle(name) {
   let page = name;
@@ -4103,7 +4171,7 @@ function route() {
     link.classList.toggle("active", link.getAttribute("href") === `#/${name}`);
   }
   if (name !== "receipts" && b80ReceiptId) b80ClearReceiptDetail();
-  if (name === "overview") refreshStatus();
+  if (name === "overview") { refreshStatus(); loadRootTargets(); }
   if (name === "canvas") initCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`));
   if (name === "receipts") refreshReceipts();
   if (name === "modules") loadModules().catch((error) => {
@@ -4295,7 +4363,7 @@ function bind() {
   $("#remote-rows").addEventListener("click", (event) => {
     const target = event.target.closest ? event.target.closest("button") : null;
     if (!target) return;
-    for (const action of ["show", "connect", "login", "use", "remove"]) {
+    for (const action of ["connect", "login", "use", "remove"]) {
       const name = target.getAttribute(`data-remote-${action}`);
       if (name) {
         remoteAction(action, name, target.getAttribute("data-remote-account") || "");
@@ -4409,7 +4477,10 @@ function bind() {
   watchLanguageChanges();
 
 
-  if ($("#run-target")) $("#run-target").addEventListener("change", () => { refreshRunCapsules(); refreshRunComputeNodes(); });
+  $("#run-target").addEventListener("change", () => {
+    $("#run-compute-node").value = "";
+    refreshRunComputeNodes();
+  });
   if ($("#run-capsule")) $("#run-capsule").addEventListener("change", () => refreshRunComputeNodes());
   if ($("#run-capsule-start")) $("#run-capsule-start").addEventListener("click", () => runCapsule());
   if ($("#refresh-runs")) $("#refresh-runs").addEventListener("click", () => {

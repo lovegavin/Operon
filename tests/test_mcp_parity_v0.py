@@ -7,7 +7,7 @@ from pathlib import Path
 
 from mcp.types import ListToolsRequest
 
-from operon import mcp_server
+from operon import command_catalog, mcp_server
 from test_mcp_v0 import _root
 
 
@@ -72,11 +72,13 @@ def test_tools_list_tracks_effective_account_role(tmp_path: Path):
         result = asyncio.run(handler(ListToolsRequest(method="tools/list")))
         return {tool.name for tool in result.root.tools}
 
-    assert len(names()) == 89
-    assert "account__create" in names()
+    commands = command_catalog.load_catalog().commands
+    owner_names = names()
+    assert owner_names == {mcp_server.tool_name(c.id) for c in commands}
+    assert "account__create" in owner_names
     holder["token"] = admin_key
     admin_names = names()
-    assert len(admin_names) == 70
+    assert admin_names == {mcp_server.tool_name(c.id) for c in commands if "admin" in c.roles}
     assert "account__create" not in admin_names
     assert "graph__save" in admin_names
 

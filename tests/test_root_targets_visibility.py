@@ -134,6 +134,8 @@ def test_analyst_root_targets_exposes_only_owned_local_capsules(tmp_path):
     assert payload["schema"] == "root-targets/1"
     local = next(row for row in payload["targets"] if row.get("local"))
     assert local["ok"] is True
+    assert local["next_action"] == "run.run"
+    assert "slots" not in local and "slot_protocols" not in local["capsules"][0]
     assert local["account"] == "analyst80"
     assert local["role"] == "agent"
     assert local["admin"] is False
@@ -145,7 +147,6 @@ def test_analyst_root_targets_exposes_only_owned_local_capsules(tmp_path):
         "step_count",
         "created_at",
         "created_by",
-        "slot_protocols",
         "asset_unresolved",
         "runs_succeeded",
         "last_run_status",
@@ -205,8 +206,9 @@ def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
     app.remote_adapter.list = lambda: [
         {
             "name": "lima80",
-            "channel": "http",
-            "remote_root": "http://example.invalid",
+            "channel": "ssh",
+            "ssh_host": "example.invalid",
+            "session_expires_at": "2099-01-01T00:00:00Z",
             "account": "analyst80",
             "root_id": "remote-root",
             "version": "0.0.0",
@@ -215,8 +217,8 @@ def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
         },
         {
             "name": "lima81",
-            "channel": "http",
-            "remote_root": "http://example.invalid:2",
+            "channel": "https",
+            "target": "https://user:private@example.invalid:2/?key=private",
             "account": "",
             "root_id": "",
             "version": "",
@@ -238,8 +240,10 @@ def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
     assert remote["logged_in"] is True
     assert remote["account"] == "analyst80"
     assert remote["admin"] is False
-    assert remote["connected"] is True
-    assert remote["channel"] == "http"
+    assert "connected" not in remote
+    assert remote["channel"] == "ssh"
+    assert remote["state"] == "saved" and remote["next_action"] == "remote.run"
+    assert "private" not in app.stdout.getvalue() and "stored-remote-login" not in app.stdout.getvalue()
     # The saved sign-in is a run target, never a lease to read target state.
     for key in ("libraries", "slots", "capsules", "compute_nodes"):
         assert key not in remote
@@ -249,6 +253,10 @@ def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
     assert unsigned["logged_in"] is False
     assert unsigned["account"] == ""
     assert unsigned["admin"] is False
+    assert unsigned["display_target"] == "example.invalid:2"
+    assert unsigned["state"] == "unsupported" and unsigned["next_action"] is None
+
+
 def test_inventory_legacy_and_mapped_capsule_ownership(tmp_path):
     root = tmp_path / "root"
     accounts = Accounts(root / "data", root / "secrets")
@@ -277,6 +285,7 @@ def test_inventory_legacy_and_mapped_capsule_ownership(tmp_path):
     bob = root_inventory.inventory(data, account="bob", role="agent")
     assert _ids(bob) == [explicit["capsule_id"]]
     assert bob["capsules"][0]["created_by"] == "bob"
+    assert _ids(root_inventory.inventory(data, account="bob", role="agent", root_id="root-8")) == []
     owner = root_inventory.inventory(data, account="owner", role="owner")
     by_id = {row["capsule_id"]: row for row in owner["capsules"]}
     assert set(by_id) == {legacy["capsule_id"], explicit["capsule_id"]}
@@ -341,3 +350,38 @@ def test_remove_capsule_helper_updates_index_and_rejects_missing(tmp_path):
     with pytest.raises(capsule_build.CapsuleError) as caught:
         capsule_build.remove_capsule(data, "../outside")
     assert caught.value.code == "capsule_invalid"
+
+
+def test_cannot_delegate_another_accounts_capsule(tmp_path, monkeypatch):
+    root, _, ids = _seed(tmp_path)
+    _login(root, "analyst80", "analyst-pass-1")
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("not even a probe may be sent")
+
+    monkeypatch.setattr(root_cli.RemoteAdapter, "execute_named", refuse)
+    code, out, err = _invoke(root, ["--json", "remote", "run", "peer", "--capsule", ids["owner"]])
+    assert code == root_cli.EXIT_AUTH, (out, err)
+    assert json.loads(err)["error"]["code"] == "permission_denied"
+
+
+def test_queued_delegation_rechecks_reviewed_actor_before_contact(tmp_path, monkeypatch):
+    root, _, ids = _seed(tmp_path)
+    _login(root, "analyst80", "analyst-pass-1")
+    monkeypatch.setattr(root_cli.RemoteAdapter, "get", lambda self, name: {
+        "name": name, "root_id": "pinned", "account": "reviewed",
+    })
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("changed delegation must not contact peer")
+
+    monkeypatch.setattr(root_cli.RemoteAdapter, "execute", refuse)
+    for target, account in [("pinned", "changed"), ("other", "reviewed"), ("pinned", None)]:
+        args = ["--json", "remote", "run", "peer", "--capsule", ids["analyst80"],
+                "--expected-root-id", target]
+        if account:
+            args.extend(["--expected-account", account])
+        code, out, err = _invoke(root, args)
+        assert code != 0, (out, err)
+        expected = "remote_target_changed" if account else "invalid_target_confirmation"
+        assert json.loads(err)["error"]["code"] == expected

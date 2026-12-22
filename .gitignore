@@ -109,6 +109,9 @@ library/seed/.registry-state.json
 /run/
 .audit-scratch/
 run/
+# Command definitions are not runtime state.
+!/operon/module_manifests/run/
+!/operon/module_manifests/env/
 .audit/
 # 0.0.0 build products (generated)
 .release/

@@ -18,8 +18,8 @@
 const CDP = process.env.STUDIO_CDP_URL || "http://127.0.0.1:9580";
 const STUDIO = process.env.STUDIO_URL || "http://127.0.0.1:18480/";
 
-const NAV_ZH = ["总览", "根", "命令", "模块", "算子", "槽位", "算子库", "资产", "画布", "胶囊", "回执", "远端"];
-const NAV_EN = ["Overview", "Root", "Commands", "Modules", "Operators", "Slots", "Operator libraries", "Assets", "Canvas", "Capsules", "Receipts", "Remotes"];
+const NAV_ZH = ["总览", "根", "命令", "模块", "算子", "槽位", "算子库", "资产", "画布", "胶囊", "回执", "计算位置"];
+const NAV_EN = ["Overview", "Root", "Commands", "Modules", "Operators", "Slots", "Operator libraries", "Assets", "Canvas", "Capsules", "Receipts", "Compute locations"];
 const PROFILE_ZH = ["个人资料", "偏好设置", "修改密码", "MCP 令牌", "MCP 服务"];
 const PROFILE_EN = ["Personal data", "Preferences", "Change password", "MCP tokens", "MCP service"];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

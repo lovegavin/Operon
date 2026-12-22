@@ -36,7 +36,7 @@ from .authorization import (
 )
 from .mailbox import Mailbox, MailboxError
 from .receipts import ReceiptError, ReceiptStore, iso_utc as _receipt_timestamp
-from .root_remote import RemoteAdapter, RemoteError
+from .root_remote import RemoteAdapter, RemoteError, public_profile
 from .root_loop import DEFAULT_INTERVAL
 from .data_schema import DataSchemaError, ensure_data_schema
 from . import paths
@@ -203,14 +203,6 @@ def _remote_name(args):
     if not name:
         raise CLIError("usage_error", "a remote name is required", EXIT_USAGE)
     return name
-
-
-def _remote_display_target(profile):
-    if profile.get("channel") == "ssh":
-        host = profile.get("ssh_host") or ""
-        user = profile.get("ssh_user") or ""
-        return (user + "@" + host) if user else (host or "-")
-    return profile.get("target") or "-"
 
 
 def _now_iso():
@@ -798,7 +790,7 @@ def _build_parser():
     root_sub = root.add_subparsers(dest="root_command", metavar="<action>")
     root_sub.required = True
     root_sub.add_parser("status", help="show root status")
-    root_sub.add_parser("targets", help="list this root and signed-in remote roots")
+    root_sub.add_parser("targets", help="list this workspace and saved compute targets without connecting")
     mode = root_sub.add_parser("mode", help="show or set the exposure mode")
     mode.add_argument("target", nargs="?", choices=("loopback", "public"), default=None)
     mode.add_argument(
@@ -1066,10 +1058,12 @@ def _build_parser():
     remote_connect.add_argument("name", nargs="?", default=None)
     remote_connect.add_argument("--name", dest="name_option", default=None)
     remote_run = remote_sub.add_parser(
-        "run", help="start a capsule on a remote root"
+        "run", help="delegate a local capsule to a compute target"
     )
     remote_run.add_argument("name")
     remote_run.add_argument("--capsule", required=True)
+    remote_run.add_argument("--expected-root-id", help="require the reviewed target identity")
+    remote_run.add_argument("--expected-account", help="require the reviewed execution account")
     remote_run.add_argument("--compute-node", dest="compute_node", default=None)
 
     subparsers.add_parser(
@@ -1361,11 +1355,7 @@ class RootApp:
     def _command_ticket_spec(self, command_id):
         """Return the catalog ticket kind for one command (none/command/plan)."""
 
-        try:
-            from . import command_catalog
-            command = command_catalog.load_catalog().by_id(command_id)
-        except Exception:  # pragma: no cover - catalog import is optional here
-            return "none"
+        command = _catalog_command(command_id)
         if command is None:
             return "none"
         return str(getattr(command, "ticket", "none") or "none")
@@ -3127,6 +3117,9 @@ class RootApp:
         self.emit({"action": "library_list", "libraries": rows}, table)
         return EXIT_OK
 
+    def _public_remote(self, profile):
+        return public_profile(profile, can_connect=is_admin(self.load_session() or {}))
+
     def cmd_remote_add(self, args):
         account = (args.account or self.session_username() or "").strip()
         try:
@@ -3144,12 +3137,13 @@ class RootApp:
             )
         except RemoteError as error:
             raise _map_remote_error(error)
+        profile = self._public_remote(profile)
         lines = [
             "Added remote '%s' (%s, %s)"
             % (
                 profile["name"],
                 profile["channel"],
-                _remote_display_target(profile),
+                profile["display_target"],
             )
         ]
         if profile.get("root_id"):
@@ -3192,19 +3186,23 @@ class RootApp:
             profiles = self.remote_adapter.list()
         except RemoteError as error:
             raise _map_remote_error(error)
+        can_connect = is_admin(self.load_session() or {})
+        profiles = [public_profile(p, can_connect=can_connect) for p in profiles]
         rows = [
             [
                 profile["name"],
                 profile["channel"],
-                _remote_display_target(profile),
+                profile["display_target"],
                 profile.get("account") or "",
                 profile.get("root_id") or "-",
                 profile.get("last_connected") or "-",
+                profile["state"],
+                profile["next_action"] or "-",
             ]
             for profile in profiles
         ]
         text = _table(
-            ["NAME", "CHANNEL", "TARGET", "ACCOUNT", "ROOT ID", "LAST CONNECTED"],
+            ["NAME", "CHANNEL", "TARGET", "ACCOUNT", "ROOT ID", "LAST CONNECTED", "STATE", "NEXT"],
             rows,
         )
         self.emit({"profiles": profiles}, text if rows else "no remote profiles")
@@ -3216,20 +3214,20 @@ class RootApp:
             profile = self.remote_adapter.get(name)
         except RemoteError as error:
             raise _map_remote_error(error)
+        profile = self._public_remote(profile)
         lines = [
             "name: %s" % profile["name"],
             "channel: %s" % profile["channel"],
-            "target: %s" % _remote_display_target(profile),
+            "target: %s" % profile["display_target"],
             "account: %s" % (profile.get("account") or "-"),
-            "identity: %s" % (profile.get("identity") or "-"),
+            "state: %s" % profile["state"],
+            "next: %s" % (profile["next_action"] or "-"),
             "root_id: %s" % (profile.get("root_id") or "-"),
             "version: %s" % (profile.get("version") or "-"),
             "created_at: %s" % (profile.get("created_at") or "-"),
             "created_by: %s" % (profile.get("created_by") or "-"),
             "last_connected: %s" % (profile.get("last_connected") or "-"),
         ]
-        if profile.get("channel") == "loopback":
-            lines.append("exec: %s" % (profile.get("exec") or "-"))
         self.emit(profile, "\n".join(lines))
         return EXIT_OK
 
@@ -3240,7 +3238,7 @@ class RootApp:
         except RemoteError as error:
             raise _map_remote_error(error)
         self.emit(
-            {"removed": name, "profile": profile}, "Removed remote '%s'." % name
+            {"removed": name, "profile": self._public_remote(profile)}, "Removed remote '%s'." % name
         )
         return EXIT_OK
 
@@ -3252,14 +3250,14 @@ class RootApp:
             raise _map_remote_error(error)
         text = "\n".join(
             [
-                "Connected to remote '%s'" % name,
+                "Verified identity of remote '%s'" % name,
                 "  root_id: %s" % profile["root_id"],
                 "  version: %s" % (profile.get("version") or "-"),
                 "  channel: %s" % profile["channel"],
                 "  account: %s" % (profile.get("account") or "-"),
             ]
         )
-        self.emit(profile, text)
+        self.emit(self._public_remote(profile), text)
         return EXIT_OK
 
     def cmd_remote_deploy_assets(self, args):
@@ -3576,7 +3574,14 @@ class RootApp:
         if not isinstance(args.capsule, str) or not args.capsule.strip():
             raise CLIError("usage_error", "remote run needs a capsule id", EXIT_USAGE)
         capsule_ref = args.capsule.strip()
-        initiator, initiator_root_id = self._local_delegation_identity()
+        session, account = self.require_session()
+        initiator = session["username"]
+        try:
+            initiator_root_id = self.remote_adapter.local_root_id()
+        except RemoteError as error:
+            raise _map_remote_error(error) from error
+        if not initiator_root_id:
+            raise CLIError("root_identity_missing", "cannot identify this workspace", EXIT_TARGET)
         delegation_id = "deleg_" + uuid.uuid4().hex
         log = operation_log.new_log(
             delegation_id=delegation_id,
@@ -3632,6 +3637,12 @@ class RootApp:
             message = str(getattr(error, "message", "") or error)
             remember("initiator.preflight.failed", {"check": "local_capsule", "code": code})
             raise CLIError(code, message, EXIT_USAGE, detailed()) from error
+        from .root_modules import _owner_value, _visible_owner
+        ctx = {"data": self.data, "account": initiator, "root_id": initiator_root_id,
+               "role": account["role"]}
+        if not _visible_owner(_owner_value(local_capsule.get("created_by"), ctx), ctx):
+            remember("initiator.preflight.failed", {"check": "local_capsule", "code": "permission_denied"})
+            raise CLIError("permission_denied", "cannot delegate this capsule", EXIT_AUTH, detailed())
         remember("initiator.preflight.succeeded", {"check": "local_capsule", "capsule_id": capsule_ref})
         remember("initiator.preflight.completed", {"target": name, "capsule_id": capsule_ref})
         params = {
@@ -3645,7 +3656,10 @@ class RootApp:
         if args.compute_node:
             params["compute_node"] = args.compute_node
         try:
-            result = self.remote_adapter.execute_named(name, "run.start", params, timeout=3600)
+            result = self.remote_adapter.execute_named(
+                name, "run.start", params, timeout=3600,
+                expected_root_id=args.expected_root_id, expected_account=args.expected_account,
+            )
         except RemoteError as error:
             mapped = _map_remote_error(error)
             candidate = mapped.details.get("operation_log") if isinstance(mapped.details, dict) else None
@@ -3755,18 +3769,24 @@ class RootApp:
         role = (session or {}).get("role") or "anonymous"
         account = (session or {}).get("username") or ""
         try:
-            local_doc = inventory(self.data, account=account, role=role)
+            root_id = self.remote_adapter.local_root_id()
+        except RemoteError:
+            root_id = ""
+        try:
+            local_doc = inventory(self.data, account=account, role=role, root_id=root_id)
         except Exception as error:
             local_doc = {
                 "libraries": [],
-                "slots": [],
                 "capsules": [],
                 "error": str(error),
             }
         local = {
             "target": "local",
             "name": "local",
-            "label": "This root",
+            "label": "This workspace",
+            "state": "local",
+            "selectable": True,
+            "next_action": "run.run",
             "local": True,
             "channel": "local",
             "account": account,
@@ -3775,11 +3795,15 @@ class RootApp:
             "ok": True,
             "version": str(__version__),
         }
-        try:
-            local["root_id"] = self.remote_adapter.local_root_id()
-        except Exception:
-            local["root_id"] = ""
+        local["root_id"] = root_id
         local.update(local_doc)
+        if not account or not local["root_id"] or local.get("error"):
+            local.update(ok=False, selectable=False, next_action=None,
+                         state="sign_in_required" if not account else "unavailable")
+        elif not local.get("capsules"):
+            local["next_action"] = "graph.list" if local.get("libraries") else (
+                "capsule.import" if local["admin"] else None
+            )
         rows = [local]
         try:
             profiles = self.remote_adapter.list()
@@ -3787,58 +3811,27 @@ class RootApp:
             profiles = []
             local["profile_error"] = str(error)
         for profile in profiles:
-            # Cross-root access is run-only. A target is a saved sign-in plus
-            # the connection coordinates needed to dial it; there is no remote
-            # root.inventory call and no libraries/slots/capsules/compute_nodes
-            # data in this actor-filtered view. Management stays on its own
-            # root. In particular a local admin is not an admin of this target.
-            logged_in = bool(profile.get("session_token"))
-            row = {
-                "target": profile["name"],
-                "name": profile["name"],
-                "label": profile["name"],
-                "local": False,
-                "channel": profile.get("channel"),
-                "remote_root": profile.get("remote_root"),
-                "account": profile.get("account"),
-                "root_id": profile.get("root_id") or "",
-                "version": profile.get("version") or "",
-                "connected": bool(profile.get("last_connected")),
-                "logged_in": logged_in,
-                "admin": False,
-                # "ok" only means this actor has a saved sign-in and the
-                # target can be offered in the run-only target selector. It
-                # is not a remote connectivity or administration claim.
-                "ok": logged_in,
-            }
+            row = public_profile(profile, can_connect=local["admin"])
+            # Only nested target rows use ok as a selection hint. At the command
+            # boundary MCP interprets ok=false as a tool failure.
+            row.update(target=row["name"], label=row["name"], local=False,
+                       admin=False, ok=row["selectable"])
             rows.append(row)
         payload = {"schema": "root-targets/1", "targets": rows}
         lines = []
         for row in rows:
             if not row.get("local"):
-                # A remote row is only a saved sign-in/connection target; do
-                # not imply remotely listed libraries, slots or capsules.
                 lines.append(
-                    "%s: %s"
-                    % (
-                        row["target"],
-                        "signed in as %s" % row.get("account")
-                        if row.get("ok")
-                        else "not signed in",
-                    )
-                )
-            elif row.get("ok"):
-                lines.append(
-                    "%s: %d libraries, %d slots, %d capsules"
-                    % (
-                        row["target"],
-                        len(row.get("libraries") or []),
-                        len(row.get("slots") or []),
-                        len(row.get("capsules") or []),
-                    )
+                    "%s (%s): %s; account: %s; next: %s"
+                    % (row["target"], row["channel"], row["state"],
+                       row["account"] or "-", row["next_action"] or "-")
                 )
             else:
-                lines.append("%s: unavailable" % row["target"])
+                lines.append(
+                    "local: this workspace (%s); account: %s; %d libraries, %d capsules; next: %s"
+                    % (row["state"], row["account"] or "-", len(row.get("libraries") or []),
+                       len(row.get("capsules") or []), row["next_action"] or "-")
+                )
         self.emit(payload, "\n".join(lines))
         return EXIT_OK
 
@@ -5192,13 +5185,19 @@ def _command_mutates(command_id):
     return command_id not in _READ_ONLY_COMMANDS
 
 
+def _catalog_command(command_id):
+    """A broken catalog cannot authorize a role or waive a ticket."""
+    from . import command_catalog
+
+    try:
+        return command_catalog.load_catalog().by_id(command_id)
+    except (command_catalog.CatalogError, OSError) as error:
+        raise CLIError("catalog_unavailable", "cannot verify command permissions", EXIT_AUTH) from error
+
+
 def _command_roles(command_id):
     """Return the catalog role list for one command, or None when unknown."""
-    try:
-        from . import command_catalog
-        command = command_catalog.load_catalog().by_id(command_id)
-    except Exception:  # pragma: no cover - catalog import is optional here
-        return None
+    command = _catalog_command(command_id)
     if command is None:
         return None
     return tuple(getattr(command, "roles", ()) or ())

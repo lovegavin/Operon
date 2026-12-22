@@ -261,7 +261,8 @@ def test_remote_add_list_show_remove_and_connect(tmp_path):
     # stored profile retains the requested default for a later login.
     assert profile["account"] == ""
     assert profile["accounts"] == {}
-    assert profile["session_token"] == ""
+    assert "session_token" not in profile
+    assert profile["state"] == "unsupported" and not profile["selectable"]
 
     profiles_path = root / "data" / "root" / "remotes" / "prod.json"
     document = json.loads(profiles_path.read_text(encoding="utf-8"))
