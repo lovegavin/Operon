@@ -3923,6 +3923,8 @@ Object.assign(I18N_ZH, {
   "1 · Group data": "1 · 数据分组", "Use sample CSV": "使用示例 CSV",
   "Paste CSV with headers": "粘贴带表头的 CSV", "Group column": "分组列", "Value column": "数值列",
   "Enter two different column names. Blank values are skipped.": "请输入两个不同的列名，空白数值不参与统计。",
+  "Analyze this CSV": "一键分析当前 CSV",
+  "Saves the standard graph, freezes this CSV and runs it here. For a saved graph, use steps 2 and 3.": "保存标准分组图，将当前 CSV 打包并在本根运行。如要使用已保存的图，请走第 2、3 步。",
   "Graph preview": "预览图内容", "2 · Save and build": "2 · 保存与打包", "Saved revisions": "已保存的图修订",
   "Open graph": "打开图", "Current revision": "当前修订", "Build with this CSV": "用当前 CSV 打包",
   "3 · Run or look up results": "3 · 运行或查询结果", "Capsule ID": "胶囊号", "Run ID": "运行号",
@@ -4177,6 +4179,7 @@ const analysisPage = (() => {
     field("example").disabled = !example;
     field("open").disabled = !value("saved");
     field("save").disabled = !graph || !group || !measure || group === measure;
+    field("quick").disabled = !example || field("save").disabled || !value("csv");
     field("build").disabled = !revision || !value("csv");
     field("run").disabled = !value("capsule");
     field("lookup").disabled = !value("capsule") || !value("run-id");
@@ -4244,6 +4247,15 @@ const analysisPage = (() => {
     field("csv").value = example.inputs.csv;
     notice = null;
     update();
+  }
+
+  function selectGroupRun(record) {
+    if (!record?.revision || !record.capsule_id || !record.run_id) throw new Error("Invalid run identity");
+    const source = structuredClone(example.graph);
+    source.nodes.find(node => node.operator.name === "table.group").params = {group: value("group"), value: value("value")};
+    openGraph(source, record.revision);
+    selectCapsule(record.capsule_id);
+    field("run-id").value = record.run_id;
   }
 
   // Validate the standalone file too: a downloaded SVG may be opened outside
@@ -4315,6 +4327,12 @@ const analysisPage = (() => {
         openGraph(data.graph, data.revision);
         notice = action === "save" ? ["已保存图，未上传 CSV。", "Graph saved without the CSV."] :
           ["已打开图，CSV 未改变。打包前请核对数据。", "Graph opened. Check the unchanged CSV before building."];
+      } else if (action === "group") {
+        selectCapsule("");
+        const record = await request("group", {csv: field("csv").value, group: value("group"), value: value("value")});
+        if (epoch !== state.sessionEpoch) return;
+        selectGroupRun(record);
+        showResult(record, record.capsule_id, "");
       } else if (action === "build") {
         selectCapsule("");
         const data = await request("build", {revision, inputs: JSON.stringify({csv: field("csv").value})});
@@ -4333,7 +4351,7 @@ const analysisPage = (() => {
         notice = example ? null : ["本根缺少分组算子，仍可查询已打包的运行记录。",
           "Grouping operators unavailable. Existing capsule results can still be queried."];
       }
-      if (["load", "save", "build", "run"].includes(action)) {
+      if (["load", "save", "build", "run", "group"].includes(action)) {
         refreshing = true;
         const history = await request("list");
         if (epoch !== state.sessionEpoch) return;
@@ -4354,6 +4372,8 @@ const analysisPage = (() => {
       if (action === "run" && error.detail?.capsule_id === capsule && error.detail.run_id) {
         field("run-id").value = error.detail.run_id;
       }
+      if (action === "group" && error.detail?.status === "failed" && error.detail.revision &&
+          error.detail.capsule_id && error.detail.run_id) selectGroupRun(error.detail);
       const why = error.message || error.code || String(error);
       notice = [`操作出错：${why}`, `Operation error: ${why}`];
     } finally {
@@ -4366,7 +4386,7 @@ const analysisPage = (() => {
     field("example").onclick = useExample;
     field("saved").onchange = update;
     for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
-      build: "build", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
+      quick: "group", build: "build", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
     for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
       field(name).oninput = () => {
         notice = null;

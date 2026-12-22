@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv as csv_reader
 import hashlib
+import io
 import json
 import os
 import re
@@ -110,21 +112,25 @@ def _catalog():
     return operators
 
 
+def _group_graph(group, value):
+    def node(key, name, inputs, **params):
+        return {'id': key, 'operator': {'name': name, 'version': '1.0.0'},
+                'params': params, 'inputs': inputs}
+
+    return {'graph_id': 'grouped_csv', 'name': 'Grouped CSV',
+             'inputs': {'csv': {'file': 'data.csv', 'type': 'text'}},
+             'nodes': [node('grouped', 'table.group', {'csv': 'input.csv'}, group=group, value=value),
+                       node('chart', 'chart.bar', {'groups': 'grouped.groups'}),
+                       node('summary', 'report.summary', {'groups': 'grouped.groups'})],
+             'outputs': {'groups': 'grouped.groups', 'chart': 'chart.svg', 'report': 'summary.report'}}
+
+
 def discover():
     catalog = _catalog()
     payload = {'operators': [meta for meta, _ in catalog.values()], 'target': 'local',
                'max_inputs_json_bytes': _MAX_INPUT, 'example': None}
     if len(catalog) == 3:
-        def node(key, name, inputs, **params):
-            return {'id': key, 'operator': {'name': name, 'version': '1.0.0'},
-                    'params': params, 'inputs': inputs}
-
-        graph = {'graph_id': 'grouped_csv', 'name': 'Grouped CSV',
-                 'inputs': {'csv': {'file': 'data.csv', 'type': 'text'}},
-                 'nodes': [node('grouped', 'table.group', {'csv': 'input.csv'}, group='group', value='value'),
-                           node('chart', 'chart.bar', {'groups': 'grouped.groups'}),
-                           node('summary', 'report.summary', {'groups': 'grouped.groups'})],
-                 'outputs': {'groups': 'grouped.groups', 'chart': 'chart.svg', 'report': 'summary.report'}}
+        graph = _group_graph('group', 'value')
         payload['example'] = {'graph': graph, 'inputs': {'csv': 'group,value\nA,1\nB,4\nA,3\n'}}
     return payload
 
@@ -143,6 +149,25 @@ class Workspace:
         self.base = data / 'analysis' / _digest([account['username'], account['created_at']])
         self.graphs = self.base / 'graphs'
         self.capsules = self.base / 'capsules'
+
+    def group(self, csv, group, value):
+        """Run the standard local graph with the supplied CSV, never sample data."""
+        group, value = group.strip(), value.strip()
+        try:
+            inputs = _encode({'csv': csv})
+            if len(inputs) > _MAX_INPUT:
+                raise ValueError(f'Inputs JSON exceeds {_MAX_INPUT} bytes')
+            rows = csv_reader.reader(io.StringIO(csv.removeprefix('\ufeff'), newline=''), strict=True)
+            header = [name.strip() for name in next(rows, [])]
+            if not header or not all(header) or len(set(header)) != len(header):
+                raise ValueError('CSV requires non-empty, unique column names')
+            if group == value or group not in header or value not in header:
+                raise ValueError('Select distinct group and value columns from the CSV header')
+        except (ValueError, csv_reader.Error) as exc:
+            raise AnalysisError('invalid_inputs', str(exc)) from exc
+        saved = self.save(_encode(_group_graph(group, value)).decode('utf-8'))
+        built = self.build(saved['revision'], inputs.decode('utf-8'))
+        return self.run(built['capsule_id'])
 
     def save(self, graph):
         obj = _parse(graph, _MAX_GRAPH, 'invalid_graph')

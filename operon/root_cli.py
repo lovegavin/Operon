@@ -493,6 +493,7 @@ COMMAND_TREE = """Operon root commands:
 
   version [--json]
   analysis discover
+  analysis group --csv TEXT --group COLUMN --value COLUMN
   analysis save --graph JSON
   analysis show --revision REVISION
   analysis build --revision REVISION --inputs JSON
@@ -1091,6 +1092,7 @@ def _build_parser():
 
 _ANALYSIS_ARGS = {
     "discover": (),
+    "group": ("csv", "group", "value"),
     "save": ("graph",),
     "show": ("revision",),
     "build": ("revision", "inputs"),

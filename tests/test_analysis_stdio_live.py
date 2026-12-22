@@ -89,7 +89,7 @@ async def stdio(base, key):
         async with ClientSession(*streams) as session:
             await session.initialize()
             tools = {tool.name for tool in (await session.list_tools()).tools}
-            assert {'analysis__' + verb for verb in 'discover save show build run list result'.split()} <= tools
+            assert {'analysis__' + verb for verb in 'discover group save show build run list result'.split()} <= tools
             assert all(name.startswith('analysis__') for name in tools)
 
             async def call(verb, **args):
@@ -164,3 +164,35 @@ def test_stdio_reconnect_revision_handoff_and_live_revocation(live_root):
             assert api('list') == index
 
     asyncio.run(asyncio.wait_for(journey(), timeout=60))
+
+
+def test_single_call_group_and_reuse_across_clients(live_root):
+    accounts, base, cli, api = live_root
+    issued = accounts.issue_mcp_key('agent1', scope='analysis.*')
+    args = dict(csv=CSV, group='门店', value='收入')
+
+    async def journey():
+        async with stdio(base, issued['key']) as (session, call):
+            spec = next(t for t in (await session.list_tools()).tools if t.name == 'analysis__group')
+            assert set(spec.inputSchema['required']) == set(args)
+            record = await call('group', **args)
+            assert record['status'] == 'succeeded'
+            assert record['result']['groups'] == [
+                {'group': '东,"一"', 'count': 2, 'sum': 10, 'mean': 5},
+                {'group': '北&西', 'count': 2, 'sum': -3, 'mean': -1.5},
+            ]
+            capsule = record['capsule_id']
+            assert api('result', capsule=capsule, run=record['run_id']) == record
+            assert cli('list')['capsules'][0]['runs'] == [record['run_id']]
+            ids = {record['run_id']}
+            for invoke in (cli, api):
+                other = invoke('group', **args)
+                assert other['capsule_id'] == capsule and other['revision'] == record['revision']
+                assert other['result'] == record['result']
+                ids.add(other['run_id'])
+            assert len(ids) == 3
+            history = await call('list')
+            assert len(history['graphs']) == len(history['capsules']) == 1
+            assert set(history['capsules'][0]['runs']) == ids
+
+    asyncio.run(asyncio.wait_for(journey(), timeout=40))

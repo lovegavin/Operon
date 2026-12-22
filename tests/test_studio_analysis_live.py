@@ -136,6 +136,16 @@ def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
     assert '"华西"：有效值 1 个，合计 -3，均值 -3' in observed['report']
 
 
+@pytest.mark.parametrize('live_studio', ['await quick()'], indirect=True, ids=['quick'])
+def test_one_click_group_and_recover(live_studio):
+    observations, _ = live_studio
+    observed = observations.get(timeout=45)
+    assert 'error' not in observed, observed
+    assert observed['rows'] == [['甲', '2', '8', '4']]
+    assert '甲: 4' in set(ElementTree.fromstring(observed['chart']).itertext())
+    assert '共 1 组，2 个有效值' in observed['report']
+
+
 DRIVER = r"""<!doctype html><meta charset="utf-8"><iframe src="/"></iframe><script>
 const observe = data => fetch('/_observe', {method:'POST', headers:{'Content-Type':'application/json'},
                                          body:JSON.stringify(data)});
@@ -190,6 +200,28 @@ async function exercise() {
     return {capsule:field('capsule').value, run:field('run-id').value,
       rows:Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent)),
       report:field('report').textContent, chart:await (await fetch(field('chart').src)).text()};
+  }
+  async function quick() {
+    input('group', '店名'); input('value', '金额'); input('csv', '');
+    check(field('quick').disabled, 'empty CSV');
+    input('csv', '店名,金额\n甲,错\n');
+    await click('quick');
+    const failed = field('run-id').value, revision = field('revision').textContent;
+    check(failed && field('capsule').value && field('result').hidden &&
+          field('status').textContent.includes('CSV line 2'), 'failure');
+    await click('lookup');
+    check(field('result').hidden && field('status').textContent.includes('CSV line 2'), 'failure lookup');
+    input('csv', '店名,金额\n甲,2\n乙,\n甲,6\n');
+    await click('quick');
+    const original = await result();
+    check(original.run !== failed && field('saved').value === revision && options('capsules').length === 2 &&
+          options('runs').length === 1 && options('runs')[0] === original.run, 'quick history');
+    await click('lookup');
+    check(JSON.stringify(await result()) === JSON.stringify(original), 'quick lookup');
+    input('value', '不存在'); await click('quick');
+    check(!field('capsule').value && !field('run-id').value && field('result').hidden &&
+          !field('download-chart').hasAttribute('href'), 'invalid header clears output');
+    await observe(original);
   }
   async function handoff() {
     input('group', 'team'); input('value', 'cost');

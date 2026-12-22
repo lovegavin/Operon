@@ -6,7 +6,7 @@
     {
       "name": "analysis.discover",
       "kind": "query",
-      "description": "Start here for local grouped CSV analysis: available operators, graph template and synthetic sample. Adapt group/value columns, then save, build, run. Do not substitute sample data for user data.",
+      "description": "Inspect available operators, graph template and synthetic sample without writing. For custom graphs adapt columns, then save, build and run. Never substitute sample data for user data.",
       "args": [],
       "roles": [
         "owner",
@@ -15,6 +15,42 @@
       ],
       "mutates": false,
       "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.group",
+      "kind": "invoke",
+      "description": "Run a local grouped CSV analysis in one call. Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. Not for preview, remote execution or reading history.",
+      "args": [
+        {
+          "name": "csv",
+          "flag": "--csv",
+          "type": "string",
+          "required": true,
+          "description": "Actual UTF-8 CSV text with headers, not a path, URL or JSON wrapper. Limit: 1 MiB as inputs JSON."
+        },
+        {
+          "name": "group",
+          "flag": "--group",
+          "type": "string",
+          "required": true,
+          "description": "Exact grouping column name."
+        },
+        {
+          "name": "value",
+          "flag": "--value",
+          "type": "string",
+          "required": true,
+          "description": "Exact numeric column name, different from group."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
       "ticket": "none"
     },
     {

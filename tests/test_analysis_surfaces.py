@@ -162,3 +162,20 @@ def test_invalid_graph_and_failed_runs_remain_errors_across_surfaces(analysts):
     index = alice.http("list")
     assert [row["revision"] for row in index["graphs"]] == [revision]
     assert index["capsules"][0]["runs"] == [run]
+
+
+def test_group_uses_only_explicit_inputs_and_keeps_real_failures(analysts):
+    alice, bob = analysts
+    for surface in (alice.cli, alice.http, alice.mcp):
+        for csv in ("", "file.csv", "x,y,y\nA,1,2", "x,z\nA,1", " ,y\nA,2", "x,y\n" + "a" * 1048576):
+            surface("group", csv=csv, group="x", value="y", error="invalid_inputs")
+        surface("group", csv="x,y\nA,1", group="x", value="x", error="invalid_inputs")
+    assert alice.cli("list") == {"graphs": [], "capsules": []}
+    failure = alice.mcp("group", csv="x,y\nA,wrong", group="x", value="y", error="step_failed")["details"]
+    assert failure["status"] == "failed" and failure["failed_step"] == "grouped"
+    lookup = dict(capsule=failure["capsule_id"], run=failure["run_id"])
+    assert alice.http("result", **lookup, error="step_failed")["detail"] == failure
+    bob.cli("result", **lookup, error="not_found")
+    args = dict(csv="--group,--value\nA,-4\nA,8", group="--group", value="--value")
+    for surface in (alice.http, alice.mcp):
+        assert surface("group", **args)["result"]["groups"] == [{"group": "A", "count": 2, "sum": 4, "mean": 2}]
