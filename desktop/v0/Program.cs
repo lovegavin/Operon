@@ -167,6 +167,10 @@ internal sealed class StudioHost : IDisposable
             StandardErrorEncoding = Encoding.UTF8,
         };
         start.ArgumentList.Add(layout.HostEntry);
+        // host_entry.py deliberately honors an explicit --root over install metadata.
+        // The desktop host must bind to the selected install root.
+        start.ArgumentList.Add("--root");
+        start.ArgumentList.Add(layout.Root.FullName);
         start.ArgumentList.Add("host");
         start.ArgumentList.Add("serve");
         start.ArgumentList.Add("--host");
