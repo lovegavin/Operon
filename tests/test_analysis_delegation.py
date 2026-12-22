@@ -1,0 +1,399 @@
+"""Isolated handoff and local execution of docs/protocol/capsule-run.md plans."""
+
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+import json
+import subprocess
+import sys
+from threading import Barrier
+
+import pytest
+
+from operon import analysis
+from operon.accounts import Accounts, AccountsError
+from operon.analysis import AnalysisError, Workspace
+from operon.analysis_delegation import Inbox, Outbox
+from operon.capsules import frozen, interpreter
+
+
+def build(workspace, csv='group,value\nA,1\nA,7\nB,-2\n'):
+    example = analysis.discover()['example']
+    rev = workspace.save(json.dumps(example['graph']))['revision']
+    return workspace.build(rev, json.dumps({'csv': csv}))['capsule_id']
+
+
+@pytest.fixture
+def pair(tmp_path):
+    workspace = Workspace(tmp_path / 'a', {'username': 'alice', 'created_at': 'test'})
+    accounts = Accounts(tmp_path / 'b/data', tmp_path / 'b/secrets')
+    accounts.create('worker')
+    token = accounts.issue_remote_session('worker')['session_token']
+    grants = {'worker': accounts.peer_generation('worker')}
+    inbox = Inbox(accounts, 'root-b', token, grants=grants)
+    outbox = Outbox(workspace)
+    run = outbox.prepare(build(workspace), inbox.target)
+    return outbox, inbox, outbox.submission(run, inbox.target)
+
+
+def check(code, function, *args):
+    with pytest.raises(AnalysisError) as exc:
+        function(*args)
+    assert exc.value.code == code
+
+
+def test_retry_after_lost_responses_and_explicit_rerun(pair, monkeypatch):
+    out, peer, (request, plan) = pair
+    capsule, run = request['capsule_id'], request['run_id']
+    workspace = out.workspace
+    local = workspace.run(capsule)
+    original = (workspace.capsules / capsule / 'plan.json').read_bytes()
+    monkeypatch.setattr(analysis, '_catalog', lambda: pytest.fail('must use frozen operators'))
+    assert peer.submit(request, plan)['state'] == 'queued'
+    assert local['run_id'] not in json.dumps(plan)
+    assert not (peer.directory / 'capsules' / capsule / 'runs').exists()
+    check('not_found', peer.fetch, request)
+    # Reopen A after losing B's acknowledgement. No local fallback or new run number.
+    out = Outbox(workspace)
+    assert peer.submit(*out.submission(run, peer.target))['state'] == 'queued'
+    assert peer.execute(request)['state'] == 'succeeded'
+    assert peer.submit(request, plan)['state'] == 'succeeded'
+    assert peer.cancel(request)['state'] == 'succeeded'
+    check('not_found', workspace.result, capsule, run)
+    reply = peer.fetch(request)
+    assert out.collect(run, peer.target, reply)['result'] == local['result']
+    assert out.collect(run, peer.target, reply) == workspace.result(capsule, run)
+    assert workspace.export(capsule, run)['files'] == workspace.export(capsule, local['run_id'])['files']
+    another = out.prepare(capsule, peer.target)
+    req, same = out.submission(another, peer.target)
+    assert same == plan and another != run
+    assert peer.submit(req, same)['state'] == 'queued'
+    assert peer.execute(req)['state'] == 'succeeded'
+    out.collect(another, peer.target, peer.fetch(req))
+    assert set(workspace.list()['capsules'][0]['runs']) == {local['run_id'], run, another}
+    assert (workspace.capsules / capsule / 'plan.json').read_bytes() == original
+    assert (peer.directory / 'capsules' / capsule / 'plan.json').read_bytes() == original
+    assert not list((peer.directory / 'cache').iterdir())
+    assert not (peer.accounts.data_root / 'analysis').exists()
+    for document in (request, reply, peer.status(request)):
+        assert peer.session not in json.dumps(document) and peer.grants['worker'] not in json.dumps(document)
+
+
+def test_concurrent_submit_and_execute_once(pair, monkeypatch):
+    _, peer, (req, plan) = pair
+    calls = []
+    original = interpreter.execute
+
+    def count(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(interpreter, 'execute', count)
+    barrier = Barrier(6, timeout=10)
+
+    def compete(_):
+        peer.submit(req, plan)
+        barrier.wait()
+        return peer.execute(req)['state']
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        states = list(pool.map(compete, range(6)))
+    assert 'succeeded' in states and set(states) <= {'queued', 'started', 'succeeded'}
+    assert calls == [True]
+
+
+def test_grant_lifetime_is_not_login_or_account_name(pair):
+    out, peer, (req, plan) = pair
+    accounts = peer.accounts
+    peer.submit(req, plan)
+    peer.execute(req)
+    peer.grants.clear()
+    for method in (peer.execute, peer.fetch, peer.cancel, peer.status):
+        check('permission_denied', method, req)
+    check('permission_denied', peer.submit, req, plan)
+    peer.grants['worker'] = accounts.peer_generation('worker')
+    accounts.revoke_remote_session(peer.session)
+    with pytest.raises(AccountsError, match='revoked'):
+        peer.fetch(req)
+    token = accounts.issue_remote_session('worker')['session_token']
+    renewed = Inbox(accounts, 'root-b', token, grants=peer.grants)
+    assert renewed.fetch(req)['request'] == req
+    accounts.delete('worker')
+    accounts.create('worker')
+    token = accounts.issue_remote_session('worker')['session_token']
+    with pytest.raises(AnalysisError) as exc:
+        Inbox(accounts, 'root-b', token, grants=peer.grants)
+    assert exc.value.code == 'permission_denied'
+    peer.grants['worker'] = accounts.peer_generation('worker')
+    other = Inbox(accounts, 'root-b', token, grants=peer.grants)
+    check('target_changed', out.submission, req['run_id'], other.target)
+    check('target_changed', other.fetch, req)
+    check('not_found', other.fetch, dict(req, target=other.target))
+
+
+def test_reject_unapproved_source_before_parse_and_request_conflict(pair, monkeypatch):
+    out, peer, (req, plan) = pair
+    graph, inputs, operators = frozen.verify(plan)
+    key = next(iter(operators))
+    metadata, source = operators[key]
+    operators[key] = (metadata, source + '\n# different implementation')
+    changed = frozen.freeze(graph, inputs, operators)
+    with monkeypatch.context() as patch:
+        patch.setattr(frozen, '_check_source', lambda *_: pytest.fail('parsed unapproved source'))
+        check('invalid_plan', peer.submit, dict(req, capsule_id=changed['capsule_id']), changed)
+    check('invalid_plan', peer.submit, req, dict(plan, runs=[]))
+    check('invalid_argument', peer.submit, dict(req, run_id='../'), plan)
+    assert not peer.directory.exists()
+    peer.submit(req, plan)
+    different = build(out.workspace, 'group,value\nB,65\n')
+    another = out.workspace._plan(different)[0]
+    check('request_conflict', peer.submit, dict(req, capsule_id=different), another)
+    assert not (peer.directory / 'capsules' / different).exists()
+    assert peer.status(req)['state'] == 'queued'
+
+
+def test_cancel_before_start_and_between_steps(pair, monkeypatch):
+    out, peer, (req, plan) = pair
+    peer.submit(req, plan)
+    assert peer.cancel(req)['state'] == peer.execute(req)['state'] == 'cancelled'
+    assert not (peer.directory / 'cache').exists()
+    reply = peer.fetch(req)
+    assert reply['envelope']['record']['steps'] == []
+    check('cancelled', out.collect, req['run_id'], peer.target, reply)
+    check('cancelled', out.workspace.result, req['capsule_id'], req['run_id'])
+    run = out.prepare(req['capsule_id'], peer.target)
+    req = out.request(run, peer.target)
+    peer.submit(req, plan)
+    original = interpreter._run
+
+    def cancel(*args):
+        result = original(*args)
+        assert peer.cancel(req)['state'] == 'cancel_requested'
+        return result
+
+    monkeypatch.setattr(interpreter, '_run', cancel)
+    assert peer.execute(req)['state'] == 'cancelled'
+    reply = peer.fetch(req)
+    assert len(reply['envelope']['record']['steps']) == 1
+    check('cancelled', out.collect, run, peer.target, reply)
+    check('cancelled', out.workspace.export, req['capsule_id'], run)
+    assert not list((peer.directory / 'cache').iterdir())
+
+
+def test_reject_damaged_return_before_append(pair):
+    out, peer, (req, plan) = pair
+    peer.submit(req, plan)
+    peer.execute(req)
+    reply = peer.fetch(req)
+    run = req['run_id']
+    wrong = deepcopy(reply)
+    wrong['request']['target']['root_id'] = 'different'
+    check('integrity_error', out.collect, run, peer.target, wrong)
+    broken = deepcopy(reply)
+    obj = broken['envelope']
+    obj['record']['steps'].pop()
+    obj['sha256'] = analysis._digest(obj['record'])
+    check('integrity_error', out.collect, run, peer.target, broken)
+    check('not_found', out.workspace.result, req['capsule_id'], run)
+    out.collect(run, peer.target, reply)
+    stored = peer.directory / 'capsules' / req['capsule_id'] / 'runs' / (run + '.json')
+    stored.write_bytes(analysis._encode(obj))
+    check('integrity_error', peer.status, req)
+    check('integrity_error', peer.fetch, req)
+    assert out.workspace.result(req['capsule_id'], run)['status'] == 'succeeded'
+
+
+_WORKER = """
+import json, sys
+from operon import analysis
+from operon.accounts import Accounts
+from operon.analysis_delegation import Inbox
+from operon.capsules import interpreter
+
+def unavailable(*args, **kwargs):
+    raise AssertionError('unexpected execution or catalog access')
+
+analysis._catalog = unavailable
+args = json.loads(sys.stdin.readline())
+if not args['allow_execution']:
+    interpreter.execute = unavailable
+accounts = Accounts(args['data'], args['secrets'])
+peer = Inbox(accounts, 'root-b', args['session'], grants=args['grants'])
+if args.get('pause'):
+    import os
+    from operon import analysis_delegation
+    run_step = interpreter._run
+    publish = analysis_delegation._publish
+
+    def stop():
+        print('ready', flush=True)
+        sys.stdin.readline()
+        os._exit(77)
+
+    def after_step(*args):
+        run_step(*args)
+        stop()
+
+    def after_publish(path, obj):
+        publish(path, obj)
+        if path.parent.name == 'runs':
+            stop()
+
+    if args['pause'] == 'step':
+        interpreter._run = after_step
+    else:
+        analysis_delegation._publish = after_publish
+reply = getattr(peer, args['method'])(*args['params'])
+if not args['drop']:
+    print(json.dumps(reply))
+"""
+
+
+def test_process_restart_after_lost_ack_and_result(pair, monkeypatch):
+    out, peer, (req, plan) = pair
+    run, capsule = req['run_id'], req['capsule_id']
+
+    def invoke(method, *params, drop=False, allow_execution=False):
+        payload = dict(method=method, params=params, drop=drop, allow_execution=allow_execution,
+                       data=str(peer.accounts.data_root), secrets=str(peer.accounts.secrets_root),
+                       session=peer.session, grants=peer.grants)
+        result = subprocess.run([sys.executable, '-B', '-c', _WORKER], input=json.dumps(payload),
+                                timeout=15, capture_output=True, text=True, check=True)
+        if drop:
+            assert result.stdout == ''
+            return None
+        return json.loads(result.stdout)
+
+    def refuse(*args, **kwargs):
+        pytest.fail('initiator must not execute or load operators during recovery')
+
+    monkeypatch.setattr(analysis, '_catalog', refuse)
+    monkeypatch.setattr(interpreter, 'execute', refuse)
+    invoke('submit', req, plan, drop=True)
+    out = Outbox(Workspace(out.workspace.base.parents[1], {'username': 'alice', 'created_at': 'test'}))
+    assert invoke('submit', *out.submission(run, peer.target))['state'] == 'queued'
+    invoke('execute', req, drop=True, allow_execution=True)
+    assert invoke('execute', req)['state'] == 'succeeded'
+    assert invoke('status', req)['state'] == 'succeeded'
+    invoke('fetch', req, drop=True)
+    check('not_found', out.workspace.result, capsule, run)
+    record = out.collect(run, peer.target, invoke('fetch', req))
+    assert record['result']['groups'] == [
+        {'group': 'A', 'count': 2, 'sum': 8, 'mean': 4},
+        {'group': 'B', 'count': 1, 'sum': -2, 'mean': -2},
+    ]
+    assert out.workspace.list()['capsules'][0]['runs'] == [run]
+    assert not list((peer.directory / 'cache').iterdir())
+
+
+def test_cancel_claim_recovery_and_damaged_requests(pair):
+    out, peer, (req, plan) = pair
+    run = req['run_id']
+    peer.submit(req, plan)
+    job = peer.directory / 'jobs' / run
+    # Stop after claiming cancellation but before writing its record.
+    analysis._publish(job / 'claim.json', {'action': 'cancel'})
+    reply = peer.fetch(req)
+    assert peer.cancel(req)['state'] == 'cancelled'
+    assert peer.fetch(req) == reply
+    check('cancelled', out.collect, run, peer.target, reply)
+    for path in (job / 'request.json', out.directory / (run + '.json')):
+        obj = analysis._read(path)
+        obj['request']['target']['account'] = 'other'
+        path.write_bytes(analysis._encode(obj))
+    check('integrity_error', peer.fetch, req)
+    check('integrity_error', out.submission, run, peer.target)
+
+
+def test_failure_is_retrievable_but_not_exportable(pair):
+    out, peer, _ = pair
+    capsule = build(out.workspace, 'group,value\nX,bad\n')
+    run = out.prepare(capsule, peer.target)
+    req, plan = out.submission(run, peer.target)
+    peer.submit(req, plan)
+    assert peer.execute(req)['state'] == 'failed'
+    reply = peer.fetch(req)
+    check('step_failed', out.collect, run, peer.target, reply)
+    check('step_failed', out.workspace.export, capsule, run)
+    assert not list((peer.directory / 'cache').iterdir())
+
+
+@pytest.mark.parametrize('pause', ['step', 'published'])
+def test_worker_exit_before_or_after_publication(pair, monkeypatch, pause):
+    out, peer, (req, plan) = pair
+    run, capsule = req['run_id'], req['capsule_id']
+    peer.submit(req, plan)
+    payload = dict(method='execute', params=[req], pause=pause, allow_execution=True,
+                   data=str(peer.accounts.data_root), secrets=str(peer.accounts.secrets_root),
+                   session=peer.session, grants=peer.grants)
+    cache = peer.directory / 'cache' / run
+    sibling = cache.with_name('run_' + '1' * 32)
+    sibling.mkdir(parents=True)
+    marker = sibling / 'untouched'
+    marker.write_bytes(b'other run')
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('replayed run'))
+    with subprocess.Popen([sys.executable, '-B', '-c', _WORKER], text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child, \
+            ThreadPoolExecutor(max_workers=1) as reader:
+        try:
+            child.stdin.write(json.dumps(payload) + '\n')
+            child.stdin.flush()
+            assert reader.submit(child.stdout.readline).result(timeout=15).strip() == 'ready'
+            if pause == 'step':
+                assert peer.status(req)['state'] == peer.execute(req)['state'] == 'started'
+                assert peer.cancel(req)['state'] == 'cancel_requested'
+                check('not_found', peer.fetch, req)
+                assert any(cache.iterdir())
+            else:
+                assert peer.status(req)['state'] == 'succeeded'
+                before = peer.fetch(req)
+                assert not cache.exists()
+            child.stdin.write('exit\n')
+            child.stdin.flush()
+            assert child.wait(timeout=10) == 77
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+    # The first fetch after a crash must work without a prior status request.
+    reply = peer.fetch(req)
+    assert not cache.exists() and marker.read_bytes() == b'other run'
+    expected = 'failed' if pause == 'step' else 'succeeded'
+    assert peer.submit(req, plan)['state'] == peer.execute(req)['state'] == expected
+    assert peer.cancel(req)['state'] == expected
+    assert peer.fetch(req) == reply
+    if pause == 'step':
+        assert reply['envelope']['record']['steps'] == []
+        check('worker_interrupted', out.collect, run, peer.target, reply)
+        check('worker_interrupted', out.workspace.export, capsule, run)
+    else:
+        assert reply == before
+        assert out.collect(run, peer.target, reply)['status'] == 'succeeded'
+    assert out.workspace.list()['capsules'][0]['runs'] == [run]
+
+
+@pytest.mark.parametrize('completed', [0, 1])
+def test_cleanup_failure_during_cancellation(pair, monkeypatch, completed):
+    out, peer, (req, plan) = pair
+    peer.submit(req, plan)
+    original = interpreter.execute
+    cleanup = interpreter.tempfile.TemporaryDirectory.cleanup
+    checks = iter([False] * completed + [True])
+
+    def cancel(*args, **kwargs):
+        return original(*args, cancelled=lambda: next(checks))
+
+    def cleanup_error(self):
+        cleanup(self)
+        raise OSError('cleanup failed during cancellation')
+
+    monkeypatch.setattr(interpreter, 'execute', cancel)
+    monkeypatch.setattr(interpreter.tempfile.TemporaryDirectory, 'cleanup', cleanup_error)
+    assert peer.execute(req)['state'] == 'failed'
+    reply = peer.fetch(req)
+    record = reply['envelope']['record']
+    assert len(record['steps']) == completed
+    assert all(step['status'] == 'succeeded' for step in record['steps'])
+    assert 'result' not in record
+    check('cancellation_cleanup_failed', out.collect, req['run_id'], peer.target, reply)
+    check('cancellation_cleanup_failed', out.workspace.export, req['capsule_id'], req['run_id'])
+    assert not list((peer.directory / 'cache').iterdir())

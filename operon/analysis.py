@@ -63,6 +63,12 @@ def _parse(text, limit, code):
 
 def _publish(path, obj):
     """Publish a complete snapshot atomically, never overwriting a prior file."""
+    if not _create(path, obj) and (path.is_symlink() or path.read_bytes() != _encode(obj)):
+        raise AnalysisError('integrity_error', 'Existing record does not match its identity')
+
+
+def _create(path, obj):
+    """Only the process that links the complete file wins a concurrent claim."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     data = _encode(obj)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
@@ -75,8 +81,8 @@ def _publish(path, obj):
         try:
             os.link(tmp, path)
         except FileExistsError:
-            if path.is_symlink() or path.read_bytes() != data:
-                raise AnalysisError('integrity_error', 'Existing record does not match its identity')
+            return False
+        return True
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -137,7 +143,7 @@ def discover():
 
 
 def _id(pattern, value):
-    if not pattern.fullmatch(value):
+    if not isinstance(value, str) or not pattern.fullmatch(value):
         raise AnalysisError('invalid_argument', 'Invalid analysis identifier')
     return value
 
@@ -260,13 +266,22 @@ class Workspace:
         _publish(self.capsules / capsule / 'plan.json', plan)
         return {'revision': revision, 'capsule_id': capsule}
 
-    def _verified(self, capsule):
+    def _plan(self, capsule):
         plan = _read(self.capsules / _id(_CAPSULE, capsule) / 'plan.json')
+        return plan, self._verify_plan(capsule, plan)
+
+    def _verified(self, capsule):
+        return self._plan(capsule)[1]
+
+    @staticmethod
+    def _verify_plan(capsule, plan):
         try:
-            if plan.get('capsule_id') != capsule:
+            if not isinstance(plan, dict) or plan.get('capsule_id') != capsule:
                 raise ValueError('Unexpected capsule identity')
-            graph, raw, operators = frozen.verify(plan)
-            interpreter.check_trusted(operators)
+            graph, raw, operators = frozen.verify(plan, check_operators=interpreter.check_trusted)
+            if (len(graph['nodes']) > 16 or len(_encode(graph)) > _MAX_GRAPH
+                    or len(_encode(raw)) > _MAX_INPUT):
+                raise ValueError('Analysis exceeds input or graph limits')
             return graph, raw, operators
         except (ValueError, RecursionError) as exc:
             raise AnalysisError('invalid_plan', str(exc)) from exc
@@ -274,11 +289,15 @@ class Workspace:
     def run(self, capsule):
         graph, raw, operators = self._verified(capsule)
         run = 'run_' + uuid.uuid4().hex
-        record = interpreter.execute(graph, raw, operators, self.base / 'cache')
+        obj = self._execute(capsule, run, graph, raw, operators, self.base / 'cache')
+        _publish(self.capsules / capsule / 'runs' / (run + '.json'), obj)
+        return self._outcome(obj['record'])
+
+    @staticmethod
+    def _execute(capsule, run, graph, raw, operators, cache, **options):
+        record = interpreter.execute(graph, raw, operators, cache, **options)
         record.update(capsule_id=capsule, revision=_digest(graph), run_id=run)
-        _publish(self.capsules / capsule / 'runs' / (run + '.json'),
-                 {'record': record, 'sha256': _digest(record)})
-        return self._outcome(record)
+        return {'record': record, 'sha256': _digest(record)}
 
     @staticmethod
     def _outcome(record):
@@ -294,6 +313,13 @@ class Workspace:
     def _record(self, capsule, run):
         graph, _, operators = self._verified(capsule)
         obj = _read(self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json'))
+        record = self._verify_record(capsule, run, graph, operators, obj)
+        return graph, self._outcome(record)
+
+    @staticmethod
+    def _verify_record(capsule, run, graph, operators, obj):
+        if not isinstance(obj, dict):
+            raise AnalysisError('integrity_error', 'Missing run record')
         record = obj.get('record')
         if (obj.keys() != {'record', 'sha256'} or not isinstance(record, dict)
                 or obj.get('sha256') != _digest(record)
@@ -304,7 +330,7 @@ class Workspace:
             interpreter.verify_record(record, graph, operators)
         except ValueError as exc:
             raise AnalysisError('integrity_error', 'Run record does not match the verified plan') from exc
-        return graph, self._outcome(record)
+        return record
 
     def export(self, capsule, run):
         """Return exact UTF-8 artifacts, never client-selected server paths."""

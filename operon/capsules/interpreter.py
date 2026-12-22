@@ -123,7 +123,8 @@ def _connected(ports: dict, values: dict) -> dict:
     return {name: values[ref] for name, ref in ports.items()}
 
 
-def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path) -> dict:
+def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path,
+            *, cancelled=None) -> dict:
     """Execute an already verified plan. The caller owns admission and persistence."""
     steps = []
     code = "invalid_plan"
@@ -143,6 +144,10 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
             }
             code = "step_failed"
             for node, key in zip(graph["nodes"], keys):
+                if cancelled is not None and cancelled():
+                    code = "cancellation_cleanup_failed"
+                    return {"status": "failed", "steps": steps,
+                            "error": {"code": "cancelled", "message": "Cancelled before next step"}}
                 step = _step(node, key)
                 steps.append(step)
                 connected = _connected(node["inputs"], values)
@@ -175,8 +180,10 @@ def _completed_count(record: dict, count: int) -> int:
             or not isinstance(error["message"], str)):
         raise ValueError("invalid run error")
     code = error["code"]
-    if code in ("invalid_plan", "environment_failed") and length == 0:
+    if code in ("invalid_plan", "environment_failed", "worker_interrupted") and length == 0:
         return 0
+    if code in ("cancelled", "cancellation_cleanup_failed") and length < count:
+        return length
     if code in ("step_failed", "step_timeout") and 0 < length <= count:
         return length - 1
     if code == "cleanup_failed" and length == count:

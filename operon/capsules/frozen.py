@@ -93,7 +93,7 @@ def freeze(graph: dict, inputs: dict[str, str], operators: _Operators) -> dict:
     return {"capsule_id": _identity(manifest), "manifest": manifest, "files": files}
 
 
-def verify(plan: dict) -> tuple[dict, dict[str, str], _Operators]:
+def verify(plan: dict, *, check_operators=None) -> tuple[dict, dict[str, str], _Operators]:
     """Verify integrity, not authorization; return fresh data without executing source."""
     if type(plan) is not dict or plan.keys() != {"capsule_id", "manifest", "files"}:
         raise ValueError("invalid plan fields")
@@ -118,6 +118,9 @@ def verify(plan: dict) -> tuple[dict, dict[str, str], _Operators]:
                               files[f"{directory}/operator.py"])
     except (KeyError, TypeError) as error:
         raise ValueError("missing plan file or malformed graph reference") from error
+    # A receiving root can reject unknown sources before parsing them as Python.
+    if check_operators is not None:
+        check_operators(operators)
     graph, expected = _build(graph, inputs, operators)
     if files != expected:
         raise ValueError("unexpected plan paths or non-normalized graph")
