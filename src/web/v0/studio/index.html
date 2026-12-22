@@ -10,6 +10,7 @@
 <body>
 <svg class="svg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
   <symbol id="nav-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="nav-analysis" viewBox="0 0 24 24"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></symbol>
   <symbol id="nav-commands" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
   <symbol id="nav-modules" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></symbol>
   <symbol id="nav-plans" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6M9 17h4"/></symbol>
@@ -64,6 +65,7 @@
   <section id="app-view" hidden>
     <nav id="nav">
       <a href="#/overview"><svg class="nav-icon" aria-hidden="true"><use href="#nav-overview"></use></svg><span>总览</span></a>
+      <a href="#/analysis"><svg class="nav-icon" aria-hidden="true"><use href="#nav-analysis"></use></svg><span>CSV analysis</span></a>
       <a href="#/root"><svg class="nav-icon" aria-hidden="true"><use href="#nav-root"></use></svg><span>根</span></a>
       <a href="#/commands"><svg class="nav-icon" aria-hidden="true"><use href="#nav-commands"></use></svg><span>命令</span></a>
       <a href="#/modules"><svg class="nav-icon" aria-hidden="true"><use href="#nav-modules"></use></svg><span>模块</span></a>
@@ -98,6 +100,7 @@
         <section class="card overview-quick">
           <p class="eyebrow">继续工作</p><h2>从这里开始</h2>
           <div class="quick-grid">
+            <a href="#/analysis"><span class="quick-icon">▥</span><strong>CSV analysis</strong><small>Compare group means on this root</small></a>
             <a href="#/commands"><span class="quick-icon">⌘</span><strong>运行命令</strong><small>在统一命令目录中查找操作</small></a>
             <a href="#/canvas"><span class="quick-icon">◇</span><strong>构建图</strong><small>连接算子，保存可复用的计算图</small></a>
             <a href="#/capsules"><span class="quick-icon">▣</span><strong>打包与运行胶囊</strong><small>Choose where to run and track progress</small></a>
@@ -106,6 +109,57 @@
         </section>
       </div>
       <pre id="status-json" hidden></pre>
+    </section>
+
+    <section id="page-analysis" hidden>
+      <div class="section-heading">
+        <h1>CSV analysis</h1>
+        <button id="analysis-refresh" class="ghost" type="button">Refresh history</button>
+      </div>
+      <p class="muted">Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.</p>
+      <fieldset id="analysis-controls" class="analysis-grid">
+        <section class="card">
+          <div class="section-heading"><h2>1 · Group data</h2><button id="analysis-example" class="ghost" type="button">Use sample CSV</button></div>
+          <label>Paste CSV with headers<textarea id="analysis-csv" spellcheck="false" autocomplete="off"></textarea></label>
+          <div class="analysis-columns">
+            <label>Group column<input id="analysis-group" autocomplete="off"></label>
+            <label>Value column<input id="analysis-value" autocomplete="off"></label>
+          </div>
+          <p class="muted small">Enter two different column names. Blank values are skipped.</p>
+          <details><summary>Graph preview</summary><pre id="analysis-graph"></pre></details>
+        </section>
+        <section class="card">
+          <h2>2 · Save and build</h2>
+          <label>Saved revisions<select id="analysis-saved" data-no-i18n></select></label>
+          <div class="row">
+            <button id="analysis-open" type="button" class="ghost">Open graph</button>
+            <button id="analysis-save" type="button">Save revision</button>
+          </div>
+          <p class="small muted"><span>Current revision</span> · <code id="analysis-revision"></code></p>
+          <button id="analysis-build" type="button">Build with this CSV</button>
+          <h2 class="analysis-run-heading">3 · Run or look up results</h2>
+          <label>Capsule ID<input id="analysis-capsule" list="analysis-capsules" autocomplete="off" spellcheck="false"></label>
+          <datalist id="analysis-capsules" data-no-i18n></datalist>
+          <label>Run ID<input id="analysis-run-id" list="analysis-runs" autocomplete="off" spellcheck="false"></label>
+          <datalist id="analysis-runs" data-no-i18n></datalist>
+          <div class="row">
+            <button id="analysis-run" type="button">Run locally</button>
+            <button id="analysis-lookup" type="button" class="ghost">Look up result</button>
+          </div>
+        </section>
+      </fieldset>
+      <p id="analysis-status" role="status" data-no-i18n></p>
+      <section id="analysis-result" class="card" hidden>
+        <div class="section-heading"><h2>Group statistics</h2><a id="analysis-download-groups" class="text-link" download="groups.json">Download table (JSON)</a></div>
+        <div class="analysis-scroll"><table>
+          <thead><tr><th>Group label</th><th>Count</th><th>Sum</th><th>Mean</th></tr></thead>
+          <tbody id="analysis-rows" data-no-i18n></tbody>
+        </table></div>
+        <div class="section-heading"><h3>Group means</h3><a id="analysis-download-chart" class="text-link" download="chart.svg">Download SVG</a></div>
+        <div class="analysis-scroll"><img id="analysis-chart" alt="Group means"></div>
+        <div class="section-heading"><h3>Summary report</h3><a id="analysis-download-report" class="text-link" download="report.txt">Download report</a></div>
+        <pre id="analysis-report"></pre>
+      </section>
     </section>
 
     <section id="page-commands" class="card" hidden>

@@ -113,6 +113,7 @@ async function api(path, options = {}) {
     const error = new Error(message);
     error.code = code || "http_error";
     error.status = response.status;
+    if (detail && detail.detail) error.detail = detail.detail;
     throw error;
   }
   return document;
@@ -176,6 +177,7 @@ function resetSessionView() {
   // The asset editor is a separate form with account-scoped capabilities;
   // clear its DOM and every capability flag before another principal signs in.
   state.sessionEpoch += 1;
+  analysisPage.reset();
   resetAccountAuthorityView();
   state.tokenOpSeq += 1;
   state.tokenGeneration += 1;
@@ -377,6 +379,7 @@ async function login(event) {
     // A successful login is a new authorization boundary, even when the
     // previous view did not go through the normal sign-out path.
     state.sessionEpoch += 1;
+    analysisPage.reset();
     state.tokenOpSeq += 1;
     state.tokenGeneration += 1;
     state.tokensLoadSeq += 1;
@@ -3865,7 +3868,8 @@ Object.assign(I18N_ZH, {"Follow asset plans, capsule builds and capsule runs sub
 Object.assign(I18N_ZH, {"Manage accounts": "管理账户", "Endpoint: ·": "端点：·", "Undo (Ctrl+Z)": "撤销（Ctrl+Z）", "Redo (Ctrl+Shift+Z)": "重做（Ctrl+Shift+Z）", "Lay out nodes by dependency": "按依赖关系自动布局节点", "saved graph pool": "已保存的图库", "Build flow": "构建流程", "Run flow": "运行流程", "Remote connections and signed-in accounts": "远端连接与已登录账户", "Current identity": "当前身份", "Manage your account, preferences, and MCP access in one place.": "集中管理你的账户、偏好设置与 MCP 访问。", "Preferences": "偏好设置", "Saved in this browser only.": "仅保存在此浏览器中。", "Issue a scoped token for an MCP client. Choose permanent access only when the client should keep working without re-issuing a key.": "为 MCP 客户端签发限定范围的令牌。仅当客户端需要在不重新签发密钥的情况下持续工作时，才选择永久有效。", "Expiry": "有效期", "7 days": "7 天", "30 days": "30 天", "90 days": "90 天", "1 year": "1 年", "Permanent (never)": "永久（不过期）", "MCP service": "MCP 服务", "Select an active token in the list with": "在列表中选择一个有效令牌，点击", "Use for MCP": "用于 MCP", ". The built-in MCP endpoint then accepts that token (Bearer).": "。内置 MCP 端点随后即可接受该令牌（Bearer）。", "Endpoint:": "端点：", "Disable MCP service": "停用 MCP 服务", "0 nodes": "0 个节点", "0 edges": "0 条连接"});
 const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\slot.opslot": "槽位包完整路径（.opslot）", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Slot bindings: python=1,align=1": "槽位绑定：python=1,align=1", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};
 /* build80 v3 — English translations for the Chinese-primary Studio chrome. */
-const I18N_EN = {"计算位置": "Compute locations", "Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "槽位": "Slots", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "读取获取循环的持久状态并离线检查已下载资源文件。算子库在“算子库”页安装，槽位在“槽位”页安装。": "Read the fetch loop's durable state and check downloaded resource files offline. Install operator libraries on the Libraries page and slots on the Slots page.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
+const I18N_EN = {
+  "CSV 分组分析": "CSV analysis","计算位置": "Compute locations", "Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "槽位": "Slots", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "读取获取循环的持久状态并离线检查已下载资源文件。算子库在“算子库”页安装，槽位在“槽位”页安装。": "Read the fetch loop's durable state and check downloaded resource files offline. Install operator libraries on the Libraries page and slots on the Slots page.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
 Object.assign(I18N_ZH, {
   "Compute locations": "计算位置",
   "This root is your local workspace. Create graphs and build capsules here. Choose a compute location when you run.": "当前根是你的本地工作空间。图和胶囊在这里创建，运行时再选择计算位置。",
@@ -3912,7 +3916,23 @@ function applyTheme() {
   const picker = $("#theme");
   if (picker) picker.value = theme;
 }
+Object.assign(I18N_ZH, {
+  "CSV analysis": "CSV 分组分析", "Compare group means on this root": "在本根比较各组均值",
+  "Refresh history": "刷新历史记录",
+  "Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.": "保存时只记录图。打包时将 CSV 和已保存的图修订一起冻结。运行仅在当前根执行。",
+  "1 · Group data": "1 · 数据分组", "Use sample CSV": "使用示例 CSV",
+  "Paste CSV with headers": "粘贴带表头的 CSV", "Group column": "分组列", "Value column": "数值列",
+  "Enter two different column names. Blank values are skipped.": "请输入两个不同的列名，空白数值不参与统计。",
+  "Graph preview": "预览图内容", "2 · Save and build": "2 · 保存与打包", "Saved revisions": "已保存的图修订",
+  "Open graph": "打开图", "Current revision": "当前修订", "Build with this CSV": "用当前 CSV 打包",
+  "3 · Run or look up results": "3 · 运行或查询结果", "Capsule ID": "胶囊号", "Run ID": "运行号",
+  "Run locally": "在本根运行", "Look up result": "查询结果", "Group statistics": "分组统计",
+  "Download table (JSON)": "下载表格（JSON）", "Group label": "组名", "Count": "有效值个数", "Sum": "合计",
+  "Mean": "均值", "Group means": "各组均值", "Download SVG": "下载 SVG",
+  "Summary report": "汇总报告", "Download report": "下载报告"
+});
 const PAGE_TITLES = {
+  analysis: ["CSV 分组分析", "CSV analysis"],
   overview: ["总览", "Overview"], commands: ["命令", "Commands"], modules: ["模块", "Modules"],
   plans: ["计划", "Plans"], operators: ["算子", "Operators"], slots: ["槽位", "Slots"],
   libraries: ["算子库", "Libraries"], profile: ["我的", "Profile"], accounts: ["账户", "Accounts"],
@@ -4139,9 +4159,233 @@ async function uninstallLibrary(name, version) {
   await refreshInstalledLibraries().catch(() => {});
 }
 
+// The editor only changes table.group parameters. CSV text belongs to the build,
+// never to graph history; looking up a run never executes or rebuilds anything.
+const analysisPage = (() => {
+  const field = name => $(`#analysis-${name}`);
+  const value = name => field(name).value.trim();
+  let example, graph, revision, capsules, notice, busy;
+
+  function renderStatus() {
+    field("chart").alt = L("各组均值", "Group means");
+    field("status").textContent = notice ? L(...notice) : "";
+  }
+
+  function update() {
+    const group = value("group"), measure = value("value");
+    field("controls").disabled = field("refresh").disabled = busy;
+    field("example").disabled = !example;
+    field("open").disabled = !value("saved");
+    field("save").disabled = !graph || !group || !measure || group === measure;
+    field("build").disabled = !revision || !value("csv");
+    field("run").disabled = !value("capsule");
+    field("lookup").disabled = !value("capsule") || !value("run-id");
+    field("revision").textContent = revision || "—";
+    field("graph").textContent = graph ? pretty(graph) : "";
+    renderStatus();
+  }
+
+  function clearResult() {
+    field("result").hidden = true;
+    field("rows").replaceChildren();
+    field("report").textContent = "";
+    field("chart").removeAttribute("src");
+    for (const link of field("result").querySelectorAll("a[href]")) {
+      URL.revokeObjectURL(link.href);
+      link.removeAttribute("href");
+    }
+  }
+
+  function reset() {
+    example = graph = notice = null;
+    revision = "";
+    capsules = [];
+    busy = false;
+    for (const el of field("controls").querySelectorAll("input,textarea")) el.value = "";
+    for (const name of ["saved", "capsules", "runs"]) field(name).replaceChildren();
+    clearResult();
+    update();
+  }
+
+  function selectCapsule(id) {
+    clearResult();
+    field("capsule").value = id;
+    field("run-id").value = "";
+    updateRuns();
+  }
+
+  function updateRuns() {
+    const runs = capsules.find(row => row.capsule_id === value("capsule"))?.runs || [];
+    field("runs").replaceChildren(...runs.map(run => new Option(run, run)));
+  }
+
+  function openGraph(source, saved = "") {
+    const nodes = source?.nodes;
+    const find = name => Array.isArray(nodes) && nodes.find(n => n.operator?.name === name);
+    const group = find("table.group"), plot = find("chart.bar"), report = find("report.summary");
+    const groups = `${group?.id}.groups`;
+    if (!group || !plot || !report || nodes.length !== 3 || !source.inputs?.csv ||
+        Object.keys(source.inputs).length !== 1 || group.inputs?.csv !== "input.csv" ||
+        plot.inputs?.groups !== groups || report.inputs?.groups !== groups ||
+        source.outputs?.groups !== groups || source.outputs.chart !== `${plot.id}.svg` ||
+        source.outputs.report !== `${report.id}.report` || Object.keys(source.outputs).length !== 3 ||
+        typeof group.params?.group !== "string" || typeof group.params.value !== "string") {
+      throw new Error(L("这里只能编辑 CSV 分组分析图。", "Only CSV group analysis graphs can be edited here."));
+    }
+    graph = structuredClone(source);
+    revision = saved;
+    field("group").value = group.params.group;
+    field("value").value = group.params.value;
+    selectCapsule("");
+  }
+
+  function useExample() {
+    openGraph(example.graph);
+    field("csv").value = example.inputs.csv;
+    notice = null;
+    update();
+  }
+
+  // Validate the standalone file too: a downloaded SVG may be opened outside
+  // the image sandbox. Accept only the static geometry emitted by chart.bar.
+  function staticChart(text) {
+    const invalid = () => new Error(L("图表格式无效。", "Invalid chart format."));
+    if (text.includes("<?") || text.includes("<!")) throw invalid();
+    const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+    const tags = ["svg", "title", "g", "rect", "text", "line"];
+    const attrs = ["xmlns", "width", "height", "viewBox", "role", "fill", "font-family", "font-size",
+      "x", "y", "rx", "x1", "x2", "y1", "y2", "stroke", "text-anchor"];
+    if (doc.documentElement.tagName !== "svg" || doc.doctype ||
+        [...doc.querySelectorAll("*")].some(el => el.namespaceURI !== "http://www.w3.org/2000/svg" || !tags.includes(el.tagName) ||
+          [...el.attributes].some(a => !attrs.includes(a.name) ||
+            (["fill", "stroke"].includes(a.name) && !/^(white|#[\da-f]{6})$/i.test(a.value))))) {
+      throw invalid();
+    }
+    return text;
+  }
+
+  function showResult(record, capsule, run) {
+    const {groups, report, chart} = record.result || {};
+    if (record.status !== "succeeded" || record.capsule_id !== capsule || !record.run_id ||
+        (run && record.run_id !== run) || !Array.isArray(groups) || !groups.length ||
+        typeof report !== "string" || typeof chart !== "string") {
+      throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
+    }
+    const svg = staticChart(chart);
+    for (const row of groups) {
+      const tr = field("rows").insertRow();
+      for (const key of ["group", "count", "sum", "mean"]) tr.insertCell().textContent = row[key];
+    }
+    field("report").textContent = report;
+    for (const [name, content, type] of [["groups", pretty(groups), "application/json"],
+      ["report", report, "text/plain"], ["chart", svg, "image/svg+xml"]]) {
+      field(`download-${name}`).href = URL.createObjectURL(new Blob([content], {type: `${type};charset=utf-8`}));
+    }
+    field("chart").src = field("download-chart").href;
+    field("run-id").value = record.run_id;
+    field("result").hidden = false;
+    notice = ["已读取成功运行的结果。", "Loaded the successful run result."];
+  }
+
+  async function request(action, args = {}) {
+    const outcome = await executeCommand(`analysis.${action}`, args);
+    if (!outcome.ok) throw outcome.error || new Error("analysis command failed");
+    return outcome.result;
+  }
+
+  async function perform(action) {
+    if (busy || !state.token) return;
+    const epoch = state.sessionEpoch;
+    busy = true;
+    notice = ["处理中…", "Working…"];
+    update();
+    const capsule = value("capsule"), run = value("run-id");
+    let refreshing = false;
+    try {
+      if (action === "load" && !example) {
+        const data = await request("discover");
+        if (epoch !== state.sessionEpoch) return;
+        example = data.example;
+        if (example && !graph && !value("csv") && !capsule) useExample();
+      } else if (action === "save" || action === "show") {
+        const saved = value("saved");
+        const data = await request(action, action === "save" ? {graph: JSON.stringify(graph)} : {revision: saved});
+        if (epoch !== state.sessionEpoch) return;
+        if (!data.revision || (action === "show" && data.revision !== saved)) throw new Error("Invalid revision");
+        openGraph(data.graph, data.revision);
+        notice = action === "save" ? ["已保存图，未上传 CSV。", "Graph saved without the CSV."] :
+          ["已打开图，CSV 未改变。打包前请核对数据。", "Graph opened. Check the unchanged CSV before building."];
+      } else if (action === "build") {
+        selectCapsule("");
+        const data = await request("build", {revision, inputs: JSON.stringify({csv: field("csv").value})});
+        if (epoch !== state.sessionEpoch) return;
+        if (data.revision !== revision || !data.capsule_id) throw new Error("Invalid capsule revision");
+        selectCapsule(data.capsule_id);
+        notice = ["已打包，尚未运行。", "Capsule built. No run started."];
+      } else if (action === "run" || action === "result") {
+        clearResult();
+        if (action === "run") field("run-id").value = "";
+        const record = await request(action, action === "run" ? {capsule} : {capsule, run});
+        if (epoch !== state.sessionEpoch) return;
+        showResult(record, capsule, action === "result" ? run : "");
+      }
+      if (action === "load") {
+        notice = example ? null : ["本根缺少分组算子，仍可查询已打包的运行记录。",
+          "Grouping operators unavailable. Existing capsule results can still be queried."];
+      }
+      if (["load", "save", "build", "run"].includes(action)) {
+        refreshing = true;
+        const history = await request("list");
+        if (epoch !== state.sessionEpoch) return;
+        capsules = history.capsules;
+        field("saved").replaceChildren(new Option("—", ""), ...history.graphs.map(item =>
+          new Option(`${item.name || item.graph_id} · ${item.revision}`, item.revision)));
+        field("saved").value = revision;
+        field("capsules").replaceChildren(...capsules.map(item => new Option(item.revision, item.capsule_id)));
+        updateRuns();
+      }
+    } catch (error) {
+      if (epoch !== state.sessionEpoch) return;
+      if (error.status === 401) return signOutLocal();
+      if (refreshing) {
+        notice = [`${notice?.[0] || ""} 历史记录刷新失败。`, `${notice?.[1] || ""} History refresh failed.`];
+        return;
+      }
+      if (action === "run" && error.detail?.capsule_id === capsule && error.detail.run_id) {
+        field("run-id").value = error.detail.run_id;
+      }
+      const why = error.message || error.code || String(error);
+      notice = [`操作出错：${why}`, `Operation error: ${why}`];
+    } finally {
+      if (epoch === state.sessionEpoch) { busy = false; update(); }
+    }
+  }
+
+  function bind() {
+    reset();
+    field("example").onclick = useExample;
+    field("saved").onchange = update;
+    for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
+      build: "build", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
+    for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
+      field(name).oninput = () => {
+        notice = null;
+        if ((name === "group" || name === "value") && graph) {
+          graph.nodes.find(node => node.operator.name === "table.group").params[name] = value(name);
+          revision = "";
+        }
+        if (name === "run-id") clearResult();
+        else selectCapsule(name === "capsule" ? field(name).value : "");
+        update();
+      };
+    }
+  }
+  return {bind, reset, renderStatus, load: () => perform("load")};
+})();
+
 function route() {
   const page = (location.hash || "#/overview").slice(2);
-  const names = ["overview", "canvas", "commands", "modules", "plans", "operators", "slots", "libraries", "profile", "accounts", "root", "capsules", "remotes", "assets", "receipts"];
+  const names = ["overview", "analysis", "canvas", "commands", "modules", "plans", "operators", "slots", "libraries", "profile", "accounts", "root", "capsules", "remotes", "assets", "receipts"];
   let name = names.includes(page) ? page : "overview";
   if (page === "tokens") {
     // The old standalone token page is gone; keep old bookmarks working by
@@ -4172,6 +4416,7 @@ function route() {
   }
   if (name !== "receipts" && b80ReceiptId) b80ClearReceiptDetail();
   if (name === "overview") { refreshStatus(); loadRootTargets(); }
+  if (name === "analysis" && state.token) analysisPage.load();
   if (name === "canvas") initCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`));
   if (name === "receipts") refreshReceipts();
   if (name === "modules") loadModules().catch((error) => {
@@ -4253,6 +4498,7 @@ async function logout() {
 // every localized label in the same turn as the chrome, without clearing rows
 // that are already valid. Async callers refresh the snapshots afterwards.
 function renderLocalizedSnapshots() {
+  analysisPage.renderStatus();
   // A language refresh invalidates any in-flight issue whose post-load work
   // would otherwise re-show the one-time secret/client config after the
   // language handler hid and cleared it. Text already on screen is localized
@@ -4274,6 +4520,7 @@ function renderLocalizedSnapshots() {
 }
 
 function bind() {
+  analysisPage.bind();
   $("#login-form").addEventListener("submit", login);
   $("#logout").addEventListener("click", logout);
   const profileLogout = $("#profile-logout");

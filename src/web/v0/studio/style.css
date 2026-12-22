@@ -1646,3 +1646,23 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 @media (max-width: 760px) {
   .capsule-graph-candidates { grid-template-columns: 1fr; }
 }
+
+#page-analysis { max-width: 1200px; margin: auto; overflow-wrap: anywhere; }
+#page-analysis .section-heading { flex-wrap: wrap; gap: 8px; }
+.analysis-grid, .analysis-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.analysis-grid .card { min-width: 0; margin: 0; }
+.analysis-grid summary { cursor: pointer; color: var(--accent); }
+#analysis-csv { min-height: 220px; }
+.analysis-run-heading { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 16px; }
+.analysis-scroll { overflow: auto; max-height: 26rem; }
+#analysis-chart { display: block; max-width: 100%; height: auto; }
+#analysis-result td:not(:first-child), #analysis-result th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 800px) { .analysis-grid { grid-template-columns: 1fr; } }

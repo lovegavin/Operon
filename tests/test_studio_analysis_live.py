@@ -1,0 +1,264 @@
+"""Exercise docs/protocol/graph.md and capsule-run.md across live Studio and CLI."""
+
+import json
+import os
+import queue
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from xml.etree import ElementTree
+
+import pytest
+import uvicorn
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
+
+from operon.accounts import Accounts
+from src.web.v0 import create_app
+
+
+@pytest.fixture
+def live_studio(tmp_path, monkeypatch, request):
+    chrome = shutil.which('google-chrome') or shutil.which('chromium')
+    if not chrome:
+        pytest.skip('Chrome or Chromium required for live Studio regression')
+    for name in ('OPERON_DATA', 'OPERON_SECRETS', 'OPERON_ROOT', 'OPERON_DATA_ROOT'):
+        monkeypatch.delenv(name, raising=False)
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    accounts.create('owner', 'owner', password='Owner-Test-12345')
+    accounts.create('alice', 'agent', password='Alice-Test-12345')
+    accounts.create('bob', 'agent', password='Bob-Test-12345')
+    downloads = tmp_path / 'Downloads'
+    downloads.mkdir()
+    profile = tmp_path / 'chrome' / 'Default'
+    profile.mkdir(parents=True)
+    (profile / 'Preferences').write_text(json.dumps({
+        'download': {'default_directory': str(downloads), 'prompt_for_download': False},
+        'profile': {'default_content_setting_values': {'automatic_downloads': 1}},
+    }), encoding='utf-8')
+
+    # The parent frame only exchanges observations and a wake-up signal with pytest.
+    # All Studio assets, login and commands come from the unmodified application.
+    app = FastAPI()
+    observations = queue.Queue()
+    resume = threading.Event()
+
+    @app.get('/_driver', response_class=HTMLResponse)
+    def driver():
+        return DRIVER.replace('/* scenario */', request.param)
+
+    @app.post('/_observe')
+    def observe(data: dict):
+        observations.put(data)
+        if 'revision' in data or 'downloading' in data:
+            resume.wait(60)
+
+    app.mount('/', create_app(tmp_path))
+    server = uvicorn.Server(uvicorn.Config(app, log_level='error'))
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        url = f'http://127.0.0.1:{sock.getsockname()[1]}/_driver'
+        worker = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started and time.monotonic() < deadline:
+                time.sleep(.05)
+            assert server.started
+            with subprocess.Popen([chrome, '--headless', '--no-first-run', '--disable-background-networking',
+                                   f'--user-data-dir={tmp_path / "chrome"}', url],
+                                  env={**os.environ, 'HOME': str(tmp_path)}) as browser:
+                try:
+                    yield observations, resume
+                finally:
+                    browser.terminate()
+        finally:
+            resume.set()
+            server.should_exit = True
+            worker.join(10)
+
+
+@pytest.mark.parametrize('live_studio', ['await handoff()'], indirect=True, ids=['cli'])
+def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path):
+    observations, resume = live_studio
+
+    def cli(*args, stdin=None):
+        process = subprocess.run([sys.executable, '-m', 'operon.entry', '--root', str(tmp_path), '--json', *args],
+                                 input=stdin, cwd=Path(__file__).resolve().parents[1],
+                                 capture_output=True, encoding='utf-8', timeout=15)
+        assert process.returncode == 0, process.stderr
+        return json.loads(process.stdout)
+
+    saved = observations.get(timeout=30)
+    assert 'revision' in saved, saved
+    assert cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')['logged_in']
+    inputs = json.dumps({'csv': 'team,cost\nA&B,2\nA&B,8\nEast,-4\n'})
+    built = cli('analysis', 'build', '--revision', saved['revision'], '--inputs', inputs)
+    assert built['revision'] == saved['revision']
+    run = cli('analysis', 'run', '--capsule', built['capsule_id'])
+    assert run['status'] == 'succeeded' and run['capsule_id'] == built['capsule_id']
+    resume.set()
+    assert observations.get(timeout=30) == {
+        'capsule': run['capsule_id'], 'run': run['run_id'],
+        'rows': [['A&B', '2', '10', '5'], ['East', '1', '-4', '-4']],
+        'report': run['result']['report'], 'chart': run['result']['chart'],
+    }
+
+
+@pytest.mark.parametrize('live_studio', ['await roundTrip()'], indirect=True, ids=['ui'])
+def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
+    observations, resume = live_studio
+    assert observations.get(timeout=60) == {'downloading': True}
+    files = tmp_path / 'Downloads'
+    deadline = time.monotonic() + 10
+    for name in ('groups.json', 'chart.svg', 'report.txt'):
+        while not (files / name).is_file() and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert (files / name).is_file(), (name, list(files.iterdir()))
+    resume.set()
+    observed = observations.get(timeout=60)
+    assert 'error' not in observed, observed
+    assert observed['rows'] == [['华东', '2', '12', '6'], ['华西', '1', '-3', '-3']]
+    assert json.loads((files / 'groups.json').read_bytes()) == [
+        {'group': '华东', 'count': 2, 'sum': 12, 'mean': 6},
+        {'group': '华西', 'count': 1, 'sum': -3, 'mean': -3},
+    ]
+    assert (files / 'report.txt').read_bytes() == observed['report'].encode()
+    assert (files / 'chart.svg').read_bytes() == observed['chart'].encode()
+    labels = set(ElementTree.fromstring(observed['chart']).itertext())
+    assert {'华东: 6', '华西: -3'} <= labels
+    assert '共 2 组，3 个有效值' in observed['report']
+    assert '"华东"：有效值 2 个，合计 12，均值 6' in observed['report']
+    assert '"华西"：有效值 1 个，合计 -3，均值 -3' in observed['report']
+
+
+DRIVER = r"""<!doctype html><meta charset="utf-8"><iframe src="/"></iframe><script>
+const observe = data => fetch('/_observe', {method:'POST', headers:{'Content-Type':'application/json'},
+                                         body:JSON.stringify(data)});
+async function exercise() {
+  const doc = document.querySelector('iframe').contentDocument;
+  const field = name => doc.getElementById('analysis-' + name);
+  const input = (name, value) => {
+    field(name).value = value;
+    field(name).dispatchEvent(new Event('input', {bubbles:true}));
+  };
+  async function wait(step, ready) {
+    const end = Date.now() + 15000;
+    while (!ready() || field('controls').disabled) {
+      if (Date.now() > end) throw Error(step + ': ' + doc.querySelector('#login-error').textContent + field('status').textContent);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  }
+  const check = (ok, step) => { if (!ok) throw Error(step + ': ' + field('status').textContent); };
+  const options = name => Array.from(field(name).options, o => o.value).filter(Boolean);
+  async function click(button) {
+    check(!field(button).matches(':disabled'), button + ' disabled');
+    field(button).click();
+    await wait(button, () => true);
+  }
+  async function login(user, overview=false) {
+    doc.querySelector('#login-account').value = user.toLowerCase();
+    doc.querySelector('#login-password').value = user + '-Test-12345';
+    doc.querySelector('#login-form').requestSubmit();
+    await wait('login', () => !doc.querySelector('#app-view').hidden);
+    if (overview) {
+      await wait('overview', () => !doc.querySelector('#page-overview').hidden);
+      doc.querySelector('#page-overview a[href="#/analysis"]').click();
+    }
+    await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('save').disabled);
+  }
+  async function logout() {
+    doc.querySelector('#profile-menu-toggle').click();
+    doc.querySelector('#logout').click();
+    await wait('logout', () => !doc.querySelector('#login-view').hidden);
+    check(!field('csv').value && !field('report').textContent && field('result').hidden &&
+          !field('download-chart').hasAttribute('href') && !options('saved').length, 'logout cleanup');
+  }
+  async function save() {
+    await click('save');
+    const rev = field('saved').value;
+    check(rev && rev === field('revision').textContent, 'revision');
+    return rev;
+  }
+  async function result() {
+    check(!field('result').hidden, 'missing result');
+    await field('chart').decode();
+    return {capsule:field('capsule').value, run:field('run-id').value,
+      rows:Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent)),
+      report:field('report').textContent, chart:await (await fetch(field('chart').src)).text()};
+  }
+  async function handoff() {
+    input('group', 'team'); input('value', 'cost');
+    await observe({revision:await save()});
+    await click('refresh');
+    check(options('capsules').length === 1, 'history');
+    input('capsule', options('capsules')[0]);
+    input('run-id', options('runs')[0]);
+    await click('lookup');
+    await observe(await result());
+  }
+  async function roundTrip() {
+    const csv = '地区,预算,实收\n华东,100,4\n华西,50,-3\n华东,200,错误\n华西,50,\n';
+    input('csv', csv); input('group','地区'); input('value','预算');
+    const first = await save();
+    input('value','实收');
+    check(field('build').disabled, 'unsaved edits');
+    const edited = await save();
+    check(first !== edited && options('saved').length === 2, 'two revisions');
+    for (const [rev, column] of [[first, '预算'], [edited, '实收']]) {
+      field('saved').value = rev;
+      field('saved').dispatchEvent(new Event('change', {bubbles:true}));
+      await click('open');
+      check(field('value').value === column && field('csv').value === csv, 'reopen ' + column);
+    }
+    await click('build');
+    const bad = field('capsule').value;
+    await click('run');
+    const failed = field('run-id').value;
+    const invalidNumber = () => /CSV line 4: expected a number.*实收/.test(field('status').textContent);
+    check(bad && failed && field('result').hidden && invalidNumber() &&
+          !field('download-groups').hasAttribute('href'), 'failed run');
+    input('csv', csv.replace('错误','8'));
+    check(field('run').disabled && !field('run-id').value, 'corrected input');
+    await click('build');
+    const capsule = field('capsule').value;
+    check(capsule && capsule !== bad && field('revision').textContent === edited, 'rebuilt capsule');
+    await click('run');
+    const original = await result();
+    check(original.run && original.run !== failed, 'new success');
+    for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+    await observe({downloading:true});
+    await logout();
+    await login('Bob');
+    check(!options('saved').length && !options('capsules').length && !field('csv').value.includes('华东'), 'Bob history');
+    input('capsule', capsule); input('run-id', original.run);
+    await click('lookup');
+    check(field('result').hidden && !field('report').textContent &&
+          /No such analysis record/.test(field('status').textContent), 'Bob lookup');
+    await logout();
+    await login('Alice');
+    check(options('saved').includes(edited) && options('capsules').includes(capsule), 'restored history');
+    input('capsule', bad);
+    check(options('runs').includes(failed), 'failed record retained');
+    input('run-id', failed); await click('lookup');
+    check(field('result').hidden && invalidNumber(), 'failed record lookup');
+    input('capsule', capsule);
+    check(options('runs').includes(original.run), 'success retained');
+    input('run-id', original.run); await click('lookup');
+    check(JSON.stringify(await result()) === JSON.stringify(original), 'restored output');
+    await click('run');
+    const again = await result();
+    check(again.run && again.run !== original.run && options('runs').length === 2 &&
+          options('runs').includes(original.run) && options('runs').includes(again.run), 'rerun appended');
+    check(JSON.stringify({...again,run:original.run}) === JSON.stringify(original), 'repeatability');
+    await observe(original);
+  }
+  await login('Alice', true);
+  /* scenario */
+}
+window.onload = () => exercise().catch(error => observe({error:String(error), stack:error.stack}));
+</script>"""
