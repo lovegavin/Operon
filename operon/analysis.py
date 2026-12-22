@@ -203,13 +203,18 @@ class Workspace:
         return record
 
     def result(self, capsule, run):
-        graph, _, _ = self._verified(capsule)
+        graph, _, operators = self._verified(capsule)
         obj = _read(self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json'))
         record = obj.get('record')
-        if (not isinstance(record, dict) or obj.get('sha256') != _digest(record)
+        if (obj.keys() != {'record', 'sha256'} or not isinstance(record, dict)
+                or obj.get('sha256') != _digest(record)
                 or record.get('capsule_id') != capsule or record.get('run_id') != run
                 or record.get('revision') != _digest(graph)):
             raise AnalysisError('integrity_error', 'Run record digest or identity mismatch')
+        try:
+            interpreter.verify_record(record, graph, operators)
+        except ValueError as exc:
+            raise AnalysisError('integrity_error', 'Run record does not match the verified plan') from exc
         return self._outcome(record)
 
     def list(self):

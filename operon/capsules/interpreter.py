@@ -81,7 +81,7 @@ except ValueError as error:
 
 
 def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: dict) -> dict:
-    metadata, source = operator
+    _, source = operator
     process = subprocess.run(
         [sys.executable, "-I", "-B", "-S", "-c", _WORKER],
         env=env, cwd=env["HOME"], timeout=_TIMEOUT_SECONDS, capture_output=True,
@@ -90,14 +90,37 @@ def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: 
     if process.returncode:
         detail = process.stderr[:4096].decode("utf-8", errors="replace").strip()
         raise ValueError(detail or f"operator exited with status {process.returncode}")
-    outputs = json.loads(process.stdout)
+    return json.loads(process.stdout)
+
+
+def _bindings(graph: dict, operators: _Operators) -> tuple[dict, list[tuple[str, str]]]:
+    check_trusted(operators)
+    graph = normalize(graph, {key: pair[0] for key, pair in operators.items()})
+    keys = [(node["operator"]["name"], node["operator"]["version"]) for node in graph["nodes"]]
+    if set(keys) != operators.keys():
+        raise ValueError("unexpected operator in frozen plan")
+    return graph, keys
+
+
+def _step(node: dict, key: tuple[str, str]) -> dict:
+    metadata_hash, source_hash = _APPROVED[key]
+    return {"id": node["id"], "operator": node["operator"], "status": "failed",
+            "metadata_sha256": metadata_hash, "source_sha256": source_hash}
+
+
+def _complete(step: dict, outputs: dict, metadata: dict, values: dict) -> None:
     declared = metadata["outputs"]
     if not isinstance(outputs, dict) or outputs.keys() != declared.keys():
         raise ValueError("operator returned undeclared or missing outputs")
     for port, kind in declared.items():
         if kind == "text" and not isinstance(outputs[port], str):
             raise ValueError(f"expected text on output {port}")
-    return outputs
+    step.update(status="succeeded", outputs=outputs, outputs_sha256=_digest(outputs))
+    values.update({f"{step['id']}.{port}": value for port, value in outputs.items()})
+
+
+def _connected(ports: dict, values: dict) -> dict:
+    return {name: values[ref] for name, ref in ports.items()}
 
 
 def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path) -> dict:
@@ -106,11 +129,7 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
     code = "invalid_plan"
     try:
         operators = operators.copy()
-        check_trusted(operators)
-        graph = normalize(graph, {key: pair[0] for key, pair in operators.items()})
-        keys = [(node["operator"]["name"], node["operator"]["version"]) for node in graph["nodes"]]
-        if set(keys) != operators.keys():
-            raise ValueError("unexpected operator in frozen plan")
+        graph, keys = _bindings(graph, operators)
         if inputs.keys() != graph["inputs"].keys() or not all(type(v) is str for v in inputs.values()):
             raise ValueError("raw inputs must match the declared text ports")
         values = {f"input.{key}": value for key, value in inputs.items()}
@@ -124,15 +143,12 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
             }
             code = "step_failed"
             for node, key in zip(graph["nodes"], keys):
-                metadata_hash, source_hash = _APPROVED[key]
-                step = {"id": node["id"], "operator": node["operator"], "status": "failed",
-                        "metadata_sha256": metadata_hash, "source_sha256": source_hash}
+                step = _step(node, key)
                 steps.append(step)
-                connected = {port: values[ref] for port, ref in node["inputs"].items()}
+                connected = _connected(node["inputs"], values)
                 outputs = _run(environments[key], operators[key], connected, node["params"])
-                step.update(status="succeeded", outputs=outputs, outputs_sha256=_digest(outputs))
-                values.update({f"{node['id']}.{port}": value for port, value in outputs.items()})
-            result = {name: values[ref] for name, ref in graph["outputs"].items()}
+                _complete(step, outputs, operators[key][0], values)
+            result = _connected(graph["outputs"], values)
             result_hash = _digest(result)
             code = "cleanup_failed"
         return {"status": "succeeded", "steps": steps, "result": result, "result_sha256": result_hash}
@@ -141,3 +157,56 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         error = {"code": code, "message": str(exc)}
     return {"status": "failed", "steps": steps, "error": error}
+
+
+def _completed_count(record: dict, count: int) -> int:
+    if not isinstance(record, dict) or not isinstance(record.get("steps"), list):
+        raise ValueError("expected a run record with steps")
+    fields = {"capsule_id", "revision", "run_id", "status", "steps"}
+    length = len(record["steps"])
+    if record.get("status") == "succeeded":
+        if record.keys() != fields | {"result", "result_sha256"} or length != count:
+            raise ValueError("incomplete or unexpected success record")
+        return count
+    if record.get("status") != "failed" or record.keys() != fields | {"error"}:
+        raise ValueError("invalid run status or fields")
+    error = record["error"]
+    if (not isinstance(error, dict) or error.keys() != {"code", "message"}
+            or not isinstance(error["message"], str)):
+        raise ValueError("invalid run error")
+    code = error["code"]
+    if code in ("invalid_plan", "environment_failed") and length == 0:
+        return 0
+    if code in ("step_failed", "step_timeout") and 0 < length <= count:
+        return length - 1
+    if code == "cleanup_failed" and length == count:
+        return count
+    raise ValueError("step count inconsistent with run failure")
+
+
+def verify_record(record: dict, graph: dict, operators: _Operators) -> None:
+    """Check consistency without replay. Digests do not authenticate execution.
+
+    The caller verifies the plan, envelope digest and three storage identities.
+    """
+    graph, keys = _bindings(graph, operators)
+    completed = _completed_count(record, len(keys))
+    values = {}
+    try:
+        for index, step in enumerate(record["steps"]):
+            if not isinstance(step, dict):
+                raise ValueError("invalid run step")
+            key = keys[index]
+            expected = _step(graph["nodes"][index], key)
+            if index < completed:
+                _complete(expected, step.get("outputs"), operators[key][0], values)
+            if step != expected:
+                raise ValueError(f"inconsistent run step at index {index}")
+        if record["status"] == "succeeded":
+            # Canonical bytes distinguish JSON values such as true, 1 and 1.0.
+            result = _encode(_connected(graph["outputs"], values))
+            if (_encode(record["result"]) != result
+                    or record["result_sha256"] != hashlib.sha256(result).hexdigest()):
+                raise ValueError("run result or digest mismatch")
+    except (TypeError, RecursionError) as exc:
+        raise ValueError("invalid JSON in run record") from exc
