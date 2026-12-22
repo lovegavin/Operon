@@ -1,0 +1,166 @@
+"""Real stdio/CLI/loopback handoff for docs/protocol/{graph,capsule-run}.md."""
+
+import asyncio
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from xml.etree import ElementTree
+
+import httpx
+import pytest
+import uvicorn
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from operon.accounts import Accounts
+from src.web.v0 import create_app
+
+
+SOURCE = Path(__file__).resolve().parents[1]
+CSV = ('门店,收入,支出\r\n"东,""一""",7,2\r\n北&西,-5,\r\n'
+       '"东,""一""",,8\r\n北&西,2,3\r\n"东,""一""",3,-1\r\n')
+INPUTS = json.dumps({'csv': CSV}, ensure_ascii=False)
+
+
+@pytest.fixture
+def live_root(tmp_path, monkeypatch):
+    for name in tuple(os.environ):
+        if name.startswith('OPERON_'):
+            monkeypatch.delenv(name, raising=False)
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    accounts.create('owner', 'owner')
+    password = 'Agent-Test-12345'
+    accounts.create('agent1', 'agent', password=password)
+    base = ['-B', '-m', 'operon.entry', '--root', str(tmp_path)]
+
+    def command(*args, stdin=''):
+        proc = subprocess.run([sys.executable, *base, '--json', *args], cwd=SOURCE,
+                              input=stdin, encoding='utf-8', capture_output=True, timeout=20)
+        assert proc.returncode == 0, (args[:2], proc.returncode)
+        return json.loads(proc.stdout)
+
+    assert command('login', '--user', 'agent1', '--password-stdin', stdin=password + '\n')['logged_in']
+
+    def cli(verb, **args):
+        flags = [part for key, value in args.items() for part in ('--' + key, value)]
+        return command('analysis', verb, *flags)
+
+    server = uvicorn.Server(uvicorn.Config(create_app(tmp_path), log_level='error'))
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        url = f'http://127.0.0.1:{sock.getsockname()[1]}'
+        worker = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 15
+            while not server.started and worker.is_alive() and time.monotonic() < deadline:
+                time.sleep(.05)
+            assert server.started
+            with httpx.Client(base_url=url, trust_env=False, timeout=15) as client:
+                login = client.post('/api/auth/login', json={'account': 'agent1', 'password': password})
+                login.raise_for_status()
+                client.headers['Authorization'] = 'Bearer ' + login.json()['token']
+
+                def api(verb, **args):
+                    response = client.post('/api/execute', json={'command': 'analysis.' + verb, 'args': args})
+                    response.raise_for_status()
+                    body = response.json()
+                    assert body['ok'] and body['exit_code'] == 0, body.get('error')
+                    return body['result']
+
+                yield accounts, base, cli, api
+        finally:
+            server.should_exit = True
+            worker.join(10)
+            assert not worker.is_alive()
+
+
+@asynccontextmanager
+async def stdio(base, key):
+    config = StdioServerParameters(command=sys.executable, cwd=str(SOURCE),
+                                   args=[*base, 'mcp', 'serve'], env={'OPERON_MCP_TOKEN': key})
+    async with stdio_client(config) as streams:
+        async with ClientSession(*streams) as session:
+            await session.initialize()
+            tools = {tool.name for tool in (await session.list_tools()).tools}
+            assert {'analysis__' + verb for verb in 'discover save show build run list result'.split()} <= tools
+            assert all(name.startswith('analysis__') for name in tools)
+
+            async def call(verb, **args):
+                reply = await session.call_tool('analysis__' + verb, args)
+                assert not reply.isError, reply.content
+                return json.loads(reply.content[0].text)
+
+            yield session, call
+
+
+def test_stdio_reconnect_revision_handoff_and_live_revocation(live_root):
+    accounts, base, cli, api = live_root
+    issued = accounts.issue_mcp_key('agent1', scope='analysis.*')
+
+    async def journey():
+        async with stdio(base, issued['key']) as (_, call):
+            discovery = await call('discover')
+            assert discovery['target'] == 'local'
+            graph = discovery['example']['graph']
+            node = next(n for n in graph['nodes'] if n['operator']['name'] == 'table.group')
+            node['params'] = {'group': '门店', 'value': '收入'}
+            income = await call('save', graph=json.dumps(graph, ensure_ascii=False))
+            first = income['revision']
+            built = await call('build', revision=first, inputs=INPUTS)
+            capsule = built['capsule_id']
+            run = await call('run', capsule=capsule)
+            assert run['status'] == 'succeeded' and run['revision'] == first
+            assert run['capsule_id'] == capsule
+            result = run['result']
+            assert result['groups'] == [
+                {'group': '东,"一"', 'count': 2, 'sum': 10, 'mean': 5},
+                {'group': '北&西', 'count': 2, 'sum': -3, 'mean': -1.5},
+            ]
+            svg = ElementTree.fromstring(result['chart'])
+            assert {'东,"一": 5', '北&西: -1.5'} <= set(svg.itertext())
+            assert '共 2 组，4 个有效值' in result['report']
+            assert '"北&西"：有效值 2 个，合计 -3，均值 -1.5' in result['report']
+            assert await call('result', capsule=capsule, run=run['run_id']) == run
+
+        assert api('result', capsule=capsule, run=run['run_id']) == run
+        assert cli('list')['capsules'][0]['runs'] == [run['run_id']]
+        again = cli('run', capsule=capsule)
+        assert again['run_id'] != run['run_id'] and again['result'] == result
+
+        # Edit the same graph while the original stdio process is gone.
+        node['params']['value'] = '支出'
+        expense = api('save', graph=json.dumps(graph, ensure_ascii=False))
+        second = expense['revision']
+        assert second != first and cli('show', revision=first) == income
+        other = cli('build', revision=second, inputs=INPUTS)['capsule_id']
+        assert other != capsule
+        spent = api('run', capsule=other)
+        assert spent['status'] == 'succeeded' and spent['revision'] == second
+        assert spent['result']['groups'] == [
+            {'group': '东,"一"', 'count': 3, 'sum': 9, 'mean': 3},
+            {'group': '北&西', 'count': 1, 'sum': 3, 'mean': 3},
+        ]
+
+        async with stdio(base, issued['key']) as (session, call):
+            assert await call('show', revision=first) == income
+            assert await call('show', revision=second) == expense
+            for record in (run, again, spent):
+                assert await call('result', capsule=record['capsule_id'], run=record['run_id']) == record
+            index = await call('list')
+            assert {row['capsule_id']: sorted(row['runs']) for row in index['capsules']} == {
+                capsule: sorted([run['run_id'], again['run_id']]), other: [spent['run_id']],
+            }
+            accounts.revoke_mcp_key(issued['key_id'])
+            denied = await session.call_tool('analysis__run', {'capsule': capsule})
+            assert denied.isError and json.loads(denied.content[0].text)['error']['code'] == 'unauthorized'
+            assert not (await session.list_tools()).tools
+            assert api('list') == index
+
+    asyncio.run(asyncio.wait_for(journey(), timeout=60))
