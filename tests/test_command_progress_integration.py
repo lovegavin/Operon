@@ -50,10 +50,11 @@ def test_real_build_observations_close_each_phase(tmp_path, monkeypatch):
     declaration = {
         "title": "Align rows", "entry": "operators.align:run",
         "params_schema": {"type": "object", "properties": {"limit": {"type": "integer"}}},
-        "outputs": [{"name": "rows", "media_type": "text/plain"}], "artifacts": [], "runtime": {},
+        "outputs": [{"name": "rows", "media_type": "text/plain"}], "artifacts": [],
+        "runtime": {"slot": {"name": SLOT_NAME, "protocol": 1}},
     }
     capsule_build.build_capsule(
-        env["data"], "align-graph", slots=[f"{SLOT_NAME}=1"], created_by="alice",
+        env["data"], "align-graph", created_by="alice",
         resolver=lambda *_: declaration,
         on_progress=lambda event: command_tasks.progress_from_environment(env["data"], event),
     )

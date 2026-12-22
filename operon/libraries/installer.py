@@ -245,7 +245,14 @@ def _scan_libraries(root: str | Path, name: str | None = None) -> list[dict]:
                 validate_library_version(version_dir.name, "version")
             except LibraryError:
                 continue
-            entries.append(_installed_state(version_dir, name_dir.name, version_dir.name))
+            try:
+                entries.append(
+                    _installed_state(version_dir, name_dir.name, version_dir.name)
+                )
+            except (LibraryError, OSError, UnicodeError, ValueError):
+                # A partial or tampered install is not an installed library.
+                # Read-only catalog views must remain usable while it is repaired.
+                continue
     entries.sort(key=lambda entry: (entry["name"], _parse_version(entry["version"])))
     return entries
 

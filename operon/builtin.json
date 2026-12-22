@@ -467,22 +467,14 @@
       "name": "capsule.build",
       "owner": "capsule",
       "kind": "invoke",
-      "description": "Build a capsule from a graph and slot set.",
+      "description": "Build a capsule from a saved graph on this root. Operator manifests declare required slots.",
       "args": [
         {
           "name": "graph",
           "flag": "--graph",
           "type": "string",
           "required": true,
-          "description": "Graph id, optionally pinned to a revision."
-        },
-        {
-          "name": "slot",
-          "flag": "--slot",
-          "type": "string",
-          "required": false,
-          "repeatable": true,
-          "description": "Slot binding NAME=PROTOCOL."
+          "description": "Graph id; its operators declare slot requirements."
         },
         {
           "name": "lock",

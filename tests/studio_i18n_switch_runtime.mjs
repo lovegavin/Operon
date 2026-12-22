@@ -488,10 +488,10 @@ const setCopyLanguage = (lang) => {
 
 // Successful account creation and its confirmation prompt localize the target
 // role in both languages. Keep the real createAccount -> commandWithTicket ->
-// withTicket path; only the browser-facing api and prompt boundaries are faked.
+// withTicket path; only the browser-facing api and credential-dialog boundaries are faked.
 {
   const originalApi = sandbox.api;
-  const originalPrompt = sandbox.prompt;
+  const originalAskCredential = sandbox.askCredential;
   const originalConfirm = sandbox.confirm;
   const confirmations = [];
   const labels = {
@@ -521,7 +521,7 @@ const setCopyLanguage = (lang) => {
     }
     throw new Error(`unexpected api path in account receipt copy test: ${pathname}`);
   };
-  sandbox.prompt = (text) => {
+  sandbox.askCredential = async (text) => {
     prompts.push(text);
     return "test-root-password";
   };
@@ -624,7 +624,7 @@ const setCopyLanguage = (lang) => {
     }
   } finally {
     sandbox.api = originalApi;
-    sandbox.prompt = originalPrompt;
+    sandbox.askCredential = originalAskCredential;
     sandbox.confirm = originalConfirm;
   }
   state.account = { username: "owner-root", role: "owner" };
@@ -805,7 +805,7 @@ assertNoPending();
     assert.equal(el("#overview-live").textContent, "正在读取本根状态…", "reset idle overview is localized");
     assert.equal(el("#overview-warnings").hidden, true, "reset hides stale warnings");
     assert.equal(el("#overview-cards").innerHTML, "", "reset clears stale status cards");
-    assert.equal(el(".brand strong .muted").textContent, "0.0.0", "reset clears the stale build identity");
+    assert.equal(el(".brand strong .muted").textContent, "1.0.0", "reset clears the stale build identity");
     assert.equal(el("#connection-state").title, "", "reset clears the stale badge title");
 
     vm.runInContext("b80LastReceiptsAt = new Date(2026, 11, 20, 12, 34, 56); b80ReceiptsRender();", context);
@@ -875,7 +875,7 @@ assertNoPending();
     assert.equal(state.statusOutcome.kind, "idle", "the final reset restores the idle outcome");
     assert.equal(el("#connection").textContent, "Connecting…", "English reset idle connection");
     assert.equal(el("#overview-live").textContent, "Reading root status…", "English reset idle overview");
-    assert.equal(el(".brand strong .muted").textContent, "0.0.0", "English reset clears the build identity");
+    assert.equal(el(".brand strong .muted").textContent, "1.0.0", "English reset clears the build identity");
   } finally {
     sandbox.api = originalStatusApi;
     for (const pendingStatus of statusRequests.splice(0)) pendingStatus.reject(new Error("status test cleanup"));

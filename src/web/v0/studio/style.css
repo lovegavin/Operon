@@ -1421,6 +1421,16 @@ button.asset-file-name.ghost { border: 0 !important; background: transparent !im
 button.asset-file-name.ghost:hover { background: var(--accent-soft) !important; }
 .asset-file-meta { flex: none; width: 84px; text-align: right; white-space: nowrap; }
 .asset-modal-foot { padding-top: 9px; }
+
+.credential-dialog { width: min(520px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: 0 24px 80px rgba(0, 0, 0, .35); }
+.credential-dialog::backdrop { background: rgba(9, 14, 22, .58); backdrop-filter: blur(2px); }
+.credential-dialog form { display: grid; gap: 12px; padding: 22px; }
+.credential-dialog h2 { margin: 0; font-size: 18px; }
+.credential-dialog label { font-size: 13px; font-weight: 600; }
+.credential-dialog input { width: 100%; box-sizing: border-box; }
+.credential-detail { margin: 0; line-height: 1.65; overflow-wrap: anywhere; }
+.credential-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
 #asset-file-status { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .asset-fetched { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
 .asset-fetched summary { cursor: pointer; color: var(--muted); }

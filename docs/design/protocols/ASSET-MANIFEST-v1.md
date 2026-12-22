@@ -1,7 +1,5 @@
 # ASSET-MANIFEST-v1 (normative)
 
-> **6.0.0 归并**：已并入「胶囊与资产协议」（operon.capsule），本文件作为资产分册继续有效。
-
 Status: frozen at 2.5 (owner sign-off 2026-12-10, D6). Companion to CAPSULE-MANIFEST-v1, RECEIPT-STATE-v1 and SLOT-ABI-v1.
 
 ## 1. Naming (removes the collision with the compute pool)

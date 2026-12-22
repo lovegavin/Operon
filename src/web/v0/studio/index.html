@@ -689,6 +689,18 @@
 
   <section id="fatal" class="card error" hidden></section>
 </main>
+<dialog id="credential-dialog" class="credential-dialog" aria-labelledby="credential-title">
+  <form id="credential-form" method="dialog" autocomplete="off">
+    <h2 id="credential-title"></h2>
+    <p id="credential-detail" class="credential-detail"></p>
+    <label id="credential-label" for="credential-input"></label>
+    <input id="credential-input" name="confirmation" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
+    <div class="credential-actions">
+      <button id="credential-cancel" class="ghost" type="button">取消</button>
+      <button id="credential-confirm" type="submit">确认</button>
+    </div>
+  </form>
+</dialog>
 <script src="app.js"></script>
 </body>
 </html>

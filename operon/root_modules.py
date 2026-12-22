@@ -849,17 +849,6 @@ def _capsule_lock(payload: Mapping[str, Any]) -> Any:
     return lock
 
 
-def _capsule_slots(payload: Mapping[str, Any]) -> list:
-    raw = payload.get("slot")
-    if raw is None:
-        return []
-    if isinstance(raw, str):
-        return [raw]
-    if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
-        return list(raw)
-    raise _Invalid("invalid_plan", "plan.slot must be a string or a list of strings")
-
-
 def _capsule_failure(kind: str, error: Exception) -> dict:
     result = failure("capsule", kind, error.code, error.message)
     result.update(getattr(error, "detail", {}) or {})
@@ -867,6 +856,11 @@ def _capsule_failure(kind: str, error: Exception) -> dict:
 
 
 def _capsule_build(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
+    if "slot" in payload or "slots" in payload:
+        raise _Invalid(
+            "invalid_plan",
+            "slot requirements are declared by operator manifests and cannot be supplied by a caller",
+        )
     graph = payload.get("graph")
     if not isinstance(graph, (str, Mapping)) or (
         isinstance(graph, str) and not graph.strip()
@@ -893,7 +887,6 @@ def _capsule_build(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         document = capsule_build.build_capsule(
             ctx["data"],
             graph,
-            slots=_capsule_slots(payload),
             lock=_capsule_lock(payload),
             created_by=ctx["account"] or "",
             on_progress=lambda event: _report_capsule_progress(ctx, event),

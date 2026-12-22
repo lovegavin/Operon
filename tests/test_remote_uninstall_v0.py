@@ -124,7 +124,7 @@ def _install_fixtures(server, tmp_path):
                         "params_schema": {"type": "object", "properties": {}},
                         "outputs": [{"name": "rows", "type": "table"}],
                         "artifacts": [],
-                        "runtime": {},
+                        "runtime": {"slot": {"name": "python", "protocol": 1}},
                     }
                 ],
                 "vendor": [],

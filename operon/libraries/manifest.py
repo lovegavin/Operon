@@ -198,10 +198,13 @@ def _params_schema(value: Any, field: str) -> Any:
 
 
 def _runtime(value: Any, field: str) -> dict:
-    """Validate the optional slot binding of an operator."""
+    """Validate the slot requirement owned by an operator."""
 
     if value is None:
-        return {}
+        raise invalid(
+            "runtime must declare the operator's slot requirement",
+            field,
+        )
     if not isinstance(value, Mapping):
         raise invalid("runtime must be an object", field)
     unknown = sorted(set(value) - {"slot"})
@@ -209,7 +212,10 @@ def _runtime(value: Any, field: str) -> dict:
         raise invalid(f"unsupported runtime keys: {', '.join(unknown)}", f"{field}.{unknown[0]}")
     slot = value.get("slot")
     if slot is None:
-        return {}
+        raise invalid(
+            "runtime.slot must declare the operator's slot requirement",
+            f"{field}.slot",
+        )
     if not isinstance(slot, Mapping):
         raise invalid("runtime.slot must be an object", f"{field}.slot")
     name = slot.get("name")

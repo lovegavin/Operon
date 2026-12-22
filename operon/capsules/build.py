@@ -169,22 +169,6 @@ def make_capsule_id(document: Mapping[str, Any]) -> str:
     return CAPSULE_ID_PREFIX + capsule_sha256(document)
 
 
-def parse_slot_binding(text: Any) -> tuple[str, int]:
-    """Parse one ``--slot NAME=PROTOCOL`` argument."""
-
-    if not isinstance(text, str) or not text.strip():
-        raise _invalid("slot binding must be NAME=PROTOCOL", "slot")
-    name, separator, raw_protocol = text.strip().partition("=")
-    if not separator or not raw_protocol.isdigit():
-        raise _invalid("slot binding must be NAME=PROTOCOL", "slot")
-    if not SLOT_NAME_RE.fullmatch(name):
-        raise _invalid("invalid slot name in binding: " + repr(name), "slot")
-    protocol = int(raw_protocol)
-    if protocol < 1:
-        raise _invalid("slot protocol must be >= 1", "slot")
-    return name, protocol
-
-
 def slot_protocols_of(steps: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Sorted, de-duplicated ``{name, protocol}`` union over the steps."""
 
@@ -752,82 +736,27 @@ def _step_outputs(operator: Mapping[str, Any]) -> list[dict[str, str]]:
     return outputs
 
 
-def _resolve_slot(
-    operator: Mapping[str, Any],
-    bindings: Mapping[str, int],
-    step_id: str,
-    node_slot: Mapping[str, Any] | None = None,
-    operator_binding: tuple[str, int] | None = None,
-) -> dict[str, Any]:
-    declared = operator.get("runtime", {}).get("slot") if isinstance(operator, Mapping) else None
-    if isinstance(node_slot, Mapping) and isinstance(node_slot.get("name"), str):
-        name = node_slot["name"]
-        protocol = node_slot.get("protocol")
-        if not _is_int(protocol) or protocol < 1:  # pragma: no cover - graph validated
-            raise _invalid("node slot protocol is invalid", "slot")
-        pinned = {"name": name, "protocol": protocol}
-        if isinstance(declared, Mapping) and isinstance(declared.get("name"), str):
-            if declared.get("name") != name or declared.get("protocol") != protocol:
-                raise _fail(
-                    "slot_pin_mismatch",
-                    "step " + step_id + " binds slot " + name + " to protocol " + str(protocol)
-                    + " but the operator declares " + str(declared.get("name"))
-                    + " protocol " + str(declared.get("protocol")),
-                    {"step": step_id, "slot": pinned, "declared": dict(declared)},
-                )
-        if name in bindings and bindings[name] != protocol:
-            raise _fail(
-                "slot_pin_mismatch",
-                "step " + step_id + " pins slot " + name + " to protocol " + str(protocol)
-                + " but --slot asked for protocol " + str(bindings[name]),
-                {
-                    "step": step_id,
-                    "slot": pinned,
-                    "binding": {"name": name, "protocol": bindings[name]},
-                },
-            )
-        return pinned
-    if isinstance(declared, Mapping) and isinstance(declared.get("name"), str):
-        protocol = declared.get("protocol")
-        if not _is_int(protocol) or protocol < 1:  # pragma: no cover - manifest validated
-            raise _invalid("declared slot protocol is invalid", "slot")
-        name = declared["name"]
-        if name in bindings and bindings[name] != protocol:
-            raise _fail(
-                "slot_pin_mismatch",
-                "step " + step_id + " pins slot " + name + " to protocol " + str(protocol)
-                + " but --slot asked for protocol " + str(bindings[name]),
-                {
-                    "step": step_id,
-                    "slot": {"name": name, "protocol": protocol},
-                    "binding": {"name": name, "protocol": bindings[name]},
-                },
-            )
-        return {"name": name, "protocol": protocol}
-    if operator_binding is not None:
-        name, protocol = operator_binding
-        if name in bindings and bindings[name] != protocol:
-            raise _fail(
-                "slot_pin_mismatch",
-                "step " + step_id + " binds slot " + name + " to protocol " + str(protocol)
-                + " but --slot asked for protocol " + str(bindings[name]),
-                {"step": step_id, "slot": {"name": name, "protocol": protocol}},
-            )
-        return {"name": name, "protocol": protocol}
-    if len(bindings) == 1:
-        name = next(iter(bindings))
-        return {"name": name, "protocol": bindings[name]}
-    if len(bindings) > 1:
+def _resolve_slot(operator: Mapping[str, Any], step_id: str) -> dict[str, Any]:
+    """Return the exact slot protocol declared by this step's operator.
+
+    A library package owns this requirement.  A graph may contain steps with
+    different declared slot versions; there is no graph-wide slot override.
+    """
+    runtime = operator.get("runtime") if isinstance(operator, Mapping) else None
+    declared = runtime.get("slot") if isinstance(runtime, Mapping) else None
+    if not isinstance(declared, Mapping) or not isinstance(declared.get("name"), str):
         raise _fail(
             "slot_pin_required",
-            "step " + step_id + " declares no slot and multiple --slot bindings were supplied",
-            {"step": step_id, "bindings": sorted(bindings)},
+            "step " + step_id + " operator does not declare a runtime slot",
+            {"step": step_id},
         )
-    raise _fail(
-        "slot_pin_required",
-        "step " + step_id + " has no slot declaration and no --slot binding",
-        {"step": step_id},
-    )
+    name = declared["name"]
+    protocol = declared.get("protocol")
+    if not _is_int(protocol) or protocol < 1:  # pragma: no cover - manifest validated
+        raise _invalid("declared slot protocol is invalid", "slot")
+    if not SLOT_NAME_RE.fullmatch(name):  # pragma: no cover - manifest validated
+        raise _invalid("declared slot name is invalid", "slot")
+    return {"name": name, "protocol": protocol}
 
 def _graph_requirements(graph: Mapping[str, Any]) -> dict[str, Any]:
     try:
@@ -853,7 +782,6 @@ def build_capsule(
     data: str | Path,
     graph: Any,
     *,
-    slots: Iterable[str] = (),
     lock: str | Path | Mapping[str, Any] | None = None,
     created_by: Any = "",
     created_at: str | None = None,
@@ -876,13 +804,6 @@ def build_capsule(
         "phase": "build_phase", "key": "graph", "label": "读取已保存的图",
         "status": "succeeded", "detail": "%d 个步骤" % len(order),
     })
-
-    bindings: dict[str, int] = {}
-    for text in slots:
-        name, protocol = parse_slot_binding(text)
-        if name in bindings and bindings[name] != protocol:
-            raise _invalid("conflicting --slot bindings for " + name, "slot")
-        bindings[name] = protocol
 
     if lock is None:
         lock_digest: str | None = None
@@ -930,12 +851,7 @@ def build_capsule(
                     "name": operator_id,
                     "version": version,
                 },
-                "slot": _resolve_slot(
-                    declaration,
-                    bindings,
-                    node_id,
-                    node.get("slot"),
-                ),
+                "slot": _resolve_slot(declaration, node_id),
                 "params": dict(node["params"]),
                 "inputs": inputs,
                 "outputs": _step_outputs(declaration),

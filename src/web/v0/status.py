@@ -136,10 +136,24 @@ def counts(root: Path) -> dict[str, int]:
         receipts = len(ReceiptStore(data).list())
     except Exception:  # pragma: no cover - defensive
         receipts = 0
+    slots = 0
+    libraries = 0
+    try:
+        from operon.libraries.installer import list_libraries
+
+        libraries = len(list_libraries(data))
+    except Exception:  # pragma: no cover - defensive
+        libraries = 0
+    try:
+        from operon.slots.installer import list_slots
+
+        slots = len(list_slots(data))
+    except Exception:  # pragma: no cover - defensive
+        slots = 0
     return {
         "accounts": accounts,
-        "slots": _count_nested(root / "slots") + _count_nested(data / "slots"),
-        "libraries": _count(data / "libraries") + _count(root / "libraries"),
+        "slots": slots,
+        "libraries": libraries,
         "receipts": receipts,
         "runs": _count(data / "runs"),
     }

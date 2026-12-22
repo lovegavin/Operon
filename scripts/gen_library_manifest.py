@@ -141,7 +141,7 @@ def _operator(seed_dir: Path, entry: Mapping[str, Any]) -> dict[str, Any]:
         "params_schema": schema,
         "outputs": [],
         "artifacts": [],
-        "runtime": {},
+        "runtime": {"slot": {"name": "python", "protocol": 1}},
     }
 
 

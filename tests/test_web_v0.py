@@ -362,6 +362,65 @@ def test_user_role_cannot_execute_mutation(env):
     assert response.json()["error"]["code"] == "permission_denied"
 
 
+def _install_valid_library(root, tmp_path):
+    from operon.libraries.installer import install_library
+    from operon.libraries.manifest import SCHEMA_ID
+    from operon.libraries.package import build_library_wheel
+
+    source = tmp_path / "valid-library-source"
+    operators = source / "operators"
+    operators.mkdir(parents=True)
+    (operators / "__init__.py").write_text("", encoding="utf-8")
+    (operators / "count.py").write_text(
+        "def run(context, params):\n    return []\n", encoding="utf-8"
+    )
+    manifest = {
+        "schema": SCHEMA_ID,
+        "library": {"name": "counts-fixture", "version": "1.0.0"},
+        "operators": [{
+            "id": "counts-fixture.count",
+            "title": "Count rows",
+            "entry": "operators.count:run",
+            "params_schema": {"type": "object", "properties": {}},
+            "outputs": [{"name": "rows", "type": "table"}],
+            "artifacts": [],
+            "runtime": {"slot": {"name": "python", "protocol": 1}},
+        }],
+        "vendor": [],
+        "requires": {"python": ">=3.10", "sdk": SCHEMA_ID},
+    }
+    (source / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
+    install_library(root / "data", build_library_wheel(source))
+
+
+def test_status_counts_only_valid_installed_libraries(env, tmp_path):
+    root, _, client = env
+    _install_valid_library(root, tmp_path)
+    libraries = root / "data" / "libraries"
+    (libraries / "README.txt").write_text("not an installed library", encoding="utf-8")
+    (libraries / "orphan" / "9.9.9").mkdir(parents=True)
+    (libraries / "counts-fixture" / "0.9.0").mkdir()
+    response = client.get("/api/status", headers=_owner_headers(client))
+    assert response.status_code == 200
+    assert response.json()["counts"]["libraries"] == 1
+    assert response.json()["counts"]["slots"] == 0
+
+
+def test_status_ignores_stale_library_index(tmp_path):
+    accounts = _accounts(tmp_path)
+    accounts.create("owner", "owner", password="owner-pass-1")
+    libraries = tmp_path / "data" / "libraries"
+    libraries.mkdir(parents=True)
+    (libraries / "index.json").write_text(json.dumps({
+        "schema": "library-index/1",
+        "libraries": [{"name": "ghost", "version": "1.0.0"}],
+    }), encoding="utf-8")
+    client = _client(tmp_path)
+    response = client.get("/api/status", headers=_owner_headers(client))
+    assert response.status_code == 200
+    assert response.json()["counts"]["libraries"] == 0
+
+
 def test_status_projection(env):
     _, _, client = env
     body = client.get("/api/status", headers=_owner_headers(client)).json()

@@ -3372,7 +3372,6 @@ class RootApp:
         delegation_id = "deleg_" + uuid.uuid4().hex
         params = {
             "graph": graph,
-            "slots": list(args.slot or []),
             "lock": lock,
             "_initiator": initiator,
             "_initiator_root_id": initiator_root_id,
@@ -4361,16 +4360,18 @@ class RootApp:
         username, record, initiator, initiator_root_id, delegation_id = self._delegated_actor(params)
         executor_root_id = str(self.remote_adapter.local_root_id() or "")
         graph = params.get("graph")
-        slots = params.get("slots") or []
         if not isinstance(graph, dict):
             raise CLIError("invalid_request", "capsule.build needs a graph document", EXIT_USAGE)
-        if not isinstance(slots, list):
-            raise CLIError("invalid_request", "slots must be a list", EXIT_USAGE)
+        if "slot" in params or "slots" in params:
+            raise CLIError(
+                "invalid_request",
+                "slot requirements are declared by operator manifests and cannot be supplied by a caller",
+                EXIT_USAGE,
+            )
         try:
             document = capsule_build.build_capsule(
                 Path(self.data),
                 graph,
-                slots=tuple(slots),
                 lock=params.get("lock"),
                 created_by={
                     "root_id": initiator_root_id or executor_root_id,

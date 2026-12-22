@@ -156,7 +156,7 @@ refuses to emit the document otherwise.
 
 | Command | Owner | Kind | Roles | Ticket | Args/Flags | Receipt |
 | --- | --- | --- | --- | --- | --- | --- |
-| `capsule.build` | capsule | invoke | owner, admin, agent | none | --graph GRAPH [--slot SLOT...] [--lock LOCK] | yes |
+| `capsule.build` | capsule | invoke | owner, admin, agent | none | --graph GRAPH [--lock LOCK] | yes |
 | `capsule.export` | capsule | invoke | owner, admin, agent | none | --id ID --out OUT | yes |
 | `capsule.import` | capsule | invoke | owner, admin | none | --file FILE [--with-lock WITH_LOCK] | yes |
 | `capsule.list` | capsule | query | owner, admin, agent | none | [--json] | read |

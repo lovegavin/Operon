@@ -77,12 +77,41 @@ def test_request_ticket_posts_password_only_in_the_elevated_request_body() -> No
     js = APP.read_text(encoding="utf-8")
     request = _between(js, "async function requestTicket(", "async function loadSlotsPage(")
 
-    assert "const password = window.prompt(detail ||" in request
+    assert "const password = await askCredential(detail ||" in request
     assert "if (!password) return null;" in request
     assert "const body = { password, purpose };" in request
     assert 'api("/api/elevated", { method: "POST", body: JSON.stringify(body) })' in request
     assert "return issued.ticket;" in request
     assert "outcome = await run(command, args, ticket);" in js
+
+
+def test_password_confirmation_uses_masked_in_page_dialog_only() -> None:
+    js = APP.read_text(encoding="utf-8")
+    page = (STUDIO / "index.html").read_text(encoding="utf-8")
+    prompt = _between(js, "async function askCredential(", "async function requestTicket(")
+    assert "window.prompt" not in js
+    assert 'type="password"' in page
+    assert 'autocomplete="off"' in page
+    assert 'id="credential-dialog"' in page
+    assert 'input.type = secret ? "password" : "text";' in prompt
+    assert "input.value = \"\";" in prompt
+    assert "dialog.showModal();" in prompt
+    assert "input.focus();" in prompt
+    assert "input.value = value;" not in prompt
+    # Password confirmation must fully settle and clear the field on every exit.
+    finish = _between(prompt, "const finish = (value) => {", "const onSubmit =")
+    assert "input.value = \"\";" in finish
+    assert "dialog.close();" in finish
+    assert "resolve(value || null);" in finish
+    for forbidden in ("localStorage", "sessionStorage", "console.log", "document.cookie"):
+        assert forbidden not in prompt
+    for prompt_call in ("window.prompt(", "prompt("):
+        assert prompt_call not in js.replace("promptTemplate", "")
+    # The library uninstall flow shares the same one-shot ticket boundary.
+    uninstall = _between(js, "async function uninstallLibrary(", "function route(")
+    assert 'const ticket = await requestTicket("library-installer.uninstall");' in uninstall
+    assert "window.prompt" not in uninstall
+    assert "ticket_required" in uninstall
 
 
 def test_revoke_mcp_token_clears_one_time_client_config_after_success() -> None:

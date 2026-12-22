@@ -75,7 +75,7 @@ def _library_source(tmp_path: Path) -> Path:
                 },
                 "outputs": [{"name": "rows", "type": "table"}],
                 "artifacts": [],
-                "runtime": {},
+                "runtime": {"slot": {"name": SLOT_NAME, "protocol": 1}},
             }
         ],
         "vendor": [],
@@ -138,12 +138,11 @@ def _capsule(tmp_path: Path, env: dict) -> str:
         "params_schema": {"type": "object", "properties": {"limit": {"type": "integer"}}},
         "outputs": [{"name": "rows", "media_type": "text/plain"}],
         "artifacts": [],
-        "runtime": {},
+        "runtime": {"slot": {"name": SLOT_NAME, "protocol": 1}},
     }
     record = capsule_build.build_capsule(
         env["data"],
         "align-graph",
-        slots=[f"{SLOT_NAME}=1"],
         created_by="alice",
         resolver=lambda name, version, operator: declaration,
     )

@@ -205,24 +205,7 @@ def validate_node(node: Any, index: int) -> dict[str, Any]:
     result: dict[str, Any] = {"id": node_id, "operator": operator, "params": dict(params)}
     if "limits" in node:
         result["limits"] = _validate_limits(node["limits"], where + ".limits")
-    if "slot" in node:
-        result["slot"] = _validate_node_slot(node["slot"], where + ".slot")
     return result
-
-
-def _validate_node_slot(value: Any, where: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise GraphError("graph_invalid", where + " must be an object")
-    unknown = sorted(set(value) - {"name", "protocol"})
-    if unknown:
-        raise GraphError("graph_invalid", where + " has unknown field(s): " + ", ".join(unknown))
-    name = value.get("name")
-    protocol = value.get("protocol")
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
-        raise GraphError("graph_invalid", where + ".name is not a slot name")
-    if not _is_int(protocol) or protocol < 1:
-        raise GraphError("graph_invalid", where + ".protocol must be a positive integer")
-    return {"name": name, "protocol": protocol}
 
 
 def _validate_edge(edge: Any, index: int, node_ids: set[str], asset_ids: set[str]) -> dict[str, Any]:

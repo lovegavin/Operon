@@ -88,7 +88,7 @@ def _saved(tmp_path: Path, **overrides: object) -> dict:
     )
 
 
-def test_build_pins_operators_slots_and_assets(tmp_path) -> None:
+def test_build_derives_mixed_protocol_slots_from_operator_manifests(tmp_path) -> None:
     data = tmp_path / "data"
     saved = _saved(tmp_path)
     document = capsule_build.build_capsule(
@@ -193,7 +193,7 @@ def test_rebuild_is_deterministic_and_graph_change_changes_id(tmp_path) -> None:
     assert pinned["capsule_id"] == first["capsule_id"]
 
 
-def test_slot_pin_required_and_mismatch(tmp_path) -> None:
+def test_slot_declaration_is_required_and_callers_cannot_override(tmp_path) -> None:
     data = tmp_path / "data"
     _saved(tmp_path)
 
@@ -207,13 +207,9 @@ def test_slot_pin_required_and_mismatch(tmp_path) -> None:
         capsule_build.build_capsule(data, "demo", resolver=undeclared)
     assert info.value.code == "slot_pin_required"
 
-    bound = capsule_build.build_capsule(data, "demo", slots=["python=3"], resolver=undeclared)
-    assert {step["slot"]["protocol"] for step in bound["steps"]} == {3}
-
-    with pytest.raises(capsule_build.CapsuleError) as info:
-        capsule_build.build_capsule(data, "demo", slots=["python=2"], resolver=resolver)
-    assert info.value.code == "slot_pin_mismatch"
-    assert info.value.detail["slot"] == {"name": "python", "protocol": 1}
+    # Slot policy comes from the operator product, not the graph or a build caller.
+    with pytest.raises(TypeError):
+        capsule_build.build_capsule(data, "demo", slots=["python=3"], resolver=resolver)
 
 
 
@@ -335,7 +331,8 @@ def test_module_handlers_round_trip(tmp_path, monkeypatch) -> None:
         {"module": "capsule", "kind": "build", "graph": "demo", "slot": ["python=9"]}, ctx
     )
     assert bad["status"] == "failed"
-    assert bad["code"] == "slot_pin_mismatch"
+    assert bad["code"] == "invalid_plan"
+    assert "declared by operator manifests" in bad["message"]
 
     verified = root_modules.handle(
         {"module": "capsule", "kind": "verify", "id": built["capsule_id"]}, ctx

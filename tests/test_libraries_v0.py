@@ -59,7 +59,7 @@ def _manifest(name: str = NAME, version: str = VERSION, **overrides) -> dict:
                 },
                 "outputs": [{"name": "rows", "type": "table"}],
                 "artifacts": [],
-                "runtime": {},
+                "runtime": {"slot": {"name": "python", "protocol": 1}},
             }
         ],
         "vendor": [],
@@ -192,6 +192,24 @@ _MANIFEST_CASES = [
         "operators[0].id",
     ),
     ("duplicate_id", _duplicate_operator, "library_manifest_invalid", "operators[1].id"),
+    (
+        "runtime_missing",
+        lambda d: d["operators"][0].pop("runtime"),
+        "library_manifest_invalid",
+        "operators[0].runtime",
+    ),
+    (
+        "runtime_slot_required",
+        lambda d: d["operators"][0].update(runtime={}),
+        "library_manifest_invalid",
+        "operators[0].runtime.slot",
+    ),
+    (
+        "runtime_slot_protocol",
+        lambda d: d["operators"][0]["runtime"]["slot"].update(protocol=0),
+        "library_manifest_invalid",
+        "operators[0].runtime.slot.protocol",
+    ),
     (
         "entry_module",
         lambda d: d["operators"][0].update(entry="operators.missing:run"),
@@ -466,7 +484,7 @@ def test_operators_listing_and_show(tmp_path: Path) -> None:
     detail = show_operator(root, NAME, f"{NAME}.count")
     assert detail["title"] == "Count rows"
     assert detail["entry"] == "operators.count.run"
-    assert detail["runtime"] == {}
+    assert detail["runtime"] == {"slot": {"name": "python", "protocol": 1}}
     assert detail["outputs"] == [{"name": "rows", "type": "table"}]
     with pytest.raises(LibraryError) as caught:
         show_operator(root, NAME, f"{NAME}.missing")

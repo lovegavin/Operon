@@ -7,7 +7,7 @@
   "commands": [
     {
       "name": "build",
-      "summary": "Build a capsule from a graph and slot set.",
+      "summary": "Build a capsule from a graph; operator manifests declare required slots.",
       "kind": "capsule-build",
       "args": [
         {
@@ -16,13 +16,6 @@
           "required": true,
           "type": "string",
           "help": "Graph id, optionally pinned to a revision."
-        },
-        {
-          "name": "slot",
-          "flag": "--slot",
-          "required": false,
-          "type": "string",
-          "help": "Slot binding NAME=PROTOCOL."
         },
         {
           "name": "lock",
