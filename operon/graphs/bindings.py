@@ -1,0 +1,181 @@
+"""Validate graph bindings against the declarations in docs/protocol/{graph,operator}.md."""
+
+from __future__ import annotations
+
+import math
+import re
+from graphlib import CycleError, TopologicalSorter
+
+
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
+_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]*(?:[.+-][A-Za-z0-9_]+)*")
+_DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", re.I)
+_INVALID_FILE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
+
+
+def _mapping(value, where: str) -> dict:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise ValueError(f"{where}: expected an object with string keys")
+    return value
+
+
+def _fields(value, where: str, required: set[str], optional=()) -> None:
+    keys = _mapping(value, where).keys()
+    if missing := required - keys:
+        raise ValueError(f"{where}: missing fields {sorted(missing)}")
+    if extra := keys - required - set(optional):
+        raise ValueError(f"{where}: unexpected fields {sorted(extra)}")
+
+
+def _identifier(value, where: str) -> None:
+    if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+        raise ValueError(f"{where}: invalid identifier {value!r}")
+
+
+def _identity(ref: dict) -> tuple[str, str]:
+    name, version = ref["name"], ref["version"]
+    if not isinstance(name, str) or not all(_IDENTIFIER.fullmatch(s) for s in name.split(".")):
+        raise ValueError(f"invalid operator name {name!r}")
+    if not isinstance(version, str) or not _VERSION.fullmatch(version):
+        raise ValueError(f"invalid implementation version for {name}")
+    return name, version
+
+
+def _filename(value, where: str) -> None:
+    if (not isinstance(value, str) or not value or value != value.strip()
+            or value.endswith(".") or _INVALID_FILE.search(value)
+            or _DEVICE.fullmatch(value.partition(".")[0].rstrip())
+            or len(value.encode("utf-8")) > 255):
+        raise ValueError(f"{where}: expected a portable single filename")
+
+
+def validate_declaration(metadata: dict) -> None:
+    """Reject incomplete declarations and requirements this executor cannot honor."""
+    _fields(metadata, "declaration", {"name", "version", "inputs", "outputs", "parameters",
+                                      "environment", "assets"})
+    name, _ = _identity(metadata)
+    for field in ("environment", "assets"):
+        if not isinstance(metadata[field], list) or metadata[field]:
+            raise ValueError(f"{name}.{field}: only an empty list is supported")
+    for field in ("inputs", "outputs"):
+        ports = _mapping(metadata[field], f"{name}.{field}")
+        if field == "outputs" and not ports:
+            raise ValueError(f"{name}: missing output ports")
+        for port, kind in ports.items():
+            _identifier(port, f"{name}.{field}")
+            if kind not in ("text", "json"):
+                raise ValueError(f"{name}.{field}.{port}: unknown port type")
+    for key, spec in _mapping(metadata["parameters"], f"{name}.parameters").items():
+        _identifier(key, f"{name}.parameters")
+        _fields(spec, f"{name}.{key}", {"type", "required"})
+        if (spec["type"] not in ("string", "integer", "number", "boolean")
+                or type(spec["required"]) is not bool):
+            raise ValueError(f"{name}.{key}: invalid parameter declaration")
+
+
+def _check_params(params: dict, specs: dict, node: str) -> None:
+    required = {key for key, spec in specs.items() if spec["required"]}
+    _fields(params, f"{node}.params", required, specs)
+    for key, value in params.items():
+        kind = specs[key]["type"]
+        valid = ((kind == "string" and type(value) is str)
+                 or (kind == "boolean" and type(value) is bool)
+                 or (kind in ("integer", "number") and type(value) is int)
+                 or (kind == "number" and type(value) is float and math.isfinite(value)))
+        if not valid:
+            raise ValueError(f"{node}.params.{key}: expected {kind}")
+
+
+def _source(value, where: str) -> tuple[str, str]:
+    if not isinstance(value, str) or value.count(".") != 1:
+        raise ValueError(f"{where}: expected a source of the form owner.port")
+    owner, port = value.split(".")
+    _identifier(owner, where)
+    _identifier(port, where)
+    return owner, port
+
+
+def normalize(graph: dict, declarations: dict[tuple[str, str], dict]) -> dict:
+    """Return an independent graph ordered by dependency level, then by node ID."""
+    _fields(graph, "graph", {"graph_id", "inputs", "nodes", "outputs"}, {"name"})
+    _identifier(graph["graph_id"], "graph_id")
+    if "name" in graph and (not isinstance(graph["name"], str) or not graph["name"].strip()):
+        raise ValueError("graph.name: expected a nonempty string")
+    if not isinstance(declarations, dict):
+        raise ValueError("expected an operator declaration catalog")
+    raw = _mapping(graph["inputs"], "graph.inputs")
+    for key, item in raw.items():
+        _identifier(key, "graph.inputs")
+        _fields(item, f"input.{key}", {"type", "file"})
+        if item["type"] != "text":
+            raise ValueError(f"input.{key}: expected text")
+        _filename(item["file"], f"input.{key}.file")
+
+    if not isinstance(graph["nodes"], list) or not graph["nodes"]:
+        raise ValueError("graph.nodes: expected a nonempty list")
+    nodes = {}
+    bound = {}
+    checked = set()
+    for index, item in enumerate(graph["nodes"]):
+        _fields(item, f"nodes[{index}]", {"id", "operator", "params", "inputs"})
+        node = item["id"]
+        _identifier(node, f"nodes[{index}].id")
+        if node == "input" or node in nodes:
+            raise ValueError(f"duplicate or reserved node ID {node}")
+        _fields(item["operator"], f"{node}.operator", {"name", "version"})
+        key = _identity(item["operator"])
+        if key not in declarations:
+            raise ValueError(f"{node}: unavailable operator {key}")
+        declaration = declarations[key]
+        if key not in checked:
+            validate_declaration(declaration)
+            if _identity(declaration) != key:
+                raise ValueError(f"{node}: operator declaration does not match {key}")
+            checked.add(key)
+        _check_params(item["params"], declaration["parameters"], node)
+        _fields(item["inputs"], f"{node}.inputs", set(declaration["inputs"]))
+        bound[node] = declaration
+        nodes[node] = {"id": node, "operator": dict(item["operator"]),
+                       "params": dict(item["params"]), "inputs": dict(item["inputs"])}
+
+    # Resolve connections only after binding all nodes: forward references are legal.
+    sorter = TopologicalSorter()
+    used = set()
+    for node, item in nodes.items():
+        dependencies = set()
+        for port, source in item["inputs"].items():
+            owner, output = _source(source, f"{node}.inputs.{port}")
+            if owner == "input" and output in raw:
+                used.add(output)
+                kind = raw[output]["type"]
+            elif owner in bound and output in bound[owner]["outputs"]:
+                dependencies.add(owner)
+                kind = bound[owner]["outputs"][output]
+            else:
+                raise ValueError(f"{node}.{port}: unknown source {source}")
+            if kind != bound[node]["inputs"][port]:
+                raise ValueError(f"{node}.{port}: incompatible type from {source}")
+        sorter.add(node, *dependencies)
+    if unused := raw.keys() - used:
+        raise ValueError(f"unused raw inputs: {sorted(unused)}")
+
+    outputs = _mapping(graph["outputs"], "graph.outputs")
+    if not outputs:
+        raise ValueError("graph.outputs: expected at least one final output")
+    for label, source in outputs.items():
+        _identifier(label, "graph.outputs")
+        owner, port = _source(source, f"graph.outputs.{label}")
+        if owner not in bound or port not in bound[owner]["outputs"]:
+            raise ValueError(f"graph.outputs.{label}: unknown node output {source}")
+
+    try:
+        sorter.prepare()
+    except CycleError as error:
+        raise ValueError(f"graph contains a cycle: {error.args[1]}") from error
+    ordered = []
+    while sorter.is_active():
+        ready = sorted(sorter.get_ready())
+        ordered.extend(nodes[node] for node in ready)
+        sorter.done(*ready)
+    return {**graph, "inputs": {key: dict(item) for key, item in raw.items()},
+            "nodes": ordered, "outputs": dict(outputs)}

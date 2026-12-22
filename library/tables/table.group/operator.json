@@ -1,0 +1,12 @@
+{
+  "name": "table.group",
+  "version": "1.0.0",
+  "inputs": {"csv": "text"},
+  "outputs": {"groups": "json"},
+  "parameters": {
+    "group": {"type": "string", "required": true},
+    "value": {"type": "string", "required": true}
+  },
+  "environment": [],
+  "assets": []
+}

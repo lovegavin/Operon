@@ -1,0 +1,143 @@
+"""Fixed execution of approved frozen table operators (docs/protocol/capsule-run.md)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from ..graphs.bindings import normalize, validate_declaration
+
+
+# SHA-256 of canonical metadata and exact UTF-8 source, respectively. Process
+# isolation is not a sandbox: never run arbitrary code, even from a valid plan.
+_APPROVED = {
+    ("table.group", "1.0.0"): (
+        "97ff307aa9b1703caced8910343f8706e3833329ee73609d647414dc76588a87",
+        "4505ce1e90e7f130a75d2e6cd459ea96497670fca924cbb8e9c25d8c732367b3",
+    ),
+    ("chart.bar", "1.0.0"): (
+        "6f7d71a8528b0c56ed1d3701201b937625dcfe7c6039b09b1629277572971084",
+        "9a64c317a4c8ed461873982dd2a6b3ac1a4d0de295eff6550d548b3a3565cb84",
+    ),
+    ("report.summary", "1.0.0"): (
+        "a9134bb21db8a027781ae71e4415da783395f24044366d059c8a8ded334e9c7b",
+        "2cf3a0e016846f9abf281efde0d49beb98b0ea40c98ff9e017b84d81a90dc19a",
+    ),
+}
+_TIMEOUT_SECONDS = 10
+_Operators = dict[tuple[str, str], tuple[dict, str]]
+
+
+def _encode(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                      separators=(",", ":")).encode("utf-8")
+
+
+def _digest(value) -> str:
+    return hashlib.sha256(_encode(value)).hexdigest()
+
+
+def check_trusted(operators: _Operators) -> None:
+    """Check the entire set before preparing any environment or running any source."""
+    if not isinstance(operators, dict) or not operators:
+        raise ValueError("expected frozen operators")
+    for key, pair in operators.items():
+        if key not in _APPROVED or type(pair) is not tuple or len(pair) != 2:
+            raise ValueError(f"unapproved operator: {key!r}")
+        metadata, source = pair
+        validate_declaration(metadata)
+        expected_metadata, expected_source = _APPROVED[key]
+        if _digest(metadata) != expected_metadata:
+            raise ValueError(f"unapproved operator metadata: {key!r}")
+        if type(source) is not str or hashlib.sha256(source.encode()).hexdigest() != expected_source:
+            raise ValueError(f"unapproved operator source: {key!r}")
+
+
+def _prepare(directory: Path, metadata: dict) -> dict[str, str]:
+    if metadata["environment"] or metadata["assets"]:
+        raise ValueError("only empty requirements are supported")
+    directory.mkdir(mode=0o700)
+    return {"HOME": str(directory), "TMPDIR": str(directory)}
+
+
+# Send the checked source in memory, not by reopening a mutable file. Only the
+# connected inputs and declared parameters are passed to the operator function.
+_WORKER = """
+import json, sys
+request = json.loads(sys.stdin.buffer.read())
+module = {"__name__": "frozen_operator"}
+exec(compile(request["source"], "<frozen operator>", "exec"), module)
+try:
+    outputs = module["run"](request["inputs"], request["params"])
+    sys.stdout.buffer.write(json.dumps(outputs, allow_nan=False).encode("utf-8"))
+except ValueError as error:
+    sys.stderr.buffer.write(str(error)[:1024].encode("utf-8"))
+    sys.exit(1)
+"""
+
+
+def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: dict) -> dict:
+    metadata, source = operator
+    process = subprocess.run(
+        [sys.executable, "-I", "-B", "-S", "-c", _WORKER],
+        env=env, cwd=env["HOME"], timeout=_TIMEOUT_SECONDS, capture_output=True,
+        input=_encode({"source": source, "inputs": inputs, "params": params}),
+    )
+    if process.returncode:
+        detail = process.stderr[:4096].decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or f"operator exited with status {process.returncode}")
+    outputs = json.loads(process.stdout)
+    declared = metadata["outputs"]
+    if not isinstance(outputs, dict) or outputs.keys() != declared.keys():
+        raise ValueError("operator returned undeclared or missing outputs")
+    for port, kind in declared.items():
+        if kind == "text" and not isinstance(outputs[port], str):
+            raise ValueError(f"expected text on output {port}")
+    return outputs
+
+
+def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path) -> dict:
+    """Execute an already verified plan. The caller owns admission and persistence."""
+    steps = []
+    code = "invalid_plan"
+    try:
+        operators = operators.copy()
+        check_trusted(operators)
+        graph = normalize(graph, {key: pair[0] for key, pair in operators.items()})
+        keys = [(node["operator"]["name"], node["operator"]["version"]) for node in graph["nodes"]]
+        if set(keys) != operators.keys():
+            raise ValueError("unexpected operator in frozen plan")
+        if inputs.keys() != graph["inputs"].keys() or not all(type(v) is str for v in inputs.values()):
+            raise ValueError("raw inputs must match the declared text ports")
+        values = {f"input.{key}": value for key, value in inputs.items()}
+
+        code = "environment_failed"
+        cache_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache_parent, prefix="run-") as tmp:
+            environments = {
+                key: _prepare(Path(tmp).absolute() / str(index), metadata)
+                for index, (key, (metadata, _)) in enumerate(operators.items())
+            }
+            code = "step_failed"
+            for node, key in zip(graph["nodes"], keys):
+                metadata_hash, source_hash = _APPROVED[key]
+                step = {"id": node["id"], "operator": node["operator"], "status": "failed",
+                        "metadata_sha256": metadata_hash, "source_sha256": source_hash}
+                steps.append(step)
+                connected = {port: values[ref] for port, ref in node["inputs"].items()}
+                outputs = _run(environments[key], operators[key], connected, node["params"])
+                step.update(status="succeeded", outputs=outputs, outputs_sha256=_digest(outputs))
+                values.update({f"{node['id']}.{port}": value for port, value in outputs.items()})
+            result = {name: values[ref] for name, ref in graph["outputs"].items()}
+            result_hash = _digest(result)
+            code = "cleanup_failed"
+        return {"status": "succeeded", "steps": steps, "result": result, "result_sha256": result_hash}
+    except subprocess.TimeoutExpired:
+        error = {"code": "step_timeout", "message": f"operator exceeded {_TIMEOUT_SECONDS} seconds"}
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        error = {"code": code, "message": str(exc)}
+    return {"status": "failed", "steps": steps, "error": error}

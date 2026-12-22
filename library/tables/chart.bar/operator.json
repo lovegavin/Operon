@@ -1,0 +1,9 @@
+{
+  "name": "chart.bar",
+  "version": "1.0.0",
+  "inputs": {"groups": "json"},
+  "outputs": {"svg": "text"},
+  "parameters": {},
+  "environment": [],
+  "assets": []
+}

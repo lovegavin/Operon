@@ -1,0 +1,9 @@
+{
+  "name": "report.summary",
+  "version": "1.0.0",
+  "inputs": {"groups": "json"},
+  "outputs": {"report": "text"},
+  "parameters": {},
+  "environment": [],
+  "assets": []
+}
