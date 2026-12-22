@@ -68,6 +68,8 @@ def test_new_owner_offline_replay_and_integrity(tmp_path):
             {"group": "蓝", "count": 2, "sum": 10, "mean": 5},
         ]
         assert cli("analysis", "result", "--capsule", capsule, "--run", record["run_id"]) == record
+    exported = cli("analysis", "export", "--capsule", capsule, "--run", records[0]["run_id"])
+    assert exported["files"]["report.txt"]["content"] == records[0]["result"]["report"]
     assert set(cli("analysis", "list")["capsules"][0]["runs"]) == ids
     assert not list((plan.parents[2] / "cache").iterdir())
     assert plan.read_bytes() == original
@@ -76,9 +78,11 @@ def test_new_owner_offline_replay_and_integrity(tmp_path):
     bad = records[0]["run_id"]
     path = plan.parent / "runs" / (bad + ".json")
     path.write_bytes(path.read_bytes().replace(b'"mean":5.0', b'"mean":6.0'))
-    cli("analysis", "result", "--capsule", capsule, "--run", bad, error="integrity_error")
+    for verb in ("result", "export"):
+        cli("analysis", verb, "--capsule", capsule, "--run", bad, error="integrity_error")
     assert cli("analysis", "result", "--capsule", capsule, "--run", records[1]["run_id"]) == records[1]
     plan.write_bytes(original.replace(b"-7", b"-9", 1))
     cli(*run, error="invalid_plan")
+    cli("analysis", "export", "--capsule", capsule, "--run", records[1]["run_id"], error="invalid_plan")
     assert {p.stem for p in path.parent.glob("*.json")} == ids
     assert not list((plan.parents[2] / "cache").iterdir())

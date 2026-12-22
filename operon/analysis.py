@@ -11,6 +11,7 @@ import re
 import tempfile
 import uuid
 from pathlib import Path
+from xml.etree import ElementTree
 
 from .capsules import frozen, interpreter
 from .graphs.bindings import normalize
@@ -141,6 +142,66 @@ def _id(pattern, value):
     return value
 
 
+def _static_chart(svg):
+    # A downloaded file may be opened outside Studio's image sandbox.
+    ns = '{http://www.w3.org/2000/svg}'
+    tags = {ns + tag for tag in ('svg', 'title', 'g', 'rect', 'text', 'line')}
+    attrs = {'width', 'height', 'viewBox', 'role', 'fill', 'font-family', 'font-size',
+             'x', 'y', 'rx', 'x1', 'x2', 'y1', 'y2', 'stroke', 'text-anchor'}
+    if not isinstance(svg, str) or '<!' in svg or '<?' in svg:
+        return False
+    try:
+        root = ElementTree.fromstring(svg)
+    except ElementTree.ParseError:
+        return False
+    if root.tag != ns + 'svg':
+        return False
+    for node in root.iter():
+        if node.tag not in tags or node.attrib.keys() - attrs:
+            return False
+        for key in ('fill', 'stroke'):
+            if key in node.attrib and not re.fullmatch('white|#[0-9a-fA-F]{6}', node.get(key)):
+                return False
+    return True
+
+
+def _valid_groups(rows):
+    if not isinstance(rows, list) or not rows:
+        return False
+    previous = ''
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() != {'group', 'count', 'sum', 'mean'}:
+            return False
+        label, count = row['group'], row['count']
+        if (not isinstance(label, str) or label <= previous or label != label.strip()
+                or not label.isprintable()):
+            return False
+        previous = label
+        if type(count) is not int or not 0 < count <= _MAX_INPUT:
+            return False
+        # _read already rejects non-finite JSON. table.group emits floats in label order.
+        if type(row['sum']) is not float or type(row['mean']) is not float or row['sum'] / count != row['mean']:
+            return False
+    return True
+
+
+def _group_outputs(graph):
+    nodes = {node['id']: node for node in graph['nodes']}
+    outputs = graph['outputs']
+    expected = {'groups': ('table.group', 'groups'), 'chart': ('chart.bar', 'svg'),
+                'report': ('report.summary', 'report')}
+    if outputs.keys() != expected.keys():
+        return False
+    for name, (operator, port) in expected.items():
+        owner, output = outputs[name].split('.')
+        node = nodes[owner]
+        if node['operator']['name'] != operator or output != port:
+            return False
+        if name != 'groups' and node['inputs']['groups'] != outputs['groups']:
+            return False
+    return True
+
+
 class Workspace:
     def __init__(self, data: Path, account: dict):
         # Bind the verified account incarnation, not a user-controlled path or a reusable name.
@@ -228,6 +289,9 @@ class Workspace:
         return record
 
     def result(self, capsule, run):
+        return self._record(capsule, run)[1]
+
+    def _record(self, capsule, run):
         graph, _, operators = self._verified(capsule)
         obj = _read(self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json'))
         record = obj.get('record')
@@ -240,7 +304,27 @@ class Workspace:
             interpreter.verify_record(record, graph, operators)
         except ValueError as exc:
             raise AnalysisError('integrity_error', 'Run record does not match the verified plan') from exc
-        return self._outcome(record)
+        return graph, self._outcome(record)
+
+    def export(self, capsule, run):
+        """Return exact UTF-8 artifacts, never client-selected server paths."""
+        graph, record = self._record(capsule, run)
+        result = record['result']
+        if not _group_outputs(graph):
+            raise AnalysisError('unsupported_export', 'Expected table, chart and report from the same grouping')
+        if not _valid_groups(result['groups']) or not _static_chart(result['chart']) or not result['report'].strip():
+            raise AnalysisError('integrity_error', 'Invalid grouped table, static chart or report')
+        files = {}
+        for name, media, content in (
+            ('groups.json', 'application/json', _encode(result['groups']).decode('utf-8')),
+            ('chart.svg', 'image/svg+xml', result['chart']),
+            ('report.txt', 'text/plain', result['report']),
+        ):
+            data = content.encode('utf-8')
+            files[name] = {'media_type': media, 'content': content, 'bytes': len(data),
+                           'sha256': hashlib.sha256(data).hexdigest()}
+        return {**{key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status', 'result_sha256')},
+                'files': files}
 
     def list(self):
         graphs, capsules = [], []

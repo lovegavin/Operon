@@ -169,3 +169,50 @@ def test_workspace_rejects_rehashed_but_inconsistent_result(tmp_path):
     with pytest.raises(analysis.AnalysisError) as error:
         workspace.result(capsule, run)
     assert error.value.code == "integrity_error"
+
+
+@pytest.mark.parametrize("change", [
+    lambda result: result["groups"][0].update(mean=0.0),
+    lambda result: result["groups"][1].update(count=True),
+    lambda result: result["groups"][0].update(group=" "),
+    lambda result: result["groups"].reverse(),
+    lambda result: result["groups"].append(result["groups"][-1]),
+    lambda result: result.update(groups=[None]),
+    lambda result: result.update(report=" "),
+    lambda result: result.update(chart="not an SVG"),
+    lambda result: result.update(chart='<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>'),
+    lambda result: result.update(chart='<svg xmlns="http://www.w3.org/2000/svg" fill="url(#x)"/>'),
+])
+def test_export_rejects_invalid_files_even_with_consistent_digests(sample, tmp_path, change):
+    (graph, inputs, operators), record = deepcopy(sample)
+    workspace = analysis.Workspace(tmp_path, {"username": "reader", "created_at": "fixture"})
+    capsule, run = record["capsule_id"], record["run_id"]
+    directory = workspace.capsules / capsule
+    analysis._publish(directory / "plan.json", frozen.freeze(graph, inputs, operators))
+    change(record["result"])
+    for name, ref in graph["outputs"].items():
+        owner, port = ref.split(".")
+        step = next(step for step in record["steps"] if step["id"] == owner)
+        step["outputs"][port] = record["result"][name]
+        step["outputs_sha256"] = analysis._digest(step["outputs"])
+    record["result_sha256"] = analysis._digest(record["result"])
+    analysis._publish(directory / "runs" / (run + ".json"), {"record": record, "sha256": analysis._digest(record)})
+    assert workspace.result(capsule, run) == record
+    with pytest.raises(analysis.AnalysisError) as error:
+        workspace.export(capsule, run)
+    assert error.value.code == "integrity_error"
+
+
+def test_export_rejects_mixed_group_sources(tmp_path):
+    workspace = analysis.Workspace(tmp_path, {"username": "reader", "created_at": "fixture"})
+    example = analysis.discover()["example"]
+    graph = example["graph"]
+    graph["nodes"].append({**graph["nodes"][0], "id": "second"})
+    graph["nodes"][1]["inputs"]["groups"] = "second.groups"
+    revision = workspace.save(json.dumps(graph))["revision"]
+    capsule = workspace.build(revision, json.dumps(example["inputs"]))["capsule_id"]
+    run = workspace.run(capsule)["run_id"]
+    assert workspace.result(capsule, run)["status"] == "succeeded"
+    with pytest.raises(analysis.AnalysisError) as error:
+        workspace.export(capsule, run)
+    assert error.value.code == "unsupported_export"

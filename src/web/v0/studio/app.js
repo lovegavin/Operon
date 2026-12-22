@@ -4276,11 +4276,23 @@ const analysisPage = (() => {
     return text;
   }
 
-  function showResult(record, capsule, run) {
-    const {groups, report, chart} = record.result || {};
-    if (record.status !== "succeeded" || record.capsule_id !== capsule || !record.run_id ||
-        (run && record.run_id !== run) || !Array.isArray(groups) || !groups.length ||
-        typeof report !== "string" || typeof chart !== "string") {
+  async function showResult(capsule, run, epoch, executed = null) {
+    if (executed) {
+      if (executed.status !== "succeeded" || executed.capsule_id !== capsule || !run) {
+        throw new Error("Invalid run identity");
+      }
+      // Keep the ID available for lookup even if the export request fails.
+      field("run-id").value = run;
+    }
+    const record = await request("export", {capsule, run});
+    if (epoch !== state.sessionEpoch) return;
+    const table = record.files?.["groups.json"]?.content;
+    const chart = record.files?.["chart.svg"]?.content;
+    const report = record.files?.["report.txt"]?.content;
+    const groups = typeof table === "string" && JSON.parse(table);
+    if (record.status !== "succeeded" || record.capsule_id !== capsule || record.run_id !== run ||
+        (executed && (record.result_sha256 !== executed.result_sha256 || record.revision !== executed.revision)) ||
+        !Array.isArray(groups) || !groups.length || typeof report !== "string" || typeof chart !== "string") {
       throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
     }
     const svg = staticChart(chart);
@@ -4289,7 +4301,7 @@ const analysisPage = (() => {
       for (const key of ["group", "count", "sum", "mean"]) tr.insertCell().textContent = row[key];
     }
     field("report").textContent = report;
-    for (const [name, content, type] of [["groups", pretty(groups), "application/json"],
+    for (const [name, content, type] of [["groups", table, "application/json"],
       ["report", report, "text/plain"], ["chart", svg, "image/svg+xml"]]) {
       field(`download-${name}`).href = URL.createObjectURL(new Blob([content], {type: `${type};charset=utf-8`}));
     }
@@ -4332,7 +4344,7 @@ const analysisPage = (() => {
         const record = await request("group", {csv: field("csv").value, group: value("group"), value: value("value")});
         if (epoch !== state.sessionEpoch) return;
         selectGroupRun(record);
-        showResult(record, record.capsule_id, "");
+        await showResult(record.capsule_id, record.run_id, epoch, record);
       } else if (action === "build") {
         selectCapsule("");
         const data = await request("build", {revision, inputs: JSON.stringify({csv: field("csv").value})});
@@ -4343,10 +4355,11 @@ const analysisPage = (() => {
       } else if (action === "run" || action === "result") {
         clearResult();
         if (action === "run") field("run-id").value = "";
-        const record = await request(action, action === "run" ? {capsule} : {capsule, run});
+        const record = action === "run" ? await request("run", {capsule}) : null;
         if (epoch !== state.sessionEpoch) return;
-        showResult(record, capsule, action === "result" ? run : "");
+        await showResult(capsule, record ? record.run_id : run, epoch, record);
       }
+      if (epoch !== state.sessionEpoch) return;
       if (action === "load") {
         notice = example ? null : ["本根缺少分组算子，仍可查询已打包的运行记录。",
           "Grouping operators unavailable. Existing capsule results can still be queried."];

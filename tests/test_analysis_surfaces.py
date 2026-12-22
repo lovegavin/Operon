@@ -138,6 +138,8 @@ def test_agent_cannot_list_or_use_another_agents_analysis(analysts):
     bob.cli("build", revision=revision, inputs=inputs, error="not_found")
     bob.mcp("run", capsule=capsule, error="not_found")
     bob.http("result", capsule=capsule, run=run, error="not_found")
+    for read in (bob.http, bob.cli, bob.mcp):
+        read("export", capsule=capsule, run=run, error="not_found")
     index = bob.mcp("list")
     assert index["graphs"] == [] and index["capsules"] == []
     assert alice.cli("list")["capsules"][0]["runs"] == [run]
@@ -159,6 +161,8 @@ def test_invalid_graph_and_failed_runs_remain_errors_across_surfaces(analysts):
     for read in (alice.cli, alice.mcp):
         error = read("result", capsule=capsule, run=run, error="step_failed")
         assert error["details"] == failure
+    for read in (alice.cli, alice.http, alice.mcp):
+        read("export", capsule=capsule, run=run, error="step_failed")
     index = alice.http("list")
     assert [row["revision"] for row in index["graphs"]] == [revision]
     assert index["capsules"][0]["runs"] == [run]

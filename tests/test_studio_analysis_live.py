@@ -1,5 +1,7 @@
 """Exercise docs/protocol/graph.md and capsule-run.md across live Studio and CLI."""
 
+import asyncio
+import hashlib
 import json
 import os
 import queue
@@ -12,10 +14,13 @@ import time
 from pathlib import Path
 from xml.etree import ElementTree
 
+import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from operon.accounts import Accounts
 from src.web.v0 import create_app
@@ -73,7 +78,7 @@ def live_studio(tmp_path, monkeypatch, request):
                                    f'--user-data-dir={tmp_path / "chrome"}', url],
                                   env={**os.environ, 'HOME': str(tmp_path)}) as browser:
                 try:
-                    yield observations, resume
+                    yield observations, resume, accounts, url.removesuffix("/_driver")
                 finally:
                     browser.terminate()
         finally:
@@ -84,7 +89,7 @@ def live_studio(tmp_path, monkeypatch, request):
 
 @pytest.mark.parametrize('live_studio', ['await handoff()'], indirect=True, ids=['cli'])
 def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path):
-    observations, resume = live_studio
+    observations, resume, _, _ = live_studio
 
     def cli(*args, stdin=None):
         process = subprocess.run([sys.executable, '-m', 'operon.entry', '--root', str(tmp_path), '--json', *args],
@@ -111,8 +116,9 @@ def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path):
 
 @pytest.mark.parametrize('live_studio', ['await roundTrip()'], indirect=True, ids=['ui'])
 def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
-    observations, resume = live_studio
-    assert observations.get(timeout=60) == {'downloading': True}
+    observations, resume, accounts, url = live_studio
+    download = observations.get(timeout=60)
+    assert download == {'downloading': True}, download
     files = tmp_path / 'Downloads'
     deadline = time.monotonic() + 10
     for name in ('groups.json', 'chart.svg', 'report.txt'):
@@ -129,6 +135,7 @@ def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
     ]
     assert (files / 'report.txt').read_bytes() == observed['report'].encode()
     assert (files / 'chart.svg').read_bytes() == observed['chart'].encode()
+    verify_exports(tmp_path, accounts, url, observed)
     labels = set(ElementTree.fromstring(observed['chart']).itertext())
     assert {'华东: 6', '华西: -3'} <= labels
     assert '共 2 组，3 个有效值' in observed['report']
@@ -136,9 +143,56 @@ def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
     assert '"华西"：有效值 1 个，合计 -3，均值 -3' in observed['report']
 
 
+def verify_exports(root, accounts, url, observed):
+    ids = {'capsule': observed['capsule'], 'run': observed['run']}
+    with httpx.Client(base_url=url, trust_env=False, timeout=15) as client:
+        login = client.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
+        login.raise_for_status()
+        client.headers['Authorization'] = 'Bearer ' + login.json()['token']
+
+        def api(verb, args):
+            reply = client.post('/api/execute', json={'command': 'analysis.' + verb, 'args': args})
+            reply.raise_for_status()
+            assert reply.json()['ok']
+            return reply.json()['result']
+
+        before = api('list', {})
+        bundle = api('export', ids)
+        assert bundle['run_id'] == ids['run'] and bundle['capsule_id'] == ids['capsule']
+        assert bundle['status'] == 'succeeded'
+        assert set(bundle['files']) == {'groups.json', 'chart.svg', 'report.txt'}
+        for name, item in bundle['files'].items():
+            data = (root / 'Downloads' / name).read_bytes()
+            assert data == item['content'].encode('utf-8')
+            assert item['bytes'] == len(data) and item['sha256'] == hashlib.sha256(data).hexdigest()
+
+        base = ['-B', '-m', 'operon.entry', '--root', str(root)]
+        def cli(*args, stdin=''):
+            proc = subprocess.run([sys.executable, *base, '--json', *args], input=stdin,
+                                  encoding='utf-8', capture_output=True, timeout=20, check=True)
+            return json.loads(proc.stdout)
+
+        assert cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')['logged_in']
+        assert cli('analysis', 'export', '--capsule', ids['capsule'], '--run', ids['run']) == bundle
+
+        async def via_stdio():
+            key = accounts.issue_mcp_key('alice', scope='analysis.export')['key']
+            config = StdioServerParameters(command=sys.executable, args=[*base, 'mcp', 'serve'],
+                                           env={'OPERON_MCP_TOKEN': key})
+            async with stdio_client(config) as streams:
+                async with ClientSession(*streams) as session:
+                    await session.initialize()
+                    assert [tool.name for tool in (await session.list_tools()).tools] == ['analysis__export']
+                    reply = await session.call_tool('analysis__export', ids)
+                    assert not reply.isError and json.loads(reply.content[0].text) == bundle
+
+        asyncio.run(asyncio.wait_for(via_stdio(), timeout=30))
+        assert api('list', {}) == before
+
+
 @pytest.mark.parametrize('live_studio', ['await quick()'], indirect=True, ids=['quick'])
 def test_one_click_group_and_recover(live_studio):
-    observations, _ = live_studio
+    observations, _, _, _ = live_studio
     observed = observations.get(timeout=45)
     assert 'error' not in observed, observed
     assert observed['rows'] == [['甲', '2', '8', '4']]

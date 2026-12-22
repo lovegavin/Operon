@@ -28,7 +28,8 @@ def test_csv_analysis_in_browser(tmp_path):
     built = workspace.build(saved['revision'], json.dumps({'csv': csv}))
     record = workspace.run(built['capsule_id'])
     fixtures = {'discover': catalog, 'save': saved, 'show': saved, 'build': built,
-                'run': record, 'result': record, 'list': workspace.list(), 'csv': csv}
+                'run': record, 'export': workspace.export(record['capsule_id'], record['run_id']),
+                'list': workspace.list(), 'csv': csv}
     for asset in ('app.js', 'style.css'):
         shutil.copyfile(STUDIO / asset, tmp_path / asset)
     page = tmp_path / 'index.html'
@@ -57,7 +58,7 @@ window.fetch = async (url, options) => {
     const action = body.command.split('.')[1];
     calls.push({url, action, args:body.args});
     if (failure && action === 'run') return {ok:true, json:async () => ({ok:false, error:failure})};
-    if (stall && action === 'result') await stall;
+    if (stall && action === 'export') await stall;
     result = records[action];
   }
   return {ok:true, json:async () => structuredClone({ok:true, result})};
@@ -115,16 +116,20 @@ async function verifyAnalysis() {
   check(fieldA('result').hidden && !fieldA('download-chart').hasAttribute('href') && fieldA('run').disabled, 'invalidate');
   inputA('capsule', capsule); inputA('run-id', run);
   fieldA('lookup').click(); await settled();
-  check(last('result').capsule === capsule && last('result').run === run && !fieldA('result').hidden, 'lookup');
+  check(last('export').capsule === capsule && last('export').run === run && !fieldA('result').hidden, 'lookup');
   const current = records.show.graph;
   records.show.graph = {...current, outputs:{different:'summary.report'}};
   fieldA('open').click(); await settled();
   check(fieldA('status').textContent.includes('Only CSV') && fieldA('value').value === 'cost', 'unrelated graph');
   records.show.graph = current;
-  records.result.result.chart = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</scr' + 'ipt></svg>';
+  records.export.run_id = 'different';
+  fieldA('lookup').click(); await settled();
+  check(fieldA('result').hidden && !fieldA('download-chart').hasAttribute('href'), 'mismatched export');
+  records.export.run_id = run;
+  records.export.files['chart.svg'].content = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</scr' + 'ipt></svg>';
   fieldA('lookup').click(); await settled();
   check(fieldA('result').hidden && !fieldA('download-chart').hasAttribute('href'), 'unsafe SVG');
-  records.result.result.chart = records.run.result.chart;
+  records.export.files['chart.svg'].content = records.run.result.chart;
   failure = {message:'invalid number', detail:{run_id:'failed-run', capsule_id:capsule}};
   fieldA('run').click(); await settled();
   check(fieldA('run-id').value === 'failed-run' && fieldA('result').hidden &&

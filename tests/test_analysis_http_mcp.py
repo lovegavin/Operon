@@ -88,7 +88,7 @@ def test_published_config_to_live_analysis_and_reconnect(gateway):
         async with connect(config) as (session, call):
             names = {tool.name for tool in (await session.list_tools()).tools}
             assert "account__create" not in names
-            assert {"analysis__" + verb for verb in "discover group save show build run list result".split()} <= names
+            assert {"analysis__" + verb for verb in "discover group save show build run list result export".split()} <= names
             graph = (await call("discover"))["example"]["graph"]
             node = next(n for n in graph["nodes"] if n["operator"]["name"] == "table.group")
             node["params"] = {"group": "地区", "value": "净额"}
@@ -103,6 +103,11 @@ def test_published_config_to_live_analysis_and_reconnect(gateway):
             ]
         async with connect(config) as (_, call):
             assert await call("result", capsule=capsule, run=record["run_id"]) == record
+            bundle = await call("export", capsule=capsule, run=record["run_id"])
+            assert bundle["result_sha256"] == record["result_sha256"]
+            assert json.loads(bundle["files"]["groups.json"]["content"]) == record["result"]["groups"]
+            assert bundle["files"]["chart.svg"]["content"] == record["result"]["chart"]
+            assert bundle["files"]["report.txt"]["content"] == record["result"]["report"]
             assert (await call("list"))["capsules"][0]["runs"] == [record["run_id"]]
             quick = await call("group", csv=raw["csv"], group="地区", value="净额")
             assert quick["capsule_id"] == capsule and quick["revision"] == saved["revision"]

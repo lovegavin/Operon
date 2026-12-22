@@ -178,6 +178,35 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.export",
+      "kind": "query",
+      "description": "Retrieve groups.json, chart.svg and report.txt from a verified successful grouped run. Returns UTF-8 content, byte length and SHA-256 per file, not paths. No writes or reruns.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.run or analysis.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.list",
       "kind": "query",
       "description": "List this account’s saved analysis revisions, capsules and run IDs, without input data.",

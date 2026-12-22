@@ -499,6 +499,7 @@ COMMAND_TREE = """Operon root commands:
   analysis build --revision REVISION --inputs JSON
   analysis run --capsule ID
   analysis result --capsule ID --run ID
+  analysis export --capsule ID --run ID
   analysis list
   account bootstrap [--user USER] [--token-file FILE]
   account bootstrap-token [--token-file FILE]
@@ -1098,6 +1099,7 @@ _ANALYSIS_ARGS = {
     "build": ("revision", "inputs"),
     "run": ("capsule",),
     "result": ("capsule", "run"),
+    "export": ("capsule", "run"),
     "list": (),
 }
 
