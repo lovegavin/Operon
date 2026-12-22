@@ -4077,8 +4077,7 @@ class RootApp:
         if not isinstance(password, str) or not password:
             raise CLIError("bad_request", "auth.login needs a password", EXIT_USAGE)
         try:
-            self.accounts.verify_password(account.strip(), password)
-            result = self.accounts.issue_remote_session(account.strip())
+            result = self.accounts.login_remote(account.strip(), password)
         except AccountsError as error:
             raise CLIError(error.code, str(error), EXIT_AUTH) from None
         return {

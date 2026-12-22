@@ -255,6 +255,13 @@ def _clean_scope(scope):
     return ",".join(cleaned)
 
 
+def _peer_generation(account):
+    value = account.get("peer_generation")
+    if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value):
+        return value
+    return None
+
+
 def _clean_username(username):
     if not isinstance(username, str):
         raise AccountsError("username_invalid", "username must be a string")
@@ -790,6 +797,7 @@ class Accounts:
     def _new_account(self, username, role, password, now, recovery_sha256=None):
         return {
             "username": username,
+            "peer_generation": secrets.token_hex(16),
             "role": role,
             "status": "active",
             "created_at": _iso(now),
@@ -880,6 +888,7 @@ class Accounts:
         if _normalise_role(account.get("role")) == "owner":
             raise AccountsError("owner_immutable", "the owner account cannot be disabled")
         account["status"] = "disabled"
+        account["peer_generation"] = secrets.token_hex(16)
         self._save_accounts(document)
         self._revoke_sessions(username)
         self._revoke_mcp_keys(username)
@@ -931,6 +940,7 @@ class Accounts:
         now = self._now()
         password = generate_password()
         account["password"] = _password_record(password, _iso(now))
+        account["peer_generation"] = secrets.token_hex(16)
         account["failures"] = {}
         account["locked_until"] = None
         self._save_accounts(document)
@@ -964,6 +974,7 @@ class Accounts:
         password = _clean_primary_password(new)
         now = self._now()
         account["password"] = _password_record(password, _iso(now))
+        account["peer_generation"] = secrets.token_hex(16)
         account["failures"] = {}
         account["locked_until"] = None
         self._save_accounts(document)
@@ -1028,6 +1039,7 @@ class Accounts:
             raise AccountsError("invalid_credentials", "invalid username or recovery secret")
         password = _clean_primary_password(new_password)
         account["password"] = _password_record(password, _iso(now))
+        account["peer_generation"] = secrets.token_hex(16)
         account["failures"] = {}
         account["locked_until"] = None
         self._save_accounts(document)
@@ -1058,6 +1070,13 @@ class Accounts:
 
     def login(self, username, password, source, channel):
         """Verify a password and return a signed session token."""
+        return self._login(username, password, source, channel, remote=False)
+
+    def login_remote(self, username, password):
+        """Authenticate a peer without also creating a local session."""
+        return self._login(username, password, "remote", "remote", remote=True)
+
+    def _login(self, username, password, source, channel, *, remote):
         username = _clean_username(username)
         source = str(source) if source is not None else "unknown"
         channel = str(channel) if channel is not None else "unknown"
@@ -1079,13 +1098,28 @@ class Accounts:
                 "account is locked",
                 {"locked_until": _iso(until), "retry_after": int((until - now).total_seconds())},
             )
-        changed = self._expire_lock(account, now)
-        if _verify_password_record(account.get("password"), password):
+        verified = _verify_password_record(account.get("password"), password)
+        # Recheck after the slow password verification, before issuing a session.
+        document = self._load_accounts()
+        current = document["accounts"].get(username)
+        if current != account:
+            self._login_failure(username, source, channel, "account_changed")
+            raise AccountsError("invalid_credentials", "account changed during sign-in")
+        account = current
+        self._expire_lock(account, now)
+        if verified:
             account["failures"] = {}
             account["locked_until"] = None
+            if remote and not _peer_generation(account):
+                account["peer_generation"] = secrets.token_hex(16)
             self._save_accounts(document)
-            issued = self._issue_session(account, source, channel, now)
+            if remote:
+                issued = self._issue_remote_session(account, None)
+            else:
+                issued = self._issue_session(account, source, channel, now)
             self._audit("login-success", account=username, details={"source": source, "channel": channel})
+            if remote:
+                return issued
             return {
                 "token": issued["token"],
                 "account": self._public(account),
@@ -1463,9 +1497,12 @@ class Accounts:
         document["schema"] = REMOTE_SESSION_SCHEMA
         _write_json(self.remote_sessions_path, document)
 
-    def issue_remote_session(self, username, days=None):
-        """Mint a revocable session token a peer root uses against this root."""
+    def peer_generation(self, username, *, initialize=False):
+        """Identify this active account, not a username or a creation timestamp."""
+        account = self._peer_account(username, initialize=initialize)
+        return _peer_generation(account)
 
+    def _peer_account(self, username, *, initialize=False):
         username = _clean_username(username)
         document = self._load_accounts()
         account = document["accounts"].get(username)
@@ -1473,6 +1510,17 @@ class Accounts:
             raise AccountsError("account_unknown", "account does not exist")
         if account.get("status") != "active":
             raise AccountsError("account_disabled", "account is disabled")
+        if initialize and not _peer_generation(account):
+            account["peer_generation"] = secrets.token_hex(16)
+            self._save_accounts(document)
+        return account
+
+    def issue_remote_session(self, username, days=None):
+        """Mint a revocable session token a peer root uses against this root."""
+        return self._issue_remote_session(self._peer_account(username, initialize=True), days)
+
+    def _issue_remote_session(self, account, days):
+        username = account["username"]
         try:
             days = int(days if days is not None else REMOTE_SESSION_DAYS)
         except (TypeError, ValueError):
@@ -1485,6 +1533,7 @@ class Accounts:
         store = self._load_remote_sessions()
         store["sessions"][token] = {
             "sub": username,
+            "peer_generation": account["peer_generation"],
             "role": account.get("role"),
             "created_at": _iso(now),
             "expires_at": _iso(expires),
@@ -1512,14 +1561,20 @@ class Accounts:
             raise AccountsError("remote_session_revoked", "remote session was revoked")
         try:
             expires = datetime.fromisoformat(str(record.get("expires_at")))
+            if expires.tzinfo is None:
+                raise ValueError
         except ValueError:
             raise AccountsError("state_corrupt", "remote session expiry is invalid") from None
         if expires <= self._now():
             raise AccountsError("remote_session_expired", "remote session expired")
         account = self._load_accounts()["accounts"].get(str(record.get("sub")))
-        if account is None or account.get("status") != "active":
-            raise AccountsError("remote_session_invalid", "remote session account is gone")
-        return dict(record)
+        if (
+            not account or account.get("status") != "active"
+            or not _peer_generation(account)
+            or record.get("peer_generation") != account["peer_generation"]
+        ):
+            raise AccountsError("remote_session_invalid", "remote session account is gone or changed")
+        return {key: value for key, value in record.items() if key != "peer_generation"}
 
     def revoke_remote_session(self, token):
         store = self._load_remote_sessions()

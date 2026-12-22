@@ -57,7 +57,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import root_state, tree_registry
-from .paths import data_dir
+from .accounts import Accounts, AccountsError
+from .paths import data_dir, secrets_dir
 
 SCHEMA = "operon-root-remotes/1"
 CHANNELS = ("ssh", "loopback", "https", "vpn")
@@ -357,7 +358,9 @@ def _normalize_actor_sessions(profile):
             active = str(entry.get("account") or "").strip()
             if active not in accounts:
                 active = ""
-            sessions[actor] = {"account": active, "accounts": accounts}
+            generation = entry.get("peer_generation")
+            if isinstance(generation, str) and generation:
+                sessions[actor] = {"peer_generation": generation, "account": active, "accounts": accounts}
     profile["actor_sessions"] = sessions
     return profile
 
@@ -380,10 +383,7 @@ class RemoteAdapter:
         if actor is None:
             view.pop("actor_sessions", None)
             return view
-        sessions = profile.get("actor_sessions")
-        entry = sessions.get(actor) if isinstance(sessions, dict) and actor else None
-        if not isinstance(entry, dict):
-            entry = {}
+        entry = self._actor_bucket(profile)
         accounts = dict(entry.get("accounts") or {})
         active = str(entry.get("account") or "")
         if active not in accounts:
@@ -404,24 +404,31 @@ class RemoteAdapter:
             )
         return self._read(path)
 
-    def _actor_bucket(self, profile):
-        actor = getattr(self, "actor", None)
-        if actor is None:
-            return None
-        if not isinstance(actor, str) or not actor:
-            raise RemoteError(
-                "remote_login_required",
-                "sign in to this root before saving a remote session",
-                exit_code=EXIT_AUTH,
-            )
-        sessions = dict(profile.get("actor_sessions") or {})
-        entry = sessions.get(actor)
-        entry = dict(entry) if isinstance(entry, dict) else {}
-        accounts = dict(entry.get("accounts") or {})
-        entry["accounts"] = accounts
-        entry["account"] = str(entry.get("account") or "")
-        sessions[actor] = entry
-        profile["actor_sessions"] = sessions
+    def _actor_bucket(self, profile, *, for_login=False):
+        actor = self.actor
+        try:
+            generation = None
+            if actor:
+                accounts = Accounts(self.data_root, secrets_dir(self.root))
+                generation = accounts.peer_generation(actor, initialize=for_login)
+        except AccountsError as error:
+            if error.code not in ("account_unknown", "account_disabled", "username_invalid"):
+                raise RemoteError(error.code, str(error), exit_code=EXIT_STATE) from error
+            generation = None
+        if not generation:
+            if for_login:
+                raise RemoteError(
+                    "remote_login_required", "sign in to this root before saving a remote session",
+                    exit_code=EXIT_AUTH,
+                )
+            return {}
+        entry = profile["actor_sessions"].get(actor)
+        if entry and entry.get("peer_generation") == generation:
+            return entry
+        if not for_login:
+            return {}
+        entry = {"peer_generation": generation, "accounts": {}, "account": ""}
+        profile["actor_sessions"][actor] = entry
         return entry
 
     # -- local identity ------------------------------------------------
@@ -613,6 +620,8 @@ class RemoteAdapter:
                 "remote %r has no account; supply a username" % name,
                 exit_code=EXIT_USAGE,
             )
+        actor = self.actor
+        bucket = self._actor_bucket(profile, for_login=True) if actor is not None else None
         self._verify_destination(profile)
         result = self.execute(
             profile,
@@ -629,7 +638,6 @@ class RemoteAdapter:
             "session_token": token,
             "expires_at": expires,
         }
-        actor = getattr(self, "actor", None)
         if actor is None:
             accounts = dict(profile.get("accounts") or {})
             accounts[signed_in] = saved
@@ -639,7 +647,8 @@ class RemoteAdapter:
             profile["session_expires_at"] = expires
             visible_accounts = sorted(accounts)
         else:
-            bucket = self._actor_bucket(profile)
+            if self.actor != actor or self._actor_bucket(profile) is not bucket:
+                raise RemoteError("remote_login_required", "local account changed during login", exit_code=EXIT_AUTH)
             bucket["accounts"][signed_in] = saved
             bucket["account"] = signed_in
             visible_accounts = sorted(bucket["accounts"])
@@ -660,8 +669,8 @@ class RemoteAdapter:
         if actor is None:
             accounts = profile.get("accounts") or {}
         else:
-            entry = (profile.get("actor_sessions") or {}).get(actor) or {}
-            accounts = entry.get("accounts") or {}
+            bucket = self._actor_bucket(profile)
+            accounts = bucket.get("accounts") or {}
         if account not in accounts:
             raise RemoteError(
                 "remote_account_not_signed_in",
@@ -674,7 +683,6 @@ class RemoteAdapter:
             profile["session_token"] = entry.get("session_token") or ""
             profile["session_expires_at"] = entry.get("expires_at") or ""
         else:
-            bucket = self._actor_bucket(profile)
             bucket["account"] = account
         self._write(profile)
         return {
