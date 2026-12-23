@@ -15,6 +15,7 @@ import copy
 import errno
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -23,6 +24,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
+
+from .authorization import is_admin
 
 RECEIPT_SCHEMA = "receipt/1"
 RECEIPT_VERSION = "receipt/1"
@@ -162,6 +166,69 @@ def _normalise_executor(executor):
 
 
 _capture = ContextVar("operon_receipt_capture", default=None)
+
+
+def is_receipt_result(command, document):
+    """A failed operation can itself be the result of a successful history read."""
+    return (command in ("receipt.show", "receipt.wait") and isinstance(document, dict)
+            and bool(document.get("receipt_id")) and bool(document.get("state")))
+
+
+def owner_account(document: dict[str, Any]) -> str | None:
+    """Logical receipt owner; legacy receipts fall back to their executor.
+
+    Delegated receipts name the initiating/requester account separately from the
+    executor root/account that performed the work.  Older receipts predate that
+    metadata and keep their established executor-owned behaviour.
+    """
+    for key in ("owner", "requester", "initiator"):
+        if key not in document:
+            continue
+        value = document.get(key)
+        if isinstance(value, dict):
+            account = value.get("account") or value.get("username") or value.get("name")
+        elif isinstance(value, str):
+            account = value
+        else:
+            account = None
+        return account if isinstance(account, str) and account else None
+    executor = document.get("executor")
+    if isinstance(executor, dict):
+        account = executor.get("account") or executor.get("username") or executor.get("name")
+        if isinstance(account, str) and account:
+            return account
+    return None
+
+
+class HistoryAccess:
+    """Match local receipts, mailbox entries and their live task views to one login."""
+
+    def __init__(self, accounts, account):
+        self.username = account["username"]
+        self.created_at = account.get("created_at")
+        self.admin = is_admin(account)
+        self.allow_unbound = not self.admin and not accounts.name_reused(self.username)
+
+    def _owns(self, username, record):
+        if self.admin:
+            return True
+        if not username or username != self.username:
+            return False
+        # Old records identify the account only by name. After deletion that
+        # name no longer suffices, even if the record's wall clock looks newer.
+        if "account_created_at" not in record:
+            return self.allow_unbound
+        return bool(self.created_at) and record["account_created_at"] == self.created_at
+
+    def receipt(self, document):
+        return self._owns(owner_account(document), document)
+
+    def task(self, document):
+        return self._owns(document.get("account"), document)
+
+    def envelope(self, document):
+        actor = document.get("actor")
+        return isinstance(actor, dict) and self._owns(actor.get("account"), document)
 
 
 class ReceiptStore:
@@ -446,27 +513,30 @@ class ReceiptStore:
                 return self._read_json(path)
         return None
 
-    def wait(self, receipt_id=None, plan_id=None, timeout=60.0, interval=0.25):
+    def wait(self, receipt_id=None, plan_id=None, timeout=60.0, interval=0.25, *, visible=None):
         if receipt_id is None and plan_id is None:
             raise ReceiptError("invalid_request", "receipt wait needs receipt_id or plan_id")
         if receipt_id is not None:
             if not _ID_PATTERN.fullmatch(str(receipt_id)):
                 raise ReceiptError("invalid_receipt_id", "invalid receipt id: %r" % (receipt_id,))
-        if timeout is None or timeout < 0:
+        if timeout is None or not math.isfinite(timeout) or timeout < 0:
             raise ReceiptError("invalid_timeout", "timeout must be >= 0")
         interval = max(0.05, min(float(interval), 5.0))
         deadline = time.monotonic() + float(timeout)
         while True:
             if receipt_id is not None:
                 document = self.get(receipt_id)
+                if document is not None and visible is not None and not visible(document):
+                    document = None
             else:
-                matches = [item for item in self.list() if item.get("plan_id") == plan_id]
-                document = matches[-1] if matches else None
+                document = next((item for item in reversed(self.list())
+                                 if item.get("plan_id") == plan_id and (visible is None or visible(item))), None)
             if document is not None:
                 return document
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 return None
-            time.sleep(interval)
+            time.sleep(min(interval, remaining))
 
     def view(self, document):
         """Return ``document`` with ``receipt/1`` aliases filled in.

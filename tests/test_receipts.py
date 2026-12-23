@@ -255,6 +255,9 @@ def test_receipt_wait_finds_mailbox_receipt(tmp_path):
     assert claimed == envelope
     mailbox.finish(MODULE, VERSION, claimed, detail={"exit_code": 0})
 
+    denied = invoke(root, ["--json", "receipt", "wait", "plan-wait", "--timeout", "0"])
+    assert denied.code != 0 and "not_logged_in" in denied.err
+    assert login(root, bootstrap(root)).code == 0
     waited = invoke(
         root, ["--json", "receipt", "wait", "plan-wait", "--timeout", "1"]
     )

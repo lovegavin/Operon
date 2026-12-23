@@ -353,6 +353,7 @@ class Mailbox:
                 _canonical_bytes(origin_extra)
         except (TypeError, ValueError) as exc:
             raise MailboxError("invalid_origin", str(exc)) from exc
+        account_created_at = actor.get("account_created_at") if isinstance(actor, dict) else None
         actor = _check_actor(actor)
 
         with self._lock:
@@ -375,6 +376,8 @@ class Mailbox:
                 "payload": copy.deepcopy(payload),
                 "payload_sha256": digest,
             }
+            if account_created_at:
+                envelope["account_created_at"] = account_created_at
             inbox = self._ensure_dir(self._state_dir(module, version, "inbox"))
             entry = inbox / self._entry_name(stamp, plan_id)
             self._write_json(entry, envelope)
@@ -534,6 +537,8 @@ class Mailbox:
             "console_sha256": console_sha256,
             "duration_ms": duration_ms,
         }
+        if "account_created_at" in document:
+            legacy["account_created_at"] = document["account_created_at"]
         return self.receipts_store.write(
             command=plan_type,
             target="local",

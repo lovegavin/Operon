@@ -36,7 +36,7 @@ from .authorization import (
     role_allows,
 )
 from .mailbox import Mailbox, MailboxError
-from .receipts import ReceiptError, ReceiptStore, iso_utc as _receipt_timestamp
+from .receipts import HistoryAccess, ReceiptError, ReceiptStore, iso_utc as _receipt_timestamp
 from .root_remote import RemoteAdapter, RemoteError, public_profile
 from .root_loop import DEFAULT_INTERVAL
 from .data_schema import DataSchemaError, ensure_data_schema
@@ -1317,6 +1317,7 @@ class RootApp:
         except DataSchemaError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error
         self.remote_adapter = RemoteAdapter(self.root, self.data)
+        self._receipt_account = {}
         self.explicit_token = token
         self.ticket = ticket
         self._sync_remote_actor()
@@ -1376,6 +1377,7 @@ class RootApp:
                 "username": account["username"],
                 "role": account["role"],
                 "token": self.explicit_token,
+                "account_created_at": account.get("created_at"),
                 "expires_at": None,
                 "os_user": _os_user(),
             }
@@ -1398,6 +1400,7 @@ class RootApp:
             return None
         document["username"] = account.get("username", document["username"])
         document["role"] = account.get("role", document.get("role"))
+        document["account_created_at"] = account.get("created_at")
         document["expires_at"] = None
         return document
 
@@ -1529,6 +1532,7 @@ class RootApp:
                 EXIT_AUTH,
             )
         _, account = self.require_session()
+        self._receipt_account = account
         if roles is not None and "anonymous" not in roles and not role_allows(account, roles):
             record_denial(
                 self.accounts,
@@ -2534,7 +2538,8 @@ class RootApp:
         ticket = self._command_ticket()
         if ticket:
             self._consume_command_ticket(ticket, "mailbox.put")
-        actor = {"account": account.get("username"), "role": account.get("role")}
+        actor = {"account": account.get("username"), "role": account.get("role"),
+                 "account_created_at": account.get("created_at")}
         try:
             envelope = self.mailbox.submit(
                 module,
@@ -2566,7 +2571,12 @@ class RootApp:
         self.emit(summary, text)
         return EXIT_OK
 
+    def _history_access(self):
+        _, account = self.require_session()
+        return HistoryAccess(self.accounts, account)
+
     def cmd_mailbox_ls(self, args):
+        access = self._history_access()
         try:
             if args.module and args.version:
                 envelopes = self.mailbox.list(args.module, args.version, state=args.state)
@@ -2577,6 +2587,8 @@ class RootApp:
         plans = []
         rows = []
         for envelope in envelopes:
+            if not access.envelope(envelope):
+                continue
             actor = envelope.get("actor") or {}
             plans.append(
                 {
@@ -2608,14 +2620,14 @@ class RootApp:
         return EXIT_OK
 
     # -- receipts -----------------------------------------------------
-    def _receipts(self):
+    def _receipts(self, access):
         try:
-            return self.receipts_store.list()
+            return [entry for entry in self.receipts_store.list() if access.receipt(entry)]
         except ReceiptError as error:
             raise CLIError("receipt_corrupt", str(error), EXIT_TARGET)
 
     def cmd_receipt_ls(self, args):
-        receipts = [self.receipts_store.view(item) for item in self._receipts()]
+        receipts = [self.receipts_store.view(item) for item in self._receipts(self._history_access())]
         if args.plan_id:
             receipts = [item for item in receipts if item.get("plan_id") == args.plan_id]
         rows = [
@@ -2636,18 +2648,15 @@ class RootApp:
         return EXIT_OK
 
     def _find_receipt(self, value):
+        access = self._history_access()
         try:
             receipt = self.receipts_store.get(value)
         except ReceiptError:
             receipt = None
-        if receipt is not None:
+        if receipt is not None and access.receipt(receipt):
             return self.receipts_store.view(receipt)
-        matches = [
-            item
-            for item in (self.receipts_store.view(entry) for entry in self._receipts())
-            if item.get("plan_id") == value
-        ]
-        return matches[-1] if matches else None
+        return next((self.receipts_store.view(item) for item in reversed(self._receipts(access))
+                     if item.get("plan_id") == value), None)
 
     def cmd_receipt_show(self, args):
         receipt = self._find_receipt(args.plan_id)
@@ -2673,12 +2682,17 @@ class RootApp:
         return EXIT_OK
 
     def cmd_receipt_wait(self, args):
+        import math
+
         timeout = args.timeout
-        if timeout is None or timeout < 0:
+        if timeout is None or not math.isfinite(timeout) or timeout < 0:
             raise CLIError("invalid_timeout", "--timeout must be >= 0", EXIT_USAGE)
+        session, account = self.require_session()
+        access = HistoryAccess(self.accounts, account)
         try:
             receipt = self.receipts_store.wait(
                 plan_id=args.plan_id,
+                visible=access.receipt,
                 timeout=timeout,
                 interval=RECEIPT_POLL_SECONDS,
             )
@@ -2690,6 +2704,10 @@ class RootApp:
                 "no receipt for plan %r within %s seconds" % (args.plan_id, timeout),
                 EXIT_TARGET,
             )
+        # A wait can outlast a login or an administrator role.
+        current = self.accounts.verify(session["token"])
+        if not HistoryAccess(self.accounts, current).receipt(receipt):
+            raise CLIError("receipt_unknown", "receipt not found", EXIT_TARGET)
         view = self.receipts_store.view(receipt)
         self.emit(
             view,
@@ -4010,22 +4028,22 @@ class RootApp:
             build = str(__version__)
         except Exception:
             build = ""
-        try:
-            account = self.session_username() or ""
-        except Exception:
-            account = ""
+        account = self._receipt_account.get("username") or ""
         target, remote = "local", {}
         if command_id.startswith("workspace."):
             target = self._workspace_target
             account = self._workspace_actor
             if state == "succeeded":
                 remote = self._workspace_receipt
+        extra = {"workspace": remote} if remote else {}
+        if account == self._receipt_account.get("username") and self._receipt_account.get("created_at"):
+            extra["account_created_at"] = self._receipt_account["created_at"]
         try:
             self.receipts_store.write(
                 command=command_id,
                 target=target,
                 run_id=remote.get("run_id"),
-                extra={"workspace": remote} if remote else None,
+                extra=extra,
                 state=state,
                 plan_id="",
                 plan_sha256="",
@@ -4058,6 +4076,7 @@ class RootApp:
         if handler is None:
             raise CLIError("usage_error", "unknown command", EXIT_USAGE)
         self._sync_remote_actor()
+        self._receipt_account = {}
         command_id = _command_identifier(args.command, subcommand)
         if args.command == "workspace":
             self._workspace_actor = self.remote_adapter.actor
@@ -4302,6 +4321,7 @@ def _run_family(root, token, rest, ticket=None, json_output=False, *, stdout=Non
             )
     else:
         _, account = app.require_session()
+        app._receipt_account = account
         if roles is not None and "anonymous" not in roles and not role_allows(account, roles):
             raise CLIError(
                 "forbidden",

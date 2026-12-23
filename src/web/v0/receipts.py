@@ -3,40 +3,17 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 from pathlib import Path
 from typing import Any
 
-from operon.receipts import ReceiptStore
+from operon import history_files
+from operon.receipts import ReceiptStore, owner_account
 
 from src.web.v0.errors import ApiError
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 500
-
-
-def owner_account(document: dict[str, Any]) -> str | None:
-    """Logical receipt owner; legacy receipts fall back to their executor.
-
-    Delegated receipts name the initiating/requester account separately from the
-    executor root/account that performed the work.  Older receipts predate that
-    metadata and keep their established executor-owned behaviour.
-    """
-    for key in ("owner", "requester", "initiator"):
-        value = document.get(key)
-        if isinstance(value, dict):
-            account = value.get("account") or value.get("username") or value.get("name")
-        elif isinstance(value, str):
-            account = value
-        else:
-            account = None
-        if account:
-            return str(account)
-    executor = document.get("executor")
-    if isinstance(executor, dict):
-        account = executor.get("account") or executor.get("username") or executor.get("name")
-        if account:
-            return str(account)
-    return None
 
 
 def _normalize_limit(limit: int) -> int:
@@ -94,13 +71,13 @@ def summary(document: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_documents(store: ReceiptStore, limit: int = DEFAULT_LIMIT, family: str | None = None, account: str | None = None) -> list[dict[str, Any]]:
+def list_documents(store: ReceiptStore, limit: int = DEFAULT_LIMIT, family: str | None = None, account: str | None = None, *, visible=None) -> list[dict[str, Any]]:
     size = _normalize_limit(limit)
     try:
         documents = store.list(family=family) if family else store.list()
     except Exception as error:  # pragma: no cover - defensive
         raise ApiError("internal_error", "receipts could not be read") from error
-    items = [store.view(item) for item in documents]
+    items = [store.view(item) for item in documents if visible is None or visible(item)]
     if account is not None:
         items = [item for item in items if owner_account(item) == account]
     items.sort(
@@ -254,6 +231,8 @@ def get_document(store: ReceiptStore, receipt_id: str) -> dict[str, Any]:
     except Exception as error:
         code = str(getattr(error, "code", "")) or "receipt_unknown"
         raise ApiError(code if code != "internal" else "receipt_unknown", str(error), status=404) from error
+    if document is None:
+        raise ApiError("receipt_unknown", "receipt not found", status=404)
     return store.view(document)
 
 
@@ -268,10 +247,15 @@ def console_document(store: ReceiptStore, document: dict[str, Any], root: Path) 
         raise ApiError("receipt_unknown", "receipt has no console output", status=404)
     target = Path(str(path))
     if not target.is_absolute():
-        target = (root / target).resolve()
+        target = root / target
     try:
-        raw = target.read_bytes()
-    except OSError as error:
+        relative = target.relative_to(store.data_root)
+        with history_files.directory(store.data_root, *relative.parts[:-1]) as (folder, fd):
+            raw = history_files.read_bytes(folder, fd, relative.name)
+        expected = document.get("console_sha256")
+        if expected and hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError
+    except (OSError, ValueError) as error:
         raise ApiError("receipt_unknown", "console output is not available", status=404) from error
     truncated = bool(console.get("truncated"))
     body = raw

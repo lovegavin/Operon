@@ -682,6 +682,8 @@ def _dispatch(root, argv, session, stdout):
     version, manifest = resolve_module(root, module, options["module_version"])
     command = resolve_command(manifest, rest[1])
     actor, token = actor_from_session(session)
+    if isinstance(session, Mapping) and session.get("account_created_at"):
+        actor["account_created_at"] = session["account_created_at"]
     payload = build_payload(command, rest[2:])
     if command["kind"] == "module-command":
         payload = dict(payload, command=command["name"])

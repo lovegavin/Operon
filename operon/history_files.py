@@ -49,6 +49,10 @@ def _same(before, after):
 
 
 def read_text(folder, parent, name, *, limit=MAX_BYTES):
+    return read_bytes(folder, parent, name, limit=limit).decode("utf-8")
+
+
+def read_bytes(folder, parent, name, *, limit=MAX_BYTES):
     _filename(name, "history")
     path = folder / name
     before = _lstat(path, parent)
@@ -66,4 +70,4 @@ def read_text(folder, parent, name, *, limit=MAX_BYTES):
                 or opened.st_ctime_ns != after.st_ctime_ns or before.st_ctime_ns != current.st_ctime_ns
                 or not _same(opened, after) or not _same(after, current)):
             raise ValueError
-        return raw.decode("utf-8")
+        return raw

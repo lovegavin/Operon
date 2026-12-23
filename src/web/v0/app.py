@@ -7,7 +7,7 @@ writes state, reads a password or re-implements a CLI behavior.
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 import hashlib
 import json
 import logging
@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from operon import command_tasks, mcp_service
+from operon.receipts import HistoryAccess
 from operon.accounts import COMPUTE_COMMANDS, SET_COMPUTE_LIMITS, Accounts
 from operon.paths import data_dir, secrets_dir, workspaces_dir
 
@@ -156,11 +157,6 @@ def _asset_plan_owner_name(document: dict[str, Any]) -> str | None:
 def _may_manage_asset_plan(principal: Principal, document: dict[str, Any]) -> bool:
     """Only the original creator or a root operator may edit or delete a plan."""
     return bool(principal.is_operator) or _asset_plan_owner_name(document) == principal.username
-
-
-def _task_visible(record: dict[str, Any], principal: Principal) -> bool:
-    """Root operators see every task; an agent only sees tasks they submitted."""
-    return bool(principal.is_operator) or record.get("account") == principal.username
 
 
 def _find_asset_plan(root_path: Path, plan_id: str) -> tuple[Path | None, dict[str, Any] | None]:
@@ -444,7 +440,9 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         stdin: str | None,
         task_id: str = "",
     ) -> dict[str, Any]:
-        with task_execute_lock, command_tasks.task_scope(task_id):
+        # A waiting reader must not hold up the command producing its receipt.
+        lock = nullcontext() if spec.id == "receipt.wait" else task_execute_lock
+        with lock, command_tasks.task_scope(task_id):
             return bridge.execute(root_path, spec, args, token=token, ticket=ticket, stdin=stdin)
 
     def _task_ticket_required(spec: Any) -> dict[str, Any]:
@@ -583,6 +581,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             kind=kind,
             target="local",
             account=principal.username,
+            account_created_at=principal.account.get("created_at"),
         )
         command_tasks.add_step(
             task_data,
@@ -731,10 +730,11 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     @app.get("/api/tasks")
     async def task_list(request: Request, limit: int = 100) -> dict[str, Any]:
         principal = _principal(request)
+        access = HistoryAccess(accounts, principal.account)
         items = command_tasks.list_tasks(
             data_dir(root_path),
             limit=max(1, min(int(limit), 500)),
-            account=None if principal.is_operator else principal.username,
+            visible=access.task,
         )
         result: list[dict[str, Any]] = []
         for item in items:
@@ -747,10 +747,11 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     @app.get("/api/tasks/{task_id}")
     async def task_show(request: Request, task_id: str) -> dict[str, Any]:
         principal = _principal(request)
+        access = HistoryAccess(accounts, principal.account)
         record = command_tasks.read(data_dir(root_path), task_id)
         if record is None:
             raise ApiError("task_unknown", "task not found", status=404)
-        if not _task_visible(record, principal):
+        if not access.task(record):
             raise ApiError("task_unknown", "task not found", status=404)
         record = dict(record)
         if _remote_progress_pending(record):
@@ -1106,19 +1107,13 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         return {"schema": "asset-plans/1", "ok": True, "removed": removed, "plan_id": plan_id}
 
     # -- receipts -----------------------------------------------------
-    def _receipt_visible(document: dict[str, Any], principal: Any) -> bool:
-        # Receipts belong to their logical requester/owner (legacy receipts:
-        # executor); root administrators may inspect every account's history.
-        if principal.is_operator:
-            return True
-        return receipt_views.owner_account(document) == principal.username
-
     def _task_for_receipt(receipt_id: str) -> dict[str, Any] | None:
         return command_tasks.find_by_receipt(data_dir(root_path), receipt_id)
 
     @app.get("/api/receipts")
     async def receipt_list(request: Request, limit: int = 50, family: str | None = None) -> dict[str, Any]:
         principal = _principal(request)
+        access = HistoryAccess(accounts, principal.account)
         from operon.receipts import ReceiptStore
 
         store = ReceiptStore(data_dir(root_path))
@@ -1126,11 +1121,11 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             store,
             limit=limit,
             family=family,
-            account=None if principal.is_operator else principal.username,
+            visible=access.receipt,
         )
         for item in items:
             task = _task_for_receipt(str(item.get("receipt_id") or ""))
-            if task is not None and _task_visible(task, principal):
+            if task is not None and access.task(task):
                 item["task_id"] = task.get("task_id")
         if family is None:
             # A command task is a durable local record from the instant it is
@@ -1141,7 +1136,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             live_tasks = command_tasks.list_tasks(
                 data_dir(root_path),
                 limit=max(50, min(int(limit), 500)),
-                account=None if principal.is_operator else principal.username,
+                visible=access.task,
             )
             for task in live_tasks:
                 if _remote_progress_pending(task):
@@ -1159,12 +1154,13 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     @app.get("/api/receipts/{receipt_id}")
     async def receipt_show(request: Request, receipt_id: str) -> dict[str, Any]:
         principal = _principal(request)
+        access = HistoryAccess(accounts, principal.account)
         from operon.receipts import ReceiptStore
 
         live_task_id = receipt_views.task_id_from_live_receipt(receipt_id)
         if live_task_id is not None:
             task = command_tasks.read(data_dir(root_path), live_task_id)
-            if task is None or not _task_visible(task, principal):
+            if task is None or not access.task(task):
                 raise ApiError("receipt_unknown", "receipt not found", status=404)
             if _remote_progress_pending(task):
                 await run_in_threadpool(_poll_remote_task, task)
@@ -1175,44 +1171,41 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             sealed_id = str(task.get("receipt_id") or "")
             if sealed_id:
                 sealed = receipt_views.get_document(ReceiptStore(data_dir(root_path)), sealed_id)
-                if not _receipt_visible(sealed, principal):
+                if not access.receipt(sealed):
                     raise ApiError("receipt_unknown", "receipt not found", status=404)
                 return receipt_views.attach_task(sealed, task)
             return receipt_views.live_document(task)
         store = ReceiptStore(data_dir(root_path))
         document = receipt_views.get_document(store, receipt_id)
-        if not _receipt_visible(document, principal):
+        if not access.receipt(document):
             raise ApiError("receipt_unknown", "receipt not found", status=404)
         task = _task_for_receipt(receipt_id)
-        if task is not None and not _task_visible(task, principal):
+        if task is not None and not access.task(task):
             task = None
         return receipt_views.attach_task(document, task)
 
     @app.get("/api/receipts/{receipt_id}/console")
     async def receipt_console(request: Request, receipt_id: str) -> dict[str, Any]:
         principal = _principal(request)
+        access = HistoryAccess(accounts, principal.account)
         from operon.receipts import ReceiptStore
 
         live_task_id = receipt_views.task_id_from_live_receipt(receipt_id)
         if live_task_id is not None:
             task = command_tasks.read(data_dir(root_path), live_task_id)
-            if task is None or not _task_visible(task, principal):
+            if task is None or not access.task(task):
                 raise ApiError("receipt_unknown", "receipt not found", status=404)
             sealed_id = str(task.get("receipt_id") or "")
-            if sealed_id:
-                sealed = receipt_views.get_document(ReceiptStore(data_dir(root_path)), sealed_id)
-                if not _receipt_visible(sealed, principal):
-                    raise ApiError("receipt_unknown", "receipt not found", status=404)
-                return receipt_views.console_document(ReceiptStore(data_dir(root_path)), sealed, root_path)
-            console = task.get("console") or {}
-            text = ""
-            if isinstance(console, dict):
-                text = str(console.get("stdout") or "") + str(console.get("stderr") or "")
-            encoded = text.encode("utf-8")
-            return {"schema": "console/1", "text": text, "truncated": False, "bytes": len(encoded)}
+            if not sealed_id:
+                console = task.get("console") or {}
+                text = ""
+                if isinstance(console, dict):
+                    text = str(console.get("stdout") or "") + str(console.get("stderr") or "")
+                return {"schema": "console/1", "text": text, "truncated": False, "bytes": len(text.encode("utf-8"))}
+            receipt_id = sealed_id
         store = ReceiptStore(data_dir(root_path))
         document = receipt_views.get_document(store, receipt_id)
-        if not _receipt_visible(document, principal):
+        if not access.receipt(document):
             raise ApiError("receipt_unknown", "receipt not found", status=404)
         try:
             return receipt_views.console_document(store, document, root_path)
@@ -1224,7 +1217,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             # the submitter's durable task.  Serve that same saved text here so
             # the receipt detail never claims output was discarded.
             task = _task_for_receipt(receipt_id)
-            if task is not None and _task_visible(task, principal):
+            if task is not None and access.task(task):
                 console = task.get("console") or {}
                 if isinstance(console, dict):
                     text = str(console.get("stdout") or "") + str(console.get("stderr") or "")

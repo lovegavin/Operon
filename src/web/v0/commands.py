@@ -18,7 +18,7 @@ from operon import command_tasks, root_cli
 from operon.accounts import SET_COMPUTE_LIMITS, AccountsError, compute_limit_target
 from operon.command_catalog import CommandSpec, load_catalog
 from operon.paths import data_dir
-from operon.receipts import ReceiptStore
+from operon.receipts import ReceiptStore, is_receipt_result
 
 from src.web.v0.auth import is_query
 from src.web.v0.errors import ApiError
@@ -337,7 +337,10 @@ def execute(
         )
 
     result = _parse_result(stdout)
-    if isinstance(result, dict) and isinstance(result.get("error"), dict):
+    if code == 0 and is_receipt_result(spec.id, result):
+        # The query succeeded even if the recorded operation failed.
+        out_error = None
+    elif isinstance(result, dict) and isinstance(result.get("error"), dict):
         error = result.get("error") or {}
         code = code or 1
         out_error: dict[str, Any] | None = {

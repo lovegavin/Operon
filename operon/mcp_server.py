@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from . import authorization, command_catalog
+from .receipts import is_receipt_result
 from .accounts import (COMPUTE_COMMANDS, LIMIT_FIELDS, SET_COMPUTE_LIMITS, Accounts, AccountsError,
                        compute_limit_target)
 from .paths import data_dir, secrets_dir
@@ -578,7 +579,7 @@ def _clip(text: str) -> str:
     return text[:MAX_RESULT_BYTES] + "\n...[truncated]"
 
 
-def payload_is_error(payload: Any) -> bool:
+def payload_is_error(payload: Any, *, command_id: str = "") -> bool:
     """Whether a command reply represents a failure rather than success.
 
     MCP transports this separately from the JSON body.  Historically the
@@ -589,6 +590,8 @@ def payload_is_error(payload: Any) -> bool:
     """
     if not isinstance(payload, Mapping):
         return True
+    if is_receipt_result(command_id, payload):
+        return False
     error = payload.get("error")
     if error not in (None, False, "", {}, []):
         return True
@@ -845,13 +848,21 @@ def dispatch_tool(
             accounts.logout(session["token"])
         except Exception:
             pass
+    if command.id == "receipt.wait":
+        try:
+            current = accounts.verify_mcp_key(str(token or ""))
+        except AccountsError:
+            return _error("unauthorized", "MCP token is no longer active")
+        if (current.get("role") != role or current.get("created_at") != account.get("created_at")
+                or not _scope_allows(str(current.get("scope") or "*"), command.id)):
+            return _error("permission_denied", "Receipt access changed while waiting")
     if scrub_ticket:
         result = _redact_ticket(result, scrub_ticket)
     details: dict[str, Any] = {
         "command": command.id,
         "role": role,
         "ticket": bool(ticket),
-        "result": "error" if "error" in result else "ok",
+        "result": "error" if payload_is_error(result, command_id=command.id) else "ok",
     }
     if issued_ticket_id is not None:
         details["authorization"] = "mcp_admin_session"
@@ -941,10 +952,10 @@ def build_server(
             for spec in _listed_specs()
         ]
 
-    def _result(payload: Mapping[str, Any]) -> Any:
+    def _result(payload: Mapping[str, Any], command_id: str = "") -> Any:
         return CallToolResult(
             content=_text(payload),
-            isError=payload_is_error(payload),
+            isError=payload_is_error(payload, command_id=command_id),
         )
 
     @server.call_tool()
@@ -953,7 +964,16 @@ def build_server(
         if spec is None:
             return _result(_error("tool_unknown", "no tool named %r" % name))
         effective = token_provider() if token_provider is not None else token
-        return _result(dispatch_tool(root_path, effective, spec.command.id, arguments, catalog=loaded))
+        command_id = spec.command.id
+        if command_id == "receipt.wait":
+            # Poll outside the gateway loop so another request can finish the
+            # work, revoke the key or inspect unrelated tasks while we wait.
+            result = await asyncio.to_thread(dispatch_tool, root_path, effective, command_id, arguments, catalog=loaded)
+            if token_provider is not None and token_provider() != effective:
+                return _result(_error("unauthorized", "MCP access changed while waiting"))
+        else:
+            result = dispatch_tool(root_path, effective, command_id, arguments, catalog=loaded)
+        return _result(result, command_id)
 
     return server
 

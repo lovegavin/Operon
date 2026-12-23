@@ -104,6 +104,7 @@ def create(
     target: str = "local",
     account: str = "",
     correlation: str = "",
+    account_created_at: str | None = None,
 ) -> dict[str, Any]:
     """Create a queued record and return it."""
 
@@ -127,6 +128,8 @@ def create(
             "console": None,
             "steps": [],
         }
+        if account_created_at:
+            document["account_created_at"] = account_created_at
         _atomic_write(_file(data, document["task_id"]), document)
         return document
 
@@ -408,6 +411,7 @@ def list_tasks(
     limit: int = 100,
     account: str | None = None,
     kind: str | None = None,
+    visible=None,
 ) -> list[dict[str, Any]]:
     """Newest-first task records, optionally filtered by account and kind."""
 
@@ -420,6 +424,8 @@ def list_tasks(
         if document is None:
             continue
         if account is not None and document.get("account") != account:
+            continue
+        if visible is not None and not visible(document):
             continue
         if kind is not None and document.get("kind") != kind:
             continue

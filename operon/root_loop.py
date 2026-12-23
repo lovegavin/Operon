@@ -160,6 +160,19 @@ class RootLoop:
                 account_id,
                 record,
             )
+        if "account_created_at" in envelope:
+            same_account = bool(record.get("created_at")) and record["created_at"] == envelope["account_created_at"]
+        else:
+            try:
+                same_account = not self.accounts.name_reused(account_id)
+            except AccountsError:
+                same_account = False
+        if not same_account:
+            return (
+                failure(module, kind, "account_changed", "This plan belongs to an earlier account."),
+                account_id,
+                record,
+            )
         if retired_slot_request(module, envelope.get("plan_type"), envelope.get("payload")):
             return (
                 failure(module, kind, "slot_retired", "Slot operations are not supported on this root."),
