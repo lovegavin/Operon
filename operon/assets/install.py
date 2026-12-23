@@ -582,6 +582,38 @@ def _strict_install_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     return finalize_plan(adapted)
 
 
+def _plan_with_fetched_sources(document: dict, destination: Path) -> dict:
+    """Check every file against the original selection before publishing any entry."""
+    from .fetch import _entry_files, _file_target
+    from .plan import finalize_plan_edit
+
+    destination = destination.resolve()
+    entries = []
+    for entry in document["entries"]:
+        files = _entry_files(entry)
+        if not files:
+            raise AssetError("asset_source_missing", f"{entry['id']}: no downloadable files")
+        sources = []
+        for item in files:
+            target = _file_target(destination, item)
+            if not target.is_file():
+                raise AssetError("asset_source_missing", f"{entry['id']}/{item['path']}: missing file")
+            size = target.stat().st_size
+            if item.get("mirror_size_mismatch") or item.get("size") not in (None, size):
+                raise AssetError("asset_size_mismatch", f"{entry['id']}/{item['path']}: unexpected size")
+            digest = _file_sha256(target)
+            if item.get("sha256") and digest != item["sha256"]:
+                raise AssetError("asset_signature_invalid", f"{entry['id']}/{item['path']}: unexpected digest")
+            sources.append({"kind": "local", "path": str(target), "size": size, "sha256": digest})
+        size = sum(source["size"] for source in sources)
+        if entry.get("size") and entry["size"] != size:
+            raise AssetError("asset_size_mismatch", f"{entry['id']}: total size differs from the plan")
+        entries.append({**entry, "size": size, "sources": sources})
+    if not entries:
+        raise AssetError("asset_plan_empty", "No files selected for deployment")
+    return finalize_plan_edit({**document, "entries": entries}, document)
+
+
 def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                  manifest: Mapping[str, Any] | None = None,
                  downloader: Downloader | None = None,
@@ -593,6 +625,7 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                  record_sha256: bool = False,
                  out_plan: str | os.PathLike[str] | None = None,
                  file_set: bool = False,
+                 fetched_dir: str | os.PathLike[str] | None = None,
                  on_progress=None) -> dict[str, Any]:
     """Install every entry of a validated plan; never install without one.
 
@@ -603,6 +636,8 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
     original_plan: dict[str, Any] | None = None
     from .resolver import is_resolver_plan, validate_resolved
     if is_resolver_plan(plan):
+        if fetched_dir is not None:
+            raise AssetError("asset_plan_invalid", "Resolved requirements already identify local files")
         original_plan = validate_resolved(plan)
         unresolved = original_plan.get("unresolved") or ()
         if unresolved:
@@ -617,6 +652,9 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
         plan = validate_plan(plan)
         if "files" in plan["source"]:
             raise AssetError("permission_denied", "Deploy these files through the authenticated root")
+        if fetched_dir is not None:
+            original_plan = plan
+            plan = _plan_with_fetched_sources(plan, Path(fetched_dir))
 
     def report(**event: Any) -> None:
         # Progress reporting is an observer. A broken observer must never turn

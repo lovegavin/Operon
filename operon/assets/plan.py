@@ -558,12 +558,13 @@ def _merge_entry(current, incoming):
             current[field] = declared
     if current["kind"] != incoming["kind"] or current["unpack"] != incoming["unpack"]:
         raise _fail(f"operator plans disagree on {current['id']}", "asset_plan_conflict")
-    merged = list(current.get("urls") or [])
-    for url in incoming.get("urls") or ():
-        if url not in merged:
-            merged.append(url)
-    if merged:
-        current["urls"] = merged
+    for field in ("sources", "urls"):
+        merged = list(current.get(field) or [])
+        for item in incoming.get(field) or ():
+            if item not in merged:
+                merged.append(item)
+        if merged:
+            current[field] = merged
 
 
 def build_library_plan(library_root, created_at=None, operators=None):

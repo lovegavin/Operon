@@ -769,56 +769,6 @@ def fetch_library_assets(
 
 
 
-def _plan_with_fetched_sources(document: dict, destination: Path) -> dict:
-    """Return a copy of *document* whose sources point at already fetched files."""
-    import hashlib
-
-    from ..assets.fetch import _basename
-
-    derived = json.loads(json.dumps(document))
-    entries: list[dict] = []
-    for entry in derived.get("entries") or []:
-        if not isinstance(entry, dict):
-            continue
-        names: list[str] = []
-        for source in entry.get("sources") or []:
-            if not isinstance(source, dict) or not source.get("url"):
-                continue
-            name = str(source.get("path") or _basename(source["url"]))
-            if name not in names:
-                names.append(name)
-        # A library entry is complete only when every distinct required file
-        # is present; partial directories must not become a smaller "complete"
-        # plan and silently pass readiness.
-        sources: list[dict] = []
-        complete = bool(names)
-        for name in names:
-            target = destination / str(entry.get("id")) / name
-            if not target.is_file():
-                complete = False
-                break
-            sources.append(
-                {"type": "local", "path": str(target), "size": target.stat().st_size}
-            )
-        if complete:
-            entry["sources"] = sources
-            # The concrete fetched files are the measured truth. The original
-            # plan may only declare sizes on mirror sources or omit them.
-            entry["size"] = sum(int(source.get("size") or 0) for source in sources)
-            entries.append(entry)
-    derived["entries"] = entries
-    derived["bytes_total"] = sum(int(entry.get("size") or 0) for entry in entries)
-    from ..assets.plan import _digest
-
-    derived.pop("asset_plan_id", None)
-    derived["created_at"] = derived.get("created_at") or "2026-12-13T00:00:00Z"
-    derived["plan_id"] = _digest(
-        {key: value for key, value in derived.items()
-         if key not in ("plan_id", "created_at", "origin")}
-    )
-    return derived
-
-
 def deploy_assets(
     root: str | Path,
     *,
@@ -857,8 +807,6 @@ def deploy_assets(
     if selected_files:
         if (store is not None or fetched_dir is not None or mode not in ("link", "auto") or force):
             raise LibraryError("invalid_argument", "Use the root's shared library and hardlinks", "plan")
-    elif fetched_dir is not None:
-        document = _plan_with_fetched_sources(document, Path(fetched_dir))
     try:
         if selected_files:
             from ..assets.local_files import deploy_selection
@@ -877,6 +825,7 @@ def deploy_assets(
                 record_sha256=record_sha256,
                 base_dir=Path(path).resolve().parent if path is not None else None,
                 file_set=(document.get("source") or {}).get("type") == "library",
+                fetched_dir=fetched_dir,
                 on_progress=on_progress,
             )
     except AssetError as error:
@@ -894,6 +843,11 @@ def deploy_assets(
         int(item.get("size") or 0) for item in payload.get("skipped", [])
     )
     payload["unverified"] = bool(payload.get("recorded_sha256"))
+    if fetched_dir is not None:
+        from ..assets.fetch import _entry_files
+
+        payload["unverified"] = any(not item.get("sha256") for entry in document["entries"]
+                                    for item in _entry_files(entry))
     return payload
 
 
@@ -917,7 +871,8 @@ def verify_library_assets(
     """
     import hashlib
 
-    from ..assets.fetch import _entry_files
+    from ..assets.errors import AssetError
+    from ..assets.fetch import _entry_files, _file_target
 
     document, name, selected, path = _find_deploy_plan(
         root, library=library, version=version, plan=plan
@@ -934,16 +889,21 @@ def verify_library_assets(
     length_checked = 0
     digest_expected = 0
     for entry in entries:
-        files = _entry_files(entry)
+        try:
+            files = _entry_files(entry)
+        except AssetError as error:
+            raise LibraryError(error.code, str(error), "plan") from error
         if not files:
             counts["no_source"] += 1
             results.append({"id": entry.get("id"), "status": "no_source"})
             continue
-        entry_dir = destination / str(entry.get("id") or "")
         for item in files:
             files_total += 1
             relative = str(item.get("path") or "")
-            target = entry_dir / relative
+            try:
+                target = _file_target(destination.resolve(), item)
+            except AssetError as error:
+                raise LibraryError(error.code, str(error), "plan") from error
             declared = int(item["size"]) if item.get("size") is not None else None
             digest = str(item.get("sha256") or "")
             if declared is not None:
@@ -1008,6 +968,7 @@ def verify_library_assets(
         "digest_expected": digest_expected,
         "digest_checked": digest_checked,
         "digest_unchecked": digest_expected - digest_checked,
+        "verified": files_total > 0 and counts["ok"] == files_total == digest_checked and not counts["no_source"],
         "failures": [row for row in results if row.get("status") != "ok"],
         "results": results,
     }

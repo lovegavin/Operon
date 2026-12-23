@@ -78,7 +78,7 @@ def _entry_files(entry: dict[str, Any]) -> list[dict[str, Any]]:
     ``different_size`` note keeps the discrepancy visible in the state).
     """
     files: list[dict[str, Any]] = []
-    for source in entry.get("sources") or []:
+    for source in entry.get("sources") or entry.get("urls") or []:
         url = source.get("url")
         if not url:
             continue
@@ -89,6 +89,9 @@ def _entry_files(entry: dict[str, Any]) -> list[dict[str, Any]]:
             declared, seen = existing.get("size"), source.get("size")
             if declared and seen and declared != seen:
                 existing["mirror_size_mismatch"] = True
+            if (existing.get("sha256") and source.get("sha256")
+                    and existing["sha256"] != source["sha256"]):
+                raise AssetError("asset_plan_conflict", "Mirrors disagree on the file digest")
             if not existing.get("sha256") and source.get("sha256"):
                 existing["sha256"] = source.get("sha256")
             if not declared and seen:
@@ -96,7 +99,31 @@ def _entry_files(entry: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         files.append({"entry": entry["id"], "path": name, "url": url,
                       "size": source.get("size"), "sha256": source.get("sha256")})
+    if len(files) == 1:
+        for field in ("sha256", "size"):
+            declared = entry.get(field)
+            if declared and files[0].get(field) not in (None, declared):
+                raise AssetError("asset_plan_conflict", f"Source {field} differs from entry")
+            if declared:
+                files[0][field] = declared
     return files
+
+
+def _file_target(destination: Path, item: dict[str, Any]) -> Path:
+    from ..graphs.bindings import _filename
+    from .store import AssetStore
+
+    try:
+        _filename(item["entry"], "asset id")
+        _filename(item["path"], "asset filename")
+    except ValueError as exc:
+        raise AssetError("asset_path_denied", "Invalid asset destination") from exc
+    parent = destination / item["entry"]
+    AssetStore._check_directory(parent)
+    target = parent / item["path"]
+    if target.is_symlink() or target.resolve() != target.absolute():
+        raise AssetError("asset_path_denied", "Unexpected link in asset destination")
+    return target
 
 
 def _probe_size(client: httpx.Client, url: str) -> int | None:
