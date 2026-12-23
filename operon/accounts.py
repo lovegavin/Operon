@@ -525,14 +525,29 @@ class Accounts:
 
     # -- state ---------------------------------------------------------
     def _load_accounts(self):
-        document = _read_json(self.accounts_path, {"schema": ACCOUNTS_SCHEMA, "accounts": {}})
+        document = _read_json(self.accounts_path, {"schema": ACCOUNTS_SCHEMA, "accounts": {}},
+                              object_pairs_hook=_distinct_json_object)
         if not isinstance(document.get("accounts"), dict):
             raise AccountsError("state_corrupt", "accounts.json has no accounts map")
+        revision = document.get("revision", 0)
+        if (type(revision) is not int or revision < 0
+                or not isinstance(document.get("retired_created_at", {}), dict)):
+            raise AccountsError("state_corrupt", "invalid account history")
         return document
 
     def _save_accounts(self, document):
-        document["schema"] = ACCOUNTS_SCHEMA
-        _write_json(self.accounts_path, document)
+        from .engine.fs import FileLock
+
+        # Never let an older sign-in or account update resurrect a deleted account.
+        with FileLock(self.accounts_path.with_suffix(".lock"), timeout=15):
+            current = self._load_accounts()
+            if document.get("revision", 0) != current.get("revision", 0):
+                raise AccountsError("account_changed", "account state changed, try again")
+            if document == current:
+                return
+            updated = dict(document, schema=ACCOUNTS_SCHEMA, revision=current.get("revision", 0) + 1)
+            _write_json(self.accounts_path, updated)
+            document["revision"] = updated["revision"]
 
     def _load_sessions(self):
         document = _read_json(self.sessions_path, {"schema": SESSIONS_SCHEMA, "sessions": {}})
@@ -858,13 +873,44 @@ class Accounts:
         self._audit(event.strip(), account=account, details=cleaned)
 
     # -- accounts ------------------------------------------------------
-    def _new_account(self, username, role, password, now, recovery_sha256=None):
+    @staticmethod
+    def _retired_at(document, username):
+        key = hashlib.sha256(username.encode("utf-8")).hexdigest()
+        retired = document.get("retired_created_at", {})
+        if key not in retired:
+            return key, None
+        try:
+            moment = datetime.fromisoformat(retired[key])
+            if moment.tzinfo is None:
+                raise ValueError
+            return key, moment.astimezone(timezone.utc)
+        except (TypeError, ValueError, OverflowError):
+            raise AccountsError("state_corrupt", "invalid retired account time") from None
+
+    def _new_account(self, document, username, role, password, now, recovery_sha256=None):
+        from .analysis import Workspace
+
+        # Workspace keys use the original creation string, including its precision.
+        # Advance only the new identity, including across a stopped or rewound clock.
+        _, retired = self._retired_at(document, username)
+        try:
+            created = now if retired is None or now > retired else retired + timedelta(microseconds=1)
+            while True:
+                identity = {"username": username, "created_at": _iso(created)}
+                # Older deletions did not retain a timestamp. Never adopt their storage.
+                try:
+                    Workspace(self.data_root, identity).base.lstat()
+                except FileNotFoundError:
+                    break
+                created += timedelta(microseconds=1)
+        except (OverflowError, OSError):
+            raise AccountsError("state_corrupt", "cannot allocate a distinct workspace") from None
         return {
             "username": username,
             "peer_generation": secrets.token_hex(16),
             "role": role,
             "status": "active",
-            "created_at": _iso(now),
+            "created_at": identity["created_at"],
             "password": _password_record(password, _iso(now)),
             "recovery_sha256": recovery_sha256,
             "failures": {},
@@ -887,7 +933,7 @@ class Accounts:
         if recovery_secret is None:
             recovery_secret = RECOVERY_PREFIX + secrets.token_hex(16)
         account = self._new_account(
-            username, "owner", password, now, _digest_secret(recovery_secret)
+            document, username, "owner", password, now, _digest_secret(recovery_secret)
         )
         document["accounts"][username] = account
         self._save_accounts(document)
@@ -921,6 +967,7 @@ class Accounts:
             raise AccountsError("account_exists", "account already exists")
         now = self._now()
         account = self._new_account(
+            document,
             username,
             role,
             password,
@@ -993,6 +1040,15 @@ class Accounts:
             raise AccountsError("account_unknown", "account does not exist")
         if _normalise_role(document["accounts"][username].get("role")) == "owner":
             raise AccountsError("owner_immutable", "the owner account cannot be deleted")
+        key, retired = self._retired_at(document, username)
+        try:
+            created = datetime.fromisoformat(document["accounts"][username]["created_at"])
+            if created.tzinfo is None:
+                raise ValueError
+            created = created.astimezone(timezone.utc)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise AccountsError("state_corrupt", "invalid account creation time") from None
+        document.setdefault("retired_created_at", {})[key] = _iso(max(created, retired or created))
         del document["accounts"][username]
         self._save_accounts(document)
         self._revoke_sessions(username)
@@ -1818,6 +1874,15 @@ class Accounts:
     def verify_remote_session(self, token):
         """Return the session record for a live rses1_ token or raise."""
 
+        record = self._verified_remote_session(token)
+        return {key: value for key, value in record.items() if key != "peer_generation"}
+
+    def verify_remote_binding(self, token):
+        """Return the user and generation from the same verified session, for internal use."""
+        record = self._verified_remote_session(token)
+        return record["sub"], record["peer_generation"]
+
+    def _verified_remote_session(self, token):
         token = str(token or "").strip()
         if not token:
             raise AccountsError("remote_session_invalid", "no remote session token")
@@ -1837,7 +1902,7 @@ class Accounts:
             or record.get("peer_generation") != account["peer_generation"]
         ):
             raise AccountsError("remote_session_invalid", "remote session account is gone or changed")
-        return {key: value for key, value in record.items() if key != "peer_generation"}
+        return record
 
     def revoke_remote_session(self, token):
         digest = _remote_session_digest(str(token or ""))
