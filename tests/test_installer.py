@@ -25,7 +25,7 @@ def _snapshot_source(temporary) -> Path:
         shutil.copytree(package_release.repo_root() / name, source / name, ignore=ignore)
     scripts = source / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
-    for name in ("host_entry.py", "install_server.py", "package_release.py"):
+    for name in ("host_entry.py", "install_server.py", "package_release.py", "portable_tables.py", "tables_entry.py"):
         shutil.copy2(package_release.repo_root() / "scripts" / name, scripts / name)
     return source
 
@@ -44,7 +44,7 @@ def _json(path: Path) -> dict:
 
 
 def _check_shims(root, *, windows):
-    for name in ("operon", "operon-host"):
+    for name in ("operon", "operon-host", "tables"):
         cmd = root / "bin" / (name + ".cmd")
         shell = root / "bin" / name
         if windows:
@@ -53,7 +53,7 @@ def _check_shims(root, *, windows):
             assert content.startswith(b"@echo off\r\n")
             assert content == b"\r\n".join(content.splitlines()) + b"\r\n"
             assert b"\r\r" not in content
-            assert b"host_entry.py" in content
+            assert (b"tables_entry.py" if name == "tables" else b"host_entry.py") in content
         else:
             assert not cmd.exists()
             assert shell.read_bytes().startswith(b"#!/bin/sh\n")

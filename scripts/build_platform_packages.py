@@ -33,7 +33,7 @@ if "%~1"=="" (
   echo usage: install.cmd INSTALL_ROOT
   exit /b 2
 )
-python "%~dp0install.py" "%~1"
+python -I -S -B -X utf8 "%~dp0install.py" "%~1"
 """
 
 INSTALL_SH = """#!/bin/sh
@@ -87,14 +87,14 @@ exec "$entry" "$@"
 INSTALL_PY = """import pathlib, subprocess, sys, tempfile, zipfile
 
 here = pathlib.Path(__file__).resolve().parent
-archive = next(here.glob("operon-1.0.0-*.zip"))
+archive = here / "operon-1.0.0-%BUILD%.zip"
 target = sys.argv[1] if len(sys.argv) > 1 else str(pathlib.Path.home() / "Operon")
-work = pathlib.Path(tempfile.mkdtemp(prefix="operon-install-"))
-with zipfile.ZipFile(archive) as handle:
-    handle.extractall(work)
-installer = work / "scripts" / "install_server.py"
-raise SystemExit(subprocess.call([sys.executable, str(installer), "install",
-                                  "--install-root", target, "--source", str(archive)]))
+with tempfile.TemporaryDirectory(prefix="operon-install-") as work:
+    with zipfile.ZipFile(archive) as handle:
+        handle.extractall(work)
+    installer = pathlib.Path(work) / "scripts" / "install_server.py"
+    raise SystemExit(subprocess.call([sys.executable, "-I", "-S", "-B", "-X", "utf8", str(installer),
+                                      "install", "--install-root", target, "--source", str(archive)]))
 """
 
 README_LINUX = (
@@ -164,7 +164,7 @@ def build_windows(release_zip: Path, out_dir: Path, build: int) -> Path:
     members = {
         f"operon-1.0.0-{build}.zip": payload,
         "install.cmd": INSTALL_CMD.replace("\n", "\r\n").encode("utf-8"),
-        "install.py": INSTALL_PY.encode("utf-8"),
+        "install.py": INSTALL_PY.replace("%BUILD%", str(build)).encode("utf-8"),
         "README-WINDOWS.txt": b"Run install.cmd <INSTALL_ROOT>; bin\\operon.cmd is the CLI. Needs Python 3.12+ on PATH (or use the Setup exe).\n",
     }
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as handle:

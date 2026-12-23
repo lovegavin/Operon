@@ -26,8 +26,10 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
+import tempfile
 import time
 import zipfile
 from datetime import datetime, timezone
@@ -159,7 +161,9 @@ def verify_archive(archive: Path, manifest: dict) -> None:
             raise InstallerError("package_invalid", "duplicate release member")
         declared[name] = item["sha256"]
     required = {manifest["entry"], "operon/capsules/interpreter.py", "operon/capsules/frozen.py",
-                "operon/backup_files.py", "scripts/install_server.py"}
+                "operon/backup_files.py", "scripts/install_server.py", "operon/analysis.py",
+                "operon/__init__.py", "operon/__build__.py", "operon/_version.txt", "operon/graphs/bindings.py",
+                "operon/table_wheel.py", "scripts/portable_tables.py", "scripts/tables_entry.py"}
     if not required <= declared.keys():
         raise InstallerError("package_invalid", "missing application components")
     try:
@@ -237,6 +241,39 @@ def switch_current(install_root: Path, build: int) -> None:
     )
 
 
+def _tables_shim(root: Path, launcher: Path, windows: bool) -> None:
+    """Keep table maintenance separate from the user command catalog."""
+    directory = root / "bin"
+
+    def publish(name: str, content: bytes) -> None:
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as staged:
+            staged.write(content)
+        temporary = Path(staged.name)
+        try:
+            temporary.chmod(0o755)
+            os.replace(temporary, directory / name)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    publish("tables_entry.py", launcher.with_name("tables_entry.py").read_bytes())
+    # An archive installed without a bundled runtime uses its installing Python,
+    # independent of PATH and of the current directory at maintenance time.
+    installed_python = Path(sys.executable).absolute()
+    if windows:
+        python = (r"%~dp0..\python\python.exe" if (root / "python/python.exe").is_file()
+                  else str(installed_python).replace("%", "%%"))
+        command = ('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
+                   f'"{python}" -I -S -B -X utf8 "%~dp0tables_entry.py" %*\r\n')
+        publish("tables.cmd", command.encode("oem" if os.name == "nt" else "utf-8"))
+    else:
+        python = ('"$here/../python/bin/python3"' if (root / "python/bin/python3").is_file()
+                  else shlex.quote(str(installed_python)))
+        command = ('#!/bin/sh\nset -eu\n'
+                   'here="$(CDPATH= cd -- "${0%/*}" && pwd -P)"\n'
+                   f'exec {python} -I -S -B -X utf8 "$here/tables_entry.py" "$@"\n')
+        publish("tables", command.encode("utf-8"))
+
+
 def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
     """Write only the launcher shims for this platform.
 
@@ -259,8 +296,9 @@ def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
             os.chmod(bin_dir / "host_entry.py", 0o755)
         except OSError:
             pass
-    posix_launchers = (bin_dir / "operon", bin_dir / "operon-host")
-    windows_launchers = (bin_dir / "operon.cmd", bin_dir / "operon-host.cmd")
+        _tables_shim(install_root, launcher, windows)
+    posix_launchers = (bin_dir / "operon", bin_dir / "operon-host", bin_dir / "tables")
+    windows_launchers = (bin_dir / "operon.cmd", bin_dir / "operon-host.cmd", bin_dir / "tables.cmd")
     uninstall_sh = install_root / "uninstall.sh"
     if windows:
         (bin_dir / "operon.cmd").write_text(

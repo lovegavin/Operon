@@ -1,0 +1,222 @@
+"""Local release maintenance and replay under docs/protocol/operator-library.md."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import zipfile
+
+import pytest
+
+from scripts import build_platform_packages, install_server, portable_tables
+from test_installer import archives
+from test_install_wheels import wheels
+
+
+def _launcher(root, name):
+    return root / "bin" / (name + (".cmd" if os.name == "nt" else ""))
+
+
+def _snapshot(root):
+    return {f.relative_to(root): (f.stat().st_mtime_ns, f.stat().st_size) for f in root.rglob("*")}
+
+
+@pytest.fixture
+def installed(tmp_path, archives):
+    root = tmp_path / "应用 安装"
+    data = tmp_path / "用户 数据" / "data"
+    install_server.install(archives[0], root, data_root=data)
+    return root, data
+
+
+def _tables(root, *args, success=True):
+    env = {key: value for key, value in os.environ.items() if not key.startswith("OPERON_")}
+    other = root.parent / "other"
+    env.update(PYTHONPATH=str(other), PYTHONHOME=str(other), OPERON_ROOT=str(other),
+               OPERON_DATA=str(other), OPERON_STABLE_ROOT=str(other),
+               PATH=str(Path(os.environ["SystemRoot"]) / "System32") if os.name == "nt" else "")
+    process = subprocess.run([_launcher(root, "tables"), *args], cwd=root.parent, env=env,
+                             timeout=30, encoding="utf-8", errors="replace", capture_output=True)
+    assert process.returncode == (0 if success else 2), (process.stdout, process.stderr)
+    assert "Traceback" not in process.stderr
+    return process.stdout if success else process.stderr
+
+
+def _cli(root, *args, stdin=""):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONPATH", "PYTHONHOME"))}
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+    process = subprocess.run([_launcher(root, "operon"), "--json", *args], cwd=root.parent, env=env,
+                             input=stdin, timeout=35, encoding="utf-8", capture_output=True)
+    if process.returncode:
+        pytest.fail(f"{args[:2]} exited with code {process.returncode}", pytrace=False)
+    return json.loads(process.stdout)
+
+
+def test_local_table_maintenance_and_frozen_replay(installed, wheels, tmp_path):
+    root, data = installed
+    app, library, _ = wheels
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "sitecustomize.py").write_text("raise SystemExit(8)", encoding="utf-8")
+    before = _snapshot(other)
+    wheel = shutil.copyfile(library, tmp_path / "独立 表库.whl")
+    password = "TestOnly-8675309"
+    install_server.create_admin(root, "alice", password)
+    assert _cli(root, "login", "--user", "alice", "--password-stdin", stdin=password + "\n")["logged_in"]
+    assert _cli(root, "analysis", "discover")["operators"] == []
+    release = root / "releases/1"
+    tables = release / "library/tables"
+    snapshot = _snapshot(data)
+    _tables(root, "install", app, success=False)
+    _tables(root, "install", wheel.name, "--target", str(other), success=False)
+    assert not tables.exists()
+    assert "Installed" in _tables(root, "install", wheel.name)
+    assert _snapshot(data) == snapshot and _snapshot(other) == before
+    assert "already exists" in _tables(root, "install", wheel, success=False)
+    assert len(_cli(root, "analysis", "discover")["operators"]) == 4
+    original = _cli(root, "analysis", "group", "--csv-stdin", "--group", "门店", "--value", "收入",
+                    stdin="门店,收入\n甲,3\n甲,7\n")
+    assert original["result"]["groups"] == [{"group": "甲", "count": 2, "sum": 10, "mean": 5}]
+    plan, = (data / "analysis").glob("*/capsules/*/plan.json")
+    frozen = plan.read_bytes()
+    state = _snapshot(data)
+    group = tables / "table.group/operator.py"
+    trusted = group.read_bytes()
+    group.write_bytes(b"damaged")
+    (tables / "chart.bar/operator.json").unlink()
+    damaged = _snapshot(tables)
+    _tables(root, "repair", app, success=False)
+    _tables(root, "remove", success=False)
+    assert _snapshot(tables) == damaged
+    assert "Repaired" in _tables(root, "repair", wheel.name)
+    assert group.read_bytes() == trusted and (tables / "chart.bar/operator.json").is_file()
+    assert "Removed" in _tables(root, "remove")
+    assert _snapshot(data) == state and _snapshot(other) == before and not tables.exists()
+    assert _cli(root, "analysis", "discover")["operators"] == []
+    replay = _cli(root, "analysis", "run", "--capsule", original["capsule_id"])
+    assert replay["result"] == original["result"] and replay["result_sha256"] == original["result_sha256"]
+    assert replay["run_id"] != original["run_id"] and plan.read_bytes() == frozen
+    assert not tables.exists() and _snapshot(other) == before
+
+
+def test_only_the_active_build_can_change_after_upgrade_and_rollback(installed, archives, wheels):
+    root, data = installed
+    _, wheel, _ = wheels
+    old = root / "releases/1/library/tables"
+    new = root / "releases/2/library/tables"
+    _tables(root, "install", wheel)
+    original = _snapshot(old)
+    install_server.update(archives[1], root)
+    assert not new.exists()
+    _tables(root, "remove", success=False)
+    _tables(root, "repair", wheel)
+    assert new.is_dir() and _snapshot(old) == original
+    with portable_tables._exclusive(new):
+        assert "in progress" in _tables(root, "remove", success=False)
+    _tables(root, "remove")
+    assert not new.exists() and _snapshot(old) == original
+    marker = {"schema": install_server.UPDATE_STATE_SCHEMA, "stage": "switching",
+              "target_build": 2, "previous_build": 1, "backup": str(data / "backup/pre-2")}
+    (root / "update-state.json").write_text(json.dumps(marker), encoding="utf-8")
+    assert "pending update" in _tables(root, "install", wheel, success=False)
+    assert not new.exists() and _snapshot(old) == original
+    install_server.rollback(root)
+    assert install_server.current_build(root) == 1 and _snapshot(old) == original
+    _tables(root, "remove")
+    assert not old.exists() and not new.exists()
+
+
+def test_damaged_installation_cannot_redirect_maintenance(installed, wheels):
+    root, data = installed
+    _, wheel, _ = wheels
+    current = root / "current.json"
+    original = current.read_bytes()
+    code = root / "releases/1"
+    for path, wrong in (
+        (current, b"{}"),
+        (current, original.replace(b'"build": 1', b'"build": true')),
+        (current, original.replace(b"{", b'{"build":0,', 1)),
+        (code / "operon/__build__.py", b"BUILD = 7"),
+        (root / "installation.json", b'{"schema":"installation/1","build":1,"product":"operon"}'),
+    ):
+        saved = path.read_bytes()
+        path.write_bytes(wrong)
+        _tables(root, "repair", wheel, success=False)
+        path.write_bytes(saved)
+        assert not (code / "library").exists()
+
+    def link(alias, target):
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(alias))
+        else:
+            alias.symlink_to(target, target_is_directory=True)
+
+    elsewhere = root.parent / "moved"
+    code.rename(elsewhere)
+    link(code, elsewhere)
+    _tables(root, "repair", wheel, success=False)
+    assert not (elsewhere / "library").exists()
+    if os.name == "nt":
+        code.rmdir()
+    else:
+        code.unlink()
+    elsewhere.rename(code)
+    link(code / "library", data)
+    before = _snapshot(data)
+    _tables(root, "install", wheel, success=False)
+    assert _snapshot(data) == before
+
+
+def test_archive_install_from_a_separate_cwd_provides_an_offline_manager(tmp_path, archives, wheels):
+    source, _ = archives
+    _, wheel, _ = wheels
+    folder = tmp_path / "安装 包"
+    folder.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONPATH", "PYTHONHOME"))}
+    env.update(TMP=str(tmp_path), TEMP=str(tmp_path), TMPDIR=str(tmp_path), PYTHONUTF8="1")
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    if os.name == "nt":
+        package = build_platform_packages.build_windows(source, folder, 1)
+        with zipfile.ZipFile(package) as bundled:
+            bundled.extractall(folder)
+        shutil.copyfile(archives[1], folder / archives[1].name)
+        installer = folder / "install.cmd"
+    else:
+        package = build_platform_packages.build_linux(source, folder, 1)
+        with tarfile.open(package) as bundled:
+            bundled.extractall(folder, filter="data")
+        installer = folder / "operon-1/install.sh"
+    root = tmp_path / "离线 安装"
+    result = subprocess.run([installer, root], stdin=subprocess.DEVNULL, env=env, cwd=tmp_path,
+                            capture_output=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert not list(tmp_path.glob("operon-install-*"))
+    assert install_server.current_build(root) == 1
+    assert "tables" in _tables(root, "--help").splitlines()[0]
+    _tables(root, "install", wheel)
+    assert (root / "releases/1/library/tables/table.group/operator.py").is_file()
+    _tables(root, "remove")
+
+
+@pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"),
+                    reason="Provide a standalone runtime archive with its published SHA256")
+def test_bundled_python_needs_no_external_python_or_site_packages(tmp_path, archives, wheels):
+    archive = Path(os.environ["OPERON_TEST_PORTABLE_RUNTIME"])
+    with archive.open("rb") as stream:
+        assert hashlib.file_digest(stream, "sha256").hexdigest() == os.environ["OPERON_TEST_PORTABLE_SHA256"]
+    source = tmp_path / "runtime"
+    with tarfile.open(archive) as bundled:
+        bundled.extractall(source, filter="data")
+    root = tmp_path / "独立 安装"
+    install_server.install(archives[0], root, runtime=source / "python")
+    assert b"python" in _launcher(root, "tables").read_bytes()
+    assert str(sys.executable).encode() not in _launcher(root, "tables").read_bytes()
+    _tables(root, "install", wheels[1])
+    _tables(root, "repair", wheels[1])
+    _tables(root, "remove")

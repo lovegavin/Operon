@@ -23,7 +23,7 @@ def _snapshot_source(temporary) -> Path:
         shutil.copytree(package_release.repo_root() / name, source / name, ignore=ignore)
     scripts = source / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
-    for name in ("host_entry.py", "install_server.py", "package_release.py"):
+    for name in ("host_entry.py", "install_server.py", "package_release.py", "portable_tables.py", "tables_entry.py"):
         shutil.copy2(package_release.repo_root() / "scripts" / name, scripts / name)
     return source
 
@@ -82,6 +82,7 @@ def test_manifest_describes_the_payload(built):
     assert not any("__pycache__" in name for name in names)
     assert "scripts/host_entry.py" in names
     assert "scripts/install_server.py" in names
+    assert {"scripts/portable_tables.py", "scripts/tables_entry.py", "operon/table_wheel.py"} <= names
     assert "operon/root_cli.py" in names
     assert "operon/builtin.json" in names
     assert "operon_sdk/protocol.py" in names
@@ -115,6 +116,7 @@ def test_check_release_accepts_fresh_archive_and_rejects_tampering(built, tmp_pa
 
 
 @pytest.mark.parametrize("change", ["protocols", "protocol_version", "slot", "interpreter", "absent",
+                                    "scripts/portable_tables.py", "scripts/tables_entry.py", "operon/table_wheel.py",
                                     "duplicate", "undeclared", "member", "build"])
 def test_check_and_install_refuse_an_invalid_application_before_writing(built, tmp_path, change):
     with _read_zip(built[0]["path"]) as source:
@@ -123,6 +125,8 @@ def test_check_and_install_refuse_an_invalid_application_before_writing(built, t
         document[change] = 1
     elif change == "build":
         document["build"] = True
+    elif change.endswith(".py"):
+        document["files"] = [item for item in document["files"] if item["path"] != change]
     elif change == "absent":
         document["files"] = [item for item in document["files"] if item["path"] != "operon/capsules/interpreter.py"]
     elif change == "duplicate":

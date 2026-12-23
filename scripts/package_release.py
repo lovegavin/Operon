@@ -118,7 +118,8 @@ def payload_entries(source: Path, build: int) -> list[tuple[str, bytes]]:
         for path in _walk(base, allow_any=True):
             entries.append((package + "/" + path.relative_to(base).as_posix(), path.read_bytes()))
 
-    for script in ("host_entry.py", "host_http.py", "install_server.py", "package_release.py", "uninstall_auth.py"):
+    for script in ("host_entry.py", "host_http.py", "install_server.py", "package_release.py",
+                   "portable_tables.py", "tables_entry.py", "uninstall_auth.py"):
         candidate = source / "scripts" / script
         if candidate.is_file():
             entries.append(("scripts/" + script, candidate.read_bytes()))
