@@ -135,7 +135,7 @@
     {
       "name": "analysis.save",
       "kind": "invoke",
-      "description": "Validate and save all nodes and connections together, without raw data. Returns a revision and normalized graph. When editing, supply base_revision. On revision_conflict, inspect the current revision and keep the user's draft.",
+      "description": "Validate and save all nodes and connections together, without raw data. Returns a revision and normalized graph. Use create_only=true for a new graph or base_revision for an edit. On revision_conflict, inspect the current revision and keep the user's draft.",
       "args": [
         {
           "name": "graph",
@@ -149,7 +149,14 @@
           "flag": "--base-revision",
           "type": "string",
           "required": false,
-          "description": "Revision you edited. A conflicting newer save prevents this write. Omit for an independent save."
+          "description": "Revision you edited. A conflicting newer save prevents this write. Omitting both save conditions permits an unconditional save."
+        },
+        {
+          "name": "create_only",
+          "flag": "--create-only",
+          "type": "boolean",
+          "required": false,
+          "description": "If true, reject an existing graph ID in this account, even for identical content. Do not combine with base_revision."
         }
       ],
       "roles": [

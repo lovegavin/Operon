@@ -175,7 +175,7 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
             if (getattr(arg, "type", "string") or "string") == "boolean":
                 if value is True:
                     argv.append(flag)
-                elif value in (False, None):
+                elif value is False or (not spec.id.startswith("analysis.") and value in (False, None)):
                     continue
                 else:
                     raise ApiError(

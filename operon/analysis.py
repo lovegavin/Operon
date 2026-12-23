@@ -476,7 +476,11 @@ class Workspace:
             raise AnalysisError('integrity_error', 'Current revision belongs to another graph')
         return revision
 
-    def save(self, graph, base_revision=None):
+    def save(self, graph, base_revision=None, create_only=False):
+        if not isinstance(create_only, bool):
+            raise AnalysisError('invalid_argument', 'create_only must be a boolean')
+        if create_only and base_revision is not None:
+            raise AnalysisError('invalid_argument', 'Choose either create_only or base_revision')
         obj = _parse(graph, _MAX_GRAPH, 'invalid_graph')
         catalog = _graph_catalog(obj)
         try:
@@ -491,8 +495,11 @@ class Workspace:
             if base_revision is not None and self.show(base_revision)['graph']['graph_id'] != graph_id:
                 raise AnalysisError('invalid_argument', 'The base revision belongs to another graph')
             current = self._current_revision(graph_id)
-            if base_revision is not None and current not in (None, base_revision, revision):
-                raise AnalysisError('revision_conflict', 'Open the current revision and review changes before saving',
+            if ((create_only and current is not None)
+                    or (base_revision is not None and current not in (None, base_revision, revision))):
+                message = (f'Graph ID already exists. Review the current revision {current} before editing'
+                           if create_only else 'Open the current revision and review changes before saving')
+                raise AnalysisError('revision_conflict', message,
                                     {'graph_id': graph_id, 'base_revision': base_revision, 'current_revision': current})
             _publish(self.graphs / (revision + '.json'), obj)
             if current != revision:

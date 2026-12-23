@@ -498,7 +498,7 @@ COMMAND_TREE = """Operon root commands:
   analysis assets [--capsule ID]
   analysis link --sources JSON [--capsule ID]
   analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN [--request-id ID]
-  analysis save (--graph JSON | --graph-stdin) [--base-revision REVISION]
+  analysis save (--graph JSON | --graph-stdin) [--create-only | --base-revision REVISION]
   analysis show --revision REVISION
   analysis build --revision REVISION (--inputs JSON | --inputs-stdin | --csv-stdin)
   analysis preview --capsule ID
@@ -663,6 +663,9 @@ def _build_parser():
                 if field in ("csv", "inputs"):
                     source.add_argument("--csv-stdin", action="store_true",
                                         help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
+            elif field == "create_only":
+                action.add_argument("--create-only", action="store_true",
+                                    help="reject an existing graph ID, incompatible with --base-revision")
             elif field == "format":
                 action.add_argument("--format", help="use json for all named outputs in outputs.json")
             elif field == "request_id":
@@ -1150,7 +1153,7 @@ _ANALYSIS_ARGS = {
     "assets": ("capsule",),
     "link": ("sources", "capsule"),
     "group": ("csv", "group", "value", "request_id"),
-    "save": ("graph", "base_revision"),
+    "save": ("graph", "base_revision", "create_only"),
     "show": ("revision",),
     "build": ("revision", "inputs"),
     "preview": ("capsule",),
