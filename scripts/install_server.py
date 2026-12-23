@@ -262,9 +262,21 @@ def _tables_shim(root: Path, launcher: Path, windows: bool) -> None:
     if windows:
         python = (r"%~dp0..\python\python.exe" if (root / "python/python.exe").is_file()
                   else str(installed_python).replace("%", "%%"))
-        command = ('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
-                   f'"{python}" -I -S -B -X utf8 "%~dp0tables_entry.py" %*\r\n')
-        publish("tables.cmd", command.encode("oem" if os.name == "nt" else "utf-8"))
+        command = "@echo off\r\nsetlocal DisableDelayedExpansion\r\n"
+        if not python.isascii():
+            # A .cmd file is decoded by the active console, which may differ
+            # from the installer's OEM page. Only the path line needs UTF-8.
+            command += (
+                'set "OPERON_PAGE="\r\n'
+                'for /f "tokens=2 delims=:" %%p in (\'chcp\') do set "OPERON_PAGE=%%p"\r\n'
+                'if not defined OPERON_PAGE exit /b 2\r\n'
+                'chcp 65001 >nul || exit /b 2\r\n'
+                f'set "OPERON_TABLES_PY={python}"\r\n'
+                'chcp %OPERON_PAGE% >nul || exit /b 2\r\n'
+            )
+            python = "%OPERON_TABLES_PY%"
+        command += f'"{python}" -I -S -B -X utf8 "%~dp0tables_entry.py" %*\r\n'
+        publish("tables.cmd", command.encode("utf-8"))
     else:
         python = ('"$here/../python/bin/python3"' if (root / "python/bin/python3").is_file()
                   else shlex.quote(str(installed_python)))

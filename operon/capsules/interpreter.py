@@ -82,7 +82,9 @@ def _prepare(directory: Path, metadata: dict, data: Path | None = None) -> dict[
 # Send the checked source in memory, not by reopening a mutable file. Only the
 # connected inputs and declared parameters are passed to the operator function.
 _WORKER = """
-import json, sys
+import json, os, sys
+if os.name == "nt":
+    os.chdir(os.environ["HOME"])
 request = json.loads(sys.stdin.buffer.read())
 module = {"__name__": "frozen_operator"}
 exec(compile(request["source"], "<frozen operator>", "exec"), module)
@@ -104,9 +106,14 @@ def _unique_fields(pairs):
 
 def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: dict) -> dict:
     _, source = operator
+    directory = env["HOME"]
+    # CreateProcessW can reject a deep working directory before Python starts.
+    # The isolated worker enters its private cache before reading the request.
+    if sys.platform == "win32" and len(directory.encode("utf-16-le")) // 2 >= 259:
+        directory = None
     process = subprocess.run(
         [sys.executable, "-I", "-B", "-S", "-c", _WORKER],
-        env=env, cwd=env["HOME"], timeout=_TIMEOUT_SECONDS, capture_output=True,
+        env=env, cwd=directory, timeout=_TIMEOUT_SECONDS, capture_output=True,
         input=_encode({"source": source, "inputs": inputs, "params": params}),
     )
     if process.returncode:

@@ -194,3 +194,36 @@ def test_invalid_csv_keeps_the_failing_region_step(workspace, text, detail):
     capsule = _build(workspace, analysis._region_graph("r", "n"), text)
     failed = _failed(workspace, capsule, "step_failed")
     assert failed["steps"][0]["id"] == "regions" and detail in failed["error"]["message"]
+
+
+def test_long_working_directory_keeps_the_mounted_file_and_run_cache_private(tmp_path, monkeypatch):
+    from operon.accounts import Accounts
+    from operon.analysis_queue import LocalQueue, work_once
+
+    data = tmp_path / "本地 分析"
+    while len(str(data)) < 263:
+        data /= "单独 工作空间 0123456789"
+    accounts = Accounts(data, data.parent / "secrets")
+    queue = LocalQueue(accounts, accounts.create("alice")["account"])
+    workspace = queue.workspace
+    blob_store.add_asset(data, str(_REGIONS))
+    example = analysis.discover(name=_NAME)["example"]
+    capsule = _build(workspace, example["graph"], example["inputs"]["csv"])
+    plan = workspace.capsules / capsule / "plan.json"
+    original = plan.read_bytes()
+    # A worker starting in its parent's directory must not read this decoy.
+    (tmp_path / "m49-regions.csv").write_bytes(b"wrong")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(analysis, "TABLES", tmp_path / "uninstalled")
+    first = workspace.run(capsule, "direct")
+    assert first == workspace.run(capsule, "direct")
+    assert [row["group"] for row in first["result"]["groups"]] == ["Africa", "Asia"]
+    assert not list((workspace.base / "cache").iterdir())
+    pending = queue.submit(capsule, "queued")
+    assert pending["run_id"] != first["run_id"]
+    assert work_once(accounts) and not work_once(accounts)
+    assert queue.status(pending["run_id"])["state"] == "succeeded"
+    assert workspace.result(capsule, pending["run_id"]) == {**first, "run_id": pending["run_id"]}
+    assert workspace.export(capsule, first["run_id"])["files"] == workspace.export(capsule, pending["run_id"])["files"]
+    assert not list((workspace.base / "cache").iterdir())
+    assert plan.read_bytes() == original and (tmp_path / "m49-regions.csv").read_bytes() == b"wrong"

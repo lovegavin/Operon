@@ -220,3 +220,33 @@ def test_bundled_python_needs_no_external_python_or_site_packages(tmp_path, arch
     _tables(root, "install", wheels[1])
     _tables(root, "repair", wheels[1])
     _tables(root, "remove")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows console and command launcher")
+@pytest.mark.parametrize("page", [437, 936, 65001])
+def test_table_manager_keeps_the_installing_python_across_console_pages(tmp_path, installed, wheels, page):
+    root, _ = installed
+    wheel = shutil.copyfile(wheels[1], tmp_path / "表库 !数据 & 1.whl")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHON"))}
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    env.update(PATH=str(system), PYTHONHOME=str(tmp_path / "no-python"), PYTHONPATH=str(tmp_path))
+    launcher = _launcher(root, "tables")
+    # The test owns this hidden console, so switching its page cannot affect the user's terminal.
+    script = tmp_path / "invoke.cmd"
+    script.write_bytes((
+        "@echo off\r\n"
+        "setlocal DisableDelayedExpansion\r\n"
+        f"chcp {page}>nul || exit /b 101\r\n"
+        "chcp\r\n"
+        'call "%~1" install "%~2"\r\n'
+        'set "exitcode=%errorlevel%"\r\n'
+        "chcp\r\n"
+        "exit /b %exitcode%\r\n"
+    ).encode("ascii"))
+    result = subprocess.run([script, launcher, wheel], cwd=tmp_path, env=env,
+                            capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+    assert result.returncode == 0, (result.returncode, result.stderr[:140])
+    lines = result.stdout.splitlines()
+    assert lines[0] == lines[-1] and str(page).encode() in lines[0]
+    assert (root / "releases/1/library/tables/table.group/operator.py").is_file()
+    _tables(root, "remove")
