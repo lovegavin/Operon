@@ -4257,6 +4257,8 @@ Object.assign(I18N_ZH, {
   "The CSV library is managed on the computer running Studio. The workspace installer below cannot change it.": "表格算子库由运行 Studio 的主机管理。下方的工作空间安装器无法更改它。",
   "Install a workspace library": "安装工作空间算子库",
   "Installed workspace libraries": "工作空间已安装的算子库",
+  "Graph outputs": "图的最终输出", "Output name": "输出名称",
+  "Download all outputs (JSON)": "下载全部输出（JSON）",
   "Request ID": "请求号", "Retry with the same ID": "用原请求号重试", "Dismiss retry": "放弃重试",
   "Queue on this root": "在本根排队运行", "My background runs": "我的后台运行",
   "The service runs queued capsules even after you sign out. Cancellation takes effect before the next step.": "退出登录后，本根服务仍会执行排队的胶囊。取消将在下一步开始前生效。",
@@ -4588,7 +4590,7 @@ const analysisPage = (() => {
   const regionOperator = "table.m49_region";
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
   const graphNames = new Map();
-  let catalog, regionVersion, checkedFiles, libraryInfo;
+  let catalog, regionVersion, checkedFiles, libraryInfo, namedOutputs;
   // Textareas normalize CRLF. Freeze the original text until the user edits it.
   let importedCSV, inputLimit, activeRead;
   const csvText = () => importedCSV ?? field("csv").value;
@@ -4861,12 +4863,18 @@ const analysisPage = (() => {
 
   function clearResult() {
     field("result").hidden = true;
+    namedOutputs = null;
+    field("named").hidden = true;
+    field("output-names").replaceChildren();
+    field("output-value").textContent = "";
     field("rows").replaceChildren();
     field("report").textContent = "";
     field("chart").removeAttribute("src");
-    for (const link of field("result").querySelectorAll("a[href]")) {
-      URL.revokeObjectURL(link.href);
-      link.removeAttribute("href");
+    for (const section of ["result", "named"]) {
+      for (const link of field(section).querySelectorAll("a[href]")) {
+        URL.revokeObjectURL(link.href);
+        link.removeAttribute("href");
+      }
     }
   }
 
@@ -5037,6 +5045,22 @@ const analysisPage = (() => {
     return text;
   }
 
+  function renderOutput() {
+    const name = value("output-names");
+    const selected = namedOutputs && Object.hasOwn(namedOutputs, name) ? namedOutputs[name] : "";
+    field("output-value").textContent = typeof selected === "string" ? selected : pretty(selected);
+  }
+
+  async function verifiedContent(file, type) {
+    const invalid = () => new Error(L("下载文件核验失败。", "Download verification failed."));
+    if (file?.media_type !== type || typeof file.content !== "string") throw invalid();
+    const bytes = new TextEncoder().encode(file.content);
+    if (bytes.length !== file.bytes || !crypto.subtle) throw invalid();
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    if (Array.from(digest, n => n.toString(16).padStart(2, "0")).join("") !== file.sha256) throw invalid();
+    return file.content;
+  }
+
   async function showResult(capsule, run, epoch, executed = null) {
     if (executed) {
       if (executed.status !== "succeeded" || executed.capsule_id !== capsule || !run) {
@@ -5045,15 +5069,47 @@ const analysisPage = (() => {
       // Keep the ID available for lookup even if the export request fails.
       field("run-id").value = run;
     }
-    const record = await request("export", {capsule, run});
+    let record, named = false;
+    try {
+      record = await request("export", {capsule, run});
+    } catch (error) {
+      if (epoch !== state.sessionEpoch) return;
+      if (error.code !== "unsupported_export") throw error;
+      named = true;
+      record = await request("export", {capsule, run, format: "json"});
+    }
     if (epoch !== state.sessionEpoch) return;
-    const table = record.files?.["groups.json"]?.content;
-    const chart = record.files?.["chart.svg"]?.content;
-    const report = record.files?.["report.txt"]?.content;
-    const groups = typeof table === "string" && JSON.parse(table);
-    if (record.status !== "succeeded" || record.capsule_id !== capsule || record.run_id !== run ||
-        (executed && (record.result_sha256 !== executed.result_sha256 || record.revision !== executed.revision)) ||
-        !Array.isArray(groups) || !groups.length || typeof report !== "string" || typeof chart !== "string") {
+    if (record?.status !== "succeeded" || record.capsule_id !== capsule || record.run_id !== run ||
+        !/^[0-9a-f]{64}$/.test(record.revision) || !/^[0-9a-f]{64}$/.test(record.result_sha256) ||
+        (executed && (record.result_sha256 !== executed.result_sha256 || record.revision !== executed.revision))) {
+      throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
+    }
+    if (named) {
+      const file = record.files?.["outputs.json"];
+      const content = await verifiedContent(file, "application/json");
+      if (epoch !== state.sessionEpoch) return;
+      const outputs = JSON.parse(content);
+      if (file.sha256 !== record.result_sha256 || !outputs || typeof outputs !== "object" ||
+          Array.isArray(outputs) || !Object.keys(outputs).length ||
+          Object.keys(outputs).some(key => !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(key))) {
+        throw new Error(L("输出与运行记录不符。", "Outputs do not match the run record."));
+      }
+      namedOutputs = outputs;
+      field("output-names").replaceChildren(...Object.keys(outputs).map(key => new Option(key, key)));
+      renderOutput();
+      field("download-outputs").href = URL.createObjectURL(new Blob([content], {type: "application/json;charset=utf-8"}));
+      field("named").hidden = false;
+      notice = ["已读取图的全部最终输出。", "Loaded all final graph outputs."];
+      return;
+    }
+    const [table, chart, report] = await Promise.all([
+      verifiedContent(record.files?.["groups.json"], "application/json"),
+      verifiedContent(record.files?.["chart.svg"], "image/svg+xml"),
+      verifiedContent(record.files?.["report.txt"], "text/plain"),
+    ]);
+    if (epoch !== state.sessionEpoch) return;
+    const groups = JSON.parse(table);
+    if (!Array.isArray(groups) || !groups.length) {
       throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
     }
     const svg = staticChart(chart);
@@ -5431,6 +5487,7 @@ const analysisPage = (() => {
       if (event.dataTransfer) importCSV(event.dataTransfer);
     };
     field("mode").onchange = () => perform("mode");
+    field("output-names").onchange = renderOutput;
     field("operator").onchange = renderOperator;
     for (const key of ["query", "name", "version"]) {
       field(key).onkeydown = event => {

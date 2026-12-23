@@ -129,10 +129,21 @@ async function verifyAnalysis() {
   fieldA('lookup').click(); await settled();
   check(fieldA('result').hidden && !fieldA('download-chart').hasAttribute('href'), 'mismatched export');
   records.export.run_id = run;
-  records.export.files['chart.svg'].content = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</scr' + 'ipt></svg>';
+  const chartFile = records.export.files['chart.svg'], originalChart = structuredClone(chartFile);
+  chartFile.bytes += 1;
+  fieldA('lookup').click(); await settled();
+  check(fieldA('result').hidden && !fieldA('download-groups').hasAttribute('href'), 'wrong length');
+  Object.assign(chartFile, originalChart, {sha256:'0'.repeat(64)});
+  fieldA('lookup').click(); await settled();
+  check(fieldA('result').hidden && !fieldA('download-report').hasAttribute('href'), 'wrong digest');
+  chartFile.content = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</scr' + 'ipt></svg>';
+  const bytes = new TextEncoder().encode(chartFile.content);
+  chartFile.bytes = bytes.length;
+  chartFile.sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+    b => b.toString(16).padStart(2, '0')).join('');
   fieldA('lookup').click(); await settled();
   check(fieldA('result').hidden && !fieldA('download-chart').hasAttribute('href'), 'unsafe SVG');
-  records.export.files['chart.svg'].content = records.run.result.chart;
+  Object.assign(chartFile, originalChart);
   failure = {message:'invalid number', detail:{run_id:'failed-run', capsule_id:capsule}};
   fieldA('run').click(); await settled();
   check(fieldA('run-id').value === 'failed-run' && fieldA('result').hidden &&
