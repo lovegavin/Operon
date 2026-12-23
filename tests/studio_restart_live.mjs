@@ -32,7 +32,7 @@ function send(method, params = {}) {
   });
 }
 
-async function exercise({phase, password, capsule, run, revision, portable}) {
+async function exercise({phase, password, capsule, run, revision, portable, launcher, wheel}) {
   const el = id => document.getElementById(id);
   const field = name => el("analysis-" + name);
   const check = (ok, label) => { if (!ok) throw Error(label); };
@@ -66,14 +66,76 @@ async function exercise({phase, password, capsule, run, revision, portable}) {
     return el("whoami")?.textContent === "alice" && !el("page-analysis").hidden &&
       Array.from(field("capsules").options).some(option => option.value === capsule);
   }
-  if (phase === "create") {
+  const draft = "门店,实收\n北店,2\n南店,-3\n北店,\n北店,8\n";
+  function enterDraft() {
+    input("group", "门店");
+    input("value", "实收");
+    input("csv", draft);
+  }
+  function checkDraft() {
+    check(field("csv").value === draft && field("group").value === "门店" &&
+      field("value").value === "实收" && !field("capsule").value, "unsaved CSV and columns must survive maintenance");
+  }
+  if (phase === "empty" || (phase === "create" && !portable)) {
     await login();
     await wait("overview", () => !el("page-overview").hidden);
     el("page-overview").querySelector('a[href="#/analysis"]').click();
+    await wait("initial analysis", () => !el("page-analysis").hidden && !field("file").disabled);
+  }
+  if (phase === "empty") {
+    const info = field("install");
+    await wait("first use", () => !info.hidden);
+    const language = code => {
+      el("lang").value = code;
+      el("lang").dispatchEvent(new Event("change", {bubbles:true}));
+    };
+    language("en");
+    check(info.textContent.includes("not installed") && info.textContent.includes(launcher + " install") &&
+      info.textContent.includes(wheel) && field("quick").disabled && field("example").disabled, "first install command");
+    language("zh");
+    check(info.textContent.includes("尚未安装") && info.textContent.includes(wheel), "Chinese first install");
+    enterDraft();
+    check(field("save").disabled, "no saving before installation");
+    document.querySelector('#nav a[href="#/libraries"]').click();
+    await wait("independent library", () => !el("page-libraries").hidden &&
+      el("library-tables").textContent.includes(launcher + " install"));
+    const files = new DataTransfer();
+    files.items.add(new File(["unneeded"], wheel));
+    el("library-picker").files = files.files;
+    el("library-picker").dispatchEvent(new Event("change"));
+    check(!el("library-file").value && el("library-status").textContent.includes("Studio"), "picker rejected before upload");
+    el("library-file").value = "folder/" + wheel;
+    el("library-install").click();
+    check(!el("library-file").value && el("library-status").textContent.includes("Studio"), "path rejected before approval");
+    document.querySelector('#nav a[href="#/analysis"]').click();
+    await wait("return", () => !el("page-analysis").hidden);
+    checkDraft();
+    return {absent:true};
+  } else if (phase === "installed" || phase === "incomplete") {
+    await click("refresh");
+    checkDraft();
+    if (phase === "incomplete") {
+      check(field("install").textContent.includes(launcher + " repair") &&
+        field("install").textContent.includes("table.group") && field("quick").disabled &&
+        field("save").disabled && field("build").disabled, "missing implementation");
+      return {incomplete:true};
+    }
+    check(field("install").hidden && !field("quick").disabled, "ready without reloading page");
+    document.querySelector('#nav a[href="#/libraries"]').click();
+    await wait("verified table operators", () => !el("page-libraries").hidden &&
+      el("library-tables").textContent.includes("table.m49_region"));
+    check(!el("library-tables").textContent.includes(" install ") &&
+      !el("library-rows").querySelector("button"), "standalone library is read only");
+    document.querySelector('#nav a[href="#/analysis"]').click();
+    await wait("return", () => !el("page-analysis").hidden);
+    checkDraft();
+    return {operators:field("operator").options.length};
+  } else if (phase === "create") {
+    if (portable) {
+      await click("refresh");
+      checkDraft();
+    } else enterDraft();
     await wait("initial analysis", () => !el("page-analysis").hidden && !field("save").disabled);
-    input("group", "门店");
-    input("value", "实收");
-    input("csv", "门店,实收\n北店,2\n南店,-3\n北店,\n北店,8\n");
     await click("quick");
   } else if (phase === "offline" || phase === "retry") {
     check(field("capsule").value === capsule && field("run-id").value === run, "original selection lost");
@@ -83,6 +145,9 @@ async function exercise({phase, password, capsule, run, revision, portable}) {
         !field("download-chart").hasAttribute("href") && el("whoami").textContent === "alice", "outage not shown");
       return {offline:true};
     }
+    await click("refresh");
+    check(field("example").disabled === portable && field("capsule").value === capsule &&
+      field("run-id").value === run && !field("result").hidden, "library refresh changed selected run");
   } else if (phase === "reload") {
     await wait("session restored after reload", historyReady);
     check(field("result").hidden && !field("run-id").value && el("login-view").hidden, "expected clean restored editor");
@@ -116,7 +181,7 @@ async function exercise({phase, password, capsule, run, revision, portable}) {
 }
 
 try {
-  if (inputs.phase === "create") {
+  if (inputs.phase === "create" || inputs.phase === "empty") {
     while (true) {
       const ready = await send("Runtime.evaluate", {
         expression: 'document.readyState === "complete" && !!document.getElementById("login-form")'

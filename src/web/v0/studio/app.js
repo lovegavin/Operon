@@ -271,7 +271,7 @@ function resetSessionView() {
   b80RenderedReceipt = "";
   for (const selector of [
     "#task-detail", "#receipt-detail", "#account-detail", "#capsule-detail",
-    "#operator-detail", "#library-detail", "#slot-detail", "#plan-detail",
+    "#operator-detail", "#library-detail", "#library-tables", "#slot-detail", "#plan-detail",
     "#remote-workspace", "#workspace-identity", "#root-audit-detail", "#token-detail",
   ]) {
     const node = $(selector);
@@ -4253,6 +4253,10 @@ function applyTheme() {
 Object.assign(I18N_ZH, {
   "CSV analysis": "CSV 分组分析", "Compare group means on this root": "在本根比较各组均值",
   "Refresh history": "刷新历史记录",
+  "Standalone CSV library": "独立表格算子库",
+  "The CSV library is managed on the computer running Studio. The workspace installer below cannot change it.": "表格算子库由运行 Studio 的主机管理。下方的工作空间安装器无法更改它。",
+  "Install a workspace library": "安装工作空间算子库",
+  "Installed workspace libraries": "工作空间已安装的算子库",
   "Request ID": "请求号", "Retry with the same ID": "用原请求号重试", "Dismiss retry": "放弃重试",
   "Queue on this root": "在本根排队运行", "My background runs": "我的后台运行",
   "The service runs queued capsules even after you sign out. Cancellation takes effect before the next step.": "退出登录后，本根服务仍会执行排队的胶囊。取消将在下一步开始前生效。",
@@ -4397,8 +4401,43 @@ function watchLanguageChanges() {
 }
 
 // -- operator libraries page ----------------------------------------
+function renderTableLibrary(panel, info, compact = false) {
+  const labels = {
+    ready: ["表格算子库已就绪", "CSV library ready"],
+    absent: ["尚未安装表格算子库", "CSV library not installed"],
+    incomplete: ["表格算子库缺少文件", "CSV library files missing"],
+    invalid: ["部分表格算子未通过核验", "CSV library verification failed"],
+  };
+  panel.hidden = !info;
+  panel.textContent = "";
+  if (!info) return;
+  if (!Object.hasOwn(labels, info.state) || ![info.operators, info.invalid, info.missing].every(Array.isArray)) {
+    panel.textContent = L("无法确认表格算子库状态，请刷新。", "Could not check the CSV library. Refresh to retry.");
+    return;
+  }
+  const lines = [L(...labels[info.state])];
+  if (info.operators.length) lines.push(L("已核验 ", "Verified ") + info.operators.join(", "));
+  if (info.state !== "ready" && !compact) {
+    if (info.invalid.length) lines.push(L("核验失败 ", "Invalid ") + info.invalid.join(", "));
+    if (info.missing.length) lines.push(L("缺少 ", "Missing ") + info.missing.join(", "));
+    lines.push(L("已打包的胶囊仍可运行或查询。", "You can still run existing capsules and look up results."));
+    if (info.portable === "windows" || info.portable === "linux") {
+      const launcher = info.portable === "windows" ? ".\\tables.cmd" : "./tables";
+      const action = info.state === "absent" ? "install" : "repair";
+      lines.push(L("请主机管理员在解压目录中运行以下命令，将文件名换成独立表格库包的实际路径。完成后刷新。",
+        "Ask the host administrator to run this in the unpacked folder with the actual path to the separate table wheel. Then refresh."));
+      lines.push(launcher + " " + action + ' "operon_table_library-1.0.0-py3-none-any.whl"');
+    } else {
+      lines.push(L("请主机管理员将独立表格算子库与 Studio 安装到同一软件包目录，然后刷新。",
+        "Ask the host administrator to install the separate operon-table-library wheel into the same package directory as Studio. Then refresh."));
+    }
+  }
+  panel.textContent = lines.join("\n");
+}
+
 async function refreshInstalledLibraries() {
   const root = localRootRow();
+  renderTableLibrary($("#library-tables"), root?.table_library);
   const rows = (root && Array.isArray(root.libraries)) ? root.libraries : [];
   const canAdmin = targetRootCanAdmin("local");
   const tbody = $("#library-rows");
@@ -4412,7 +4451,7 @@ async function refreshInstalledLibraries() {
       <td>${esc(String(row.digest || "").slice(0, 24))}…</td>
       <td><button class="ghost" type="button" data-uninstall="${esc(row.name || "")}" data-version="${esc(row.version || "")}"${disabled}>卸载</button></td>
     </tr>`;
-  }).join("") : `<tr><td colspan="4" class="muted">${esc(L("本根尚未安装算子库。", "No operator library installed on this root."))}</td></tr>`;
+  }).join("") : `<tr><td colspan="4" class="muted">${esc(L("暂无工作空间算子库。", "No workspace libraries installed."))}</td></tr>`;
 }
 
 async function elevate(password, purpose) {
@@ -4444,15 +4483,27 @@ function browsePackage(kind) {
 function applyPickedPackage(kind, path) {
   const target = packageTarget(kind);
   if (!path) return;
+  if (standaloneWheel(kind, path)) return;
   target.input.value = path;
   target.input.dispatchEvent(new Event("input", { bubbles: true }));
   target.status.hidden = false;
   target.status.textContent = L(`已选择 ${path}`, `selected ${path}`);
 }
 
+function standaloneWheel(kind, path) {
+  if (kind !== "library" || !/(?:^|[\\/])operon_table_library-[^\\/]+\.whl$/i.test(path)) return false;
+  const target = packageTarget(kind);
+  target.input.value = "";
+  target.detail.hidden = true;
+  target.status.hidden = false;
+  target.status.textContent = L("独立表格库需在 Studio 主机上安装，请查看上方说明。",
+    "Install the standalone CSV library on the Studio host. See the instructions above.");
+  return true;
+}
+
 async function handlePickedPackage(kind, file) {
   const target = packageTarget(kind);
-  if (!file) return;
+  if (!file || standaloneWheel(kind, file.name)) return;
   target.status.hidden = false;
   target.status.textContent = L(`正在读取 ${file.name} …`, `reading ${file.name} ...`);
   try {
@@ -4473,6 +4524,7 @@ async function installExternalPackage(kind) {
   const status = $(isSlot ? "#slot-status" : "#library-status");
   const detail = $(isSlot ? "#slot-detail" : "#library-detail");
   const file = input.value.trim();
+  if (standaloneWheel(kind, file)) return;
   status.hidden = false;
   if (!targetRootCanAdmin("local")) {
     status.textContent = L("仅本根所有者/管理员可以安装槽位/算子库；当前账户没有该权限。", "Only a root owner/admin may install slots or operator libraries; this account lacks permission.");
@@ -4536,7 +4588,7 @@ const analysisPage = (() => {
   const regionOperator = "table.m49_region";
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
   const graphNames = new Map();
-  let catalog, regionVersion, checkedFiles;
+  let catalog, regionVersion, checkedFiles, libraryInfo;
   // Textareas normalize CRLF. Freeze the original text until the user edits it.
   let importedCSV, inputLimit, activeRead;
   const csvText = () => importedCSV ?? field("csv").value;
@@ -4758,6 +4810,8 @@ const analysisPage = (() => {
   function renderStatus() {
     renderRecovery();
     renderJobs();
+    renderTableLibrary(field("install"), libraryInfo?.state === "ready" ? null : libraryInfo);
+    renderTableLibrary(field("installed"), libraryInfo, true);
     renderOperator();
     renderFiles();
     renderPreview();
@@ -4791,10 +4845,11 @@ const analysisPage = (() => {
     field("open").disabled = !value("saved");
     field("open-match").disabled = !value("matches");
     field("find").disabled = !group || !measure || group === measure;
-    field("save").disabled = !graph || field("find").disabled || Boolean(conflict);
-    field("keep").disabled = !conflict?.graph || field("find").disabled;
+    const canBuild = Boolean(example && (!regional || regionVersion));
+    field("save").disabled = !canBuild || !graph || field("find").disabled || Boolean(conflict);
+    field("keep").disabled = !canBuild || !conflict?.graph || field("find").disabled;
     field("quick").disabled = Boolean(pending) || regional || !example || field("save").disabled || !value("csv");
-    field("build").disabled = !revision || !value("csv");
+    field("build").disabled = !canBuild || !revision || !value("csv");
     field("preview").disabled = field("capsule-files").disabled = !value("capsule");
     field("queue").disabled = field("run").disabled = Boolean(pending) || !value("capsule");
     field("review").disabled = !value("capsule") || !value("target");
@@ -4821,7 +4876,7 @@ const analysisPage = (() => {
     field("queue-panel").open = false;
     setJobs([], "");
     baseRevision = "";
-    regionVersion = null;
+    libraryInfo = regionVersion = null;
     graphNames.clear();
     field("mode").value = "standard";
     field("library").open = false;
@@ -4955,9 +5010,9 @@ const analysisPage = (() => {
     }
   }
 
-  function selectGroupRun(record) {
+  function selectGroupRun(record, template) {
     if (!record?.revision || !record.capsule_id || !record.run_id) throw new Error("Invalid run identity");
-    const source = structuredClone(example.graph);
+    const source = structuredClone(template);
     source.nodes.find(node => node.operator.name === "table.group").params = {group: value("group"), value: value("value")};
     openGraph(source, record.revision);
     selectCapsule(record.capsule_id);
@@ -5131,14 +5186,22 @@ const analysisPage = (() => {
         notice = null;
       } else if (fileAction) {
         await inspectFiles(action, epoch);
-      } else if (action === "load" && !example) {
+      } else if (action === "load") {
         const data = await request("discover");
         if (epoch !== state.sessionEpoch) return;
         example = data.example;
+        libraryInfo = data.table_library;
         setOperators(data);
         regionVersion = data.operators?.find(op => op.name === regionOperator)?.version;
         inputLimit = data.max_inputs_json_bytes;
-        if (example && !graph && !value("csv") && !capsule) useExample();
+        if (example && !graph && !capsule && !run) {
+          if (!csvText() && !value("group") && !value("value")) useExample();
+          else {
+            // The user may have filled in the form before the library was installed.
+            graph = structuredClone(example.graph);
+            syncColumns();
+          }
+        }
       } else if (action === "find") {
         selectCapsule("");
         const group = value("group"), measure = value("value");
@@ -5201,7 +5264,7 @@ const analysisPage = (() => {
           const args = action === "group" ? {csv: csvText(), group: value("group"), value: value("value")} : {capsule};
           args.request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
             byte => byte.toString(16).padStart(2, "0")).join("");
-          submission = {action, args};
+          submission = {action, args, template: action === "group" ? example.graph : null};
         }
         const record = await request(action, submission.args);
         if (epoch !== state.sessionEpoch) return;
@@ -5216,7 +5279,7 @@ const analysisPage = (() => {
             !/^run_[0-9a-f]{32}$/.test(record.run_id) || !/^cap_[0-9a-f]{64}$/.test(record.capsule_id) ||
             (action === "run" && record.capsule_id !== capsule)) throw new Error("Invalid run identity");
         pending = null;
-        if (action === "group") selectGroupRun(record);
+        if (action === "group") selectGroupRun(record, submission.template);
         confirmed = true;
         await showResult(record.capsule_id, record.run_id, epoch, record);
       } else if (action === "build") {
@@ -5327,7 +5390,7 @@ const analysisPage = (() => {
         field("run-id").value = error.detail.run_id;
       }
       if (action === "group" && error.detail?.status === "failed" && error.detail.revision &&
-          error.detail.capsule_id && error.detail.run_id) selectGroupRun(error.detail);
+          error.detail.capsule_id && error.detail.run_id) selectGroupRun(error.detail, submission.template);
       if (action === "link" && error.code) {
         if (error.status === 403 || error.code === "forbidden") setFiles(null);
         notice = error.code === "asset_mismatch" ?
@@ -5539,6 +5602,7 @@ async function logout() {
 // that are already valid. Async callers refresh the snapshots afterwards.
 function renderLocalizedSnapshots() {
   analysisPage.renderStatus();
+  renderTableLibrary($("#library-tables"), localRootRow()?.table_library);
   setRemoteNotice(state.remoteNotice);
   // A language refresh invalidates any in-flight issue whose post-load work
   // would otherwise re-show the one-time secret/client config after the

@@ -1680,6 +1680,12 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-recovery { grid-column: 1 / -1; min-width: 0; }
 #analysis-recovery p { margin: 6px 0; }
 #analysis-queue-panel { margin: 12px 0; }
+.table-library-info {
+  border-left: 2px solid var(--accent);
+  padding-left: 12px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 #analysis-job-status { overflow-wrap: anywhere; white-space: pre-line; }
 #analysis-jobs { max-width: 100%; }
 #analysis-recovery, #analysis-conflict { border-left: 2px solid var(--accent); padding-left: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }

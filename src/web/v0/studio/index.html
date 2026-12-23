@@ -128,6 +128,7 @@ operon account bootstrap</pre>
         <button id="analysis-refresh" class="ghost" type="button">Refresh history</button>
       </div>
       <p class="muted">Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.</p>
+      <p id="analysis-install" class="table-library-info" role="status" data-no-i18n hidden></p>
       <fieldset id="analysis-controls" class="analysis-grid">
         <div id="analysis-recovery" hidden>
           <p id="analysis-pending" role="alert" data-no-i18n></p>
@@ -163,6 +164,7 @@ operon account bootstrap</pre>
           <details><summary>Graph preview</summary><pre id="analysis-graph"></pre></details>
           <details id="analysis-library">
             <summary>Find table operators</summary>
+            <p id="analysis-installed" class="small muted" data-no-i18n></p>
             <label>Search terms<input id="analysis-query" type="search" autocomplete="off"></label>
             <div class="analysis-columns">
               <label>Exact operator name<input id="analysis-name" autocomplete="off" spellcheck="false"></label>
@@ -462,17 +464,17 @@ operon account bootstrap</pre>
     </section>
     <section id="page-libraries" class="card" hidden>
       <h2>Libraries</h2>
-      <p class="muted">Install an operator library package (.whl) from a file path, or uninstall an installed version. Operator libraries are managed on this root only.</p>
-      <div class="row">
-      </div>
-      <h3>Install operator library package</h3>
+      <h3>Standalone CSV library</h3>
+      <p id="library-tables" class="table-library-info" role="status" data-no-i18n hidden></p>
+      <p class="small muted">The CSV library is managed on the computer running Studio. The workspace installer below cannot change it.</p>
+      <h3>Install a workspace library</h3>
       <div class="row">
         <input id="library-file" class="path-input" placeholder="D:\path\to\library.whl">
         <button id="library-browse" class="ghost" type="button">Choose file</button>
         <button id="library-install" class="ghost" type="button">Install</button>
       </div>
       <input id="library-picker" type="file" accept=".whl" hidden>
-      <h3>Installed libraries on this root</h3>
+      <h3>Installed workspace libraries</h3>
       <table>
         <thead><tr><th>name</th><th>version</th><th>digest</th><th></th></tr></thead>
         <tbody id="library-rows"></tbody>

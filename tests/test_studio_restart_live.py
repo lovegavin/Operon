@@ -68,7 +68,6 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         suffix = ".cmd" if os.name == "nt" else ""
         command = [install / ("operon" + suffix)]
         tables = install / ("tables" + suffix)
-        subprocess.run([tables, "install", library], cwd=cwd, env=env, check=True, timeout=30)
         # Launch the packaged interpreter directly so even Windows has one killable gateway PID.
         python = install / ("python/python.exe" if os.name == "nt" else "python/bin/python3")
         gateway = [python, "-I", "-B", "-X", "utf8", "-m", "operon.entry", "--root", root]
@@ -149,7 +148,18 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
             "--remote-debugging-port=0", f"--user-data-dir={profile}", origin + "/",
         ], cwd=tmp_path, env=browser_env))
         stack.callback(browser.terminate)
-        original = studio("create", password=password)
+        if portable:
+            launcher = ".\\tables.cmd" if os.name == "nt" else "./tables"
+            assert studio("empty", password=password, launcher=launcher, wheel=library.name) == {"absent": True}
+            assert not (root / "data/package-uploads").exists()
+            assert api("list") == {"graphs": [], "capsules": []}
+            subprocess.run([tables, "install", library], cwd=cwd, env=env, check=True, timeout=30)
+            assert studio("installed") == {"operators": 4}
+            source, = (install / "python").glob("**/site-packages/library/tables/table.group/operator.py")
+            source.unlink()
+            assert studio("incomplete", launcher=launcher) == {"incomplete": True}
+            subprocess.run([tables, "repair", library], cwd=cwd, env=env, check=True, timeout=30)
+        original = studio("create", password=password, portable=portable)
         assert original["rows"] == [["北店", "2", "10", "5"], ["南店", "1", "-3", "-3"]]
         ids = {"capsule": original["capsule"], "run": original["run"]}
         flags = ("--capsule", ids["capsule"], "--run", ids["run"])
@@ -184,7 +194,7 @@ def test_same_machine_studio_gateway_restart(portable, studio_chrome, tmp_path, 
         assert second.pid != first.pid
         assert web.get("/api/bootstrap").json()["authenticated"] is True
         assert api("list") == history and api("result", **ids) == record
-        assert studio("retry", **ids) == original
+        assert studio("retry", **ids, portable=portable) == original
         restored = studio("reload", **ids, revision=record["revision"], portable=portable)
         assert restored["rows"] == original["rows"] and restored["run"] == ids["run"]
         assert restored["capsule"] == ids["capsule"]
