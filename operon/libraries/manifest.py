@@ -1,14 +1,4 @@
-"""Manifest contract for installed operator libraries (``operator-sdk/1``).
-
-A library is a separately installed wheel: it carries its own semantic version,
-publishes one or more namespaced operators and vendors the third-party code it
-needs.  The root never imports library code; it validates the declarations in
-``library.json`` and hands execution to a slot interpreter.
-
-Validation is pure: :func:`validate_manifest` only reads payload files when a
-payload tree is supplied (build and install), so the same function serves the
-manifest reader, the wheel builder and the installer.
-"""
+"""Validate stored library.json declarations without importing any payload code."""
 
 from __future__ import annotations
 
@@ -18,16 +8,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from operon.protocols import protocol_id
-
-SCHEMA_ID = protocol_id("operator-sdk")
+# Identifier stored in historical library.json files.
+SCHEMA_ID = "operator-sdk/1"
 LIBRARY_MANIFEST_FILE = "library.json"
 VENDOR_DIR = "vendor"
 DEFAULT_REQUIRES = {"python": ">=3.10", "sdk": SCHEMA_ID}
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
-# Same grammar the slots product accepts: build metadata is allowed but, as in
-# semver, it never participates in ordering.
+# Semantic version ordering ignores build metadata.
 SEMVER_RE = re.compile(
     r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"

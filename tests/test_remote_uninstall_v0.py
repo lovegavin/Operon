@@ -16,7 +16,6 @@ from operon.libraries.installer import install_library, library_path
 from operon.libraries.manifest import SCHEMA_ID
 from operon.libraries.package import build_library_wheel
 from operon.root_remote import RemoteAdapter, RemoteError
-from operon.slots.installer import install_slot, slot_path
 
 SLOT = "audit-slot"
 LIBRARY = "audit-lib"
@@ -69,34 +68,14 @@ def _make_pair(tmp_path):
     return client, server, _bootstrap(server)
 
 
+def _historical(server):
+    return server / "data" / "slots" / SLOT / VERSION / "untouched"
+
+
 def _install_fixtures(server, tmp_path):
-    slot_source = tmp_path / "slot-source"
-    payload = slot_source / "payload"
-    payload.mkdir(parents=True)
-    (payload / "slot_main.py").write_text("print('ok')\n", encoding="utf-8")
-    (slot_source / "slot-manifest.json").write_text(
-        json.dumps(
-            {
-                "schema": "slot-manifest/1",
-                "name": SLOT,
-                "version": VERSION,
-                "protocol": 1,
-                "sdk": {"required": "operator-sdk/1"},
-                "entry": {"command": ["python", "-m", "slot_main"], "mode": "stdio"},
-                "capabilities": ["align"],
-                "stateful": False,
-                "limits": {
-                    "max_seconds": 60,
-                    "max_memory_mb": 256,
-                    "max_output_mb": 8,
-                },
-                "created_at": "2026-12-12T00:00:00Z",
-                "built_by": "tests",
-            }
-        ),
-        encoding="utf-8",
-    )
-    install_slot(server / "data", slot_source)
+    old = _historical(server)
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"historical")
 
     source = tmp_path / "library-source"
     (source / "operators").mkdir(parents=True)
@@ -150,9 +129,9 @@ def test_remote_uninstall_cli_is_removed_and_keeps_server_inventory(tmp_path):
     client, server, server_password = _make_pair(tmp_path)
     _install_fixtures(server, tmp_path)
     adapter = _adapter(client, server, server_password)
-    installed_slot = slot_path(server / "data", SLOT, VERSION)
+    old = _historical(server)
     installed_library = library_path(server / "data", LIBRARY, VERSION)
-    assert installed_slot.is_dir()
+    assert old.read_bytes() == b"historical"
     assert installed_library.is_dir()
 
     # Inventory is no longer a cross-root management RPC either, even for an
@@ -177,7 +156,7 @@ def test_remote_uninstall_cli_is_removed_and_keeps_server_inventory(tmp_path):
 
     # Retired commands are rejected before dispatch and leave both installed
     # products on the receiving root untouched.
-    assert installed_slot.is_dir()
+    assert old.read_bytes() == b"historical"
     assert installed_library.is_dir()
 
 
@@ -201,5 +180,5 @@ def test_retired_remote_management_methods_are_rejected_even_for_admin_session(t
             assert caught.value.code == "remote_method_forbidden"
             assert caught.value.details == {"method": method}
 
-    assert slot_path(server / "data", SLOT, VERSION).is_dir()
+    assert _historical(server).read_bytes() == b"historical"
     assert library_path(server / "data", LIBRARY, VERSION).is_dir()

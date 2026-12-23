@@ -17,6 +17,7 @@ from __future__ import annotations
 import time
 
 import json
+import re
 import statistics
 import os
 import shutil
@@ -26,10 +27,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..slots.installer import parse_constraint, parse_version
-from ..slots.manifest import SlotError
 from .manifest import (
     LIBRARY_MANIFEST_FILE,
+    SEMVER_RE,
     LibraryError,
     canonical_library,
     read_manifest_document,
@@ -72,27 +72,39 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _parse_version(value: str):
-    """Parse an installed version, translating slots errors to library errors."""
-
-    try:
-        return parse_version(value)
-    except SlotError as exc:
-        raise LibraryError(
-            "library_version_invalid", exc.message, "version", {"value": value}
-        ) from None
+def _parse_version(value: str) -> tuple:
+    """Sort product releases by semantic version, ignoring build labels."""
+    match = SEMVER_RE.fullmatch(validate_library_version(value))
+    numbers = tuple(int(part) for part in match.groups()[:3])
+    prerelease = match.group(4)
+    labels = tuple((0, int(part)) if part.isdigit() else (1, part)
+                   for part in prerelease.split(".")) if prerelease else ()
+    return numbers, prerelease is None, labels
 
 
 def _parse_constraint(value: str) -> list:
-    try:
-        return parse_constraint(value)
-    except SlotError as exc:
-        raise LibraryError(
-            "library_version_invalid",
-            f"invalid version constraint {value!r}: {exc.message}",
-            "constraint",
-            {"constraint": value},
-        ) from None
+    predicates = []
+    for token in re.split(r"[,\s]+", value.strip()):
+        if token in ("", "*"):
+            continue
+        operator = next((op for op in (">=", "<=", "==", ">", "<", "=") if token.startswith(op)), "")
+        version = token[len(operator):]
+        partial = re.fullmatch(r"(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?(\.\*)?", version)
+        if partial:
+            major, minor, wildcard = partial.groups()
+            lower = _parse_version(f"{major}.{minor or 0}.0")
+            if operator in ("", "=", "==") or wildcard:
+                upper = f"{major}.{int(minor) + 1}.0" if minor else f"{int(major) + 1}.0.0"
+                predicates.extend([(">=", lower), ("<", _parse_version(upper))])
+            else:
+                predicates.append((operator, lower))
+        else:
+            try:
+                predicates.append((operator or "=", _parse_version(version)))
+            except LibraryError:
+                raise LibraryError("library_version_invalid", "invalid library version constraint",
+                                   "constraint", {"constraint": value}) from None
+    return predicates
 
 
 def _satisfies(version, predicates: list) -> bool:

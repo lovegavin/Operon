@@ -304,7 +304,7 @@ def _module_ctx(tmp_path: Path, account: str = "tester", **extra: object) -> dic
 
 @pytest.mark.parametrize("actor,role", [("alice", "agent"), ("bob", "agent"), ("alice", "owner"), ("admin", "admin")])
 def test_historical_capsule_module_reads_without_executing_or_altering_files(tmp_path, monkeypatch, actor, role):
-    from operon.slots import installer as slot_installer
+    from operon.capsules import interpreter
 
     data = tmp_path / "data"
     ctx = _module_ctx(tmp_path, actor, role=role)
@@ -325,7 +325,7 @@ def test_historical_capsule_module_reads_without_executing_or_altering_files(tmp
         return {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
 
     before = snapshot()
-    monkeypatch.setattr(slot_installer, "list_slots", unexpected)
+    monkeypatch.setattr(interpreter, "execute", unexpected)
     for name in ("installed_operator_resolver", "build_capsule", "remove_capsule", "load_capsule"):
         monkeypatch.setattr(capsule_build, name, unexpected)
     for kind, params in (

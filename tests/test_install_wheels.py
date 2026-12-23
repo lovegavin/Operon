@@ -50,6 +50,8 @@ def test_wheel_resources_are_complete_and_separate(wheels):
     app, library, stage = wheels
     with zipfile.ZipFile(app) as bundle:
         assert not any(name.startswith(("library/", "operon_builtin_library/")) for name in bundle.namelist())
+        assert "operon/capsules/interpreter.py" in bundle.namelist()
+        assert not any(name.startswith("operon/slots/") or name.endswith(".opslot") for name in bundle.namelist())
         resources = ["operon/builtin.json", "operon/capabilities/index.json",
                      "src/web/v0/studio/index.html", "src/web/v0/studio/style.css", "src/web/v0/studio/app.js"]
         resources.extend(p.relative_to(stage).as_posix()
