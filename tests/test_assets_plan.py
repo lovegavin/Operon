@@ -193,10 +193,12 @@ def test_capsule_plan_derives_from_required_assets():
         "required_dependencies": ["analysis-pack"],
         "required_resources": ["weights-a"],
         "plan_sha256": "a" * 64,
+        "requirements": {"environment": ["table-tools"]},
     }
     plan = build_plan_from_capsule(capsule, manifest)
     assert plan["source"]["type"] == "capsule"
     assert [entry["id"] for entry in plan["entries"]] == ["analysis-pack", "numpy-wheel", "weights-a"]
+    assert "requirements" not in plan and "environment" not in plan
     assert build_plan_from_capsule(capsule, manifest)["source"]["capsule_sha256"] == plan["source"]["capsule_sha256"]
 
     with pytest.raises(AssetError) as caught:

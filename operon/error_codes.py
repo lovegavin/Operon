@@ -1,10 +1,4 @@
-"""Stable error codes for Operon 1.0.0.
-
-The codes are part of the public contract: CLI exit messages, HTTP error
-bodies, MCP error content and receipts all use these strings. They are
-listed in ``docs/design/OPERON-MODEL-1.0.0.md`` section 7.6; adding a code
-here without adding it to the model is a documentation bug.
-"""
+"""Shared error codes for the CLI, HTTP API, MCP and receipts."""
 
 from __future__ import annotations
 
@@ -60,6 +54,10 @@ ERROR_CODES: dict[str, tuple[int, str]] = {
     "asset_path_denied": (403, "the asset reference resolves outside allowed roots"),
     "asset_unavailable_on_target": (409, "a local asset reference does not exist on the executing root"),
     "asset_plan_invalid": (422, "the asset plan fails validation"),
+    "asset_schema_invalid": (422, "the asset declaration fails validation"),
+    "asset_plan_id_mismatch": (422, "the plan identity or content digest is invalid"),
+    "asset_plan_exists": (409, "a saved asset plan already has this identity"),
+    "asset_plan_incomplete": (422, "the plan omits a required asset"),
     "asset_assembly_failed": (409, "the asset store could not assemble the requested requirements"),
     # runs and receipts
     "run_not_found": (404, "no run exists with that identifier"),

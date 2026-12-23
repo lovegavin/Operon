@@ -108,7 +108,8 @@ def test_upload_plan_rejects_invalid_plan(remote: RemoteService) -> None:
     assert error.code == "plan_invalid"
     assert error.status == 400
 
-    for extra in ({"source": {"type": "lock"}}, {"interpreter": "3.11"}, {"slot": "py"}):
+    for extra in ({"source": {"type": "lock"}}, {"interpreter": "3.11"}, {"slot": "py"},
+                  {"environments": {}}, {"environment": {"requirements": []}}):
         plan = {**_plan(sha256=DIGEST), **extra}
         error = _error(lambda: _call(remote, "upload_plan", plan=plan))
         assert error.code == "plan_invalid"

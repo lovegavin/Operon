@@ -594,6 +594,18 @@ def _library_from_entry(root: str | Path, entry: Path) -> tuple[str, str] | None
     return parts[0], parts[1]
 
 
+def _read_asset_plan(path: Path) -> dict:
+    from ..assets.errors import AssetError
+    from ..assets.plan import load_any_plan
+
+    try:
+        return load_any_plan(path)
+    except AssetError as error:
+        raise LibraryError(error.code, str(error), "plan") from error
+    except (OSError, ValueError) as error:
+        raise LibraryError("asset_plan_invalid", f"unreadable asset plan: {path}", "plan") from error
+
+
 def _find_deploy_plan(
     root: str | Path,
     *,
@@ -603,13 +615,7 @@ def _find_deploy_plan(
 ) -> tuple[dict, str | None, str | None, Path]:
     if plan is not None:
         path = Path(plan)
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            raise LibraryError(
-                "asset_plan_invalid", f"asset plan {path} is not readable JSON", "plan"
-            ) from error
-        return document, library, version, path
+        return _read_asset_plan(path), library, version, path
     rows = list_libraries(root, name=library)
     if version is not None:
         rows = [row for row in rows if row.get("version") == version]
@@ -636,13 +642,7 @@ def _find_deploy_plan(
             f"library {name} {selected} carries no asset-plan.json",
             "library",
         )
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise LibraryError(
-            "asset_plan_invalid", f"asset plan {path} is not readable JSON", "plan"
-        ) from error
-    return document, name, selected, path
+    return _read_asset_plan(path), name, selected, path
 
 
 REGISTRIES_SCHEMA = "asset-registries/1"

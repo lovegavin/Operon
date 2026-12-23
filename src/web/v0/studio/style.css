@@ -1381,10 +1381,10 @@ select#theme, select#lang {
 .asset-dep-editor { margin: 10px 0; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--panel-2); }
 .asset-dep-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .asset-dep-editor-head strong { overflow-wrap: anywhere; }
-.asset-dep-editor .asset-control { margin: 4px 0; }
+#asset-dep-editor-selector { margin: 4px 0 10px; overflow-wrap: anywhere; }
 .asset-inline-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .asset-inline-actions button { min-height: 32px; padding: 5px 12px; font-size: 12.5px; }
-.asset-inline-actions .error, #asset-dep-editor-status.error, #asset-file-status.error { color: var(--bad); }
+.asset-inline-actions .error, #asset-file-status.error { color: var(--bad); }
 .asset-resource-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 .asset-resource-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
 .asset-resource-row.is-editing { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); background: var(--panel); }

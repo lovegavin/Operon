@@ -865,7 +865,7 @@ operon account bootstrap</pre>
               <div><p class="eyebrow">上段</p><h4>依赖 <span id="asset-deps-count" class="asset-count"></span></h4></div>
               <span id="asset-deps-meta" class="muted small"></span>
             </div>
-            <p class="muted small">完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。</p>
+            <p class="muted small">可按名称搜索或按算子库版本筛选。点击查看按钮可核对该算子所需的资产，资源来源可在下方编辑。</p>
             <div class="asset-dep-toolbar">
               <label class="asset-control asset-grow">搜索依赖 <input id="asset-dep-filter" placeholder="搜索依赖名称、库名或标题" size="34"></label>
               <label class="asset-control">版本 <select id="asset-dep-version-filter"><option value="">全部版本</option></select></label>
@@ -873,12 +873,9 @@ operon account bootstrap</pre>
             </div>
             <div id="asset-dep-editor" class="asset-dep-editor" hidden>
               <div class="asset-dep-editor-head"><strong id="asset-dep-editor-title"></strong><span id="asset-dep-editor-meta" class="muted small"></span></div>
-              <label class="asset-control asset-block">Python 环境依赖（每行一个要求，可留空）<textarea id="asset-dep-editor-requirements" rows="4" spellcheck="false"></textarea></label>
-              <p id="asset-dep-editor-selector" class="muted small"></p>
+              <ul id="asset-dep-editor-selector" class="muted small"></ul>
               <div class="asset-inline-actions">
-                <button id="asset-dep-editor-apply" type="button">应用依赖修改</button>
-                <button id="asset-dep-editor-cancel" class="ghost" type="button">取消</button>
-                <span id="asset-dep-editor-status" class="muted small"></span>
+                <button id="asset-dep-editor-cancel" class="ghost" type="button">关闭详情</button>
               </div>
             </div>
             <div id="asset-deps-list" class="asset-dep-list"></div>

@@ -63,7 +63,7 @@ def _resolved_plan(root):
     return plan, workspace / "second.csv"
 
 
-@pytest.mark.parametrize("key", ["interpreter", "required_slots", "environment_lock_sha256"])
+@pytest.mark.parametrize("key", ["interpreter", "required_slots", "environment_lock_sha256", "environment", "environments"])
 def test_resolved_plan_rejects_runtime_selection_before_edit_save_or_install(tmp_path, key):
     from operon.assets.install import install_plan
 

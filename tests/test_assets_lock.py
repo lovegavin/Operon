@@ -90,7 +90,7 @@ def test_missing_dependency_is_reported():
 
 @pytest.mark.parametrize("field", [
     "interpreter", "interpreter_version", "environment_lock", "environment_lock_sha256",
-    "slot", "required_slots", "slot_version",
+    "slot", "required_slots", "slot_version", "python", "python_version",
 ])
 def test_runtime_selectors_rejected_before_projection_or_persistence(field, tmp_path):
     item = _entry("resource", "weights")

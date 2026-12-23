@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 import pytest
 
+from operon.assets.canonical import canonical_bytes
 from operon.assets.errors import AssetError
 from operon.assets.plan import _resource_entry, validate_plan
 
@@ -364,9 +365,17 @@ def test_alphafold2_multifile_bytes_and_sources_are_consistent():
     assert seqres_source["sha256"] == seqres["sha256"]
 
 
+def _verify_archived_plan(document):
+    # Preserve the historical digest assertion independently of current admission.
+    body = {k: v for k, v in document.items() if k not in ("plan_id", "created_at")}
+    assert hashlib.sha256(canonical_bytes(body)).hexdigest() == document["plan_id"]
+    with pytest.raises(AssetError, match="configure an environment"):
+        validate_plan(document)
+
+
 def test_seed_generated_union_has_only_four_affected_entries():
     union = json.loads(UNION_FILE.read_text(encoding="utf-8"))
-    validate_plan(union)
+    _verify_archived_plan(union)
     assert union["plan_id"] == "686bf54506adb08e79d0081013da899849826fb1ae6b0f0986dcc7d35939d88a"
     assert union["bytes_total"] == 30140095
     assert union["bytes_total"] == sum(entry.get("size", 0) for entry in union["entries"])
@@ -467,6 +476,7 @@ def test_generated_operator_plans_change_in_only_eight_files():
         if name in CHANGED_OPERATOR_PLANS:
             continue
         payload = (STEPS / name).read_bytes()
+        _verify_archived_plan(json.loads(payload))
         digest.update(name.encode())
         digest.update(b"\0")
         digest.update(payload)
@@ -476,4 +486,4 @@ def test_generated_operator_plans_change_in_only_eight_files():
     for name, plan_id in CHANGED_OPERATOR_PLANS.items():
         document = json.loads((STEPS / name).read_text(encoding="utf-8"))
         assert document["plan_id"] == plan_id
-        assert validate_plan(document)["plan_id"] == plan_id
+        _verify_archived_plan(document)

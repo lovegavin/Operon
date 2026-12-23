@@ -91,7 +91,6 @@ def union_plan():
         'entries': [union_entry_bare(), union_entry_pinned()],
         'operators': {'demo': ['reference-genome@any@1.0.0',
                                'weights@linux-x64@2024.05']},
-        'environments': {'demo': {'name': 'demo-env', 'python': '3.12'}},
         'bytes_total': 7,
         'plan_id': 'a' * 64,
         'created_at': '2026-01-01T00:00:00+00:00',
@@ -247,6 +246,7 @@ def test_plan_import_from_generated_union_file(client, tmp_path):
 @pytest.mark.parametrize("extra", [
     {"interpreter": {"python": "3.11"}}, {"required_slots": ["3.11"]},
     {"entries": [{"kind": "interpreter"}]}, {"source": {"type": "lock"}},
+    {"environments": {"demo": {"python": "3.12"}}}, {"environment": {}},
 ])
 def test_studio_rejects_runtime_selection_on_create_import_and_edit(client, extra):
     headers = {"x-studio-token": "secret"}

@@ -283,6 +283,10 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
     already have restored server-owned metadata on ``document``.
     """
 
+    check_artifact_fields(document)
+    check_artifact_fields(existing)
+    if document.get("operators") != existing.get("operators"):
+        raise _fail("An edit cannot reassign operator asset references")
     from . import resolver
     if resolver.is_resolver_plan(existing):
         return resolver.finalize_plan_edit(
@@ -310,7 +314,9 @@ def build_plan_from_capsule(capsule_manifest: Mapping[str, Any],
                             platform: str | None = None) -> dict[str, Any]:
     if not isinstance(capsule_manifest, Mapping):
         raise _fail("capsule manifest must be an object")
-    check_artifact_fields(capsule_manifest)
+    # A capsule declares per-operator requirements. Only asset references enter this plan.
+    check_artifact_fields({key: value for key, value in capsule_manifest.items()
+                           if key not in ("environment", "environments", "requirements")})
     if platform is None:
         platform = _host_platform()
     ids: list[str] = []
@@ -572,7 +578,6 @@ def build_library_plan(library_root, created_at=None, operators=None):
             raise _fail("operator selection must not be empty", "asset_selection_empty")
     entries = {}
     operators = {}
-    environments = {}
     for plan_path in library_operator_plans(library_root):
         plan = load_plan(plan_path)
         if plan.get("requires"):
@@ -586,14 +591,6 @@ def build_library_plan(library_root, created_at=None, operators=None):
         if selected is not None and operator not in selected:
             continue
         operators.setdefault(operator, [])
-        environment = plan.get("environment")
-        if isinstance(environment, Mapping) and environment.get("name"):
-            environments[operator] = {
-                "name": environment.get("name"),
-                "python": environment.get("python"),
-                "requirements": list(environment.get("requirements") or ()),
-                "weights": list(environment.get("weights") or ()),
-            }
         for entry in plan["entries"]:
             key = (entry["id"], entry["platform"], entry["version"])
             current = entries.get(key)
@@ -612,8 +609,6 @@ def build_library_plan(library_root, created_at=None, operators=None):
         "bytes_total": sum(int(entry.get("size") or 0) for entry in merged),
         "operators": {name: sorted(set(keys)) for name, keys in sorted(operators.items())},
     }
-    if environments:
-        document["environments"] = dict(sorted(environments.items()))
     return finalize_plan(document, created_at)
 
 
@@ -642,31 +637,18 @@ def operator_plan_path(library_root, doc_path):
     return source.parent / f"{stem}.asset-plan.json"
 
 
-def _operator_environment(library_root, operator_id):
-    root = Path(library_root)
-    seed = root / "seed" if (root / "seed").is_dir() else root
-    assignments_path = seed / "operon" / "environment_assignments.json"
-    environments_path = seed / "operon" / "environments.json"
-    if not assignments_path.is_file() or not environments_path.is_file():
-        return None
-    assignments = json.loads(assignments_path.read_text(encoding="utf-8"))
-    environments = json.loads(environments_path.read_text(encoding="utf-8")).get("environments", {})
-    name = (assignments.get("operators") or {}).get(operator_id)
-    if not name:
-        return None
-    record = environments.get(name)
+def _operator_weights(library_root, operator_id):
+    """Read only external file references for docs/protocol/asset-plan.md."""
+    seed = _seed_root(Path(library_root))
+    assignments = seed / "operon" / "environment_assignments.json"
+    catalog = seed / "operon" / "environments.json"
+    if not assignments.is_file() or not catalog.is_file():
+        return []
+    name = (_read_json(assignments).get("operators") or {}).get(operator_id)
+    record = (_read_json(catalog).get("environments") or {}).get(name)
     if not isinstance(record, Mapping):
-        return None
-    weights = []
-    for weight in record.get("weights") or ():
-        if isinstance(weight, Mapping) and weight.get("url"):
-            weights.append({"path": weight.get("path"), "url": weight.get("url")})
-    return {
-        "name": name,
-        "python": record.get("python"),
-        "requirements": list(record.get("requirements") or ()),
-        "weights": weights,
-    }
+        return []
+    return [_weight_entry(weight) for weight in record.get("weights") or ()]
 
 
 def scaffold_operator_plan(library_root, operator_id, version="1.0.0", doc_path=None):
@@ -687,9 +669,8 @@ def scaffold_operator_plan(library_root, operator_id, version="1.0.0", doc_path=
         "entries": [],
         "bytes_total": 0,
     }
-    environment = _operator_environment(library_root, operator_id)
-    if environment is not None:
-        document["environment"] = environment
+    document["entries"] = _operator_weights(root, operator_id)
+    document["bytes_total"] = sum(item.get("size", 0) for item in document["entries"])
     plan = finalize_plan(document)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -799,48 +780,46 @@ def _resource_entry(resource: Mapping[str, Any]) -> dict[str, Any]:
     return entry
 
 
-def _weight_entry(weight: Mapping[str, Any]) -> dict[str, Any] | None:
+def _weight_entry(weight: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(weight, Mapping):
+        raise _fail("weight must identify a resource")
     url = weight.get("url")
-    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
-        return None
+    urls = [url] if isinstance(url, str) else url
+    if not isinstance(urls, list) or not urls or not all(
+            isinstance(item, str) and item.startswith(("https://", "http://")) for item in urls):
+        raise _fail("weight must supply an HTTP(S) source")
     path = str(weight.get("path") or "weights")
-    identifier = "weights-" + _slug(Path(path).stem, "file") + "-" + _digest(url)[:8]
-    return {"id": identifier, "version": "1.0.0", "kind": "resource",
-            "platform": "any", "unpack": "none",
-            "sources": [{"type": "http", "url": url}]}
+    identifier = "weights-" + _slug(Path(path).stem, "file") + "-" + _digest(urls[0])[:8]
+    entry = {"id": identifier, "version": "1.0.0", "kind": "resource",
+             "platform": "any", "unpack": "none",
+             "sources": [{"kind": "http", "url": item} for item in dict.fromkeys(urls)]}
+    if weight.get("sha256") is not None:
+        entry["sha256"] = _hex(weight["sha256"], "weight sha256")
+    size = weight.get("bytes", weight.get("size"))
+    if size is not None:
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise _fail("weight size must be a non-negative integer")
+        entry["size"] = size
+    return entry
 
 
-def _derived_entries(library_root: Path, operator_id: str, doc_path: str,
-                     plan: Mapping[str, Any] | None) -> tuple[list[dict[str, Any]], list[str]]:
-    """Derive entries from the operator's resource references and environment."""
+def _derived_entries(library_root: Path, operator_id: str,
+                     doc_path: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Derive resources for docs/protocol/asset-plan.md."""
 
     seed = _seed_root(library_root)
 
     catalog = _resource_catalog(seed)
     text = _operator_source(seed, doc_path)
-    tokens = list(catalog)
-    tokens.extend(str(resource.get("env")) for resource in catalog.values()
-                  if isinstance(resource.get("env"), str) and resource.get("env"))
     entries: list[dict[str, Any]] = []
-    matched: set[str] = set()
     for resource_id, resource in sorted(catalog.items()):
         needles = [resource_id]
         if isinstance(resource.get("env"), str) and resource["env"]:
             needles.append(resource["env"])
         if any(needle in text for needle in needles):
-            matched.add(resource_id)
             entries.append(_resource_entry(resource))
-    declared = _declared_assets(text)
-    environment = (plan or {}).get("environment") if isinstance(plan, Mapping) else None
-    if not isinstance(environment, Mapping):
-        environment = _operator_environment(str(library_root), operator_id)
-    if isinstance(environment, Mapping):
-        for weight in environment.get("weights") or ():
-            if isinstance(weight, Mapping):
-                entry = _weight_entry(weight)
-                if entry is not None:
-                    entries.append(entry)
-    return entries, declared
+    entries.extend(_operator_weights(library_root, operator_id))
+    return entries, _declared_assets(text)
 
 
 def _write_plan_file(path: Path, plan: Mapping[str, Any]) -> None:
@@ -881,7 +860,9 @@ def sync_operator_plans(library_root):
         # Read the authored document without the publish gate: a plan that
         # currently declares an unmatched asset must still be syncable again.
         existing = _read_json(path) if path.is_file() else None
-        derived, declared = _derived_entries(root, operator_id, doc_path, existing)
+        if existing is not None:
+            check_artifact_fields(existing)
+        derived, declared = _derived_entries(root, operator_id, doc_path)
         if existing is None:
             document: dict[str, Any] = {
                 "schema": SCHEMA_ID,
@@ -892,9 +873,6 @@ def sync_operator_plans(library_root):
                 "entries": [],
                 "bytes_total": 0,
             }
-            environment = _operator_environment(str(root), operator_id)
-            if environment is not None:
-                document["environment"] = environment
         else:
             document = {key: value for key, value in existing.items()
                         if key not in ("plan_id", "created_at", "origin")}
@@ -1007,13 +985,6 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
                 raise _fail("operator names must be non-empty strings")
             if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
                 raise _fail("operator entry lists must be strings")
-    environments = plan.get("environments")
-    if environments is not None:
-        if not library_plan or not isinstance(environments, Mapping):
-            raise _fail("only a library plan records environments")
-        for name, record in environments.items():
-            if not isinstance(name, str) or not isinstance(record, Mapping):
-                raise _fail("library environments must map operator names to records")
     seen: set[tuple[str, str, str]] = set()
     total = 0
     for entry in entries:
@@ -1054,6 +1025,11 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
             raise _fail(f"duplicate plan entry {key}")
         seen.add(key)
         total += size
+    if operators:
+        selectors = {"@".join(key) for key in seen}
+        for name, references in operators.items():
+            if set(references) - selectors:
+                raise _fail(f"{name} refers to a missing asset", "asset_plan_incomplete")
     declared_total = plan.get("bytes_total")
     if declared_total is not None and declared_total != total:
         raise _fail("bytes_total does not match the entries")

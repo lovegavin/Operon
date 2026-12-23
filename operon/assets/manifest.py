@@ -27,6 +27,7 @@ def _fail(message: str, code: str = "asset_schema_invalid") -> AssetError:
 _RUNTIME_FIELDS = frozenset({
     "interpreter", "interpreter_version", "required_interpreter", "environment_lock",
     "environment_lock_sha256", "slot", "slots", "required_slot", "required_slots", "slot_version",
+    "environment", "environments", "python", "python_version", "requirements", "environment_cache",
 })
 
 
@@ -34,7 +35,7 @@ def check_artifact_fields(document: Mapping[str, Any]) -> None:
     """Apply docs/protocol/asset-plan.md before normalizing input or acquiring bytes."""
     if (_RUNTIME_FIELDS.intersection(document) or document.get("kind") == "interpreter"
             or document.get("type") == "lock"):
-        raise _fail("Assets cannot select an interpreter, slot or environment lock")
+        raise _fail("Asset plans cannot select an interpreter or configure an environment")
     for key in ("entries", "unresolved", "sources", "urls", "requires", "links"):
         items = document.get(key)
         if isinstance(items, (list, tuple)):

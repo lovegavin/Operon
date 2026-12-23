@@ -147,7 +147,7 @@ def test_sync_is_idempotent_and_reports_real_counts(tmp_path):
     identifiers = {entry["id"] for entry in demo["entries"]}
     assert "demo-resource" in identifiers
     assert any(item.startswith("weights-model-") for item in identifiers)
-    assert demo["environment"]["name"] == "demo-env"
+    assert "environment" not in demo and "requirements" not in demo
     bare = load_plan(library / "seed" / "operators" / "bare_op.asset-plan.json")
     assert bare["entries"] == [] and "requires" not in bare
 

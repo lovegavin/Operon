@@ -3943,6 +3943,13 @@ class RootApp:
         mode = str(params.get("mode") or "auto")
         if mode not in ("auto", "link", "copy"):
             raise CLIError("invalid_request", "mode must be auto, link or copy", EXIT_USAGE)
+        from .assets import AssetError, validate_plan
+        from .assets.resolver import is_resolver_plan, validate_resolved
+
+        try:
+            (validate_resolved if is_resolver_plan(plan) else validate_plan)(plan)
+        except AssetError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
         folder = Path(self.data) / "asset-plans"
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / ("remote-" + uuid.uuid4().hex + ".json")

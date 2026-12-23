@@ -35,7 +35,7 @@ def test_logout_closes_asset_editor_and_clears_v2_account_caches() -> None:
         'b80ReceiptView.family = "all";',
         '"#asset-saved-rows"',
         '"#asset-editor-title"',
-        '"#asset-dep-editor-requirements"',
+        '"#asset-dep-editor-selector"',
         '"#canvas-saved-search"',
         '"#asset-upload-file"',
     ):

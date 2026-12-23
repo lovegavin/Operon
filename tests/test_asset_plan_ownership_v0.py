@@ -221,6 +221,61 @@ def _headers(client, username, password):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
+@pytest.mark.parametrize("forbidden", [
+    {"environment": {"python": "3.11"}}, {"environments": {}}, {"requirements": ["tool"]},
+])
+def test_environment_edits_are_rejected_before_save_upload_fetch_and_deploy(tmp_path, forbidden):
+    from operon.assets.fetch import fetch_assets
+    from operon.libraries import LibraryError, deploy_assets, fetch_library_assets
+
+    client, _ = _client_and_accounts(tmp_path)
+    viewer = _headers(client, "viewer", "viewer-pass-1")
+    app = _root_app(tmp_path)
+    viewer_token = _remote_token(app, "viewer")
+    owner_token = _remote_token(app, "owner")
+    plan = _plan(tmp_path, "viewer")
+    data = tmp_path / "data"
+    folder = data / "asset-plans"
+    original = {path.name: path.read_bytes() for path in folder.iterdir()}
+    bad = {**plan, **forbidden}
+    response = client.post("/api/asset-plans/save", headers=viewer, json={"plan": bad})
+    assert response.status_code == 422 and "asset_schema_invalid" in response.text, response.text
+    for candidate in (bad, {**bad, "plan_id": "f" * 64}):
+        with pytest.raises(CLIError) as denied:
+            app._remote_asset_plan_save({"remote_session": viewer_token, "plan": candidate})
+        assert denied.value.code == "asset_schema_invalid"
+    with pytest.raises(CLIError) as denied:
+        app._remote_asset_deploy_plan({"remote_session": owner_token, "plan": bad})
+    assert denied.value.code == "asset_schema_invalid"
+    source = tmp_path / "upload.json"
+    source.write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(asset_plan.AssetError):
+        fetch_assets(bad, tmp_path / "fetch", dry_run=True)
+    for action in (deploy_assets, fetch_library_assets):
+        with pytest.raises(LibraryError) as rejected:
+            action(data, plan=str(source), dry_run=True)
+        assert rejected.value.code == "asset_schema_invalid"
+    assert not (tmp_path / "fetch").exists()
+    assert not (data / "asset-files").exists()
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == original
+
+
+def test_edit_cannot_reassign_or_drop_referenced_artifacts(tmp_path):
+    client, _ = _client_and_accounts(tmp_path)
+    viewer = _headers(client, "viewer", "viewer-pass-1")
+    plan = asset_plan.finalize_plan({
+        "schema": "asset-plan/1", "source": {"type": "library"},
+        "created_by": {"username": "viewer"}, "operators": {"join": ["codes@any@1"]},
+        "entries": [{"id": "codes", "kind": "resource", "version": "1",
+                     "platform": "any", "unpack": "none"}],
+    })
+    target = asset_plan.publish_plan(tmp_path / "data", plan)
+    before = target.read_bytes()
+    for change in ({"operators": {}}, {"operators": {"other": ["codes@any@1"]}}, {"entries": []}):
+        response = client.post("/api/asset-plans/save", headers=viewer, json={"plan": {**plan, **change}})
+        assert response.status_code == 422 and target.read_bytes() == before, response.text
+
+
 def test_local_asset_plan_save_recomputes_digest_and_keeps_creator(tmp_path):
     client, _ = _client_and_accounts(tmp_path)
     viewer = _headers(client, "viewer", "viewer-pass-1")

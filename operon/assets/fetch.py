@@ -32,6 +32,7 @@ from typing import Any, Callable, Iterable
 import httpx
 
 from .errors import AssetError
+from .manifest import check_artifact_fields
 
 CHUNK = 1024 * 1024
 STATE_SCHEMA = "asset-fetch/1"
@@ -681,6 +682,7 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
                  resume: bool = True, dry_run: bool = False,
                  only: Iterable[str] | None = None, max_entries: int | None = None,
                  on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    check_artifact_fields(plan)
     dest = Path(dest).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     state_path = dest / ".fetch-state.json"

@@ -44,10 +44,30 @@ def test_sync_creates_declaration_plans_and_verifies(tmp_path):
     assert result["count"] == 2
     plan = load_plan(root / "seed" / "src" / "steps" / "acf.asset-plan.json")
     assert plan["source"]["operator"] == "acf"
-    assert plan["environment"]["name"] == "acf"
-    assert plan["environment"]["weights"][0]["path"] == "w.bin"
+    assert "environment" not in plan and "numpy" not in json.dumps(plan)
+    assert len(plan["entries"]) == 1
+    entry, = plan["entries"]
+    assert entry["id"].startswith("weights-w-")
+    assert entry["sources"] == [{"kind": "http", "url": "https://x/w.bin"}]
     report = verify_operator_plans(root)
     assert report == {"operators": 2, "missing": 0, "invalid": 0}
+
+
+def test_scaffold_preserves_digest_size_and_mirrors_of_required_file(tmp_path):
+    root = _library(tmp_path)
+    catalog = root / "seed" / "operon" / "environments.json"
+    metadata = json.loads(catalog.read_text())
+    metadata["environments"]["acf"]["weights"][0].update(
+        sha256="f" * 64, bytes=17, url=["https://a/w.bin", "https://b/w.bin"])
+    catalog.write_text(json.dumps(metadata))
+    path = scaffold_operator_plan(root, "acf", doc_path="src/steps/acf.Step.md")
+    plan = load_plan(path)
+    entry, = plan["entries"]
+    assert entry["sha256"] == "f" * 64
+    assert entry["size"] == plan["bytes_total"] == 17
+    assert [s["url"] for s in entry["sources"]] == ["https://a/w.bin", "https://b/w.bin"]
+    assert "environment" not in plan
+    assert sync_operator_plans(root)["updated"] == []
 
 
 def test_missing_plan_fails_verification(tmp_path):
@@ -59,14 +79,16 @@ def test_missing_plan_fails_verification(tmp_path):
     assert caught.value.code == "asset_plan_incomplete"
 
 
-def test_union_records_operators_and_environments(tmp_path):
+def test_union_records_only_operator_asset_references(tmp_path):
     root = _library(tmp_path)
     sync_operator_plans(root)
     union = write_library_plan(root)
     document = json.loads((root / "asset-plan.json").read_text(encoding="utf-8"))
     assert document["source"]["type"] == "library"
     assert set(document["operators"]) == {"acf", "ada_boost"}
-    assert document["environments"]["acf"]["name"] == "acf"
+    assert "environments" not in document and "python" not in json.dumps(document)
+    entry, = document["entries"]
+    assert document["operators"] == {"acf": [entry["id"] + "@any@1.0.0"], "ada_boost": []}
     assert union["plan_id"] == document["plan_id"]
 
 

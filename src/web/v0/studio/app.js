@@ -224,6 +224,7 @@ function resetSessionView() {
   state.editingAssetPlan = null;
   state.editingAssetPlanTarget = null;
   state.savedAssetPlans = [];
+  state.assetSavedPlansRequestSeq = (state.assetSavedPlansRequestSeq || 0) + 1;
   state.savedAssetTarget = "local";
   canvasGraphPool.rows = [];
   canvasGraphPool.loaded = false;
@@ -289,7 +290,7 @@ function resetSessionView() {
     "#account-status", "#profile-message", "#asset-status", "#asset-result",
     "#capsule-result", "#run-result", "#run-status", "#command-result", "#remote-status",
     "#library-status", "#asset-saved-status",
-    "#asset-upload-status", "#asset-file-status", "#asset-dep-editor-status",
+    "#asset-upload-status", "#asset-file-status",
     "#asset-saved-count", "#asset-operator-count", "#asset-deps-count",
     "#asset-deps-meta", "#asset-deps-foot", "#asset-deps-empty",
     "#asset-res-count", "#asset-res-empty", "#asset-file-summary",
@@ -307,7 +308,7 @@ function resetSessionView() {
     "#profile-new-password-repeat", "#login-password",
     "#remote-name", "#remote-url", "#remote-ssh-host", "#remote-ssh-user", "#remote-identity", "#remote-root",
     "#asset-saved-id", "#asset-operator-filter", "#asset-dep-filter",
-    "#asset-dep-editor-requirements", "#asset-file-path",
+    "#asset-file-path",
     "#canvas-saved-search", "#capsule-graph-search", "#asset-upload-file",
     "#token-account", "#token-scope", "#token-expires",
   ]) {
@@ -4071,7 +4072,7 @@ const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password":
 const I18N_EN = {
   "读取获取记录并离线检查已下载的文件。": "Read the fetch history and check downloaded files offline.",
   "运行次数": "Runs", "步骤": "Steps",
-  "CSV 分组分析": "CSV analysis","计算位置": "Compute locations", "Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
+  "CSV 分组分析": "CSV analysis","计算位置": "Compute locations", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "可按名称搜索或按算子库版本筛选。点击查看按钮可核对该算子所需的资产，资源来源可在下方编辑。": "Search by name or filter by library version. Select View to inspect the assets for each operator. Edit sources in the resources section below.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "关闭详情": "Close details", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
 Object.assign(I18N_ZH, {
   "Access": "权限",
   "Scope": "权限范围",
@@ -7075,7 +7076,7 @@ function assetPlanStatus(text, error) {
   el.textContent = text;
 }
 function assetPlanIsLibrary(plan) {
-  return Boolean(plan && (plan.operators || plan.environments || plan.source) && !plan.requirements_sha256 && !plan.capsule_id);
+  return Boolean(plan && (plan.operators || plan.source) && !plan.requirements_sha256 && !plan.capsule_id);
 }
 function assetPlanLibraryName(plan) {
   if (!plan) return "";
@@ -7104,8 +7105,8 @@ function assetDepsSummary(plan) {
 
 function buildAssetDepRows(plan, opMap, libName) {
   const operators = plan.operators || {};
-  const environments = plan.environments || {};
-  const originVersion = (plan.origin && (plan.origin.library_version || plan.origin.version)) || "";
+  const originVersion = (plan.origin && (plan.origin.library_version || plan.origin.version)) ||
+    (plan.source && plan.source.library_version) || "";
   const libRow = (state.assetLibraries || []).find((row) => row.name === libName);
   const fallbackVersion = originVersion || (libRow && libRow.version) || "";
   const keys = Object.keys(operators).sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase()));
@@ -7113,12 +7114,8 @@ function buildAssetDepRows(plan, opMap, libName) {
     const shortKey = String(key).split(".").pop();
     const op = (opMap && (opMap.get(key) || opMap.get(shortKey))) || {};
     const fullName = op.id || (libName && !String(key).includes(".") ? `${libName}.${key}` : String(key));
-    const libVersion = op.library_version || fallbackVersion || "未标注版本";
+    const libVersion = originVersion || op.library_version || fallbackVersion || L("未标注版本", "Unspecified version");
     const lib = libName || op.library || "算子库";
-    let envKey = null;
-    if (Object.prototype.hasOwnProperty.call(environments, key)) envKey = key;
-    else if (Object.prototype.hasOwnProperty.call(environments, shortKey)) envKey = shortKey;
-    const env = envKey ? environments[envKey] : null;
     return {
       index,
       key,
@@ -7127,12 +7124,7 @@ function buildAssetDepRows(plan, opMap, libName) {
       title: op.title || "",
       versionLabel: `${lib} ${libVersion}`,
       versionKey: `${lib} ${libVersion}`,
-      requirements: Array.isArray(env && env.requirements) ? env.requirements.slice() : [],
-      hasEnvironment: Boolean(env && typeof env === "object"),
-      envKey,
-      envPython: (env && env.python) || "",
-      envName: (env && env.name) || "",
-      selector: operators[key],
+      selector: Array.isArray(operators[key]) ? operators[key] : [],
     };
   });
 }
@@ -7154,7 +7146,7 @@ async function prepareAssetDepRows() {
       }
     } catch (_) { /* 元数据读取失败时仍按计划中的完整名称与版本展示 */ }
   }
-  state.assetDepRows = buildAssetDepRows(plan, opMap, libName);
+  if (plan === state.editingAssetPlan) state.assetDepRows = buildAssetDepRows(plan, opMap, libName);
 }
 
 function renderAssetDependencies() {
@@ -7203,6 +7195,9 @@ function renderAssetDependencies() {
     if (!query) return true;
     return `${row.fullName} ${row.shortKey} ${row.title} ${row.versionLabel}`.toLowerCase().includes(query);
   });
+  if (state.assetDepsCollapsed || !filtered.some(row => row.index === state.assetDepEditing)) {
+    closeAssetDepEditor();
+  }
   count.textContent = `${filtered.length} 条`;
   meta.textContent = (query || state.assetDepVersion) ? `筛选后显示 ${filtered.length} 条，共 ${rows.length} 条` : `共 ${rows.length} 条 · ${versions.length} 个版本`;
   toggle.textContent = state.assetDepsCollapsed ? `展开依赖（${filtered.length}）` : "折叠依赖";
@@ -7235,7 +7230,7 @@ function renderAssetDependencies() {
   list.innerHTML = filtered.slice(0, shown).map((row) => {
     const active = state.assetDepEditing === row.index;
     const title = row.title ? `<span class="asset-dep-title">${esc(row.title)}</span>` : "";
-    return `<div class="asset-dep-row${active ? " is-editing" : ""}" data-dep-index="${row.index}"><div class="asset-dep-main"><code class="asset-dep-id">${esc(row.fullName)}</code><span class="asset-dep-version">${esc(row.versionLabel)}</span>${title}</div><div class="asset-dep-side"><span class="asset-dep-req-count">${row.requirements.length} 项环境依赖</span><button class="ghost asset-mini" type="button" data-asset-dep-edit="${row.index}">编辑</button></div></div>`;
+    return `<div class="asset-dep-row${active ? " is-editing" : ""}" data-dep-index="${row.index}"><div class="asset-dep-main"><code class="asset-dep-id">${esc(row.fullName)}</code><span class="asset-dep-version">${esc(row.versionLabel)}</span>${title}</div><div class="asset-dep-side"><span class="asset-dep-req-count">${row.selector.length} ${L("项资产", "assets")}</span><button class="ghost asset-mini" type="button" data-asset-dep-view="${row.index}" aria-expanded="${active}">${L("查看", "View")}</button></div></div>`;
   }).join("");
   if (filtered.length > shown) {
     foot.innerHTML = `<span>已显示前 ${shown} 条，共 ${filtered.length} 条。</span> <button id="asset-deps-more" class="ghost asset-mini" type="button">再显示 ${Math.min(240, filtered.length - shown)} 条</button>`;
@@ -7244,72 +7239,34 @@ function renderAssetDependencies() {
   }
 }
 
-function setAssetDepEditorStatus(text, error) {
-  const el = $("#asset-dep-editor-status");
-  if (!el) return;
-  el.textContent = text || "";
-  el.classList.toggle("error", Boolean(error));
-}
 function openAssetDepEditor(index) {
-  const plan = state.editingAssetPlan;
   const row = (state.assetDepRows || [])[index];
   const editor = $("#asset-dep-editor");
-  if (!plan || !row || !editor) return;
-  if (!row.hasEnvironment || !row.envKey) {
-    editor.hidden = false;
-    state.assetDepEditing = index;
-    const title = $("#asset-dep-editor-title");
-    if (title) title.textContent = `${row.fullName} · ${row.versionLabel}`;
-    const meta = $("#asset-dep-editor-meta");
-    if (meta) meta.textContent = "该算子在计划中没有 Python 环境记录，无需调整。";
-    const textarea = $("#asset-dep-editor-requirements");
-    if (textarea) { textarea.value = ""; textarea.disabled = true; }
-    const selector = $("#asset-dep-editor-selector");
-    if (selector) selector.textContent = `算子选择器（只读）：${JSON.stringify(row.selector || [])}`;
-    const apply = $("#asset-dep-editor-apply");
-    if (apply) apply.disabled = true;
-    setAssetDepEditorStatus("", false);
-    renderAssetDependencies();
-    return;
-  }
+  if (!state.editingAssetPlan || !row || !editor) return;
   state.assetDepEditing = index;
-  const title = $("#asset-dep-editor-title");
-  if (title) title.textContent = `${row.fullName} · ${row.versionLabel}`;
-  const meta = $("#asset-dep-editor-meta");
-  if (meta) meta.textContent = `Python ${row.envPython || "未指定"} · 环境 ${row.envName || "core"}`;
-  const textarea = $("#asset-dep-editor-requirements");
-  if (textarea) { textarea.disabled = false; textarea.value = row.requirements.join("\n"); }
-  const selector = $("#asset-dep-editor-selector");
-  if (selector) selector.textContent = `算子选择器（只读）：${JSON.stringify(row.selector || [])}`;
-  const apply = $("#asset-dep-editor-apply");
-  if (apply) apply.disabled = false;
-  setAssetDepEditorStatus("", false);
+  $("#asset-dep-editor-title").textContent = `${row.fullName} · ${row.versionLabel}`;
+  $("#asset-dep-editor-meta").textContent = L("所需资产（只读）", "Required assets (read-only)");
+  const items = row.selector.map(key => {
+    const item = document.createElement("li");
+    item.textContent = key;
+    return item;
+  });
+  const list = $("#asset-dep-editor-selector");
+  list.replaceChildren(...items);
+  if (!items.length) list.textContent = L("该算子无需外部资产。", "No external assets required.");
   editor.hidden = false;
   renderAssetDependencies();
-  if (textarea) textarea.focus();
+  $("#asset-dep-editor-cancel").focus();
 }
+
 function closeAssetDepEditor() {
   state.assetDepEditing = -1;
   const editor = $("#asset-dep-editor");
   if (editor) editor.hidden = true;
-  const textarea = $("#asset-dep-editor-requirements");
-  if (textarea) textarea.disabled = false;
-  setAssetDepEditorStatus("", false);
-}
-function applyAssetDepEditor() {
-  const plan = state.editingAssetPlan;
-  const row = (state.assetDepRows || [])[state.assetDepEditing];
-  if (!plan || !row || !row.envKey) return;
-  const textarea = $("#asset-dep-editor-requirements");
-  if (!textarea) return;
-  const lines = String(textarea.value || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const env = plan.environments && plan.environments[row.envKey];
-  if (!env) { setAssetDepEditorStatus("该算子没有可编辑的环境记录。", true); return; }
-  plan.environments[row.envKey] = Object.assign({}, env, { requirements: lines });
-  row.requirements = lines.slice();
-  closeAssetDepEditor();
-  renderAssetDependencies();
-  assetPlanStatus(`已修改依赖“${row.fullName}”的 Python 环境要求（${lines.length} 项），尚未保存。`);
+  for (const id of ["title", "meta", "selector"]) {
+    const node = $("#asset-dep-editor-" + id);
+    if (node) node.textContent = "";
+  }
 }
 
 function assetEntrySourceInfo(entry) {
@@ -7432,6 +7389,8 @@ function closeAssetPlanEditor() {
   state.editingAssetPlanIsLibrary = false;
   state.editingAssetPlanPlanId = null;
   state.assetDepRows = [];
+  state.assetDepQuery = "";
+  state.assetDepVersion = "";
   state.assetEditingResource = -1;
   state.assetResourceDraft = null;
   state.assetDepEditing = -1;
@@ -7469,7 +7428,9 @@ async function openAssetPlanEditor(plan) {
   state.assetDepShown = 160;
   const depsEditor = $("#asset-dep-editor");
   if (depsEditor) depsEditor.hidden = true;
+  const selected = state.editingAssetPlan;
   await prepareAssetDepRows();
+  if (selected !== state.editingAssetPlan) return;
   const editor = $("#asset-plan-editor");
   if (editor) editor.hidden = false;
   assetPlanStatus("");
@@ -7842,11 +7803,15 @@ function bindAssetPage80Events() {
     }
   });
   on("#asset-deps-list", "click", (event) => {
-    const button = event.target && event.target.closest ? event.target.closest("[data-asset-dep-edit]") : null;
-    if (button) openAssetDepEditor(Number(button.dataset.assetDepEdit));
+    const button = event.target && event.target.closest ? event.target.closest("[data-asset-dep-view]") : null;
+    if (button) openAssetDepEditor(Number(button.dataset.assetDepView));
   });
-  on("#asset-dep-editor-apply", "click", applyAssetDepEditor);
-  on("#asset-dep-editor-cancel", "click", closeAssetDepEditor);
+  on("#asset-dep-editor-cancel", "click", () => {
+    const index = state.assetDepEditing;
+    closeAssetDepEditor();
+    renderAssetDependencies();
+    $(`[data-asset-dep-view="${index}"]`)?.focus();
+  });
   on("#asset-resources-list", "click", (event) => {
     const button = event.target && event.target.closest ? event.target.closest("button") : null;
     if (!button) return;
