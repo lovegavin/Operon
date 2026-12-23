@@ -4170,7 +4170,14 @@ Object.assign(I18N_ZH, {
   "Replace draft with saved graph": "用已保存的图替换草稿",
   "Save my draft as another revision": "将我的草稿另存为新修订",
   "Choose or drop one UTF-8 CSV file here": "选择一个 UTF-8 编码的 CSV 文件，或将它拖到这里",
-  "Your browser reads the file locally. Building or analyzing sends the CSV to this workspace. Limit: 1 MiB including JSON.": "浏览器在本机读取文件。打包或分析时才将 CSV 发送到当前工作空间。含 JSON 在内最多 1 MiB。",
+  "CSV source": "CSV 来源", "Choose a file or paste text": "选择文件或粘贴文本",
+  "My saved CSV files on this root": "我在本根保存的 CSV",
+  "Your browser reads the file locally. Saving a copy, building or analyzing sends it to this workspace. Limit: 1 MiB including JSON.": "浏览器在本机读取文件。保存副本、打包或分析时才会将 CSV 发送到当前工作空间。含 JSON 在内最多 1 MiB。",
+  "Keep a CSV copy for later": "保存一份 CSV 供以后使用",
+  "A copy stays in this account on this root. Use a new name for different contents.": "副本保存在本根的当前账户中。若同名文件内容不同，请换个文件名。",
+  "Relative CSV path": "CSV 相对路径", "monthly/sales.csv": "月报/销售.csv",
+  "Save and use this copy": "保存并使用副本",
+  "Check a CSV, enter its column names, then save and build in step 2. The file stays on this root.": "请核验 CSV 并填写列名，再到第 2 步保存图并打包。文件保留在本根。",
   "Paste CSV with headers": "粘贴带表头的 CSV", "Group column": "分组列", "Value column": "数值列",
   "Enter two different column names. Blank values are skipped.": "请输入两个不同的列名，空白数值不参与统计。",
   "Analyze this CSV": "一键分析当前 CSV",
@@ -4306,15 +4313,19 @@ function renderTableLibrary(panel, info, compact = false) {
     if (info.invalid.length) lines.push(L("核验失败 ", "Invalid ") + info.invalid.join(", "));
     if (info.missing.length) lines.push(L("缺少 ", "Missing ") + info.missing.join(", "));
     lines.push(L("已打包的胶囊仍可运行或查询。", "You can still run existing capsules and look up results."));
+    const action = info.state === "absent" ? "install" : "repair";
+    const command = ' ' + action + ' "operon_table_library-1.0.0-py3-none-any.whl"';
     if (info.portable === "windows" || info.portable === "linux") {
       const launcher = info.portable === "windows" ? ".\\tables.cmd" : "./tables";
-      const action = info.state === "absent" ? "install" : "repair";
       lines.push(L("请主机管理员在解压目录中运行以下命令，将文件名换成独立表格库包的实际路径。完成后刷新。",
         "Ask the host administrator to run this in the unpacked folder with the actual path to the separate table wheel. Then refresh."));
-      lines.push(launcher + " " + action + ' "operon_table_library-1.0.0-py3-none-any.whl"');
+      lines.push(launcher + command);
     } else {
-      lines.push(L("请主机管理员将独立表格算子库与 Studio 安装到同一软件包目录，然后刷新。",
-        "Ask the host administrator to install the separate operon-table-library wheel into the same package directory as Studio. Then refresh."));
+      lines.push(L("标准安装请主机管理员在安装目录中运行对应命令，将文件名换成独立表格库包的实际路径。完成后刷新。",
+        "For a standard install, ask the host administrator to run the matching command from the installation folder with the actual path to the separate table wheel. Then refresh."));
+      lines.push("Linux · ./bin/tables" + command, "Windows · .\\bin\\tables.cmd" + command);
+      lines.push(L("使用 pip 安装时，请主机管理员将独立表格算子库与 Studio 安装到同一软件包目录，然后刷新。",
+        "For pip, ask the host administrator to install the separate operon-table-library wheel into the same package directory as Studio. Then refresh."));
     }
   }
   panel.textContent = lines.join("\n");
@@ -4484,13 +4495,17 @@ function staticChart(text) {
   return text;
 }
 
+async function contentDigest(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
+}
+
 async function verifiedContent(file, type) {
   const invalid = () => new Error(L("下载文件核验失败。", "Download verification failed."));
   if (file?.media_type !== type || typeof file.content !== "string") throw invalid();
   const bytes = new TextEncoder().encode(file.content);
   if (bytes.length !== file.bytes || !crypto.subtle) throw invalid();
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  if (Array.from(digest, n => n.toString(16).padStart(2, "0")).join("") !== file.sha256) throw invalid();
+  if (await contentDigest(bytes) !== file.sha256) throw invalid();
   return file.content;
 }
 
@@ -4927,11 +4942,160 @@ const analysisPage = (() => {
   // only in memory until a definitive response, explicit dismissal or sign-out.
   let pending, jobs = [], unreadableJobs, jobNotice;
 
+  const fromStorage = () => field("source").value === "saved";
+  let selectedCSV, inputMessage;
+
+  function clearInput() {
+    selectedCSV = inputMessage = null;
+    field("folder").textContent = "";
+    field("input").replaceChildren();
+  }
+
+  function renderInput() {
+    const saved = fromStorage();
+    const select = field("input");
+    field("browser").hidden = saved;
+    field("storage").hidden = !saved;
+    field("import-csv").disabled = !value("copy-path") || !value("csv") || !inputLimit || saved;
+    field("up").disabled = !field("folder").textContent;
+    field("inspect").disabled = !select.value;
+    field("inspect").textContent = select.selectedOptions[0]?.dataset.folder
+      ? L("打开文件夹", "Open folder") : L("核验 CSV", "Check CSV");
+    select.disabled = select.length < 2;
+    if (select.length) select.options[0].text = select.disabled
+      ? L("此处没有文件夹或 CSV", "No folders or CSV files here")
+      : L("选择文件夹或 CSV", "Choose a folder or CSV");
+    field("metadata").hidden = !selectedCSV;
+    field("metadata").textContent = selectedCSV ?
+      [selectedCSV.path + " · " + selectedCSV.bytes + " B", "SHA-256 " + selectedCSV.sha256].join("\n") : "";
+    field("input-status").hidden = !inputMessage;
+    field("input-status").textContent = inputMessage ? L(...inputMessage) : "";
+  }
+
+  async function browseInputs(folder, epoch) {
+    const listing = await request("files", folder ? {path: folder} : {});
+    if (epoch !== state.sessionEpoch) return;
+    if (!Array.isArray(listing?.files) || !Array.isArray(listing.directories)) throw new Error("Invalid folder");
+    const {directories, files} = listing;
+    const options = [new Option("", "")];
+    const prefix = folder ? folder + "/" : "";
+    function name(path) {
+      const leaf = path.slice(prefix.length);
+      if (!path.startsWith(prefix) || !leaf || /[/\\]/.test(leaf) || [".", ".."].includes(leaf)) {
+        throw new Error("Invalid directory entry");
+      }
+      return leaf;
+    }
+    for (const path of directories) {
+      const item = new Option(name(path) + "/", path);
+      item.dataset.folder = "true";
+      options.push(item);
+    }
+    for (const {path, bytes} of files) {
+      if (!Number.isSafeInteger(bytes) || bytes < 0 || !/\.csv$/i.test(path)) throw new Error("Invalid CSV");
+      options.push(new Option(name(path) + " · " + bytes + " B", path));
+    }
+    field("folder").textContent = folder;
+    field("input").replaceChildren(...options);
+    return files;
+  }
+
+  async function prepareInput(action, epoch) {
+    const select = field("input");
+    const copy = action === "import-csv";
+    const path = copy ? field("copy-path").value : select.value;
+    selectedCSV = null;
+    selectCapsule("");
+    inputMessage = ["正在核对…", "Checking…"];
+    renderInput();
+    if (!copy && (action !== "inspect" || select.selectedOptions[0]?.dataset.folder)) {
+      const current = field("folder").textContent;
+      const folder = action === "inspect" ? path : action === "up" ? current.split("/").slice(0, -1).join("/") : current;
+      await browseInputs(folder, epoch);
+      if (epoch === state.sessionEpoch) inputMessage = null;
+      return;
+    }
+    let bytes, sha256;
+    const args = {path};
+    if (copy) {
+      if (!/\.csv$/i.test(path) || path.split("/").some(part => !part || part !== part.trim() ||
+          part.endsWith(".") || /[<>:"\\|?*\x00-\x1f\x7f]/.test(part))) {
+        inputMessage = ["请输入相对路径，例如 月报/销售.csv。", "Enter a relative CSV path such as monthly/sales.csv."];
+        return;
+      }
+      args.csv = csvText();
+      bytes = new TextEncoder().encode(args.csv);
+      if (!args.csv.trim() || args.csv.includes("\0") || bytes.length > inputLimit) {
+        inputMessage = ["请提供 1 MiB 以内的非空 CSV。", "Supply a nonempty CSV up to 1 MiB."];
+        return;
+      }
+      if (!crypto.subtle) {
+        inputMessage = ["请通过本机地址或 HTTPS 核验副本。", "Use localhost or HTTPS to verify a copy."];
+        return;
+      }
+      sha256 = await contentDigest(bytes);
+      if (epoch !== state.sessionEpoch) return;
+    }
+    const info = await request(action, args);
+    if (epoch !== state.sessionEpoch) return;
+    if (info?.path !== path || !Number.isSafeInteger(info.bytes) || info.bytes <= 0 ||
+        typeof info.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(info.sha256) ||
+        (copy && (info.sha256 !== sha256 || info.bytes !== bytes.length))) throw new Error("Invalid file metadata");
+    if (copy) {
+      const folder = path.split("/").slice(0, -1).join("/");
+      let files;
+      try {
+        files = await browseInputs(folder, epoch);
+      } catch (error) {
+        if (error.status === 401) throw error;
+        if (epoch === state.sessionEpoch) {
+          inputMessage = ["副本已保存。请切换到已保存的 CSV，刷新后核验。", "Copy saved. Open your saved files, refresh and check the CSV."];
+        }
+        return;
+      }
+      if (epoch !== state.sessionEpoch) return;
+      field("source").value = "saved";
+      if (!files.some(item => item.path === path && item.bytes === info.bytes)) {
+        inputMessage = inputFailure(action, "input_changed");
+        return;
+      }
+      select.value = path;
+    } else {
+      select.selectedOptions[0].text = path.split("/").pop() + " · " + info.bytes + " B";
+    }
+    selectedCSV = {path, bytes: info.bytes, sha256: info.sha256};
+    inputMessage = copy ? ["已保存并核验副本。可用它打包。", "Copy saved and checked. Ready to build."] :
+      ["已核验。打包时会再次检查。", "Checked. The file will be verified again when building."];
+  }
+
+  function inputFailure(action, code) {
+    if (["permission_denied", "forbidden", "scope_denied"].includes(code)) {
+      return ["当前账户无权执行此操作。", "This account cannot perform this action."];
+    }
+    if (code === "input_conflict") {
+      return ["同名文件内容不同，未覆盖。请换个文件名。", "Different contents already exist. Use a new filename."];
+    }
+    if (code === "invalid_argument") return ["请核对 CSV 相对路径。", "Check the relative CSV path."];
+    if (code === "invalid_inputs") return ["请核对 UTF-8 文件和大小限制，打包含 JSON 最多 1 MiB。",
+      "Check the UTF-8 file and size. Building allows 1 MiB including JSON."];
+    if (["input_changed", "not_found", "input_unavailable"].includes(code)) {
+      return ["文件已更改或不可用。请刷新并重新核验。", "File changed or unavailable. Refresh and check again."];
+    }
+    if (action === "import-csv") return ["未确认副本是否保存。可用原路径和相同内容重试。",
+      "Save unconfirmed. Retry the same path and contents."];
+    if (action === "build" && code && !["http_error", "internal_error", "command_failed"].includes(code)) {
+      return ["无法打包，请检查所选图修订和算子库。 · " + code, "Could not build. Check the revision and operator library. · " + code];
+    }
+    if (action === "build") return ["打包尚未确认。请刷新历史，或用同一文件和修订重试。",
+      "Build unconfirmed. Refresh history or retry with the same file and revision."];
+    return ["无法核验文件信息。请刷新后重试。", "Could not verify file information. Refresh and try again."];
+  }
+
   function canRetry() {
     if (!pending) return false;
     const {action, args} = pending;
     if (action === "run" || action === "submit") return args.capsule === value("capsule");
-    return !regionNode(graph) && args.group === value("group") && args.value === value("value") && args.csv === csvText();
+    return !fromStorage() && !regionNode(graph) && args.group === value("group") && args.value === value("value") && args.csv === csvText();
   }
 
   function renderRecovery() {
@@ -5127,6 +5291,7 @@ const analysisPage = (() => {
   }
 
   function renderStatus() {
+    renderInput();
     renderRecovery();
     renderJobs();
     renderTableLibrary(field("install"), libraryInfo?.state === "ready" ? null : libraryInfo);
@@ -5159,7 +5324,7 @@ const analysisPage = (() => {
     field("mode").disabled = !example;
     field("m49").disabled = !regionVersion;
     field("region-hint").hidden = !regional;
-    field("quick").hidden = field("quick-hint").hidden = regional;
+    field("quick").hidden = field("quick-hint").hidden = regional || fromStorage();
     field("example").disabled = !example || (regional && !regionVersion);
     field("open").disabled = !value("saved");
     field("open-match").disabled = !value("matches");
@@ -5167,8 +5332,8 @@ const analysisPage = (() => {
     const canBuild = Boolean(example && (!regional || regionVersion));
     field("save").disabled = !canBuild || !graph || field("find").disabled || Boolean(conflict);
     field("keep").disabled = !canBuild || !conflict?.graph || field("find").disabled;
-    field("quick").disabled = Boolean(pending) || regional || !example || field("save").disabled || !value("csv");
-    field("build").disabled = !canBuild || !revision || !value("csv");
+    field("quick").disabled = Boolean(pending) || field("quick").hidden || !example || field("save").disabled || !value("csv");
+    field("build").disabled = !canBuild || !revision || !(fromStorage() ? selectedCSV : value("csv"));
     field("preview").disabled = field("capsule-files").disabled = !value("capsule");
     field("queue").disabled = field("run").disabled = Boolean(pending) || !value("capsule");
     field("review").disabled = !value("capsule") || !value("target");
@@ -5203,6 +5368,9 @@ const analysisPage = (() => {
     setOperators(null);
     setFiles(null);
     importedCSV = inputLimit = activeRead = null;
+    field("source").value = "browser";
+    field("copy").open = false;
+    clearInput();
     field("drop").classList.remove("dragging");
     revision = "";
     capsules = [];
@@ -5270,6 +5438,9 @@ const analysisPage = (() => {
   function useExample(source = example) {
     openGraph(source.graph);
     importedCSV = null;
+    field("source").value = "browser";
+    field("copy-path").value = "";
+    clearInput();
     field("file").value = "";
     field("csv").value = source.inputs.csv;
     notice = null;
@@ -5277,7 +5448,7 @@ const analysisPage = (() => {
   }
 
   function canImportCSV() {
-    return Boolean(state.token && inputLimit && !$("#page-analysis").hidden && (!busy || activeRead));
+    return Boolean(state.token && inputLimit && !fromStorage() && !$("#page-analysis").hidden && (!busy || activeRead));
   }
 
   async function importCSV(transfer = null) {
@@ -5290,6 +5461,8 @@ const analysisPage = (() => {
     const current = () => epoch === state.sessionEpoch && activeRead === read;
     busy = true;
     importedCSV = null;
+    field("copy-path").value = "";
+    inputMessage = null;
     field("csv").value = "";
     clearMatches();
     selectCapsule("");
@@ -5316,6 +5489,7 @@ const analysisPage = (() => {
       }
       if (new TextEncoder().encode(JSON.stringify({csv})).length > inputLimit) { notice = tooLarge; return; }
       importedCSV = csv;
+      field("copy-path").value = file.name;
       field("csv").value = csv;
       notice = ["已在本机读取，未上传。请核对两个列名。", "Loaded locally, not uploaded. Check both column names."];
     } catch {
@@ -5464,7 +5638,10 @@ const analysisPage = (() => {
   }
 
   async function perform(action) {
-    if (busy || !state.token || (action === "group" && regionNode(graph))) return;
+    if (busy || !state.token || (action === "group" && (regionNode(graph) || fromStorage()))) return;
+    if (action === "build" && field("build").disabled) return;
+    const inputAction = ["import-csv", "files", "inspect", "up"].includes(action);
+    if (inputAction && (action === "import-csv" ? field(action).disabled : !fromStorage())) return;
     if (action === "keep" && !conflict?.graph) return;
     if (pending && ["run", "group", "submit"].includes(action)) return;
     const retry = action === "retry";
@@ -5486,6 +5663,11 @@ const analysisPage = (() => {
     const capsule = value("capsule"), run = value("run-id");
     let refreshing = false, submission, confirmed = false;
     try {
+      if (inputAction) {
+        notice = null;
+        await prepareInput(action, epoch);
+        return;
+      }
       if (jobAction) {
         await queueAction(action, epoch);
         return;
@@ -5515,7 +5697,7 @@ const analysisPage = (() => {
         regionVersion = data.operators?.find(op => op.name === regionOperator)?.version;
         inputLimit = data.max_inputs_json_bytes;
         if (example && !graph && !capsule && !run) {
-          if (!csvText() && !value("group") && !value("value")) useExample();
+          if (!fromStorage() && !csvText() && !value("group") && !value("value")) useExample();
           else {
             // The user may have filled in the form before the library was installed.
             graph = structuredClone(example.graph);
@@ -5603,9 +5785,11 @@ const analysisPage = (() => {
         await showResult(record.capsule_id, record.run_id, epoch, record);
       } else if (action === "build") {
         selectCapsule("");
-        const data = await request("build", {revision, inputs: JSON.stringify({csv: csvText()})});
+        const data = fromStorage() ? await request("build-files", {revision, files: {csv: selectedCSV}}) :
+          await request("build", {revision, inputs: JSON.stringify({csv: csvText()})});
         if (epoch !== state.sessionEpoch) return;
-        if (data.revision !== revision || !data.capsule_id) throw new Error("Invalid capsule revision");
+        if (data?.revision !== revision || !/^cap_[a-f0-9]{64}$/.test(data.capsule_id)) throw new Error("Invalid capsule revision");
+        inputMessage = null;
         selectCapsule(data.capsule_id);
         notice = ["已打包，尚未运行。", "Capsule built. No run started."];
       } else if (action === "preview" || action === "review") {
@@ -5671,6 +5855,14 @@ const analysisPage = (() => {
         notice = [`${notice?.[0] || ""} 历史记录刷新失败。`, `${notice?.[1] || ""} History refresh failed.`];
         return;
       }
+      if (inputAction || (action === "build" && fromStorage())) {
+        if (inputAction || ["input_changed", "input_unavailable", "not_found", "invalid_inputs"].includes(error.code)) {
+          selectedCSV = null;
+        }
+        inputMessage = inputFailure(action, error.code);
+        notice = action === "build" ? inputMessage : null;
+        return;
+      }
       if (confirmed) {
         clearResult();
         notice = ["运行已成功，结果读取失败。请用已保留的运行号查询结果。",
@@ -5733,6 +5925,21 @@ const analysisPage = (() => {
 
   function bind() {
     reset();
+    field("source").onchange = () => {
+      clearInput();
+      clearMatches();
+      selectCapsule("");
+      notice = null;
+      update();
+      if (fromStorage()) perform("files");
+    };
+    field("copy-path").oninput = () => { inputMessage = null; renderInput(); };
+    field("input").onchange = () => {
+      selectedCSV = inputMessage = notice = null;
+      selectCapsule("");
+      update();
+    };
+    for (const name of ["import-csv", "files", "up", "inspect"]) field(name).onclick = () => perform(name);
     field("file").onchange = () => importCSV();
     const drop = field("drop");
     drop.ondragover = event => {
@@ -5790,6 +5997,7 @@ const analysisPage = (() => {
         notice = null;
         clearMatches();
         if (name === "csv") {
+          inputMessage = null;
           importedCSV = null;
           field("file").value = "";
         }

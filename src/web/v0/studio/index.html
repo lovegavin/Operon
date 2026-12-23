@@ -142,11 +142,37 @@ operon account bootstrap</pre>
         </div>
         <section class="card">
           <div class="section-heading"><h2>1 · Group data</h2><button id="analysis-example" class="ghost" type="button">Use sample CSV</button></div>
-          <div id="analysis-drop">
-            <label>Choose or drop one UTF-8 CSV file here<input id="analysis-file" type="file" accept=".csv,text/csv" aria-describedby="analysis-file-hint"></label>
-            <p id="analysis-file-hint" class="small muted">Your browser reads the file locally. Building or analyzing sends the CSV to this workspace. Limit: 1 MiB including JSON.</p>
+          <label>CSV source
+            <select id="analysis-source" autocomplete="off">
+              <option value="browser">Choose a file or paste text</option>
+              <option value="saved">My saved CSV files on this root</option>
+            </select>
+          </label>
+          <div id="analysis-browser">
+            <div id="analysis-drop">
+              <label>Choose or drop one UTF-8 CSV file here<input id="analysis-file" type="file" accept=".csv,text/csv" aria-describedby="analysis-file-hint"></label>
+              <p id="analysis-file-hint" class="small muted">Your browser reads the file locally. Saving a copy, building or analyzing sends it to this workspace. Limit: 1 MiB including JSON.</p>
+            </div>
+            <label>Paste CSV with headers<textarea id="analysis-csv" spellcheck="false" autocomplete="off"></textarea></label>
+            <details id="analysis-copy">
+              <summary>Keep a CSV copy for later</summary>
+              <p class="small muted" id="analysis-copy-hint">A copy stays in this account on this root. Use a new name for different contents.</p>
+              <label>Relative CSV path<input id="analysis-copy-path" autocomplete="off" spellcheck="false" placeholder="monthly/sales.csv" aria-describedby="analysis-copy-hint"></label>
+              <button type="button" class="ghost" id="analysis-import-csv" disabled>Save and use this copy</button>
+            </details>
           </div>
-          <label>Paste CSV with headers<textarea id="analysis-csv" spellcheck="false" autocomplete="off"></textarea></label>
+          <div id="analysis-storage" hidden>
+            <p class="small"><span>Folder</span> · <code data-no-i18n>inputs/<span id="analysis-folder"></span></code></p>
+            <label>Folders and CSV files<select id="analysis-input" data-no-i18n></select></label>
+            <div class="row">
+              <button id="analysis-up" class="ghost" type="button">Up one folder</button>
+              <button id="analysis-files" class="ghost" type="button">Refresh files</button>
+              <button id="analysis-inspect" type="button" data-no-i18n disabled>Check CSV</button>
+            </div>
+            <p id="analysis-metadata" class="small" data-no-i18n hidden></p>
+            <p class="small muted">Check a CSV, enter its column names, then save and build in step 2. The file stays on this root.</p>
+          </div>
+          <p id="analysis-input-status" class="small" role="status" data-no-i18n hidden></p>
           <label>Grouping method
             <select id="analysis-mode">
               <option value="standard">Original column values</option>

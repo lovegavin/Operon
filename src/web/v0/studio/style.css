@@ -1691,7 +1691,9 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-drop p { margin: 8px 0 0; }
 #analysis-file:disabled { pointer-events: none; }
 #analysis-csv { min-height: 220px; }
-#analysis-library, #analysis-link-controls { margin-top: 12px; }
+#analysis-library, #analysis-link-controls, #analysis-copy { margin-top: 12px; }
+#analysis-metadata, #analysis-folder { white-space: pre-wrap; overflow-wrap: anywhere; }
+#analysis-input { max-width: 100%; }
 #analysis-file-list, #analysis-sources { overflow-wrap: anywhere; }
 #analysis-link-controls { border-left: 2px solid var(--accent); padding-left: 12px; }
 #analysis-recovery { grid-column: 1 / -1; min-width: 0; }
