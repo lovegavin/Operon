@@ -9,16 +9,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from operon import instruction, pool_plans
+from operon import instruction
 from operon.assets.store import AssetStore
 from operon.instruction import InstructionError, InstructionService
 from operon.plan_store import PlanStore, canonical_bytes
 from src.web.pool_plan_api import mount_pool_plans
 
-
-def _snapshot(root):
-    return {path.relative_to(root): (path.stat().st_mtime_ns, path.read_bytes() if path.is_file() else None)
-            for path in root.rglob("*")}
+from pool_history import history, snapshot as _snapshot, token_at
 
 
 def _deny(fn, *args, code="operation_unknown", **kwargs):
@@ -31,11 +28,11 @@ def _deny(fn, *args, code="operation_unknown", **kwargs):
 @pytest.fixture
 def pool(tmp_path):
     settings = SimpleNamespace(admission_dir=tmp_path)
-    token = pool_plans.write_pool_token(settings, "temporary-pool-token")
+    headers = token_at(tmp_path / "managed-pool")
     app = FastAPI()
     mount_pool_plans(app, SimpleNamespace(settings=settings))
     with TestClient(app) as client:
-        yield client, {"x-pool-token": token}
+        yield client, headers
 
 
 @pytest.mark.parametrize("op,scope", [
@@ -46,7 +43,7 @@ def pool(tmp_path):
 def test_preexisting_success_does_not_admit_any_new_or_replayed_work(tmp_path, pool, op, scope, target):
     client, headers = pool
     payload = {"source": "sensitive", "slots": [{"slot_abi": "cpu"}], "execute": True}
-    record = PlanStore(tmp_path).publish("tree-a", scope, payload)
+    record = history(tmp_path, "tree-a", scope, payload)
     cache = tmp_path / "pool/instructions/key-00000003.json"
     cache.parent.mkdir(parents=True)
     request = dict(op=op, plan_id=record["plan_id"], plan_sha256=record["plan_sha256"],
@@ -79,7 +76,7 @@ def test_injected_execution_and_transport_hooks_are_gone(tmp_path, option):
 
 def test_local_asset_query_checks_authorization_filters_metadata_and_never_writes(tmp_path, pool):
     client, headers = pool
-    record = PlanStore(tmp_path).publish("tree-a", "asset", {"asset_id": "sample"})
+    record = history(tmp_path, "tree-a", "asset", {"asset_id": "sample"})
     row = {"id": "sample", "sha256": "a" * 64}
     store = AssetStore(tmp_path / "assets")
     store.save_index({"entries": {"x": {**row, "path": "/sensitive", "references": ["sensitive"]},
@@ -103,9 +100,8 @@ def test_local_asset_query_checks_authorization_filters_metadata_and_never_write
 def test_query_never_repairs_expired_or_revoked_pointers(tmp_path):
     base = datetime(2026, 12, 11, tzinfo=timezone.utc)
     plans = PlanStore(tmp_path, clock=lambda: base)
-    expired = plans.publish("tree-a", "asset", {"asset": "old"}, ttl_seconds=1)
-    revoked = plans.publish("tree-a", "asset", {"asset": "other"})
-    plans.revoke("tree-a", "asset", revoked["plan_sha256"])
+    expired = history(tmp_path, "tree-a", "asset", {"asset": "old"}, expires=base + timedelta(seconds=1))
+    revoked = history(tmp_path, "tree-a", "asset", {"asset": "other"}, revoked=base)
     plans.latest_path("tree-a", "asset").unlink(missing_ok=True)
     service = InstructionService(tmp_path, clock=lambda: base + timedelta(days=1))
     before = _snapshot(tmp_path)
@@ -118,7 +114,7 @@ def test_query_never_repairs_expired_or_revoked_pointers(tmp_path):
 @pytest.mark.parametrize("component", ["index", "plan"])
 def test_linked_files_cannot_supply_a_diagnostic(tmp_path, component):
     plans = PlanStore(tmp_path)
-    record = plans.publish("tree-a", "asset", {})
+    record = history(tmp_path, "tree-a", "asset", {})
     store = AssetStore(tmp_path / "assets")
     store.save_index({"entries": {"x": {"id": "sensitive", "sha256": "a" * 64}}})
     path = store.index_file if component == "index" else plans.record_path("tree-a", "asset", record["plan_sha256"])

@@ -84,20 +84,11 @@ def _plan_payload(args, workspace):
     return PlanCompileRequest.model_validate(payload).model_dump(mode='json')
 
 
-def _payload_option(args, *, allow_file=True):
-    """Read a JSON payload from ``--payload-file``, ``--payload`` or stdin."""
-
-    if getattr(args, 'payload_file', None):
-        return json.loads(Path(args.payload_file).read_text(encoding='utf-8-sig'))
-    value = getattr(args, 'payload', None)
-    if value is None:
-        return {}
-    text = str(value).strip()
-    if allow_file and text and not text.startswith(('{', '[')):
-        candidate = Path(text).expanduser()
-        if candidate.is_file():
-            return json.loads(candidate.read_text(encoding='utf-8-sig'))
-    return json.loads(text)
+class _PoolOption(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            raise argparse.ArgumentError(self, "Specify this option only once")
+        setattr(namespace, self.dest, values)
 
 
 def execute_gateway(args):
@@ -119,39 +110,10 @@ def execute_gateway(args):
 
 def execute_pool(args):
     if args.action in ('plans', 'instruction'):
-        # Plans and instructions only need the gateway/plan seam, so they keep
-        # working while the pool transport modules are refactored elsewhere.
-        from . import pool_plans
-        spec = args.gateway_action
-        if args.action == 'instruction':
-            if spec not in (None, 'issue'):
-                raise ValueError(f'unknown instruction action {spec!r}; expected issue')
-            if not args.plan_id:
-                raise ValueError('pool instruction issue requires --plan-id')
-            return pool_plans.instruction_service().issue(
-                args.op, args.plan_id, args.plan_sha256,
-                target_gateway=args.gateway or pool_plans.DEFAULT_GATEWAY,
-                idempotency_key=args.idempotency_key,
-                payload=_payload_option(args))
-        store = pool_plans.plan_store()
-        if spec in (None, 'list'):
-            versions = store.list(args.tree, args.scope, include_stale=args.include_stale)
-            latest = store.latest(args.tree, args.scope) if args.tree and args.scope else None
-            return {'plans': [pool_plans.plan_brief(item) for item in versions],
-                    'latest': pool_plans.plan_brief(latest) if latest else None}
-        if not (args.tree and args.scope):
-            raise ValueError(f'pool plans {spec} requires --tree and --scope')
-        if spec == 'publish':
-            return store.publish(args.tree, args.scope, _payload_option(args),
-                                 ttl_seconds=args.ttl, notes=args.notes,
-                                 created_by=args.principal)
-        if not args.sha:
-            raise ValueError(f'pool plans {spec} requires --sha')
-        if spec == 'get':
-            return store.get(args.tree, args.scope, args.sha, include_stale=args.include_stale)
-        if spec == 'revoke':
-            return store.revoke(args.tree, args.scope, args.sha)
-        raise ValueError(f'unknown plans action {spec!r}')
+        from .pool_plans import read_history
+        return read_history(args)
+    if args.gateway_action in ('list', 'get', 'issue'):
+        raise ValueError('History queries require pool plans or pool instruction')
     import secrets
     from .pool_service import PoolClient, PoolControlServer, PoolService
     if args.action == 'gateway':
@@ -359,13 +321,12 @@ def parser():
     engine.add_argument('action', choices=['status', 'events'])
     engine.add_argument('--after', type=int, default=0, help='Resume after this durable event cursor')
     engine.add_argument('--limit', type=int, default=200, help='Maximum events per page (1–1000)')
-    pool = commands.add_parser('pool', help='Run or query the dedicated multi-workspace resource pool')
+    pool = commands.add_parser('pool', allow_abbrev=False, help='Run or query the dedicated multi-workspace resource pool')
     pool.add_argument('action', choices=['serve', 'status', 'stop', 'submit', 'cancel',
                                          'stop-workspace', 'gateway', 'plans', 'instruction'])
     pool.add_argument('gateway_action', nargs='?',
-                      choices=['status', 'start', 'stop', 'serve',
-                               'publish', 'list', 'get', 'revoke', 'issue'],
-                      help='Gateway action, plans action (publish/list/get/revoke) or instruction action (issue)')
+                      choices=['status', 'start', 'stop', 'serve', 'list', 'get', 'issue'],
+                      help='Gateway action, history (list/get) or local asset query (issue)')
     pool.add_argument('--gateway-command', help='Gateway argv (string or JSON list); overrides configuration')
     pool.add_argument('--gateway-idle-seconds', type=float,
                       help='Retire the gateway after this many idle seconds')
@@ -375,28 +336,24 @@ def parser():
                       help='Loopback port for pool gateway serve; 0 selects one')
     pool.add_argument('--config', type=Path, help='Pool config JSON for serve')
     pool.add_argument('--address', help='Pool control address host:port for client commands')
-    pool.add_argument('--token', help='Pool control token (or OPERON_POOL_TOKEN)')
+    pool.add_argument('--token', action=_PoolOption, help='Pool control token (or OPERON_POOL_TOKEN)')
     pool.add_argument('--workspace', type=Path, help='Registered workspace for submit/cancel')
     pool.add_argument('--file', type=Path, help='Workflow graph/YAML/bundle for submit')
     pool.add_argument('--run-id', help='Run ID for cancel')
     pool.add_argument('--request-id', help='Stable idempotency key for submit')
     pool.add_argument('--principal', help='Trusted scheduling principal for the workspace')
-    pool.add_argument('--port', type=int, default=0, help='Loopback port; 0 selects an available port')
-    pool.add_argument('--tree', help='Publisher tree_fp for plans (PLAN-PUBLISH-v1)')
-    pool.add_argument('--scope', choices=['asset', 'capsule-init', 'capsule-run'],
-                      help='Plan scope: asset, capsule-init or capsule-run')
-    pool.add_argument('--sha', help='Plan version: full sha256 or its 16-hex prefix')
-    pool.add_argument('--payload', help='Plan payload as inline JSON or a JSON file path')
-    pool.add_argument('--payload-file', type=Path, help='Plan/instruction payload JSON file')
-    pool.add_argument('--ttl', type=int, default=None, help='Plan lifetime in seconds (default: no expiry)')
-    pool.add_argument('--notes', default=None, help='Free-form publisher note stored with a plan')
-    pool.add_argument('--include-stale', action='store_true', help='Include expired/revoked plan versions')
-    pool.add_argument('--op', help='Instruction op: asset.install/asset.query/capsule.pack/capsule.run')
-    pool.add_argument('--plan-id', help='Plan id: <tree_fp>/<scope> (newest) or <tree_fp>/<scope>/<sha16>')
-    pool.add_argument('--plan-sha256', help='Pin the exact plan version (sha256)')
-    pool.add_argument('--gateway', default=None,
-                      help='Target gateway id; defaults to current (this gateway resolves it)')
-    pool.add_argument('--idempotency-key', help='Replays the same response for 24h; auto-generated when omitted')
+    pool.add_argument('--port', type=int, help='Loopback port; 0 selects an available port')
+    pool.add_argument('--tree', action=_PoolOption, help='Historical tree fingerprint')
+    pool.add_argument('--scope', action=_PoolOption, choices=['asset', 'capsule-init', 'capsule-run'])
+    pool.add_argument('--sha', action=_PoolOption, help='Record SHA-256 or its 16-hex prefix')
+    selector = pool.add_mutually_exclusive_group()
+    selector.add_argument('--payload', action=_PoolOption, help='Local asset selector as a JSON object')
+    selector.add_argument('--payload-file', action=_PoolOption, type=Path, help='Local asset selector JSON file')
+    pool.add_argument('--include-stale', action='store_true', help='Show expired and revoked records')
+    pool.add_argument('--op', action=_PoolOption, choices=['asset.query'])
+    pool.add_argument('--plan-id', action=_PoolOption, help='Pinned <tree_fp>/asset/<sha16> record')
+    pool.add_argument('--plan-sha256', action=_PoolOption, help='Full SHA-256 digest')
+    pool.add_argument('--gateway', action=_PoolOption, choices=['current'])
     script = commands.add_parser('script', help='Inspect scripts and extract parameters without executing code')
     script.add_argument('action', choices=['inspect', 'parameters', 'extract', 'package'])
     script.add_argument('path', type=Path)
@@ -1360,7 +1317,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         raise SystemExit(130)
     except Exception as error:
-        if args.command in ('serve', 'pool'):
+        if args.command == 'serve' or (args.command == 'pool' and args.action not in ('plans', 'instruction')):
             import traceback
             traceback.print_exc(file=sys.stderr)
         code = getattr(error, "code", "invalid_request")

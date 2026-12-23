@@ -1,122 +1,111 @@
-"""HTTP access to the gateway's plans and instructions.
-
-Reads are anonymous: plans are public to the gateway they were published on,
-exactly like ``GET /api/pool/plans`` in the protocol.  Writes need the pool
-token (``token`` inside the pool directory) or a profile-owner session; agent
-connections can publish through the CLI with the same token.
-
-The surface is symmetric: ``POST /api/pool/instructions`` takes a ``gateway``
-field that defaults to ``current``.  ``current`` is resolved by this gateway to
-its own tree; a peer gateway is just another member of the gateway list.
-"""
+"""Authorized local history and asset queries. See docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from operon import pool_plans
-from operon.instruction import InstructionError
-from operon.plan_store import PlanError, PlanStore
+from operon.authorization import is_admin
+from operon.instruction import InstructionError, InstructionService
+from operon.plan_store import PlanError, PlanStore, strict_object
 
 
-def _error(status: int, code: str, message: str, **details) -> JSONResponse:
-    body = {"code": code, "message": message}
-    nested = {key: value for key, value in details.items() if value is not None}
-    if nested:
-        # The protocol nests diagnostics under ``details`` so ``code``/``message``
-        # stay the only stable keys across every adapter.
-        body["details"] = nested
-    return JSONResponse(status_code=status, content={"error": body})
+def _response(body, status=200):
+    return JSONResponse(content=body, status_code=status, headers={"Cache-Control": "no-store"})
 
 
-def _authorize_write(request: Request, settings) -> str:
-    """Pool token first; profile owner token is accepted when no pool token exists."""
-
-    presented = request.headers.get("x-pool-token", "")
-    if pool_plans.check_pool_token(presented, settings):
-        return "pool"
-    token = getattr(request.app.state, "token", None)
-    studio = request.headers.get("x-studio-token", "")
-    if token and studio and pool_plans.hmac.compare_digest(studio, token):
-        return "user"
-    raise HTTPException(
-        403,
-        "写计划/指令需要 pool token（x-pool-token，见 `operon pool status`）或 profile owner 会话。",
-    )
+def _error(error):
+    status = {"plan_not_found": 404, "plan_stale": 409}.get(error.code, 400)
+    return _response({"error": {"code": error.code, "message": error.message}}, status)
 
 
-def mount_pool_plans(app, service):
-    settings = getattr(service, "settings", None)
+def require_pool_token(request, directory):
+    tokens = request.headers.getlist("x-pool-token")
+    if (len(tokens) != 1 or "authorization" in request.headers or "x-studio-token" in request.headers
+            or not pool_plans.check_pool_token(tokens[0], directory=directory)):
+        raise HTTPException(403, "Pool access denied")
 
-    def _store() -> PlanStore:
-        return pool_plans.plan_store(settings)
+
+def _authorize(request, directory):
+    account = getattr(request.state, "account", None)
+    if account is None:
+        return require_pool_token(request, directory)
+    # The UI middleware supplies X-Studio-Token to every verified account.
+    # That header alone conveys no authority to inspect shared history.
+    bearer = request.headers.getlist("authorization")
+    if (not is_admin(account)
+            or account.get("status") != "active" or account.get("locked") is not False
+            or "x-pool-token" in request.headers or len(bearer) != 1):
+        raise HTTPException(403, "Pool access denied")
+    scheme, _, value = bearer[0].partition(" ")
+    if scheme.lower() != "bearer" or not value or value != getattr(request.state, "session_token", None):
+        raise HTTPException(403, "Pool access denied")
+
+
+def _filters(request, *fields):
+    query = request.query_params
+    if (len(query.multi_items()) != len(query) or set(query) - {"include_stale", *fields}
+            or query.get("include_stale", "false") not in ("true", "false")
+            or "transfer-encoding" in request.headers or request.headers.getlist("content-length") not in ([], ["0"])):
+        raise HTTPException(400, "Invalid history query")
+    return query.get("include_stale") == "true"
+
+
+async def _query(request):
+    types = request.headers.getlist("content-type")
+    if (request.query_params or len(types) != 1 or types[0].split(";")[0].strip().lower() != "application/json"
+            or "content-encoding" in request.headers):
+        raise HTTPException(400, "Invalid local asset query")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 16 * 1024:
+            raise HTTPException(413, "Local asset query too large")
+        raw.extend(chunk)
+    try:
+        return strict_object(raw)
+    except (ValueError, RecursionError):
+        raise HTTPException(400, "Invalid local asset query") from None
+
+
+def mount_pool_plans(app, service, *, directory=None):
+    if directory is None:
+        directory = pool_plans.pool_root(getattr(service, "settings", None))
+    root = pool_plans.history_root(directory)
+    plans = PlanStore(root)
+    instructions = InstructionService(root)
 
     @app.get("/api/pool/plans")
-    def list_plans_route(tree: str | None = None, scope: str | None = None,
-                         include_stale: bool = False):
+    def list_plans_route(request: Request):
+        _authorize(request, directory)
+        stale = _filters(request, "tree", "scope")
+        tree, scope = request.query_params.get("tree"), request.query_params.get("scope")
         try:
-            plans = _store()
-            versions = [pool_plans.plan_brief(item)
-                        for item in plans.list(tree, scope, include_stale=include_stale)]
-            latest = plans.latest(tree, scope) if tree and scope else None
-            return {"plans": versions,
-                    "latest": pool_plans.plan_brief(latest) if latest else None}
+            return _response(plans.inventory(tree, scope, include_stale=stale))
         except PlanError as error:
-            return _error(404, error.code, str(error))
+            return _error(error)
 
     @app.get("/api/pool/plans/{tree_fp}/{scope}/{sha}")
-    def get_plan_route(tree_fp: str, scope: str, sha: str, include_stale: bool = False):
+    def get_plan_route(tree_fp: str, scope: str, sha: str, request: Request):
+        _authorize(request, directory)
+        stale = _filters(request)
         try:
-            return _store().get(tree_fp, scope, sha, include_stale=include_stale)
+            return _response(plans.get(tree_fp, scope, sha, include_stale=stale))
         except PlanError as error:
-            return _error(404 if error.code == "plan_not_found" else 400, error.code, str(error))
+            return _error(error)
 
     @app.post("/api/pool/plans")
-    def publish_plan_route(request: Request, payload: dict):
-        _authorize_write(request, settings)
-        try:
-            record = _store().publish(
-                payload.get("tree_fp"),
-                payload.get("scope"),
-                payload.get("payload") if "payload" in payload else payload.get("content"),
-                created_by=payload.get("created_by"),
-                ttl_seconds=payload.get("ttl_seconds"),
-                notes=payload.get("notes"),
-            )
-            return record
-        except PlanError as error:
-            return _error(400 if error.code != "plan_too_large" else 413, error.code, str(error))
-
     @app.post("/api/pool/plans/{tree_fp}/{scope}/{sha}/revoke")
-    def revoke_plan_route(tree_fp: str, scope: str, sha: str, request: Request):
-        _authorize_write(request, settings)
-        try:
-            return _store().revoke(tree_fp, scope, sha)
-        except PlanError as error:
-            status = 404 if error.code == "plan_not_found" else 400
-            return _error(status, error.code, str(error))
+    def retired_write_route(request: Request):
+        _authorize(request, directory)
+        return _response({"error": {"code": "plan_read_only", "message": "Pool history is read-only"}}, 410)
 
     @app.post("/api/pool/instructions")
-    def issue_instruction_route(request: Request, payload: dict):
-        _authorize_write(request, settings)
-        gateway = payload.get("gateway") or payload.get("target_gateway") or pool_plans.DEFAULT_GATEWAY
+    async def issue_instruction_route(request: Request):
+        _authorize(request, directory)
+        body = await _query(request)
         try:
-            response = pool_plans.instruction_service(settings).issue(
-                payload.get("op"),
-                payload.get("plan_id"),
-                payload.get("plan_sha256"),
-                target_gateway=gateway,
-                idempotency_key=payload.get("idempotency_key"),
-                payload=payload.get("payload") or {},
-                requested_by=payload.get("requested_by"),
-            )
-            return response
+            return _response(await run_in_threadpool(instructions.query, body))
         except InstructionError as error:
-            if error.code in {"plan_not_found", "no_capable_tree", "gateway_unreachable"}:
-                status = 404
-            elif error.code in {"plan_stale", "idempotency_conflict"}:
-                status = 409
-            else:
-                status = 400
-            return _error(status, error.code, str(error), **dict(error.details or {}))
+            return _error(error)
