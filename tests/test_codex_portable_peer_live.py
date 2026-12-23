@@ -372,70 +372,77 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request):
     _check_downloads(peer, passwords, record_property)
 
 
-def _studio_history(peer, tmp_path, browser, password, capsule, run, bundle):
+@contextmanager
+def _browser(web, tmp_path, browser):
     from pathlib import Path
     import shutil
-
-    from test_studio_analysis_live import wait_for_downloads
 
     node = shutil.which("node")
     assert node, "Node.js with WebSocket is required for live Studio checks"
     driver = Path(__file__).with_name("studio_restart_live.mjs")
     profile = tmp_path / "browser"
     downloads = tmp_path / "Downloads"
-    downloads.mkdir()
+    downloads.mkdir(parents=True)
     prefs = profile / "Default/Preferences"
     prefs.parent.mkdir(parents=True)
     prefs.write_text(json.dumps({
         "download": {"default_directory": str(downloads), "prompt_for_download": False},
         "profile": {"default_content_setting_values": {"automatic_downloads": 1}},
     }), encoding="utf-8")
-    with peer.gateway() as (web, _):
-        url = str(web.base_url.join("/"))
+    url = str(web.base_url.join("/"))
 
-        def studio(phase, **values):
-            inputs = {"phase": phase, "url": url, "profile": str(profile), **values}
-            result = subprocess.run([node, driver], cwd=tmp_path, input=json.dumps(inputs).encode(),
-                                    capture_output=True, timeout=55)
-            if result.returncode:
-                reason = next((row for row in result.stderr.decode("utf-8", "replace").splitlines()
-                               if row.startswith("Error: ")), "Browser driver failed")
-                pytest.fail(reason.replace(password, "[redacted]")[:130], pytrace=False)
-            return json.loads(result.stdout)
+    def studio(phase, **values):
+        inputs = {"phase": phase, "url": url, "profile": str(profile), **values}
+        result = subprocess.run([node, driver], cwd=tmp_path, input=json.dumps(inputs).encode(),
+                                capture_output=True, timeout=240)
+        if result.returncode:
+            reason = next((row for row in result.stderr.decode("utf-8", "replace").splitlines()
+                           if row.startswith("Error: ")), "Browser driver failed")
+            for key in ("password", "remotePassword"):
+                if values.get(key):
+                    reason = reason.replace(values[key], "[redacted]")
+            pytest.fail(reason[:130], pytrace=False)
+        return json.loads(result.stdout)
 
-        with subprocess.Popen([browser, "--headless", "--no-first-run", "--disable-background-networking",
-                               "--remote-debugging-port=0", f"--user-data-dir={profile}", url],
-                              cwd=tmp_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as chrome:
-            try:
-                selected = studio("pickup", password=password, account="worker", capsule=capsule, run=run)
-                assert selected == {"rows": [["北", "2", "4", "2"], ["南,区", "1", "9", "9"]],
-                                    "capsule": capsule, "run": run}
-                files = wait_for_downloads(tmp_path)
-                hashes = {}
-                for name, item in bundle["files"].items():
-                    raw = (files / name).read_bytes()
-                    assert raw == item["content"].encode("utf-8")
-                    hashes[name] = hashlib.sha256(raw).hexdigest()
-                    assert hashes[name] == item["sha256"]
-                assert studio("signout") == {"signedOut": True}
-                return {**selected, "files": hashes, "signed_out": True}
-            finally:
-                chrome.terminate()
+    with subprocess.Popen([browser, "--headless", "--no-first-run", "--disable-background-networking",
+                           "--remote-debugging-port=0", f"--user-data-dir={profile}", url],
+                          cwd=tmp_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as chrome:
+        try:
+            yield studio
+        finally:
+            chrome.terminate()
 
 
-@native_client
-@pytest.mark.skipif(not (HOST and BUNDLE and SHA), reason="Explicit dedicated peer and portable build required")
-def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
-    import sys
+def _verify_downloads(studio, tmp_path, selected, capsule, run, bundle):
+    from test_studio_analysis_live import wait_for_downloads
+
+    assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+    assert selected == {"rows": [["北", "2", "4", "2"], ["南,区", "1", "9", "9"]],
+                        "capsule": capsule, "run": run}
+    files = wait_for_downloads(tmp_path)
+    hashes = {}
+    for name, item in bundle["files"].items():
+        raw = (files / name).read_bytes()
+        assert raw == item["content"].encode("utf-8")
+        hashes[name] = hashlib.sha256(raw).hexdigest()
+        assert hashes[name] == item["sha256"]
+    assert studio("signout") == {"signedOut": True}
+    return {**selected, "files": hashes, "signed_out": True}
+
+
+def _studio_history(peer, tmp_path, browser, password, capsule, run, bundle):
+    with peer.gateway() as (web, _), _browser(web, tmp_path, browser) as studio:
+        selected = studio("pickup", password=password, account="worker", capsule=capsule, run=run)
+        return _verify_downloads(studio, tmp_path, selected, capsule, run, bundle)
+
+
+def _workspace_pair(tmp_path, request, record_property):
     from pathlib import Path
 
     from operon import analysis
     from operon.accounts import Accounts
-    from operon.receipts import ReceiptStore
-    from test_workspace_ssh_live import (CSV, PATH, PRIVATE, VERBS, _checked, _environment, _json, _meta,
-                                         _via, _wait, serve_root)
+    from test_workspace_ssh_live import CSV, PATH, _meta
 
-    started = time.monotonic()
     peer = Peer()
     record_property("trial", peer.folder)
     record_property("bundle_sha256", SHA)
@@ -462,6 +469,22 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
     accounts = Accounts(root / "data", root / "secrets")
     accounts.create("owner", "owner", password="Owner-Test-12345")
     accounts.create("alice", "agent", password="Alice-Test-12345")
+
+    return peer, password, remote, root, cwd
+
+
+@native_client
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA), reason="Explicit dedicated peer and portable build required")
+def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
+    import sys
+
+    from operon import analysis
+    from operon.receipts import ReceiptStore
+    from test_workspace_ssh_live import (CSV, PATH, PRIVATE, VERBS, _checked, _environment, _json, _meta,
+                                         _via, _wait, serve_root)
+
+    started = time.monotonic()
+    peer, password, remote, root, cwd = _workspace_pair(tmp_path, request, record_property)
 
     def local(*args, stdin=""):
         result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "operon.entry",
@@ -563,3 +586,53 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
     record_property("ssh_workspace", json.dumps({
         "seconds": round(time.monotonic() - started, 2), "methods": VERBS, "capsule": capsule, "revision": revision,
         "run": run, "cancelled": extra["run_id"], "files": {k: v["sha256"] for k, v in bundle["files"].items()}}))
+
+
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_SSH_BROWSER")),
+                    reason="Explicit peer, portable build and desktop browser required")
+def test_studio_ssh_installed_workspace(tmp_path, record_property, request):
+    from test_workspace_ssh_live import CSV, PRIVATE, serve_root
+
+    started = time.monotonic()
+    peer, password, remote, root, cwd = _workspace_pair(tmp_path, request, record_property)
+    browser = os.environ["OPERON_TEST_SSH_BROWSER"]
+    with serve_root(root, cwd) as web:
+        with _browser(web, tmp_path / "owner", browser) as studio:
+            assert studio("connect", account="owner", password="Owner-Test-12345",
+                          host=HOST, remote=remote) == {"verified": True}
+            assert studio("signout") == {"signedOut": True}
+        with _browser(web, tmp_path / "analyst", browser) as studio:
+            saved = studio("workspace", password="Alice-Test-12345", remotePassword=password,
+                           inputHash=hashlib.sha256(CSV).hexdigest())
+            assert saved["run"] != saved["cancelled"]
+            assert studio("signout") == {"signedOut": True}
+    # Shut down the initiating root completely while the SSH job is waiting.
+    peer.shell("Operon/tables remove", label="uninstall before worker restart")
+    with peer.gateway() as (web, _):
+        _login(web, "worker", password)
+        try:
+            deadline = time.monotonic() + 45
+            while True:
+                query = {"command": "analysis.result", "args": {"capsule": saved["capsule"], "run": saved["run"]}}
+                reply = web.post("/api/execute", json=query).json()
+                if reply.get("ok"):
+                    break
+                assert time.monotonic() < deadline
+                time.sleep(.3)
+            result = reply["result"]
+            assert result["status"] == "succeeded" and result["revision"] == saved["revision"]
+            query["command"] = "analysis.export"
+            bundle = web.post("/api/execute", json=query).raise_for_status().json()["result"]
+        finally:
+            web.post("/api/auth/logout", json={}).raise_for_status()
+    with serve_root(root, cwd) as web:
+        fresh = tmp_path / "reconnected"
+        with _browser(web, fresh, browser) as studio:
+            selected = studio("retrieve", password="Alice-Test-12345", capsule=saved["capsule"], run=saved["run"])
+            checked = _verify_downloads(studio, fresh, selected, saved["capsule"], saved["run"], bundle)
+    assert not list((root / "data").rglob("plan.json"))
+    for path in (root / "data").rglob("*"):
+        if path.is_file() and PRIVATE.encode() in path.read_bytes():
+            pytest.fail("Remote CSV marker found in initiating data", pytrace=False)
+    record_property("initiating_studio", json.dumps({
+        "seconds": round(time.monotonic() - started, 2), **saved, **checked}))

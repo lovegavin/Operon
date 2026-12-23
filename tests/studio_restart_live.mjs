@@ -32,12 +32,13 @@ function send(method, params = {}) {
   });
 }
 
-async function exercise({phase, password, account = "alice", capsule, run, revision, portable, launcher, wheel}) {
+async function exercise({phase, password, account = "alice", capsule, run, revision, portable, launcher, wheel,
+                         host, remote, remotePassword, inputHash}) {
   const el = id => document.getElementById(id);
   const field = name => el("analysis-" + name);
   const check = (ok, label) => { if (!ok) throw Error(label); };
   async function wait(label, until) {
-    const end = Date.now() + 20000;
+    const end = Date.now() + (["connect", "workspace", "retrieve"].includes(phase) ? 60000 : 20000);
     while (!until() || field("controls")?.disabled) {
       if (el("fatal") && !el("fatal").hidden) throw Error(el("fatal").textContent);
       if (label === "sign in" && el("login-error").textContent) throw Error(el("login-error").textContent);
@@ -81,6 +82,87 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     await wait("overview", () => !el("page-overview").hidden);
     el("page-overview").querySelector('a[href="#/analysis"]').click();
     await wait("initial analysis", () => !el("page-analysis").hidden && !field("file").disabled);
+  }
+  if (phase === "connect" || phase === "workspace" || phase === "retrieve") {
+    await login();
+    await wait("overview", () => !el("page-overview").hidden);
+    document.querySelector('a[href="#/remotes"]').click();
+    await wait("locations", () => !el("page-remotes").hidden);
+    const location = () => document.querySelector('[data-remote-login="lab"]:not([data-remote-account])');
+    if (phase === "connect") {
+      await wait("manage locations", () => !el("remote-management").hidden);
+      el("remote-name").value = "lab";
+      el("remote-channel").value = "ssh";
+      el("remote-channel").dispatchEvent(new Event("change", {bubbles:true}));
+      el("remote-ssh-host").value = host;
+      el("remote-root").value = remote;
+      el("remote-add").click();
+      await wait("verified location", location);
+      return {verified:true};
+    }
+    const open = () => document.querySelector('[data-remote-workspace="lab"][data-remote-account="worker"]');
+    const ws = name => el("workspace-" + name);
+    const ready = () => !ws("panel").hidden && !ws("controls").disabled;
+    const step = async name => {
+      check(!ws(name).matches(":disabled"), name + " disabled");
+      ws(name).click();
+      await wait(name, ready);
+      check(!ws("status").classList.contains("error"), name + " rejected");
+    };
+    const set = (name, value) => {
+      const control = ws(name);
+      check(!control.matches(":disabled"), name + " disabled");
+      control.value = value;
+      check(control.value === value, "missing choice " + name);
+      control.dispatchEvent(new Event(control.tagName === "SELECT" ? "change" : "input", {bubbles:true}));
+    };
+    if (phase === "workspace") {
+      await wait("remote sign in", location);
+      check(!open(), "signed in before choosing remote account");
+      location().click();
+      for (const [kind, value] of [["text","worker"],["password",remotePassword]]) {
+        await wait(kind, () => el("credential-dialog").open && el("credential-input").type === kind);
+        el("credential-input").value = value;
+        el("credential-form").requestSubmit();
+      }
+    }
+    await wait("workspace link", open);
+    check(!el("credential-input").value && ws("panel").hidden, "unexpected workspace state");
+    open().click();
+    await wait("workspace ready", ready);
+    check(ws("destination").textContent.includes("worker") &&
+          ws("destination").textContent.includes("lab"), "unexpected destination");
+    if (phase === "workspace") {
+      set("file", "11 月");
+      await step("inspect");
+      set("file", "11 月/明细.CSV");
+      await step("inspect");
+      check(ws("metadata").textContent.includes(inputHash), "wrong selected digest");
+      set("group", "地区");
+      set("value", "净额");
+      await step("save");
+      const saved = ws("revision").textContent;
+      await step("build");
+      const built = ws("capsule").value;
+      await step("submit");
+      const cancelled = ws("run-id").value;
+      await step("cancel");
+      check(ws("export").disabled, "cancelled export enabled");
+      await step("submit");
+      const queued = ws("run-id").value;
+      check(queued && cancelled && queued !== cancelled, "expected distinct runs");
+      return {capsule:built, revision:saved, cancelled, run:queued};
+    }
+    set("run-id", run);
+    await step("check");
+    check(ws("capsule").value === capsule && !ws("export").disabled &&
+          ws("result").hidden, "no automatic result download");
+    await step("export");
+    check(!ws("result").hidden, "output missing");
+    await ws("chart").decode();
+    const rows = Array.from(ws("rows").rows, row => Array.from(row.cells, cell => cell.textContent));
+    for (const kind of ["groups", "chart", "report"]) ws("download-" + kind).click();
+    return {rows, capsule:ws("capsule").value, run:ws("run-id").value};
   }
   if (phase === "pickup") {
     await wait("remote history", historyReady);
@@ -201,7 +283,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
 }
 
 try {
-  if (["create", "empty", "pickup"].includes(inputs.phase)) {
+  if (["create", "empty", "pickup", "connect", "workspace", "retrieve"].includes(inputs.phase)) {
     while (true) {
       const ready = await send("Runtime.evaluate", {
         expression: 'document.readyState === "complete" && !!document.getElementById("login-form")'
