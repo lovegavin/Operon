@@ -32,6 +32,16 @@ from src.web.v0 import create_app
 @pytest.fixture
 def live_studio(tmp_path, monkeypatch, request):
     chrome = shutil.which('google-chrome') or shutil.which('chromium')
+    if not chrome and sys.platform == 'win32':
+        chrome = shutil.which('chrome.exe') or shutil.which('msedge.exe')
+        for base in ('ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'):
+            if chrome or not os.environ.get(base):
+                continue
+            for binary in ('Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe'):
+                candidate = Path(os.environ[base]) / binary
+                if candidate.is_file():
+                    chrome = str(candidate)
+                    break
     if not chrome:
         pytest.skip('Chrome or Chromium required for live Studio regression')
     for name in ('OPERON_DATA', 'OPERON_SECRETS', 'OPERON_ROOT', 'OPERON_DATA_ROOT'):
