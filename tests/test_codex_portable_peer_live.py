@@ -120,6 +120,86 @@ def _login(web, account, password):
     web.headers["Authorization"] = "Bearer " + reply.raise_for_status().json()["token"]
 
 
+@contextmanager
+def _submission_tunnel(peer, web):
+    """A dedicated OpenSSH connection for the disposable Codex client only."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    forward = f"127.0.0.1:{port}:127.0.0.1:{web.base_url.port}"
+    url = f"http://127.0.0.1:{port}"
+    # In this private installation hold the worker lease and receipt lock until
+    # the client disconnects. Bound their lifetime even on loss of the test host.
+    command = (peer.prefix + "cd Operon/workspace/data; mkdir -p analysis-queue; "
+               "exec 8>>analysis-queue/worker.lock; flock -x -w 10 8; "
+               "exec 9>>receipts/index.lock; flock -x -w 10 9; "
+               "echo locked; read -r -t 45 done || true")
+    with subprocess.Popen([*SSH, "-L", forward, HOST, command], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as tunnel:
+        try:
+            assert tunnel.stdout.readline().strip() == b"locked"
+            ready = httpx.get(url + "/ready", trust_env=False, timeout=10).raise_for_status().json()
+            assert ready["root"].endswith("/" + peer.folder + "/Operon/workspace")
+            yield tunnel, url + "/mcp"
+        finally:
+            if tunnel.poll() is None:
+                tunnel.terminate()
+            tunnel.wait(timeout=10)
+
+
+def _verify_tunnel_loss(peer, web, config, tmp_path, capsule, bundle, record_property):
+    from concurrent.futures import ThreadPoolExecutor
+    from test_codex_lost_response_live import _DISCONNECTS
+
+    cli = peer.cli
+    assert cli("analysis", "jobs") == {"jobs": []}
+    args = dict(capsule=capsule, request_id="lost-over-ssh")
+    with _submission_tunnel(peer, web) as (tunnel, url):
+        with _codex({**config, "url": url}, tmp_path / "提交中掉线") as (tools, call):
+            assert set(tools) == {"analysis__submit", "analysis__jobs", "analysis__export"}
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(call, "submit", **args)
+                deadline = time.monotonic() + 25
+                try:
+                    while True:
+                        jobs = cli("analysis", "jobs")["jobs"]
+                        if jobs:
+                            break
+                        assert not pending.done() and time.monotonic() < deadline
+                    accepted, = jobs
+                    assert accepted["capsule_id"] == capsule and accepted["state"] == "queued"
+                    assert not pending.done() and tunnel.poll() is None
+                finally:
+                    tunnel.terminate()
+                    tunnel.wait(timeout=10)
+                with pytest.raises(RuntimeError) as failure:
+                    pending.result(timeout=15)
+                reason = next((s for s in _DISCONNECTS if s in str(failure.value).lower()), None)
+                assert reason
+    run = accepted["run_id"]
+    assert run != bundle["run_id"]
+    deadline = time.monotonic() + 55
+    while True:
+        rows = [r for r in cli("receipt", "ls")["receipts"] if r["command"] == "analysis.submit"]
+        state = cli("analysis", "status", "--run", run)
+        if rows and state["state"] == "succeeded":
+            break
+        assert time.monotonic() < deadline and state["state"] in ("queued", "started", "succeeded")
+    receipt, = rows
+    assert receipt["state"] == "succeeded" and state == {**accepted, "state": "succeeded"}
+    with _codex(config, tmp_path / "隧道重连") as (_, call):
+        assert _payload(call("jobs")) == {"jobs": [state]}
+        assert _payload(call("submit", **args)) == state
+        assert _payload(call("jobs")) == {"jobs": [state]}
+        recovered = _payload(call("export", capsule=capsule, run=run))
+    assert recovered == {**bundle, "run_id": run}
+    assert cli("analysis", "export", "--capsule", capsule, "--run", run) == recovered
+    assert cli("analysis", "jobs") == {"jobs": [state]}
+    record_property("tunnel_loss", json.dumps({"before": accepted, "client_error": reason,
+                    "receipt": receipt["receipt_id"], "after": state,
+                    "files": {k: v["sha256"] for k, v in recovered["files"].items()}}))
+
+
 def _exercise_downloads():
     """Run with the installed Python on the dedicated peer. Only synthetic CSV data."""
     import hashlib
@@ -289,6 +369,7 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request):
             connected = time.monotonic()
             with _codex(config, tmp_path / "跨机分析") as (tools, call):
                 assert "asset__resolve" in tools and "library_installer__deploy_assets" not in tools
+                assert "analysis__submit" not in tools
                 catalog = _payload(call("discover"))
                 record_property("mcp_seconds", round(time.monotonic() - connected, 2))
                 assert catalog == cli("analysis", "discover")
@@ -353,6 +434,20 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request):
                     file.write_bytes(item["content"].encode())
                     assert file.stat().st_size == item["bytes"]
                     assert hashlib.sha256(file.read_bytes()).hexdigest() == item["sha256"]
+            from test_codex_queue_live import _select
+
+            scoped, key = _select(cli, web, "analysis.submit,analysis.jobs,analysis.export", account="analyst")
+            try:
+                cli("logout")
+                cli("login", "--user", "analyst", "--password-stdin", stdin=passwords["analyst"] + "\n")
+                try:
+                    _verify_tunnel_loss(peer, web, scoped, tmp_path, capsule, bundle, record_property)
+                finally:
+                    cli("logout")
+                    cli("login", "--user", "owner", "--password-stdin", stdin=owner + "\n")
+            finally:
+                cli("mcp-token", "revoke", key)
+                assert web.post("/mcp", headers=scoped["headers"], json={}).status_code == 401
         finally:
             cli("mcp-token", "revoke", issued["key_id"])
             assert web.post("/mcp", headers=config["headers"], json={}).status_code == 401
