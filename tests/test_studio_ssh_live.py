@@ -1,7 +1,7 @@
 """Local-only OpenSSH interoperability for the Studio identity and sign-in controls.
 
 The ephemeral SSH server accepts one fixed Operon entry point and, by default,
-only three identity methods. No system users, shell or file service are exposed.
+only four identity methods. No system users, shell or file service are exposed.
 """
 
 import json
@@ -28,7 +28,8 @@ from test_studio_analysis_live import live_studio, studio_chrome
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux OpenSSH client fixture")
-ALLOWED = {"root.info": set(), "auth.login": {"account", "password"}, "compute.access": {"remote_session"}}
+ALLOWED = {"root.info": set(), "auth.login": {"account", "password"}, "compute.access": {"remote_session"},
+           "auth.logout": {"remote_session", "expected_root_id", "expected_account", "expected_expires_at"}}
 
 
 class IdentityService(paramiko.ServerInterface):
@@ -260,7 +261,7 @@ def test_ssh_cli_and_http_signin_isolation_and_reconnect(ssh_peer, gateway, tmp_
     assert not (tmp_path / "data/analysis").exists()
 
 
-STUDIO_CHECK = r"""
+STUDIO_LOGIN = r"""
   const el = id => doc.getElementById(id);
   const signIn = () => doc.querySelector('[data-remote-login=lab]:not([data-remote-account])');
   const probe = () => doc.querySelector('[data-remote-check=lab]');
@@ -296,6 +297,10 @@ STUDIO_CHECK = r"""
   }
   await wait('signed in to test peer', () => probe());
   check(!el('credential-input').value, 'clear credential dialog');
+"""
+
+
+STUDIO_CHECK = STUDIO_LOGIN + r"""
   probe().click();
   await wait('check sign in', () => !probe().disabled);
   const status = el('remote-rows').textContent;
@@ -396,3 +401,73 @@ def test_windows_codex_verifies_local_ssh_signin_from_wsl(ssh_peer, gateway, tmp
     cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
     cli("mcp-token", "revoke", key_id)
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+
+
+STUDIO_SIGNOUT = STUDIO_LOGIN + r"""
+  const accountButton = action => doc.querySelector('[data-remote-' + action + '=lab][data-remote-account=worker]');
+  const messages = [];
+  let approve = false;
+  doc.defaultView.confirm = message => { messages.push(message); return approve; };
+  const current = () => el('remote-status').textContent;
+  check(accountButton('logout') && accountButton('forget'), 'separate sign-out and local forget');
+  accountButton('logout').click();
+  check(messages.length === 1 && messages[0].includes('worker') && messages[0].includes('lab')
+        && accountButton('workspace') && probe(), 'cancel remote sign-out');
+  approve = true;
+  accountButton('logout').click();
+  await wait('signed out at peer', () => !probe() && !accountButton('workspace') && current().includes('Signed out'));
+  check(!accountButton('logout') && !accountButton('use') && signIn(), 'no saved accounts');
+  check(workspace() === original && el('whoami').textContent === 'alice', 'still signed in here');
+  await observe({lease:'revoked'});
+  signIn().click();
+  for (const [type, value] of [['text','worker'],['password','Worker-Test-12345']]) {
+    await wait(type, () => el('credential-dialog').open && el('credential-input').type === type);
+    el('credential-input').value = value;
+    el('credential-form').requestSubmit();
+  }
+  await wait('second sign-in', () => accountButton('forget') && probe());
+  el('lang').value = 'zh';
+  el('lang').dispatchEvent(new Event('change', {bubbles:true}));
+  check(accountButton('logout').textContent.includes('退出远端'), 'Chinese sign-out');
+  await observe({lease:'offline'});
+  accountButton('logout').click();
+  await wait('unconfirmed', () => current().includes('未能确认') && !accountButton('logout').disabled);
+  check(!!probe() && accountButton('workspace'), 'retry option kept');
+  accountButton('forget').click();
+  await wait('forgotten locally', () => !probe() && current().includes('仍可能有效'));
+  check(messages.length === 4 && messages[3].includes('仍可能有效'), 'local warning');
+  check(!accountButton('forget') && !accountButton('workspace') && signIn(), 'local sign-in forgotten');
+  el('lang').value = 'en';
+  el('lang').dispatchEvent(new Event('change', {bubbles:true}));
+  check(current().includes('may still be active'), 'translated offline status');
+  el('refresh-remotes').click();
+  await wait('refresh', () => signIn() && !accountButton('logout'));
+  await observe({signedOutAtPeer:true, removedHere:true, actor:el('whoami').textContent});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [STUDIO_SIGNOUT], indirect=True, ids=["ssh-logout"])
+def test_studio_ssh_agent_removes_a_single_signin_and_can_forget_it_offline(
+        ssh_peer, live_studio, tmp_path, record_property):
+    observations, resume, _, _ = live_studio
+    directory = tmp_path / "secrets/remote-sessions"
+
+    def revoked():
+        return sorted(bool(item["revoked_at"]) for item in ssh_peer.accounts._load_remote_sessions()["sessions"].values())
+
+    first = _public(observations.get(timeout=50))
+    assert first == {"lease": "revoked"}
+    assert revoked() == [True] and not list(directory.glob("*.json"))
+    assert ssh_peer.calls == ["root.info", "root.info", "auth.login", "root.info", "auth.logout"]
+    resume.set()
+    assert _public(observations.get(timeout=40)) == {"lease": "offline"}
+    assert revoked() == [False, True] and len(list(directory.glob("*.json"))) == 1
+    assert ssh_peer.calls[-2:] == ["root.info", "auth.login"]
+    before = list(ssh_peer.calls)
+    ssh_peer.host = paramiko.ECDSAKey.generate()
+    resume.set()
+    result = _public(observations.get(timeout=40))
+    assert result == {"signedOutAtPeer": True, "removedHere": True, "actor": "alice"}
+    assert ssh_peer.calls == before
+    assert revoked() == [False, True] and not list(directory.glob("*.json"))
+    record_property("studio_signout", json.dumps(result))

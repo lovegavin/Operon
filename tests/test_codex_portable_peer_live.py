@@ -640,7 +640,22 @@ def _browser(web, tmp_path, browser):
             chrome.terminate()
 
 
-def _verify_downloads(studio, tmp_path, selected, capsule, run, bundle):
+def _check_peer_signouts(peer, root, count, record_property):
+    # The peer only reports counts, never its private sign-in index.
+    command = """import json, pathlib
+data = pathlib.Path("Operon/workspace/data")
+records = json.loads((data / "remote_sessions.json").read_bytes())["sessions"].values()
+print(json.dumps({"issued":len(records), "revoked":sum(bool(s["revoked_at"]) for s in records),
+                  "cli_signed_out":not (data / "root/session.json").exists()}))
+"""
+    check = peer.shell("Operon/python/bin/python3 -I -B -", stdin=command, label="remote logout counts")
+    proof = json.loads(check.stdout)
+    assert proof == {"issued": count, "revoked": count, "cli_signed_out": True}
+    assert not list((root / "secrets/remote-sessions").glob("*.json"))
+    record_property("peer_signout", json.dumps(proof))
+
+
+def _verify_downloads(studio, tmp_path, selected, capsule, run, bundle, *, revoke=False):
     from test_studio_analysis_live import wait_for_downloads
 
     assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
@@ -653,6 +668,8 @@ def _verify_downloads(studio, tmp_path, selected, capsule, run, bundle):
         assert raw == item["content"].encode("utf-8")
         hashes[name] = hashlib.sha256(raw).hexdigest()
         assert hashes[name] == item["sha256"]
+    if revoke:
+        assert studio("revoke") == {"remoteSignedOut": True}
     assert studio("signout") == {"signedOut": True}
     return {**selected, "files": hashes, "signed_out": True}
 
@@ -1048,6 +1065,17 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
     for path in (root / "data").rglob("*"):
         if path.is_file() and PRIVATE.encode() in path.read_bytes():
             pytest.fail("Remote source data found at the initiator", pytrace=False)
+    for index, target in enumerate(("interrupt", "lab")):
+        info = local("remote", "show", target)
+        assert info["root_id"] == profile["root_id"] and info["account"] == "worker"
+        signed_out = local("remote", "logout", target, "--expected-root-id", info["root_id"],
+                           "--expected-account", "worker", "--expected-expires-at", info["session_expires_at"])
+        assert signed_out == {"name": target, "account": "worker", "root_id": profile["root_id"],
+                              "local_removed": True, "remote_revoked": True}
+        assert not local("remote", "show", target)["accounts"]
+        if index == 0:
+            assert workspace("status", "--run", run) == done
+    _check_peer_signouts(peer, root, 2, record_property)
     local("logout")
     assert not (root / "data/root/session.json").exists()
     browser = os.environ.get("OPERON_TEST_SSH_BROWSER")
@@ -1101,7 +1129,8 @@ def test_studio_ssh_installed_workspace(tmp_path, record_property, request):
         fresh = tmp_path / "reconnected"
         with _browser(web, fresh, browser) as studio:
             selected = studio("retrieve", password=initiator.analyst, capsule=saved["capsule"], run=saved["run"])
-            checked = _verify_downloads(studio, fresh, selected, saved["capsule"], saved["run"], bundle)
+            checked = _verify_downloads(studio, fresh, selected, saved["capsule"], saved["run"], bundle, revoke=True)
+    _check_peer_signouts(peer, root, 1, record_property)
     assert not list((root / "data").rglob("plan.json"))
     for path in (root / "data").rglob("*"):
         if path.is_file() and PRIVATE.encode() in path.read_bytes():

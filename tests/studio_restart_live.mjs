@@ -38,7 +38,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
   const field = name => el("analysis-" + name);
   const check = (ok, label) => { if (!ok) throw Error(label); };
   async function wait(label, until) {
-    const end = Date.now() + (["connect", "workspace", "retrieve"].includes(phase) ? 60000 : 20000);
+    const end = Date.now() + (["connect", "workspace", "retrieve", "revoke"].includes(phase) ? 60000 : 20000);
     while (!until() || field("controls")?.disabled) {
       if (el("fatal") && !el("fatal").hidden) throw Error(el("fatal").textContent);
       if (label === "sign in" && el("login-error").textContent) throw Error(el("login-error").textContent);
@@ -175,6 +175,29 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     const rows = Array.from(field("rows").rows, row => Array.from(row.cells, cell => cell.textContent));
     for (const kind of ["groups", "chart", "report"]) field("download-" + kind).click();
     return {rows, capsule:field("capsule").value, run:field("run-id").value};
+  }
+  if (phase === "revoke") {
+    const action = () => document.querySelector('[data-remote-logout="lab"][data-remote-account="worker"]');
+    check(!!action() && !el("workspace-result").hidden, "missing active SSH result");
+    const confirmations = [];
+    const original = window.confirm;
+    try {
+      window.confirm = message => {
+        confirmations.push(message);
+        return message.includes("worker") && message.includes("lab");
+      };
+      action().click();
+    } finally {
+      window.confirm = original;
+    }
+    await wait("sign out of SSH", () => !action() &&
+      document.querySelector('[data-remote-login="lab"]:not([data-remote-account])') &&
+      /已退出|Signed out/.test(el("remote-status").textContent));
+    check(confirmations.length === 1 && el("whoami").textContent === account &&
+      !document.querySelector('[data-remote-workspace="lab"]') && el("workspace-panel").hidden &&
+      el("workspace-result").hidden && !el("workspace-rows").rows.length && !el("workspace-report").textContent &&
+      !el("workspace-download-groups").hasAttribute("href"), "remote sign-out did not clear workspace");
+    return {remoteSignedOut:true};
   }
   if (phase === "signout") {
     el("profile-menu-toggle").click();

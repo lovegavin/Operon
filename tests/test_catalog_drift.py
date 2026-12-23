@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "operon" / "builtin.json"
 COMMAND_NAME = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
@@ -56,7 +58,8 @@ def _catalog_commands(data: dict[str, object]) -> dict[str, dict[str, object]]:
 def test_studio_queries_are_registered():
     studio = (ROOT / "src/web/v0/studio/app.js").read_text(encoding="utf-8")
     names = set(re.findall(r'(?:runQuery|commandWithTicket|taskWithTicket|executeCommand)\("([a-z.-]+)"(?=\s*[,\)])', studio))
-    assert {"root.targets", "capsule.list"} <= names
+    assert {"root.targets", "analysis.list", "analysis.preview"} <= names
+    assert "capsule.list" not in names
     assert names <= set(_catalog_commands(_load_catalog()))
 
 
@@ -273,3 +276,38 @@ def test_account_mutation_ticket_flags_match_documented_policy():
         assert commands[name]["ticket"] == "command", name
     # root.gc is explicitly allowed without a ticket by the model; do not gate it.
     assert commands["root.gc"]["ticket"] == "none"
+
+
+def test_logout_requires_exact_fields_and_a_boolean_mode_in_http():
+    from src.web.v0.commands import argv_for, find_command
+    from src.web.v0.errors import ApiError
+
+    spec = find_command(ROOT, "remote.logout")
+    args = {"name": "lab", "expected_root_id": "root:example",
+            "expected_account": "worker", "expected_expires_at": "2099-01-01T00:00:00+00:00"}
+    for key in args:
+        for value in (None, True, 5, 0, ["text"]):
+            with pytest.raises(ApiError):
+                argv_for(spec, {**args, key: value})
+        with pytest.raises(ApiError):
+            argv_for(spec, {k: v for k, v in args.items() if k != key})
+    for value in (0, 1, None, "false", [], {}):
+        with pytest.raises(ApiError):
+            argv_for(spec, dict(args, local_only=value))
+    for flag in (False, True):
+        assert ("--local-only" in argv_for(spec, dict(args, local_only=flag))) == flag
+
+
+def test_logout_is_an_explicit_scope_and_never_takes_sign_in_secrets():
+    from operon import mcp_server
+
+    def tools(scope):
+        return {spec.command.id: spec.input_schema for spec in
+                mcp_server.tool_definitions(account={"role": "agent", "scope": scope})}
+
+    for scope in ("@analysis", "@results", "remote.*", "*.logout", "remote.login,remote.use,remote.check"):
+        assert "remote.logout" not in tools(scope)
+    schema = tools("remote.logout")["remote.logout"]
+    assert set(schema["required"]) == {"name", "expected_root_id", "expected_account", "expected_expires_at"}
+    assert set(schema["properties"]) == {*schema["required"], "local_only"}
+    assert schema["properties"]["local_only"]["type"] == "boolean"

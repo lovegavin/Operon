@@ -2573,6 +2573,56 @@
       "ticket": "none"
     },
     {
+      "name": "remote.logout",
+      "kind": "invoke",
+      "description": "Sign out of one saved peer account. Use the exact root_id, account and expires_at from remote.show. Other accounts and queued work are unchanged. If confirmation fails, retry. Only use local_only on explicit request to forget a sign-in without revoking it on the peer.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Root identity from remote.show."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Your saved account on this peer."
+        },
+        {
+          "name": "expected_expires_at",
+          "flag": "--expected-expires-at",
+          "type": "string",
+          "required": true,
+          "description": "Exact expiry of the chosen sign-in from remote.show."
+        },
+        {
+          "name": "local_only",
+          "flag": "--local-only",
+          "type": "boolean",
+          "required": false,
+          "description": "Forget the sign-in here without contacting the peer. The remote session may remain active."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
       "name": "remote.use",
       "kind": "invoke",
       "description": "Switch the active signed-in account for a remote root.",

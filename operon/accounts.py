@@ -1958,13 +1958,16 @@ class Accounts:
             raise AccountsError("remote_session_invalid", "remote session account is gone or changed")
         return record
 
-    def revoke_remote_session(self, token):
+    def revoke_remote_session(self, token, *, expected_account=None, expected_expires_at=None):
         digest = _remote_session_digest(str(token or ""))
         with self._remote_sessions_lock():
             store, migrated = self._read_remote_sessions()
             record = store["sessions"].get(digest)
             if not record:
                 raise AccountsError("remote_session_invalid", "unknown remote session token")
+            if ((expected_account is not None and record["sub"] != expected_account)
+                    or (expected_expires_at is not None and record["expires_at"] != expected_expires_at)):
+                raise AccountsError("remote_target_changed", "The selected sign-in changed")
             if not record["revoked_at"]:
                 record["revoked_at"] = _iso(self._now())
                 self._save_remote_sessions(store)

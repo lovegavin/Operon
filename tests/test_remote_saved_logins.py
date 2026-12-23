@@ -388,3 +388,207 @@ assert reply["account"] == remote
         pair.adapter("alice").use_account("lab", remote)
         pair.views("alice", remote, ["red", "blue"], refs)
         pair.check("alice", remote)
+
+
+def _logout_args(pair, actor, account):
+    view = pair.adapter(actor).get("lab")
+    return {"expected_root_id": pair.pin, "expected_account": account,
+            "expected_expires_at": view["accounts"][account]["expires_at"]}
+
+
+def _logout_result(pair, account, *, local=False):
+    return {"name": "lab", "root_id": pair.pin, "account": account,
+            "local_removed": True, "remote_revoked": None if local else True}
+
+
+def _revoked(pair):
+    rows = pair.remote._load_remote_sessions()["sessions"].values()
+    return sorted((row["sub"], bool(row["revoked_at"])) for row in rows)
+
+
+def test_sign_out_only_one_saved_identity_without_switching_the_others(pair, monkeypatch):
+    red = pair.login("alice", "red")
+    blue = pair.login("alice", "blue")
+    other = pair.login("bob", "blue")
+    args = _logout_args(pair, "alice", "blue")
+    client = pair.adapter("alice")
+    with monkeypatch.context() as patch:
+        calls = _observe(patch)
+        result = client.logout("lab", **args)
+        _no_session(result, [red, blue, other])
+        assert result == _logout_result(pair, "blue")
+        assert calls == [("root.info", []), ("auth.logout", sorted([*args, "remote_session"]))]
+    assert _revoked(pair) == [("blue", False), ("blue", True), ("red", False)]
+    assert not pair.path(blue).exists()
+    pair.views("alice", "", ["red"], [red, other])
+    pair.views("bob", "blue", ["blue"], [red, other])
+    pair.check("bob", "blue")
+    client.use_account("lab", "red")
+    pair.check("alice", "red")
+    assert client.logout("lab", **_logout_args(pair, "alice", "red")) == _logout_result(pair, "red")
+    pair.views("alice", "", [], [other])
+    assert sorted(pair.raw()["actor_sessions"]) == ["bob"]
+    assert _revoked(pair) == [("blue", False), ("blue", True), ("red", True)]
+    assert list(pair.directory.iterdir()) == [pair.path(other)]
+
+
+def test_revoke_nonselected_login_without_disrupting_the_active_choice(pair):
+    red, blue = pair.login("alice", "red"), pair.login("alice", "blue")
+    args = _logout_args(pair, "alice", "red")
+    assert pair.adapter("alice").logout("lab", **args) == _logout_result(pair, "red")
+    pair.views("alice", "blue", ["blue"], [red, blue])
+    assert not pair.path(red).exists()
+    pair.check("alice", "blue")
+    assert _revoked(pair) == [("blue", False), ("red", True)]
+
+
+@pytest.mark.parametrize("field", ["expected_account", "expected_root_id", "expected_expires_at",
+                                   "replacement", "different_actor", "generation", "not_boolean"])
+def test_sign_out_requires_matching_local_identity_before_contact(pair, monkeypatch, field):
+    ref = pair.login("alice", "red")
+    args = _logout_args(pair, "alice", "red")
+    client = pair.adapter("alice")
+    if field == "generation":
+        pair.local.disable("alice")
+        pair.local.enable("alice")
+    elif field == "replacement":
+        ref = pair.login("alice", "red")
+    elif field == "different_actor":
+        client = pair.adapter("bob")
+    elif field == "not_boolean":
+        args["local_only"] = "false"
+    else:
+        args[field] = "different"
+    calls = _observe(monkeypatch)
+    before = pair.profile.read_bytes()
+    with pytest.raises(RemoteError) as error:
+        client.logout("lab", **args)
+    assert error.value.code in {"invalid_request", "remote_target_changed", "remote_account_not_signed_in"}
+    _no_session(error.value.to_dict(), [ref])
+    assert not calls and pair.profile.read_bytes() == before and pair.path(ref).is_file()
+    assert not any(revoked for _, revoked in _revoked(pair))
+
+
+def test_replaced_location_requires_explicit_local_forget_and_sends_no_sign_in(pair, monkeypatch):
+    ref = pair.login("alice", "red")
+    args = _logout_args(pair, "alice", "red")
+    (pair.peer / "data/root_id").write_text("a" * 64, encoding="utf-8")
+    calls = _observe(monkeypatch)
+    client = pair.adapter("alice")
+    with pytest.raises(RemoteError) as denied:
+        client.logout("lab", **args)
+    assert denied.value.code == "root_identity_mismatch"
+    assert pair.ref("alice", "red") == ref
+    result = client.logout("lab", **args, local_only=True)
+    assert result == _logout_result(pair, "red", local=True)
+    assert calls == [("root.info", [])]
+    assert _revoked(pair) == [("red", False)]
+    pair.views("alice", "", [], [ref])
+    assert not pair.path(ref).exists()
+
+
+@pytest.mark.parametrize("failure", ["response_lost", "local_write", "invalid_ack", "wrong_root", "wrong_account"])
+def test_revoke_retry_after_interruption_never_claims_an_unconfirmed_logout(pair, monkeypatch, failure):
+    ref = pair.login("alice", "red")
+    args = _logout_args(pair, "alice", "red")
+    client = pair.adapter("alice")
+    send = client._exchange
+
+    def interrupt(profile, method, params, wait):
+        result = send(profile, method, params, wait)
+        if method == "auth.logout":
+            if failure == "response_lost":
+                raise RemoteError("remote_unreachable", "Lost response")
+            if failure == "invalid_ack":
+                return {**result, "revoked": 1}
+            if failure == "wrong_root":
+                return {**result, "root_id": "different"}
+            if failure == "wrong_account":
+                return {**result, "account": "different"}
+        return result
+
+    def fail_write(profile):
+        raise OSError("simulated write error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(client, "_exchange", interrupt)
+        if failure == "local_write":
+            patch.setattr(client, "_write", fail_write)
+        with pytest.raises(RemoteError) as error:
+            client.logout("lab", **args)
+        assert error.value.code in {"remote_unreachable", "remote_protocol_error", "remote_target_changed",
+                                    "state_unwritable"}
+        _no_session(error.value.to_dict(), [ref])
+    assert pair.ref("alice", "red") == ref
+    assert _revoked(pair) == [("red", True)]
+    with pytest.raises(RemoteError) as denied:
+        client.check("lab")
+    assert denied.value.code == "remote_session_revoked"
+    assert pair.adapter("alice").logout("lab", **args) == _logout_result(pair, "red")
+    assert not pair.path(ref).exists() and _revoked(pair) == [("red", True)]
+
+
+@pytest.mark.parametrize("phase", ["root.info", "auth.logout"])
+def test_late_logout_does_not_remove_a_new_login_for_the_same_name(pair, monkeypatch, phase):
+    old = pair.login("alice", "red")
+    args = _logout_args(pair, "alice", "red")
+    client = pair.adapter("alice")
+    send = client._exchange
+    calls = []
+
+    def delayed(profile, method, params, wait):
+        calls.append(method)
+        reply = send(profile, method, params, wait)
+        if method == phase:
+            pair.login("alice", "red")
+        return reply
+
+    monkeypatch.setattr(client, "_exchange", delayed)
+    with pytest.raises(RemoteError) as error:
+        client.logout("lab", **args)
+    assert error.value.code == "remote_target_changed"
+    assert calls == (["root.info"] if phase == "root.info" else ["root.info", "auth.logout"])
+    assert not pair.path(old).exists() and pair.ref("alice", "red") != old
+    pair.check("alice", "red")
+    assert _revoked(pair) == [("red", False), ("red", phase == "auth.logout")]
+
+
+def test_sign_out_can_retry_a_busy_private_file(pair, monkeypatch):
+    from operon import remote_credentials
+
+    ref = pair.login("alice", "red")
+    args = _logout_args(pair, "alice", "red")
+    client = pair.adapter("alice")
+
+    def busy(*args):
+        raise remote_credentials.CredentialError("locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_credentials, "discard", busy)
+        with pytest.raises(RemoteError) as error:
+            client.logout("lab", **args)
+        assert error.value.code == "state_unwritable"
+        _no_session(error.value.to_dict(), [ref])
+    assert pair.ref("alice", "red") == ref
+    assert _revoked(pair) == [("red", True)]
+    assert client.logout("lab", **args) == _logout_result(pair, "red")
+    assert not pair.path(ref).exists()
+
+
+@pytest.mark.parametrize("change", ["disabled", "recreated"])
+def test_sign_out_can_revoke_a_saved_login_when_the_peer_user_is_no_longer_active(pair, change):
+    ref = pair.login("alice", "red")
+    args = _logout_args(pair, "alice", "red")
+    if change == "disabled":
+        pair.remote.disable("red")
+    else:
+        pair.remote.delete("red")
+        pair.remote.create("red", "agent", password="red-test-pass-1")
+        pair.login("bob", "red")
+    result = pair.adapter("alice").logout("lab", **args)
+    _no_session(result, [ref])
+    assert result == _logout_result(pair, "red")
+    assert not pair.path(ref).exists()
+    if change == "recreated":
+        pair.check("bob", "red")
+        assert _revoked(pair) == [("red", False), ("red", True)]

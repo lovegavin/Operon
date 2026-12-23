@@ -553,7 +553,8 @@ class RemoteAdapter:
                     continue
                 if (not _valid_string(bucket["peer_generation"], re.compile("[0-9a-f]{32}"))
                         or not isinstance(bucket.get("accounts"), dict)
-                        or bucket.get("account") not in bucket["accounts"]):
+                        or not bucket["accounts"] or not isinstance(bucket.get("account"), str)
+                        or (bucket["account"] and bucket["account"] not in bucket["accounts"])):
                     raise _corrupt()
                 for account, entry in bucket["accounts"].items():
                     if (not _valid_string(account, USERNAME_PATTERN) or not isinstance(entry, dict)
@@ -750,6 +751,75 @@ class RemoteAdapter:
             self._credentials.discard((binding, ref) for binding, ref in old if ref not in refs)
             return {"name": name, "account": account, "expires_at": expires,
                     "root_id": current["root_id"], "accounts": sorted(self._view(current)["accounts"])}
+
+    def logout(self, name, *, expected_root_id, expected_account, expected_expires_at, local_only=False):
+        """End one actor's saved sign-in without changing any other selection."""
+        if (type(local_only) is not bool or not _valid_string(expected_account, USERNAME_PATTERN)
+                or not all(isinstance(v, str) and v for v in (expected_root_id, expected_expires_at))):
+            raise RemoteError("invalid_request", "Select a saved account from remote.show", exit_code=EXIT_USAGE)
+
+        actor = self.actor
+
+        def changed():
+            return RemoteError("remote_target_changed", "Sign-in changed. Check remote.show again",
+                               exit_code=EXIT_STATE)
+
+        with self._locked():
+            profile = self.require_transport(self._require(name))
+            bucket = self._actor_bucket(profile)
+            saved = bucket.get("accounts", {}).get(expected_account)
+            if not saved:
+                raise RemoteError("remote_account_not_signed_in", "No such saved sign-in", exit_code=EXIT_STATE)
+            if profile["root_id"] != expected_root_id or saved["expires_at"] != expected_expires_at:
+                raise changed()
+            binding = _binding(profile, actor, bucket, saved)
+
+        def current():
+            latest = self._require(name)
+            selected = self._actor_bucket(latest)
+            if (self.actor != actor or selected.get("accounts", {}).get(expected_account) != saved
+                    or _binding(latest, actor, selected, saved) != binding):
+                raise changed()
+            return latest, selected
+
+        if not local_only:
+            # Never hold a local profile lock over a network round trip.
+            self._verify_destination(profile)
+            with self._locked():
+                latest, selected = current()
+                token = self._credentials.read(latest, actor, selected, saved)
+                if not token:
+                    raise changed()
+            reply = self._exchange(profile, "auth.logout", {
+                "remote_session": token, "expected_account": expected_account,
+                "expected_root_id": expected_root_id, "expected_expires_at": expected_expires_at,
+            }, EXEC_TIMEOUT)
+            if (reply.keys() != {"root_id", "account", "revoked"} or reply["revoked"] is not True
+                    or reply["root_id"] != expected_root_id or reply["account"] != expected_account):
+                raise RemoteError("remote_protocol_error", "Cannot confirm remote sign-out. Refresh and retry")
+
+        with self._locked():
+            latest, selected = current()
+            accounts = selected["accounts"]
+            previous = selected["account"]
+            del accounts[expected_account]
+            if not accounts:
+                del latest["actor_sessions"][actor]
+            elif previous == expected_account:
+                selected["account"] = ""
+            self._write(latest)
+            try:
+                remote_credentials.discard(self._credentials.secrets, binding, saved["credential_ref"])
+            except remote_credentials.CredentialError:
+                # Retain a retry path if the private file is temporarily locked.
+                accounts[expected_account] = saved
+                selected["account"] = previous
+                latest["actor_sessions"][actor] = selected
+                self._write(latest)
+                raise RemoteError("state_unwritable", "Cannot remove the saved sign-in. Retry sign-out",
+                                  exit_code=EXIT_STATE) from None
+        return {"name": name, "root_id": expected_root_id, "account": expected_account,
+                "local_removed": True, "remote_revoked": None if local_only else True}
 
     def use_account(self, name, account):
         """Select a sign-in belonging to the current local account."""

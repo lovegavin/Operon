@@ -957,6 +957,7 @@ def test_remote_catalog_excludes_retired_work():
         "remote.connect",
         "remote.list",
         "remote.login",
+        "remote.logout",
         "remote.remove",
         "remote.show",
         "remote.use",

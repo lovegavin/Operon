@@ -137,6 +137,7 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
             compute_limit_target(args.get("name"), {k: v for k, v in args.items() if k != "name"})
         except AccountsError as error:
             raise ApiError(error.code, str(error)) from error
+    strict = spec.id.startswith(("analysis.", "workspace.")) or spec.id == "remote.logout"
     argv: list[str] = []
     for arg in spec.args:
         if arg.name == "json":
@@ -166,6 +167,8 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
         ):
             # Positional arguments are passed bare (``account disable NAME``,
             # ``library-installer uninstall NAME VERSION``).
+            if strict and arg.type == "string" and not isinstance(value, str):
+                raise ApiError("invalid_argument", f"argument {arg.name!r} must be a string")
             argv.append(_scalar(arg, value))
             continue
         flag = arg.flag or "--" + str(arg.name).replace("_", "-")
@@ -173,7 +176,7 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
             if (getattr(arg, "type", "string") or "string") == "boolean":
                 if value is True:
                     argv.append(flag)
-                elif value is False or (not spec.id.startswith(("analysis.", "workspace.")) and value in (False, None)):
+                elif value is False or (not strict and value in (False, None)):
                     continue
                 else:
                     raise ApiError(
@@ -188,7 +191,7 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
                 except (ValueError, TypeError, RecursionError):
                     raise ApiError("invalid_argument", "Invalid JSON object") from None
                 argv.append(f"{flag}={encoded}")
-            elif spec.id.startswith(("analysis.", "workspace.")):
+            elif strict:
                 if not isinstance(value, str):
                     raise ApiError("invalid_argument", f"argument {arg.name!r} must be a string")
                 argv.append(f"{flag}={value}")

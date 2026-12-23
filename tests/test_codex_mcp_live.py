@@ -428,6 +428,74 @@ def test_codex_groups_and_recovers(gateway, tmp_path_factory, record_property):
     assert admin.post("/mcp", headers=readonly["headers"], json={}).status_code == 401
 
 
+@native_client
+@pytest.mark.parametrize("gateway", [("remote.show,remote.logout", False)], indirect=True)
+def test_codex_signout_matches_the_selected_account_and_keeps_other_sessions(
+        gateway, tmp_path, record_property):
+    import shlex
+    from operon.accounts import Accounts
+
+    config, web, cli, key_id = gateway
+    peer = tmp_path / "独立 工作根"
+    remote = Accounts(peer / "data", peer / "secrets")
+    remote.create("manager", "owner")
+    remote.create("worker", "agent", password="Worker-Test-12345")
+    entry = shlex.join([sys.executable, "-B", "-m", "operon.entry", "--root", str(peer), "__remote-exec"])
+    pin = cli("remote", "add", "--name", "lab", "--channel", "loopback", "--exec", entry)["root_id"]
+
+    def request(verb, **args):
+        result = web.post("/api/execute", json={"command": "remote." + verb, "args": {"name": "lab", **args}})
+        return result.raise_for_status().json()
+
+    def sign_in():
+        return cli("remote", "login", "lab", "--username", "worker", "--password-stdin",
+                   stdin="Worker-Test-12345\n")["expires_at"]
+
+    def selection(expiry):
+        return dict(expected_root_id=pin, expected_account="worker", expected_expires_at=expiry)
+
+    owner = sign_in()
+    cli("logout")
+    cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    expiry = sign_in()
+    assert owner != expiry
+    started = time.monotonic()
+    with _codex(config, tmp_path / "确认退出", family="remote") as (tools, call):
+        record_property("signout_mcp_seconds", round(time.monotonic() - started, 2))
+        assert set(tools) == {"remote__show", "remote__logout"}
+        previous = _payload(call("show", name="lab"))
+        assert previous["session_expires_at"] == expiry
+        wrong = call("logout", name="lab", **selection(owner))
+        assert wrong["isError"] and "remote_target_changed" in wrong["content"][0]["text"]
+        assert _payload(call("show", name="lab")) == previous
+        assert request("check")["result"]["signed_in"]
+        result = _payload(call("logout", name="lab", **selection(expiry)))
+        assert result == dict(root_id=pin, name="lab", account="worker", local_removed=True, remote_revoked=True)
+    with _codex(config, tmp_path / "退出后复核", family="remote") as (_, call):
+        shown = _payload(call("show", name="lab"))
+        assert shown["state"] == "sign_in_required" and not shown["accounts"]
+        assert not shown["logged_in"] and shown["next_action"] == "remote.login"
+    assert cli("remote", "show", "lab") == shown
+    assert request("show")["result"]["session_expires_at"] == owner
+    assert request("check")["result"]["signed_in"]
+    assert request("logout", **selection(owner))["result"] == result
+    assert not request("show")["result"]["accounts"]
+    sessions = remote._load_remote_sessions()["sessions"]
+    assert len(sessions) == 2 and all(row["revoked_at"] for row in sessions.values())
+    assert not list((tmp_path / "secrets/remote-sessions").glob("*.json"))
+    rows = [r for r in cli("receipt", "ls")["receipts"] if r["command"] == "remote.logout"]
+    assert sorted(r["state"] for r in rows) == ["failed", "succeeded"]
+    assert all(r["executor"]["account"] == "alice" for r in rows)
+    if any(value in json.dumps([rows, result, shown]) for value in ("rses1_", "credential_ref", "Worker-Test")):
+        pytest.fail("Private data in peer sign-out results")
+    record_property("signout_receipts", json.dumps(sorted(r["state"] for r in rows)))
+    cli("logout")
+    cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
+    cli("mcp-token", "revoke", key_id)
+    assert web.post("/mcp", headers=config["headers"], json={}).status_code == 401
+    cli("logout")
+
+
 if __name__ == "__main__":
     assert sys.platform == "win32"
     CODEX, action = sys.argv[1:]

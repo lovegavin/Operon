@@ -176,3 +176,28 @@ def test_failed_peer_login_preserves_selection_until_successful_retry(pair):
     _cli(client, "remote", "use", "lab", "--account", "supervisor")
     switched = _location(client, "owner", peer_id, "supervisor", accounts=accounts)
     assert switched["accounts"]["supervisor"] == before["accounts"]["supervisor"]
+
+
+def test_logout_uses_the_saved_remote_identity_and_preserves_the_local_account(pair):
+    client, peer, peer_id, _, peer_password = pair
+    worker_password = _manage(peer, peer_password, "create", "worker")
+    other = _remote_login(client, "supervisor", peer_password)
+    signed = _remote_login(client, "worker", worker_password)
+    command = ["remote", "logout", "lab", "--expected-root-id", peer_id, "--expected-account", "worker",
+               "--expected-expires-at", signed["expires_at"]]
+    _cli(client, *command[:-1], other["expires_at"], error=(4, "remote_target_changed"))
+    _location(client, "owner", peer_id, "worker", accounts={"supervisor", "worker"})
+    assert _cli(client, *command) == {"name": "lab", "root_id": peer_id, "account": "worker",
+                                      "local_removed": True, "remote_revoked": True}
+    _location(client, "owner", peer_id, accounts={"supervisor"})
+    _cli(client, "remote", "check", "lab", error=(3, "remote_login_required"))
+    _cli(client, "remote", "use", "lab", "--account", "supervisor")
+    assert _cli(client, "remote", "check", "lab")["signed_in"] is True
+    result = _cli(client, "remote", "logout", "lab", "--expected-root-id", peer_id,
+                  "--expected-account", "supervisor", "--expected-expires-at", other["expires_at"], "--local-only")
+    assert result["local_removed"] is True and result["remote_revoked"] is None
+    _location(client, "owner", peer_id)
+    rows = [r for r in _cli(client, "receipt", "ls")["receipts"] if r["command"] == "remote.logout"]
+    assert sorted(row["state"] for row in rows) == ["failed", "succeeded", "succeeded"]
+    assert all(row["executor"]["account"] == "owner" for row in rows)
+    assert "credential_ref" not in json.dumps(rows)

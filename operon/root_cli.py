@@ -81,6 +81,7 @@ _ALLOWED_REMOTE_COMMANDS = frozenset(
         "remote.connect",
         "remote.list",
         "remote.login",
+        "remote.logout",
         "remote.remove",
         "remote.show",
         "remote.use",
@@ -121,7 +122,7 @@ FALLBACK_MODULES = (
         "module": "remote",
         "version": "1.0",
         "description": "Remote root profiles and their SSH/loopback transport",
-        "help": "Built-in commands: remote add|check|connect|list|login|remove|show|use.",
+        "help": "Built-in commands: remote add|check|connect|list|login|logout|remove|show|use.",
     },
 )
 
@@ -588,6 +589,7 @@ COMMAND_TREE = """Operon root commands:
   remote connect NAME
   remote check NAME
   remote login NAME [--username USER] [--password-stdin]
+  remote logout NAME --expected-root-id ID --expected-account USER --expected-expires-at EXPIRY [--local-only]
   remote use NAME --account ACCOUNT
   env status
   graph list  (read-only history)
@@ -1127,6 +1129,13 @@ def _build_parser(stdout=None, stderr=None):
     remote_login.add_argument(
         "--password-stdin", action="store_true", help="read the password from stdin"
     )
+    remote_logout = remote_sub.add_parser("logout", help="end one saved sign-in shown by remote show NAME")
+    remote_logout.add_argument("name")
+    remote_logout.add_argument("--expected-root-id", required=True, help="root_id from remote show")
+    remote_logout.add_argument("--expected-account", required=True, help="saved peer account")
+    remote_logout.add_argument("--expected-expires-at", required=True, help="exact expiry from remote show")
+    remote_logout.add_argument("--local-only", action="store_true",
+                               help="forget here only, without revoking the remote session")
     remote_use = remote_sub.add_parser("use", help="switch the active signed-in account")
     remote_use.add_argument("name")
     remote_use.add_argument("--account", required=True)
@@ -1250,6 +1259,7 @@ _HANDLERS = {
     ("library-installer", "list"): "cmd_library_installer_list",
     ("remote", "add"): "cmd_remote_add",
     ("remote", "login"): "cmd_remote_login",
+    ("remote", "logout"): "cmd_remote_logout",
     ("remote", "use"): "cmd_remote_use",
     ("remote", "list"): "cmd_remote_list",
     ("remote", "show"): "cmd_remote_show",
@@ -3239,6 +3249,22 @@ class RootApp:
         )
         return EXIT_OK
 
+    def cmd_remote_logout(self, args):
+        _, account = self.require_session()
+        if account["username"] != self.remote_adapter.actor:
+            raise CLIError("remote_login_required", "Local account changed. Sign in again.", EXIT_AUTH)
+        try:
+            result = self.remote_adapter.logout(
+                args.name, expected_root_id=args.expected_root_id, expected_account=args.expected_account,
+                expected_expires_at=args.expected_expires_at, local_only=args.local_only,
+            )
+        except RemoteError as error:
+            raise _map_remote_error(error) from error
+        text = (f"Forgot {result['account']} on {result['name']} here only. The remote session may still be active."
+                if args.local_only else f"Signed out of {result['account']} on {result['name']}.")
+        self.emit(result, text)
+        return EXIT_OK
+
     def cmd_remote_use(self, args):
         try:
             result = self.remote_adapter.use_account(args.name, args.account)
@@ -3294,6 +3320,8 @@ class RootApp:
             "created_by: %s" % (profile.get("created_by") or "-"),
             "last_connected: %s" % (profile.get("last_connected") or "-"),
         ]
+        for user, entry in sorted(profile["accounts"].items()):
+            lines.append(f"saved account: {user}  expires_at: {entry['expires_at']}")
         self.emit(profile, "\n".join(lines))
         return EXIT_OK
 
@@ -3585,6 +3613,7 @@ class RootApp:
         handlers = {
             "root.info": self._remote_root_info,
             "auth.login": self._remote_auth_login,
+            "auth.logout": self._remote_auth_logout,
             "compute.access": self._remote_compute_access,
             "task.progress": self._remote_task_progress,
         }
@@ -3666,6 +3695,23 @@ class RootApp:
             "account": result["account"],
             "expires_at": result["expires_at"],
         }
+
+    def _remote_auth_logout(self, params):
+        from .root_state import root_fingerprint
+
+        if (params.keys() != {"expected_root_id", "expected_account", "expected_expires_at", "remote_session"}
+                or not all(isinstance(value, str) and value for value in params.values())):
+            raise CLIError("invalid_request", "Select a saved sign-in", EXIT_USAGE)
+        root_id = root_fingerprint(self.root)
+        if root_id != params["expected_root_id"]:
+            raise CLIError("remote_target_changed", "Check the selected workspace again", EXIT_AUTH)
+        try:
+            self.accounts.revoke_remote_session(params["remote_session"],
+                                                expected_account=params["expected_account"],
+                                                expected_expires_at=params["expected_expires_at"])
+        except AccountsError as error:
+            raise CLIError(error.code, "Cannot confirm remote sign-out", EXIT_AUTH) from None
+        return {"root_id": root_id, "account": params["expected_account"], "revoked": True}
 
     def _remote_compute_access(self, params):
         from .root_state import root_fingerprint

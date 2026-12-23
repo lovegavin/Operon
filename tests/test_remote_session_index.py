@@ -105,7 +105,7 @@ def test_real_peer_endpoint_migrates_on_first_access_and_rechecks_revocation(tmp
             assert REMOTE_SESSION_PREFIX.encode() not in proc.stdout
         return json.loads(proc.stdout)
 
-    assert request("root.info")["ok"]
+    pin = request("root.info")["result"]["root_id"]
     signed_in = request("auth.login", account="worker", password=password)["result"]
     assert set(signed_in) == {"session_token", "account", "expires_at"}
     token = signed_in["session_token"]
@@ -114,7 +114,17 @@ def test_real_peer_endpoint_migrates_on_first_access_and_rechecks_revocation(tmp
     access = request("compute.access", remote_session=token)["result"]
     assert access["account"] == "worker" and access["compute_granted"] is False
     assert _rows(accounts) == current
-    accounts.revoke_remote_session(token)
+    signout = {"remote_session": token, "expected_root_id": pin, "expected_account": "worker",
+               "expected_expires_at": signed_in["expires_at"]}
+    for changed in ({"expected_account": "other"}, {"expected_root_id": "other"},
+                    {"expected_expires_at": "other"}, {"extra": True}, {"remote_session": 1}):
+        refused = request("auth.logout", **{**signout, **changed})
+        assert not refused["ok"] and refused["error"]["code"] in {"remote_target_changed", "invalid_request"}
+        assert _rows(accounts) == current
+    for _ in range(2):
+        confirmed = request("auth.logout", **signout)
+        assert confirmed == {"ok": True, "result": {"revoked": True, "root_id": pin, "account": "worker"}}
+    assert _rows(accounts)[_digest(token)]["revoked_at"]
     denied = request("compute.access", remote_session=token)
     assert not denied["ok"] and denied["error"]["code"] == "remote_session_revoked"
     fresh = request("auth.login", account="worker", password=password)["result"]["session_token"]
