@@ -129,11 +129,11 @@ def test_last_environment_failure_cleans_and_runs_nothing(plan, monkeypatch, tmp
     real_prepare = interpreter._prepare
     prepared = []
 
-    def prepare(directory, metadata):
+    def prepare(directory, metadata, data):
         prepared.append(directory)
         if len(prepared) == 3:
             raise OSError("cannot prepare final environment")
-        return real_prepare(directory, metadata)
+        return real_prepare(directory, metadata, data)
 
     monkeypatch.setattr(interpreter, "_prepare", prepare)
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("step started early"))
@@ -274,7 +274,7 @@ def test_cleanup_error_preserves_original_failure(plan, tmp_path, monkeypatch, c
 
     monkeypatch.setattr(interpreter.tempfile.TemporaryDirectory, "cleanup", cleanup_error)
     if cause == "environment":
-        def fail_prepare(directory, metadata):
+        def fail_prepare(directory, metadata, data):
             directory.mkdir()
             raise OSError("cannot prepare")
 

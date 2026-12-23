@@ -217,7 +217,7 @@ class Inbox:
         with _worker_lease(job) as acquired:
             if acquired and _create(job / 'claim.json', {'action': 'execute'}):
                 cache = self.directory / 'cache' / run
-                obj = Workspace._execute(capsule, run, *verified, cache,
+                obj = Workspace._execute(capsule, run, *verified, cache, data=self.accounts.data_root,
                                          cancelled=lambda: self._cancelled(job))
                 _clear_cache(cache)
                 _publish(directory / 'runs' / (run + '.json'), obj)

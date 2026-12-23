@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from ..assets import blob_store
 from ..graphs.bindings import normalize, validate_declaration
 
 
@@ -57,10 +58,20 @@ def check_trusted(operators: _Operators) -> None:
             raise ValueError(f"unapproved operator source: {key!r}")
 
 
-def _prepare(directory: Path, metadata: dict) -> dict[str, str]:
-    if metadata["environment"] or metadata["assets"]:
-        raise ValueError("only empty requirements are supported")
+def _prepare(directory: Path, metadata: dict, data: Path | None = None) -> dict[str, str]:
     directory.mkdir(mode=0o700)
+    assets = {item["id"]: item for item in metadata["assets"]}
+    for key in metadata["environment"]:
+        if data is None:
+            raise ValueError("missing local asset library")
+        item = assets[key]
+        path = directory / item["mount"]
+        try:
+            with path.open("xb") as stream:
+                blob_store.supply(data, item["selector"], stream)
+            path.chmod(0o400)
+        except blob_store.BlobStoreError as exc:
+            raise ValueError(f"{key}: {exc.code}: {exc.message}") from exc
     return {"HOME": str(directory), "TMPDIR": str(directory)}
 
 
@@ -141,7 +152,7 @@ def _cleanup(cache: tempfile.TemporaryDirectory) -> None:
 
 
 def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path,
-            *, cancelled=None) -> dict:
+            *, data: Path | None = None, cancelled=None) -> dict:
     """Execute an already verified plan. The caller owns admission and persistence."""
     steps = []
     code = "invalid_plan"
@@ -159,7 +170,7 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
         cache_parent.mkdir(parents=True, exist_ok=True)
         cache = tempfile.TemporaryDirectory(dir=cache_parent, prefix="run-")
         environments = {
-            key: _prepare(Path(cache.name).absolute() / str(index), metadata)
+            key: _prepare(Path(cache.name).absolute() / str(index), metadata, data)
             for index, (key, (metadata, _)) in enumerate(operators.items())
         }
         for node, key in zip(graph["nodes"], keys):

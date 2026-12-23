@@ -227,6 +227,7 @@ class Workspace:
         # Bind the verified account incarnation, not a user-controlled path or a reusable name.
         if not account.get('username') or not account.get('created_at'):
             raise AnalysisError('not_logged_in', 'Verified account required')
+        self.data = data
         self.base = data / 'analysis' / _digest([account['username'], account['created_at']])
         self.graphs = self.base / 'graphs'
         self.capsules = self.base / 'capsules'
@@ -322,7 +323,7 @@ class Workspace:
     def run(self, capsule):
         graph, raw, operators = self._verified(capsule)
         run = 'run_' + uuid.uuid4().hex
-        obj = self._execute(capsule, run, graph, raw, operators, self.base / 'cache')
+        obj = self._execute(capsule, run, graph, raw, operators, self.base / 'cache', data=self.data)
         _publish(self.capsules / capsule / 'runs' / (run + '.json'), obj)
         return self._outcome(obj['record'])
 

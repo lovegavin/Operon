@@ -6,6 +6,8 @@ import math
 import re
 from graphlib import CycleError, TopologicalSorter
 
+from ..assets import AssetError, requirements
+
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]*(?:[.+-][A-Za-z0-9_]+)*")
@@ -49,14 +51,41 @@ def _filename(value, where: str) -> None:
         raise ValueError(f"{where}: expected a portable single filename")
 
 
+def validate_files(entries: list) -> None:
+    """File requirements in docs/protocol/operator.md must travel without local paths."""
+    if not isinstance(entries, list):
+        raise ValueError("expected a list of file requirements")
+    mounts, identifiers = set(), set()
+    for index, entry in enumerate(entries):
+        where = f"assets[{index}]"
+        _mapping(entry, where)
+        selector = _mapping(entry.get("selector"), f"{where}.selector")
+        _fields(selector, f"{where}.selector", {"sha256"}, {"min_bytes", "max_bytes", "media_type"})
+        try:
+            checked = requirements.validate_requirement(entry, index)
+        except AssetError as exc:
+            raise ValueError(exc.message) from exc
+        if checked != entry or entry["kind"] != "file" or not entry["required"]:
+            raise ValueError(f"{where}: expected a required file with canonical fields")
+        _filename(entry["mount"], where)
+        mount = entry["mount"].casefold()
+        if mount in mounts or entry["id"] in identifiers:
+            raise ValueError(f"{where}: duplicate file name or asset id")
+        mounts.add(mount)
+        identifiers.add(entry["id"])
+
+
 def validate_declaration(metadata: dict) -> None:
     """Reject incomplete declarations and requirements this executor cannot honor."""
     _fields(metadata, "declaration", {"name", "version", "inputs", "outputs", "parameters",
                                       "environment", "assets"})
     name, _ = _identity(metadata)
-    for field in ("environment", "assets"):
-        if not isinstance(metadata[field], list) or metadata[field]:
-            raise ValueError(f"{name}.{field}: only an empty list is supported")
+    validate_files(metadata["assets"])
+    environment = metadata["environment"]
+    if (not isinstance(environment, list) or not all(isinstance(item, str) for item in environment)
+            or len(environment) != len(metadata["assets"])
+            or set(environment) != {item["id"] for item in metadata["assets"]}):
+        raise ValueError(f"{name}.environment: expected each declared file id exactly once")
     for field in ("inputs", "outputs"):
         ports = _mapping(metadata[field], f"{name}.{field}")
         if field == "outputs" and not ports:
