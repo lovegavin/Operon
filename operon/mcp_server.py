@@ -323,6 +323,16 @@ def input_schema(
                 and not _scope_allows(account.get("scope"), "analysis.result")):
             continue
         properties[arg.name] = _argument_schema(arg)
+        if command.id == "workspace.build" and arg.name == "files":
+            properties[arg.name].update(minProperties=1, additionalProperties={
+                "type": "object", "additionalProperties": False,
+                "required": ["path", "bytes", "sha256"],
+                "properties": {
+                    "path": {"type": "string", "minLength": 1},
+                    "bytes": {"type": "integer", "minimum": 1},
+                    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                },
+            })
         if command.id == SET_COMPUTE_LIMITS and arg.name in LIMIT_FIELDS:
             properties[arg.name].update(minimum=0, maximum=2**53 - 1)
         if arg.required:
@@ -447,8 +457,9 @@ def _scope_allows(scope, command_id):
     if command_id == "analysis.review" and not _scope_allows(scope, "remote.check"):
         return False
     # Preserve existing presets and family wildcards when adding queue operations.
-    if command_id in ("analysis.link", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
-                      "analysis.status", "analysis.cancel"):
+    if command_id.startswith("workspace.") or command_id in (
+            "analysis.link", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
+            "analysis.status", "analysis.cancel"):
         return any(part.strip() in ("*", command_id) for part in str(scope or "*").split(","))
     for part in str(scope or "*").split(","):
         pattern = part.strip()
@@ -517,7 +528,14 @@ def _build_arguments(command: CommandSpec, arguments: Mapping[str, Any]) -> list
                 else:
                     tail.append(item)
             continue
-        if arg.type == "integer":
+        if arg.type == "object":
+            if not isinstance(value, dict):
+                raise ToolError("invalid_arguments", "%r must be an object" % arg.name)
+            try:
+                value = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            except (ValueError, TypeError, RecursionError):
+                raise ToolError("invalid_arguments", "Invalid JSON object") from None
+        elif arg.type == "integer":
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ToolError("invalid_arguments", "%r must be an integer" % arg.name)
         elif arg.type == "number":
@@ -533,7 +551,7 @@ def _build_arguments(command: CommandSpec, arguments: Mapping[str, Any]) -> list
                 "%r must be one of %s" % (arg.name, ", ".join(arg.enum)),
             )
         token = str(value)
-        if arg.flag and command.id.startswith("analysis."):
+        if arg.flag and command.id.startswith(("analysis.", "workspace.")):
             tail.append(f"{arg.flag}={token}")
         elif arg.flag:
             tail.extend([arg.flag, token])

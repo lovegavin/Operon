@@ -1,7 +1,7 @@
 """Local-only OpenSSH interoperability for the Studio identity and sign-in controls.
 
-The ephemeral SSH server accepts exactly one fixed Operon entry point and three
-identity methods. It has no system users, shell, file service or job executor.
+The ephemeral SSH server accepts one fixed Operon entry point and, by default,
+only three identity methods. No system users, shell or file service are exposed.
 """
 
 import json
@@ -76,12 +76,18 @@ def _handle(client, peer):
             message = channel.makefile("rb").read(16384)
             request = json.loads(message)
             method = request["method"]
-            assert method in ALLOWED and set(request["params"]) == ALLOWED[method]
+            if method in ALLOWED:
+                assert set(request["params"]) == ALLOWED[method]
+            else:
+                assert peer.workspace is not None
+                peer.workspace(method, request["params"])
             peer.calls.append(method)
             # Never evaluate the requested command. This is a fixed, local, preselected process.
             result = subprocess.run([sys.executable, "-B", "-m", "operon.entry", "--root", peer.root,
                                      "__remote-exec"], cwd=ROOT, input=message,
                                     capture_output=True, timeout=10, check=True)
+            if method not in ALLOWED:
+                peer.workspace(method, request["params"], result.stdout)
             channel.sendall(result.stdout)
             channel.shutdown_write()
             channel.send_exit_status(result.returncode)
@@ -96,7 +102,7 @@ def ssh_peer(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     client_key = paramiko.ECDSAKey.generate()
     peer = SimpleNamespace(root=tmp_path / "peer workspace", host=paramiko.ECDSAKey.generate(),
-                           key=paramiko.ECDSAKey(data=client_key.asbytes()), calls=[])
+                           key=paramiko.ECDSAKey(data=client_key.asbytes()), calls=[], workspace=None)
     peer.pinned_host = peer.host
     peer.accounts = Accounts(peer.root / "data", peer.root / "secrets")
     peer.accounts.create("operator", "owner", password="Operator-Test-12345")
@@ -150,7 +156,8 @@ def ssh_peer(tmp_path, monkeypatch):
             worker.join(12)
             assert not worker.is_alive() and not errors, errors
             assert not (peer.root / "data/incoming").exists()
-            assert not (peer.root / "data/analysis").exists()
+            if peer.workspace is None:
+                assert not (peer.root / "data/analysis").exists()
 
 
 def _public(data):

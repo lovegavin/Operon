@@ -15,6 +15,7 @@ from src.web.v0 import commands, create_app
 # Pin both names and counts independently of the adapters. A deletion or rename
 # shared by the HTTP and MCP catalog loaders must still fail the audit.
 COMMANDS = {
+    'workspace': 'files inspect save build list submit status cancel export',
     'analysis': 'assets build cancel discover export group jobs link list preview result review run save show status submit',
     'account': ('bootstrap compute-usage create delete disable enable grant-compute list password '
                 'recover reset revoke-compute set-compute-limits unlock'),
@@ -38,7 +39,7 @@ COMMANDS = {
     'run': 'journal status',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 99, 'admin': 77, 'agent': 57}
+COUNTS = {'owner': 108, 'admin': 86, 'agent': 66}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -109,7 +110,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 99
+    assert len(IDS) == 108
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS
@@ -179,7 +180,7 @@ def _value(arg):
         return arg['enum'][0]
     if arg['repeatable']:
         return ['item-one', 'item-two']
-    return {'integer': 4, 'number': 2.5, 'string': 'demo_' + arg['name'], 'boolean': True}[arg['type']]
+    return {'object': {}, 'integer': 4, 'number': 2.5, 'string': 'demo_' + arg['name'], 'boolean': True}[arg['type']]
 
 
 def test_every_mapped_tool_calls_its_route(surfaces, tmp_path):
@@ -247,12 +248,12 @@ def test_every_mapped_tool_is_documented(surfaces):
 
 def test_remote_tools_take_a_profile_id(surfaces):
     http, mcp = surfaces['owner']
-    for name in {key for key in http if key.startswith('remote.')} | {'analysis.review'}:
+    for name in {key for key in http if key.startswith(('remote.', 'workspace.'))} | {'analysis.review'}:
         schema = mcp[_tool(name)].inputSchema
         if name == 'remote.list':
             assert not schema.get('required') and 'name' not in schema['properties']
             continue
-        fields = {'target', 'expected_root_id', 'expected_account'} if name == 'analysis.review' else {'name'}
+        fields = {'target', 'expected_root_id', 'expected_account'} if not name.startswith('remote.') else {'name'}
         assert fields <= set(schema['required']), name
         assert fields <= {arg['name'] for arg in http[name]['args'] if arg['required']}
         assert all(schema['properties'][field]['type'] == 'string' for field in fields)

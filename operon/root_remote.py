@@ -11,15 +11,13 @@ here.
 
 Channels:
 
-* ``ssh`` - uses the user's SSH key to reach the workspace for identity,
-  sign-in and access checks. Work submission stays disabled.
+* ``ssh`` - reaches a signed-in account's own files and queue. There is
+  no transfer of a locally built plan to another root.
 * ``loopback`` - test/embedded transport that runs ``exec`` as a local
   command; the command must run ``operon __remote-exec``.
 * ``https`` - a browser link to a separate workspace, not a transport for
   remote RPC. VPN alone does not define a transport.
 
-The module is stdlib-only; it imports :mod:`operon.root_state` and
-:mod:`operon.tree_registry` only to name this root's own identity.
 """
 
 from __future__ import annotations
@@ -849,6 +847,42 @@ class RemoteAdapter:
             raise RemoteError("invalid_request", "Unexpected history parameters", exit_code=EXIT_USAGE)
         if method not in ("auth.login", "root.info"):
             params["remote_session"] = self._session_for(profile)
+        return self._exchange(profile, method, params, wait)
+
+    def workspace(self, name, action, arguments, *, expected_root_id, expected_account):
+        """Operate only in the selected SSH account. Do not expose a generic RPC tool."""
+        from .analysis import AnalysisError
+        from .workspace_actions import validate, validate_result
+
+        try:
+            validate(action, arguments)
+        except AnalysisError as error:
+            raise RemoteError(error.code, str(error), exit_code=EXIT_USAGE) from None
+        profile = self.get(name)
+        if profile["channel"] != "ssh":
+            raise RemoteError("remote_unsupported_channel", "Select a signed-in SSH workspace", exit_code=EXIT_USAGE)
+        self._confirm_destination(profile, expected_root_id, expected_account)
+        try:
+            self._verify_destination(profile, require_login=True)
+        except RemoteError as error:
+            raise RemoteError(error.code, "Check the SSH target and sign in again", exit_code=error.exit_code) from None
+        token = self._session_for(profile)
+        params = {"remote_session": token, "expected_root_id": expected_root_id,
+                  "expected_account": expected_account, "arguments": arguments}
+        reply = self._exchange(profile, "workspace." + action, params, EXEC_TIMEOUT)
+        if self._session_for(profile) != token:
+            raise RemoteError("remote_target_changed", "Sign-in changed. Review the workspace again", exit_code=EXIT_AUTH)
+        if reply.get("root_id") != expected_root_id or reply.get("account") != expected_account:
+            raise RemoteError("remote_target_changed", "Check the target identity and account again")
+        if reply.keys() != {"root_id", "account", "data"}:
+            raise RemoteError("remote_protocol_error", "Unexpected workspace response")
+        try:
+            validate_result(action, arguments, reply["data"])
+        except AnalysisError:
+            raise RemoteError("remote_protocol_error", "Cannot verify workspace response") from None
+        return reply["data"]
+
+    def _exchange(self, profile, method, params, wait):
         request = json.dumps(
             {"method": method, "params": params},
             ensure_ascii=False,
@@ -878,15 +912,16 @@ class RemoteAdapter:
                 % (profile.get("name"), error),
             ) from error
 
-        stdout = (completed.stdout or b"").decode("utf-8", "replace").strip()
         answer = None
-        if stdout:
+        if completed.returncode == 0 and completed.stdout:
             try:
-                answer = json.loads(stdout)
-            except ValueError:
+                answer = json.loads(completed.stdout.decode("utf-8"), object_pairs_hook=_distinct_json_object)
+            except (ValueError, RecursionError):
                 answer = None
         if isinstance(answer, dict) and "ok" in answer:
             if answer.get("ok") is True:
+                if answer.keys() != {"ok", "result"}:
+                    raise RemoteError("remote_protocol_error", "Unexpected response fields")
                 result = answer.get("result")
                 if result is None:
                     result = {}
@@ -899,14 +934,20 @@ class RemoteAdapter:
             error = answer.get("error")
             error = error if isinstance(error, dict) else {}
             code = str(error.get("code") or "remote_error")
+            if method.startswith("workspace."):
+                from .workspace_actions import _MESSAGES
+
+                if code in _MESSAGES:
+                    raise RemoteError(code, _MESSAGES[code], exit_code=EXIT_STATE)
             if code not in {"account_disabled", "account_locked", "invalid_credentials", "account_unknown",
                             "remote_session_invalid", "remote_session_expired", "remote_session_revoked",
-                            "remote_login_required", "remote_method_forbidden", "invalid_request"}:
+                            "remote_login_required", "remote_method_forbidden", "remote_target_changed",
+                            "invalid_request"}:
                 code = "remote_protocol_error"
             message = "The remote workspace rejected the request"
             try:
                 exit_code = int(error.get("exit_code") or EXIT_REMOTE)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 exit_code = EXIT_REMOTE
             if exit_code not in (EXIT_USAGE, EXIT_AUTH, EXIT_STATE, EXIT_REMOTE):
                 exit_code = EXIT_REMOTE

@@ -11,7 +11,7 @@ CATALOG_PATH = ROOT / "operon" / "builtin.json"
 COMMAND_NAME = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
 ROLES = {"owner", "admin", "agent", "anonymous"}
 TICKETS = {"none", "plan", "command"}
-ARG_TYPES = {"string", "integer", "number", "boolean"}
+ARG_TYPES = {"string", "integer", "number", "boolean", "object"}
 CORE_MODULES = {
     "asset",
     "capsule",
@@ -86,6 +86,20 @@ def test_agent_can_choose_but_not_register_targets():
     names = {tool.command.id for tool in tools}
     assert {"root.targets", "remote.login", "remote.use", "remote.check"} <= names
     assert not {"remote.add", "remote.remove", "remote.connect"} & names
+
+
+def test_workspace_file_map_is_typed_and_does_not_allow_inline_content():
+    from operon import mcp_server
+
+    tools = {tool.command.id: tool for tool in mcp_server.tool_definitions()}
+    objects = {(name, key) for name, tool in tools.items()
+               for key, field in tool.input_schema["properties"].items() if field["type"] == "object"}
+    assert objects == {("workspace.build", "files")}
+    files = tools["workspace.build"].input_schema["properties"]["files"]
+    assert files["minProperties"] == 1
+    item = files["additionalProperties"]
+    assert item["additionalProperties"] is False
+    assert set(item["required"]) == set(item["properties"]) == {"path", "bytes", "sha256"}
 
 
 def test_builtin_catalog_schema_and_metadata() -> None:

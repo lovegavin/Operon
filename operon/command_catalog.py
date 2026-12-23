@@ -19,10 +19,11 @@ BUILTIN_SCHEMA = "builtin/1"
 MANIFEST_SCHEMAS = frozenset({"operon.module/1", "module/1"})
 CATALOG_MODULE = "root"
 MANIFEST_GLOB = "*/1/module.json"
-ARG_TYPES = frozenset({"string", "integer", "number", "boolean"})
+ARG_TYPES = frozenset({"string", "integer", "number", "boolean", "object"})
 
 ROOT_FAMILIES = (
     "analysis",
+    "workspace",
     "account",
     "auth",
     "root",

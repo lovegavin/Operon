@@ -506,6 +506,12 @@ COMMAND_TREE = """Operon root commands:
   analysis result --capsule ID --run ID
   analysis export --capsule ID --run ID [--format json]
   analysis list [--group COLUMN --value COLUMN]
+  workspace ACTION --target NAME --expected-root-id ID --expected-account ACCOUNT
+    files [--path FOLDER] | inspect --path CSV
+    save --graph JSON [--create-only | --base-revision REVISION]
+    build --revision REVISION --files JSON
+    list | submit --capsule ID --request-id ID | status --run ID | cancel --run ID
+    export --capsule ID --run ID
   account bootstrap [--user USER] [--token-file FILE]
   account bootstrap-token [--token-file FILE]
   account list
@@ -676,6 +682,20 @@ def _build_parser(stdout=None, stderr=None):
                 required = (verb not in ("list", "discover", "assets")
                             and (verb, field) not in (("link", "capsule"), ("save", "base_revision")))
                 action.add_argument("--" + field.replace("_", "-"), required=required)
+
+    workspace = subparsers.add_parser("workspace", help="work with files already in an SSH workspace")
+    work = workspace.add_subparsers(dest="workspace_command", required=True)
+    for verb, fields in _WORKSPACE_ARGS.items():
+        action = work.add_parser(verb, allow_abbrev=False)
+        action.add_argument("--target", required=True, help="signed-in SSH alias from root targets")
+        action.add_argument("--expected-root-id", required=True, help="selected peer root_id")
+        action.add_argument("--expected-account", required=True, help="selected account on the peer")
+        for field in fields:
+            if field == "create_only":
+                action.add_argument("--create-only", action="store_true")
+            else:
+                optional = (verb, field) in (("files", "path"), ("save", "base_revision"))
+                action.add_argument("--" + field.replace("_", "-"), required=not optional)
 
     account = subparsers.add_parser("account", help="manage local accounts")
     account_sub = account.add_subparsers(dest="account_command", metavar="<action>")
@@ -1131,7 +1151,14 @@ _ANALYSIS_ARGS = {
     "list": ("group", "value"),
 }
 
+_WORKSPACE_ARGS = {
+    "files": ("path",), "inspect": ("path",), "save": ("graph", "base_revision", "create_only"),
+    "build": ("revision", "files"), "list": (), "submit": ("capsule", "request_id"),
+    "status": ("run",), "cancel": ("run",), "export": ("capsule", "run"),
+}
+
 _HANDLERS = {
+    **{("workspace", verb): "cmd_workspace" for verb in _WORKSPACE_ARGS},
     **{("analysis", verb): "cmd_analysis" for verb in _ANALYSIS_ARGS},
     ("account", "bootstrap"): "cmd_account_bootstrap",
     ("account", "bootstrap-token"): "cmd_account_bootstrap_token",
@@ -3339,6 +3366,40 @@ class RootApp:
         self.emit(payload, text=_json_text(payload))
         return EXIT_OK
 
+    def cmd_workspace(self, args):
+        from .analysis import AnalysisError, _MAX_GRAPH, _parse
+
+        session, account = self.require_session()
+        actor = account["username"]
+        if self.remote_adapter.actor != actor:
+            raise CLIError("remote_login_required", "Local account changed. Sign in again.", EXIT_AUTH)
+        verb = args.workspace_command
+        fields = {key: getattr(args, key) for key in _WORKSPACE_ARGS[verb] if getattr(args, key) is not None}
+        if verb == "build":
+            try:
+                fields["files"] = _parse(fields["files"], _MAX_GRAPH, "invalid_inputs")
+            except AnalysisError:
+                raise CLIError("invalid_inputs", "Expected a JSON object of inspected CSV files", EXIT_USAGE) from None
+        try:
+            payload = self.remote_adapter.workspace(
+                args.target, verb, fields, expected_root_id=args.expected_root_id,
+                expected_account=args.expected_account,
+            )
+            if self.accounts.verify(session["token"])["username"] != actor:
+                raise CLIError("remote_login_required", "Local account changed. Sign in again.", EXIT_AUTH)
+        except AccountsError:
+            raise CLIError("remote_login_required", "Local session ended. Sign in again.", EXIT_AUTH) from None
+        except RemoteError as error:
+            raise _map_remote_error(error) from None
+        if verb in ("save", "build", "submit", "cancel"):
+            # A submission receipt only acknowledges the command, not run completion.
+            self._workspace_receipt = {
+                "root_id": args.expected_root_id, "account": args.expected_account,
+                **{key: payload[key] for key in ("revision", "capsule_id", "run_id", "state") if key in payload},
+            }
+        self.emit(payload, text=_json_text(payload))
+        return EXIT_OK
+
     def cmd_root_targets(self, args):
         from .analysis import table_library
         from .root_inventory import inventory
@@ -3426,18 +3487,20 @@ class RootApp:
         """
 
         try:
-            request = json.load(self.stdin)
-        except ValueError as error:
+            from .accounts import _distinct_json_object
+
+            request = json.load(self.stdin, object_pairs_hook=_distinct_json_object)
+        except (ValueError, RecursionError):
             answer = {
                 "ok": False,
                 "error": {
                     "code": "invalid_request",
-                    "message": "stdin is not JSON: %s" % error,
+                    "message": "Expected a JSON request without duplicate fields",
                     "exit_code": EXIT_USAGE,
                 },
             }
         else:
-            if not isinstance(request, dict):
+            if not isinstance(request, dict) or request.keys() - {"method", "params"}:
                 answer = {
                     "ok": False,
                     "error": {
@@ -3466,12 +3529,12 @@ class RootApp:
                     if details is not None:
                         error_doc["details"] = details
                     answer = {"ok": False, "error": error_doc}
-                except BaseException as error:  # noqa: BLE001 - answer, no traceback
+                except BaseException:  # noqa: BLE001 - answer, no traceback
                     answer = {
                         "ok": False,
                         "error": {
                             "code": "remote_internal_error",
-                            "message": "%s: %s" % (type(error).__name__, error),
+                            "message": "Remote operation failed",
                             "exit_code": EXIT_TARGET,
                         },
                     }
@@ -3481,7 +3544,7 @@ class RootApp:
         return EXIT_OK
 
     def _remote_dispatch(self, method, params):
-        """Only explicitly registered checks, sign-in and historical task queries."""
+        """Only explicitly registered checks, sign-in, workspace actions and historical queries."""
         if not isinstance(method, str) or not method:
             raise CLIError(
                 "invalid_request", "method must be a non-empty string", EXIT_USAGE
@@ -3496,6 +3559,8 @@ class RootApp:
             "compute.access": self._remote_compute_access,
             "task.progress": self._remote_task_progress,
         }
+        if method.startswith("workspace.") and method[10:] in _WORKSPACE_ARGS:
+            return self._remote_workspace(method[10:], params)
         handler = handlers.get(method)
         if handler is None:
             raise CLIError(
@@ -3505,6 +3570,35 @@ class RootApp:
                 {"method": method},
             )
         return handler(params)
+
+    def _remote_workspace(self, verb, params):
+        from .analysis import AnalysisError
+        from .root_state import root_fingerprint
+        from .workspace_actions import perform
+
+        if (params.keys() != {"remote_session", "expected_account", "expected_root_id", "arguments"}
+                or not all(isinstance(params[k], str) and params[k] for k in
+                           ("remote_session", "expected_account", "expected_root_id"))):
+            raise CLIError("invalid_request", "Expected a signed-in workspace and arguments", EXIT_USAGE)
+        username, pin = params["expected_account"], params["expected_root_id"]
+
+        def check():
+            user, generation = self.accounts.verify_remote_binding(params["remote_session"])
+            if user != username or root_fingerprint(self.root) != pin:
+                raise CLIError("remote_target_changed", "Review the selected workspace again", EXIT_AUTH)
+            return generation
+
+        try:
+            generation = check()
+            result = perform(self.accounts, username, verb, params["arguments"], expected_generation=generation)
+            if check() != generation:
+                raise CLIError("remote_session_invalid", "Sign in again", EXIT_AUTH)
+        except AccountsError as error:
+            code = error.code if error.code in ("remote_session_expired", "remote_session_revoked") else "remote_session_invalid"
+            raise CLIError(code, "Sign in again", EXIT_AUTH) from None
+        except AnalysisError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from None
+        return {"root_id": pin, "account": username, "data": result}
 
     def _remote_task_progress(self, params):
         from . import command_tasks
@@ -3903,10 +3997,18 @@ class RootApp:
             account = self.session_username() or ""
         except Exception:
             account = ""
+        target, remote = "local", {}
+        if command_id.startswith("workspace."):
+            target = self._workspace_target
+            account = self._workspace_actor
+            if state == "succeeded":
+                remote = self._workspace_receipt
         try:
             self.receipts_store.write(
                 command=command_id,
-                target="local",
+                target=target,
+                run_id=remote.get("run_id"),
+                extra={"workspace": remote} if remote else None,
                 state=state,
                 plan_id="",
                 plan_sha256="",
@@ -3940,6 +4042,10 @@ class RootApp:
             raise CLIError("usage_error", "unknown command", EXIT_USAGE)
         self._sync_remote_actor()
         command_id = _command_identifier(args.command, subcommand)
+        if args.command == "workspace":
+            self._workspace_actor = self.remote_adapter.actor
+            self._workspace_target = args.target if _NAME_PATTERN.fullmatch(args.target) else "ssh"
+            self._workspace_receipt = {}
         mutating = _command_mutates(command_id)
         started_at = _receipt_timestamp()
         try:

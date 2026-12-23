@@ -495,6 +495,421 @@
       "ticket": "none"
     },
     {
+      "name": "workspace.files",
+      "kind": "query",
+      "description": "List subfolders and CSV file sizes under inputs for the selected SSH account. Choose an SSH sign-in from root.targets first. Use workspace.inspect on the selected file. Never upload a local file.",
+      "args": [
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved SSH name explicitly chosen from root.targets. Never substitute a local project or another target."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Pinned root_id from that same SSH target."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in remote account from that same SSH target."
+        },
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": false,
+          "description": "Relative path under the inputs directory of this account, using / between names. Omit to list the top directory."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "workspace.inspect",
+      "kind": "query",
+      "description": "Read a selected CSV on the SSH workspace and return only its path, byte size and SHA-256. Use these three fields together in workspace.build. No download or column inference.",
+      "args": [
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved SSH name explicitly chosen from root.targets. Never substitute a local project or another target."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Pinned root_id from that same SSH target."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in remote account from that same SSH target."
+        },
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": true,
+          "description": "Relative path under the inputs directory of this account, using / between names."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "workspace.save",
+      "kind": "invoke",
+      "description": "Save a graph in the selected SSH workspace using its own operator catalog. No raw input, source or result. Use create_only for a new graph or base_revision for a known edit. On conflict use workspace.list and keep the draft.",
+      "args": [
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved SSH name explicitly chosen from root.targets. Never substitute a local project or another target."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Pinned root_id from that same SSH target."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in remote account from that same SSH target."
+        },
+        {
+          "name": "graph",
+          "flag": "--graph",
+          "type": "string",
+          "required": true,
+          "description": "Graph JSON string. Replace the graph ID and exact column names in this example. {\"graph_id\":\"grouped_csv\",\"name\":\"Grouped CSV\",\"inputs\":{\"csv\":{\"file\":\"data.csv\",\"type\":\"text\"}},\"nodes\":[{\"id\":\"grouped\",\"operator\":{\"name\":\"table.group\",\"version\":\"1.0.0\"},\"params\":{\"group\":\"category\",\"value\":\"amount\"},\"inputs\":{\"csv\":\"input.csv\"}},{\"id\":\"chart\",\"operator\":{\"name\":\"chart.bar\",\"version\":\"1.0.0\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}},{\"id\":\"summary\",\"operator\":{\"name\":\"report.summary\",\"version\":\"1.0.0\"},\"params\":{},\"inputs\":{\"groups\":\"grouped.groups\"}}],\"outputs\":{\"groups\":\"grouped.groups\",\"chart\":\"chart.svg\",\"report\":\"summary.report\"}}"
+        },
+        {
+          "name": "base_revision",
+          "flag": "--base-revision",
+          "type": "string",
+          "required": false,
+          "description": "Exact revision being edited. Do not combine with create_only."
+        },
+        {
+          "name": "create_only",
+          "flag": "--create-only",
+          "type": "boolean",
+          "required": false,
+          "description": "Reject a graph ID that already exists in this account."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "workspace.build",
+      "kind": "invoke",
+      "description": "Freeze the saved revision and the inspected CSV files in the same SSH workspace. If a file changed, inspect it again and confirm the new selection. No local files or inline data.",
+      "args": [
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved SSH name explicitly chosen from root.targets. Never substitute a local project or another target."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Pinned root_id from that same SSH target."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in remote account from that same SSH target."
+        },
+        {
+          "name": "files",
+          "flag": "--files",
+          "type": "object",
+          "required": true,
+          "description": "Map each graph input name to the exact {path, bytes, sha256} object from workspace.inspect."
+        },
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "string",
+          "required": true,
+          "description": "Exact revision from workspace.save or workspace.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "workspace.list",
+      "kind": "query",
+      "description": "Recover saved revisions, capsules and jobs of the selected SSH account. No input contents, steps or results. Use workspace.status to follow a job.",
+      "args": [
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved SSH name explicitly chosen from root.targets. Never substitute a local project or another target."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Pinned root_id from that same SSH target."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in remote account from that same SSH target."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "workspace.submit",
+      "kind": "invoke",
+      "description": "Queue an existing capsule in the SSH workspace where it was built. Its host serve worker processes it after disconnect. Retry with the original request ID after a lost reply. Use a new ID only to intentionally rerun. This does not delegate a local project.",
+      "args": [
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved SSH name explicitly chosen from root.targets. Never substitute a local project or another target."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Pinned root_id from that same SSH target."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in remote account from that same SSH target."
+        },
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from workspace.build or workspace.list."
+        },
+        {
+          "name": "request_id",
+          "flag": "--request-id",
+          "type": "string",
+          "required": true,
+          "description": "Unique per submission. 1–64 ASCII letters, digits, underscores or hyphens, starting with a letter or digit."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "workspace.status",
+      "kind": "query",
+      "description": "Check a job in the selected SSH account by run ID. Returns only job state and identifiers. If the server worker is offline the job stays queued.",
+      "args": [
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved SSH name explicitly chosen from root.targets. Never substitute a local project or another target."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Pinned root_id from that same SSH target."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in remote account from that same SSH target."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from workspace.submit or workspace.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "workspace.cancel",
+      "kind": "invoke",
+      "description": "Request cancellation of the selected SSH job. Check workspace.status until terminal. Does not delete saved results.",
+      "args": [
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved SSH name explicitly chosen from root.targets. Never substitute a local project or another target."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Pinned root_id from that same SSH target."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in remote account from that same SSH target."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from workspace.submit or workspace.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "workspace.export",
+      "kind": "query",
+      "description": "Only when requested, download the grouped table, static bar chart and text report of a successful SSH run. No raw CSV, per-step or arbitrary file download.",
+      "args": [
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved SSH name explicitly chosen from root.targets. Never substitute a local project or another target."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Pinned root_id from that same SSH target."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Signed-in remote account from that same SSH target."
+        },
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from workspace.build or workspace.list."
+        },
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from workspace.submit or workspace.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "account.bootstrap",
       "kind": "invoke",
       "description": "Consume the one-time bootstrap token and create the first owner account.",
@@ -2859,7 +3274,7 @@
     {
       "name": "root.targets",
       "kind": "query",
-      "description": "Discover this workspace, HTTPS links and compute targets without querying remote inventory. Offer workspace_url for separate browser sign-in only. Never forward credentials. Check selectable and next_action. Saved sign-ins do not prove connectivity.",
+      "description": "Discover this workspace, HTTPS links and compute targets without querying remote inventory. Offer workspace_url for separate browser sign-in only. Never forward credentials. For a signed-in SSH account, use workspace.files or workspace.list to work there. A saved sign-in does not prove connectivity or allow delegation.",
       "args": [],
       "roles": [
         "owner",

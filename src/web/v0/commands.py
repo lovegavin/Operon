@@ -173,14 +173,22 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
             if (getattr(arg, "type", "string") or "string") == "boolean":
                 if value is True:
                     argv.append(flag)
-                elif value is False or (not spec.id.startswith("analysis.") and value in (False, None)):
+                elif value is False or (not spec.id.startswith(("analysis.", "workspace.")) and value in (False, None)):
                     continue
                 else:
                     raise ApiError(
                         "invalid_argument",
                         f"argument {arg.name!r} must be true or false",
                     )
-            elif spec.id.startswith("analysis."):
+            elif arg.type == "object":
+                if not isinstance(value, dict):
+                    raise ApiError("invalid_argument", f"argument {arg.name!r} must be an object")
+                try:
+                    encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                except (ValueError, TypeError, RecursionError):
+                    raise ApiError("invalid_argument", "Invalid JSON object") from None
+                argv.append(f"{flag}={encoded}")
+            elif spec.id.startswith(("analysis.", "workspace.")):
                 if not isinstance(value, str):
                     raise ApiError("invalid_argument", f"argument {arg.name!r} must be a string")
                 argv.append(f"{flag}={value}")
