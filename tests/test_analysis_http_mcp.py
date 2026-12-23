@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -14,6 +15,40 @@ import httpx
 import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+
+
+def test_failed_start_does_not_publish_or_replace_live_endpoint(tmp_path):
+    from operon import mcp_service
+    from operon.root_maintenance import tls_rotate
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith('OPERON_')}
+    cwd = Path(__file__).resolve().parents[1]
+    base = [sys.executable, '-B', '-m', 'operon.entry', '--root', str(tmp_path), 'host', 'serve']
+    mcp_service.write_runtime_endpoint(tmp_path, 'https://existing.example/mcp')
+    record = mcp_service.endpoint_path(tmp_path)
+    before = record.read_bytes()
+
+    def rejected(*args):
+        proc = subprocess.run([*base, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=15)
+        assert proc.returncode != 0 and b'OPERON_READY' not in proc.stdout
+        assert record.read_bytes() == before
+        return proc.stderr
+
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        sock.listen()
+        assert b'bind' in rejected('--port', str(sock.getsockname()[1])).lower()
+    assert b'--tls-cert' in rejected('--host', '0.0.0.0')
+    assert b'--tls-key' in rejected('--tls-cert', 'unused.pem')
+    assert b'--public-url' in rejected('--public-url', 'http://lab.example')
+    tls_rotate(tmp_path / 'data')
+    material = tmp_path / 'data' / 'tls'
+    if os.name == 'posix':
+        for name in ('server.key', 'ca.key'):
+            assert (material / name).stat().st_mode & 0o077 == 0
+    error = rejected('--tls-cert', str(material / 'server.pem'), '--tls-key', str(material / 'ca.key'))
+    assert b'matching private key' in error and b'ca.key' not in error
 
 
 @pytest.fixture
@@ -29,17 +64,30 @@ def gateway(tmp_path, request):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    url = f"http://127.0.0.1:{port}"
-    with subprocess.Popen([*base, "host", "serve", "--port", str(port)], env=env, cwd=cwd) as server:
+    scope, tls = getattr(request, "param", (None, False))
+    url = f"{'https' if tls else 'http'}://127.0.0.1:{port}"
+    command = [*base, "host", "serve", "--port", str(port)]
+    verify = True
+    if tls:
+        from operon.root_maintenance import tls_rotate
+
+        tls_rotate(tmp_path / "data")
+        material = tmp_path / "data" / "tls"
+        verify = ssl.create_default_context(cafile=str(material / "ca.pem"))
+        command += ["--tls-cert", str(material / "server.pem"), "--tls-key", str(material / "server.key"),
+                    "--public-url", url]
+    with subprocess.Popen(command, env=env, cwd=cwd) as server:
         try:
-            with httpx.Client(base_url=url, trust_env=False, timeout=5) as client:
+            with httpx.Client(base_url=url, trust_env=False, timeout=5, verify=verify) as client:
                 deadline = time.monotonic() + 15
                 while True:
                     assert server.poll() is None and time.monotonic() < deadline
                     try:
                         response = client.post("/api/auth/login", json={"account": "owner", "password": "Owner-Test-12345"})
                         break
-                    except httpx.ConnectError:
+                    except httpx.ConnectError as error:
+                        if "CERTIFICATE_VERIFY_FAILED" in str(error):
+                            raise
                         time.sleep(.05)
                 response.raise_for_status()
                 token = response.json()["token"]
@@ -53,13 +101,13 @@ def gateway(tmp_path, request):
                     return json.loads(proc.stdout)
 
                 assert cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")["logged_in"]
-                scope = getattr(request, "param", None)
                 flags = ["--scope", scope] if scope else []
                 issued = cli("mcp-token", "issue", "--account", "alice", *flags)
                 config = issued["mcp_config"]["mcpServers"]["operon"]
                 assert config["type"] == "http" and config["url"] == url + "/mcp"
                 selection = client.post("/api/mcp-service", json={"key_id": issued["key_id"]})
                 assert selection.json()["capability"]["effective_key_id"] == issued["key_id"]
+                assert selection.json()["capability"]["endpoint"] == config["url"]
                 yield config, client, cli, issued["key_id"]
         finally:
             server.terminate()
@@ -72,8 +120,8 @@ def gateway(tmp_path, request):
 
 
 @asynccontextmanager
-async def connect(config):
-    async with httpx.AsyncClient(headers=config["headers"], trust_env=False) as client:
+async def connect(config, verify=True):
+    async with httpx.AsyncClient(headers=config["headers"], trust_env=False, verify=verify) as client:
         async with streamable_http_client(config["url"], http_client=client) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
@@ -123,32 +171,59 @@ def test_published_config_to_live_analysis_and_reconnect(gateway):
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
 
 
+@pytest.mark.parametrize("gateway", [("@analysis", True)], indirect=True)
+def test_tls_studio_api_and_scoped_mcp_share_one_origin(gateway, tmp_path):
+    config, admin, cli, key_id = gateway
+    url = config["url"]
+    assert url.startswith("https://")
+    with pytest.raises(httpx.ConnectError, match="CERTIFICATE_VERIFY_FAILED"):
+        httpx.get(url, trust_env=False)
+    assert admin.get("/").status_code == 200
+    assert "root" not in admin.get("/ready").json()
+    assert admin.get("/api/mcp-service").json()["capability"]["endpoint"] == url
+    verify = ssl.create_default_context(cafile=str(tmp_path / "data/tls/ca.pem"))
+
+    async def journey():
+        async with connect(config, verify) as (session, call):
+            assert len((await session.list_tools()).tools) == 5
+            result = await call("group", csv="store,actual\nwest,5\nwest,8", group="store", value="actual")
+            assert result["result"]["groups"] == [{"group": "west", "count": 2, "sum": 13, "mean": 6.5}]
+        async with connect(config, verify) as (_, call):
+            assert await call("result", capsule=result["capsule_id"], run=result["run_id"]) == result
+
+    asyncio.run(asyncio.wait_for(journey(), timeout=30))
+    cli("mcp-token", "revoke", key_id)
+    assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+
+
 READ_SCOPE = "analysis.list,analysis.result,analysis.export"
 
 
-async def read_on_windows(config):
-    async with connect(config) as (session, call):
+async def read_on_windows(config, verify):
+    async with connect(config, verify) as (session, call):
         names = {t.name for t in (await session.list_tools()).tools}
         assert names == {cmd.replace('.', '__') for cmd in READ_SCOPE.split(',')}
         history = await call('list', group='门店', value='收入')
         match, = history['matches']
         assert match['status'] == 'succeeded'
-    async with connect(config) as (_, call):
+    async with connect(config, verify) as (_, call):
         ids = dict(capsule=match['capsule_id'], run=match['run_id'])
         return {'record': await call('result', **ids), 'bundle': await call('export', **ids)}
 
 
 @pytest.mark.skipif(not os.environ.get('OPERON_TEST_WINDOWS_PYTHON'), reason='opt-in Windows client from WSL')
-@pytest.mark.parametrize('gateway', ['@results'], indirect=True)
-def test_windows_client_reads_linux_run_after_reconnect(gateway):
+@pytest.mark.parametrize('gateway', [('@results', False), ('@results', True)], indirect=True)
+def test_windows_client_reads_linux_run_after_reconnect(gateway, tmp_path):
     config, _, cli, key_id = gateway
     assert sys.platform == 'linux'
     script = subprocess.check_output(['wslpath', '-w', str(Path(__file__).resolve())], text=True).strip()
     command = [os.environ['OPERON_TEST_WINDOWS_PYTHON'], '-B', script]
 
     def windows(action):
-        # Only the ephemeral read-only configuration crosses stdin, never the CSV or its IDs.
-        proc = subprocess.run([*command, action], input=json.dumps(config), capture_output=True,
+        # Only a read-only configuration and the public CA cross stdin, never the CSV or its IDs.
+        ca = tmp_path / "data/tls/ca.pem"
+        payload = {"config": config, "ca": ca.read_text() if ca.is_file() else None}
+        proc = subprocess.run([*command, action], input=json.dumps(payload), capture_output=True,
                               encoding='utf-8', errors='replace', timeout=45)
         assert proc.returncode == 0, proc.stderr
         return json.loads(proc.stdout)
@@ -171,8 +246,10 @@ def test_windows_client_reads_linux_run_after_reconnect(gateway):
 
 if __name__ == '__main__':
     assert sys.platform == 'win32'
-    configuration = json.load(sys.stdin)
+    payload = json.load(sys.stdin)
+    configuration = payload["config"]
+    verify = ssl.create_default_context(cadata=payload["ca"]) if payload["ca"] else True
     if sys.argv[1] == 'recover':
-        print(json.dumps(asyncio.run(read_on_windows(configuration))))
+        print(json.dumps(asyncio.run(read_on_windows(configuration, verify))))
     elif sys.argv[1] == 'revoked':
-        print(httpx.post(configuration['url'], headers=configuration['headers'], json={}, trust_env=False).status_code)
+        print(httpx.post(configuration['url'], headers=configuration['headers'], json={}, trust_env=False, verify=verify).status_code)

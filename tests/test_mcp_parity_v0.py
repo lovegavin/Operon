@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import pytest
 from mcp.types import ListToolsRequest
 
 from operon import command_catalog, mcp_server
@@ -127,20 +128,17 @@ def test_run_serve_publishes_then_clears_runtime_endpoint(tmp_path, monkeypatch)
     from operon import mcp_service, serve
 
     monkeypatch.delenv("OPERON_MCP_URL", raising=False)
-    monkeypatch.setattr(
-        serve,
-        "create_gateway",
-        lambda *args, **kwargs: types.SimpleNamespace(
-            state=types.SimpleNamespace(root=str(tmp_path))
-        ),
-    )
     observed = {}
 
-    def fake_run(*args, **kwargs):
+    async def fake_startup(self, sockets=None):
+        self.started = True
+
+    async def fake_loop(self):
         observed["url"] = mcp_service.read_runtime_endpoint(tmp_path)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(uvicorn, "run", fake_run)
+    monkeypatch.setattr(uvicorn.Server, "startup", fake_startup)
+    monkeypatch.setattr(uvicorn.Server, "main_loop", fake_loop)
     arguments = types.SimpleNamespace(
         host="127.0.0.1",
         port=18220,
@@ -156,6 +154,51 @@ def test_run_serve_publishes_then_clears_runtime_endpoint(tmp_path, monkeypatch)
     assert code == 130
     assert observed["url"] == "http://127.0.0.1:18220/mcp"
     assert not mcp_service.endpoint_path(tmp_path).exists()
+
+
+def test_unsafe_endpoint_stops_key_issuance(tmp_path, monkeypatch):
+    from operon import mcp_service
+
+    root, accounts, key = _root(tmp_path)
+    before = accounts.list_mcp_keys()
+    args = {"account": "admin", "scope": "@results", "expires": "7d"}
+    for address in ("", "http://lab.example/mcp", "https://user:private@lab.example/mcp",
+                    "https://lab.example/mcp?private", "https://lab.example/mcp#private",
+                    "http://localhost:0/mcp", "https://[::]/mcp", "http://127.0.0.1:8877/not-mcp",
+                    "http://127.0.0.1/mcp\n", "https://lab.example:99999/mcp"):
+        monkeypatch.setenv("OPERON_MCP_URL", address)
+        reply = mcp_server.dispatch_tool(root, key, "mcp-token.issue", args)
+        assert "error" in reply and "private" not in str(reply)
+    monkeypatch.delenv("OPERON_MCP_URL")
+    mcp_service.write_runtime_endpoint(root, "https://lab.example/mcp")
+    record = mcp_service.endpoint_path(root)
+    record.write_text(record.read_text().replace("https:", "http:"))
+    assert "error" in mcp_server.dispatch_tool(root, key, "mcp-token.issue", args)
+    assert accounts.list_mcp_keys() == before
+
+
+def test_gateway_addresses_separate_listener_from_public_origin(monkeypatch):
+    from types import SimpleNamespace
+    from operon.serve import _service_addresses
+
+    monkeypatch.delenv("OPERON_MCP_URL", raising=False)
+    args = SimpleNamespace(host="::1")
+    assert _service_addresses(args, 8765)[0] == "http://[::1]:8765"
+    args.public_url = "https://lab.example/"
+    expected = ("https://lab.example", "https://lab.example/mcp")
+    assert _service_addresses(args, 8765) == expected
+    args.host = "0.0.0.0"
+    with pytest.raises(ValueError):
+        _service_addresses(args, 8765)
+    args.tls_cert, args.tls_key = "server.pem", "server.key"
+    assert _service_addresses(args, 8765) == expected
+    monkeypatch.setenv("OPERON_MCP_URL", "https://other.example/mcp")
+    with pytest.raises(ValueError, match="conflicts"):
+        _service_addresses(args, 8765)
+    monkeypatch.delenv("OPERON_MCP_URL")
+    for args.public_url in (None, "https://lab.example/path", "http://localhost", "https://user@lab.example"):
+        with pytest.raises(ValueError):
+            _service_addresses(args, 8765)
 
 
 def test_cli_uses_live_runtime_endpoint_before_default(tmp_path: Path, monkeypatch):

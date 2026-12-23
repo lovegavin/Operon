@@ -9,12 +9,15 @@ token without the operator having to paste a secret into a config.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 SCHEMA = "mcp-service/1"
 FILE_NAME = "mcp-service.json"
@@ -88,12 +91,50 @@ ENDPOINT_SCHEMA = "mcp-endpoint/1"
 ENDPOINT_FILE_NAME = "mcp-endpoint.json"
 
 
+def validate_endpoint(url: str) -> str:
+    """Validate an advertised destination before attaching a bearer credential."""
+    if (not isinstance(url, str) or not url.isascii() or not url.isprintable()
+            or any(c in url for c in " \\@?#%")):
+        raise ValueError("Invalid MCP service address")
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    if (not host or parsed.scheme not in ("http", "https") or parsed.port == 0
+            or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*/mcp", parsed.path)):
+        raise ValueError("Expected a service URL ending in /mcp")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if (len(host) > 253 or host.split(".")[-1].isdigit()
+                or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                           for label in host.split("."))):
+            raise ValueError("Invalid service hostname") from None
+        loopback = host == "localhost"
+    else:
+        if address.is_unspecified:
+            raise ValueError("A wildcard bind needs an explicit public service URL")
+        loopback = address.is_loopback
+    authority = f"[{host}]" if ":" in host else host
+    if parsed.port is not None:
+        authority += f":{parsed.port}"
+    if parsed.netloc.lower() != authority or (not loopback and parsed.scheme != "https"):
+        raise ValueError("Use HTTPS for non-loopback services")
+    return url
+
+
+def client_endpoint(endpoint: str | None = None, root: str | Path | None = None) -> str:
+    if endpoint is None:
+        endpoint = os.environ.get(MCP_URL_ENV)
+    if endpoint is None:
+        endpoint = read_runtime_endpoint(root) or DEFAULT_MCP_URL
+    return validate_endpoint(endpoint)
+
+
 def endpoint_path(root: str | Path) -> Path:
     return Path(root) / "data" / ENDPOINT_FILE_NAME
 
 
 def _endpoint_alive(pid: int) -> bool:
-    if pid <= 0:
+    if not 0 < pid <= 2**31 - 1:
         return False
     if os.name == "nt":
         import ctypes
@@ -120,7 +161,7 @@ def write_runtime_endpoint(root: str | Path, url: str) -> dict[str, Any]:
     """Record the live server's advertised MCP URL (never a credential)."""
     document = {
         "schema": ENDPOINT_SCHEMA,
-        "url": str(url),
+        "url": validate_endpoint(url),
         "pid": os.getpid(),
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -140,7 +181,7 @@ def write_runtime_endpoint(root: str | Path, url: str) -> dict[str, Any]:
 
 
 def read_runtime_endpoint(root: str | Path | None) -> str | None:
-    """Return the live advertised URL, or None when absent/stale/invalid."""
+    """Ignore stale records, but never redirect an unsafe live address to the default."""
     if root is None:
         return None
     try:
@@ -150,18 +191,15 @@ def read_runtime_endpoint(root: str | Path | None) -> str | None:
         url = document.get("url")
         if not isinstance(url, str):
             return None
-        url = url.strip()
         raw_pid = document.get("pid")
         if isinstance(raw_pid, bool):
             return None
         pid = int(raw_pid)
-    except (OSError, TypeError, ValueError):
+    except (OSError, TypeError, ValueError, OverflowError):
         return None
     if document.get("schema") != ENDPOINT_SCHEMA:
         return None
-    if not url.lower().startswith(("http://", "https://")):
-        return None
-    return url if _endpoint_alive(pid) else None
+    return validate_endpoint(url) if _endpoint_alive(pid) else None
 
 
 def clear_runtime_endpoint(root: str | Path | None) -> None:
@@ -177,7 +215,7 @@ def clear_runtime_endpoint(root: str | Path | None) -> None:
         if isinstance(raw_pid, bool) or int(raw_pid) != os.getpid():
             return
         path.unlink()
-    except (OSError, TypeError, ValueError):
+    except (OSError, TypeError, ValueError, OverflowError):
         return
 
 
@@ -188,9 +226,7 @@ def client_config(token: str, endpoint: str | None = None, root: str | Path | No
     account store retains only the token hash; neither this function nor the
     runtime endpoint record writes the plaintext credential to disk.
     """
-    url = str(endpoint or os.environ.get(MCP_URL_ENV) or read_runtime_endpoint(root) or DEFAULT_MCP_URL).strip()
-    if not url.lower().startswith(("http://", "https://")):
-        url = DEFAULT_MCP_URL
+    url = client_endpoint(endpoint, root)
     return {
         "mcpServers": {
             "operon": {

@@ -242,12 +242,13 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/ready")
-    async def ready() -> dict[str, Any]:
-        return {
-            "ok": True,
-            "root": str(root_path),
-            "build": status_views.build_number(),
-        }
+    async def ready(request: Request) -> dict[str, Any]:
+        result = {"ok": True, "build": status_views.build_number()}
+        # A client of a published HTTPS origin needs no server filesystem path.
+        endpoint = getattr(request.app.state, "mcp_endpoint", "")
+        if request.url.scheme != "https" and not endpoint.lower().startswith("https:"):
+            result["root"] = str(root_path)
+        return result
 
     # -- session ------------------------------------------------------
     @app.get("/api/bootstrap")
@@ -272,7 +273,8 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         if not isinstance(password, str) or not password:
             raise ApiError("invalid_argument", "'password' is required")
         try:
-            session = accounts.login(account, password, source="http", channel="loopback")
+            channel = "https" if request.scope.get("scheme") == "https" else "http"
+            session = accounts.login(account, password, source="http", channel=channel)
         except Exception as error:
             code = str(getattr(error, "code", "") or "invalid_credentials")
             raise ApiError(code, str(error)) from error
@@ -1280,7 +1282,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
                 "mode": mode,
                 "available": available,
                 "selectable": mode == "selected",
-                "endpoint": "/mcp" if available else None,
+                "endpoint": getattr(request.app.state, "mcp_endpoint", "/mcp") if available else None,
                 "effective_key_id": effective_key_id,
             },
         }

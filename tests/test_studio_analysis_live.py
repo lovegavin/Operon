@@ -72,29 +72,32 @@ def live_studio(tmp_path, monkeypatch, request):
     # The parent frame only exchanges observations and a wake-up signal with pytest.
     # All Studio assets, login and commands come from the unmodified application.
     assistant = request.param == 'await assistant()'
-    gateway = create_gateway(tmp_path, allow_configured_mcp=True) if assistant else create_app(tmp_path)
-    app = FastAPI(lifespan=gateway.router.lifespan_context)
     observations = queue.Queue()
     resume = threading.Event()
 
-    @app.get('/_driver', response_class=HTMLResponse)
     def driver():
         return DRIVER.replace('/* scenario */', request.param)
 
-    @app.post('/_observe')
     def observe(data: dict):
         observations.put(data)
         if {'revision', 'downloading', 'granted', 'probe', 'review', 'config'} & data.keys():
             resume.wait(60)
             resume.clear()
 
-    app.mount('/', gateway)
-    server = uvicorn.Server(uvicorn.Config(app, log_level='error'))
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         url = f'http://127.0.0.1:{sock.getsockname()[1]}/_driver'
         if assistant:
-            monkeypatch.setenv('OPERON_MCP_URL', url.removesuffix('_driver') + 'mcp')
+            endpoint = url.removesuffix('_driver') + 'mcp'
+            monkeypatch.setenv('OPERON_MCP_URL', endpoint)
+            gateway = create_gateway(tmp_path, allow_configured_mcp=True, advertised_endpoint=endpoint)
+        else:
+            gateway = create_app(tmp_path)
+        app = FastAPI(lifespan=gateway.router.lifespan_context)
+        app.get('/_driver', response_class=HTMLResponse)(driver)
+        app.post('/_observe')(observe)
+        app.mount('/', gateway)
+        server = uvicorn.Server(uvicorn.Config(app, log_level='error'))
         worker = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
         worker.start()
         try:

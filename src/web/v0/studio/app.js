@@ -2368,7 +2368,9 @@ function renderMcpServiceState() {
   const selectable = Boolean(capability.selectable);
   const effective = capability.effective_key_id || "";
   if (url) {
-    url.textContent = available ? `${location.origin}${capability.endpoint || "/mcp"}` : L("不可用（服务未启用 MCP）", "unavailable (MCP is not served)");
+    const endpoint = capability.endpoint || "/mcp";
+    const address = /^https?:/i.test(endpoint) ? endpoint : `${location.origin}${endpoint}`;
+    url.textContent = available ? address : L("不可用（服务未启用 MCP）", "unavailable (MCP is not served)");
   }
   if (status) {
     if (!available) {

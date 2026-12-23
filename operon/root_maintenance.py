@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -561,25 +562,20 @@ def tls_rotate(data):
         )
         .sign(ca_key, hashes.SHA256())
     )
-    _write_json(directory / "ca.pem",
-                ca_cert.public_bytes(serialization.Encoding.PEM).decode("ascii"), mode=0o644)
-    _write_json(directory / "server.pem",
-                server_cert.public_bytes(serialization.Encoding.PEM).decode("ascii"), mode=0o644)
-    for name, material in (
-        ("ca.key", ca_key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ).decode("ascii")),
-        ("server.key", server_key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ).decode("ascii")),
-    ):
-        path = directory / name
-        path.write_text(material, encoding="ascii")
-        os.chmod(path, 0o600)
+    # Write raw PEM, not JSON strings. Restrict keys from the first write.
+    for stem, cert, key in (("ca", ca_cert, ca_key), ("server", server_cert, server_key)):
+        private = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                    serialization.NoEncryption())
+        for suffix, material in (("key", private), ("pem", cert.public_bytes(serialization.Encoding.PEM))):
+            fd, temporary = tempfile.mkstemp(dir=directory)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(material)
+                if suffix == "pem":
+                    os.chmod(temporary, 0o644)
+                os.replace(temporary, directory / f"{stem}.{suffix}")
+            finally:
+                Path(temporary).unlink(missing_ok=True)
     ca_sha256 = hashlib.sha256((directory / "ca.pem").read_bytes()).hexdigest()
     state = {
         "schema": SCHEMA_TLS,

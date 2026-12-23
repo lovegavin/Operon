@@ -41,7 +41,7 @@ from .root_loop import DEFAULT_INTERVAL
 from .data_schema import DataSchemaError, ensure_data_schema
 from . import paths
 from . import root_maintenance as maintenance
-from .mcp_service import client_config as _mcp_client_config
+from .mcp_service import client_config as _mcp_client_config, client_endpoint
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -541,7 +541,8 @@ COMMAND_TREE = """Operon root commands:
   root audit
   host status [--json]
   host run [--interval SECONDS] [--once]
-  host serve [--host HOST] [--port PORT] [--mcp-token TOKEN] [--releases DIR] [--open]
+  host serve [--host HOST] [--port PORT] [--tls-cert FILE --tls-key FILE] [--public-url HTTPS_ORIGIN]
+             [--mcp-token TOKEN] [--releases DIR] [--open]
   host service install|uninstall|start|stop
   slot-build build --source DIR [--out FILE]
   slot-installer install --file FILE [--replace]
@@ -604,6 +605,17 @@ def _write_audit_bundle(data_root, audit_path, destination):
         if root_id.exists():
             bundle.write(root_id, "root_id")
     return destination
+
+
+def _serve_arguments(parser):
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--mcp-token", default=None)
+    parser.add_argument("--releases", default=None)
+    parser.add_argument("--open", action="store_true")
+    parser.add_argument("--tls-cert", help="PEM server certificate chain; required outside loopback")
+    parser.add_argument("--tls-key", help="PEM private key matching --tls-cert")
+    parser.add_argument("--public-url", help="HTTPS origin for clients, e.g. https://lab.example.org:8765")
 
 
 def _build_parser():
@@ -915,11 +927,7 @@ def _build_parser():
     host_serve = host_sub.add_parser(
         "serve", help="serve Studio, the HTTP API and MCP from one process"
     )
-    host_serve.add_argument("--host", default="127.0.0.1")
-    host_serve.add_argument("--port", type=int, default=8765)
-    host_serve.add_argument("--mcp-token", default=None)
-    host_serve.add_argument("--releases", default=None)
-    host_serve.add_argument("--open", action="store_true")
+    _serve_arguments(host_serve)
     host_service = host_sub.add_parser(
         "service", help="install, start or stop the OS service"
     )
@@ -2180,13 +2188,17 @@ class RootApp:
             else:
                 ttl_days = _parse_expiry(args.expires)
         try:
+            endpoint = client_endpoint(root=self.root)
+        except ValueError:
+            raise CLIError("invalid_mcp_endpoint", "Check the gateway address before issuing a key", EXIT_TARGET) from None
+        try:
             issued = self.accounts.issue_mcp_key(
                 target, ttl_days=ttl_days, scope=args.scope
             )
         except AccountsError as error:
             raise _map_accounts_error(error)
         payload = dict({"action": "mcp_key_issued", "account": target}, **issued)
-        payload["mcp_config"] = _mcp_client_config(issued["key"], root=self.root)
+        payload["mcp_config"] = _mcp_client_config(issued["key"], endpoint=endpoint)
         self.emit(
             payload,
             "MCP key issued for '%s' (scope %s, expires %s): %s\n\n"
@@ -5635,11 +5647,7 @@ def main(argv=None, stdin=None):
 
         serve_parser = argparse.ArgumentParser(prog="operon host serve")
         serve_parser.add_argument("--root", default=None)
-        serve_parser.add_argument("--host", default="127.0.0.1")
-        serve_parser.add_argument("--port", type=int, default=8765)
-        serve_parser.add_argument("--mcp-token", default=None)
-        serve_parser.add_argument("--releases", default=None)
-        serve_parser.add_argument("--open", action="store_true")
+        _serve_arguments(serve_parser)
         serve_argv = list(rest[2:])
         if root:
             serve_argv += ["--root", root]

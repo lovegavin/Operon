@@ -12,6 +12,7 @@ import contextlib
 import contextvars
 import json
 import os
+import ssl
 from pathlib import Path
 from typing import Any, Callable
 
@@ -144,6 +145,7 @@ def create_gateway(
     mcp_token: str | None = None,
     releases_dir: str | Path | None = None,
     allow_configured_mcp: bool = False,
+    advertised_endpoint: str | None = None,
 ) -> FastAPI:
     """Build the gateway app for one root.
 
@@ -160,6 +162,10 @@ def create_gateway(
     root_path = Path(root).expanduser().resolve() if root else None
     web = create_app(root_path)
     resolved = Path(web.state.root)
+    if advertised_endpoint is not None:
+        from operon.mcp_service import validate_endpoint
+
+        web.state.mcp_endpoint = validate_endpoint(advertised_endpoint)
     # Tell the Studio API which MCP mode this process actually serves. A
     # startup token wins over (and is not replaced by) a persisted selection.
     if mcp_token:
@@ -212,6 +218,7 @@ def create_gateway(
     from starlette.routing import Route
 
     gateway = FastAPI(lifespan=lifespan, docs_url=None, openapi_url=None)
+    gateway.state.root = resolved
     gateway.router.routes.insert(
         0,
         Route(
@@ -233,6 +240,42 @@ def _open_browser(url: str) -> None:
         pass
 
 
+def _service_addresses(arguments, port: int) -> tuple[str, str]:
+    from operon.mcp_service import MCP_URL_ENV, validate_endpoint
+
+    cert = getattr(arguments, "tls_cert", None)
+    key = getattr(arguments, "tls_key", None)
+    if (cert is None) != (key is None) or cert == "" or key == "" or not 1 <= port <= 65535:
+        raise ValueError("Specify a valid port and supply --tls-cert and --tls-key together")
+    host = arguments.host
+    if not host or "/" in host:
+        raise ValueError("--host must be a bind address, not a URL")
+    public = getattr(arguments, "public_url", None)
+    configured = os.environ.get(MCP_URL_ENV)
+    authority = f"[{host}]" if ":" in host else host
+    listener = f"{'https' if cert else 'http'}://{authority}:{port}"
+    if not cert or host not in ("0.0.0.0", "::"):
+        try:
+            validate_endpoint(listener + MCP_PATH)
+        except ValueError:
+            raise ValueError("Use --tls-cert and --tls-key for a non-loopback bind, or bind to 127.0.0.1") from None
+    if public is not None:
+        public = public.removesuffix("/")
+        if not public.startswith("https://") or "/" in public[8:]:
+            raise ValueError("--public-url must be an HTTPS origin without a path")
+        if configured is not None and configured != public + MCP_PATH:
+            raise ValueError("--public-url conflicts with OPERON_MCP_URL")
+        configured = public + MCP_PATH
+    endpoint = configured if configured is not None else listener + MCP_PATH
+    try:
+        validate_endpoint(endpoint)
+    except ValueError:
+        raise ValueError("Set --public-url to a reachable HTTPS origin for clients") from None
+    if cert and not endpoint.startswith("https://"):
+        raise ValueError("A TLS listener cannot advertise a plaintext endpoint")
+    return endpoint.removesuffix(MCP_PATH), endpoint
+
+
 def run_serve(arguments: Any) -> int:
     """Run the gateway; ``arguments`` is an argparse namespace."""
 
@@ -242,48 +285,60 @@ def run_serve(arguments: Any) -> int:
         print("uvicorn is required: %s" % error, file=os.sys.stderr)
         return 2
 
-    host = arguments.host
-    port = int(arguments.port or 8765)
-    url = "http://%s:%d" % (host, port)
-    # Advertise the real bound origin to clients.  Respect an explicitly
-    # configured public/proxy URL if the operator supplied one.
-    os.environ.setdefault("OPERON_MCP_URL", url + MCP_PATH)
-    advertised_mcp_url = os.environ["OPERON_MCP_URL"]
+    from operon.mcp_service import MCP_URL_ENV, clear_runtime_endpoint, write_runtime_endpoint
+
+    port = int(arguments.port)
     token = arguments.mcp_token or os.environ.get("OPERON_MCP_TOKEN") or None
     try:
-        app = create_gateway(
-            arguments.root,
-            mcp_token=token,
-            releases_dir=arguments.releases,
-            allow_configured_mcp=True,
-        )
+        url, endpoint = _service_addresses(arguments, port)
+        cert = getattr(arguments, "tls_cert", None)
+        key = getattr(arguments, "tls_key", None)
+        if cert:
+            # Reject unreadable, encrypted or mismatched material without an interactive prompt.
+            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, key, password=b"")
+    except OSError:
+        print("error: cannot load TLS certificate and matching private key", file=os.sys.stderr)
+        return 3
+    except ValueError as error:
+        print("error: %s" % error, file=os.sys.stderr)
+        return 3
+    try:
+        app = create_gateway(arguments.root, mcp_token=token, releases_dir=arguments.releases,
+                             allow_configured_mcp=True, advertised_endpoint=endpoint)
     except (ValueError, OSError) as error:
         print("error: %s" % error, file=os.sys.stderr)
         return 3
 
-    from operon.mcp_service import clear_runtime_endpoint, write_runtime_endpoint
+    root = app.state.root
 
-    write_runtime_endpoint(arguments.root, advertised_mcp_url)
-    print(
-        "OPERON_READY "
-        + json.dumps(
-            {
-                "url": url,
-                "root": str(Path(getattr(app.state, "root", "")).resolve())
-                if hasattr(app.state, "root")
-                else "",
-                "mcp": (url + MCP_PATH),
-                "pid": os.getpid(),
-            }
-        ),
-        flush=True,
-    )
-    if arguments.open:
-        _open_browser(url)
+    class GatewayServer(uvicorn.Server):
+        published = False
+
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if not self.started:
+                return
+            write_runtime_endpoint(root, endpoint)
+            self.published = True
+            ready = {"url": url, "root": str(root), "mcp": endpoint, "pid": os.getpid()}
+            print("OPERON_READY " + json.dumps(ready), flush=True)
+            if arguments.open:
+                _open_browser(url)
+
+    config = uvicorn.Config(app, host=arguments.host, port=port, log_level="warning",
+                            ssl_certfile=cert, ssl_keyfile=key)
+    server = GatewayServer(config)
+    previous = os.environ.get(MCP_URL_ENV)
     try:
-        uvicorn.run(app, host=host, port=port, log_level="warning")
-    except KeyboardInterrupt:  # pragma: no cover - interactive stop
+        os.environ[MCP_URL_ENV] = endpoint
+        server.run()
+        return 0 if server.started else 3
+    except KeyboardInterrupt:
         return 130
     finally:
-        clear_runtime_endpoint(arguments.root)
-    return 0
+        if previous is None:
+            os.environ.pop(MCP_URL_ENV, None)
+        else:
+            os.environ[MCP_URL_ENV] = previous
+        if server.published:
+            clear_runtime_endpoint(root)
