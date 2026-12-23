@@ -132,6 +132,7 @@ def _add_tree(tar: tarfile.TarFile, source: Path, arcroot: str) -> None:
         info.mtime = TAR_MTIME
         info.uid = info.gid = 0
         info.uname = info.gname = ""
+        target = path
         if path.is_symlink():
             try:
                 target = path.resolve(strict=True)
@@ -139,21 +140,21 @@ def _add_tree(tar: tarfile.TarFile, source: Path, arcroot: str) -> None:
                 continue
             if not target.is_relative_to(source) or not target.is_file():
                 continue
-            info.size = target.stat().st_size
-            info.mode = 0o755 if os.access(target, os.X_OK) else 0o644
-            with open(target, "rb") as handle:
-                tar.addfile(info, handle)
-            continue
-        if path.is_dir():
+        elif path.is_dir():
             info.type = tarfile.DIRTYPE
             info.mode = 0o755
             tar.addfile(info)
             continue
-        if not path.is_file():
+        if not target.is_file():
             continue
-        info.size = path.stat().st_size
-        info.mode = 0o755 if os.access(path, os.X_OK) else 0o644
-        with open(path, "rb") as handle:
+        stat = target.stat()
+        info.size = stat.st_size
+        with target.open("rb") as handle:
+            executable = bool(stat.st_mode & 0o111)
+            if os.name == "nt":
+                # Windows has no POSIX execute bits and os.access(X_OK) accepts data files.
+                executable = rel.parts[0] == "bin" and handle.peek(4).startswith((b"#!", b"\x7fELF"))
+            info.mode = 0o755 if executable else 0o644
             tar.addfile(info, handle)
 
 
@@ -162,7 +163,7 @@ def build_windows(release_zip: Path, out_dir: Path, build: int) -> Path:
     payload = _read(release_zip)
     members = {
         f"operon-1.0.0-{build}.zip": payload,
-        "install.cmd": INSTALL_CMD.encode("utf-8"),
+        "install.cmd": INSTALL_CMD.replace("\n", "\r\n").encode("utf-8"),
         "install.py": INSTALL_PY.encode("utf-8"),
         "README-WINDOWS.txt": b"Run install.cmd <INSTALL_ROOT>; bin\\operon.cmd is the CLI. Needs Python 3.12+ on PATH (or use the Setup exe).\n",
     }

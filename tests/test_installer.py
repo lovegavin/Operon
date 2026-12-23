@@ -1,9 +1,4 @@
-"""C1.12: install, upgrade, rollback and uninstall the 0.0.0 release layout.
-
-The installer is the only component allowed to replace the application tree
-(model section 10). These tests drive the real release archive produced by
-``scripts/package_release.py`` and assert the on-disk contract.
-"""
+"""Install, upgrade, rollback and launch real Operon release archives."""
 
 from __future__ import annotations
 
@@ -11,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -47,9 +43,48 @@ def _json(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def _check_shims(root, *, windows):
+    for name in ("operon", "operon-host"):
+        cmd = root / "bin" / (name + ".cmd")
+        shell = root / "bin" / name
+        if windows:
+            assert not shell.exists()
+            content = cmd.read_bytes()
+            assert content.startswith(b"@echo off\r\n")
+            assert content == b"\r\n".join(content.splitlines()) + b"\r\n"
+            assert b"\r\r" not in content
+            assert b"host_entry.py" in content
+        else:
+            assert not cmd.exists()
+            assert shell.read_bytes().startswith(b"#!/bin/sh\n")
+            assert b"\r" not in shell.read_bytes()
+            if os.name == "posix":
+                assert shell.stat().st_mode & 0o111 == 0o111
+    uninstall = root / "uninstall.sh"
+    if windows:
+        assert not uninstall.exists()
+    else:
+        content = uninstall.read_bytes()
+        assert content.startswith(b"#!/bin/sh\n") and b"\r" not in content
+        assert b"exec sudo" not in content
+        if os.name == "posix":
+            assert uninstall.stat().st_mode & 0o111 == 0o111
+
+
+def _run_launcher(root, name, *args):
+    launcher = root / "bin" / (name + ".cmd" if os.name == "nt" else name)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPERON_", "PYTHONPATH"))}
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
+    env["PYTHONUTF8"] = "1"
+    result = subprocess.run([str(launcher), "--json", *args], cwd=root.parent, env=env,
+                            encoding="utf-8", capture_output=True, timeout=30)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    return json.loads(result.stdout)
+
+
 def test_install_creates_the_release_layout(archives, tmp_path):
     zip_one, _ = archives
-    install_root = tmp_path / "install"
+    install_root = tmp_path / "用户 安装"
     token_out = tmp_path / "token.json"
     report = install_server.install(zip_one, install_root, bootstrap_token_out=token_out)
 
@@ -58,9 +93,11 @@ def test_install_creates_the_release_layout(archives, tmp_path):
     assert _json(install_root / "current.json")["build"] == 1
     release = install_root / "releases" / "1"
     assert (release / "operon" / "version.py").is_file()
-    assert (install_root / "bin" / "operon").is_file()
     assert (install_root / "bin" / "host_entry.py").is_file()
-    assert not (install_root / "bin" / "operon.cmd").exists()
+    _check_shims(install_root, windows=os.name == "nt")
+    assert _run_launcher(install_root, "operon", "version")["build"] == report["build"]
+    host = _run_launcher(install_root, "operon-host", "--once")
+    assert host["once"] and host["executed"] == 0 and Path(host["root"]) == install_root
 
     data = install_root / "data"
     assert _json(data / "data.json")["schema"] == "data/1"
@@ -94,6 +131,8 @@ def test_update_upgrades_build_and_keeps_previous_release(archives, tmp_path):
 
     assert report["build"] == 2
     assert report["previous_build"] == 1
+    _check_shims(install_root, windows=os.name == "nt")
+    assert _run_launcher(install_root, "operon", "version")["build"] == 2
     assert _json(install_root / "current.json")["build"] == 2
     assert (install_root / "releases" / "1").is_dir()
     assert (install_root / "releases" / "2").is_dir()
@@ -301,8 +340,7 @@ def test_uninstall_requires_a_root_administrator_login(archives, tmp_path):
     install_root = tmp_path / "install-auth"
     install_server.install(zip_one, install_root)
     install_server.create_admin(install_root, "owner", "OwnerPass123!")
-    wrapper = (install_root / "uninstall.sh").read_text(encoding="utf-8")
-    assert "exec sudo -- python3" not in wrapper
+    _check_shims(install_root, windows=os.name == "nt")
 
     with pytest.raises(install_server.InstallerError) as excinfo:
         install_server.uninstall(install_root, confirmed=True)
@@ -357,25 +395,27 @@ def test_uninstall_cli_reads_the_password_from_stdin(archives, tmp_path, monkeyp
 
 def test_bin_shims_are_platform_specific(archives, tmp_path):
     zip_one, _ = archives
-    install_root = tmp_path / "install-windows-shims"
+    install_root = tmp_path / "install-shims"
     install_server.install(zip_one, install_root)
-    assert (install_root / "uninstall.sh").is_file()
-    assert (install_root / "bin" / "operon").is_file()
-    assert (install_root / "bin" / "operon-host").is_file()
-    assert not (install_root / "bin" / "operon.cmd").exists()
+    for windows in (True, False, True):
+        install_server._bin_shims(install_root, windows=windows)
+        _check_shims(install_root, windows=windows)
+    install_server._bin_shims(install_root)
+    _check_shims(install_root, windows=os.name == "nt")
+    assert _run_launcher(install_root, "operon", "version")["build"] == 1
 
-    install_server._bin_shims(install_root, windows=True)
 
-    assert not (install_root / "uninstall.sh").exists()
-    assert not (install_root / "bin" / "operon").exists()
-    assert not (install_root / "bin" / "operon-host").exists()
-    assert (install_root / "bin" / "operon.cmd").is_file()
-    assert (install_root / "bin" / "operon-host.cmd").is_file()
+def test_windows_package_installer_uses_batch_line_endings(archives, tmp_path):
+    from scripts import build_platform_packages
 
-    install_server._bin_shims(install_root, windows=False)
-    assert (install_root / "uninstall.sh").is_file()
-    assert not (install_root / "bin" / "operon.cmd").exists()
-    assert not (install_root / "bin" / "operon-host.cmd").exists()
+    zip_one, _ = archives
+    package = build_platform_packages.build_windows(zip_one, tmp_path, 1)
+    with zipfile.ZipFile(package) as archive:
+        command = archive.read("install.cmd")
+        assert command.startswith(b"@echo off\r\n")
+        assert command == b"\r\n".join(command.splitlines()) + b"\r\n"
+        assert archive.read(zip_one.name) == zip_one.read_bytes()
+
 
 def test_linux_package_ships_uninstall_wrapper_and_install_creates_entry(archives, tmp_path):
     import tarfile
@@ -384,26 +424,29 @@ def test_linux_package_ships_uninstall_wrapper_and_install_creates_entry(archive
     zip_one, _ = archives
     install_root = tmp_path / "install-wrapper"
     install_server.install(zip_one, install_root)
-    assert (install_root / "uninstall.sh").is_file()
+    install_server._bin_shims(install_root, windows=False)
+    _check_shims(install_root, windows=False)
     assert (install_root / "bin" / "install_server.py").is_file()
 
     target = build_platform_packages.build_linux(zip_one, tmp_path, 1)
     with tarfile.open(target) as handle:
-        names = handle.getnames()
-    assert "operon-1/uninstall.sh" in names
-    assert "operon-1/install.sh" in names
+        for name in ("operon-1/uninstall.sh", "operon-1/install.sh"):
+            assert handle.getmember(name).mode == 0o755
+            content = handle.extractfile(name).read()
+            assert content.startswith(b"#!/bin/sh\n") and b"\r" not in content
+
 
 def test_install_bundles_runtime_and_docs_for_linux_launchers(archives, tmp_path):
     zip_one, _ = archives
     runtime = tmp_path / "runtime"
     (runtime / "bin").mkdir(parents=True)
-    (runtime / "bin" / "python3").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (runtime / "bin" / "python3").write_bytes(b"#!/bin/sh\nexit 0\n")
     (runtime / "bin" / "python3").chmod(0o755)
     (runtime / "lib").mkdir()
     (runtime / "lib" / "marker.txt").write_text("bundled", encoding="utf-8")
     docs = tmp_path / "docs"
     (docs / "user").mkdir(parents=True)
-    (docs / "user" / "TRIAL-GUIDE-1.0.0.md").write_text("guide", encoding="utf-8")
+    (docs / "user" / "marker.txt").write_text("guide", encoding="utf-8")
 
     install_root = tmp_path / "install-bundled"
     report = install_server.install(zip_one, install_root, runtime=runtime, docs=docs)
@@ -411,7 +454,8 @@ def test_install_bundles_runtime_and_docs_for_linux_launchers(archives, tmp_path
     assert report["runtime"] == {"path": str(install_root / "python"), "bundled": True}
     assert (install_root / "python" / "bin" / "python3").is_file()
     assert (install_root / "python" / "lib" / "marker.txt").read_text(encoding="utf-8") == "bundled"
-    assert (install_root / "docs" / "user" / "TRIAL-GUIDE-1.0.0.md").read_text(encoding="utf-8") == "guide"
+    assert (install_root / "docs" / "user" / "marker.txt").read_text(encoding="utf-8") == "guide"
+    install_server._bin_shims(install_root, windows=False)
     operon = (install_root / "bin" / "operon").read_text(encoding="utf-8")
     operon_host = (install_root / "bin" / "operon-host").read_text(encoding="utf-8")
     uninstall = (install_root / "uninstall.sh").read_text(encoding="utf-8")
@@ -428,19 +472,24 @@ def test_linux_tar_embeds_portable_runtime_studio_and_docs(archives, tmp_path):
     zip_one, _ = archives
     runtime = tmp_path / "runtime"
     (runtime / "bin").mkdir(parents=True)
-    (runtime / "bin" / "python3").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (runtime / "bin" / "python3").write_bytes(b"#!/bin/sh\nexit 0\n")
     (runtime / "bin" / "python3").chmod(0o755)
     (runtime / "lib").mkdir()
-    (runtime / "lib" / "real.py").write_text("value = 1\n", encoding="utf-8")
+    (runtime / "lib" / "real.py").write_bytes(b"value = 1\n")
     (runtime / "lib" / "alias.py").symlink_to(runtime / "lib" / "real.py")
-    (runtime / "lib" / "outside.py").symlink_to("/etc/hostname")
+    outside = tmp_path / "outside.py"
+    outside.write_bytes(b"outside")
+    (runtime / "lib" / "outside.py").symlink_to(outside)
+    (runtime / "lib" / "binary.dat").write_bytes(b"\x00\xff\r\n")
+    (runtime / "bin" / "marker.txt").write_bytes(b"not an executable")
+    (runtime / "bin" / "python").symlink_to("python3")
     (runtime / "lib" / "__pycache__").mkdir()
     (runtime / "lib" / "__pycache__" / "real.cpython-312.pyc").write_bytes(b"cache")
     studio = tmp_path / f"studio-{install_server.PRODUCT}-1.zip"
     studio.write_bytes(b"studio-bundle")
     docs = tmp_path / "docs"
     docs.mkdir()
-    (docs / "TRIAL-GUIDE-1.0.0.md").write_text("guide", encoding="utf-8")
+    (docs / "marker.txt").write_text("guide", encoding="utf-8")
 
     target = build_platform_packages.build_linux(
         zip_one, tmp_path, 1, runtime=runtime, studio=studio, docs=docs
@@ -450,6 +499,8 @@ def test_linux_tar_embeds_portable_runtime_studio_and_docs(archives, tmp_path):
         members = {member.name: member for member in handle.getmembers()}
         install = handle.extractfile("operon-1/install.sh").read().decode("utf-8")
         alias = handle.extractfile("operon-1/python/lib/alias.py").read()
+        assert handle.extractfile("operon-1/python/lib/binary.dat").read() == b"\x00\xff\r\n"
+        assert handle.extractfile("operon-1/python/bin/python3").read() == b"#!/bin/sh\nexit 0\n"
 
     assert "operon-1/python/bin/python3" in names
     assert "operon-1/python/lib/real.py" in names
@@ -457,11 +508,15 @@ def test_linux_tar_embeds_portable_runtime_studio_and_docs(archives, tmp_path):
     assert "operon-1/python/lib/outside.py" not in names
     assert not any("__pycache__" in name for name in names)
     assert f"operon-1/studio-{install_server.PRODUCT}-1.zip" in names
-    assert "operon-1/docs/user/TRIAL-GUIDE-1.0.0.md" in names
+    assert "operon-1/docs/user/marker.txt" in names
     assert alias == b"value = 1\n"
     assert "--studio" in install and "--runtime" in install and "--docs" in install
     assert 'PY="$here/python/bin/python3"' in install
     assert members["operon-1/install.sh"].mode == 0o755
+    for name in ("real.py", "alias.py", "binary.dat"):
+        assert members["operon-1/python/lib/" + name].mode == 0o644
     assert members["operon-1/python/bin/python3"].mode == 0o755
+    assert members["operon-1/python/bin/python"].mode == 0o755
+    assert members["operon-1/python/bin/marker.txt"].mode == 0o644
     assert members["operon-1/python/bin/python3"].mtime == 315532800
     assert members["operon-1/python/bin/python3"].uid == 0

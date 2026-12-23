@@ -257,14 +257,14 @@ def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
             'set "OPERON_PY=%~dp0..\\python\\python.exe"\r\n'
             'if not exist "%OPERON_PY%" set "OPERON_PY=python"\r\n'
             '"%OPERON_PY%" "%~dp0host_entry.py" %*\r\n',
-            encoding="utf-8",
+            encoding="utf-8", newline="",
         )
         (bin_dir / "operon-host.cmd").write_text(
             '@echo off\r\n'
             'set "OPERON_PY=%~dp0..\\python\\python.exe"\r\n'
             'if not exist "%OPERON_PY%" set "OPERON_PY=python"\r\n'
             '"%OPERON_PY%" "%~dp0host_entry.py" host run %*\r\n',
-            encoding="utf-8",
+            encoding="utf-8", newline="",
         )
         for path in (*posix_launchers, uninstall_sh):
             path.unlink(missing_ok=True)
@@ -275,7 +275,7 @@ def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
             'py="$here/../python/bin/python3"\n'
             'if [ -x "$py" ]; then exec "$py" "$here/host_entry.py" "$@"; fi\n'
             'exec python3 "$here/host_entry.py" "$@"\n',
-            encoding="utf-8",
+            encoding="utf-8", newline="",
         )
         (bin_dir / "operon-host").write_text(
             '#!/bin/sh\n'
@@ -283,7 +283,7 @@ def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
             'py="$here/../python/bin/python3"\n'
             'if [ -x "$py" ]; then exec "$py" "$here/host_entry.py" host run "$@"; fi\n'
             'exec python3 "$here/host_entry.py" host run "$@"\n',
-            encoding="utf-8",
+            encoding="utf-8", newline="",
         )
         for path in posix_launchers:
             try:
@@ -297,7 +297,7 @@ def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
             'py="$here/python/bin/python3"\n'
             'if [ ! -x "$py" ]; then py=python3; fi\n'
             'exec "$py" "$here/bin/install_server.py" uninstall --install-root "$here" "$@"\n',
-            encoding="utf-8",
+            encoding="utf-8", newline="",
         )
         try:
             os.chmod(uninstall_sh, 0o755)
