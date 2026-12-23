@@ -194,7 +194,7 @@ def test_remote_management_methods_are_denied_at_the_transport(tmp_path):
     assert capsule_build.load_capsule(data, capsule_ids["owner"])["capsule_id"] == capsule_ids["owner"]
 
 
-def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
+def test_root_targets_saved_ssh_and_https_links_cannot_receive_runs(tmp_path):
     root, accounts, capsule_ids = _seed(tmp_path)
     _login(root, "analyst80", "analyst-pass-1")
     app = root_cli.RootApp(
@@ -241,7 +241,8 @@ def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
     payload = json.loads(app.stdout.getvalue())
     rows = {row["target"]: row for row in payload["targets"] if not row.get("local")}
     remote = rows["lima80"]
-    assert remote["ok"] is True
+    assert remote["ok"] is remote["selectable"] is False
+    assert remote["identity_verified"] is remote["transport_supported"] is True
     assert remote["logged_in"] is True
     assert remote["account"] == "analyst80"
     assert remote["admin"] is False
@@ -249,7 +250,7 @@ def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
     assert remote["channel"] == "ssh"
     assert remote["state"] == "saved" and remote["next_action"] == "remote.check"
     assert "private" not in app.stdout.getvalue() and "stored-remote-login" not in app.stdout.getvalue()
-    # The saved sign-in is a run target, never a lease to read target state.
+    # A saved sign-in permits a check, never a transfer or inventory read.
     for key in ("libraries", "slots", "capsules", "compute_nodes"):
         assert key not in remote
 

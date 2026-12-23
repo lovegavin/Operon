@@ -29,10 +29,8 @@ here.
 
 Channels:
 
-* ``ssh`` - spawns ``ssh -o BatchMode=yes -o ConnectTimeout=15 [-i IDENTITY]
-  [USER@]HOST -- operon __remote-exec``.  Authentication is the user's existing
-  SSH key; ``password`` is accepted for callers that pass one but is **never**
-  stored or used (there is no password transport in this release).
+* ``ssh`` - uses the user's SSH key to reach the workspace for identity,
+  sign-in and access checks. Work submission stays disabled.
 * ``loopback`` - test/embedded transport that runs ``exec`` as a local
   command; the command must run ``operon __remote-exec``.
 * ``https`` - a browser link to a separate workspace, not a transport for
@@ -62,6 +60,8 @@ from .paths import data_dir, secrets_dir
 SCHEMA = "operon-root-remotes/1"
 CHANNELS = ("ssh", "loopback", "https", "vpn")
 TRANSPORTS = ("ssh", "loopback")
+# Caller-supplied fields only. compute.access uses the actor's stored session.
+_SSH_PARAMS = {"root.info": set(), "auth.login": {"account", "password"}, "compute.access": set()}
 DEFAULT_TARGET = "127.0.0.1:8443"
 CONNECT_TIMEOUT = 15
 EXEC_TIMEOUT = 120
@@ -273,7 +273,7 @@ def public_profile(profile, *, can_connect):
                   for name, saved in (profile.get("accounts") or {}).items()},
         display_target=_display_target(profile), transport_supported=supported,
         identity_verified=verified, state=state, next_action=action,
-        logged_in=state == "saved", selectable=state == "saved",
+        logged_in=state == "saved", selectable=state == "saved" and row["channel"] == "loopback",
     )
     return row
 
@@ -652,6 +652,17 @@ class RemoteAdapter:
                               "No delegation or credentials sent.")
         raise RemoteError("remote_unsupported_channel", "This channel has no RPC transport. Profile not contacted.")
 
+    def require_run_transport(self, profile):
+        """Reject unsupported work transfers locally, before even probing the peer."""
+        profile = self.require_transport(profile)
+        if profile["channel"] != "loopback":
+            raise RemoteError(
+                "remote_method_forbidden",
+                "SSH supports workspace identity, sign-in and access checks only. No work sent.",
+                exit_code=EXIT_AUTH,
+            )
+        return profile
+
     def login(self, name, password, username=None):
         """Sign one peer account in and remember its session for later use."""
 
@@ -832,11 +843,17 @@ class RemoteAdapter:
                 "invalid_method", "method must be a non-empty string", exit_code=EXIT_USAGE
             )
         params = dict(params or {})
+        if method not in _SSH_PARAMS:
+            self.require_run_transport(profile)
+        elif profile["channel"] == "ssh" and (
+            params.keys() != _SSH_PARAMS[method] or not all(isinstance(v, str) for v in params.values())
+        ):
+            raise RemoteError("invalid_request", "Unexpected SSH workspace parameters", exit_code=EXIT_USAGE)
         token = str(profile.get("session_token") or "")
         if token and method not in ("auth.login", "root.info"):
             params.setdefault("remote_session", token)
         correlation = os.environ.get("OPERON_COMMAND_TASK_ID", "").strip()
-        if correlation and method not in ("root.info", "compute.access"):
+        if correlation and profile["channel"] == "loopback" and method not in ("root.info", "compute.access"):
             params.setdefault("_client_task_id", correlation)
         request = json.dumps(
             {"method": method, "params": params},
@@ -991,14 +1008,16 @@ class RemoteAdapter:
             )
         return {"root_id": root_id, "version": str(info.get("version") or "")}
 
-    def _verify_destination(self, profile, *, for_run=False):
+    def _verify_destination(self, profile, *, require_login=False, for_run=False):
         self.require_transport(profile)
         row = public_profile(profile, can_connect=False)
         if not row["identity_verified"]:
             raise RemoteError("remote_unverified", "ask an administrator to verify this target", exit_code=EXIT_STATE)
-        if for_run and not row["selectable"]:
+        if (require_login or for_run) and not row["logged_in"]:
             code = "remote_session_expired" if row["state"] == "expired" else "remote_login_required"
             raise RemoteError(code, "sign in to this target with remote.login", exit_code=EXIT_AUTH)
+        if for_run:
+            self.require_run_transport(profile)
         # Validate the stored pin before sending a password or a local capsule.
         self.probe(profile)
 
@@ -1018,7 +1037,7 @@ class RemoteAdapter:
         if expected_root_id is not None or expected_account is not None:
             self._confirm_destination(profile, expected_root_id, expected_account)
         try:
-            self._verify_destination(profile, for_run=True)
+            self._verify_destination(profile, require_login=True)
             reply = self.execute(profile, "compute.access")
         except RemoteError as error:
             # Never forward a peer's free-form errors or echoed request.

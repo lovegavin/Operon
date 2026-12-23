@@ -875,10 +875,15 @@ function localRootRow() {
   return state.rootTargets.find((row) => row.local === true) || null;
 }
 
+function canReviewAt(row) {
+  return !row.local && (row.channel === "ssh" || row.channel === "loopback") &&
+    row.identity_verified === true && row.state === "saved" && row.logged_in === true;
+}
+
 function canRunAt(row) {
-  if (row.selectable !== true || row.channel === "https") return false;
-  if (row.local) return row.state === "local";
-  return row.identity_verified === true && row.state === "saved" && row.logged_in === true;
+  if (row.selectable !== true) return false;
+  if (row.local === true) return row.state === "local";
+  return row.channel === "loopback" && canReviewAt(row);
 }
 
 function selectedRunTarget() {
@@ -4532,7 +4537,7 @@ const analysisPage = (() => {
   function refreshTargets() {
     const select = field("target");
     const previous = select.selectedOptions[0]?.dataset.identity;
-    const rows = state.rootTargets.filter(row => !row.local && row.root_id && row.account && canRunAt(row));
+    const rows = state.rootTargets.filter(row => row.root_id && row.account && canReviewAt(row));
     const hint = state.targetsError ? L("位置加载失败，请刷新", "Locations unavailable. Refresh to retry.")
       : rows.length ? L("选择已登录的远端账户", "Choose a signed-in remote account")
       : L("请先到计算位置登录", "Sign in at Compute locations first");

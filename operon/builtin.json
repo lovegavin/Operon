@@ -3099,7 +3099,7 @@
     {
       "name": "remote.run",
       "kind": "invoke",
-      "description": "Send a local capsule to the selected compute target for execution. Confirm authorization to transfer its inputs first.",
+      "description": "Run a local capsule through a configured loopback profile only. Confirm permission to transfer its inputs first. SSH and HTTPS workspaces cannot accept this command.",
       "args": [
         {
           "name": "name",

@@ -163,6 +163,14 @@ async function verify() {
   await until(() => !$("#page-capsules").hidden && $("#run-capsule option[value=frozen]"), "capsules page");
   const target = $("#run-target"), start = $("#run-capsule-start");
   check(!$("#page-capsules").hidden && !target.value && start.disabled, "explicit choice");
+  check(Array.from(target.options, o => o.value).join() === ",local", "SSH sign-in cannot receive a run");
+  choose("#run-capsule", "frozen");
+  choose("#run-target", "cluster");
+  start.click();
+  check(!target.value && start.disabled && !tasks.length && !confirmations.length, "no SSH submission or fallback");
+  peer.channel = "loopback";
+  $("#refresh-runs").click();
+  await until(() => target.options.length === 3, "local loopback authorized for the fixture");
   check(Array.from(target.options, o => o.value).join() === ",local,cluster", "unavailable target");
   choose("#run-capsule", "frozen");
   choose("#run-target", "cluster");
