@@ -91,11 +91,8 @@ def login(root, password, user="admin"):
 def loopback_exec(server_root):
     """A local command that serves one ``__remote-exec`` call for ``server_root``."""
 
-    return "env PYTHONPATH=%s %s -m operon.root_cli --root %s __remote-exec" % (
-        shlex.quote(REPO),
-        shlex.quote(sys.executable),
-        shlex.quote(str(server_root)),
-    )
+    return shlex.join([sys.executable, "-B", "-m", "operon.root_cli", "--root", str(server_root),
+                       "__remote-exec"])
 
 
 def adapter_for(root):
@@ -1057,6 +1054,45 @@ def test_unknown_or_stale_sign_in_does_not_send_a_capsule(tmp_path, monkeypatch,
     profile["root_id"] = ""
     assert public_profile(profile, can_connect=False)["next_action"] is None
     assert public_profile(profile, can_connect=True)["next_action"] == "remote.connect"
+
+
+def test_ssh_saved_sign_in_never_starts_a_job_or_transfers_work(tmp_path, monkeypatch):
+    from operon.root_remote import public_profile
+
+    adapter = adapter_for(tmp_path)
+    profile = dict(name="lab", channel="ssh", ssh_host="worker", root_id="pinned",
+                   last_connected="2026-01-01T00:00:00Z", account="alice", session_token="private",
+                   session_expires_at="2099-01-01T00:00:00Z")
+    monkeypatch.setattr(adapter, "get", lambda name: profile)
+    monkeypatch.setattr(adapter, "_command", lambda *_: pytest.fail("attempted SSH contact"))
+    monkeypatch.setenv("OPERON_COMMAND_TASK_ID", "local-only")
+    row = public_profile(profile, can_connect=False)
+    assert row["logged_in"] and row["identity_verified"] and row["state"] == "saved"
+    assert not row["selectable"] and row["next_action"] == "remote.check"
+    with pytest.raises(RemoteError) as denied:
+        adapter.require_run_transport("lab")
+    assert denied.value.code == "remote_method_forbidden"
+    params = {"capsule_document": {"private": True}}
+    with pytest.raises(RemoteError) as denied:
+        adapter.execute_named("lab", "run.start", params, expected_root_id="pinned", expected_account="alice")
+    assert denied.value.code == "remote_method_forbidden"
+    for method in ("run.start", "capsule.build", "capsule.document", "mailbox.put", "task.progress",
+                   "root.inventory", "asset.deploy_plan", "analysis.run", "unknown"):
+        for call in (adapter.execute, adapter.execute_named):
+            with pytest.raises(RemoteError) as denied:
+                call("lab", method, params)
+            assert denied.value.code == "remote_method_forbidden"
+            assert denied.value.exit_code == root_cli.EXIT_AUTH and "private" not in str(denied.value)
+    for method, params in (
+        ("root.info", {"plan": "private"}),
+        ("compute.access", {"remote_session": "private"}),
+        ("compute.access", {"capsule_document": {"private": True}}),
+        ("auth.login", {"account": "alice", "password": "local", "plan": "private"}),
+        ("auth.login", {"account": "alice", "password": {"private": True}}),
+    ):
+        with pytest.raises(RemoteError) as denied:
+            adapter.execute("lab", method, params)
+        assert denied.value.code == "invalid_request" and "private" not in str(denied.value)
 
 
 def test_changed_peer_gets_no_credentials_or_capsule(tmp_path, monkeypatch):
