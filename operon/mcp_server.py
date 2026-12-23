@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import contextlib
 import io
 import math
 import json
@@ -667,13 +666,8 @@ def _run_cli(
     argv = ["--root", str(root), "--json", "--token", token, *words, *tail]
     out, err = io.StringIO(), io.StringIO()
     try:
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            if stdin_text is None:
-                exit_code = root_cli.main(argv)
-            else:
-                # Pass an ephemeral text stream; never persist credentials in
-                # argv, audit rows, or the caller-visible result.
-                exit_code = root_cli.main(argv, stdin=io.StringIO(stdin_text))
+        stream_in = io.StringIO(stdin_text) if stdin_text is not None else None
+        exit_code = root_cli.main(argv, stdin=stream_in, stdout=out, stderr=err)
     except SystemExit as exc:  # argparse in the CLI can still call sys.exit
         exit_code = exc.code if isinstance(exc.code, int) else 1
     except Exception as exc:  # keep the transport alive; report the failure

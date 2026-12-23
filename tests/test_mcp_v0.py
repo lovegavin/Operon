@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -256,9 +255,9 @@ def test_self_named_module_command_keeps_its_verb(tmp_path, monkeypatch):
     root, _accounts, key = _root(tmp_path)
     seen = []
 
-    def fake_main(argv):
+    def fake_main(argv, *, stdin, stdout, stderr):
         seen.append(list(argv))
-        print(json.dumps({"schema": "execute/1", "ok": True, "exit_code": 0, "result": {}}))
+        print(json.dumps({"schema": "execute/1", "ok": True, "exit_code": 0, "result": {}}), file=stdout)
         return 0
 
     monkeypatch.setattr(root_cli, "main", fake_main)
@@ -475,16 +474,16 @@ def test_admin_auto_ticket_is_redacted_before_cli_output_is_clipped(
     issued = _capture_elevated_issue(monkeypatch)
     boundary = mcp_server.MAX_RESULT_BYTES - 8
 
-    def echo_ticket_across_clip_boundary(argv, stdin=None):
+    def echo_ticket_across_clip_boundary(argv, *, stdin, stdout, stderr):
         ticket = argv[argv.index("--ticket") + 1]
         text = "x" * boundary + ticket + "tail"
         if channel == "stdout":
-            print(text, end="")
+            print(text, end="", file=stdout)
         elif channel == "stderr_raw_fallback":
-            print(text, end="", file=sys.stderr)
+            print(text, end="", file=stderr)
         else:
-            print(json.dumps({"ok": True}))
-            print(text, end="", file=sys.stderr)
+            print(json.dumps({"ok": True}), file=stdout)
+            print(text, end="", file=stderr)
         return 0
 
     monkeypatch.setattr(root_cli, "main", echo_ticket_across_clip_boundary)
@@ -512,7 +511,7 @@ def test_admin_auto_ticket_is_redacted_from_cli_exception_text(tmp_path, monkeyp
     root, accounts, key = _root(tmp_path)
     issued = _capture_elevated_issue(monkeypatch)
 
-    def raise_with_ticket(argv, stdin=None):
+    def raise_with_ticket(argv, *, stdin, stdout, stderr):
         ticket = argv[argv.index("--ticket") + 1]
         raise RuntimeError("downstream failed with " + ticket)
 

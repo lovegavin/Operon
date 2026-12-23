@@ -649,36 +649,38 @@ def _print_json(payload, stream=None):
     _write(stream or sys.stdout, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
 
-def _emit_error(error):
+def _emit_error(error, stderr):
     body = {"error": {"code": error.code, "message": error.message}}
     if error.details is not None:
         body["error"]["details"] = error.details
-    _write(sys.stderr, json.dumps(body, indent=2, sort_keys=True) + "\n")
+    _write(stderr, json.dumps(body, indent=2, sort_keys=True) + "\n")
 
 
-def dispatch(root, argv, session=None):
+def dispatch(root, argv, session=None, *, stdout=None, stderr=None):
     """Run one ``operon <module> <command> ...`` invocation.
 
     Prints a JSON summary to stdout (or a JSON error to stderr) and returns the
     process exit code: 0 ok, 2 usage, 3 module/tool not found, 4 invalid plan,
     5 permission.
     """
+    stdout = sys.stdout if stdout is None else stdout
+    stderr = sys.stderr if stderr is None else stderr
     try:
-        return _dispatch(root, list(argv), session)
+        return _dispatch(root, list(argv), session, stdout)
     except ModuleError as error:
-        _emit_error(error)
+        _emit_error(error, stderr)
         return error.exit_code
     except MailboxError as error:
         mapped = _map_mailbox_error(error)
-        _emit_error(mapped)
+        _emit_error(mapped, stderr)
         return mapped.exit_code
 
 
-def _dispatch(root, argv, session):
+def _dispatch(root, argv, session, stdout):
     options, rest = _parse_globals(argv)
     if not rest:
         if options["help"]:
-            return help_manifest(root, None, version=options["module_version"])
+            return help_manifest(root, None, version=options["module_version"], stdout=stdout)
         raise ModuleError(
             "usage_error",
             "usage: operon <module> <command> [--file PLAN.json]",
@@ -686,7 +688,7 @@ def _dispatch(root, argv, session):
         )
     module = rest[0]
     if options["help"] or len(rest) == 1 or rest[1] == "help":
-        return help_manifest(root, module, version=options["module_version"])
+        return help_manifest(root, module, version=options["module_version"], stdout=stdout)
     if rest[1].startswith("-"):
         raise ModuleError(
             "usage_error", "expected a command name, got option %r" % rest[1], EXIT_USAGE
@@ -716,7 +718,7 @@ def _dispatch(root, argv, session):
             channel="cli",
             origin_extra=origin,
         )
-        _print_json(_plan_summary(target_root, manifest, version, command, envelope))
+        _print_json(_plan_summary(target_root, manifest, version, command, envelope), stdout)
         return EXIT_OK
     try:
         envelope, status, receipt = host.submit_and_run(
@@ -733,7 +735,7 @@ def _dispatch(root, argv, session):
     summary = _plan_summary(target_root, manifest, version, command, envelope)
     summary["status"] = status
     summary["receipt"] = _receipt_summary(receipt)
-    _print_json(summary)
+    _print_json(summary, stdout)
     if status != "ok":
         detail = receipt.get("detail") if isinstance(receipt, Mapping) else None
         code = ""
@@ -855,8 +857,9 @@ def help_text(root, module, version=None):
     return "\n".join(lines)
 
 
-def help_manifest(root=None, module=None, version=None):
+def help_manifest(root=None, module=None, version=None, *, stdout=None):
     """Print every module (no ``module``) or the commands of one module."""
+    stdout = sys.stdout if stdout is None else stdout
     if module is None:
         entries = catalog_entries(root)
         lines = ["Operon modules:"]
@@ -867,7 +870,7 @@ def help_manifest(root=None, module=None, version=None):
             )
         lines.append("")
         lines.append("Run 'operon <module> help' for the commands of one module.")
-        _write(sys.stdout, "\n".join(lines) + "\n")
+        _write(stdout, "\n".join(lines) + "\n")
         return EXIT_OK
-    _write(sys.stdout, help_text(root, module, version) + "\n")
+    _write(stdout, help_text(root, module, version) + "\n")
     return EXIT_OK

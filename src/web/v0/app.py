@@ -455,23 +455,8 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         stdin: str | None,
         task_id: str = "",
     ) -> dict[str, Any]:
-        # The bridge is serialized in-process. Scope the correlation variable
-        # around the complete execute() so stdout redirection, adapter calls
-        # and task polling all refer to this worker's own local task.
-        with task_execute_lock:
-            previous = os.environ.get("OPERON_COMMAND_TASK_ID")
-            if task_id:
-                os.environ["OPERON_COMMAND_TASK_ID"] = task_id
-            try:
-                return bridge.execute(
-                    root_path, spec, args, token=token, ticket=ticket, stdin=stdin
-                )
-            finally:
-                if task_id:
-                    if previous is None:
-                        os.environ.pop("OPERON_COMMAND_TASK_ID", None)
-                    else:
-                        os.environ["OPERON_COMMAND_TASK_ID"] = previous
+        with task_execute_lock, command_tasks.task_scope(task_id):
+            return bridge.execute(root_path, spec, args, token=token, ticket=ticket, stdin=stdin)
 
     def _task_ticket_required(spec: Any) -> dict[str, Any]:
         return {

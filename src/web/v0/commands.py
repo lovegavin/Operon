@@ -9,10 +9,8 @@ through :class:`operon.receipts.ReceiptStore` so the API can return their ids.
 
 from __future__ import annotations
 
-import contextlib
 import io
 import json
-import os
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -199,24 +197,6 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
     return argv
 
 
-def _receipt_ids(store: ReceiptStore) -> set[str]:
-    try:
-        return {str(item.get("receipt_id")) for item in store.list()}
-    except Exception:  # pragma: no cover - defensive
-        return set()
-
-
-def _new_receipt(store: ReceiptStore, before: set[str]) -> dict[str, Any] | None:
-    try:
-        fresh = [item for item in store.list() if str(item.get("receipt_id")) not in before]
-    except Exception:  # pragma: no cover - defensive
-        return None
-    if not fresh:
-        return None
-    fresh.sort(key=lambda item: (int(item.get("seq") or 0), str(item.get("created_at") or "")))
-    return fresh[-1]
-
-
 def _parse_error(stderr: str, code: int) -> dict[str, Any] | None:
     candidates = []
     text = stderr.strip()
@@ -315,35 +295,26 @@ def execute(
         cli_argv.append(verb)
     cli_argv.extend(argv)
 
-    store = ReceiptStore(data_dir(root))
-    before = set() if query else _receipt_ids(store)
-    task_id = os.environ.get("OPERON_COMMAND_TASK_ID", "").strip()
     task_data = data_dir(root)
+    store = ReceiptStore(task_data)
+    task_id = command_tasks.current_task_id()
     if task_id:
         out_buffer = _TaskConsole(task_data, task_id, "stdout")
         err_buffer = _TaskConsole(task_data, task_id, "stderr")
     else:
         out_buffer, err_buffer = io.StringIO(), io.StringIO()
-    previous_ticket = os.environ.get("OPERON_TICKET")
     if ticket:
-        os.environ["OPERON_TICKET"] = str(ticket)
+        cli_argv.extend(["--ticket", ticket])
     failure: Exception | None = None
-    try:
-        with contextlib.redirect_stdout(out_buffer), contextlib.redirect_stderr(err_buffer):
-            try:
-                stream_in = io.StringIO(stdin) if stdin is not None else None
-                code = _exit_code(root_cli.main(cli_argv, stdin=stream_in))
-            except SystemExit as exc:  # a command that exits explicitly
-                code = _exit_code(exc.code)
-            except Exception as error:  # pragma: no cover - defensive
-                failure = error
-                code = 1
-    finally:
-        if ticket:
-            if previous_ticket is None:
-                os.environ.pop("OPERON_TICKET", None)
-            else:
-                os.environ["OPERON_TICKET"] = previous_ticket
+    stream_in = io.StringIO(stdin) if stdin is not None else None
+    with store.capture_ids() as receipt_ids:
+        try:
+            code = _exit_code(root_cli.main(cli_argv, stdin=stream_in, stdout=out_buffer, stderr=err_buffer))
+        except SystemExit as exc:  # a command that exits explicitly
+            code = _exit_code(exc.code)
+        except Exception as error:  # pragma: no cover - defensive
+            failure = error
+            code = 1
 
     stdout = out_buffer.getvalue()
     stderr = err_buffer.getvalue()
@@ -385,11 +356,10 @@ def execute(
         detail = result["receipt"].get("detail")
         if isinstance(detail, dict):
             result = detail
-    receipt = None if query else _new_receipt(store, before)
     outcome: dict[str, Any] = {
         "ok": code == 0 and out_error is None,
         "exit_code": int(code),
-        "receipt_id": receipt.get("receipt_id") if receipt else None,
+        "receipt_id": receipt_ids[-1] if receipt_ids and not query else None,
         "result": result,
         "console": {"stdout": stdout, "stderr": stderr},
     }

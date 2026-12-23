@@ -5,13 +5,15 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
 import sys
-from threading import Barrier
+from threading import Barrier, Event
 
 import httpx
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from operon import analysis
+from operon import analysis, mcp_server, root_cli
+from operon.accounts import Accounts
+from operon.receipts import ReceiptStore
 from test_analysis_http_mcp import gateway
 from test_analysis_revisions import _graph
 from test_analysis_stdio_live import SOURCE, live_root
@@ -73,7 +75,7 @@ def test_invalid_create_only_never_becomes_an_unconditional_save(analysts, tmp_p
 
 
 def test_competing_cli_processes_publish_exactly_one_first_revision(live_root):
-    _, base, cli, api = live_root
+    accounts, base, cli, api = live_root
     gate = Barrier(4, timeout=15)
 
     def create(index):
@@ -99,6 +101,58 @@ def test_competing_cli_processes_publish_exactly_one_first_revision(live_root):
     row, = api('list')['graphs']
     assert row['current'] and row['revision'] == winner['revision']
     assert cli('show', revision=row['revision']) == winner
+    store = ReceiptStore(accounts.data_root)
+    rows = json.loads(store.index_path.read_bytes())
+    assert [r['seq'] for r in rows] == list(range(1, len(rows) + 1))
+    saves = [r for r in rows if r['command'] == 'analysis.save']
+    assert len(saves) == 6 and sum(r['state'] == 'succeeded' for r in saves) == 1
+    documents = [store.get(r['receipt_id']) for r in rows]
+    assert all(b['prev_sha256'] == a['sha256'] for a, b in zip(documents, documents[1:]))
+
+
+def test_overlapping_http_and_mcp_keep_output_errors_and_receipts_separate(analysts, tmp_path, monkeypatch):
+    alice, _ = analysts
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    key = accounts.issue_mcp_key('alice', scope='analysis.save')['key']
+    first, second, saved, finished = (Event() for _ in range(4))
+    init, record = root_cli.RootApp.__init__, root_cli.RootApp._record_command_receipt
+
+    def overlap(app, *args, **kwargs):
+        if kwargs.get('token') == alice.token:
+            first.set()
+            assert second.wait(10)
+        else:
+            second.set()
+            assert saved.wait(10)
+        init(app, *args, **kwargs)
+
+    def await_conflict(app, *args, **kwargs):
+        record(app, *args, **kwargs)
+        if app.explicit_token == alice.token:
+            saved.set()
+            assert finished.wait(10)
+
+    # Hold the first command open through the second command's error and receipt.
+    monkeypatch.setattr(root_cli.RootApp, '__init__', overlap)
+    monkeypatch.setattr(root_cli.RootApp, '_record_command_receipt', await_conflict)
+    headers = {'Authorization': 'Bearer ' + alice.token}
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        http = executor.submit(alice.client.post, '/api/execute', headers=headers, json={
+            'command': 'analysis.save', 'args': {'graph': _graph('网页'), 'create_only': True}})
+        try:
+            assert first.wait(10)
+            mcp = mcp_server.dispatch_tool(tmp_path, key, 'analysis.save', {
+                'graph': _graph('智能体'), 'create_only': True})
+        finally:
+            finished.set()
+        body = http.result(timeout=12).raise_for_status().json()
+    assert body['ok'] and body['result']['graph']['name'] == '网页'
+    assert json.loads(body['console']['stdout']) == body['result'] and not body['console']['stderr']
+    assert 'graph' not in mcp and '网页' not in json.dumps(mcp, ensure_ascii=False)
+    _check_conflict(mcp['error'], body['result'])
+    store = ReceiptStore(accounts.data_root)
+    assert store.get(body['receipt_id'])['state'] == 'succeeded'
+    assert sorted(r['state'] for r in store.list('analysis')) == ['failed', 'succeeded']
 
 
 @native_client

@@ -1,5 +1,8 @@
 """Focused tests for durable, executor-observed task timelines."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 from operon import command_tasks
 
 
@@ -7,6 +10,28 @@ def _task(tmp_path):
     return command_tasks.create(
         tmp_path, command="run run --capsule cap1", kind="run", account="alice"
     )
+
+
+def test_polling_task_and_receipt_during_progress_keeps_one_visible_record(tmp_path):
+    task_id = _task(tmp_path)["task_id"]
+    command_tasks.update(tmp_path, task_id, receipt_id="receipt", state="running")
+    gate = Barrier(2, timeout=10)
+
+    def update():
+        gate.wait()
+        for index in range(100):
+            assert command_tasks.update(tmp_path, task_id, progress=index) is not None
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(update)
+        gate.wait()
+        for _ in range(100):
+            assert command_tasks.read(tmp_path, task_id)["account"] == "alice"
+            listed, = command_tasks.list_tasks(tmp_path, account="alice")
+            assert listed["task_id"] == task_id
+            assert command_tasks.find_by_receipt(tmp_path, "receipt")["task_id"] == task_id
+        pending.result(timeout=15)
+    assert command_tasks.read(tmp_path, task_id)["progress"] == 99
 
 
 def test_progress_events_are_ordered_idempotent_and_durable(tmp_path):

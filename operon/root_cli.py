@@ -302,17 +302,17 @@ def _removed_remote_error(command_id):
     )
 
 
-def _report_bootstrap_error(error, json_output):
+def _report_bootstrap_error(error, json_output, stderr):
     if json_output:
         body = {"code": error.code, "message": str(error)}
         if error.details is not None:
             body["details"] = error.details
-        _write_stream(sys.stderr, _json_text({"error": body}))
+        _write_stream(stderr, _json_text({"error": body}))
     else:
         line = "error: %s" % error.code
         if str(error):
             line += ": " + str(error)
-        _write_stream(sys.stderr, line)
+        _write_stream(stderr, line)
 
 
 def _ensure_private_dir(path):
@@ -628,8 +628,17 @@ def _serve_arguments(parser):
     parser.add_argument("--public-url", help="HTTPS origin for clients, e.g. https://lab.example.org:8765")
 
 
-def _build_parser():
-    parser = argparse.ArgumentParser(
+def _build_parser(stdout=None, stderr=None):
+    class CommandParser(argparse.ArgumentParser):
+        # Subparsers inherit this class. Route usage and parse errors to the same caller.
+        def _print_message(self, message, file=None):
+            if file is sys.stdout and stdout is not None:
+                file = stdout
+            elif file is sys.stderr and stderr is not None:
+                file = stderr
+            super()._print_message(message, file)
+
+    parser = CommandParser(
         prog="python -m operon.root_cli",
         description="Operon root command line (accounts, mailbox and root state).",
         epilog=COMMAND_TREE,
@@ -3104,13 +3113,13 @@ class RootApp:
             if event.get("event") == "done":
                 print("[fetch] done %s/%s %s %d bytes" % (
                     event.get("fetched"), event.get("total"), event.get("path"), event.get("bytes", 0)),
-                    file=sys.stderr, flush=True)
+                    file=self.stderr, flush=True)
             elif event.get("event") == "failed":
                 print("[fetch] FAILED %s: %s" % (event.get("path"), event.get("error")),
-                      file=sys.stderr, flush=True)
+                      file=self.stderr, flush=True)
             elif event.get("event") == "bytes":
                 print("[fetch] %s %d bytes" % (event.get("path"), event.get("bytes_done", 0)),
-                      file=sys.stderr, flush=True)
+                      file=self.stderr, flush=True)
 
         try:
             result = fetch_library_assets(
@@ -5504,7 +5513,7 @@ def _family_module(family, verb):
     return routes.get(verb) or routes.get("*")
 
 
-def _run_family(root, token, rest, ticket=None, json_output=False):
+def _run_family(root, token, rest, ticket=None, json_output=False, *, stdout=None, stderr=None):
     # Run one module-owned family command (``slot install`` and friends).
     from . import module_cli
 
@@ -5513,6 +5522,7 @@ def _run_family(root, token, rest, ticket=None, json_output=False):
         token=token,
         ticket=ticket,
         json_output=json_output,
+        stdout=stdout, stderr=stderr,
     )
     family = rest[0]
     verb = rest[1] if len(rest) > 1 and not rest[1].startswith("-") else None
@@ -5571,7 +5581,7 @@ def _run_family(root, token, rest, ticket=None, json_output=False):
         return _run_v0_family(app, verb, command_id, rest[2:], started_at)
     try:
         code = module_cli.dispatch(
-            app.root, [module] + rest[1:], session=app.load_session()
+            app.root, [module] + rest[1:], session=app.load_session(), stdout=app.stdout, stderr=app.stderr
         )
     except Exception:
         if not module_recorded_receipt():
@@ -5732,14 +5742,16 @@ def _root_command_names(parser):
     return set()
 
 
-def main(argv=None, stdin=None):
+def main(argv=None, stdin=None, *, stdout=None, stderr=None):
+    stdout = sys.stdout if stdout is None else stdout
+    stderr = sys.stderr if stderr is None else stderr
     if argv is None:
         argv = sys.argv[1:]
     argv = list(argv)
     try:
         root, json_output, token, ticket, rest = _split_globals(argv)
     except CLIError as error:
-        _write_stream(sys.stderr, "error: %s: %s" % (error.code, str(error)))
+        _write_stream(stderr, "error: %s: %s" % (error.code, str(error)))
         return error.exit_code
 
     if (
@@ -5748,18 +5760,18 @@ def main(argv=None, stdin=None):
         and ("remote." + rest[1]) in _REMOVED_REMOTE_COMMANDS
     ):
         error = _removed_remote_error("remote." + rest[1])
-        _report_bootstrap_error(error, json_output)
+        _report_bootstrap_error(error, json_output, stderr)
         return error.exit_code
-    parser = _build_parser()
+    parser = _build_parser(stdout, stderr)
     if not rest:
-        _write_stream(sys.stdout, COMMAND_TREE.rstrip())
+        _write_stream(stdout, COMMAND_TREE.rstrip())
         return EXIT_USAGE
     if rest[0] in ("--version", "-V"):
         from .version import DATA_SCHEMA, PRODUCT, build_int, identity
 
         protocols = identity().get("protocols", {})
         _write_stream(
-            sys.stdout,
+            stdout,
             "Operon %s (build %d, data schema %s, %d protocols)"
             % (PRODUCT, int(build_int()), DATA_SCHEMA, len(protocols)),
         )
@@ -5790,13 +5802,13 @@ def main(argv=None, stdin=None):
         return mcp_server.serve(serve_argv)
     if rest[0] in FAMILY_MODULES:
         try:
-            return _run_family(root, token, rest, ticket=ticket, json_output=json_output)
+            return _run_family(root, token, rest, ticket=ticket, json_output=json_output, stdout=stdout, stderr=stderr)
         except CLIError as error:
-            _write_stream(sys.stderr, "error: %s: %s" % (error.code, str(error)))
+            _write_stream(stderr, "error: %s: %s" % (error.code, str(error)))
             return error.exit_code
     if rest[0] not in _root_command_names(parser):
         _write_stream(
-            sys.stderr,
+            stderr,
             "error: unknown_command: %s is not in the command catalog"
             % rest[0],
         )
@@ -5812,11 +5824,12 @@ def main(argv=None, stdin=None):
             root if root is not None else _default_root(),
             json_output=json_output,
             stdin=stdin,
+            stdout=stdout, stderr=stderr,
             token=token,
             ticket=ticket,
         )
     except (DataSchemaError, CLIError) as error:
-        _write_stream(sys.stderr, "error: %s: %s" % (error.code, str(error)))
+        _write_stream(stderr, "error: %s: %s" % (error.code, str(error)))
         return getattr(error, "exit_code", EXIT_TARGET)
     try:
         return app.run(args)

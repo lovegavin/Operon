@@ -852,7 +852,9 @@ class RemoteAdapter:
         token = str(profile.get("session_token") or "")
         if token and method not in ("auth.login", "root.info"):
             params.setdefault("remote_session", token)
-        correlation = os.environ.get("OPERON_COMMAND_TASK_ID", "").strip()
+        from . import command_tasks
+
+        correlation = command_tasks.current_task_id()
         if correlation and profile["channel"] == "loopback" and method not in ("root.info", "compute.access"):
             params.setdefault("_client_task_id", correlation)
         request = json.dumps(
@@ -902,7 +904,6 @@ class RemoteAdapter:
                                 )
                                 if snapshot is not None:
                                     try:
-                                        from . import command_tasks
                                         from . import operation_log
                                         task_snapshot = snapshot.get("task") or {}
                                         command_tasks.mirror_remote_steps(

@@ -510,7 +510,7 @@ def _graph_save(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     except graph_store.GraphError as error:
         return _graph_failure("save", error)
     path = Path(record["path"])
-    print("graph saved: " + str(path))
+    print("graph saved: " + str(path), file=ctx.get("console"))
     return success(
         "graph",
         "save",
@@ -534,7 +534,7 @@ def _graph_delete(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         record = graph_store.delete_graph(ctx["data"], graph_id.strip())
     except graph_store.GraphError as error:
         return _graph_failure("delete", error)
-    print("graph deleted: " + record["graph_id"])
+    print("graph deleted: " + record["graph_id"], file=ctx.get("console"))
     return success(
         "graph",
         "delete",
@@ -579,7 +579,7 @@ def _graph_show(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     owner = _effective_owner(document.get("created_by"), ctx)
     if not _visible_owner(owner, ctx):
         return failure("graph", "show", "forbidden", "graph belongs to another account", graph_id=graph_id.strip())
-    print("graph " + graph_id.strip() + ": revision " + str(document.get("revision")))
+    print("graph " + graph_id.strip() + ": revision " + str(document.get("revision")), file=ctx.get("console"))
     return success(
         "graph",
         "show",
@@ -901,7 +901,7 @@ def _capsule_build(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     except OSError as error:
         return failure("capsule", "build", "io_error", str(error))
     path = capsule_build.capsule_path(ctx["data"], document["capsule_id"])
-    print("capsule built: " + document["capsule_id"])
+    print("capsule built: " + document["capsule_id"], file=ctx.get("console"))
     return success(
         "capsule",
         "build",
@@ -1225,7 +1225,7 @@ def _run(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         )
     except CapsuleError as error:
         return failure("run", "run", error.code, str(error), capsule_id=capsule_id)
-    print("run prepared: " + run_id + " -> " + receipt_path)
+    print("run prepared: " + run_id + " -> " + receipt_path, file=ctx.get("console"))
     return success(
         "run", "run", capsule_id=capsule_id, run_id=run_id,
         run_status=str(record.get("status") or ""), executed=False,
@@ -1354,7 +1354,7 @@ def _slot_install(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
                 archive.unlink()
             except OSError:
                 pass
-    print("tree installed: " + str(result.get("tree_fp")))
+    print("tree installed: " + str(result.get("tree_fp")), file=ctx.get("console"))
     return success(
         "slot-installer", "install",
         tree_fp=result.get("tree_fp"), version=result.get("version"),
@@ -1394,7 +1394,7 @@ def _slot_uninstall(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         return failure(
             "slot-installer", "uninstall", "io_error", str(error), tree_fp=tree_fp,
         )
-    print("tree forgotten: " + tree_fp)
+    print("tree forgotten: " + tree_fp, file=ctx.get("console"))
     return success(
         "slot-installer", "uninstall", tree_fp=tree_fp, deleted=True,
         version=entry.get("version"),
@@ -1523,7 +1523,7 @@ def _library_install(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict
             "library-installer", "install",
             getattr(error, "code", None) or "library_install_failed", str(error),
         )
-    print("library installed: " + str(result.get("name") or result.get("library")))
+    print("library installed: " + str(result.get("name") or result.get("library")), file=ctx.get("console"))
     return success(
         "library-installer", "install",
         library=result.get("name") or result.get("library"),
@@ -1542,7 +1542,7 @@ def _library_uninstall(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> di
             getattr(error, "code", None) or "library_uninstall_failed", str(error),
             library=name,
         )
-    print("library removed: " + str(result.get("removed") or name))
+    print("library removed: " + str(result.get("removed") or name), file=ctx.get("console"))
     return success(
         "library-installer", "uninstall", library=result.get("removed") or name,
         libraries=result.get("libraries") or [],
@@ -1736,6 +1736,7 @@ def handle(plan: Any, ctx: Mapping[str, Any]) -> dict:
         "root": root,
         "data": data,
         "account": account,
+        "console": ctx.get("console"),
         "role": str(ctx.get("role") or ""),
         "version": str(ctx.get("version") or ""),
     }

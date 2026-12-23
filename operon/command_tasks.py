@@ -16,6 +16,8 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,24 @@ PUBLIC_FIELDS = (
     "error",
     "steps",
 )
+
+
+_current_task = ContextVar("operon_command_task_id", default=None)
+
+
+@contextmanager
+def task_scope(task_id: str):
+    """Keep the task's console and progress callbacks local to its worker."""
+    marker = _current_task.set(task_id)
+    try:
+        yield
+    finally:
+        _current_task.reset(marker)
+
+
+def current_task_id() -> str:
+    task_id = _current_task.get()
+    return os.environ.get("OPERON_COMMAND_TASK_ID", "").strip() if task_id is None else task_id
 
 
 def now() -> str:
@@ -114,7 +134,10 @@ def create(
 def read(data: str | Path, task_id: str) -> dict[str, Any] | None:
     try:
         path = _file(data, task_id)
-        document = json.loads(path.read_text(encoding="utf-8"))
+        # A Windows reader holding the old file open can prevent os.replace.
+        with _LOCK:
+            content = path.read_text(encoding="utf-8")
+        document = json.loads(content)
     except (OSError, ValueError):
         return None
     if not isinstance(document, dict) or document.get("schema") != SCHEMA:
@@ -358,9 +381,7 @@ def progress_event(data: str | Path, task_id: str, event: Any) -> dict[str, Any]
 def progress_from_environment(data: str | Path, event: Any) -> dict[str, Any] | None:
     """Report an executor event for the task executing in this bridge."""
 
-    import os
-
-    task_id = os.environ.get("OPERON_COMMAND_TASK_ID", "").strip()
+    task_id = current_task_id()
     if not task_id or not _ID.match(task_id):
         return None
     return progress_event(data, task_id, event)
@@ -375,15 +396,8 @@ def find_by_receipt(data: str | Path, receipt_id: str) -> dict[str, Any] | None:
     if not directory.is_dir():
         return None
     for path in directory.glob("task1_*.json"):
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if (
-            isinstance(document, dict)
-            and document.get("schema") == SCHEMA
-            and document.get("receipt_id") == receipt_id
-        ):
+        document = read(data, path.stem)
+        if document is not None and document.get("receipt_id") == receipt_id:
             return document
     return None
 
@@ -402,11 +416,8 @@ def list_tasks(
         return []
     items: list[dict[str, Any]] = []
     for path in directory.glob("task1_*.json"):
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(document, dict) or document.get("schema") != SCHEMA:
+        document = read(data, path.stem)
+        if document is None:
             continue
         if account is not None and document.get("account") != account:
             continue

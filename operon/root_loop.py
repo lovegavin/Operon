@@ -184,38 +184,42 @@ class RootLoop:
         rejected, account_id, record = self._authorize(module, version, envelope)
         buffer = io.StringIO()
         result: dict[str, Any]
-        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
-            print("root loop: module=" + module + " version=" + version + " plan=" + plan_id)
-            print("root: " + str(self.root))
-            if record is not None:
-                print(
-                    "account: " + account_id
-                    + " role=" + str(record.get("role") or "")
+
+        def log(line):
+            print(line, file=buffer)
+
+        log("root loop: module=" + module + " version=" + version + " plan=" + plan_id)
+        log("root: " + str(self.root))
+        if record is not None:
+            log(
+                "account: " + account_id
+                + " role=" + str(record.get("role") or "")
+            )
+        if rejected is not None:
+            result = rejected
+            log("rejected: " + str(rejected.get("message") or rejected.get("code")))
+        else:
+            try:
+                result = handle(
+                    envelope,
+                    {
+                        "root": str(self.root),
+                        "console": buffer,
+                        "data": str(self.data),
+                        "account": account_id,
+                        "role": str(record.get("role") or ""),
+                        "module": module,
+                        "version": version,
+                        "plan_type": str(envelope.get("plan_type") or ""),
+                    },
                 )
-            if rejected is not None:
-                result = rejected
-                print("rejected: " + str(rejected.get("message") or rejected.get("code")))
-            else:
-                try:
-                    result = handle(
-                        envelope,
-                        {
-                            "root": str(self.root),
-                            "data": str(self.data),
-                            "account": account_id,
-                            "role": str(record.get("role") or ""),
-                            "module": module,
-                            "version": version,
-                            "plan_type": str(envelope.get("plan_type") or ""),
-                        },
-                    )
-                except BaseException as error:  # noqa: BLE001 - loop must survive
-                    traceback.print_exc()
-                    result = failure(
-                        module, _plan_kind(envelope), "handler_crashed",
-                        "handler raised " + type(error).__name__ + ": " + str(error),
-                    )
-                print("result: " + str(result.get("status")))
+            except BaseException as error:  # noqa: BLE001 - loop must survive
+                traceback.print_exc(file=buffer)
+                result = failure(
+                    module, _plan_kind(envelope), "handler_crashed",
+                    "handler raised " + type(error).__name__ + ": " + str(error),
+                )
+            log("result: " + str(result.get("status")))
         console_path, console_sha256 = self._write_console(
             account_id, module, version, plan_id, buffer.getvalue()
         )

@@ -16,9 +16,10 @@ import hashlib
 import json
 import os
 import re
-import threading
 import time
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -159,6 +160,9 @@ def _normalise_executor(executor):
     return document
 
 
+_capture = ContextVar("operon_receipt_capture", default=None)
+
+
 class ReceiptStore:
     """One root's receipt chain."""
 
@@ -166,8 +170,33 @@ class ReceiptStore:
         self.data_root = Path(data_root)
         self.root = self.data_root / "receipts"
         self.index_path = self.root / "index.json"
-        self._lock = threading.RLock()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    @contextmanager
+    def capture_ids(self):
+        """Collect only receipt IDs published by this invocation in this root."""
+        ids = []
+        marker = _capture.set((self.root, ids))
+        try:
+            yield ids
+        finally:
+            _capture.reset(marker)
+
+    @contextmanager
+    def _append_lock(self):
+        # Separate CLI processes and gateway calls open independent ReceiptStores.
+        self._ensure_dir(self.root)
+        with (self.root / "index.lock").open("a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
 
     # -- writing ------------------------------------------------------
 
@@ -256,7 +285,7 @@ class ReceiptStore:
                 )
             document.update(copy.deepcopy(extra))
 
-        with self._lock:
+        with self._append_lock():
             entries = self._read_index()
             if seq is None:
                 seq = self._next_seq(entries)
@@ -281,6 +310,9 @@ class ReceiptStore:
             entries = [item for item in entries if item.get("receipt_id") != receipt_id]
             entries.append(row)
             self._write_json(self.index_path, entries)
+        capture = _capture.get()
+        if capture is not None and capture[0] == self.root:
+            capture[1].append(receipt_id)
         return copy.deepcopy(document)
 
     def _next_seq(self, entries):

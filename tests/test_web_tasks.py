@@ -106,6 +106,36 @@ def test_task_submit_returns_immediately_and_keeps_result(tmp_path, monkeypatch)
     assert hidden.json()["error"]["code"] == "task_unknown"
 
 
+def test_command_progress_is_bound_to_the_task_worker(tmp_path, monkeypatch):
+    from operon import command_tasks
+
+    monkeypatch.delenv("OPERON_COMMAND_TASK_ID", raising=False)
+    first, _ = _client_and_accounts(tmp_path)
+    owner = _headers(first, "owner", "owner-pass-1")
+    entered = threading.Event()
+    release = threading.Event()
+    worker_event = {"phase": "build_phase", "key": "owner-step", "label": "Owner step"}
+
+    def execute(root, spec, args, **options):
+        command_tasks.progress_from_environment(root / "data", worker_event)
+        entered.set()
+        assert release.wait(10)
+        return {"ok": True, "exit_code": 0, "result": {}, "console": {}}
+
+    monkeypatch.setattr(bridge, "execute", execute)
+    task = first.post("/api/tasks", headers=owner, json={
+        "command": "capsule.build", "args": {"graph": "g1"}}).raise_for_status().json()["task"]
+    try:
+        assert entered.wait(10)
+        other = {"phase": "build_phase", "key": "unrelated", "label": "Unrelated step"}
+        assert command_tasks.progress_from_environment(tmp_path / "data", other) is None
+    finally:
+        release.set()
+    final = _wait(first, owner, task["task_id"])
+    assert final["state"] == "succeeded"
+    assert {s["key"] for s in final["steps"] if s["key"].startswith("build:")} == {"build:owner-step"}
+
+
 def test_task_ticket_required_does_not_create_record(tmp_path):
     client, _ = _client_and_accounts(tmp_path)
     owner = _headers(client, "owner", "owner-pass-1")
