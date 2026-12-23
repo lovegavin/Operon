@@ -258,7 +258,12 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
             bundle.extractall(clean, filter="data")
     directory = clean / "Operon"
     record_property("install_seconds", round(time.monotonic() - started, 2))
-    assert not (directory / "workspace").exists()
+    workspace = directory / "workspace"
+    if os.name == "nt":
+        assert not workspace.exists()
+    else:
+        assert sorted(p.relative_to(workspace).as_posix() for p in workspace.rglob("*")) == ["bin", "bin/operon"]
+        assert os.access(workspace / "bin/operon", os.X_OK)
     assert not list(directory.rglob("m49-regions.csv"))
     assert not list(directory.rglob("operon_studio-*.dist-info/direct_url.json"))
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"):
@@ -286,6 +291,17 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
     check_installed_gateway([operon], env, tmp_path, stage, directory / "workspace", record_property,
                             lambda: manage("install", library), lambda: manage("remove"))
     assert (directory / "workspace/data").is_dir()
+    if os.name != "nt":
+        from operon.root_remote import _ssh_remote_command
+        from operon.root_state import root_fingerprint
+        import shlex
+
+        # Use the unmodified command the SSH client will send to the login shell.
+        request = json.dumps({"method": "root.info", "params": {}}).encode()
+        command = _ssh_remote_command({"remote_root": str(workspace)})
+        peer = subprocess.run(shlex.split(command), cwd=tmp_path, env={**env, "PATH": os.environ["PATH"]},
+                              input=request, capture_output=True, timeout=30, check=True)
+        assert json.loads(peer.stdout)["result"]["root_id"] == root_fingerprint(workspace)
     assert not (home / ".operon").exists()
 
     def analysis_cli(*args):

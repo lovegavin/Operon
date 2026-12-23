@@ -99,6 +99,18 @@ assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
         launcher(directory, "operon", "-m operon.entry")
         launcher(directory, "studio", "-m operon.entry host serve --open")
         launcher(directory, "tables", '"%~dp0tables.py"' if windows else '"$here/tables.py"')
+        if not windows:
+            # RemoteAdapter invokes <remote-root>/bin/operon with --root.
+            # Keep it relocatable and use the same runtime as the local CLI.
+            remote = directory / "workspace/bin/operon"
+            remote.parent.mkdir(parents=True)
+            remote.write_text(
+                '#!/bin/sh\nset -eu\n'
+                'here="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"\n'
+                'exec "$here/operon" "$@"\n',
+                encoding="ascii",
+            )
+            remote.chmod(0o755)
         temp_archive = Path(tmp) / archive.name
         if windows:
             with zipfile.ZipFile(temp_archive, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
