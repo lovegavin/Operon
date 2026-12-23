@@ -20,7 +20,7 @@ import uuid
 
 from .protocol import Decoder, transmit
 from operon.engine.control import ControlLoop, limits_from_environment
-from operon.documents import CommandError
+from operon.documents import CommandError, capsule_required
 from .plan_service import METHODS as PLAN_METHODS, RemotePlans
 
 
@@ -819,23 +819,15 @@ class RemoteService:
         if method != 'transport_release':
             self._purge_transport_leases()
         if method == 'canvas.capabilities':
-            return {'version': 1, 'prepare': True, 'results': True, 'resumable_transfer': True}
+            return {'prepare': False, 'results': True, 'resumable_transfer': True}
+        if method in ('canvas.prepare', 'canvas.execute', 'canvas.cancel'):
+            raise capsule_required()
         if method.startswith('canvas.'):
-            from operon.canvas_api import PrepareCanvas, ExecuteCanvas
             service = self.application.canvas_plans
-            if method == 'canvas.prepare':
-                value = PrepareCanvas.model_validate(params)
-                return service.start(value.graph, value.request_id)
             if method == 'canvas.status':
                 return service.status(params['request_id'])
-            if method == 'canvas.cancel':
-                return service.cancel(params['request_id'])
             if method == 'canvas.outcome':
                 return service.outcome(params['request_id'])
-            if method == 'canvas.execute':
-                value = ExecuteCanvas.model_validate(params)
-                return service.execute(value.preparation_id, action=value.action,
-                                       request_id=value.request_id, output=value.output)
             raise ValueError('Unknown canvas operation')
         if method == 'plan.read':
             operation = params['operation']

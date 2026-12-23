@@ -24,6 +24,12 @@ class CommandError(ValueError):
         self.code, self.status, self.details = code, status, details
 
 
+def capsule_required():
+    return CommandError("capsule_required",
+                        "Save a revision with analysis.save, freeze it with analysis.build, then use analysis.run.",
+                        410)
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 

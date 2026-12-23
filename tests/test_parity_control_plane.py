@@ -1,108 +1,77 @@
-"""Parity coverage for the MCP tool surface and the CLI verb surface.
-
-Every interactive control has to reach the same shared service through HTTP, MCP
-and the CLI. These tests pin one adapter action to the exact HTTP route it must
-forward to, so a control that exists in the UI but is missing (or misrouted) in
-an adapter fails here instead of only during manual verification.
-"""
+"""Historical CLI reads and rejection of former MCP operations by the current service."""
 import asyncio
+import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from mcp.shared.memory import create_connected_server_and_client_session
 
-from operon import cli
-from operon.mcp_server import create_server
+from operon import cli, mcp_server
+from operon.accounts import Accounts
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# tool name -> (arguments, expected (path,) or (path, payload) forwarded by the client)
-MCP_FORWARDS = {
-    'operon_capabilities': ({}, ('/v1/capabilities',)),
-    'operon_browse': ({'path': '/'}, ('/browse', {'path': '/', 'show_files': True})),
-    'operon_service_status': ({}, ('/v1/service',)),
-    'operon_service_stop': ({}, ('/v1/service/stop', {})),
-    'operon_engine_status': ({}, ('/v1/engine',)),
-    'operon_engine_events': ({'after': 7, 'limit': 5}, ('/v1/engine/events?after=7&limit=5',)),
-    'operon_environment_status': ({}, ('/v1/environment',)),
-    'operon_resource_limits': ({}, ('/v1/resources',)),
-    'operon_job_parameters': ({'job_id': 'a b'}, ('/v1/jobs/a%20b/parameters',)),
-    'operon_viewers': ({'refresh': True}, ('/v1/viewers?refresh=true',)),
-    'operon_viewer_configure': ({'viewer': 'igv'},
-                                ('/v1/viewers/igv/configure', {'executable': None})),
-    'operon_viewer_default': ({'extension': '.bam'},
-                              ('/v1/viewers/default', {'extension': '.bam', 'viewer': None})),
-    'operon_viewer_prepare': ({'job_id': 'j', 'artifact_id': 'a', 'role': 'data'},
-                              ('/v1/jobs/j/artifacts/a/prepare-viewer', {'role': 'data'})),
-    'operon_storage_roots': ({}, ('/v1/storage/roots',)),
-    'operon_storage_browse': ({'storage_id': 'tmp'},
-                              ('/v1/storage/browse',
-                               {'storage_id': 'tmp', 'relative_path': '.', 'hidden': False})),
-    'operon_storage_stat': ({'storage_id': 'tmp', 'path': 'a.txt'},
-                            ('/v1/storage/stat',
-                             {'storage_id': 'tmp', 'relative_path': 'a.txt'})),
-    'operon_storage_preview': ({'storage_id': 'tmp', 'path': 'a.txt', 'byte_limit': 16},
-                               ('/v1/storage/preview',
-                                {'storage_id': 'tmp', 'relative_path': 'a.txt',
-                                 'byte_limit': 16})),
-    'operon_storage_close': ({}, ('/v1/storage/browse/close', {})),
-    'operon_storage_status': ({}, ('/v1/storage/status',)),
-    'operon_plugins': ({}, ('/plugins',)),
-    'operon_remote_save': ({'profile': {'id': 'x'}}, ('/v1/remotes', {'id': 'x'})),
-    'operon_remote_connect': ({'profile_id': 'x', 'password': 'p'},
-                              ('/v1/remotes/x/connect', {'password': 'p'})),
-    'operon_remote_trust': ({'profile_id': 'x', 'fingerprint': 'f'},
-                            ('/v1/remotes/x/trust', {'fingerprint': 'f'})),
-    'operon_remote_library_plan': ({'profile_id': 'x'}, ('/remote/x/library/plan',)),
-    'operon_remote_library_status': ({'profile_id': 'x'}, ('/remote/x/library/status',)),
-    'operon_remote_library_sync': ({'profile_id': 'x'}, ('/remote/x/library/sync', {})),
-    'operon_environment_dependency_install':
-        ({'name': 'web', 'kind': 'pip', 'requirement': 'numpy', 'profile_id': 'box'},
-         ('/remote/box/environments/web/dependencies/download',
-          {'kind': 'pip', 'name': 'numpy'})),
-    'operon_resource_download':
-        ({'name': 'genome', 'root': '/data', 'profile_id': 'box'},
-         ('/remote/box/resources/genome/download',
-          {'overwrite': False, 'root': '/data'})),
-    'operon_canvas_prepare': ({'graph': {'nodes': []}, 'request_id': 'r'},
-                              ('/v1/canvas-plans/prepare',
-                               {'graph': {'nodes': []}, 'request_id': 'r'})),
-    'operon_canvas_status': ({'request_id': 'r'}, ('/v1/canvas-plans/status?request_id=r',)),
-    'operon_canvas_cancel': ({'request_id': 'r'},
-                             ('/v1/canvas-plans/cancel', {'request_id': 'r'})),
-    'operon_canvas_execute': ({'preparation_id': 'p', 'request_id': 'r', 'action': 'run'},
-                              ('/v1/canvas-plans/execute',
-                               {'preparation_id': 'p', 'request_id': 'r',
-                                'action': 'run', 'output': None})),
-    'operon_canvas_history': ({}, ('/v1/canvas-plans/history',)),
-    'operon_canvas_outcome': ({'request_id': 'r'},
-                              ('/v1/canvas-plans/outcome?request_id=r',)),
-}
+RETIRED = (
+    "operon_capabilities",
+    "operon_browse",
+    "operon_service_status",
+    "operon_service_stop",
+    "operon_engine_status",
+    "operon_engine_events",
+    "operon_environment_status",
+    "operon_resource_limits",
+    "operon_job_parameters",
+    "operon_viewers",
+    "operon_viewer_configure",
+    "operon_viewer_default",
+    "operon_viewer_prepare",
+    "operon_storage_roots",
+    "operon_storage_browse",
+    "operon_storage_stat",
+    "operon_storage_preview",
+    "operon_storage_close",
+    "operon_storage_status",
+    "operon_plugins",
+    "operon_remote_save",
+    "operon_remote_connect",
+    "operon_remote_trust",
+    "operon_remote_library_plan",
+    "operon_remote_library_status",
+    "operon_remote_library_sync",
+    "operon_environment_dependency_install",
+    "operon_resource_download",
+    "operon_canvas_prepare",
+    "operon_canvas_status",
+    "operon_canvas_cancel",
+    "operon_canvas_execute",
+    "operon_canvas_history",
+    "operon_canvas_outcome",
+    "operon_context",
+    "operon_apply",
+    "operon_submit",
+    "operon_viewer",
+    "operon_plan_compile",
+    "operon_plan_submit",
+    "operon_plan_export",
+)
 
 
-def call(tool, arguments):
-    calls = []
+def test_authenticated_mcp_rejects_historical_tools_and_exposes_capsule_operations(tmp_path):
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    accounts.create("owner", "owner", password="Local-Plan-Test-12345")
+    key = accounts.issue_mcp_key("owner")["key"]
 
-    def request(*args):
-        calls.append(args)
-        return {'ok': True}
+    async def check():
+        async with create_connected_server_and_client_session(mcp_server.build_server(tmp_path, key)) as session:
+            names = {tool.name for tool in (await session.list_tools()).tools}
+            assert {"analysis__save", "analysis__build", "analysis__run", "analysis__export"} <= names
+            assert names.isdisjoint(RETIRED)
+            for name in (*RETIRED, "plan.submit", "canvas.execute", "plan__submit", "canvas__execute"):
+                reply = await session.call_tool(name, {})
+                assert reply.isError
+                assert json.loads(reply.content[0].text)["error"]["code"] == "tool_unknown"
 
-    server = create_server(SimpleNamespace(request=request))
-    asyncio.run(server.call_tool(tool, arguments))
-    assert calls == [MCP_FORWARDS[tool][1]], tool
-
-
-@pytest.mark.parametrize('tool', sorted(MCP_FORWARDS))
-def test_mcp_tool_forwards_to_the_shared_route(tool):
-    call(tool, dict(MCP_FORWARDS[tool][0]))
-
-
-def test_mcp_server_declares_every_parity_tool():
-    server = create_server(SimpleNamespace(request=lambda *args: {}))
-    names = {tool.name for tool in asyncio.run(server.list_tools())}
-    assert set(MCP_FORWARDS) <= names
-    # The pre-existing surface must stay intact.
-    assert {'operon_context', 'operon_apply', 'operon_submit', 'operon_viewer'} <= names
+    asyncio.run(check())
 
 
 class RecordingClient:
@@ -153,10 +122,6 @@ CLI_FORWARDS = {
     ('canvas', 'history'): ('/v1/canvas-plans/history',),
     ('canvas', 'status', 'r'): ('/v1/canvas-plans/status?request_id=r',),
     ('canvas', 'outcome', '--request-id', 'r'): ('/v1/canvas-plans/outcome?request_id=r',),
-    ('canvas', 'cancel', '--request-id', 'r'): ('/v1/canvas-plans/cancel', {'request_id': 'r'}),
-    ('canvas', 'execute', '--preparation-id', 'p', '--request-id', 'r'):
-        ('/v1/canvas-plans/execute',
-         {'preparation_id': 'p', 'request_id': 'r', 'action': 'run', 'output': None}),
 }
 
 
@@ -166,20 +131,17 @@ def test_cli_verb_forwards_to_the_shared_route(monkeypatch, tmp_path, argv):
     assert calls == [CLI_FORWARDS[argv]]
 
 
-def test_cli_canvas_prepare_reads_the_workflow_file(monkeypatch, tmp_path):
-    graph = tmp_path / 'graph.json'
-    graph.write_text('{"nodes": [], "edges": []}', encoding='utf-8')
-    calls, _ = run(monkeypatch, tmp_path,
-                   ['canvas', 'prepare', '--file', str(graph), '--request-id', 'r'])
-    assert calls == [('/v1/canvas-plans/prepare',
-                      {'graph': {'nodes': [], 'edges': []}, 'request_id': 'r'})]
+@pytest.mark.parametrize("action", ["prepare", "execute", "cancel"])
+def test_cli_cannot_send_canvas_writes(action):
+    with pytest.raises(SystemExit) as failure:
+        cli.parser().parse_args(["canvas", action, "--request-id", "r"])
+    assert failure.value.code == 2
 
 
-def test_cli_requests_run_scope_for_executing_canvas_actions(monkeypatch, tmp_path):
-    _, client = run(monkeypatch, tmp_path, ['canvas', 'cancel', '--request-id', 'r'])
-    assert 'run' in client.scopes
-    _, client = run(monkeypatch, tmp_path, ['canvas', 'history'])
-    assert 'run' not in client.scopes
+@pytest.mark.parametrize("command", [["history"], ["status", "id"], ["outcome", "--request-id", "id"]])
+def test_cli_canvas_history_needs_context_only(monkeypatch, tmp_path, command):
+    _, client = run(monkeypatch, tmp_path, ['canvas', *command])
+    assert client.scopes == ['context']
 
 
 def test_cli_parser_accepts_every_parity_verb():
@@ -189,7 +151,7 @@ def test_cli_parser_accepts_every_parity_verb():
                             ('resources', 'limits')):
         assert cli.parser().parse_args([command, action]).action == action
     assert cli.parser().parse_args(['capabilities']).command == 'capabilities'
-    for action in ('prepare', 'status', 'cancel', 'execute', 'history', 'outcome'):
+    for action in ('status', 'history', 'outcome'):
         assert cli.parser().parse_args(['canvas', action]).action == action
 
 

@@ -9,7 +9,10 @@ from test_studio_capsule_history import _login, _snapshot, archive, studio
 
 
 SESSION = "/api/agent/sessions/{session}/run"
-POSTS = ("/api/jobs", "/api/v1/jobs", SESSION)
+READ_SCOPED = ("/api/v1/plans/compile", "/api/v1/plans/binding-options")
+RUN_SCOPED = ("/api/v1/jobs", "/api/v1/plans", "/api/v1/plan-exports",
+              "/api/v1/canvas-plans/prepare", "/api/v1/canvas-plans/execute", "/api/v1/canvas-plans/cancel")
+POSTS = ("/api/jobs", SESSION, *READ_SCOPED, *RUN_SCOPED)
 
 
 def _agent(client, *scopes):
@@ -24,7 +27,11 @@ def test_disabled_job_writes_authenticate_without_parsing_or_dispatch(studio, ar
     def forbidden(*args, **kwargs):
         pytest.fail("attempted to run or freeze a historical document")
 
-    jobs = studio.app.state.application.jobs
+    app = studio.app.state.application
+    for target, name in ((app.plans, "compile"), (app.plans, "submit"), (app.canvas_plans, "start"),
+                         (app.canvas_plans, "execute"), (app.plan_exports, "submit")):
+        monkeypatch.setattr(target, name, forbidden)
+    jobs = app.jobs
     for method in ("launch", "_launch", "submit", "_submit"):
         monkeypatch.setattr(jobs, method, forbidden)
     before = _snapshot(archive)
@@ -35,9 +42,13 @@ def test_disabled_job_writes_authenticate_without_parsing_or_dispatch(studio, ar
     for template in POSTS:
         url = template.format(session="absent")
         assert studio.post(url, content=b"{invalid").status_code in (401, 403)
-        if url == "/api/v1/jobs":
-            assert studio.post(url, headers=read, json={}).status_code == 403
-        headers = scoped if url == "/api/v1/jobs" else bearer
+        headers = bearer
+        if url in RUN_SCOPED:
+            assert studio.post(url, headers=read, content=b"{invalid").status_code == 403
+            headers = scoped
+        if url in READ_SCOPED:
+            assert studio.post(url, headers=scoped, content=b"{invalid").status_code == 403
+            headers = read
         for body in (b"{invalid", b'{"tree_fp":"old","workflow_id":"missing"}', b'{"graph":{}}'):
             response = studio.post(url, headers=headers, content=body)
             assert response.status_code == 410, response.text
@@ -50,9 +61,15 @@ def test_disabled_job_writes_authenticate_without_parsing_or_dispatch(studio, ar
 
 
 def test_no_graph_submission_in_openapi(studio):
-    for route in studio.app.routes:
-        if getattr(route, "path", None) in POSTS and "POST" in route.methods:
-            assert not route.include_in_schema
+    from operon.action_registry import ACTIONS, route_owner, scanned_routes
+
+    hidden = {route.path for route in studio.app.routes if "POST" in getattr(route, "methods", ())
+              and not route.include_in_schema}
+    assert set(POSTS) <= hidden
+    retired = {row["path"] for row in scanned_routes() if row["method"] == "POST" and route_owner(row) == "retired"}
+    assert set(POSTS) <= retired
+    assert not any(action.method == "POST" and set(action.http_paths).intersection(POSTS)
+                   for action in ACTIONS.values())
 
 
 def test_internal_gate_rejects_graphs_without_a_capsule(studio, archive, monkeypatch):

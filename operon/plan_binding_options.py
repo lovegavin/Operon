@@ -44,6 +44,8 @@ def prepare_options(root, request):
             try:
                 binding = store.resolve(requirements[digest])
                 if binding:
+                    # A cached package receipt cannot attest to the current bytes on disk.
+                    binding = store.binding(binding.generation_id, verify='deep')
                     directory, manifest, _ = store._manifest(binding.generation_id)
                     executable = manifest['identity']['builder'].get('executable')
                     if executable and io_path(confined(directory / 'payload', executable)).is_file():
@@ -78,10 +80,9 @@ def prepare_options(root, request):
 
 def mount_binding_options(app, application, bridge):
     from fastapi import Request
-    from .storage.configuration import PROFILE_OWNER
+    from .documents import capsule_required
 
-    @app.post('/api/v1/plans/binding-options')
-    async def binding_options(request: Request, payload: BindingOptionsRequest):
+    @app.post('/api/v1/plans/binding-options', include_in_schema=False)
+    async def binding_options(request: Request):
         bridge.actor(request, 'context')
-        return await application.storage_dispatch.run(
-            lambda: prepare_options(application.service.root, payload), principal=PROFILE_OWNER)
+        raise capsule_required()

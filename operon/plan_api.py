@@ -1,4 +1,4 @@
-"""HTTP adapters for the shared application plan service; execution is explicit."""
+"""HTTP access to historical RunPlan receipts and results."""
 import uuid
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -8,8 +8,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from .contracts.base import ContractError, ContractModel
-from .contracts.plan_operations import PlanCompileRequest, PlanSubmitRequest
-from .contracts.plan_export import PlanExportRequest
+from .documents import capsule_required
 from .plan_service import PlanOperationError
 from .storage import StorageError
 from .storage.configuration import PROFILE_OWNER
@@ -45,8 +44,6 @@ def mount_plans(app, application, bridge):
 
     async def invoke(function, *, lifecycle=False):
         try:
-            # Reuse bounded application offload; scientific ownership stays in
-            # the host pool. Status/cancel have the reserved lifecycle lane.
             return await application.storage_dispatch.run(function, principal=PROFILE_OWNER,
                                                           lifecycle=lifecycle)
         except StorageError as exc:
@@ -57,15 +54,16 @@ def mount_plans(app, application, bridge):
             error.status, error.retry_after = (503, None) if closed else (429, 0.2)
             raise error from exc
 
-    @app.post('/api/v1/plans/compile')
-    async def compile_plan(request: Request, payload: PlanCompileRequest):
+    @app.post('/api/v1/plans/compile', include_in_schema=False)
+    async def compile_plan(request: Request):
         bridge.actor(request, 'context')
-        return await invoke(lambda: application.plans.compile(payload))
+        raise capsule_required()
 
-    @app.post('/api/v1/plans', status_code=202)
-    async def submit_plan(request: Request, payload: PlanSubmitRequest):
+    @app.post('/api/v1/plans', include_in_schema=False)
+    @app.post('/api/v1/plan-exports', include_in_schema=False)
+    async def submit_plan(request: Request):
         bridge.actor(request, 'run')
-        return await invoke(lambda: application.plans.submit(payload))
+        raise capsule_required()
 
     @app.get('/api/v1/plans/{run_id}')
     async def details(run_id: RunId, request: Request):
@@ -149,11 +147,6 @@ def mount_plans(app, application, bridge):
                    'ETag': '"' + item['sha256'] + '"'}
         return StreamingResponse(opened.chunks(), media_type=item['media_type'], headers=headers,
                                  background=BackgroundTask(opened.close))
-
-    @app.post('/api/v1/plan-exports', status_code=202)
-    async def submit_export(request: Request, payload: PlanExportRequest):
-        bridge.actor(request, 'run')
-        return await invoke(lambda: application.plan_exports.submit(payload))
 
     @app.get('/api/v1/plan-exports/lookup')
     async def lookup_export(request: Request, request_id: str):

@@ -2,7 +2,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -118,28 +117,35 @@ def test_daemon_liveness_includes_transfers_leases_and_maintenance():
     assert service.alive() is True
 
 
-def test_canvas_preparation_and_reads_share_server_application(remote, monkeypatch):
+def test_remote_canvas_writes_do_not_replay_or_replace_saved_results(remote, monkeypatch):
+    from operon.contracts.base import sha256_hex
+    from operon.documents import CommandError
+
     service, calls, root = remote
     canvas = service.application.canvas_plans
-    monkeypatch.setattr(canvas, 'prepare', lambda graph, progress: {'plan': {}, 'binding': {}, 'profile_id': None})
-    monkeypatch.setattr(service.application.plans, 'submit', lambda body: {'run_id': 'native', 'state': 'queued'})
     monkeypatch.setattr(service.application.plans, 'details', lambda run: {'run_id': run, 'state': 'complete'})
+    canvas.directory.mkdir()
+    prepared = {'request_id': 'remote-prepare', 'status': 'ready', 'prepared': {'plan': {}, 'binding': {}}}
+    canvas._path('remote-prepare').write_text(json.dumps(prepared))
+    body = {'preparation_id': 'remote-prepare', 'request_id': 'remote-run', 'action': 'run'}
+    accepted = {'body': body, 'status': 'accepted', 'result': {'run_id': 'native', 'state': 'queued'}}
+    path = canvas.directory / ('action-' + sha256_hex('remote-run') + '.json')
+    path.write_text(json.dumps(accepted))
     try:
-        assert service.dispatch('canvas.capabilities', {})['version'] == 1
-        service.dispatch('canvas.prepare', {'request_id': 'remote-prepare', 'graph': graph_payload()})
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            status = service.dispatch('canvas.status', {'request_id': 'remote-prepare'})
-            if status['status'] != 'preparing': break
-            time.sleep(.01)
-        assert status['status'] == 'ready'
-        body = {'preparation_id': 'remote-prepare', 'request_id': 'remote-run', 'action': 'run'}
-        assert service.dispatch('canvas.execute', body)['run_id'] == 'native'
-        assert service.dispatch('canvas.execute', body)['run_id'] == 'native'
+        capabilities = service.dispatch('canvas.capabilities', {})
+        assert not capabilities['prepare'] and capabilities['results']
+        assert service.dispatch('canvas.status', {'request_id': 'remote-prepare'}) == prepared
+        for method, payload in [('canvas.prepare', {'request_id': 'remote-prepare', 'graph': graph_payload()}),
+                                ('canvas.execute', body), ('canvas.cancel', {'request_id': 'remote-prepare'})]:
+            with pytest.raises(CommandError) as error:
+                service.dispatch(method, payload)
+            assert error.value.code == 'capsule_required' and error.value.status == 410
+        assert service.dispatch('canvas.outcome', {'request_id': 'remote-run'}) == {
+            'run_id': 'native', 'state': 'complete'}
         assert service.dispatch('plan.read', {'run_id': 'native', 'operation': 'details'})['state'] == 'complete'
         with pytest.raises(ValueError):
             service.dispatch('plan.read', {'run_id': 'native', 'operation': '__dict__'})
-        assert calls == []  # No fallback into the legacy launcher.
+        assert not calls and canvas.history() == [accepted]
     finally:
         service.close()
 

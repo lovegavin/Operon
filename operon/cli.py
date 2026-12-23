@@ -25,65 +25,6 @@ def read_graph_file(path):
     return value.get('graph', value)
 
 
-def _plan_payload(args, workspace):
-    """Read only explicitly selected plan/workflow files before connecting."""
-    from .contracts.plan_operations import PlanCompileRequest, PlanSubmitRequest
-    from .contracts.workflow import FrozenParameters
-    from .planning.authoring_v2 import parse
-    from .workflow_spec import resolve_resource
-
-    def document(path):
-        with Path(path).open('rb') as stream:
-            data = stream.read(10 * 1024 * 1024 + 1)
-        if len(data) > 10 * 1024 * 1024:
-            raise ValueError('Plan/workflow document exceeds 10 MiB')
-        return parse(data.decode('utf-8-sig'))
-
-    if args.action in ('details', 'cancel', 'events', 'attempts', 'artifacts', 'logs',
-                       'export-status', 'export-lookup', 'export-cancel'):
-        return None
-    path = Path(args.value).expanduser().resolve()
-    value = document(path)
-    if args.action == 'export':
-        from .contracts.plan_export import PlanExportRequest
-        if args.export_request is None:
-            raise ValueError('plan export requires --request with explicit export bindings/manifests')
-        request = document(args.export_request)
-        if 'plan' in request:
-            raise ValueError('Export request file must not duplicate the separately selected plan')
-        if args.request_id:
-            if request.get('request_id', args.request_id) != args.request_id:
-                raise ValueError('Export request IDs disagree')
-            request['request_id'] = args.request_id
-        return PlanExportRequest(plan=value, **request).model_dump(mode='json')
-    if args.action == 'submit':
-        if args.binding is None or not args.request_id:
-            raise ValueError('plan submit requires --binding and a stable --request-id')
-        return PlanSubmitRequest(plan=value, binding=document(args.binding),
-                                 request_id=args.request_id).model_dump(mode='json')
-    authoring = value.get('format') == 'operon.workflow' and value.get('schema_version') == 2
-    payload = {'kind': 'authoring-v2' if authoring else 'graph', 'require_files': args.require_files,
-               'workflow': value if authoring else read_graph_file(path)}
-    if authoring:
-        try:
-            payload['directory'] = path.parent.relative_to(Path(workspace).resolve()).as_posix() or '.'
-        except ValueError as exc:
-            raise ValueError('Authoring-v2 project must be inside the selected application workspace') from exc
-        payload.update(profile=args.plan_profile, initial=args.initial)
-        for field, option, fallback in (('parameters', args.parameters, value.get('params_file', 'parameters.json')),
-                                         ('inputs', args.inputs, value.get('inputs_file')),
-                                         ('environments', args.environments, value.get('environments_file'))):
-            sidecar = option or (resolve_resource(path.parent, fallback) if fallback else None)
-            payload[field] = document(sidecar) if sidecar and Path(sidecar).exists() else {}
-            if sidecar and not Path(sidecar).exists() and not (field == 'parameters' and args.initial):
-                raise ValueError('Required authoring sidecar is missing: ' + str(sidecar))
-    elif any((args.parameters, args.inputs, args.environments, args.plan_profile, args.initial)):
-        raise ValueError('Authoring sidecar/profile/initial options require an authoring-v2 workflow')
-    if args.values is not None:
-        payload['values'] = FrozenParameters.from_values(document(args.values)).model_dump(mode='json')
-    return PlanCompileRequest.model_validate(payload).model_dump(mode='json')
-
-
 class _PoolOption(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest, None) is not None:
@@ -416,22 +357,10 @@ def parser():
     storage.add_argument('--hidden', action='store_true')
     storage.add_argument('--bytes', dest='byte_limit', type=int)
     storage.add_argument('--rows', dest='row_limit', type=int)
-    plan = commands.add_parser('plan', help='Compile or explicitly submit a frozen RunPlan through the shared host pool')
-    plan.add_argument('action', choices=['compile', 'submit', 'details', 'cancel', 'export',
-                                         'export-status', 'export-lookup', 'export-cancel',
+    plan = commands.add_parser('plan', help='Inspect historical plan runs and export receipts')
+    plan.add_argument('action', choices=['details', 'cancel', 'export-status', 'export-lookup', 'export-cancel',
                                          'events', 'attempts', 'artifacts', 'logs'])
-    plan.add_argument('value', help='Workflow/RunPlan file, run ID, export receipt ID, or original export request ID')
-    plan.add_argument('--binding', type=Path, help='Explicit workspace-relative execution binding JSON')
-    plan.add_argument('--request', dest='export_request', type=Path, help='Strict RunPlan export request JSON without the plan field')
-    plan.add_argument('--request-id', help='Stable key for the same plan submission or export request')
-    plan.add_argument('--output', type=Path, help='Write the compiled plan JSON to this file')
-    plan.add_argument('--values', type=Path, help='Independent frozen graph parameters JSON')
-    plan.add_argument('--parameters', type=Path, help='Authoring-v2 frozen parameters sidecar')
-    plan.add_argument('--inputs', type=Path, help='Authoring-v2 inputs sidecar')
-    plan.add_argument('--environments', type=Path, help='Authoring-v2 environments sidecar')
-    plan.add_argument('--profile', dest='plan_profile')
-    plan.add_argument('--initial', action='store_true', help='Explicitly permit first-import default extraction for authoring-v2')
-    plan.add_argument('--require-files', action='store_true')
+    plan.add_argument('value', help='Run ID, export receipt ID, or original export request ID')
     plan.add_argument('--after', help='Returned event cursor or attempt/artifact page cursor')
     plan.add_argument('--limit', type=int, default=100, help='Result records per page (1–200)')
     plan.add_argument('--max-bytes', type=int, help='Maximum page JSON bytes or raw log bytes (at most 65536)')
@@ -573,14 +502,10 @@ def parser():
     mcp.add_argument("--read-only", action="store_true")
     mcp.add_argument("--allow-plugins", action="store_true")
     commands.add_parser('capabilities', help='Describe the service capabilities, versions and permission scopes')
-    canvas = commands.add_parser('canvas', help='Prepare, inspect and run canvas plans through the shared host pool')
-    canvas.add_argument('action', choices=['prepare', 'status', 'cancel', 'execute', 'history', 'outcome'])
-    canvas.add_argument('value', nargs='?', help='Request id, or the workflow file for prepare')
-    canvas.add_argument('--file', type=Path, help='Workflow YAML, graph JSON or bundle ZIP for prepare')
-    canvas.add_argument('--request-id', help='Stable key for the same canvas preparation or execution')
-    canvas.add_argument('--preparation-id', help='Preparation id returned by canvas prepare')
-    canvas.add_argument('--intent', default='run', help='Execution intent handed to the canvas runner')
-    canvas.add_argument('--output', help='Output the intent should produce')
+    canvas = commands.add_parser('canvas', help='Inspect historical canvas results')
+    canvas.add_argument('action', choices=['status', 'history', 'outcome'])
+    canvas.add_argument('value', nargs='?', help='Request ID')
+    canvas.add_argument('--request-id', help='Original request ID')
     from .action_cli import add_actions_parser
     add_actions_parser(commands)
     return root
@@ -768,8 +693,8 @@ def execute(args):
     graph_value = read_graph_file(graph_file) if graph_file is not None else None
     if args.command == 'environment' and args.action in ('check', 'prepare') and graph_value is None:
         raise ValueError('environment check/prepare requires a workflow file')
-    scopes = ['context'] if args.command in ('storage', 'plan') else ["context", "edit"]
-    if args.command == 'plan' and args.action in ('submit', 'cancel', 'export', 'export-cancel'):
+    scopes = ['context'] if args.command in ('storage', 'plan', 'canvas') else ["context", "edit"]
+    if args.command == 'plan' and args.action in ('cancel', 'export-cancel'):
         scopes.append('run')
     if args.command == 'library':
         scopes.append('plugins')
@@ -792,8 +717,6 @@ def execute(args):
         scopes.append('run')
     if args.command == 'jobs' and args.action == 'cancel' or args.command == 'service' and args.action == 'stop' or args.command == 'servers' and args.action in ('connect', 'install'):
         scopes.append("run")
-    if args.command == 'canvas' and args.action in ('prepare', 'cancel', 'execute'):
-        scopes.append("run")
     if args.command == 'actions':
         from .action_cli import resolve as _resolve_action, scopes_for as _action_scopes
         try:
@@ -803,7 +726,6 @@ def execute(args):
     directory = data_directory(args.profile_dir, args.workspace, args.data_dir)
     from src.web.profile import resolve_profile
     profile = resolve_profile(Path(__file__).resolve().parents[1], profile_dir=args.profile_dir, workspace=args.workspace, data_dir=args.data_dir)
-    plan_payload = _plan_payload(args, profile.workspace) if args.command == 'plan' else None
     if args.command == 'service' and args.action == 'status':
         from .client import instances
         return {'instances': [{k: v for k, v in instance.items() if k != 'secret'} for instance in instances(directory)]}
@@ -815,21 +737,11 @@ def execute(args):
             from .action_cli import execute_actions
             return execute_actions(args, client)
         if args.command == 'plan':
-            if args.action == 'export':
-                return client.request('/v1/plan-exports', plan_payload)
             if args.action == 'export-lookup':
                 return client.request('/v1/plan-exports/lookup?' + urlencode({'request_id': args.value}))
             if args.action in ('export-status', 'export-cancel'):
                 path = '/v1/plan-exports/' + quote(args.value, safe='')
                 return client.request(path + '/cancel', {}) if args.action == 'export-cancel' else client.request(path)
-            if args.action == 'compile':
-                result = client.request('/v1/plans/compile', plan_payload)
-                if args.output:
-                    from src.web.storage import atomic_json
-                    atomic_json(args.output.expanduser().resolve(), result)
-                return result
-            if args.action == 'submit':
-                return client.request('/v1/plans', plan_payload)
             path = '/v1/plans/' + quote(args.value, safe='')
             if args.action in ('events', 'attempts', 'artifacts', 'logs'):
                 from .contracts.plan_operations import PlanEventsQuery, PlanPageQuery, PlanLogsQuery
@@ -1013,29 +925,9 @@ def execute(args):
         if args.command == 'canvas':
             if args.action == 'history':
                 return client.request('/v1/canvas-plans/history')
-            if args.action == 'prepare':
-                request_id = args.request_id
-                if not request_id:
-                    raise ValueError('canvas prepare requires --request-id')
-                target = args.file or args.value
-                if not target:
-                    raise ValueError('canvas prepare requires a workflow file')
-                return client.request('/v1/canvas-plans/prepare',
-                                      {'graph': read_graph_file(target), 'request_id': request_id})
-            if args.action == 'execute':
-                if not args.preparation_id:
-                    raise ValueError('canvas execute requires --preparation-id')
-                if not args.request_id:
-                    raise ValueError('canvas execute requires --request-id')
-                return client.request('/v1/canvas-plans/execute',
-                                      {'preparation_id': args.preparation_id,
-                                       'request_id': args.request_id,
-                                       'action': args.intent, 'output': args.output})
             request_id = args.request_id or args.value
             if not request_id:
                 raise ValueError('A canvas request id is required')
-            if args.action == 'cancel':
-                return client.request('/v1/canvas-plans/cancel', {'request_id': request_id})
             return client.request('/v1/canvas-plans/' + args.action + '?' +
                                   urlencode({'request_id': request_id}))
         if args.command == 'workflow':

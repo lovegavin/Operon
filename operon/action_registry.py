@@ -369,10 +369,6 @@ _CURATED: list[Action] = [
               P("offset", "integer", default=0), P("limit", "integer", default=20))),
 
     # -- runs, jobs and receipts ---------------------------------------
-    A("run.submit_plan", "run", "POST", "/api/v1/plans", "Submit a frozen RunPlan",
-      description="Durable hand-off: returns a run id and a receipt handle.",
-      params=(BODY,), permission="run",
-      errors=("plan_invalid", "plan_not_found", "run_denied")),
     A("run.plan", "run", "GET", "/api/v1/plans/{run_id}", "Read a plan run",
       params=(P("run_id", required=True),), errors=("run_unknown",)),
     A("run.plan_cancel", "run", "POST", "/api/v1/plans/{run_id}/cancel", "Cancel a plan run",
@@ -573,6 +569,10 @@ _HISTORY_PATHS = (
 )
 _RETIRED_METHODS = {
     ("POST", "/api/jobs"), ("POST", "/api/v1/jobs"), ("POST", "/api/agent/sessions/{session}/run"),
+    ("POST", "/api/v1/plans"), ("POST", "/api/v1/plans/compile"),
+    ("POST", "/api/v1/plans/binding-options"), ("POST", "/api/v1/plan-exports"),
+    ("POST", "/api/v1/canvas-plans/prepare"), ("POST", "/api/v1/canvas-plans/cancel"),
+    ("POST", "/api/v1/canvas-plans/execute"),
 }
 _RETIRED_PATHS = {
     "/api/v1/remotes/{key}/install", "/api/remote/{key}/install", "/api/studio/remote/{name}/inventory",

@@ -14,7 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
-from .documents import CommandError
+from .documents import CommandError, capsule_required
 from .libraries.binding import BindingError, ensure_bindings_present
 from .remote.client import RemoteError
 from .bytecode import io_path
@@ -460,7 +460,7 @@ def mount_control(app, application, bridge):
     @app.post('/api/v1/jobs', include_in_schema=False)
     def submit(request: Request):
         authorize(request, 'run')
-        raise CommandError("capsule_required", "Save a revision with analysis.save, freeze it with analysis.build, then use analysis.run.", 410)
+        raise capsule_required()
 
     @app.get('/api/v1/jobs')
     def jobs(request: Request, limit: int = 200):

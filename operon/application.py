@@ -5,7 +5,7 @@ from pathlib import Path
 import threading
 from urllib.parse import urlencode
 
-from .documents import CommandError, layout
+from .documents import CommandError, capsule_required, layout
 from .task_files import TaskFiles
 from .bytecode import io_path
 from src.web.models import Graph, SaveWorkflow
@@ -83,7 +83,7 @@ class Application:
             require_files=require_files, freeze_defaults=values is None)
 
     def run_plan(self, plan, *, root=None, run_id=None, **kwargs):
-        raise _capsule_required()
+        raise capsule_required()
 
     def prepare(self, graph):
         graph = Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph
@@ -255,7 +255,6 @@ class Application:
         return started
 
     def shutdown(self):
-        self.canvas_plans.close()
         self.plan_exports.close()
         self.storage.close()
         self.storage_dispatch.close()
@@ -412,16 +411,16 @@ class TaskService:
         return sorted(set(local + coordinated + remote))
 
     def launch(self, graph, *, allow_version_mismatch=False):
-        raise _capsule_required()
+        raise capsule_required()
 
     def _launch(self, graph, *, validated=False, allow_version_mismatch=False):
-        raise _capsule_required()
+        raise capsule_required()
 
     def submit(self, payload):
-        raise _capsule_required()
+        raise capsule_required()
 
     def _submit(self, payload):
-        raise _capsule_required()
+        raise capsule_required()
 
     def logs(self, key, *, offset=0, limit=65536):
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 1048576:
@@ -459,12 +458,6 @@ class TaskService:
                     'done': end >= size and job['status'] not in ACTIVE and job.get('logs_complete', True), 'status': job['status']}
         return {'text': '', 'base64': '', 'offset': 0, 'eof': True, 'done': job['status'] not in ACTIVE,
                 'status': job['status'], 'error': job.get('error')}
-
-
-def _capsule_required():
-    return CommandError("capsule_required",
-                        "Save a revision with analysis.save, freeze it with analysis.build, then use analysis.run.",
-                        410)
 
 
 def _pool_error(exc: Exception) -> CommandError:

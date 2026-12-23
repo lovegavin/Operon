@@ -1,7 +1,5 @@
 """Build-queue/idempotency adapters with injected builders, not real bundle proof."""
-import asyncio
 from copy import deepcopy
-import json
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -266,51 +264,59 @@ def test_export_refuses_destination_overlap_and_manifest_escape(tmp_path):
         service.close()
 
 
-def test_export_http_permissions_and_lost_response_lookup(tmp_path):
+def test_default_application_cannot_build_or_enqueue_exports(tmp_path):
+    from operon.documents import CommandError
+
+    service = PlanExportService(tmp_path, tmp_path / 'plan-exports')
+    try:
+        with pytest.raises(CommandError) as error:
+            service.submit(payload())
+        assert error.value.code == "capsule_required" and error.value.status == 410
+        assert not service.directory.exists() and service._thread is None
+    finally:
+        service.close()
+
+
+def test_export_http_can_look_up_existing_receipt_without_rebuilding(tmp_path):
     from operon.headless import create_headless_app
     from src.web.service import Settings
+
     root = Path(__file__).resolve().parents[1]
-    app = create_headless_app(Settings(tmp_path, tmp_path / '.studio', tmp_path / 'no-ui', testing=True, code_root=root))
     service, calls = create_service(tmp_path)
-    app.state.application.plan_exports.close()
-    app.state.application.plan_exports = service
-    with TestClient(app, base_url='http://127.0.0.1') as client:
-        def auth(scopes):
-            value = client.post('/api/agent/connect', headers={'X-Operon-Bridge': app.state.bridge.secret},
-                                json={'name': 'Export test', 'scopes': scopes}).json()
-            client.headers['Authorization'] = 'Bearer ' + value['token']
-        auth(['context', 'edit'])
-        assert client.post('/api/v1/plan-exports', json=payload()).status_code == 403
-        auth(['context', 'run'])
-        response = client.post('/api/v1/plan-exports', json=payload())
-        assert response.status_code == 202
+    try:
+        receipt = service.submit(payload())
         settled(service)
-        auth(['context'])
+    finally:
+        service.close()
+    app = create_headless_app(Settings(tmp_path, tmp_path / '.studio', tmp_path / 'no-ui', testing=True, code_root=root))
+    with TestClient(app, base_url='http://127.0.0.1') as client:
+        value = client.post('/api/agent/connect', headers={'X-Operon-Bridge': app.state.bridge.secret},
+                            json={'name': 'Export test', 'scopes': ['context']}).json()
+        client.headers['Authorization'] = 'Bearer ' + value['token']
+        assert client.post('/api/v1/plan-exports', json=payload()).status_code == 403
         found = client.get('/api/v1/plan-exports/lookup', params={'request_id': 'build-one'})
-        assert found.status_code == 200 and found.json()['id'] == response.json()['id']
+        assert found.status_code == 200 and found.json()['id'] == receipt['id']
         assert found.json()['status'] == 'complete' and len(calls) == 1
-        assert client.post('/api/v1/plan-exports/' + found.json()['id'] + '/cancel', json={}).status_code == 403
+        assert client.post('/api/v1/plan-exports/' + receipt['id'] + '/cancel', json={}).status_code == 403
 
 
-def test_export_cli_and_mcp_forward_to_explicit_new_endpoint(tmp_path, monkeypatch):
+def test_export_cli_lookup_only_needs_context(tmp_path, monkeypatch):
     from operon import cli
-    plan = tmp_path / 'plan.json'
-    plan.write_text(json.dumps(sample_plan().model_dump(mode='json')))
-    request = payload()
-    request.pop('plan')
-    options = tmp_path / 'export.json'
-    options.write_text(json.dumps(request))
+
     calls, clients = [], []
+
     class Client:
-        def __init__(self, *args, **kwargs): clients.append(kwargs)
-        def request(self, path, payload=None): calls.append((path, payload)); return {'id': 'receipt'}
-        def close(self): pass
+        def __init__(self, *args, **kwargs):
+            clients.append(kwargs)
+
+        def request(self, path, payload=None):
+            calls.append((path, payload))
+            return {'id': 'receipt'}
+
+        def close(self):
+            pass
+
     monkeypatch.setattr(cli, 'Client', Client)
-    cli.execute(cli.parser().parse_args(['--workspace', str(tmp_path), 'plan', 'export', str(plan), '--request', str(options)]))
-    assert clients[0]['scopes'] == ['context', 'run']
-    assert calls[0][0] == '/v1/plan-exports' and calls[0][1]['plan']['plan_id'] == sample_plan().plan_id
-    pytest.importorskip('mcp')
-    from operon.mcp_server import create_server
-    server = create_server(SimpleNamespace(request=lambda path, payload=None: calls.append((path, payload)) or {'ok': True}))
-    asyncio.run(server.call_tool('operon_plan_export_status', {'request_id': 'lost reply'}))
-    assert calls[-1][0] == '/v1/plan-exports/lookup?request_id=lost+reply'
+    cli.execute(cli.parser().parse_args(['--workspace', str(tmp_path), 'plan', 'export-lookup', 'lost reply']))
+    assert clients[0]['scopes'] == ['context']
+    assert calls == [('/v1/plan-exports/lookup?request_id=lost+reply', None)]

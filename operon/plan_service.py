@@ -1,11 +1,10 @@
-"""Compile and submit RunPlans through the one existing host-pool authority."""
+"""Read historical pool records. New runs require docs/protocol/capsule-run.md."""
 from __future__ import annotations
 
 from operon.contracts.base import ContractError
-from operon.contracts.plan_operations import (PlanCompileRequest, PlanLookupControl, PlanSubmitRequest,
-                                              PlanEventsQuery, PlanPageQuery, PlanLogsQuery)
+from operon.contracts.plan_operations import PlanLookupControl, PlanEventsQuery, PlanPageQuery, PlanLogsQuery
+from operon.documents import capsule_required
 from operon.engine.contracts import EngineError
-from operon.planning.validation import validate_run_plan
 
 
 class PlanOperationError(ContractError):
@@ -17,25 +16,15 @@ class PlanService:
         self.app = application
 
     def compile(self, request):
-        request = PlanCompileRequest.model_validate(request)
-        wire = request.model_dump(mode='json')
-        if request.kind == 'graph':
-            plan = self.app.compile_plan(wire['workflow'], request.values,
-                                         require_files=request.require_files)
-        else:
-            from .planning.authoring_v2 import normalize
-            from .planning import WorkflowCompiler
-            from .environment_store.verification import confined
-            directory = confined(self.app.service.root, request.directory)
-            normalized = normalize(wire['workflow'], directory,
-                parameters=wire['parameters'], inputs=wire['inputs'] or {},
-                environments=wire['environments'] or {}, profile=request.profile,
-                initial=request.initial, catalog=self.app.service.catalog)
-            plan = WorkflowCompiler().compile_authoring(normalized, self.app.service.catalog,
-                                                        root=directory, require_files=request.require_files)
-        return validate_run_plan(plan)
+        raise capsule_required()
 
-    def _call(self, operation, *, run_id=None, submission=None, query=None):
+    def submit(self, request):
+        raise capsule_required()
+
+    def _call(self, operation, *, run_id, query=None):
+        if operation not in ('details', 'cancel', 'events', 'attempts', 'artifacts', 'logs',
+                             'artifact_files', 'artifact_preview', 'artifact_file'):
+            raise capsule_required()
         service = self.app.service
         if run_id and run_id.startswith('remote-plan-'):
             reference = self.app.canvas_plans.remote_reference(run_id)
@@ -47,65 +36,28 @@ class PlanService:
                 try:
                     service._ensure_pool_session()
                 except Exception as exc:
-                    # Session establishment precedes submit; its failure is not
-                    # evidence that a scientific attempt was accepted.
                     raise PlanOperationError(str(exc), code=getattr(exc, 'code', 'engine_unavailable'),
                                              details=getattr(exc, 'details', None)) from exc
                 payload = {'workspace': str(service.root), 'principal': service.pool_principal,
                            'session_id': service.pool_session_id}
-                if submission is not None:
-                    payload.update(submission.model_dump(mode='json'))
-                else:
-                    payload['run_id'] = run_id
-                    payload.update(query or {})
+                payload['run_id'] = run_id
+                payload.update(query or {})
                 return service.pool_client.request('plan.' + operation, payload)
             pool = getattr(service, 'pool', None)
             if pool is None:
-                raise PlanOperationError('RunPlan execution requires the existing shared host pool',
+                raise PlanOperationError('Historical results require the shared host pool',
                                          code='engine_unavailable', next_actions=(
                                              {'action': 'connect_shared_pool'},))
             principal = getattr(service, '_pool_principal', None) or getattr(service.engine, 'principal', None)
-            if submission is not None:
-                return pool.submit_plan(service.root, submission.plan.model_dump(mode='json'),
-                    submission.binding.model_dump(mode='json'), request_id=submission.request_id,
-                    principal=principal)
             method = getattr(pool, 'plan_' + operation)
             return method(service.root, run_id, principal=principal, **(query or {}))
         except EngineError as exc:
-            if submission is not None and exc.code == 'response_unavailable':
-                raise PlanOperationError('The submission response is unavailable; acceptance is unknown',
-                    code='submission_unknown', details={'request_id': submission.request_id},
-                    next_actions=({'action': 'retry_same_request', 'request_id': submission.request_id},)) from exc
             error = PlanOperationError(str(exc), code=exc.code, details=exc.details)
             error.status = exc.status
             error.retry_after = exc.retry_after
             raise error from exc
         except (OSError, EOFError) as exc:
-            if submission is not None:
-                raise PlanOperationError('The submission response is unavailable; acceptance is unknown',
-                    code='submission_unknown', details={'request_id': submission.request_id},
-                    next_actions=({'action': 'retry_same_request', 'request_id': submission.request_id},)) from exc
             raise PlanOperationError('The shared pool is unavailable', code='engine_unavailable') from exc
-
-    def submit(self, request):
-        request = PlanSubmitRequest.model_validate(request)
-        validate_run_plan(request.plan)
-        if request.plan.execution_policy.get('storage_input_refs'):
-            self.app.storage_inputs.validate_plan(request.plan, request.binding)
-        missing_environments = {unit.invocation.environment_ref for unit in request.plan.units
-                                if unit.invocation.environment_ref not in request.binding.environments}
-        missing_storage = {item.storage_id for item in request.plan.storage_bindings
-                           if item.storage_id not in request.binding.storage}
-        missing_inputs = {value[len('input:'):] for unit in request.plan.units
-                          for value in unit.input_bindings.values() if value.startswith('input:')
-                          and value[len('input:'):] not in request.binding.inputs}
-        if missing_environments or missing_storage or missing_inputs:
-            raise PlanOperationError('Execution binding does not cover the frozen plan', code='missing_binding',
-                details={'environments': sorted(str(item) for item in missing_environments),
-                         'storage': sorted(missing_storage), 'inputs': sorted(missing_inputs)})
-        if self.app.stopping:
-            raise PlanOperationError('Application is closing; no plan was submitted', code='engine_unavailable')
-        return self._call('submit', submission=request)
 
     def details(self, run_id):
         PlanLookupControl(workspace=str(self.app.service.root), run_id=run_id)

@@ -13,7 +13,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from operon.documents import CommandError, DocumentHub
+from operon.documents import CommandError, capsule_required, DocumentHub
 from src.web.storage import atomic_json
 from src.web.models import Graph
 from src.web.graph import compile_graph
@@ -454,7 +454,7 @@ class Bridge:
         @app.post("/api/agent/sessions/{session}/run", include_in_schema=False)
         def run(session: str, request: Request):
             self.actor(request, "run")
-            raise CommandError("capsule_required", "Save a revision with analysis.save, freeze it with analysis.build, then use analysis.run.", 410)
+            raise capsule_required()
 
         @app.get("/api/agent/jobs/{job}")
         def job(job: str, request: Request):

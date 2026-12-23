@@ -1,5 +1,4 @@
 """Real durable read/ownership tests; adapter fixtures are not execution proof."""
-import asyncio
 import base64
 import errno
 import json
@@ -298,16 +297,25 @@ def test_cli_read_operations_only_request_context_and_forward_bounds(tmp_path, m
     assert parse_qs(urlsplit(calls[0][0]).query)['max_bytes'] == ['2048']
 
 
-def test_mcp_reads_forward_to_the_same_bounded_endpoints():
-    pytest.importorskip('mcp')
-    from operon.mcp_server import create_server
+def test_plan_read_adapters_never_add_plan_submission_to_mcp():
+    from operon import action_cli, action_mcp, action_registry
+    from operon.mcp_server import tool_definitions
+
     calls = []
-    server = create_server(SimpleNamespace(request=lambda path, payload=None: calls.append(path) or {}))
-    async def run():
-        for operation in ('events', 'attempts', 'artifacts', 'logs'):
-            parameters = {'run_id': 'run-a', 'max_bytes': 2048}
-            if operation == 'logs': parameters.update(attempt_id='attempt-a', offset=4)
-            await server.call_tool('operon_plan_' + operation, parameters)
-    asyncio.run(run())
-    assert [urlsplit(path).path for path in calls] == ['/v1/plans/run-a/' + operation
-                                                     for operation in ('events', 'attempts', 'artifacts', 'logs')]
+
+    class HTTP:
+        def request(self, method, path, **kwargs):
+            calls.append((method, path))
+            return SimpleNamespace(is_success=True, content=b'{}', json=lambda: {})
+
+    client = SimpleNamespace(http=HTTP())
+    adapters = action_mcp.build_tools(
+        lambda name, values: action_cli.perform(action_registry.resolve(name), values, client))
+    for operation in ('events', 'attempts', 'artifacts', 'logs'):
+        adapters["run_plan_" + operation](run_id="run-a")
+    assert calls == [('GET', '/api/v1/plans/run-a/' + operation)
+                     for operation in ('events', 'attempts', 'artifacts', 'logs')]
+    retired = {"run_submit_plan", "plan_compile_plan", "studio_prepare", "studio_execute", "plan_submit_export"}
+    assert retired.isdisjoint(adapters)
+    assert not any(t.name.startswith(("operon_plan_", "operon_canvas_", "plan__", "canvas__"))
+                   for t in tool_definitions())

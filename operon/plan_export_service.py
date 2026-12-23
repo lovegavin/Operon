@@ -29,7 +29,7 @@ class PlanExportService:
         self.directory = Path(directory).resolve()
         if not self.directory.is_relative_to(self.workspace):
             raise ValueError('Export receipts must remain under their workspace')
-        self.builder_factory = builder_factory or self._builder
+        self.builder_factory = builder_factory
         self.max_waiting, self.max_receipts = max_waiting, max_receipts
         self._condition = threading.Condition(threading.RLock())
         self._pending = deque()
@@ -38,12 +38,6 @@ class PlanExportService:
         self._owner = None
         self._thread = None
         self._closing = False
-
-    @staticmethod
-    def _builder(source, environments, receipts):
-        from .environment_store import EnvironmentStore
-        from .export.service import ExportService
-        return ExportService(source, EnvironmentStore(environments, create=False), receipts)
 
     @staticmethod
     def _id(request_id):
@@ -144,6 +138,9 @@ class PlanExportService:
         return source, environment, output, inputs
 
     def submit(self, value):
+        if self.builder_factory is None:
+            from .documents import capsule_required
+            raise capsule_required()
         request = PlanExportRequest.model_validate(value)
         validate_run_plan(request.plan)
         if request.plan.execution_policy.get('storage_input_refs'):
