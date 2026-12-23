@@ -17,15 +17,18 @@ def _forbidden(*args, **kwargs):
 
 
 @pytest.mark.parametrize("action", ["run", "resume"])
-def test_application_cannot_execute_an_archived_graph(action, tmp_path, monkeypatch):
+@pytest.mark.parametrize("execute", [False, True])
+@pytest.mark.parametrize("callback", [None, _forbidden])
+def test_application_cannot_execute_an_archived_graph(action, execute, callback, tmp_path, monkeypatch):
     app = SimpleNamespace(compile_plan=_forbidden, run_plan=_forbidden)
     archive = CapsuleService(tmp_path / "archive", application=app)
-    monkeypatch.setattr(archive, "_report", _forbidden)
+    for method in ("_require_id", "_report", "_identity", "_run_record", "_append_run_event"):
+        monkeypatch.setattr(archive, method, _forbidden)
     with pytest.raises(CapsuleError) as caught:
         if action == "run":
-            archive.run("sbx1_" + "a" * 64, execute=True)
+            archive.run("sbx1_" + "a" * 64, execute=execute, runner=callback)
         else:
-            archive.resume("sbx1_" + "a" * 64, "old")
+            archive.resume("sbx1_" + "a" * 64, "old", execute=execute, runner=callback)
     assert caught.value.code == "history_read_only"
     assert not list(archive.root.iterdir())
 

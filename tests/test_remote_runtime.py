@@ -352,24 +352,21 @@ class ConnectTransport:
         self.connected = False
 
 
-def test_submit_capsule_ensures_connection_once(tmp_path: Path) -> None:
+def test_retired_submission_rejected_before_connection_or_preflight(tmp_path: Path) -> None:
     transport = ConnectTransport()
     ops = RemoteOps(transport, key="peer", capsule_service=None)
-
-    # It gets past ensure_connection (one connect), then preflight refuses for
-    # lack of a local capsule service -- which proves the connection came first.
     with pytest.raises(RemoteOpsError) as raised:
         ops.submit_capsule(tmp_path / "missing.capsule")
-    assert transport.connects == 1
-    assert raised.value.code != REMOTE_NOT_CONNECTED
+    assert raised.value.code == "history_read_only"
+    assert transport.connects == 0
 
 
-def test_submit_capsule_reports_remote_unreachable(tmp_path: Path) -> None:
+def test_explicit_connection_reports_remote_unreachable(tmp_path: Path) -> None:
     transport = ConnectTransport(error=OSError("network down"))
     ops = RemoteOps(transport, key="peer", capsule_service=None)
 
     with pytest.raises(RemoteOpsError) as raised:
-        ops.submit_capsule(tmp_path / "missing.capsule")
+        ops.ensure_connection()
     assert raised.value.code == REMOTE_UNREACHABLE
     assert "network down" in raised.value.message
     assert transport.connects == 1

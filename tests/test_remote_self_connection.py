@@ -1,17 +1,14 @@
-"""Connections to the local gateway are ordinary connections.
+"""Self-connection profiles can reconnect. Archived jobs cannot be submitted."""
 
-There is no self-connection rejection.  A profile may name 127.0.0.1 or the
-local managed root; the manager saves and connects it like any other profile.
-A run may also submit to its own gateway: ``target=self`` executes locally
-without a network packet.
-"""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from operon.remote_ops import RemoteOps
+import pytest
+
+from operon.remote_ops import RemoteOps, RemoteOpsError
 from src.web.remote_service import RemoteManager
 
 
@@ -93,15 +90,19 @@ def test_local_client_profile_to_own_gateway_is_allowed(tmp_path):
 
 
 def test_profile_pointing_at_self_is_saved_and_connected(tmp_path):
+    # The peer advertises POSIX paths even when the client runs on Windows.
+    root = "/home/gavin/Operon"
     info = {
-        "workspace": str(tmp_path / "install"),
-        "code_root": str(tmp_path / "install"),
+        "workspace": root,
+        "code_root": root,
         "history": [],
         "handshake": {"server_id": "srv-local"},
         "build": {"build_id": "remote-build"},
     }
     remote, holder = _manager(tmp_path, info)
-    root = str(remote.service.settings.root)
+    with pytest.raises(ValueError, match="absolute Linux server path"):
+        remote.save(_profile(role="peer", managed_root=r"C:\Operon"))
+    assert not remote.state["profiles"]
     saved = remote.save(_profile(
         name="same gateway", role="peer", managed_root=root))
     assert saved["role"] == "peer"
@@ -140,25 +141,19 @@ class _Preview:
         return {"capsule_id": "capsule-1", "checks": []}
 
 
-def test_nested_run_can_submit_to_own_gateway(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPERON_RUN_ID", "run-1")
-    monkeypatch.setenv("OPERON_CLUSTER_CONTROLLER_ID", "controller-1")
+@pytest.mark.parametrize("nested", [True, False])
+def test_self_connection_does_not_allow_historical_submission(tmp_path, monkeypatch, nested):
+    if nested:
+        monkeypatch.setenv("OPERON_RUN_ID", "run-1")
+        monkeypatch.setenv("OPERON_CLUSTER_CONTROLLER_ID", "controller-1")
+    else:
+        monkeypatch.delenv("OPERON_RUN_ID", raising=False)
+        monkeypatch.delenv("OPERON_CLUSTER_CONTROLLER_ID", raising=False)
     transport = _Transport()
     archive = tmp_path / "payload.capsule"
     archive.write_bytes(b"capsule-bytes")
     ops = RemoteOps(transport, capsule_service=_Preview())
-    result = ops.submit_capsule(archive, wait=False, fetch=False)
-    assert transport.connects == 1
-    assert any(method == "upload_capsule" for method, _ in transport.calls)
-    assert any(step["step"] == "run_capsule" for step in result["steps"])
-
-
-def test_plain_client_submit_is_not_blocked(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPERON_RUN_ID", raising=False)
-    transport = _Transport()
-    ops = RemoteOps(transport)
-    try:
-        ops.submit_capsule(tmp_path / "missing-source")
-    except Exception:
-        pass
-    assert transport.connects == 1
+    with pytest.raises(RemoteOpsError) as rejected:
+        ops.submit_capsule(archive, wait=False, fetch=False)
+    assert rejected.value.code == "history_read_only"
+    assert not transport.connects and not transport.calls and not transport.uploads

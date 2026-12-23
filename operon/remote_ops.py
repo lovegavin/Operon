@@ -9,7 +9,6 @@ import inspect
 import io
 import json
 import os
-import tempfile
 import time
 import zipfile
 from dataclasses import dataclass
@@ -27,14 +26,10 @@ REMOTE_NOT_CONNECTED = "remote_not_connected"
 REMOTE_PERMISSION_DENIED = "remote_permission_denied"
 REMOTE_CONFLICT = "remote_conflict"
 REMOTE_PLAN_INVALID = "remote_plan_invalid"
-REMOTE_ASSETS_NOT_READY = "remote_assets_not_ready"
 REMOTE_CAPSULE_UNCHANGED = "remote_capsule_refused"
 REMOTE_STEP_FAILED = "remote_step_failed"
 REMOTE_TIMEOUT = "remote_timeout"
 REMOTE_UNREACHABLE = "remote_unreachable"
-
-STEP_NAMES = ("upload_capsule", "import_capsule", "accept_capsule", "run_capsule", "receipt",
-              "capsule_archive", "capsule_return")
 
 
 class RemoteOpsError(Exception):
@@ -105,12 +100,7 @@ class UploadedPlan:
 
 
 class ManagerTransport:
-    """Adapt ``RemoteManager.call`` to the transport protocol.
-
-    ``RemoteManager`` speaks JSON-RPC-like calls to the peer server; the plan
-    and capsule methods below are the contract the peer must implement.  It is
-    not implemented in the 6.0 peer yet, which is the documented stub limit.
-    """
+    """Adapt the historical remote manager to the peer transport."""
 
     def __init__(self, manager, key: str):
         self.manager = manager
@@ -136,6 +126,8 @@ class ManagerTransport:
             raise _translate(error, self.key) from None
 
     def call(self, method: str, params: Mapping[str, Any] | None = None) -> dict:
+        if method == "run_capsule":
+            raise RemoteOpsError("history_read_only", "Use analysis.build and analysis.run for a new run")
         try:
             return self.manager.call(self.key, method, dict(params or {}))
         except Exception as error:  # noqa: BLE001
@@ -160,7 +152,7 @@ def _translate(error: Exception, key: str) -> RemoteOpsError:
 
 
 class RemoteOps:
-    """Plan upload, remote asset verification, and capsule submission."""
+    """Historical peer transfers, asset verification and receipt lookup."""
 
     def __init__(
         self,
@@ -170,14 +162,12 @@ class RemoteOps:
         capsule_service: CapsuleService | None = None,
         timeout: float = 120.0,
         sleeper: Callable[[float], None] = time.sleep,
-        ledger: Any = None,
     ):
         self.transport = transport
         self.key = key
         self.capsule_service = capsule_service
         self.timeout = timeout
         self.sleeper = sleeper
-        self.ledger = ledger
 
     # -- connection -----------------------------------------------------
     def connected(self) -> bool:
@@ -209,20 +199,6 @@ class RemoteOps:
                 REMOTE_UNREACHABLE, f"peer {self.key!r} is unreachable: {error}",
                 {"connection": self.key}) from None
         return {"connection": self.key, "connected": True, "reused": False, "result": result}
-
-    # -- ledger ---------------------------------------------------------
-    def _remember(self, job_id: str, *, capsule_id: str = "", status: str = "running", **fields) -> None:
-        if self.ledger is None or not job_id:
-            return
-        try:
-            existing = self.ledger.get(job_id, connection=self.key)
-            if existing is None:
-                self.ledger.upsert(connection=self.key, job_id=job_id, capsule_id=capsule_id,
-                                   run_id=job_id, status=status, **fields)
-            else:
-                self.ledger.update(job_id, connection=self.key, status=status, **fields)
-        except Exception:  # noqa: BLE001 - bookkeeping never breaks a submission
-            pass
 
     def test(self, *, attempts: int = 1) -> dict:
         last: RemoteOpsError | None = None
@@ -359,23 +335,6 @@ class RemoteOps:
         return {"roots": list(answer.get("roots") or [])}
 
     # -- capsules -------------------------------------------------------
-    def preflight(self, source: str | Path) -> dict:
-        """Three checks before a capsule may be uploaded: identity, clean, runnable."""
-
-        if self.capsule_service is None:
-            raise RemoteOpsError(REMOTE_CAPSULE_UNCHANGED, "no local capsule service is attached")
-        try:
-            preview = self.capsule_service.open_preview(source)
-        except CapsuleError as error:
-            raise RemoteOpsError(error.code, error.message, error.details) from None
-        checks = preview.get("checks") or []
-        refused = [check for check in checks if check.get("ok") is False and check.get("name") in {"results", "plan", "identity", "archive"}]
-        if refused:
-            first = refused[0]
-            raise RemoteOpsError(str(first.get("code") or REMOTE_CAPSULE_UNCHANGED),
-                                 f"capsule is not runnable: {first.get('detail')}", {"checks": refused})
-        return preview
-
     def upload_capsule(self, archive: bytes, *, sha256: str) -> dict:
         if len(archive) > CAPSULE_LIMIT:
             raise RemoteOpsError(REMOTE_PLAN_INVALID, "capsule archive is too large", {"size": len(archive)})
@@ -400,109 +359,7 @@ class RemoteOps:
         fetch: bool = True,
         download_dir: str | Path | None = None,
     ) -> dict:
-        """upload -> import -> accept -> run -> receipt -> fetch the result capsule.
-
-        The executor never connects back to this machine: after ``run_capsule``
-        the builder calls ``capsule_archive`` over the same session, stores the
-        archive under ``download_dir`` and imports it as ``trust="returned"``.
-        """
-
-        self.ensure_connection()
-        preview = self.preflight(source)
-        capsule_id = str(preview.get("capsule_id") or "")
-        steps: list[dict] = []
-        if plan is not None:
-            uploaded = self.upload_plan(plan, capsule_id=capsule_id)
-            plan_id = uploaded["plan_id"]
-            steps.append({"step": "upload_plan", **uploaded})
-        if plan_id:
-            assets = self.check_assets(plan_id)
-            steps.append({"step": "check_assets", **assets})
-            if not assets["verified"]:
-                fetched = self.fetch_assets(plan_id)
-                steps.append({"step": "fetch_assets", **fetched})
-                if fetched.get("status") == "failed":
-                    raise RemoteOpsError(REMOTE_ASSETS_NOT_READY, "peer could not download every planned asset",
-                                         {"missing": assets.get("missing"), "fetch": fetched})
-            environment = self.environment(plan_id)
-            steps.append({"step": "environment", "ok": True, "environment": environment.get("environment")})
-        archive_path = Path(source)
-        cleanup: Path | None = None
-        try:
-            if archive_path.is_file() and archive_path.suffix == ".capsule":
-                archive = archive_path.read_bytes()
-            else:
-                destination = Path(tempfile.mkdtemp(prefix="capsule-submit-")) / f"{capsule_id or 'capsule'}.capsule"
-                subject = capsule_id if archive_path.is_dir() else str(source)
-                exported = self.capsule_service.export(subject, str(destination)) if self.capsule_service else None
-                if not exported:
-                    raise RemoteOpsError(REMOTE_CAPSULE_UNCHANGED, "capsule could not be exported for upload")
-                archive = Path(exported.get("archive") or exported["path"]).read_bytes()
-                cleanup = destination.parent
-            digest = _sha256(archive)
-            uploaded = self.upload_capsule(archive, sha256=digest)
-            steps.append({"step": "upload_capsule", **uploaded})
-            imported = self.transport.call("import_capsule", {
-                "connection": self.key, "upload_id": uploaded["upload_id"], "sha256": digest,
-            })
-            steps.append({"step": "import_capsule", "ok": True, "capsule_id": imported.get("capsule_id"),
-                          "plan_sha256": imported.get("plan_sha256")})
-            accepted = self.transport.call("accept_capsule", {
-                "connection": self.key, "capsule_id": imported.get("capsule_id") or capsule_id, "sha256": digest,
-            })
-            steps.append({"step": "accept_capsule", "ok": True, "record": accepted.get("record")})
-            run = self.transport.call("run_capsule", {
-                "connection": self.key, "capsule_id": imported.get("capsule_id") or capsule_id,
-                "execute": True,
-            })
-            steps.append({"step": "run_capsule", "ok": True, "job_id": run.get("job_id"), "status": run.get("status")})
-            job_id = str(run.get("job_id") or "")
-            local_capsule_id = str(imported.get("capsule_id") or capsule_id)
-            self._remember(job_id, capsule_id=local_capsule_id, status="running")
-            receipt = self.wait_receipt(job_id, kind="capsule", max_wait=max_wait) if wait and job_id else run.get("receipt") or {}
-            steps.append({"step": "receipt", "ok": True, "receipt": receipt})
-            returned: dict | None = None
-            if fetch and job_id:
-                try:
-                    returned = self.fetch_capsule(
-                        local_capsule_id,
-                        run_id=job_id,
-                        download_dir=download_dir,
-                    )
-                except RemoteOpsError as error:
-                    # The runtime poller retries this entry instead of failing it:
-                    # the peer keeps the archive until it is pulled.
-                    self._remember(job_id, capsule_id=local_capsule_id,
-                                   status="awaiting_pull", last_error=error.message)
-                    raise
-                self._remember(job_id, capsule_id=local_capsule_id, status="pulled",
-                               receipt_path=str(returned.get("receipt") or ""),
-                               last_error="")
-                steps.append({"step": "capsule_archive", "ok": True,
-                              "sha256": returned["archive_sha256"],
-                              "size": returned["archive_size"]})
-                steps.append({"step": "capsule_return", "ok": True,
-                              "trust": returned["trust"], "run_id": returned["run_id"],
-                              "outputs": returned["outputs"],
-                              "receipt": returned["receipt"]})
-            elif job_id:
-                self._remember(job_id, capsule_id=local_capsule_id, status="awaiting_pull")
-            return {
-                "status": str(receipt.get("status") or run.get("status") or "submitted"),
-                "connection": self.key,
-                "capsule_id": local_capsule_id,
-                "plan_id": plan_id,
-                "job_id": job_id,
-                "steps": steps,
-                "receipt": receipt,
-                "returned": returned,
-                "local_capsule": (returned or {}).get("local_path", ""),
-            }
-        finally:
-            if cleanup is not None:
-                import shutil
-
-                shutil.rmtree(cleanup, ignore_errors=True)
+        raise RemoteOpsError("history_read_only", "Use analysis.build and analysis.run for a new run")
 
     def wait_receipt(self, job_id: str, *, kind: str = "capsule", max_wait: float | None = None) -> dict:
         deadline = time.monotonic() + float(max_wait if max_wait is not None else self.timeout)

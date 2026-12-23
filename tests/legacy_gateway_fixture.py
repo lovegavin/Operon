@@ -19,12 +19,32 @@ from operon.remote_ops import (
 from operon.version import PRODUCT
 
 
-class LocalGatewayTransport:
-    """A tiny peer: plan store + asset stub + a real capsule store.
+def stored_history(service, capsule_id, *, status="completed", run_id="historical-001"):
+    """Archive-format fixture only. No worker or submission path is involved."""
+    from operon.capsule import receipt
 
-    It implements the same methods as the future peer server, so the host-side
-    orchestration (and its refusal paths) is exercised end to end without SSH.
-    """
+    folder = service.runs_dir(capsule_id) / run_id
+    folder.mkdir(parents=True)
+    record = {"schema": "capsule.run/1", "run_id": run_id, "capsule_id": capsule_id,
+              "status": status, "plan_sha256": service.inspect(capsule_id)["plan_sha256"],
+              "executed": status in {"completed", "succeeded", "failed"}, "requested_by": "fixture"}
+    (folder / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    if status in {"completed", "succeeded"}:
+        (folder / "results").mkdir()
+        (folder / "results/summary.json").write_text('{"rows": 2}\n', encoding="utf-8")
+    fields = dict(origin=capsule_id, executor=capsule_id, executed_by="fixture",
+                  capsule_id=capsule_id, run_id=run_id)
+    service._append_run_event(capsule_id, run_id, receipt.run_started(**fields))
+    event = {"completed": receipt.succeeded, "succeeded": receipt.succeeded,
+             "failed": receipt.failed, "interrupted": receipt.interrupted}.get(status)
+    if event:
+        service._append_run_event(capsule_id, run_id, event(**fields))
+    service.write_run_receipt(capsule_id, run_id)
+    return run_id
+
+
+class LocalGatewayTransport:
+    """In-process transport for historical plan and receipt serialization."""
 
     def __init__(self, root: Path, *, installed: set[str] | None = None, downloadable: set[str] | None = None,
                  denied: bool = False, library_check=None):
@@ -151,27 +171,6 @@ class LocalGatewayTransport:
                 raise RemoteOpsError(REMOTE_CONFLICT, "capsule was already accepted by this gateway") from None
             raise RemoteOpsError(REMOTE_STEP_FAILED, error.message, error.details) from None
         return {"record": record}
-
-    def _rpc_run_capsule(self, params):
-        capsule_id = str(params.get("capsule_id") or "")
-
-        def runner(context):
-            results = Path(str(context["run_dir"])) / "results"
-            results.mkdir(parents=True, exist_ok=True)
-            (results / "gateway.txt").write_text("remote gateway stub run\n", encoding="utf-8")
-            return {"status": "completed", "job_id": "gw-" + capsule_id[:10], "receipt": {"stub": True}}
-
-        try:
-            record = self.capsules.run(capsule_id, execute=bool(params.get("execute", True)), runner=runner)
-        except CapsuleError as error:
-            raise RemoteOpsError(error.code, error.message, error.details) from None
-        job_id = str(record.get("run_id") or "")
-        self.jobs[job_id] = {"status": record.get("status") or "completed", "run_id": record.get("run_id"),
-                             "capsule_id": capsule_id,
-                             "receipt": {"schema": "capsule-run-receipt/1", "capsule_id": capsule_id,
-                                         "run_id": record.get("run_id"), "status": record.get("status"),
-                                         "results": record.get("results"), "location": "remote"}}
-        return {"job_id": job_id, "run_id": job_id, "status": record.get("status")}
 
     def _rpc_capsule_archive(self, params):
         capsule_id = str(params.get("capsule_id") or "")

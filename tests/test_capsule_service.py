@@ -19,6 +19,7 @@ from operon.capsule.errors import (
     CapsuleError,
 )
 from operon.capsule.service import CapsuleService, legacy_inputs, run_inputs
+from legacy_gateway_fixture import stored_history
 from operon.capsule.build import stage_capsule
 from operon.capsule.errors import CAPSULE_MANIFEST_INVALID
 
@@ -69,14 +70,14 @@ def _build(service: CapsuleService, tmp_path: Path, **options) -> dict:
     return service.build(source)
 
 
-def test_build_inspect_export_import_accept_run_roundtrip(tmp_path: Path, service: CapsuleService) -> None:
+def test_build_inspect_export_import_and_accept_never_enable_archive_execution(tmp_path: Path, service: CapsuleService) -> None:
     built = _build(service, tmp_path)
     capsule_id = built["capsule_id"]
     plan_root = service.plan_root(capsule_id)
     assert built["identity"]["plan_sha256"] == built["plan_sha256"]
 
     report = service.inspect(capsule_id)
-    assert report["runnable"] is True, report["refusals"]
+    assert report["runnable"] is False and report["refusals"] == ["history_read_only"]
     assert report["plan_sha256"] == built["plan_sha256"]
     manifest = report["manifest"]
     # Frozen layout: inputs keep their names; no sibling inputs.json index.
@@ -101,14 +102,10 @@ def test_build_inspect_export_import_accept_run_roundtrip(tmp_path: Path, servic
     accepted = service.accept(copy_id, note="roundtrip")
     assert accepted["acceptance"]["decision"] == "accepted"
 
-    run = service.run(copy_id, execute=True, runner=lambda payload: {"status": "succeeded"})
-    assert run["status"] == "succeeded"
-    assert run["schema"] == "capsule.run/1"
-    run_path = Path(run["path"]) / "run.json"
-    assert run_path.is_file()
-    assert service.runs_dir(copy_id) in run_path.parents
-    assert plan_root not in run_path.parents
-    # Running must not change the frozen plan tree.
+    with pytest.raises(CapsuleError) as caught:
+        service.run(copy_id, execute=True, runner=lambda _: pytest.fail("Archive callback reached"))
+    assert caught.value.code == "history_read_only"
+    assert not service.runs(copy_id)
     from operon.capsule.digest import plan_digest
 
     assert plan_digest(str(service.plan_root(copy_id))) == built["plan_sha256"]
@@ -238,7 +235,7 @@ def test_legacy_graph_without_bindings_is_skipped(tmp_path: Path) -> None:
     assert bindings["skipped"] is True and bindings["ok"] is True, bindings
 
 
-def test_run_writes_a_signed_receipt_ledger_and_keeps_the_plan_tree(
+def test_rejected_run_preserves_a_signed_historical_receipt_and_the_plan_tree(
     tmp_path: Path, service: CapsuleService
 ) -> None:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -250,9 +247,10 @@ def test_run_writes_a_signed_receipt_ledger_and_keeps_the_plan_tree(
     plan = service.plan_root(capsule_id)
     before = sorted(str(item.relative_to(plan)) for item in plan.rglob("*"))
 
-    record = service.run(capsule_id)
-    assert record["status"] == "prepared"
-    run_id = record["run_id"]
+    run_id = stored_history(service, capsule_id, status="prepared")
+    with pytest.raises(CapsuleError) as caught:
+        service.run(capsule_id, run_id=run_id)
+    assert caught.value.code == "history_read_only"
     ledger = service.receipt_dir(capsule_id, run_id) / "events.log"
     assert ledger.is_file()
 
@@ -261,7 +259,6 @@ def test_run_writes_a_signed_receipt_ledger_and_keeps_the_plan_tree(
         service.receipt_dir(capsule_id, run_id), capsule_id, public_key=public_key)
     assert [event["state"] for event in events] == ["run_started"]
     assert events[0]["capsule_id"] == capsule_id
-    state = receipt_events._fold(events) if hasattr(receipt_events, "_fold") else None
 
     after = sorted(str(item.relative_to(plan)) for item in plan.rglob("*"))
     assert before == after, "a run must not add files to the plan tree"
@@ -271,8 +268,12 @@ def test_run_writes_a_signed_receipt_ledger_and_keeps_the_plan_tree(
     assert declared and all(path.startswith("inputs/") for path in declared)
 
 
-def test_run_capsule_wrapper_rejects_remote_before_io():
+def test_run_capsule_wrapper_rejects_before_io(tmp_path):
     from operon.capsule.service import run_capsule
 
     with pytest.raises(ValueError, match="remote capsule execution"):
         run_capsule("sbx1_deadbeef", mode="remote")
+    with pytest.raises(CapsuleError) as blocked:
+        run_capsule("sbx1_deadbeef", store=tmp_path / "unused", execute=True,
+                    runner=lambda _: pytest.fail("Reached an archive callback"))
+    assert blocked.value.code == "history_read_only" and not list(tmp_path.iterdir())

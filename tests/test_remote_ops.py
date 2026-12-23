@@ -1,9 +1,4 @@
-"""Remote plan/capsule orchestration against an in-process peer stub.
-
-The stub (``LocalGatewayTransport``) implements the peer RPC surface; the real
-peer server does not implement these methods yet, so the test that would use a
-real installation is skipped with an explicit reason.
-"""
+"""Historical peer serialization and rejection of obsolete remote submission."""
 
 from __future__ import annotations
 
@@ -17,6 +12,7 @@ from legacy_gateway_fixture import LocalGatewayTransport
 from operon.capsule import service as capsule_service
 from operon.capsule.service import CapsuleService
 from operon.remote_ops import (
+    ManagerTransport,
     _translate,
     REMOTE_CONFLICT,
     REMOTE_NOT_CONNECTED,
@@ -138,34 +134,20 @@ def test_remote_asset_download_failure_is_reported(tmp_path: Path) -> None:
     assert fetched["failed"] == ["asset-x"]
 
 
-def test_submit_capsule_upload_import_accept_run_receipt(tmp_path: Path) -> None:
+@pytest.mark.parametrize("wait", [False, True])
+def test_history_submission_never_transfers_a_plan_or_archive(tmp_path, wait):
     local, built = make_capsule(tmp_path)
-    peer = LocalGatewayTransport(tmp_path / "peer", installed={"asset-b"}, downloadable={"asset-a"},
-                                  library_check=LIBRARY_CHECK)
+    peer = LocalGatewayTransport(tmp_path / "peer", library_check=LIBRARY_CHECK)
     peer.connect()
-    plan = {"requirements": ["asset-b"], "capsule_id": built["capsule_id"]}
     ops = RemoteOps(peer, key="peer-1", capsule_service=local)
-
-    submitted = ops.submit_capsule(
-        local.plan_root(built["capsule_id"]),
-        plan=plan,
-        wait=True,
-        max_wait=5.0,
-    )
-
-    steps = [step["step"] for step in submitted["steps"]]
-    assert steps[:8] == ["upload_plan", "check_assets", "environment", "upload_capsule",
-                         "import_capsule", "accept_capsule", "run_capsule", "receipt"]
-    # The builder pulls the result capsule back over the same session.
-    assert steps[8:] == ["capsule_archive", "capsule_return"]
-    assert submitted["returned"]["trust"] == "returned"
-    assert submitted["returned"]["run_id"] == submitted["job_id"]
-    assert submitted["capsule_id"] == built["capsule_id"]
-    assert submitted["status"] in {"completed", "submitted"}
-    assert submitted["receipt"]["location"] == "remote"
-    # The peer imported and accepted its own copy of the same plan tree.
-    record = peer.capsules.inspect(built["capsule_id"])
-    assert record["plan_sha256"] == built["plan_sha256"]
+    source = local.plan_root(built["capsule_id"])
+    before = list(peer.calls)
+    for _ in range(2):
+        with pytest.raises(RemoteOpsError) as rejected:
+            ops.submit_capsule(source, plan={"requirements": ["asset-b"]}, wait=wait)
+        assert rejected.value.code == "history_read_only"
+    assert peer.calls == before and not peer.capsules.list() and not peer.jobs
+    assert not local.runs(built["capsule_id"])
 
 
 class _ConflictError(Exception):
@@ -185,22 +167,20 @@ class _ConflictTransport:
         pass
 
 
+def test_transport_cannot_forward_archive_execution():
+    class Offline:
+        def call(self, *args):
+            pytest.fail("Archive execution reached the peer")
+
+    with pytest.raises(RemoteOpsError) as rejected:
+        ManagerTransport(Offline(), "lab").call("run_capsule", {"execute": True})
+    assert rejected.value.code == "history_read_only"
+
+
 def test_conflict_is_mapped_to_a_stable_code() -> None:
     mapped = _translate(_ConflictError("capsule already accepted with a different revision"), "peer-1")
     assert mapped.code == REMOTE_CONFLICT
     assert mapped.details.get("connection") == "peer-1"
-
-
-def test_submit_capsule_twice_reuses_the_same_accepted_capsule(tmp_path: Path) -> None:
-    local, built = make_capsule(tmp_path)
-    peer = LocalGatewayTransport(tmp_path / "peer", library_check=LIBRARY_CHECK)
-    peer.connect()
-    ops = RemoteOps(peer, key="peer-1", capsule_service=local)
-    source = local.plan_root(built["capsule_id"])
-    first = ops.submit_capsule(source, wait=False)
-    second = ops.submit_capsule(source, wait=False)
-    assert first["capsule_id"] == second["capsule_id"] == built["capsule_id"]
-    assert second["status"] in {"completed", "submitted"}
 
 
 def test_permission_denied_and_not_connected(tmp_path: Path) -> None:

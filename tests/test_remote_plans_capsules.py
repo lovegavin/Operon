@@ -199,7 +199,7 @@ def test_environment_includes_plan_requirements(remote: RemoteService) -> None:
     assert empty["plan_id"] == ""
 
 
-def test_capsule_upload_import_accept_run_receipt(remote: RemoteService,
+def test_capsule_upload_import_accept_cannot_create_a_run(remote: RemoteService,
                                                   tmp_path: Path) -> None:
     data, capsule_id, plan_sha256 = _build_capsule(tmp_path)
     digest = hashlib.sha256(data).hexdigest()
@@ -228,13 +228,13 @@ def test_capsule_upload_import_accept_run_receipt(remote: RemoteService,
     assert record["plan_sha256"] == plan_sha256
     assert record["accepted_at"]
 
-    remote.plans.runner = lambda context: {"status": "completed", "run_id": context["run_id"]}
-    run = _call(remote, "run_capsule", capsule_id=capsule_id, execute=True)
-    assert run["status"] == "completed"
-    assert run["job_id"]
-    receipt = _call(remote, "capsule_receipt", job_id=run["job_id"], kind="capsule")
-    assert receipt["receipt"]["status"] == "completed"
-    assert receipt["receipt"]["capsule_id"] == capsule_id
+    remote.plans.runner = lambda context: pytest.fail("unexpected historical callback")
+    for execute in (False, True):
+        denied = _error(lambda: _call(remote, "run_capsule", capsule_id=capsule_id, execute=execute))
+        assert denied.code == "capsule_required" and denied.status == 410
+    assert not remote.plans._capsules().runs(capsule_id)
+    assert not remote.plans.jobs_root.exists()
+    assert json.loads(record_path.read_bytes()) == record
 
 
 def test_invalid_capsule_upload_and_unknown_import(remote: RemoteService) -> None:
@@ -244,11 +244,14 @@ def test_invalid_capsule_upload_and_unknown_import(remote: RemoteService) -> Non
     assert error.code == "capsule_not_found"
 
 
-def test_run_without_runner_is_unavailable(tmp_path: Path) -> None:
+def test_run_is_retired_after_workspace_validation(tmp_path: Path) -> None:
     handler = plan_service.RemotePlans(tmp_path)
     error = _error(lambda: handler.handle("run_capsule", {
         "capsule_id": "sbx1_" + "a" * 64, "execute": True}))
-    assert error.code == "run_unavailable"
+    assert error.code == "capsule_required" and error.status == 410
+    invalid = _error(lambda: handler.handle("run_capsule", {"workspace": str(tmp_path / "other")}))
+    assert invalid.code == "unauthorized" and invalid.status == 403
+    assert not list(tmp_path.iterdir())
 
 
 def test_cross_workspace_is_unauthorized(remote: RemoteService, tmp_path: Path) -> None:

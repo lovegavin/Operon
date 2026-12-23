@@ -7,6 +7,7 @@ import pytest
 from operon.capsule import service as capsule_service
 from operon.capsule.errors import CapsuleError
 from operon.capsule.service import CapsuleService
+from legacy_gateway_fixture import stored_history
 
 
 class _FakeBindings:
@@ -55,71 +56,31 @@ def _events(service, run_id):
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
-def _run_id(service, capsule_id):
-    runs = service.runs(capsule_id)
-    assert runs
-    return str(runs[0])
+@pytest.mark.parametrize("status", ["prepared", "running", "failed", "interrupted", "succeeded"])
+def test_archive_resume_never_changes_receipts_or_repeats_a_step(service, tmp_path, status):
+    capsule_id = _build(service, tmp_path)["capsule_id"]
+    run_id = stored_history(service, capsule_id, status=status)
 
+    def snapshot():
+        return {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
 
-def test_failed_run_resumes_under_same_id(service, tmp_path):
-    built = _build(service, tmp_path)
-    capsule_id = str(built["capsule_id"])
-
-    def crash(_payload):
-        raise RuntimeError("executor crashed")
-
-    with pytest.raises(CapsuleError):
-        service.run(capsule_id, execute=True, runner=crash)
-    run_id = _run_id(service, capsule_id)
-    assert _record(service, capsule_id, run_id)["status"] == "failed"
-
-    result = service.resume(capsule_id, run_id, runner=lambda payload: {"status": "succeeded"})
-    assert result["resumed"] is True
-    assert result["run_id"] == run_id
-    assert result["status"] == "succeeded"
-    assert result["attempts"] == 2
-    assert _record(service, capsule_id, run_id)["executed"] is True
-    states = [event["state"] for event in _events(service, run_id)]
-    assert states == ["run_started", "failed", "run_started", "succeeded"]
-
-
-def test_resume_is_idempotent_after_success(service, tmp_path):
-    built = _build(service, tmp_path)
-    capsule_id = str(built["capsule_id"])
-    service.run(capsule_id, execute=True, runner=lambda payload: {"status": "succeeded"})
-    run_id = _run_id(service, capsule_id)
-    before = [event["state"] for event in _events(service, run_id)]
-
-    def must_not_run(_payload):
-        raise AssertionError("completed run must not execute again")
-
-    result = service.resume(capsule_id, run_id, runner=must_not_run)
-    assert result["resumed"] is False
-    assert [event["state"] for event in _events(service, run_id)] == before
-
-
-def test_interrupted_run_resumes(service, tmp_path):
-    built = _build(service, tmp_path)
-    capsule_id = str(built["capsule_id"])
-    service.run(capsule_id)
-    run_id = _run_id(service, capsule_id)
-    assert _record(service, capsule_id, run_id)["status"] == "prepared"
-
-    service.mark_interrupted(capsule_id, run_id)
-    assert _record(service, capsule_id, run_id)["status"] == "interrupted"
-    result = service.resume(capsule_id, run_id, runner=lambda payload: {"status": "succeeded"})
-    assert result["status"] == "succeeded"
-    states = [event["state"] for event in _events(service, run_id)]
-    assert states == ["run_started", "interrupted", "run_started", "succeeded"]
+    before = snapshot()
+    for execute in (True, False):
+        with pytest.raises(CapsuleError) as caught:
+            service.resume(capsule_id, run_id, execute=execute, runner=lambda _: pytest.fail("Re-execution"))
+        assert caught.value.code == "history_read_only"
+    assert _record(service, capsule_id, run_id)["status"] == status
+    assert snapshot() == before
 
 
 def test_mark_runs_interrupted_scans_store(service, tmp_path):
     built = _build(service, tmp_path)
     capsule_id = str(built["capsule_id"])
-    service.run(capsule_id)
+    run_id = stored_history(service, capsule_id, status="prepared")
     marked = service.mark_runs_interrupted()
-    assert marked
-    assert all(item["status"] == "interrupted" for item in marked)
+    assert len(marked) == 1 and marked[0]["status"] == "interrupted"
+    assert [event["state"] for event in _events(service, run_id)] == ["run_started", "interrupted"]
+    assert not service.mark_runs_interrupted()
 
 
 def test_root_run_module_only_offers_history():

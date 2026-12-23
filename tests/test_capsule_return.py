@@ -1,9 +1,4 @@
-"""Result-capsule return leg: the executor archives, the builder pulls and imports.
-
-Every test runs in-process (``LocalGatewayTransport`` stands in for the peer)
-and touches no network: the return leg is one pull inside the session that
-submitted the capsule, never a callback from the executor.
-"""
+"""Verify historical result archives and receipts using an in-process peer."""
 
 from __future__ import annotations
 
@@ -22,7 +17,7 @@ from operon.documents import CommandError
 from operon.remote import plan_service
 from operon.remote.plan_service import RemotePlans
 from operon.remote_ops import RemoteOps
-from legacy_gateway_fixture import LocalGatewayTransport
+from legacy_gateway_fixture import LocalGatewayTransport, stored_history
 
 LIBRARY_CHECK = lambda operators: {"ok": True, "detail": "test library", "missing": []}  # noqa: E731
 
@@ -55,13 +50,6 @@ def make_source(root: Path) -> Path:
     return root
 
 
-def runner(context):
-    results = Path(str(context["run_dir"])) / "results"
-    results.mkdir(parents=True, exist_ok=True)
-    (results / "summary.json").write_text('{"rows": 2}\n', encoding="utf-8")
-    return {"status": "completed", "metrics": {"rows": 2}}
-
-
 def _tree_digest(root: Path) -> str:
     digest = hashlib.sha256()
     for path in sorted(item for item in root.rglob("*") if item.is_file()):
@@ -78,20 +66,17 @@ def _executor(tmp_path: Path) -> tuple[CapsuleService, str, str]:
     service = _service(tmp_path, "executor")
     built = service.build(make_source(tmp_path / "source"))
     capsule_id = str(built["capsule_id"])
-    record = service.run(capsule_id, execute=True, runner=runner)
-    return service, capsule_id, str(record["run_id"])
+    return service, capsule_id, stored_history(service, capsule_id)
 
 
-def _submit(tmp_path: Path) -> tuple[dict, CapsuleService, LocalGatewayTransport]:
+def _fetch(tmp_path: Path):
+    executor, capsule_id, run_id = _executor(tmp_path)
     builder = _service(tmp_path, "builder")
-    built = builder.build(make_source(tmp_path / "source"))
-    exported = Path(builder.export(built["capsule_id"])["archive"])
-    archive = tmp_path / "source.capsule"
-    archive.write_bytes(exported.read_bytes())
     peer = LocalGatewayTransport(tmp_path / "peer", library_check=LIBRARY_CHECK)
+    peer.capsules = executor
     peer.connect()
-    ops = RemoteOps(peer, capsule_service=builder, sleeper=lambda _seconds: None)
-    return ops.submit_capsule(archive, download_dir=tmp_path / "returns"), builder, peer
+    ops = RemoteOps(peer, capsule_service=builder)
+    return ops.fetch_capsule(capsule_id, run_id=run_id, download_dir=tmp_path / "returns"), peer
 
 
 def test_export_import_roundtrip_keeps_identity_and_carries_receipt(tmp_path: Path) -> None:
@@ -166,17 +151,12 @@ def test_archive_over_limit_is_refused_not_truncated(tmp_path: Path, monkeypatch
     assert caught.value.details["size"] > 16
 
 
-def test_submit_fetch_imports_the_returned_capsule(tmp_path: Path) -> None:
-    result, _builder, peer = _submit(tmp_path)
-    returned = result["returned"]
-    assert returned is not None and returned["trust"] == "returned"
-    assert result["status"] == "completed"
-    steps = [step["step"] for step in result["steps"]]
-    assert steps[-2:] == ["capsule_archive", "capsule_return"]
+def test_fetch_imports_the_historical_capsule(tmp_path: Path) -> None:
+    returned, peer = _fetch(tmp_path)
+    assert returned["trust"] == "returned"
 
     local = Path(returned["local_path"])
     assert local.is_file() and local.parent == tmp_path / "returns"
-    assert result["local_capsule"] == str(local)
     receipt_path = Path(returned["receipt"])
     assert receipt_path.is_file()
     payload = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -200,18 +180,18 @@ def test_return_leg_opens_no_outbound_connection(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket, "create_connection", create_connection)
 
-    result, _builder, peer = _submit(tmp_path)
-    assert result["returned"]["trust"] == "returned"
+    returned, peer = _fetch(tmp_path)
+    assert returned["trust"] == "returned"
     assert outbound == [], "the executor must never call back; only the builder pulls"
     assert [method for method, _params in peer.calls][-1] == "capsule_archive"
 
 
-def test_run_and_export_leave_the_plan_tree_untouched(tmp_path: Path) -> None:
+def test_historical_export_leaves_the_plan_tree_untouched(tmp_path: Path) -> None:
     service = _service(tmp_path, "executor")
     capsule_id = str(service.build(make_source(tmp_path / "source"))["capsule_id"])
     before = _tree_digest(service.plan_root(capsule_id))
-    record = service.run(capsule_id, execute=True, runner=runner)
-    service.export_result(capsule_id, str(record["run_id"]))
+    run_id = stored_history(service, capsule_id)
+    service.export_result(capsule_id, run_id)
     assert _tree_digest(service.plan_root(capsule_id)) == before
 
 

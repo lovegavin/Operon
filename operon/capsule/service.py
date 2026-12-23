@@ -75,7 +75,7 @@ from .errors import (
 )
 from .identity import TRUST_LEVELS, load_identity, make_identity, write_identity
 from .paths import check_collisions, reject_link, validate_relative
-from .verify import verify_capsule, verify_step
+from .verify import verify_capsule
 
 SERVICE_SCHEMA = "capsule-service/1"
 PREVIEW_SCHEMA = "capsule-preview/1"
@@ -1470,7 +1470,7 @@ class CapsuleService:
                 "name": "results",
                 "code": CAPSULE_HAS_RESULTS,
                 "ok": not has_results,
-                "detail": "capsule carries results; repack with --strip-results before running" if has_results else "no results attached",
+                "detail": "historical capsule carries results" if has_results else "no results attached",
             },
             {
                 "name": "plan",
@@ -1505,8 +1505,10 @@ class CapsuleService:
             )
         library = self._library(manifest)
         checks.append({"name": "library", "code": LIBRARY_MISSING, "ok": bool(library.get("ok")), "detail": library.get("detail"), "missing": library.get("missing", [])})
+        checks.append({"name": "execution", "code": "history_read_only", "ok": False,
+                       "detail": "Use analysis.build and analysis.run for a new run"})
         refusals = [check["code"] for check in checks if not check["ok"]]
-        return {"runnable": not refusals, "checks": checks, "refusals": refusals}
+        return {"runnable": False, "checks": checks, "refusals": refusals}
 
     def _report(self, capsule_id: str) -> dict:
         capsule_id = self._require_id(capsule_id)
@@ -2479,104 +2481,7 @@ class CapsuleService:
         run_id: str | None = None,
         requested_by: str | None = None,
     ) -> dict:
-        if mode != "local" or (execute and runner is None):
-            raise CapsuleError("history_read_only", "Use analysis.build and analysis.run for a new run")
-        capsule_id = self._require_id(capsule_id)
-        identity = self._identity(capsule_id)
-        report = self._report(capsule_id)
-        if not report["runnable"]:
-            failure = next((check for check in report["checks"] if not check["ok"]), None)
-            code = (failure or {}).get("code") or PLAN_NOT_READY
-            message = (failure or {}).get("detail") or "capsule is not runnable"
-            raise CapsuleError(code, message)
-        plan = self.plan_root(capsule_id)
-        manifest = report["manifest"]
-        steps = []
-        for step in manifest.get("steps", []):
-            step_id = str(step.get("step_id") or "")
-            digests = verify_step(str(plan), manifest, step_id)
-            steps.append({"step_id": step_id, "operator": step.get("operator"), "digests": digests})
-        # v1: inputs are exactly the manifest-listed files under ``inputs/``.
-        # Legacy trees that still carry a sibling ``inputs.json`` fall back to it.
-        inputs = run_inputs(plan, manifest)
-
-        run_id = str(run_id or f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}")
-        validate_relative(run_id)
-        run_dir = self.runs_dir(capsule_id) / run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
-        record: dict[str, Any] = {
-            "schema": RUN_SCHEMA,
-            "run_id": run_id,
-            "capsule_id": capsule_id,
-            "plan_sha256": identity.get("plan_sha256"),
-            "manifest_sha256": report.get("manifest_sha256"),
-            "has_results": report["has_results"],
-            "status": "prepared",
-            "executed": False,
-            "requested_at": _now(),
-            "requested_by": requested_by or self.created_by,
-            "acceptance": (report.get("acceptance") or {}).get("decision"),
-            "checks": report["checks"],
-            "steps": steps,
-            "inputs": inputs,
-        }
-        _write_json(run_dir / "run.json", record)
-        try:
-            self._append_run_event(capsule_id, run_id, receipt_events.run_started(
-                origin=capsule_id, executor=capsule_id,
-                executed_by=str(record.get("requested_by") or self.created_by),
-                capsule_id=capsule_id, run_id=run_id))
-        except receipt_events.ReceiptError:
-            raise
-        except Exception as error:  # noqa: BLE001 - a ledger failure is a run failure
-            raise CapsuleError(CAPSULE_RUN_FAILED, f"{run_id}: cannot open receipt: {error}") from error
-
-        if execute and runner is not None:
-            try:
-                outcome = runner(
-                    {
-                        "capsule_id": capsule_id,
-                        "plan_root": str(plan),
-                        "manifest": manifest,
-                        "run_id": run_id,
-                        "run_dir": str(run_dir),
-                    }
-                )
-            except Exception as error:  # noqa: BLE001 - surface the failure as a receipt
-                code = getattr(error, "code", CAPSULE_RUN_FAILED)
-                record["status"] = "failed"
-                record["executed"] = True
-                record["error"] = {"code": str(code), "message": str(error)}
-                record["finished_at"] = _now()
-                _write_json(run_dir / "run.json", record)
-                try:
-                    self._append_run_event(capsule_id, run_id, receipt_events.failed(
-                        origin=capsule_id, executor=capsule_id,
-                        executed_by=str(record.get("requested_by") or self.created_by),
-                        capsule_id=capsule_id, run_id=run_id))
-                except receipt_events.ReceiptError:
-                    pass
-                try:
-                    self.write_run_receipt(capsule_id, run_id)
-                except OSError:
-                    pass  # the anchor is authoritative; the copy is best effort
-                raise CapsuleError(CAPSULE_RUN_FAILED, f"{run_id}: {error}") from error
-            record["executed"] = True
-            record["status"] = str((outcome or {}).get("status") or "submitted")
-            record["outcome"] = dict(outcome or {})
-            record["finished_at"] = _now()
-            _write_json(run_dir / "run.json", record)
-            try:
-                self._append_run_event(capsule_id, run_id, receipt_events.succeeded(
-                    origin=capsule_id, executor=capsule_id,
-                    executed_by=str(record.get("requested_by") or self.created_by),
-                    capsule_id=capsule_id, run_id=run_id))
-            except receipt_events.ReceiptError as error:
-                raise CapsuleError(CAPSULE_RUN_FAILED, f"{run_id}: {error}") from error
-        self.write_run_receipt(capsule_id, run_id)
-        return {**record, "path": str(run_dir), "plan_root": str(plan)}
-
-    # -- resume ---------------------------------------------------------
+        raise CapsuleError("history_read_only", "Use analysis.build and analysis.run for a new run")
 
     def _run_record(self, capsule_id: str, run_id: str) -> tuple[Path, dict[str, Any]]:
         capsule_id = self._require_id(capsule_id)
@@ -2624,78 +2529,7 @@ class CapsuleService:
 
     def resume(self, capsule_id: str, run_id: str, *, execute: bool = True,
                runner: Runner | None = None, requested_by: str | None = None) -> dict:
-        if runner is None:
-            raise CapsuleError("history_read_only", "Use analysis.build and analysis.run for a new run")
-        capsule_id = self._require_id(capsule_id)
-        run_dir, record = self._run_record(capsule_id, run_id)
-        status = str(record.get("status") or "")
-        if status == "succeeded" or (
-            record.get("executed")
-            and str((record.get("outcome") or {}).get("status") or "") == "succeeded"
-        ):
-            return {**record, "path": str(run_dir), "resumed": False}
-        if status == "running":
-            raise CapsuleError(CAPSULE_RUN_FAILED, f"{run_id}: run is still running")
-        if status not in {"prepared", "interrupted", "failed"}:
-            raise CapsuleError(CAPSULE_RUN_FAILED, f"{run_id}: run status {status!r} is not resumable")
-        identity = self._identity(capsule_id)
-        if str(record.get("plan_sha256") or "") != str(identity.get("plan_sha256") or ""):
-            raise CapsuleError("resume_identity_mismatch", f"{run_id}: plan identity changed")
-        if not execute:
-            raise CapsuleError(CAPSULE_RUN_FAILED, "resume requires execute=True")
-        report = self._report(capsule_id)
-        if not report["runnable"]:
-            failure = next((check for check in report["checks"] if not check["ok"]), None)
-            raise CapsuleError((failure or {}).get("code") or PLAN_NOT_READY,
-                               (failure or {}).get("detail") or "capsule is not runnable")
-        attempts = int(record.get("attempts") or 1) + 1
-        record.update({
-            "status": "running", "executed": False, "attempts": attempts,
-            "resumed_at": _now(),
-            "requested_by": requested_by or record.get("requested_by") or self.created_by,
-        })
-        _write_json(run_dir / "run.json", record)
-        self._append_run_event(capsule_id, str(run_id), receipt_events.run_started(
-            origin=capsule_id, executor=str(record.get("tree_fp") or capsule_id),
-            executed_by=str(record.get("requested_by") or self.created_by),
-            capsule_id=capsule_id, run_id=str(run_id), attempt=attempts))
-        plan = self.plan_root(capsule_id)
-        manifest = report["manifest"]
-        try:
-            outcome = runner({
-                "capsule_id": capsule_id, "plan_root": str(plan),
-                "manifest": manifest, "run_id": str(run_id), "run_dir": str(run_dir),
-            })
-        except Exception as error:
-            code = getattr(error, "code", CAPSULE_RUN_FAILED)
-            record["status"] = "failed"
-            record["executed"] = True
-            record["error"] = {"code": str(code), "message": str(error)}
-            record["finished_at"] = _now()
-            _write_json(run_dir / "run.json", record)
-            try:
-                self._append_run_event(capsule_id, str(run_id), receipt_events.failed(
-                    origin=capsule_id, executor=str(record.get("tree_fp") or capsule_id),
-                    executed_by=str(record.get("requested_by") or self.created_by),
-                    capsule_id=capsule_id, run_id=str(run_id), attempt=attempts))
-            except receipt_events.ReceiptError:
-                pass
-            try:
-                self.write_run_receipt(capsule_id, str(run_id))
-            except OSError:
-                pass
-            raise CapsuleError(CAPSULE_RUN_FAILED, f"{run_id}: {error}") from error
-        record["executed"] = True
-        record["status"] = str((outcome or {}).get("status") or "submitted")
-        record["outcome"] = dict(outcome or {})
-        record["finished_at"] = _now()
-        _write_json(run_dir / "run.json", record)
-        self._append_run_event(capsule_id, str(run_id), receipt_events.succeeded(
-            origin=capsule_id, executor=str(record.get("tree_fp") or capsule_id),
-            executed_by=str(record.get("requested_by") or self.created_by),
-            capsule_id=capsule_id, run_id=str(run_id), attempt=attempts))
-        self.write_run_receipt(capsule_id, str(run_id))
-        return {**record, "path": str(run_dir), "plan_root": str(plan), "resumed": True}
+        raise CapsuleError("history_read_only", "Use analysis.build and analysis.run for a new run")
 
 
 # ---------------------------------------------------------------------------
@@ -2866,10 +2700,4 @@ def run_capsule(
 ) -> dict:
     if mode != "local" or remote is not None or remote_key is not None:
         raise ValueError("remote capsule execution is unavailable for historical archives")
-    return service_for(application, directory=store).run(
-        capsule_id,
-        execute=execute,
-        runner=runner,
-        run_id=run_id,
-        requested_by=requested_by,
-    )
+    raise CapsuleError("history_read_only", "Use analysis.build and analysis.run for a new run")

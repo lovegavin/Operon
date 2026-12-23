@@ -39,7 +39,7 @@ from operon.capsule.errors import (
 )
 from operon.capsule.run_model import CapsuleRunState, parse as parse_run_state
 from operon.capsule.service import CapsuleService, library_check_for
-from operon.documents import CommandError
+from operon.documents import CommandError, capsule_required
 
 PLAN_LIMIT = 4 * 1024 * 1024
 CAPSULE_LIMIT = 8 * 1024 * 1024 * 1024
@@ -152,12 +152,10 @@ class RemotePlans:
     """Handler object bound to one remote workspace."""
 
     def __init__(self, workspace, *, application: Any = None,
-                 snapshot: Callable[[], Mapping[str, Any]] | None = None,
-                 runner: Callable[..., Any] | None = None):
+                 snapshot: Callable[[], Mapping[str, Any]] | None = None):
         self.workspace = Path(workspace).resolve()
         self.application = application
         self.snapshot = snapshot
-        self.runner = runner
         self.plans_root = self.workspace / ".operon" / "remote-plans"
         self.store_root = self.workspace / ".operon" / "assets"
         self.capsules_root = self.workspace / ".operon" / "remote-capsules"
@@ -407,57 +405,7 @@ class RemotePlans:
         return {"record": record, "capsule_id": capsule_id, "path": str(path)}
 
     def _run_capsule(self, params: Mapping[str, Any]) -> dict:
-        capsule_id = self._capsule_id(params)
-        execute = bool(params.get("execute", False))
-        if execute and self.runner is None:
-            raise CommandError("run_unavailable",
-                               "no capsule runner is available on this workspace",
-                               status=409)
-        try:
-            result = self._capsules().run(
-                capsule_id, mode="local", execute=execute,
-                runner=self.runner, requested_by="remote")
-        except CapsuleError as error:
-            raise CommandError(error.code, error.message, details=error.details) from error
-        job_id = str(result.get("run_id") or "")
-        status = str(result.get("status") or "prepared")
-        run_receipt: dict = {}
-        archive: dict = {}
-        if job_id:
-            # The result capsule is the only channel back to the builder: it is
-            # never pushed from here (one-way link, no callback), only published
-            # in this workspace for the builder's next ``capsule_archive`` call.
-            try:
-                run_receipt = self._capsules().write_run_receipt(capsule_id, job_id)
-                archive = self._result_archive(capsule_id, job_id)
-            except CapsuleError as error:
-                raise CommandError(error.code, error.message, details=error.details)
-        receipt = {
-            "schema": "remote-receipt/1", "kind": "capsule", "job_id": job_id,
-            "capsule_id": capsule_id, "status": status, "capsule": result,
-            "run_id": job_id,
-            "records": run_receipt.get("records") or {},
-            "run_receipt": {
-                "path": str(self._capsules().runs_dir(capsule_id) / job_id / "receipt.json") if job_id else "",
-                "tree_sha256": str(run_receipt.get("tree_sha256") or ""),
-                "outputs": len(run_receipt.get("outputs") or []),
-            },
-            "archive_sha256": str(archive.get("sha256") or ""),
-            "archive_size": int(archive.get("size") or 0),
-            "archive": str(archive.get("path") or ""),
-            "created_at": _now(),
-        }
-        if job_id:
-            _write_json(self.jobs_root / f"{job_id}.json", receipt)
-        return {"job_id": job_id, "status": status, "receipt": receipt,
-                "capsule_id": capsule_id, "run_id": job_id,
-                "archive_sha256": str(archive.get("sha256") or ""),
-                "records": run_receipt.get("records") or {}}
-
-    def _result_archive(self, capsule_id: str, run_id: str) -> dict:
-        """Publish ``exports/<capsule_id>-<run_id>.capsule`` in this workspace."""
-        destination = self._capsules().export_dir() / f"{capsule_id}-{run_id}.capsule"
-        return self._capsules().export_result(capsule_id, run_id, destination=destination)
+        raise capsule_required()
 
     def _capsule_inventory(self, params: Mapping[str, Any]) -> dict:
         """Read-only list of imported capsules and their runs.

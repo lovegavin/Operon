@@ -407,7 +407,6 @@ class RemoteRuntime:
             key=connection,
             capsule_service=self._local_capsules(),
             timeout=CONNECT_TIMEOUT,
-            ledger=self.ledger,
         )
 
     # -- polling ---------------------------------------------------------

@@ -26,7 +26,7 @@ class RemoteError(ValueError):
 
 
 def check_method(method):
-    if method in RETIRED_SUBMISSIONS:
+    if method in RETIRED_SUBMISSIONS or method == 'run_capsule':
         from operon.documents import capsule_required
         error = capsule_required()
         raise RemoteError(str(error), code=error.code)

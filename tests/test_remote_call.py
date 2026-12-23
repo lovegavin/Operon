@@ -48,7 +48,7 @@ def test_retired_submissions_do_not_reconnect_or_change_pending_requests(tmp_pat
     instance.persist()
     before = instance.path.read_bytes()
     instance.connect = lambda *a, **k: pytest.fail("Unexpected reconnect")
-    for method in ('run', 'cluster.submit', 'cluster.plan.submit', 'canvas.prepare', 'canvas.execute'):
+    for method in ('run', 'run_capsule', 'cluster.submit', 'cluster.plan.submit', 'canvas.prepare', 'canvas.execute'):
         with pytest.raises(RemoteError) as error:
             instance.call(key, method, {})
         assert error.value.code == 'capsule_required'
