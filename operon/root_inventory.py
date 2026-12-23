@@ -88,11 +88,11 @@ def _compute_nodes(data: Path) -> dict[str, Any]:
 
 
 def inventory(
-    data: str | Path, *, account: str = "", role: str = "", root_id: str = ""
+    data: str | Path, *, account: str = "", role: str = "", root_id: str = "", include_capsules: bool = True
 ) -> dict[str, Any]:
     """Return the actor-visible libraries and capsules for one root.
 
-    Capsule rows follow the ownership boundary of ``capsule.list``: admins see
+    Historical capsule rows follow the ownership boundary of ``capsule.list``: admins see
     every capsule and other accounts see only their own.  An omitted identity
     is anonymous and therefore sees no capsules.
     """
@@ -113,8 +113,9 @@ def inventory(
     document = {
         "schema": SCHEMA,
         "libraries": libraries,
-        "capsules": _capsule_rows(data_path, account=account, role=role, root_id=root_id),
     }
+    if include_capsules:
+        document["capsules"] = _capsule_rows(data_path, account=account, role=role, root_id=root_id)
     document.update(_compute_nodes(data_path))
     return document
 

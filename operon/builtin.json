@@ -570,7 +570,7 @@
     {
       "name": "analysis.list",
       "kind": "query",
-      "description": "Find previous grouped results by both columns. “按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。若返回 unavailable_count，说明检索不完整，请报告无法核验的项数。检索不完整或有多条成功记录时，列出可核验的候选运行号供用户选择，不猜先后，不打开候选。 If unavailable_count is present, report the incomplete search and ask before opening any match. A single successful match in a complete search gives capsule_id and run_id for analysis.result and analysis.export. Omit both filters only for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. Never reruns.",
+      "description": "Find previous grouped results by both columns. “按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。若有 unavailable_count，请回答“有 N 项无法核验”，并逐个贴出成功候选的完整运行号 run_id，哪怕只剩一个也要写全。检索不完整或有多个成功候选时，等用户选择再打开，不猜先后。 For an incomplete search or multiple successes, include every successful candidate’s full run_id in your answer, even a sole candidate. Report unavailable_count and wait for a choice. A single successful match in a complete search gives capsule_id and run_id for analysis.result and analysis.export. Omit both filters only for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. Never reruns.",
       "args": [
         {
           "name": "group",
@@ -3362,7 +3362,7 @@
     {
       "name": "root.targets",
       "kind": "query",
-      "description": "Discover this workspace, HTTPS links and compute targets without querying remote inventory. Offer workspace_url for separate browser sign-in only. Never forward credentials. For a signed-in SSH account, use workspace.files or workspace.list to work there. A saved sign-in does not prove connectivity or allow delegation.",
+      "description": "Discover this workspace, HTTPS links and compute targets without querying remote inventory. Local analysis_history indicates stored work for analysis.list without checking results. The capsules array covers read-only historical capsules only. Offer workspace_url for separate browser sign-in only. Never forward credentials. For a signed-in SSH account, use workspace.files or workspace.list to work there. A saved sign-in does not prove connectivity or allow delegation.",
       "args": [],
       "roles": [
         "owner",

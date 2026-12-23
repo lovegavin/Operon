@@ -134,7 +134,7 @@ def test_analyst_root_targets_exposes_only_owned_local_capsules(tmp_path):
     assert payload["schema"] == "root-targets/1"
     local = next(row for row in payload["targets"] if row.get("local"))
     assert local["ok"] is True
-    assert local["next_action"] == "analysis.list"
+    assert local["analysis_history"] == "empty" and local["next_action"] == "capsule.list"
     assert "slots" not in local and "slot_protocols" not in local["capsules"][0]
     assert local["account"] == "analyst80"
     assert local["role"] == "agent"

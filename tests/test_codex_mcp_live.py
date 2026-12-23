@@ -538,7 +538,8 @@ def test_codex_opens_verified_run_despite_incomplete_search(gateway, tmp_path, r
     started = time.monotonic()
     with _codex(config, tmp_path / "从历史接手") as (tools, call):
         assert set(tools) == {"analysis__list", "analysis__result", "analysis__export"}
-        assert "unavailable_count" in tools["analysis__list"]["description"]
+        description = tools["analysis__list"]["description"]
+        assert "unavailable_count" in description and "full run_id" in description and "完整运行号" in description
         assert _payload(call("list", **columns)) == expected
         record_property("partial_history_seconds", round(time.monotonic() - started, 3))
         for verb in ("result", "export"):

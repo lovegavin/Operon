@@ -77,9 +77,16 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     check(field("csv").value === draft && field("group").value === "门店" &&
       field("value").value === "实收" && !field("capsule").value, "unsaved CSV and columns must survive maintenance");
   }
-  if (phase === "empty" || phase === "pickup" || (phase === "create" && !portable)) {
+  if (["empty", "pickup", "history"].includes(phase) || (phase === "create" && !portable)) {
     await login();
     await wait("overview", () => !el("page-overview").hidden);
+    if (phase === "history") {
+      for (const [locale, expected] of [["en", "Reopen saved analyses"], ["zh", "查回已保存的分析"]]) {
+        el("lang").value = locale;
+        el("lang").dispatchEvent(new Event("change", {bubbles:true}));
+        await wait("overview hint " + locale, () => el("overview-analysis-hint").innerText.includes(expected));
+      }
+    }
     el("page-overview").querySelector('a[href="#/analysis"]').click();
     await wait("initial analysis", () => !el("page-analysis").hidden && !field("file").disabled);
   }
@@ -164,9 +171,20 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     for (const kind of ["groups", "chart", "report"]) ws("download-" + kind).click();
     return {rows, capsule:ws("capsule").value, run:ws("run-id").value};
   }
-  if (phase === "pickup") {
-    await wait("remote history", historyReady);
-    input("capsule", capsule);
+  if (phase === "pickup" || phase === "history") {
+    await wait("saved analyses", historyReady);
+    if (phase === "history") {
+      input("group", "地区");
+      input("value", "净额");
+      await click("find");
+      const matches = field("matches");
+      check(!field("history").hidden && !matches.value && !field("run-id").value && field("result").hidden &&
+          field("matches-warning").innerText.includes("1 项无法核验"), "incomplete search opened a run");
+      check(matches.options.length === 2 && matches.options[1].value === run, "wrong verified candidate");
+      matches.value = run;
+      matches.dispatchEvent(new Event("change", {bubbles:true}));
+      check(field("capsule").value === capsule && field("run-id").value === run, "incorrect selected run");
+    } else input("capsule", capsule);
     for (const failed of interrupted) {
       check(Array.from(field("runs").options).some(option => option.value === failed), "missing interrupted run");
       input("run-id", failed);
@@ -180,7 +198,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
       }
     }
     check(Array.from(field("runs").options).some(option => option.value === run), "missing remote run");
-    input("run-id", run);
+    if (phase === "pickup") input("run-id", run);
     await click("lookup");
     check(!field("result").hidden && field("run-id").value === run, "missing historical result");
     await field("chart").decode();
@@ -318,7 +336,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
 }
 
 try {
-  if (["create", "empty", "pickup", "connect", "workspace", "retrieve"].includes(inputs.phase)) {
+  if (["create", "empty", "pickup", "history", "connect", "workspace", "retrieve"].includes(inputs.phase)) {
     while (true) {
       const ready = await send("Runtime.evaluate", {
         expression: 'document.readyState === "complete" && !!document.getElementById("login-form")'

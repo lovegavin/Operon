@@ -921,6 +921,26 @@ class Workspace:
         return {**{key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status', 'result_sha256')},
                 'files': files}
 
+    def history_state(self):
+        """A navigation hint only. Identifiers, plan checks and results belong to list and result."""
+        try:
+            _local_paths(self.base.parent, self.base)
+            # A surviving current marker also takes the user to the incomplete inventory.
+            for directory, pattern, suffix in ((self.graphs, _REVISION, '.json'),
+                                               (self.capsules, _CAPSULE, ''),
+                                               (self.graphs / 'current', _REVISION, '')):
+                _local_paths(directory)
+                try:
+                    with os.scandir(directory) as entries:
+                        for entry in entries:
+                            if entry.name.endswith(suffix) and pattern.fullmatch(entry.name.removesuffix(suffix)):
+                                return 'present'
+                except FileNotFoundError:
+                    continue
+            return 'empty'
+        except (OSError, AnalysisError):
+            return 'unavailable'
+
     def _graph_history(self):
         """Check each saved revision once. A broken pointer never promotes an older save."""
         rows, damaged = {}, set()

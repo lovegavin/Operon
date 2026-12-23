@@ -84,8 +84,9 @@ INSTRUCTIONS = (
     "sufficient for a read-only search. Start with analysis__list(group=X, value=Y), without confirming "
     "headers or listing everything first. If unavailable_count is present, report how many entries "
     "could not be checked. The search is incomplete. Never assume a sole visible run is unique. "
-    "If the search is incomplete or has multiple successful matches, list the verified candidate "
-    "run IDs (if any) and ask which to open before reading results. "
+    "If the search is incomplete or has multiple successful matches, quote each successful "
+    "candidate's full run_id in your reply, even if only one is visible. "
+    "Ask which to open before reading results. "
     "Otherwise open the sole successful match. IDs are not chronological. "
     "Use analysis__export for grouped output files; "
     "it returns content, not saved paths. "
@@ -675,6 +676,7 @@ def _run_cli(
     *,
     stdin_text: str | None = None,
     ticket_secret: str | None = None,
+    target_actions: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Run one command through the root CLI and return its JSON reply.
 
@@ -697,7 +699,8 @@ def _run_cli(
     out, err = io.StringIO(), io.StringIO()
     try:
         stream_in = io.StringIO(stdin_text) if stdin_text is not None else None
-        exit_code = root_cli.main(argv, stdin=stream_in, stdout=out, stderr=err)
+        options = {"target_actions": target_actions} if target_actions is not None else {}
+        exit_code = root_cli.main(argv, stdin=stream_in, stdout=out, stderr=err, **options)
     except SystemExit as exc:  # argparse in the CLI can still call sys.exit
         exit_code = exc.code if isinstance(exc.code, int) else 1
     except Exception as exc:  # keep the transport alive; report the failure
@@ -847,6 +850,13 @@ def dispatch_tool(
     )
     try:
         cli_options: dict[str, Any] = {}
+        if command.id == "root.targets":
+            # Do not read local history on behalf of a locations-only key.
+            cli_options["target_actions"] = frozenset(
+                spec.id for spec in loaded.commands
+                if spec.id in {"analysis.discover", "analysis.list", "capsule.list"}
+                and _scope_allows(scope, spec.id) and authorization.role_allows(account, spec.roles)
+            )
         if stdin_text is not None:
             cli_options["stdin_text"] = stdin_text
         if scrub_ticket:

@@ -1283,6 +1283,7 @@ class RootApp:
         stderr=None,
         token=None,
         ticket=None,
+        target_actions=None,
     ):
         self.root = Path(root).expanduser()
         self.data = paths.data_dir(self.root)
@@ -1303,6 +1304,7 @@ class RootApp:
         self.remote_adapter = RemoteAdapter(self.root, self.data)
         self._receipt_account = {}
         self.explicit_token = token
+        self.target_actions = target_actions
         self.ticket = ticket
         self._sync_remote_actor()
 
@@ -3458,7 +3460,7 @@ class RootApp:
         return EXIT_OK
 
     def cmd_root_targets(self, args):
-        from .analysis import table_library
+        from .analysis import Workspace, table_library
         from .root_inventory import inventory
 
         session = self.load_session()
@@ -3468,8 +3470,13 @@ class RootApp:
             root_id = self.remote_adapter.local_root_id()
         except RemoteError:
             root_id = ""
+
+        def allowed(action):
+            return self.target_actions is None or action in self.target_actions
+
         try:
-            local_doc = inventory(self.data, account=account, role=role, root_id=root_id)
+            local_doc = inventory(self.data, account=account, role=role, root_id=root_id,
+                                  include_capsules=bool(account) and allowed("capsule.list"))
         except Exception as error:
             local_doc = {
                 "libraries": [],
@@ -3482,7 +3489,7 @@ class RootApp:
             "label": "This workspace",
             "state": "local",
             "selectable": True,
-            "next_action": "analysis.discover",
+            "next_action": None,
             "local": True,
             "channel": "local",
             "account": account,
@@ -3498,8 +3505,18 @@ class RootApp:
                          state="sign_in_required" if not account else "unavailable")
         else:
             local["table_library"] = table_library()
-            if local.get("capsules"):
+            if allowed("analysis.list"):
+                identity = {"username": account, "role": role, "created_at": session["account_created_at"]}
+                local["analysis_history"] = Workspace(self.data, identity).history_state()
+            if local.get("analysis_history") == "present":
                 local["next_action"] = "analysis.list"
+            elif local.get("capsules") and allowed("capsule.list"):
+                local["next_action"] = "capsule.list"
+            elif local.get("analysis_history") != "unavailable":
+                if allowed("analysis.discover"):
+                    local["next_action"] = "analysis.discover"
+                elif allowed("analysis.list"):
+                    local["next_action"] = "analysis.list"
         rows = [local]
         try:
             profiles = self.remote_adapter.list()
@@ -3525,11 +3542,11 @@ class RootApp:
                 )
             else:
                 lines.append(
-                    "local: this workspace (%s); account: %s; %d workspace libraries, %d capsules; "
-                    "CSV library: %s; next: %s"
+                    "local: this workspace (%s); account: %s; %d workspace libraries, %s historical capsules; "
+                    "CSV library: %s; analysis history: %s; next: %s"
                     % (row["state"], row["account"] or "-", len(row.get("libraries") or []),
-                       len(row.get("capsules") or []), row.get("table_library", {}).get("state", "-"),
-                       row["next_action"] or "-")
+                       len(row["capsules"]) if "capsules" in row else "-", row.get("table_library", {}).get("state", "-"),
+                       row.get("analysis_history", "-"), row["next_action"] or "-")
                 )
         self.emit(payload, "\n".join(lines))
         return EXIT_OK
@@ -4364,7 +4381,7 @@ def _root_command_names(parser):
     return set()
 
 
-def main(argv=None, stdin=None, *, stdout=None, stderr=None):
+def main(argv=None, stdin=None, *, stdout=None, stderr=None, target_actions=None):
     stdout = sys.stdout if stdout is None else stdout
     stderr = sys.stderr if stderr is None else stderr
     if argv is None:
@@ -4440,6 +4457,7 @@ def main(argv=None, stdin=None, *, stdout=None, stderr=None):
             stdout=stdout, stderr=stderr,
             token=token,
             ticket=ticket,
+            target_actions=target_actions,
         )
     except (DataSchemaError, CLIError) as error:
         _write_stream(stderr, "error: %s: %s" % (error.code, str(error)))

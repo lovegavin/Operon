@@ -213,6 +213,7 @@ function resetSessionView() {
   state.moduleCatalog = [];
   state.moduleActionNotice = null;
   state.rootTargets = [];
+  $("#overview-analysis-hint").textContent = "";
   state.targetsError = null;
   state.assetPlan = null;
   state.assetFiles = null;
@@ -1034,6 +1035,11 @@ function renderLocations() {
   sshWorkspace.sync();
   const local = localRootRow();
   const admin = local?.admin === true;
+  $("#overview-analysis-hint").textContent = local?.analysis_history === "present"
+    ? L("查回已保存的分析或继续编辑", "Reopen saved analyses or continue editing")
+    : local?.analysis_history === "unavailable"
+      ? L("暂时无法读取分析历史，请检查本地存储", "History unavailable. Check local storage.")
+      : L("在本根比较各组均值", "Compare group means on this root");
   $("#remote-management").hidden = !admin;
   for (const selector of ["#workspace-identity", "#remote-workspace"]) {
     const el = $(selector);
