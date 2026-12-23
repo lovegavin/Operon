@@ -32,12 +32,14 @@ def _settings(config):
 
 
 @contextmanager
-def _codex(config, directory):
+def _codex(config, directory, *, family="analysis"):
     """Start the installed Codex MCP client with no user settings or model dependency."""
     home = directory / "codex"
     home.mkdir(parents=True)
     token = config["headers"]["Authorization"].removeprefix("Bearer ")
-    cmd = [CODEX, "app-server", "--stdio", *_settings(config)]
+    # Plugin refresh can outlive app-server and keep its pipe and temporary
+    # home open on Windows. The test connects directly to the configured MCP.
+    cmd = [CODEX, "app-server", "--stdio", "--disable", "plugins", *_settings(config)]
     env = {**os.environ, "CODEX_HOME": str(home), "OPERON_TEST_BEARER": token}
     with subprocess.Popen(cmd, cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, encoding="utf-8") as process:
@@ -93,7 +95,7 @@ def _codex(config, directory):
 
             def call(verb, **args):
                 return request("mcpServer/tool/call", {**context, "server": "operon",
-                                                        "tool": "analysis__" + verb, "arguments": args})
+                                                        "tool": family + "__" + verb, "arguments": args})
 
             yield tools, call
         finally:
