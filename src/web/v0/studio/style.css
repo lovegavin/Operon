@@ -433,6 +433,7 @@ pre {
 .brand { display: inline-flex; align-items: center; gap: 9px; }
 .brand-mark { width: 28px; height: 28px; border-radius: 8px; display: block; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
 .login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+#login-lang { width: auto; margin: 0 0 0 auto; height: 30px; padding: 0 8px; font-size: 12px; }
 .login-brand strong { font-size: 21px; letter-spacing: .01em; }
 .login-mark { width: 46px; height: 46px; border-radius: 13px; display: block; box-shadow: 0 10px 28px rgba(0, 0, 0, .4); }
 nav#nav a { display: inline-flex; align-items: center; gap: 6px; }

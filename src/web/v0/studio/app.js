@@ -340,7 +340,7 @@ function resetSessionView() {
   paintStatus(state.statusOutcome);
 }
 
-function showLogin(hint = "") {
+function showLogin() {
   resetSessionView();
   $("#login-view").hidden = false;
   $("#app-view").hidden = true;
@@ -353,7 +353,7 @@ function showLogin(hint = "") {
   const hideProfileMenu = $("#profile-menu");
   if (hideProfileMenu) hideProfileMenu.hidden = true;
   syncAccountNav();
-  $("#bootstrap-hint").textContent = hint;
+  $("#bootstrap-hint").hidden = true;
   $("#login-error").textContent = "";
   applyPageTitle("login");
 }
@@ -398,19 +398,6 @@ async function login(event) {
     await enterApp();
   } catch (error) {
     $("#login-error").textContent = `${b80ErrorBrief(error)}`;
-  }
-}
-
-async function bootstrapHint() {
-  try {
-    const document = await api("/api/bootstrap");
-    if (document.bootstrap_required) {
-      return "尚未创建管理员账号：请重新运行安装程序，或在安装目录执行 "
-        + "bin\\operon.cmd account bootstrap --token-file <root>/data/root/bootstrap-token";
-    }
-    return "";
-  } catch (_) {
-    return "";
   }
 }
 
@@ -4034,6 +4021,9 @@ Object.assign(I18N_ZH, {
   "A saved SSH connection does not switch workspaces or grant compute access. Check the remote Operon account before use.": "保存 SSH 连接不会切换工作空间，也不会授予计算权限。使用前请核对远端 Operon 账户。",
   "CSV analysis runs in the current workspace. An HTTPS link opens a separate workspace in a new tab. It does not transfer your sign-in or data.": "CSV 分组分析在当前工作空间运行。HTTPS 链接会在新标签页中打开独立工作空间，不会转交你的登录信息或数据。",
   "Add a shared location": "添加共享位置",
+  "To create the first administrator, run these commands in order on the machine hosting this workspace.": "请在运行此工作空间服务的机器上依次执行以下命令，创建首个管理员账号。",
+  "If the service uses a custom root, add --root and the same path after operon in both commands.": "如果服务使用自定义根目录，请在两条命令的 operon 后都加上 --root 和与服务相同的路径。",
+  "Store the recovery secret securely. Sign in as admin with the one-time password.": "请妥善保存恢复密钥，并使用一次性初始密码登录 admin 账号。",
   "HTTPS workspace": "HTTPS 工作空间",
   "Service address": "服务地址",
   "SSH identity file path": "SSH 身份文件路径",
@@ -4120,6 +4110,8 @@ function applyLanguage() {
   document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
   const picker = $("#lang");
   if (picker) picker.value = language;
+  const loginPicker = $("#login-lang");
+  if (loginPicker) loginPicker.value = language;
   const themePicker = $("#theme");
   if (themePicker) themePicker.value = currentTheme();
   applyPageTitle();
@@ -4889,6 +4881,10 @@ function renderLocalizedSnapshots() {
 function bind() {
   analysisPage.bind();
   $("#login-form").addEventListener("submit", login);
+  $("#login-lang").addEventListener("change", (event) => {
+    try { localStorage.setItem(LANGUAGE_KEY, event.target.value); } catch (_) { /* ignore */ }
+    applyLanguage();
+  });
   $("#logout").addEventListener("click", logout);
   const profileLogout = $("#profile-logout");
   if (profileLogout) profileLogout.addEventListener("click", logout);
@@ -5326,14 +5322,13 @@ async function main() {
     await enterApp();
     return;
   }
-  showLogin(await bootstrapHint());
+  showLogin();
+  const epoch = state.sessionEpoch;
+  const setup = await api("/api/bootstrap").catch(() => null);
+  if (epoch === state.sessionEpoch && !state.token && setup?.bootstrap_required === true) {
+    $("#bootstrap-hint").hidden = false;
+  }
 }
-
-main().catch((error) => {
-  $("#fatal").hidden = false;
-  $("#fatal").textContent = `界面脚本出错：${error.message}`;
-});
-
 
 // -- fetched asset files (fetch-status / verify-assets, read only) ----------
 function fetchDestArg() {
@@ -7744,3 +7739,8 @@ for (const [en, zh] of Object.entries(I18N_ZH)) {
     if (deleteId) deleteCanvasSavedGraph(deleteId);
   });
 })();
+
+main().catch((error) => {
+  $("#fatal").hidden = false;
+  $("#fatal").textContent = `界面脚本出错：${error.message}`;
+});

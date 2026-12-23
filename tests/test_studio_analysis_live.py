@@ -100,6 +100,11 @@ def workspace_destination(tmp_path):
 
 
 @pytest.fixture
+def first_password():
+    return queue.Queue()
+
+
+@pytest.fixture
 def live_studio(tmp_path, monkeypatch, request):
     chrome = shutil.which('google-chrome') or shutil.which('chromium')
     if not chrome and sys.platform == 'win32':
@@ -117,9 +122,11 @@ def live_studio(tmp_path, monkeypatch, request):
     for name in ('OPERON_DATA', 'OPERON_SECRETS', 'OPERON_ROOT', 'OPERON_DATA_ROOT'):
         monkeypatch.delenv(name, raising=False)
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
-    accounts.create('owner', 'owner', password='Owner-Test-12345')
-    accounts.create('alice', 'agent', password='Alice-Test-12345')
-    accounts.create('bob', 'agent', password='Bob-Test-12345')
+    setup = request.getfixturevalue('first_password') if request.param == 'await firstLogin()' else None
+    if setup is None:
+        accounts.create('owner', 'owner', password='Owner-Test-12345')
+        accounts.create('alice', 'agent', password='Alice-Test-12345')
+        accounts.create('bob', 'agent', password='Bob-Test-12345')
     if request.param in ('await checkPeer()', 'await reviewPeer()'):
         from operon.root_remote import RemoteAdapter
 
@@ -139,20 +146,24 @@ def live_studio(tmp_path, monkeypatch, request):
         'profile': {'default_content_setting_values': {'automatic_downloads': 1}},
     }), encoding='utf-8')
 
-    # The parent frame only exchanges observations and a wake-up signal with pytest.
+    # The parent frame exchanges observations and test-only responses with pytest.
     # The destination tab uses the same driver directly on its Studio page.
     assistant = request.param == 'await assistant()'
     observations = queue.Queue()
     resume = threading.Event()
 
     scenario = request.param
+    user = 'Alice'
     browser_args = []
 
     def driver():
-        return '<!doctype html><meta charset="utf-8"><iframe src="/"></iframe>' + DRIVER.replace('/* scenario */', scenario)
+        signin = f'await login("{user}", true);' if setup is None else ''
+        return '<!doctype html><meta charset="utf-8"><iframe src="/"></iframe>' + DRIVER.replace('/* scenario */', signin + scenario)
 
     def observe(data: dict):
         observations.put(data)
+        if setup is not None and 'commands' in data:
+            return {'password': setup.get(timeout=30)}
         if {'revision', 'downloading', 'granted', 'probe', 'review', 'config', 'link'} & data.keys():
             resume.wait(60)
             resume.clear()
@@ -161,7 +172,7 @@ def live_studio(tmp_path, monkeypatch, request):
         sock.bind(('127.0.0.1', 0))
         url = f'http://127.0.0.1:{sock.getsockname()[1]}/_driver'
         if request.param == 'await addWorkspace()':
-            url += '?owner'
+            user = 'Owner'
             origin, pin, *_ = request.getfixturevalue('workspace_destination')
             browser_args = ['--disable-popup-blocking', f'--ignore-certificate-errors-spki-list={pin}']
             scenario = f'await addWorkspace({json.dumps(origin.upper())})'
@@ -180,10 +191,32 @@ def live_studio(tmp_path, monkeypatch, request):
                                    *browser_args, f'--user-data-dir={tmp_path / "chrome"}', url],
                                   env={**os.environ, 'HOME': str(tmp_path)}) as browser:
                 try:
-                    yield observations, resume, accounts, url.split("/_driver")[0]
+                    yield observations, resume, accounts, url.removesuffix('/_driver')
                 finally:
                     resume.set()
+                    if setup is not None:
+                        setup.put(None)
                     browser.terminate()
+
+
+@pytest.mark.parametrize('live_studio', ['await firstLogin()'], indirect=True, ids=['first-owner'])
+def test_studio_first_owner_follows_setup_commands_and_signs_in(live_studio, first_password, tmp_path):
+    observations, _, _, url = live_studio
+    setup = observations.get(timeout=30)
+    commands = ['operon account bootstrap-token', 'operon account bootstrap']
+    assert setup.get('commands') == commands, setup
+    assert all(word in setup['zh'] for word in ('管理员', '--root', '恢复密钥', 'admin', '初始密码'))
+    assert all(word in setup['en'] for word in ('administrator', '--root', 'recovery secret', 'admin', 'one-time password'))
+    assert all(str(tmp_path) not in setup[lang] for lang in ('zh', 'en'))
+    for command in setup['commands']:
+        proc = subprocess.run([sys.executable, '-B', '-X', 'utf8', '-m', 'operon.entry', '--root', str(tmp_path),
+                               *command.split()[1:]], capture_output=True, encoding='utf-8', timeout=15, check=True)
+    password, = [line.removeprefix('One-time password: ') for line in proc.stdout.splitlines()
+                 if line.startswith('One-time password: ')]
+    assert not (tmp_path / 'data/root/bootstrap-token').exists()
+    first_password.put(password)
+    assert observations.get(timeout=30) == {'owner': 'admin', 'language': 'en'}
+    assert httpx.get(url + '/api/bootstrap', trust_env=False).json()['bootstrap_required'] is False
 
 
 @pytest.mark.parametrize('live_studio', ['await handoff()'], indirect=True, ids=['cli'])
@@ -557,6 +590,7 @@ async function exercise() {
   async function wait(step, ready) {
     const end = Date.now() + 15000;
     while (!ready() || field('controls').disabled) {
+      if (!doc.querySelector('#fatal').hidden) throw Error(doc.querySelector('#fatal').textContent);
       if (Date.now() > end) throw Error(step + ': ' + doc.querySelector('#login-error').textContent + field('status').textContent + doc.querySelector('#account-detail').textContent);
       await new Promise(resolve => setTimeout(resolve, 50));
     }
@@ -568,9 +602,9 @@ async function exercise() {
     field(button).click();
     await wait(button, () => true);
   }
-  async function login(user, overview=false, profile=false) {
+  async function login(user, overview=false, profile=false, password=user + '-Test-12345') {
     doc.querySelector('#login-account').value = user.toLowerCase();
-    doc.querySelector('#login-password').value = user + '-Test-12345';
+    doc.querySelector('#login-password').value = password;
     doc.querySelector('#login-form').requestSubmit();
     await wait('login', () => !doc.querySelector('#app-view').hidden);
     if (profile) {
@@ -603,6 +637,23 @@ async function exercise() {
     return {capsule:field('capsule').value, run:field('run-id').value,
       rows:Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent)),
       report:field('report').textContent, chart:await (await fetch(field('chart').src)).text()};
+  }
+  async function firstLogin() {
+    const hint = doc.querySelector('#bootstrap-hint');
+    await wait('first administrator instructions', () => !hint.hidden && hint.textContent.includes('bootstrap'));
+    const zh = hint.innerText, picker = doc.querySelector('#login-lang');
+    check(picker?.value === 'zh' && picker.getClientRects().length, 'login language picker');
+    picker.value = 'en';
+    picker.dispatchEvent(new Event('change', {bubbles:true}));
+    const commands = hint.querySelector('pre').textContent.trim().split('\n');
+    const response = await observe({commands, zh, en:hint.innerText});
+    const {password} = await response.json();
+    await login('Admin', true, false, password);
+    const owner = doc.querySelector('#whoami').textContent;
+    check(!doc.querySelector('#topbar-accounts').hidden && !doc.querySelector('#login-password').value, 'first owner');
+    await logout();
+    check(hint.hidden, 'hide first-time instructions after setup');
+    await observe({owner, language:doc.querySelector('#lang').value});
   }
   async function signInAtWorkspace(user) {
     check(window.top === window && !window.opener && !document.referrer, 'isolated workspace');
@@ -943,7 +994,6 @@ async function exercise() {
     check(JSON.stringify({...again,run:original.run}) === JSON.stringify(original), 'repeatability');
     await observe(original);
   }
-  if (location.pathname === '/_driver') await login(new URLSearchParams(location.search).has('owner') ? 'Owner' : 'Alice', true);
   /* scenario */
 }
 window.onload = () => exercise().catch(error => observe({error:String(error), stack:error.stack}));

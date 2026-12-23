@@ -51,9 +51,19 @@
     <div class="login-brand">
       <img class="login-mark" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImJhc2UiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iIzFjMWUyOSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxMDExMTYiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImFjY2VudCIgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjYjhjMGZmIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzgxOGNmOCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3QgeD0iOCIgeT0iOCIgd2lkdGg9IjI0MCIgaGVpZ2h0PSIyNDAiIHJ4PSI1NCIgZmlsbD0idXJsKCNiYXNlKSIvPgogIDxyZWN0IHg9IjguNSIgeT0iOC41IiB3aWR0aD0iMjM5IiBoZWlnaHQ9IjIzOSIgcng9IjUzLjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLW9wYWNpdHk9Ii4xMiIvPgogIDxnIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+CiAgICA8cGF0aCBkPSJNOTEgNzdoNzRNMTA4IDEwNWg0ME0xMDggMTUxaDQwTTkxIDE3OWg3NCIgc3Ryb2tlPSJ1cmwoI2FjY2VudCkiIHN0cm9rZS13aWR0aD0iOSIvPgogICAgPHBhdGggZD0iTTg0IDUyYzAgNzYgODggNzYgODggMTUyTTE3MiA1MmMwIDc2LTg4IDc2LTg4IDE1MiIgc3Ryb2tlPSIjZjVmNmZhIiBzdHJva2Utd2lkdGg9IjEzIi8+CiAgPC9nPgogIDxnIGZpbGw9IiNhNWI0ZmMiPgogICAgPGNpcmNsZSBjeD0iODQiIGN5PSI1MiIgcj0iOCIvPgogICAgPGNpcmNsZSBjeD0iMTcyIiBjeT0iMjA0IiByPSI4Ii8+CiAgPC9nPgo8L3N2Zz4K" alt="Operon">
       <div><strong>Operon</strong><span class="muted"> 1.0.0</span></div>
+      <select id="login-lang" aria-label="Language">
+        <option value="zh">简体中文</option>
+        <option value="en">English</option>
+      </select>
     </div>
     <h1>Sign in</h1>
-    <p id="bootstrap-hint" class="muted"></p>
+    <div id="bootstrap-hint" class="muted" hidden>
+      <p>To create the first administrator, run these commands in order on the machine hosting this workspace.</p>
+      <p>If the service uses a custom root, add --root and the same path after operon in both commands.</p>
+      <pre>operon account bootstrap-token
+operon account bootstrap</pre>
+      <p>Store the recovery secret securely. Sign in as admin with the one-time password.</p>
+    </div>
     <form id="login-form">
       <label>Account <input id="login-account" value="admin" autocomplete="username"></label>
       <label>Password <input id="login-password" type="password" autocomplete="current-password"></label>
