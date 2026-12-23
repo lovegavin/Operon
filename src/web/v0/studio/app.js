@@ -374,13 +374,15 @@ async function login(event) {
   event.preventDefault();
   $("#login-error").textContent = "";
   try {
-    const session = await api("/api/auth/login", {
+    const request = api("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({
         account: $("#login-account").value.trim(),
         password: $("#login-password").value,
       }),
     });
+    $("#login-password").value = "";
+    const session = await request;
     // A successful login is a new authorization boundary, even when the
     // previous view did not go through the normal sign-out path.
     state.sessionEpoch += 1;

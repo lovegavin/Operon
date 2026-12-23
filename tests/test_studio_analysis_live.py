@@ -66,18 +66,24 @@ def workspace_destination(tmp_path):
     observations = queue.Queue()
     studio = create_app(peer)
     app = FastAPI(lifespan=studio.router.lifespan_context)
+    logins = iter(('Supervisor', 'Worker'))
+    analyzed = threading.Event()
 
     @app.get('/', response_class=HTMLResponse)
     def landing(request: Request):
         observations.put({'headers': {'authorization', 'cookie', 'referer'}.intersection(request.headers)})
         # Drive the actual destination page in its own tab, without a wrapper or an opener.
         index = Path(__file__).resolve().parents[1] / 'src/web/v0/studio/index.html'
-        script = DRIVER.replace('/* scenario */', 'await signInAtWorkspace()')
+        script = DRIVER.replace('/* scenario */', f'await signInAtWorkspace({json.dumps(next(logins))})')
         return index.read_text(encoding='utf-8').replace('</body>', script + '</body>')
 
     @app.post('/_observe')
     def observe(data: dict):
         observations.put(data)
+        if data.get('account') == 'supervisor':
+            analyzed.wait(60)
+        if 'run' in data:
+            analyzed.set()
 
     app.mount('/', studio)
     with socket.socket() as sock:
@@ -87,7 +93,10 @@ def workspace_destination(tmp_path):
             # Verify the chain and hostname here. Only the temporary leaf key is allowed in Chrome.
             verify = ssl.create_default_context(cafile=str(tls / 'ca.pem'))
             httpx.get(origin + '/index.html', verify=verify, trust_env=False).raise_for_status()
-            yield origin, pin, observations
+            try:
+                yield origin, pin, observations, accounts, verify
+            finally:
+                analyzed.set()
 
 
 @pytest.fixture
@@ -153,7 +162,7 @@ def live_studio(tmp_path, monkeypatch, request):
         url = f'http://127.0.0.1:{sock.getsockname()[1]}/_driver'
         if request.param == 'await addWorkspace()':
             url += '?owner'
-            origin, pin, _ = request.getfixturevalue('workspace_destination')
+            origin, pin, *_ = request.getfixturevalue('workspace_destination')
             browser_args = ['--disable-popup-blocking', f'--ignore-certificate-errors-spki-list={pin}']
             scenario = f'await addWorkspace({json.dumps(origin.upper())})'
         if assistant:
@@ -204,17 +213,22 @@ def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path):
     }
 
 
-@pytest.mark.parametrize('live_studio', ['await roundTrip()'], indirect=True, ids=['ui'])
-def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
-    observations, resume, accounts, url = live_studio
-    download = observations.get(timeout=60)
-    assert download == {'downloading': True}, download
+def wait_for_downloads(tmp_path):
     files = tmp_path / 'Downloads'
     deadline = time.monotonic() + 10
     for name in ('groups.json', 'chart.svg', 'report.txt'):
         while not (files / name).is_file() and time.monotonic() < deadline:
             time.sleep(.05)
         assert (files / name).is_file(), (name, list(files.iterdir()))
+    return files
+
+
+@pytest.mark.parametrize('live_studio', ['await roundTrip()'], indirect=True, ids=['ui'])
+def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
+    observations, resume, accounts, url = live_studio
+    download = observations.get(timeout=60)
+    assert download == {'downloading': True}, download
+    files = wait_for_downloads(tmp_path)
     resume.set()
     observed = observations.get(timeout=60)
     assert 'error' not in observed, observed
@@ -225,7 +239,7 @@ def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
     ]
     assert (files / 'report.txt').read_bytes() == observed['report'].encode()
     assert (files / 'chart.svg').read_bytes() == observed['chart'].encode()
-    verify_exports(tmp_path, accounts, url, observed)
+    verify_exports(tmp_path, accounts, url, observed, files)
     labels = set(ElementTree.fromstring(observed['chart']).itertext())
     assert {'华东: 6', '华西: -3'} <= labels
     assert '共 2 组，3 个有效值' in observed['report']
@@ -233,10 +247,11 @@ def test_studio_revise_recover_download_switch_and_rerun(live_studio, tmp_path):
     assert '"华西"：有效值 1 个，合计 -3，均值 -3' in observed['report']
 
 
-def verify_exports(root, accounts, url, observed):
+def verify_exports(root, accounts, url, observed, files, *, account='alice', verify=True):
     ids = {'capsule': observed['capsule'], 'run': observed['run']}
-    with httpx.Client(base_url=url, trust_env=False, timeout=15) as client:
-        login = client.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
+    password = account.capitalize() + '-Test-12345'
+    with httpx.Client(base_url=url, trust_env=False, timeout=15, verify=verify) as client:
+        login = client.post('/api/auth/login', json={'account': account, 'password': password})
         login.raise_for_status()
         client.headers['Authorization'] = 'Bearer ' + login.json()['token']
 
@@ -252,7 +267,7 @@ def verify_exports(root, accounts, url, observed):
         assert bundle['status'] == 'succeeded'
         assert set(bundle['files']) == {'groups.json', 'chart.svg', 'report.txt'}
         for name, item in bundle['files'].items():
-            data = (root / 'Downloads' / name).read_bytes()
+            data = (files / name).read_bytes()
             assert data == item['content'].encode('utf-8')
             assert item['bytes'] == len(data) and item['sha256'] == hashlib.sha256(data).hexdigest()
 
@@ -262,11 +277,11 @@ def verify_exports(root, accounts, url, observed):
                                   encoding='utf-8', capture_output=True, timeout=20, check=True)
             return json.loads(proc.stdout)
 
-        assert cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')['logged_in']
+        assert cli('login', '--user', account, '--password-stdin', stdin=password + '\n')['logged_in']
         assert cli('analysis', 'export', '--capsule', ids['capsule'], '--run', ids['run']) == bundle
 
         async def via_stdio():
-            key = accounts.issue_mcp_key('alice', scope='analysis.export')['key']
+            key = accounts.issue_mcp_key(account, scope='analysis.export')['key']
             config = StdioServerParameters(command=sys.executable, args=[*base, 'mcp', 'serve'],
                                            env={'OPERON_MCP_TOKEN': key})
             async with stdio_client(config) as streams:
@@ -278,6 +293,7 @@ def verify_exports(root, accounts, url, observed):
 
         asyncio.run(asyncio.wait_for(via_stdio(), timeout=30))
         assert api('list', {}) == before
+        return before
 
 
 @pytest.mark.parametrize('live_studio', ['await importFile()'], indirect=True, ids=['file'])
@@ -481,18 +497,41 @@ def test_review_plan_across_studio_and_scoped_stdio(live_studio, tmp_path):
 @pytest.mark.parametrize('live_studio', ['await addWorkspace()'], indirect=True, ids=['https'])
 def test_studio_workspace_link_is_shared_but_never_a_run_target(live_studio, workspace_destination, tmp_path):
     from operon import mcp_server
+    from operon.root_state import root_fingerprint
 
     observations, resume, accounts, url = live_studio
-    origin, _, peer = workspace_destination
+    origin, _, peer, destination, verify = workspace_destination
     endpoint = origin + '/'
-    assert (seen := observations.get(timeout=30)) == {'link': endpoint}, seen
-    assert peer.get(timeout=20) == {'headers': set()}
-    assert peer.get(timeout=30) == {'account': 'worker', 'origin': origin}
+    root = tmp_path / 'peer workspace'
+    for user in ('supervisor', 'worker'):
+        assert (seen := observations.get(timeout=30)) == {'link': endpoint}, seen
+        assert peer.get(timeout=20) == {'headers': set()}
+        identity = peer.get(timeout=30)
+        assert identity == {'account': user, 'origin': origin, 'root': root_fingerprint(root)}, identity
+        if user == 'supervisor':
+            resume.set()  # Open the same destination again while the first tab remains signed in.
+    observed = peer.get(timeout=30)
+    assert observed.get('rows') == [['杭州', '2', '44', '22'], ['苏州', '1', '33', '33']], observed
+    assert peer.get(timeout=20) == {'stillSignedIn': 'supervisor'}
     resume.set()
     assert observations.get(timeout=20) == {'account': 'alice', 'origin': url}
+    files = wait_for_downloads(tmp_path)
+    assert json.loads((files / 'groups.json').read_bytes()) == [
+        {'group': '杭州', 'count': 2, 'sum': 44, 'mean': 22},
+        {'group': '苏州', 'count': 1, 'sum': 33, 'mean': 33},
+    ]
+    assert (files / 'chart.svg').read_bytes() == observed['chart'].encode()
+    assert {'杭州: 22', '苏州: 33'} <= set(ElementTree.fromstring(observed['chart']).itertext())
+    assert (files / 'report.txt').read_bytes() == observed['report'].encode()
+    assert '共 2 组，3 个有效值' in observed['report']
+    history = verify_exports(root, destination, origin, observed, files, account='worker', verify=verify)
+    capsule, = history['capsules']
+    assert capsule['capsule_id'] == observed['capsule'] and capsule['runs'] == [observed['run']]
     with httpx.Client(base_url=url, trust_env=False) as web:
         login = web.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
         web.headers['Authorization'] = 'Bearer ' + login.json()['token']
+        history = web.post('/api/execute', json={'command': 'analysis.list', 'args': {}})
+        assert history.json()['result'] == {'graphs': [], 'capsules': []}
         rows = web.post('/api/execute', json={'command': 'root.targets', 'args': {}}).json()['result']['targets']
         row, = [r for r in rows if not r['local']]
         assert row['workspace_url'] == endpoint and row['state'] == 'workspace_link'
@@ -565,12 +604,31 @@ async function exercise() {
       rows:Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent)),
       report:field('report').textContent, chart:await (await fetch(field('chart').src)).text()};
   }
-  async function signInAtWorkspace() {
+  async function signInAtWorkspace(user) {
     check(window.top === window && !window.opener && !document.referrer, 'isolated workspace');
+    await wait('destination login ready', () => doc.querySelector('#profile-menu-toggle').hidden);
     check(!sessionStorage.getItem('operon.token') && !doc.querySelector('#login-view').hidden &&
           doc.querySelector('#app-view').hidden, 'independent sign-in');
-    await login('Worker', true);
-    await observe({account:doc.querySelector('#whoami').textContent, origin:location.origin});
+    await login(user, true);
+    check(!doc.querySelector('#login-password').value, 'clear the password after sign-in');
+    const account = () => doc.querySelector('#whoami').textContent;
+    const [, root, name] = doc.querySelector('#workspace-identity').textContent.split(' · ');
+    check(name === account() && !options('capsules').length, 'destination workspace');
+    await observe({account:account(), origin:location.origin, root});
+    if (user === 'Supervisor') {
+      await click('refresh');
+      check(!doc.querySelector('#topbar-accounts').hidden && !options('capsules').length &&
+            !field('status').textContent, 'existing session and history');
+      await observe({stillSignedIn:account()});
+      return;
+    }
+    check(doc.querySelector('#topbar-accounts').hidden, 'no inherited administrator access');
+    input('csv', '门店,实收,应收\n杭州,19,20\n苏州,33,33\n杭州,25,30\n苏州,,16\n');
+    input('group', '门店'); input('value', '实收');
+    await click('quick');
+    const original = await result();
+    for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+    await observe(original);
   }
   async function addWorkspace(origin) {
     doc.querySelector('a[href="#/remotes"]').click();
@@ -595,9 +653,14 @@ async function exercise() {
     check(remote('management').hidden && !doc.querySelector('[data-remote-remove=lab]'), 'agent controls');
     check(shared.href === link.href && !doc.querySelector('#run-target option[value=lab]') &&
           !options('target').includes('lab'), 'shared link only');
-    shared.click();
-    await observe({link:shared.href});
+    for (let i = 0; i < 2; ++i) {
+      shared.click();
+      await observe({link:shared.href});
+    }
     check(!doc.querySelector('#app-view').hidden && remote('rows').querySelector('a')?.href === shared.href, 'source session');
+    doc.querySelector('a[href="#/analysis"]').click();
+    await wait('source history', () => !doc.querySelector('#page-analysis').hidden);
+    check(!options('saved').length && !options('capsules').length && !field('status').textContent, 'empty source history');
     await observe({account:doc.querySelector('#whoami').textContent, origin:doc.location.origin});
   }
   async function checkPeer() {
