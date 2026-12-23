@@ -1580,12 +1580,69 @@ class Accounts:
             binding = self._compute_binding(account, root_id)
             if not binding:
                 raise AccountsError("root_identity_unavailable", "compute root identity required")
-            _write_bytes(path, binding.encode("ascii"))
+            with self._limits_lock(binding):
+                if not self._granted_binding(account, root_id):
+                    # Renewed grants require an explicit allocation, even for the same account.
+                    _remove(self._limits_path(binding))
+                _write_bytes(path, binding.encode("ascii"))
         else:
             _remove(path)
         self._audit("compute-grant" if granted else "compute-revoke", account=username,
                     details={"actor": owner["username"], "root_id": root_id})
         return {"username": username, "compute_granted": granted}
+
+    def _limits_path(self, binding):
+        if not isinstance(binding, str) or not re.fullmatch("[a-f0-9]{64}", binding):
+            raise AccountsError("account_changed", "expected a current compute binding")
+        return self.accounts_dir / "compute-limits" / (binding + ".json")
+
+    def _limits_lock(self, binding):
+        from .engine.fs import FileLock
+
+        return FileLock(self._limits_path(binding).with_suffix(".lock"), timeout=15)
+
+    @staticmethod
+    def _limits_bytes(binding, limits):
+        keys = {"max_plan_bytes", "max_runs", "max_running", "step_budget"}
+        if (not isinstance(limits, dict) or limits.keys() != keys
+                or any(type(v) is not int or not 0 <= v < 2**53 for v in limits.values())):
+            raise AccountsError("invalid_argument", "expected four nonnegative integer limits")
+        body = {"binding": binding, "limits": limits}
+        digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+        return json.dumps({**body, "sha256": digest}, sort_keys=True).encode()
+
+    def _compute_limits(self, binding):
+        path = self._limits_path(binding)
+        try:
+            if path.is_symlink():
+                raise ValueError("unexpected link")
+            raw = path.read_bytes()
+            limits = json.loads(raw)["limits"]
+            if self._limits_bytes(binding, limits) != raw:
+                raise ValueError("wrong compute allocation")
+            return limits
+        except FileNotFoundError:
+            return None
+        except (AccountsError, OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+            raise AccountsError("state_corrupt", "cannot verify compute limits") from exc
+
+    def set_compute_limits(self, username, root_id, *, actor, binding, limits):
+        """Allocate local storage, run count, parallelism and operator steps for a granted account."""
+        username = _clean_username(username)
+        owner = self._peer_account(actor)
+        if owner.get("role") != "owner":
+            raise AccountsError("forbidden", "only the owner can change compute limits")
+        with self._limits_lock(binding):
+            current = self.compute_binding(username, root_id)
+            if current is None:
+                raise AccountsError("permission_denied", "a compute grant is required")
+            if current != binding:
+                raise AccountsError("account_changed", "compute account changed; confirm again")
+            payload = self._limits_bytes(binding, limits)
+            _write_bytes(self._limits_path(binding), payload)
+            self._audit("compute-limits", account=username,
+                        details={"actor": owner["username"], "root_id": root_id, "limits": limits})
+        return {"username": username, "limits": dict(limits)}
 
     def _peer_account(self, username, *, initialize=False):
         username = _clean_username(username)

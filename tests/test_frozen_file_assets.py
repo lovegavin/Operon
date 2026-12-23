@@ -287,6 +287,9 @@ def test_destination_requires_its_own_verified_library(sample, tmp_path):
     accounts.create("worker")
     token = accounts.issue_remote_session("worker")["session_token"]
     accounts.set_compute_grant("worker", "peer", granted=True, actor="owner")
+    accounts.set_compute_limits("worker", "peer", actor="owner",
+                                binding=accounts.compute_binding("worker", "peer"),
+                                limits=dict(max_plan_bytes=4194304, max_runs=2, max_running=1, step_budget=4))
     peer, out = Inbox(accounts, "peer", token), Outbox(workspace)
 
     def submit():

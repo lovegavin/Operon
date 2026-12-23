@@ -30,6 +30,9 @@ def pair(tmp_path):
     token = accounts.issue_remote_session('worker')['session_token']
     accounts.create('owner', 'owner')
     accounts.set_compute_grant('worker', 'root-b', granted=True, actor='owner')
+    accounts.set_compute_limits('worker', 'root-b', actor='owner',
+                                binding=accounts.compute_binding('worker', 'root-b'),
+                                limits=dict(max_plan_bytes=4194304, max_runs=10, max_running=2, step_budget=30))
     inbox = Inbox(accounts, 'root-b', token)
     outbox = Outbox(workspace)
     run = outbox.prepare(build(workspace), inbox.target)

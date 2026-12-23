@@ -9,7 +9,7 @@ import shutil
 import uuid
 
 from .accounts import AccountsError
-from .analysis import AnalysisError, Workspace, _CAPSULE, _RUN, _create, _digest, _id, _publish, _read
+from .analysis import AnalysisError, Workspace, _CAPSULE, _RUN, _create, _digest, _encode, _id, _publish, _read
 
 
 @contextmanager
@@ -40,6 +40,17 @@ def _clear_cache(path):
         pass
     except OSError as exc:
         raise AnalysisError('cleanup_failed', 'Cannot remove the run environment cache') from exc
+
+
+def _entries(directory):
+    try:
+        if directory.is_symlink():
+            raise AnalysisError('integrity_error', 'Unexpected link in compute records')
+        return list(directory.iterdir())
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise AnalysisError('integrity_error', 'Cannot inspect compute records') from exc
 
 
 def _check_request(request, target):
@@ -131,11 +142,102 @@ class Inbox:
         if target != self.target:
             raise AnalysisError('target_changed', 'Peer account changed')
 
-    def _cancelled(self, job):
+    def _snapshot(self):
+        # Rebuild occupancy from the same durable records used for retries and recovery.
+        # A plan can outlive a failed queue publication. Count its bytes exactly once.
+        usage = dict(stored_plan_bytes=0, accepted_runs=0, running=0, queued=0,
+                     reserved_steps=0, recorded_steps=0, interrupted_steps=0)
+        plans, results = {}, set()
+        for directory in _entries(self.directory / 'capsules'):
+            if directory.is_symlink() or not _CAPSULE.fullmatch(directory.name):
+                raise AnalysisError('integrity_error', 'Unexpected incoming capsule directory')
+            capsule = directory.name
+            results.update((capsule, item.stem) for item in _entries(directory / 'runs')
+                           if item.suffix == '.json')
+            path = directory / 'plan.json'
+            if not path.exists():
+                continue
+            plan = _read(path)
+            graph, _, operators = Workspace._verify_plan(capsule, plan)
+            plans[capsule] = graph, operators
+            usage['stored_plan_bytes'] += len(_encode(plan))
+        for job in _entries(self.directory / 'jobs'):
+            if job.is_symlink() or not _RUN.fullmatch(job.name):
+                raise AnalysisError('integrity_error', 'Unexpected incoming job directory')
+            path = job / 'request.json'
+            claimed = (job / 'claim.json').exists()
+            if not claimed and not path.exists():
+                # A crash before the final link never published a runnable request.
+                continue
+            request = _load(path)
+            capsule, run = _check_request(request, self.target)
+            if run != job.name or capsule not in plans:
+                raise AnalysisError('integrity_error', 'Invalid compute queue identity')
+            usage['accepted_runs'] += 1
+            graph, operators = plans[capsule]
+            steps = len(graph['nodes'])
+            if not claimed:
+                usage['queued'] += 1
+                usage['reserved_steps'] += steps
+                continue
+            results.discard((capsule, run))
+            directory = self.directory / 'capsules' / capsule
+            obj = self._terminal(request, job, directory, verified=(graph, operators))
+            if obj is None:
+                usage['running'] += 1
+                usage['reserved_steps'] += steps
+            elif obj['record'].get('error', {}).get('code') == 'worker_interrupted':
+                # Progress was lost. Do not grant a second budget for steps that may have run.
+                usage['interrupted_steps'] += steps
+            else:
+                usage['recorded_steps'] += len(obj['record']['steps'])
+        if results:
+            raise AnalysisError('integrity_error', 'Run records without matching claimed requests')
+        return usage, plans
+
+    @contextmanager
+    def _allocation(self):
+        binding = self.target['binding']
+        with self.accounts._limits_lock(binding):
+            self._check_access()
+            yield self.accounts._compute_limits(binding)
+
+    def usage(self):
+        """Count retained plans, all accepted requests and execution steps, without pricing."""
+        self._check_access()
+        with self._allocation() as limits:
+            usage, _ = self._snapshot()
+            self._check_access()
+            return {'limits': limits, 'usage': usage, 'cost': None}
+
+    def _reserve(self, limits, *, plan=None, steps=0, starting=False):
+        if limits is None:
+            raise AnalysisError('quota_unavailable', 'The owner must allocate compute resources')
+        usage, plans = self._snapshot()
+        if plan is not None:
+            usage['accepted_runs'] += 1
+            if plan['capsule_id'] not in plans:
+                usage['stored_plan_bytes'] += len(_encode(plan))
+        if usage['stored_plan_bytes'] > limits['max_plan_bytes']:
+            raise AnalysisError('quota_exceeded', 'Stored plan byte limit exceeded')
+        if usage['accepted_runs'] > limits['max_runs']:
+            raise AnalysisError('quota_exceeded', 'Total accepted run limit exceeded')
+        if not limits['max_running'] or usage['running'] + int(starting) > limits['max_running']:
+            raise AnalysisError('quota_exceeded', 'Concurrent run limit reached')
+        required = usage['recorded_steps'] + usage['interrupted_steps'] + usage['reserved_steps'] + steps
+        if required > limits['step_budget']:
+            raise AnalysisError('budget_exhausted', 'Insufficient operator steps remaining')
+        self._check_access()
+
+    def _cancelled(self, job, allocation):
         if (job / 'cancel.json').exists():
             return True
         try:
             self._check_access()
+            if self.accounts._compute_limits(self.target['binding']) != allocation:
+                # A reduction can freeze queued claims and stop active runs at a step boundary.
+                with self._allocation() as limits:
+                    self._reserve(limits)
         except (AccountsError, AnalysisError):
             # Stop at the next step boundary; keep the terminal record local.
             return True
@@ -151,13 +253,16 @@ class Inbox:
 
     def submit(self, request, plan):
         job, directory = self._paths(request, new=True)
-        Workspace._verify_plan(request['capsule_id'], plan)
+        graph, _, _ = Workspace._verify_plan(request['capsule_id'], plan)
         if (job / 'request.json').exists():
             return self.status(request)
-        self._check_access()
-        _publish(directory / 'plan.json', plan)
-        # Publish the queue entry last. Only an admitted plan can become runnable.
-        _create(job / 'request.json', _stored(request))
+        with self._allocation() as limits:
+            if not (job / 'request.json').exists():
+                self._reserve(limits, plan=plan, steps=len(graph['nodes']))
+                _publish(directory / 'plan.json', plan)
+                # Publish the queue entry last. Only an admitted plan can become runnable.
+                self._check_access()
+                _create(job / 'request.json', _stored(request))
         return self.status(request)
 
     def status(self, request):
@@ -174,7 +279,7 @@ class Inbox:
                 state = 'cancelled'
         return {**request, 'state': state}
 
-    def _terminal(self, request, job, directory):
+    def _terminal(self, request, job, directory, *, verified=None):
         capsule, run = request['capsule_id'], request['run_id']
         path = directory / 'runs' / (run + '.json')
         claim = _read(job / 'claim.json')
@@ -193,7 +298,10 @@ class Inbox:
                                  'message': 'Worker exited without a published result; execution progress unknown'}
         else:
             raise AnalysisError('integrity_error', 'Unknown worker claim')
-        graph, _, operators = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
+        if verified is None:
+            graph, _, operators = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
+        else:
+            graph, operators = verified
         if error:
             # The claim is immutable; concurrent recovery publishes identical bytes.
             record = {'capsule_id': capsule, 'run_id': run, 'revision': _digest(graph),
@@ -215,10 +323,14 @@ class Inbox:
         capsule, run = request['capsule_id'], request['run_id']
         verified = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
         with _worker_lease(job) as acquired:
-            if acquired and _create(job / 'claim.json', {'action': 'execute'}):
+            if acquired and not (job / 'claim.json').exists():
+                with self._allocation() as limits:
+                    self._reserve(limits, starting=True)
+                    if not _create(job / 'claim.json', {'action': 'execute'}):
+                        return self.status(request)
                 cache = self.directory / 'cache' / run
                 obj = Workspace._execute(capsule, run, *verified, cache, data=self.accounts.data_root,
-                                         cancelled=lambda: self._cancelled(job))
+                                         cancelled=lambda: self._cancelled(job, limits))
                 _clear_cache(cache)
                 _publish(directory / 'runs' / (run + '.json'), obj)
         return self.status(request)
