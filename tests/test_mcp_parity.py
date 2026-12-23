@@ -15,7 +15,7 @@ from src.web.v0 import commands, create_app
 # Pin both names and counts independently of the adapters. A deletion or rename
 # shared by the HTTP and MCP catalog loaders must still fail the audit.
 COMMANDS = {
-    'analysis': 'assets build discover export group link list preview result review run save show',
+    'analysis': 'assets build cancel discover export group jobs link list preview result review run save show status submit',
     'account': ('bootstrap compute-usage create delete disable enable grant-compute list password '
                 'recover reset revoke-compute set-compute-limits unlock'),
     'auth': 'login logout profile',
@@ -40,7 +40,7 @@ COMMANDS = {
     'slot-installer': 'install list uninstall',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 108, 'admin': 86, 'agent': 62}
+COUNTS = {'owner': 112, 'admin': 90, 'agent': 66}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -111,7 +111,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 108
+    assert len(IDS) == 112
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS

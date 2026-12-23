@@ -307,6 +307,93 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.submit",
+      "kind": "invoke",
+      "description": "Queue one frozen capsule in this workspace. The local host serve process runs it in the background, even after sign-out. No transfer to another root. Use analysis.status to check progress. For immediate execution use analysis.run.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "request_id",
+          "flag": "--request-id",
+          "type": "string",
+          "required": true,
+          "description": "Unique ID for this submission. Retry with the same ID only for this capsule. Use a new ID to rerun. 1-64 ASCII letters, digits, _ or -, starting with a letter or digit."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.jobs",
+      "kind": "query",
+      "description": "List only your local background submissions, including completed ones. Returns capsule_id, run_id and state. Does not start work or return outputs.",
+      "args": [],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.status",
+      "kind": "query",
+      "description": "Check one of your local background submissions. Possible states are queued, started, cancel_requested, cancelled, succeeded and failed. Read completed outputs and errors with analysis.result.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.submit or analysis.jobs, belonging to this account."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.cancel",
+      "kind": "invoke",
+      "description": "Cancel one of your local background submissions before execution or at the next step boundary. Check analysis.status for the final state. An already published result is unchanged.",
+      "args": [
+        {
+          "name": "run",
+          "flag": "--run",
+          "type": "string",
+          "required": true,
+          "description": "Exact run_id from analysis.submit or analysis.jobs, belonging to this account."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.result",
       "kind": "query",
       "description": "Read the exact recorded analysis outputs and provenance without rerunning.",

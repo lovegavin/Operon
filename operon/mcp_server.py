@@ -449,8 +449,9 @@ def _scope_allows(scope, command_id):
     # Existing analysis.* keys must not gain network access via a combined query.
     if command_id == "analysis.review" and not _scope_allows(scope, "remote.check"):
         return False
-    # Existing family wildcards do not gain shared asset or allocation writes.
-    if command_id in ("analysis.link", SET_COMPUTE_LIMITS):
+    # Preserve existing presets and family wildcards when adding queue operations.
+    if command_id in ("analysis.link", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
+                      "analysis.status", "analysis.cancel"):
         return any(part.strip() in ("*", command_id) for part in str(scope or "*").split(","))
     for part in str(scope or "*").split(","):
         pattern = part.strip()

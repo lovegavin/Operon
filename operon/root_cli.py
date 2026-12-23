@@ -504,6 +504,10 @@ COMMAND_TREE = """Operon root commands:
   analysis preview --capsule ID
   analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis run --capsule ID [--request-id ID]
+  analysis submit --capsule ID --request-id ID  (local queue, processed by host serve)
+  analysis jobs
+  analysis status --run ID
+  analysis cancel --run ID
   analysis result --capsule ID --run ID
   analysis export --capsule ID --run ID
   analysis list [--group COLUMN --value COLUMN]
@@ -655,7 +659,8 @@ def _build_parser():
                 source.add_argument("--csv-stdin", action="store_true",
                                     help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
             elif field == "request_id":
-                action.add_argument("--request-id", help="reuse on retry only, choose a new ID to rerun")
+                action.add_argument("--request-id", required=verb == "submit",
+                                    help="reuse on retry only, choose a new ID to rerun")
             else:
                 required = (verb not in ("list", "discover", "assets")
                             and (verb, field) not in (("link", "capsule"), ("save", "base_revision")))
@@ -1144,6 +1149,10 @@ _ANALYSIS_ARGS = {
     "preview": ("capsule",),
     "review": ("capsule", "target", "expected_root_id", "expected_account"),
     "run": ("capsule", "request_id"),
+    "submit": ("capsule", "request_id"),
+    "jobs": (),
+    "status": ("run",),
+    "cancel": ("run",),
     "result": ("capsule", "run"),
     "export": ("capsule", "run"),
     "list": ("group", "value"),
@@ -3952,7 +3961,11 @@ class RootApp:
                     fields["csv"] = csv
                 else:
                     fields["inputs"] = json.dumps({"csv": csv}, ensure_ascii=False, separators=(",", ":"))
-            if verb == "review":
+            if verb in ("submit", "jobs", "status", "cancel"):
+                from .analysis_queue import LocalQueue
+
+                payload = getattr(LocalQueue(self.accounts, account), verb)(**fields)
+            elif verb == "review":
                 # Verify ownership and frozen bytes locally before contacting the selected peer.
                 payload = workspace.preview(args.capsule)
                 access = self.remote_adapter.check(args.target, expected_root_id=args.expected_root_id,
@@ -5328,6 +5341,8 @@ _READ_ONLY_COMMANDS = frozenset(
         "help",
         "account.list",
         "account.compute-usage",
+        "analysis.jobs",
+        "analysis.status",
         "asset.list",
         "asset.status",
         "capsule.list",

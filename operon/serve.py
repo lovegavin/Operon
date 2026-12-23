@@ -212,7 +212,8 @@ def create_gateway(
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
-        async with manager.run():
+        # Mounted ASGI apps do not receive lifespan events from Starlette.
+        async with manager.run(), web.router.lifespan_context(web):
             yield
 
     from starlette.routing import Route

@@ -7,8 +7,10 @@ writes state, reads a password or re-implements a CLI behavior.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import hashlib
 import json
+import logging
 import os
 from datetime import datetime, timezone
 import re
@@ -200,11 +202,43 @@ def _studio_root(root_path: Path) -> Path:
 
 
 
+def _run_local_queue(accounts, stopping):
+    """Only the serving root dispatches background work, outside HTTP request handlers."""
+    from operon.analysis_queue import work_once
+
+    previous_error = None
+    while not stopping.is_set():
+        try:
+            if (accounts.data_root / "analysis").is_dir() and work_once(accounts):
+                previous_error = None
+                continue
+            previous_error = None
+        except Exception as exc:
+            # Do not expose exception text from a damaged plan or a private path.
+            if type(exc) is not previous_error:
+                logging.getLogger(__name__).warning("Local analysis queue unavailable (%s)", type(exc).__name__)
+            previous_error = type(exc)
+        stopping.wait(1 if previous_error else 0.5)
+
+
 def create_app(root: Path | str | None = None) -> FastAPI:
     """Build the v0 app for one root."""
     root_path = Path(root).expanduser().resolve() if root is not None else _default_root()
     accounts = Accounts(data_dir(root_path), secrets_dir(root_path))
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        stopping = threading.Event()
+        worker = threading.Thread(target=_run_local_queue, args=(accounts, stopping), name="operon-analysis")
+        worker.start()
+        try:
+            yield
+        finally:
+            stopping.set()
+            await run_in_threadpool(worker.join)
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Operon 1.0.0 commands",
         version=status_views.PRODUCT_VERSION,
         docs_url=None,
