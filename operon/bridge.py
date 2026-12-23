@@ -166,14 +166,14 @@ class Bridge:
         def pool_status(request: Request):
             self.actor(request, "context")
             from operon import managed_pool
-            return managed_pool.inspect_pool()
+            return managed_pool.inspect_pool(settings=service.settings)
 
         @app.post("/api/agent/pool/stop")
         def pool_stop(request: Request, payload: dict | None = None):
             self.actor(request, "run")
             from operon import managed_pool
             try:
-                return managed_pool.stop_pool(force=bool((payload or {}).get("force")))
+                return managed_pool.stop_pool(force=(payload or {}).get("force") is True, settings=service.settings)
             except managed_pool.PoolClientError as exc:
                 raise HTTPException(409, str(exc)) from exc
 
@@ -239,7 +239,7 @@ class Bridge:
         @app.post("/api/agent/remote/{key}/pool/stop")
         def remote_pool_stop(key: str, request: Request, payload: dict | None = None):
             self.actor(request, "run")
-            return service.remotes.pool_stop(key, force=bool((payload or {}).get("force")))
+            return service.remotes.pool_stop(key, force=(payload or {}).get("force") is True)
 
         @app.get("/api/agent/remote/{key}/jobs")
         def remote_jobs(key: str, request: Request):

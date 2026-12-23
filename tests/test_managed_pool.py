@@ -421,3 +421,80 @@ time.sleep(120)
         if handle: kernel.CloseHandle(handle)
         if host.poll() is None: host.kill()
         host.wait(timeout=10)
+
+
+def test_retirement_and_forced_stop_are_bound_to_one_real_test_directory(managed, tmp_path, record_property):
+    from operon.managed_pool import stop_pool
+
+    main = managed()
+    separate = managed('other', admission_dir=tmp_path / 'other-admission')
+    assert main.engine_status()['available'] and separate.engine_status()['available']
+    owner = main.service.pool_client.record['owner']
+    settings = separate.service.settings
+    other_owner = separate.service.pool_client.record['owner']
+    admission, directory = locations(settings)
+    assert admission == directory.parent == (tmp_path / 'other-admission').resolve()
+    assert directory.is_relative_to(tmp_path.resolve()) and owner != other_owner
+    # Only the daemon for this disposable test directory can be a forced target.
+    process = psutil.Process(other_owner['pid'])
+    args = process.cmdline()
+    assert process.create_time() == other_owner['created']
+    assert 'operon.managed_pool' in args and Path(args[args.index('--root') + 1]).resolve() == directory
+    assert Path(args[args.index('--admission') + 1]).resolve() == admission
+    archive_path = archive(separate, 'history', coordinated=True)
+    assert separate.jobs.details('history')['status'] == 'queued'
+    original = archive_path.read_bytes()
+    saved_bindings = (directory / 'workspaces.json').read_bytes()
+    transport = transport_admission(separate.service)
+    assert transport.reserve('charged', {'kind': 'transport', 'reserved_bytes': 4096})
+    try:
+        with pytest.raises(PoolClientError) as busy:
+            stop_pool(settings=settings)
+        assert busy.value.code == 'pool_busy'
+        assert inspect_pool(settings=settings)['owner'] == other_owner
+        assert inspect_pool()['owner'] == owner
+        result = stop_pool(settings=settings, force=True)
+        assert result['forced'] and not result['active_tasks_cancelled']
+        assert result['stopped'] and result['terminated'] == [other_owner['pid']]
+        assert not process_alive(other_owner) and not inspect_pool(settings=settings)['running']
+        assert inspect_pool()['owner'] == owner
+        assert archive_path.read_bytes() == original and (directory / 'workspaces.json').read_bytes() == saved_bindings
+        assert separate.jobs.details('history')['status'] == 'queued'
+        restored = inspect_pool(settings=settings)
+        assert restored['owner'] != other_owner
+        assert restored['coordinator']['pool']['transport_bytes'] == 4096
+        assert not restored['coordinator']['running']
+    finally:
+        transport.release('charged')
+    assert not inspect_pool(settings=settings)['coordinator']['pool']['active_leases']
+    stopped = stop_pool(settings=settings)
+    assert stopped['retired'] and stopped['stopped'] and not stopped['forced']
+    assert archive_path.read_bytes() == original and inspect_pool()['owner'] == owner
+    assert not inspect_pool(settings=settings)['running']
+    record_property('isolated_stop', json.dumps({'preserved_history': True, 'separate_owner_alive': True,
+                                                 'reserved_after_restart': 4096, 'released_after_reconnect': True,
+                                                 'retired': stopped['retired']}))
+
+
+def test_missing_discovery_cannot_discard_a_live_owner_lock(managed, tmp_path):
+    from operon.managed_pool import stop_pool
+
+    app = managed()
+    owner = app.engine_status()['pool']['owner']
+    directory = locations()[1]
+    assert directory.is_relative_to(tmp_path.resolve())
+    path = directory / 'instance.json'
+    original = path.read_bytes()
+    path.unlink()
+    try:
+        status = inspect_pool()
+        assert status['running'] and status['stale'] and not status['available']
+        for force in (False, True):
+            with pytest.raises(PoolClientError) as error:
+                stop_pool(force=force)
+            assert error.value.code == 'pool_busy'
+            assert not path.exists() and process_alive(owner)
+    finally:
+        if not path.exists():
+            path.write_bytes(original)
+    assert inspect_pool()['owner'] == owner

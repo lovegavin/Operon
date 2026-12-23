@@ -1,8 +1,6 @@
-"""Automatic, per-host/account pool discovery and detached lifecycle.
+"""Per-account discovery and lifecycle of the shared history and transfer service.
 
-Only the control service is started here. Scientific interpreters and packages
-remain explicit workflow targets. The existing PoolService is the sole resource
-authority; bootstrap never falls back to a legacy scheduler.
+Run admission is independent of this process. See docs/protocol/capsule-run.md.
 """
 from __future__ import annotations
 
@@ -10,6 +8,7 @@ import argparse
 from functools import lru_cache
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -59,12 +58,12 @@ def _alive(record):
     return bool(record and process_alive(record.get('owner') or {}))
 
 
-def _pid_alive(pid):
-    try:
-        import psutil
-        return psutil.Process(int(pid)).is_running()
-    except Exception:  # no such process / access denied / missing psutil
+def _identified(owner):
+    if not isinstance(owner, dict):
         return False
+    pid, created = owner.get('pid'), owner.get('created')
+    return (type(pid) is int and 0 < pid <= 2**31 - 1
+            and type(created) in (int, float) and 0 < created < math.inf)
 
 
 def _admission_state_path(admission):
@@ -79,8 +78,13 @@ def _coordinator_owner(admission):
     the ledger is the only reliable answer to "is something still there".
     """
     state = _read(_admission_state_path(admission), {}) or {}
-    owner = ((state.get('coordinator') or {}).get('owner') or {})
-    return dict(owner) if owner.get('pid') and _alive({'owner': owner}) else None
+    coordinator = state.get('coordinator') if isinstance(state, dict) else state
+    if coordinator is None:
+        return None
+    owner = coordinator.get('owner') if isinstance(coordinator, dict) else None
+    if not _identified(owner):
+        raise PoolClientError('The admission owner cannot be verified', code='pool_busy')
+    return dict(owner) if _alive({'owner': owner}) else None
 
 
 def _release_dead_coordinator(admission):
@@ -92,7 +96,7 @@ def _release_dead_coordinator(admission):
             return False
         coordinator = state.get('coordinator') or {}
         owner = coordinator.get('owner') or {}
-        if coordinator and not _alive({'owner': owner}):
+        if coordinator and _identified(owner) and not _alive({'owner': owner}):
             state['coordinator'] = None
             atomic_json(path, state)
             return True
@@ -407,16 +411,25 @@ def serve(root, admission, code_root):
                 service.shutdown()
 
 
-def inspect_pool(*, stop=False):
+def inspect_pool(*, stop=False, settings=None):
     """CLI observation never starts a daemon just to display its status."""
-    admission, root = locations()
+    admission, root = locations(settings)
     record = _read(root / 'instance.json')
+    if record is not None and (not isinstance(record, dict) or not _identified(record.get('owner'))):
+        raise PoolClientError('The shared pool owner cannot be verified', code='pool_busy')
     if not _alive(record):
         stale = _coordinator_owner(admission)
         if stale is not None:
             return {'available': True, 'managed': True, 'mode': 'pool', 'running': True,
                     'stale': True, 'owner': stale,
                     'discovery_file': str(root / 'instance.json')}
+        lock = root / 'owner.lock'
+        if lock.is_file():
+            try:
+                with FileLock(lock, timeout=0):
+                    pass
+            except TimeoutError:
+                return {'available': False, 'managed': True, 'mode': 'pool', 'running': True, 'stale': True}
         return {'available': False, 'managed': True, 'mode': 'pool', 'running': False}
     if record.get('closing'):
         return {'available': False, 'managed': True, 'mode': 'pool', 'stopping': True}
@@ -424,120 +437,127 @@ def inspect_pool(*, stop=False):
     return client.request('pool.retire') if stop else client.status()
 
 
-def _terminate(pid):
-    """Terminate one pool owner and its descendants; True when it is gone."""
-    try:
-        import psutil
-    except ImportError:
+def _same_instance(root, record):
+    current = _read(root / 'instance.json')
+    if current is None or record is None:
+        return current is record
+    return (isinstance(current, dict) and current.get('owner') == record.get('owner')
+            and current.get('address') == record.get('address')
+            and current.get('implementation') == record.get('implementation'))
+
+
+def _terminate(record, root, admission):
+    """Force-stop only the exact local service started by this installation."""
+    import psutil
+
+    owner = record.get('owner') or {}
+    if (not _identified(owner) or record.get('managed') is not True or not owner.get('service_id')
+            or owner.get('host') != socket.gethostname() or owner['pid'] == os.getpid()):
         return False
+
+    def matches(process):
+        if process.create_time() != owner['created'] or not _same_instance(root, record):
+            return False
+        args = process.cmdline()
+        # Require the daemon form. Neither a launcher nor a process that
+        # incidentally mentions the module is the owner of this pool.
+        return (len(args) == 9 and args[1:4] == ['-m', 'operon.managed_pool', '--root']
+                and args[5] == '--admission' and args[7] == '--code-root'
+                and Path(args[4]).resolve() == root.resolve()
+                and Path(args[6]).resolve() == admission.resolve())
+
     try:
-        process = psutil.Process(int(pid))
-    except (psutil.NoSuchProcess, ValueError):
-        return True
-    for child in process.children(recursive=True):
-        try:
-            child.kill()
-        except psutil.Error:
-            pass
-    try:
+        process = psutil.Process(owner['pid'])
+        if not matches(process):
+            return False
         process.terminate()
-        process.wait(timeout=5)
-    except psutil.TimeoutExpired:
         try:
+            process.wait(timeout=5)
+        except psutil.TimeoutExpired:
+            if not matches(process):
+                return False
             process.kill()
             process.wait(timeout=5)
-        except psutil.Error:
-            pass
-    except psutil.Error:
-        pass
-    try:
-        return not process.is_running()
-    except psutil.Error:
+    except psutil.NoSuchProcess:
         return True
+    except (psutil.Error, OSError, ValueError):
+        return False
+    return not _alive(record)
 
 
 def _stop_gateway_quiet(root):
-    """Stop the on-demand gateway before its state directory disappears."""
+    """Leave an unverified gateway and its discovery evidence intact."""
     try:
         from . import gateway
+        if not gateway.state_path(root=root).exists():
+            return {'stopped': True, 'running': False}
         return gateway.stop_gateway(root=root, timeout=3, reason='pool_stop', quiet=True)
     except Exception as exc:
         return {'stopped': False, 'error': f'{type(exc).__name__}: {exc}'}
 
 
-def clear_pool(root=None):
-    """Terminate the pool owner and delete every shared-pool file."""
-    _, location = locations()
-    directory = Path(root or location)
-    record = _read(directory / 'instance.json', None) or {}
-    owner = record.get('owner') or {}
-    killed = False
-    if owner.get('pid'):
-        killed = _terminate(owner['pid'])
-    gateway_stop = _stop_gateway_quiet(directory)
-    import shutil
+def stop_pool(*, force=False, settings=None):
+    """Ask the managed viewer to retire, preserving workspaces and other owners."""
+    admission, root = locations(settings)
+    if root.is_symlink() or (hasattr(root, 'is_junction') and root.is_junction()):
+        raise PoolClientError('The shared pool directory is a link', code='pool_busy')
+    if not root.exists():
+        if _coordinator_owner(admission):
+            raise PoolClientError('A separate coordinator still owns this admission domain', code='pool_busy')
+        return {'available': False, 'running': False, 'stopped': True, 'forced': False}
     try:
-        shutil.rmtree(directory)
-    except FileNotFoundError:
-        pass
-    except OSError as exc:
-        raise PoolClientError(f'Cannot remove shared pool state: {exc}',
-                              code='engine_unavailable') from exc
-    return {'cleared': True, 'killed': killed, 'gateway': gateway_stop,
-            'path': str(directory)}
+        # Use the same lock as ensure_pool. The owner may exit and rewrite its
+        # closing flag while we wait, but a replacement must not be stopped.
+        with FileLock(root / 'start.lock', timeout=10):
+            return _stop_instance(admission, root, force=force is True)
+    except TimeoutError as exc:
+        raise PoolClientError('The shared pool is still starting or stopping', code='pool_busy') from exc
 
 
-def stop_pool(*, force=False):
-    """Stop the local shared pool; force discards any active work.
+def _stop_instance(admission, root, *, force):
+    record = _read(root / 'instance.json')
+    if record is not None and (not isinstance(record, dict) or not _identified(record.get('owner'))):
+        raise PoolClientError('The shared pool owner cannot be verified', code='pool_busy')
+    coordinator = _coordinator_owner(admission)
+    if coordinator and coordinator != (record or {}).get('owner'):
+        raise PoolClientError('A separate coordinator still owns this admission domain', code='pool_busy')
 
-    Discovery is not ownership.  A pool retired by an upgrade leaves no
-    ``instance.json``, yet its process can keep the admission domain; stopping
-    only the discovery owner used to report success while that process went on
-    refusing work with \"Another coordinator already owns this admission
-    domain\".  The admission ledger is therefore the second stop target.
-    """
-    admission, root = locations()
-    gateway_stop = _stop_gateway_quiet(root)
-    record = _read(root / 'instance.json', None)
-    stale = _coordinator_owner(admission)
-    if not _alive(record) and stale is None:
-        if record or root.exists():
-            clear_pool(root)
-        _release_dead_coordinator(admission)
-        return {'available': False, 'running': False, 'stopped': True, 'forced': False,
-                'gateway': gateway_stop}
     retired = False
+    terminated = []
     if _alive(record):
         try:
-            _client(record, root).request('pool.retire')
-            retired = True
-        except PoolClientError:
+            reply = _client(record, root, timeout=5).request('pool.retire')
+            retired = isinstance(reply, dict) and reply.get('stopping') is True
+        except (PoolClientError, OSError) as exc:
             if not force:
-                raise
-    if retired:
-        deadline = time.monotonic() + 20
-        while _alive(record) and time.monotonic() < deadline:
-            time.sleep(.1)
-    targets = []
-    if _alive(record):
-        targets.append(int(record['owner']['pid']))
-    stale = _coordinator_owner(admission)
-    if stale is not None and int(stale['pid']) not in targets:
-        targets.append(int(stale['pid']))
-    terminated = [pid for pid in targets if _terminate(pid)]
-    still = [pid for pid in targets if _pid_alive(pid)]
-    if still and not force:
-        raise PoolClientError(
-            'The shared pool did not stop; retry with force to discard its tasks',
-            code='pool_busy')
-    if force or still:
-        cleared = clear_pool(root)
-    else:
-        cleared = {'path': str(root)}
-    _release_dead_coordinator(admission)
-    return {'stopped': True, 'forced': bool(force or still),
-            'active_tasks_cancelled': bool(force or still), 'retired': retired,
-            'terminated': terminated, 'gateway': gateway_stop, **cleared}
+                if isinstance(exc, PoolClientError):
+                    raise
+                raise PoolClientError('The shared pool could not confirm retirement', code='pool_busy') from exc
+        if retired:
+            deadline = time.monotonic() + 20
+            while _alive(record) and time.monotonic() < deadline:
+                time.sleep(.1)
+        if _alive(record):
+            if not force or not _same_instance(root, record) or not _terminate(record, root, admission):
+                raise PoolClientError('The shared pool did not confirm exit', code='pool_busy')
+            terminated.append(record['owner']['pid'])
+
+    # A missing announcement is not proof that the process has stopped. The
+    # lifetime lock also covers a daemon that has not yet published its address.
+    with FileLock(root / 'owner.lock', timeout=1):
+        if _alive(record) or _coordinator_owner(admission) or not _same_instance(root, record):
+            raise PoolClientError('The shared pool owner changed or is still running', code='pool_busy')
+        gateway = _stop_gateway_quiet(root)
+        if not gateway or not gateway.get('stopped') or gateway.get('running'):
+            raise PoolClientError('The gateway did not confirm exit', code='pool_busy')
+        if record:
+            if not _same_instance(root, record):
+                raise PoolClientError('The shared pool owner changed', code='pool_busy')
+            (root / 'instance.json').unlink(missing_ok=True)
+        _release_dead_coordinator(admission)
+    return {'available': False, 'running': False, 'stopped': True, 'forced': bool(terminated),
+            'active_tasks_cancelled': False, 'retired': retired, 'terminated': terminated,
+            'gateway': gateway, 'path': str(root)}
 
 
 def _windows_pool_flags():

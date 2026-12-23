@@ -1,7 +1,6 @@
-"""4.1.8: shared-pool stop/force-clear behaviour on the desktop, bridge and remote."""
+"""Retire only the confirmed pool. Do not discard a live gateway or history."""
 from __future__ import annotations
 
-import asyncio
 import json
 import threading
 from pathlib import Path
@@ -19,87 +18,124 @@ def pool_root(tmp_path: Path) -> Path:
     return root
 
 
-def instance(root: Path, pid: int = 4242) -> None:
-    (root / 'instance.json').write_text(json.dumps({
-        'owner': {'pid': pid, 'created': 0},
-        'version': '4.1.7',
-        'implementation': 'x',
-        'address': [127, 0, 0, 1, 1],
-    }), encoding='utf-8')
+def instance(root, *, pid=4242, created=123.0):
+    record = {'owner': {'pid': pid, 'created': created, 'service_id': 'viewer'},
+              'managed': True, 'implementation': 'fixture', 'address': ['127.0.0.1', 1]}
+    (root / 'instance.json').write_text(json.dumps(record), encoding='utf-8')
+    return record
 
 
-@pytest.fixture()
+@pytest.fixture
 def pool(monkeypatch, tmp_path):
     root = pool_root(tmp_path)
-    monkeypatch.setattr(managed_pool, 'locations', lambda settings=None: (tmp_path / 'admission', root))
+    admission = tmp_path / 'admission'
+    admission.mkdir()
+    monkeypatch.setattr(managed_pool, 'locations', lambda settings=None: (admission, root))
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('A stale or unverified identity must not receive a signal')
+
+    monkeypatch.setattr(managed_pool, '_terminate', unexpected)
     return root
 
 
-def test_stop_pool_without_running_owner_clears_stale_state(pool):
-    instance(pool, pid=999999)
+def test_stop_pool_without_running_owner_only_removes_stale_discovery(pool, monkeypatch):
+    import psutil
+
+    instance(pool, pid=psutil.Process().pid, created=psutil.Process().create_time() - 10)
+    sentinels = {pool / name: name.encode() for name in ('workspaces.json', 'history.bin', 'pool.log')}
+    for path, content in sentinels.items():
+        path.write_bytes(content)
+    assert not managed_pool.inspect_pool()['running']
     result = managed_pool.stop_pool()
-    assert result['stopped'] is True
-    assert result['forced'] is False
-    assert not pool.exists()
+    assert result['stopped'] and not result['forced']
+    assert not (pool / 'instance.json').exists()
+    assert all(path.read_bytes() == data for path, data in sentinels.items())
 
 
-def test_stop_pool_busy_raises_unless_forced(pool, monkeypatch):
-    instance(pool)
-    monkeypatch.setattr(managed_pool, '_alive', lambda record: True)
+def test_stop_pool_busy_never_interrupts_gateway_or_drops_its_files(pool, monkeypatch):
+    calls = []
+    record = instance(pool)
+    monkeypatch.setattr(managed_pool, '_alive', lambda value: value == record)
+    monkeypatch.setattr(managed_pool, '_stop_gateway_quiet', lambda directory: calls.append(directory))
 
     class Client:
-        def request(self, method):
+        def request(self, method, *args, **kwargs):
+            assert method == 'pool.retire'
             raise managed_pool.PoolClientError('tasks active', code='pool_busy')
 
-    monkeypatch.setattr(managed_pool, '_client', lambda record, root: Client())
-    with pytest.raises(managed_pool.PoolClientError):
+    monkeypatch.setattr(managed_pool, '_client', lambda *a, **kw: Client())
+    with pytest.raises(managed_pool.PoolClientError) as failure:
         managed_pool.stop_pool()
-    result = managed_pool.stop_pool(force=True)
-    assert result['stopped'] is True and result['forced'] is True
-    assert result['active_tasks_cancelled'] is True
-    assert not pool.exists()
+    assert failure.value.code == 'pool_busy'
+    assert not calls and json.loads((pool / 'instance.json').read_bytes()) == record
 
 
-def test_stop_pool_terminates_a_coordinator_the_discovery_record_lost(pool, tmp_path, monkeypatch):
-    """P0-2: an upgrade can retire instance.json while the old process keeps the domain."""
-    admission = tmp_path / 'admission'
-    admission.mkdir()
-    (admission / 'resources.json').write_text(json.dumps({
-        'clients': {}, 'reservations': {},
-        'coordinator': {'owner': {'pid': 777, 'created': 0.0}, 'scope': 'host-user'},
-    }), encoding='utf-8')
-    instance(pool, pid=999999)
-    terminated = []
-    monkeypatch.setattr(managed_pool, '_alive',
-                        lambda record: (record or {}).get('owner', {}).get('pid') == 777)
-    monkeypatch.setattr(managed_pool, '_terminate',
-                        lambda pid: terminated.append(pid) or True)
-    monkeypatch.setattr(managed_pool, '_pid_alive', lambda pid: False)
-    result = managed_pool.stop_pool()
-    assert result['stopped'] is True
-    assert result['forced'] is False
-    assert terminated == [777]
-    assert result['terminated'] == [777]
+@pytest.mark.parametrize('force', [False, True])
+def test_detached_coordinator_is_never_the_target_of_a_viewer_stop(pool, tmp_path, monkeypatch, force):
+    import psutil
+
+    process = psutil.Process()
+    path = tmp_path / 'admission' / 'resources.json'
+    state = {'clients': {}, 'reservations': {}, 'coordinator': {
+        'owner': {'pid': process.pid, 'created': process.create_time(), 'service_id': 'external'}}}
+    path.write_text(json.dumps(state), encoding='utf-8')
+    instance(pool, pid=process.pid, created=process.create_time() - 1)
+    original = path.read_bytes()
+    assert managed_pool.inspect_pool()['stale']
+    with pytest.raises(managed_pool.PoolClientError) as failure:
+        managed_pool.stop_pool(force=force)
+    assert failure.value.code == 'pool_busy'
+    assert path.read_bytes() == original and (pool / 'instance.json').exists()
 
 
-def test_stop_pool_force_clears_a_coordinator_that_survives_termination(pool, tmp_path, monkeypatch):
-    admission = tmp_path / 'admission'
-    admission.mkdir()
-    (admission / 'resources.json').write_text(json.dumps({
-        'clients': {}, 'reservations': {},
-        'coordinator': {'owner': {'pid': 778, 'created': 0.0}, 'scope': 'host-user'},
-    }), encoding='utf-8')
-    instance(pool, pid=999999)
-    monkeypatch.setattr(managed_pool, '_alive',
-                        lambda record: (record or {}).get('owner', {}).get('pid') == 778)
-    monkeypatch.setattr(managed_pool, '_terminate', lambda pid: True)
-    monkeypatch.setattr(managed_pool, '_pid_alive', lambda pid: True)
-    with pytest.raises(managed_pool.PoolClientError):
-        managed_pool.stop_pool()
-    result = managed_pool.stop_pool(force=True)
-    assert result['stopped'] is True and result['forced'] is True
-    assert result['active_tasks_cancelled'] is True
-    assert not pool.exists()
+@pytest.mark.parametrize('force', [False, True])
+def test_failed_gateway_stop_preserves_unverified_gateway_and_workspaces(pool, monkeypatch, force):
+    marker = pool / 'gateway.json'
+    marker.write_text('{"pid":123}', encoding='utf-8')
+    monkeypatch.setattr(managed_pool, '_stop_gateway_quiet',
+                        lambda _: {'running': True, 'stopped': False, 'unverified': True})
+    with pytest.raises(managed_pool.PoolClientError) as failure:
+        managed_pool.stop_pool(force=force)
+    assert failure.value.code == 'pool_busy'
+    assert marker.read_bytes() == b'{"pid":123}'
+
+
+def test_force_cannot_report_success_while_the_confirmed_pool_is_still_alive(pool, monkeypatch):
+    record = instance(pool)
+    attempts = []
+    monkeypatch.setattr(managed_pool, '_alive', lambda value: value == record)
+    monkeypatch.setattr(managed_pool, '_terminate', lambda *args: attempts.append(args) or False)
+    monkeypatch.setattr(managed_pool, '_stop_gateway_quiet',
+                        lambda _: pytest.fail('pool has not exited'))
+
+    class Server:
+        def request(self, *args, **kwargs):
+            raise managed_pool.PoolClientError('tasks active', code='pool_busy')
+
+    monkeypatch.setattr(managed_pool, '_client', lambda *a, **kw: Server())
+    with pytest.raises(managed_pool.PoolClientError) as failure:
+        managed_pool.stop_pool(force=True)
+    assert failure.value.code == 'pool_busy' and len(attempts) == 1
+    assert json.loads((pool / 'instance.json').read_bytes()) == record
+
+
+def test_force_rechecks_owner_before_acting_on_a_new_discovery_record(pool, monkeypatch):
+    first = instance(pool)
+    updated = []
+
+    class Server:
+        def request(self, *args, **kwargs):
+            updated.append(instance(pool, created=456.0))
+            raise managed_pool.PoolClientError('tasks active', code='pool_busy')
+
+    monkeypatch.setattr(managed_pool, '_alive', lambda value: bool(value))
+    monkeypatch.setattr(managed_pool, '_client', lambda *a, **kw: Server())
+    with pytest.raises(managed_pool.PoolClientError) as failure:
+        managed_pool.stop_pool(force=True)
+    assert failure.value.code == 'pool_busy'
+    assert updated and updated[0] != first
+    assert json.loads((pool / 'instance.json').read_bytes()) == updated[0]
 
 
 def test_remote_pool_stop_reports_busy_and_success(monkeypatch):
@@ -107,13 +143,13 @@ def test_remote_pool_stop_reports_busy_and_success(monkeypatch):
         pass
 
     monkeypatch.setattr(managed_pool, 'stop_pool',
-                        lambda force=False: (_ for _ in ()).throw(
+                        lambda force=False, settings=None: (_ for _ in ()).throw(
                             managed_pool.PoolClientError('active', code='pool_busy')))
     busy = remote_server.pool_stop(Service(), {'force': False})
     assert busy['stopped'] is False and busy['busy'] is True and 'active' in busy['error']
 
     monkeypatch.setattr(managed_pool, 'stop_pool',
-                        lambda force=False: {'stopped': True, 'forced': bool(force)})
+                        lambda force=False, settings=None: {'stopped': True, 'forced': bool(force)})
     ok = remote_server.pool_stop(Service(), {'force': True})
     assert ok == {'stopped': True, 'forced': True}
 
@@ -127,10 +163,117 @@ def test_remote_manager_pool_stop_clears_cache():
     assert manager.pool_stop('srv', force=True) == {'stopped': True}
     assert calls == [('srv', 'pool_stop', {'force': True})]
     assert manager.pools == {}
+    assert manager.pool_stop('srv', force='false') == {'stopped': True}
+    assert calls[-1] == ('srv', 'pool_stop', {'force': False})
 
 
-def test_mcp_exposes_pool_tools():
+def test_mcp_does_not_advertise_retired_pool_controls():
     from operon import mcp_server
-    tools = asyncio.run(mcp_server.create_server(object()).list_tools())
-    names = {tool.name for tool in tools}
-    assert {'operon_pool_status', 'operon_pool_stop', 'operon_remote_pool_stop'} <= names
+
+    names = {tool.name for tool in mcp_server.tool_definitions()}
+    assert 'analysis__status' in names
+    for name in ('operon_pool_status', 'operon_pool_stop', 'operon_remote_pool_stop',
+                 'pool__status', 'pool__stop', 'remote__pool_stop'):
+        assert name not in names
+
+
+@pytest.mark.parametrize('owner', [None, {}, {'pid': True, 'created': 10},
+                                   {'pid': 2, 'created': 0}, {'pid': 200, 'created': 'unknown'}])
+def test_unknown_identity_does_not_authorize_cleanup(pool, owner):
+    path = pool / 'instance.json'
+    path.write_text(json.dumps({'owner': owner}), encoding='utf-8')
+    content = path.read_bytes()
+    with pytest.raises(managed_pool.PoolClientError) as failure:
+        managed_pool.stop_pool(force=True)
+    assert failure.value.code == 'pool_busy'
+    assert path.read_bytes() == content
+
+
+@pytest.mark.parametrize('different', ['time', 'host', 'application', 'root', 'admission', 'launcher', 'after-wait'])
+def test_force_never_signals_an_unrelated_process(monkeypatch, tmp_path, different):
+    import psutil
+    import socket
+
+    signals = []
+    root = pool_root(tmp_path)
+    admission = tmp_path / 'admission'
+    record = instance(root)
+    owner = record['owner']
+    owner['host'] = 'other-host' if different == 'host' else socket.gethostname()
+    path = root / 'instance.json'
+    path.write_text(json.dumps(record), encoding='utf-8')
+    args = ['python', '-m', 'operon.managed_pool', '--root', str(root),
+            '--admission', str(admission), '--code-root', str(tmp_path / 'code')]
+    if different == 'application':
+        args[2] = 'other'
+    elif different == 'root':
+        args[4] = str(tmp_path / 'other-pool')
+    elif different == 'admission':
+        args[6] = str(tmp_path / 'other-admission')
+    elif different == 'launcher':
+        args.insert(3, '--start')
+
+    class Process:
+        def create_time(self):
+            return owner['created'] + (different == 'time')
+
+        def cmdline(self):
+            return args
+
+        def terminate(self):
+            signals.append('terminate')
+
+        def wait(self, timeout):
+            instance(root, created=999)
+            raise psutil.TimeoutExpired(timeout)
+
+        def kill(self):
+            pytest.fail('Forced a replacement process')
+
+    monkeypatch.setattr(psutil, 'Process', lambda pid: Process())
+    assert not managed_pool._terminate(record, root, admission)
+    assert signals == (['terminate'] if different == 'after-wait' else [])
+
+
+def test_local_and_remote_controls_keep_the_selected_pool_and_only_forward_true(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from operon.bridge import Bridge
+    from src.web.pool_api import mount_pool
+    from src.web.remote_api import mount_remote
+
+    app = FastAPI()
+    settings = SimpleNamespace(admission_dir=tmp_path / 'chosen')
+    calls = []
+
+    def stop(key=None, *, force=False, settings=None):
+        calls.append((key, force, settings))
+        return {'stopped': True}
+
+    service = SimpleNamespace(directory=tmp_path, settings=settings, remotes=SimpleNamespace(pool_stop=stop))
+    monkeypatch.setattr(managed_pool, 'stop_pool', stop)
+    mount_pool(app, service)
+    mount_remote(app, service)
+    Bridge(app, service, 'temporary')
+    with TestClient(app) as client:
+        for prefix in ('/api', '/api/agent'):
+            for suffix, target in (('/pool/stop', None), ('/remote/node/pool/stop', 'node')):
+                for flag in ('false', 'true', 1, False, True):
+                    reply = client.post(prefix + suffix, headers={'x-studio-token': 'temporary'},
+                                        json={'force': flag})
+                    assert reply.status_code == 200
+                    assert calls.pop() == (target, flag is True, None if target else settings)
+        assert client.post('/api/agent/pool/stop', json={'force': True}).status_code == 403
+    assert not calls
+
+
+@pytest.mark.parametrize('owner', [{'pid': 123}, {'pid': 123, 'created': 0}, {}])
+def test_unverified_admission_owner_cannot_be_reported_stopped(pool, tmp_path, owner):
+    path = tmp_path / 'admission' / 'resources.json'
+    state = {'clients': {}, 'reservations': {}, 'coordinator': {'owner': owner}}
+    path.write_text(json.dumps(state), encoding='utf-8')
+    original = path.read_bytes()
+    with pytest.raises(managed_pool.PoolClientError) as failure:
+        managed_pool.stop_pool(force=True)
+    assert failure.value.code == 'pool_busy' and path.read_bytes() == original

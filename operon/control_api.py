@@ -1031,7 +1031,7 @@ def mount_control(app, application, bridge):
     @app.post('/api/v1/remotes/{key}/pool/stop')
     def remote_pool_stop(key: str, request: Request, payload: dict | None = None):
         authorize(request, 'run')
-        return application.service.remotes.pool_stop(key, force=bool((payload or {}).get('force')))
+        return application.service.remotes.pool_stop(key, force=(payload or {}).get('force') is True)
 
     @app.get('/api/v1/remotes/{key}/jobs')
     def remote_jobs(key: str, request: Request):

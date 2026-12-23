@@ -52,6 +52,6 @@ def mount_pool(app, service):
     @app.post('/api/pool/stop')
     def pool_stop(payload: dict | None = None):
         try:
-            return managed_pool.stop_pool(force=bool((payload or {}).get('force')))
+            return managed_pool.stop_pool(force=(payload or {}).get('force') is True, settings=service.settings)
         except managed_pool.PoolClientError as exc:
             raise HTTPException(409, str(exc)) from exc

@@ -222,10 +222,10 @@ class RemoteManager:
         return deepcopy(value)
 
     def pool_stop(self, key, force=False):
-        """Stop the remote shared pool; force cancels its active tasks."""
+        """Ask the remote pool to stop and invalidate the previous observation."""
         with self.lock:
             self.pools.pop(key, None)
-        return self.call(key, 'pool_stop', {'force': bool(force)})
+        return self.call(key, 'pool_stop', {'force': force is True})
 
     def status(self, *, brief=False):
         def summary(key):

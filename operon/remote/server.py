@@ -571,11 +571,11 @@ def environment_prepare(service, payload: dict | None = None) -> dict:
 
 
 def pool_stop(service, payload):
-    """Stop the pool serving this workspace; force discards active work."""
+    """Ask the pool serving this workspace to retire."""
     from operon import managed_pool
     force = payload.get('force') is True
     try:
-        return managed_pool.stop_pool(force=force)
+        return managed_pool.stop_pool(force=force, settings=getattr(service, 'settings', None))
     except managed_pool.PoolClientError as exc:
         return {'stopped': False, 'forced': force, 'busy': True, 'error': str(exc)}
 

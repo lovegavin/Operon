@@ -154,7 +154,7 @@ def mount_remote(app, service):
 
     @app.post('/api/remote/{key}/pool/stop')
     def remote_pool_stop(key: str, payload: dict | None = None):
-        return manager.pool_stop(key, force=bool((payload or {}).get('force')))
+        return manager.pool_stop(key, force=(payload or {}).get('force') is True)
 
     @app.post('/api/remote/{key}/trust')
     def trust(key: str, payload: dict):
