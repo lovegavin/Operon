@@ -53,8 +53,13 @@ def _inside(path: Path, root: Path) -> bool:
     return True
 
 
-def _workspace_root(data: str | Path, actor: str) -> Path:
-    return (Path(data) / WORKSPACES_DIR / actor).resolve()
+def _workspace_root(data: str | Path, actor: str, *, created_at=None) -> Path:
+    from ..accounts import Accounts, AccountsError
+
+    try:
+        return Accounts.workspace_directory(data, actor, created_at=created_at)
+    except (AccountsError, OSError, RuntimeError) as error:
+        raise AssetError("asset_path_denied", "Cannot access this workspace") from error
 
 
 def _safe_workspace_path(data: str | Path, actor: str, hint: str) -> Path:
@@ -486,7 +491,7 @@ def finalize_plan(
     if not isinstance(raw_entries, list) or not isinstance(raw_unresolved, list):
         raise AssetError("asset_plan_invalid", "entries and unresolved must be arrays")
     data = Path(data_root).resolve()
-    workspace = _workspace_root(data, owner)
+    workspace = _workspace_root(data, owner, created_at=created_by.get("account_created_at"))
     entries = []
     for entry in raw_entries:
         if not isinstance(entry, Mapping):

@@ -430,6 +430,7 @@ class Workspace:
             raise AnalysisError('not_logged_in', 'Verified account required')
         self.data = data
         self.username = account['username']
+        self.created_at = account['created_at']
         self.admin = is_admin(account)
         self.base = data / 'analysis' / _digest([account['username'], account['created_at']])
         self.graphs = self.base / 'graphs'
@@ -584,7 +585,8 @@ class Workspace:
         requirements = self._requirements(capsule)
         actor = self.username
         try:
-            plan = local_files.link_plan(self.data, actor, requirements, selected, capsule_id=capsule)
+            plan = local_files.link_plan(self.data, actor, requirements, selected, capsule_id=capsule,
+                                         created_at=self.created_at)
             receipts = local_files.link(self.data, actor, requirements, plan)
         except AssetError as exc:
             # The resolver's diagnostic may include a host path.

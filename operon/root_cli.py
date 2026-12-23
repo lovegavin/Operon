@@ -26,7 +26,7 @@ from . import __version__
 from . import root_state
 from .assets import saved as saved_assets
 from .version import build_int as _product_build
-from .accounts import (COMPUTE_COMMANDS, DEFAULT_MCP_KEY_TTL_DAYS, LIMIT_FIELDS, SET_COMPUTE_LIMITS,
+from .accounts import (COMPUTE_COMMANDS, DEFAULT_MCP_KEY_TTL_DAYS, DEPLOY_ASSETS, LIMIT_FIELDS, SET_COMPUTE_LIMITS,
                        Accounts, AccountsError, compute_limit_target)
 from .authorization import (
     AuthorizationError,
@@ -1471,6 +1471,8 @@ class RootApp:
         try:
             if command_id in COMPUTE_COMMANDS:
                 return self.accounts.consume_elevated(ticket, command_id + ":" + target, compute_owner=actor)
+            if command_id == DEPLOY_ASSETS:
+                return self.accounts.consume_elevated(ticket, command_id, deploy_actor=self._receipt_account)
             self.accounts.consume_elevated(ticket, command_id)
         except AccountsError as error:
             raise CLIError(
@@ -3096,8 +3098,7 @@ class RootApp:
     def cmd_library_installer_deploy_assets(self, args):
         from .libraries import LibraryError, deploy_assets
 
-        session = self.load_session()
-        account = self.accounts.verify(session["token"]) if session else None
+        account = self._receipt_account
         try:
             result = deploy_assets(
                 Path(self.data),

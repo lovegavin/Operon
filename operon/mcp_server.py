@@ -39,7 +39,7 @@ from typing import Any, Callable, Mapping
 
 from . import authorization, command_catalog
 from .receipts import is_receipt_result
-from .accounts import (COMPUTE_COMMANDS, LIMIT_FIELDS, SET_COMPUTE_LIMITS, Accounts, AccountsError,
+from .accounts import (COMPUTE_COMMANDS, DEPLOY_ASSETS, LIMIT_FIELDS, SET_COMPUTE_LIMITS, Accounts, AccountsError,
                        compute_limit_target)
 from .paths import data_dir, secrets_dir
 from .command_catalog import ArgSpec, Catalog, CommandSpec
@@ -91,7 +91,8 @@ INSTRUCTIONS = (
     "take a 'ticket' argument issued by 'operon elevated issue --purpose <command>'. "
     "Active admin/owner sessions automatically receive a server-side one-shot "
     "ticket for ordinary command-ticket writes. Compute access and limit changes require "
-    "owner approval, and plan tickets still need a human ticket."
+    "owner approval. Shared asset deployment requires independent confirmation by the acting "
+    "administrator. Plan tickets still need a human ticket."
 )
 
 
@@ -265,7 +266,7 @@ def _is_read_only_root_update(
     return not (supplied.get("apply") or supplied.get("rollback"))
 
 
-_EXTERNAL_APPROVAL = COMPUTE_COMMANDS | {"library-installer.deploy-assets"}
+_EXTERNAL_APPROVAL = COMPUTE_COMMANDS | {DEPLOY_ASSETS}
 
 
 def _admin_ticket_command(

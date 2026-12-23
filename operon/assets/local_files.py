@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..accounts import USERNAME_PATTERN
 from ..graphs.bindings import _filename, _identity, validate_declaration, validate_files
 from . import blob_store, requirements as requirement_lib, resolver
 from .canonical import canonical_bytes
@@ -32,15 +31,6 @@ def requirements(operators: dict) -> dict:
     return _checked(document)
 
 
-def _workspace(data: Path, actor: str) -> Path:
-    if not isinstance(actor, str) or not USERNAME_PATTERN.fullmatch(actor):
-        raise AssetError("asset_path_denied", "expected the authenticated local account")
-    workspace = data.resolve() / resolver.WORKSPACES_DIR / actor
-    if workspace.resolve() != workspace:
-        raise AssetError("asset_path_denied", "unexpected workspace link")
-    return workspace
-
-
 def _source(workspace: Path, hint: str) -> Path:
     if not isinstance(hint, str) or not hint:
         raise AssetError("asset_path_denied", "expected a relative workspace filename")
@@ -55,19 +45,22 @@ def _source(workspace: Path, hint: str) -> Path:
     return path
 
 
-def link_plan(data: Path, actor: str, requirements: dict, sources: dict, *, capsule_id=None) -> dict:
+def link_plan(data: Path, actor: str, requirements: dict, sources: dict, *, capsule_id=None,
+              created_at=None) -> dict:
     """Bind each digest to a selected local file, without modifying the library."""
     checked = _checked(requirements)
     expected = {item["selector"]["sha256"] for item in checked["requirements"]}
     if not isinstance(sources, dict) or sources.keys() != expected:
         raise AssetError("asset_plan_incomplete", "select one local file per required digest")
     try:
-        workspace = _workspace(Path(data), actor)
+        workspace = resolver._workspace_root(data, actor, created_at=created_at)
         entries = [{"requirement_id": item["id"], "mount": item["mount"], "kind": item["kind"],
                     "path": str(_source(workspace, sources[item["selector"]["sha256"]]))}
                    for item in checked["requirements"]]
         raw = {"schema": resolver.SCHEMA_ID, "created_by": {"username": actor},
                "requirements_sha256": requirement_lib.sha256(checked), "entries": entries, "unresolved": []}
+        if created_at is not None:
+            raw["created_by"]["account_created_at"] = created_at
         if capsule_id is not None:
             raw["capsule_id"] = capsule_id
         plan = resolver.finalize_plan(raw, data_root=data, actor=actor)
@@ -91,11 +84,13 @@ def link_plan(data: Path, actor: str, requirements: dict, sources: dict, *, caps
 def link(data: Path, actor: str, requirements: dict, plan: dict) -> list[dict]:
     """Recheck the complete plan against current sources before linking any file."""
     try:
-        workspace = _workspace(Path(data), actor)
         checked = resolver.validate_resolved(plan)
+        created_at = checked["created_by"].get("account_created_at")
+        workspace = resolver._workspace_root(data, actor, created_at=created_at)
         sources = {item["sha256"]: Path(item["path"]).relative_to(workspace).as_posix()
                    for item in checked["entries"]}
-        expected = link_plan(data, actor, requirements, sources, capsule_id=checked.get("capsule_id"))
+        expected = link_plan(data, actor, requirements, sources, capsule_id=checked.get("capsule_id"),
+                             created_at=created_at)
         expected["created_at"] = checked["created_at"]
         if canonical_bytes(expected) != canonical_bytes(checked):
             raise AssetError("asset_plan_invalid", "local file plan differs from its requirements")
@@ -222,7 +217,8 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
         else:
             skipped.append({"id": item["id"], "mode": "existing", "sha256": digest, "size": size})
     request = {**requirement_lib.empty(), "requirements": needed}
-    checked = link_plan(data, actor, request, paths, capsule_id=document.get("capsule_id"))
+    checked = link_plan(data, actor, request, paths, capsule_id=document.get("capsule_id"),
+                        created_at=account["created_at"])
     sizes = {row["sha256"]: row["size"] for row in checked["entries"]}
     if ((max_bytes is not None and any(size > max_bytes for size in sizes.values()))
             or (budget_bytes is not None and sum(sizes.values()) > budget_bytes)):

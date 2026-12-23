@@ -14,6 +14,8 @@ import logging
 import os
 from datetime import datetime, timezone
 import re
+import stat
+import tempfile
 import threading
 import uuid
 from pathlib import Path
@@ -28,8 +30,8 @@ from operon import command_tasks, mcp_service
 from operon.assets import saved as saved_assets
 from operon.assets.errors import AssetError
 from operon.receipts import HistoryAccess
-from operon.accounts import COMPUTE_COMMANDS, SET_COMPUTE_LIMITS, Accounts
-from operon.paths import data_dir, secrets_dir, workspaces_dir
+from operon.accounts import COMPUTE_COMMANDS, DEPLOY_ASSETS, SET_COMPUTE_LIMITS, Accounts, AccountsError
+from operon.paths import data_dir, secrets_dir
 
 from src.web.v0 import commands as bridge
 from src.web.v0 import receipts as receipt_views
@@ -315,8 +317,8 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         if not purpose:
             raise ApiError("invalid_argument", "'purpose' is required")
         if target != "local":
-            if purpose.partition(":")[0] in COMPUTE_COMMANDS:
-                raise ApiError("permission_denied", "Compute approval requires the local owner")
+            if purpose.partition(":")[0] in COMPUTE_COMMANDS or purpose == DEPLOY_ASSETS:
+                raise ApiError("permission_denied", "Confirm this operation on the local root")
             # A command against another root must be confirmed with THAT root's
             # administrator password, not with the local operator's password.
             from operon.root_remote import RemoteError
@@ -823,6 +825,35 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         }
 
     # -- plan upload --------------------------------------------------
+    def _plan_directory(principal: Principal) -> Path:
+        try:
+            directory = accounts.workspace_directory(accounts.data_root, principal.username,
+                                                     created_at=principal.account["created_at"]) / "plans"
+            if directory.resolve() == directory:
+                return directory
+        except (AccountsError, OSError, RuntimeError):
+            pass
+        raise ApiError("permission_denied", "Cannot access this workspace")
+
+    def _plan_filename(name):
+        from operon.graphs.bindings import _filename
+
+        if isinstance(name, str) and _PLAN_NAME.fullmatch(name):
+            try:
+                _filename(name, "plan")
+                return True
+            except ValueError:
+                pass
+        return False
+
+    def _plain_plan(path):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return False
+        return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
     @app.post("/api/plans", status_code=201)
     async def plan_upload(request: Request) -> dict[str, Any]:
         """Store one JSON plan document in the caller's workspace.
@@ -843,7 +874,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         raw_name = payload.get("name")
         if raw_name is None:
             name = uuid.uuid4().hex + ".json"
-        elif isinstance(raw_name, str) and _PLAN_NAME.fullmatch(raw_name):
+        elif _plan_filename(raw_name):
             name = raw_name
         else:
             raise ApiError(
@@ -851,12 +882,29 @@ def create_app(root: Path | str | None = None) -> FastAPI:
                 "'name' must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}.json",
             )
         encoded = json.dumps(document, sort_keys=True, indent=2).encode("utf-8") + b"\n"
-        directory = workspaces_dir(root_path) / principal.username / "plans"
+        from operon.engine.fs import FileLock
+
+        directory = _plan_directory(principal)
         path = directory / name
-        if path.exists():
-            raise ApiError("already_exists", "plan already exists: " + name, status=409)
         directory.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(encoded)
+        descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".upload-")
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Serialize the check and publication across Studio processes.
+            try:
+                with FileLock(directory.parent / ".plans.lock", timeout=5):
+                    if directory != _plan_directory(principal):
+                        raise ApiError("permission_denied", "Workspace account changed")
+                    if path.exists() or path.is_symlink():
+                        raise ApiError("already_exists", "plan already exists: " + name, status=409)
+                    os.replace(temporary, path)
+            except OSError:
+                raise ApiError("plan_upload_failed", "Cannot publish workspace material", status=503) from None
+        finally:
+            Path(temporary).unlink(missing_ok=True)
         return {
             "schema": PLAN_SCHEMA,
             "name": name,
@@ -866,22 +914,22 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             "account": principal.username,
         }
 
-    def _plan_path(username: str, name: str) -> Path:
-        if not _PLAN_NAME.fullmatch(name):
+    def _plan_path(principal: Principal, name: str) -> Path:
+        if not _plan_filename(name):
             raise ApiError("invalid_argument", "plan names match [A-Za-z0-9][A-Za-z0-9._-]{0,63}.json")
-        path = workspaces_dir(root_path) / username / "plans" / name
-        if not path.is_file():
+        path = _plan_directory(principal) / name
+        if not _plain_plan(path):
             raise ApiError("plan_not_found", "plan not found: " + name, status=404)
         return path
 
     @app.get("/api/plans")
     async def plan_list(request: Request) -> dict[str, Any]:
         principal = _principal(request)
-        directory = workspaces_dir(root_path) / principal.username / "plans"
+        directory = _plan_directory(principal)
         plans: list[dict[str, Any]] = []
         if directory.is_dir():
             for entry in sorted(directory.glob("*.json")):
-                if not _PLAN_NAME.fullmatch(entry.name):
+                if not _plan_filename(entry.name) or not _plain_plan(entry):
                     continue
                 data = entry.read_bytes()
                 plans.append(
@@ -897,7 +945,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     @app.get("/api/plans/{name}")
     async def plan_show(request: Request, name: str) -> dict[str, Any]:
         principal = _principal(request)
-        path = _plan_path(principal.username, name)
+        path = _plan_path(principal, name)
         data = path.read_bytes()
         try:
             document = json.loads(data)
@@ -915,7 +963,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     @app.delete("/api/plans/{name}", status_code=204)
     async def plan_delete(request: Request, name: str) -> Response:
         principal = _principal(request)
-        path = _plan_path(principal.username, name)
+        path = _plan_path(principal, name)
         path.unlink()
         return Response(status_code=204)
 

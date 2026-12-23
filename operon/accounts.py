@@ -83,6 +83,7 @@ PASSWORD_ALPHABET = string.ascii_letters + string.digits + PASSWORD_SYMBOLS
 ROLES = ("owner", "admin", "agent")
 LEGACY_ROLES = {"user": "agent"}
 SET_COMPUTE_LIMITS = "account.set-compute-limits"
+DEPLOY_ASSETS = "library-installer.deploy-assets"
 LIMIT_FIELDS = ("max_plan_bytes", "max_runs", "max_running", "step_budget")
 COMPUTE_COMMANDS = frozenset({"account.grant-compute", "account.revoke-compute", SET_COMPUTE_LIMITS})
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -525,7 +526,11 @@ class Accounts:
 
     # -- state ---------------------------------------------------------
     def _load_accounts(self):
-        document = _read_json(self.accounts_path, {"schema": ACCOUNTS_SCHEMA, "accounts": {}},
+        return self._read_accounts(self.accounts_path)
+
+    @staticmethod
+    def _read_accounts(path):
+        document = _read_json(path, {"schema": ACCOUNTS_SCHEMA, "accounts": {}},
                               object_pairs_hook=_distinct_json_object)
         if not isinstance(document.get("accounts"), dict):
             raise AccountsError("state_corrupt", "accounts.json has no accounts map")
@@ -890,6 +895,40 @@ class Accounts:
     def name_reused(self, username):
         """Unqualified historical ownership cannot follow a deleted account."""
         return self._retired_at(self._load_accounts(), username)[1] is not None
+
+    @classmethod
+    def workspace_directory(cls, data, username, *, created_at=None):
+        """Resolve the workspace for a verified account without inheriting a retired identity."""
+        from .graphs.bindings import _filename
+
+        if not isinstance(username, str) or not USERNAME_PATTERN.fullmatch(username):
+            raise AccountsError("permission_denied", "Expected an account name")
+        data = Path(data).resolve()
+        document = cls._read_accounts(data / "accounts" / "accounts.json")
+        retired = cls._retired_at(document, username)[1]
+        account = document["accounts"].get(username)
+        creation = account.get("created_at") if account else None
+        if created_at is not None and (creation != created_at or account.get("status") != "active"):
+            raise AccountsError("permission_denied", "Workspace account changed")
+        # Distinguish names that would alias each other or a device on Windows.
+        separate = retired is not None or username.casefold() != username
+        try:
+            _filename(username, "workspace")
+        except ValueError:
+            separate = True
+        base = data / "workspaces"
+        if separate:
+            if not creation:
+                raise AccountsError("permission_denied", "Workspace owner is unavailable")
+            key = hashlib.sha256(json.dumps([username, creation], separators=(",", ":")).encode()).hexdigest()
+            directory = base / ".accounts" / key
+        else:
+            directory = base / username
+        if directory.resolve() != directory:
+            raise AccountsError("permission_denied", "Unexpected link in workspace")
+        if os.name == "nt" and directory.exists() and directory.resolve().name != directory.name:
+            raise AccountsError("permission_denied", "Mismatched workspace name")
+        return directory
 
     def _new_account(self, document, username, role, password, now, recovery_sha256=None):
         from .analysis import Workspace
@@ -1527,6 +1566,10 @@ class Accounts:
         expires = now + timedelta(seconds=ELEVATED_SECONDS)
         approval = {}
         command, _, target = (purpose or "").partition(":")
+        if command == DEPLOY_ASSETS:
+            if purpose != command or account.get("role") not in ("owner", "admin") or self._is_locked(account):
+                raise AccountsError("permission_denied", "An active local administrator must approve deployment")
+            approval["account_created_at"] = account["created_at"]
         if command in COMPUTE_COMMANDS and (target or command == SET_COMPUTE_LIMITS):
             if account.get("role") != "owner":
                 raise AccountsError("forbidden", "only the owner can approve compute access")
@@ -1569,7 +1612,7 @@ class Accounts:
             "purpose": purpose,
         }
 
-    def consume_elevated(self, token, purpose, *, compute_owner=None):
+    def consume_elevated(self, token, purpose, *, compute_owner=None, deploy_actor=None):
         """Consume an elevated token for exactly one privileged purpose."""
         if not isinstance(purpose, str) or not purpose.strip():
             raise AccountsError("purpose_invalid", "purpose must not be empty")
@@ -1607,6 +1650,12 @@ class Accounts:
         account = document["accounts"].get(record.get("sub"))
         if account is None or account.get("status") != "active":
             raise AccountsError("invalid_elevated", "account is not active")
+        if purpose == DEPLOY_ASSETS:
+            if (bound != purpose or not deploy_actor or account.get("role") not in ("owner", "admin")
+                    or self._is_locked(account) or record.get("sub") != deploy_actor.get("username")
+                    or record.get("account_created_at") != account.get("created_at")
+                    or deploy_actor.get("created_at") != account.get("created_at")):
+                raise AccountsError("elevated_purpose_mismatch", "Confirm deployment with this administrator")
         if compute_owner is not None:
             command, _, target = purpose.partition(":")
             if command == SET_COMPUTE_LIMITS:
@@ -1618,8 +1667,9 @@ class Accounts:
                     or account.get("role") != "owner" or not record.get("compute_generation")
                     or record["compute_generation"] != _peer_generation(document["accounts"].get(target, {}))):
                 raise AccountsError("elevated_purpose_mismatch", "need owner approval for this compute account")
+        if compute_owner is not None or purpose == DEPLOY_ASSETS:
             # Concurrent CLI processes can both have read the old ticket ledger.
-            claims = self.accounts_dir / "compute-approvals"
+            claims = self.accounts_dir / ("asset-approvals" if purpose == DEPLOY_ASSETS else "compute-approvals")
             _ensure_dir(claims)
             try:
                 (claims / digest).touch(mode=0o600, exist_ok=False)
