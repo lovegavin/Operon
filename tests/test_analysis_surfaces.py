@@ -383,7 +383,7 @@ def test_review_checks_only_the_selected_peer_after_local_verification(analysts,
         assert [method for method, _ in calls] == ["root.info", "compute.access"]
         assert all(not params for _, params in calls)
         calls.clear()
-    remote.revoke_remote_session(adapter.get("lab")["session_token"])
+    remote.revoke_remote_session(adapter._session_for(adapter.get("lab")))
     for read in (alice.cli, alice.http, alice.mcp):
         denied = read("review", **args, error="remote_session_revoked")
         assert "rses1_" not in str(denied) and "local-only" not in str(denied)

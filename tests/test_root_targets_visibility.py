@@ -214,7 +214,7 @@ def test_root_targets_saved_ssh_and_https_links_cannot_receive_runs(tmp_path):
             "root_id": "remote-root",
             "version": "0.0.0",
             "last_connected": "2026-12-16T00:00:00Z",
-            "session_token": "stored-remote-login",
+            "session_saved": True,
         },
         {
             "name": "lima81",
@@ -224,7 +224,7 @@ def test_root_targets_saved_ssh_and_https_links_cannot_receive_runs(tmp_path):
             "root_id": "",
             "version": "",
             "last_connected": "",
-            "session_token": "",
+            "session_saved": False,
         },
         {
             "name": "lima82",
@@ -250,7 +250,8 @@ def test_root_targets_saved_ssh_and_https_links_cannot_receive_runs(tmp_path):
     assert "connected" not in remote
     assert remote["channel"] == "ssh"
     assert remote["state"] == "saved" and remote["next_action"] == "remote.check"
-    assert "private" not in app.stdout.getvalue() and "stored-remote-login" not in app.stdout.getvalue()
+    assert "private" not in app.stdout.getvalue()
+    assert not {"session_token", "session_saved", "credential_ref"}.intersection(remote)
     # A saved sign-in permits a check, never a transfer or inventory read.
     for key in ("libraries", "slots", "capsules", "compute_nodes"):
         assert key not in remote

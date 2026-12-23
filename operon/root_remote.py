@@ -24,18 +24,23 @@ The module is stdlib-only; it imports :mod:`operon.root_state` and
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
+import stat
 import subprocess
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import root_state, tree_registry
-from .accounts import Accounts, AccountsError
+from . import remote_credentials, root_state, tree_registry
+from .accounts import Accounts, AccountsError, USERNAME_PATTERN, _distinct_json_object
+from .engine.fs import FileLock
 from .mcp_service import validate_endpoint
 from .paths import data_dir, secrets_dir
 
@@ -237,7 +242,7 @@ def public_profile(profile, *, can_connect):
         state, action = "unsupported", None
     elif not verified:
         state, action = "unverified", "remote.connect" if can_connect else None
-    elif not row["account"] or not profile.get("session_token"):
+    elif not row["account"] or not profile.get("session_saved"):
         state, action = "sign_in_required", "remote.login"
     elif not _session_current(row["session_expires_at"]):
         state, action = "expired", "remote.login"
@@ -281,9 +286,7 @@ class RemoteProfile:
     created_at: str = ""
     created_by: str = ""
     last_connected: str = ""
-    session_token: str = ""
-    session_expires_at: str = ""
-    accounts: dict = field(default_factory=dict)
+    profile_id: str = ""
     actor_sessions: dict = field(default_factory=dict)
 
     def to_dict(self):
@@ -294,77 +297,77 @@ class RemoteProfile:
         if not isinstance(data, dict):
             raise RemoteError("state_corrupt", "remote profile is not a JSON object")
         known = {item.name for item in fields(cls)}
+        if data.keys() - known - {"accounts", "session_token", "session_expires_at"}:
+            raise _corrupt()
         return cls(**{key: data[key] for key in data if key in known})
 
 
-def _normalize_accounts(profile):
-    """Migrate the single-session shape to per-account saved sessions."""
-    raw = profile.get("accounts")
-    accounts = {}
-    if isinstance(raw, dict):
-        for account, entry in raw.items():
-            if not isinstance(account, str) or not account.strip() or not isinstance(entry, dict):
-                continue
-            token = str(entry.get("session_token") or "")
-            if not token:
-                continue
-            accounts[account] = {
-                "account": account,
-                "session_token": token,
-                "expires_at": str(entry.get("expires_at") or ""),
-            }
-    token = str(profile.get("session_token") or "")
-    account = str(profile.get("account") or "").strip()
-    if token and account and account not in accounts:
-        accounts[account] = {
-            "account": account,
-            "session_token": token,
-            "expires_at": str(profile.get("session_expires_at") or ""),
-        }
-    profile["accounts"] = accounts
-    return profile
+def _destination(profile):
+    # Include the concrete transport, not just the administrator's display alias.
+    fields = ("profile_id", "name", "channel", "root_id", "ssh_host", "ssh_user", "identity",
+              "remote_root", "target", "exec", "created_at")
+    data = json.dumps([profile.get(key, "") for key in fields], separators=(",", ":")).encode()
+    return hashlib.sha256(data).hexdigest()
 
 
-def _normalize_actor_sessions(profile):
-    """Keep each local account's saved remote sign-ins separate."""
-    raw = profile.get("actor_sessions")
-    sessions = {}
-    if isinstance(raw, dict):
-        for actor, entry in raw.items():
-            if (
-                not isinstance(actor, str)
-                or not actor.strip()
-                or not isinstance(entry, dict)
-            ):
+def _binding(profile, actor, bucket, saved):
+    return {
+        "source": bucket["local_root_id"], "actor": actor, "generation": bucket["peer_generation"],
+        "destination": _destination(profile), "account": saved["account"], "expires_at": saved["expires_at"],
+    }
+
+
+def _entries(profile):
+    for actor, bucket in profile["actor_sessions"].items():
+        for saved in bucket["accounts"].values():
+            yield _binding(profile, actor, bucket, saved), saved["credential_ref"]
+
+
+def _corrupt():
+    return RemoteError("state_corrupt", "Invalid saved connection. Check the local profile.", exit_code=EXIT_STATE)
+
+
+def _valid_string(value, pattern):
+    return isinstance(value, str) and pattern.fullmatch(value)
+
+
+class _LoginStorage:
+    """Publish references only after the private records can be read back."""
+
+    def __init__(self, root):
+        self.secrets = secrets_dir(root)
+
+    def discard(self, entries):
+        for binding, ref in entries:
+            try:
+                remote_credentials.discard(self.secrets, binding, ref)
+            except remote_credentials.CredentialError:
+                # A missing or replaced entry cannot authorize a deletion.
                 continue
-            accounts = {}
-            raw_accounts = entry.get("accounts")
-            if isinstance(raw_accounts, dict):
-                for account, saved in raw_accounts.items():
-                    if (
-                        not isinstance(account, str)
-                        or not account.strip()
-                        or not isinstance(saved, dict)
-                    ):
-                        continue
-                    token = str(saved.get("session_token") or "")
-                    if not token:
-                        continue
-                    accounts[account] = {
-                        "account": account,
-                        "session_token": token,
-                        "expires_at": str(saved.get("expires_at") or ""),
-                    }
-            if not accounts:
-                continue
-            active = str(entry.get("account") or "").strip()
-            if active not in accounts:
-                active = ""
-            generation = entry.get("peer_generation")
-            if isinstance(generation, str) and generation:
-                sessions[actor] = {"peer_generation": generation, "account": active, "accounts": accounts}
-    profile["actor_sessions"] = sessions
-    return profile
+
+    @contextmanager
+    def publish(self):
+        created = []
+        try:
+            def add(binding, token):
+                ref = remote_credentials.store(self.secrets, binding, token)
+                created.append((binding, ref))
+                return ref
+
+            yield add
+        except BaseException as error:
+            self.discard(created)
+            if isinstance(error, (remote_credentials.CredentialError, OSError)):
+                raise RemoteError("state_unwritable", "Could not save the private sign-in",
+                                  exit_code=EXIT_STATE) from None
+            raise
+
+    def read(self, profile, actor, bucket, saved):
+        try:
+            return remote_credentials.read(self.secrets, _binding(profile, actor, bucket, saved),
+                                           saved["credential_ref"])
+        except remote_credentials.CredentialError:
+            return None
 
 
 class RemoteAdapter:
@@ -374,28 +377,41 @@ class RemoteAdapter:
         self.root = Path(root).expanduser()
         self.data_root = Path(data_root).expanduser()
         self.directory = self.data_root / "root" / "remotes"
-        # ``None`` is the legacy direct-API view.  RootApp and Studio always
-        # set a local account name (the empty string means anonymous).
         self.actor = actor
+        self._credentials = _LoginStorage(self.root)
+
+    @contextmanager
+    def _locked(self):
+        try:
+            lock = self.directory / ".profiles.lock"
+            for path in (self.directory.parent, self.directory, lock):
+                try:
+                    info = path.lstat()
+                except FileNotFoundError:
+                    continue
+                if (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                        or (path == lock and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1))
+                        or (path != lock and not stat.S_ISDIR(info.st_mode))):
+                    raise _corrupt()
+            _ensure_dir(self.directory)
+            with FileLock(lock, timeout=15):
+                yield
+        except OSError:
+            raise RemoteError("state_unwritable", "Cannot update saved connections", exit_code=EXIT_STATE) from None
 
     def _view(self, profile):
-        """Return the profile with only the current local actor's sign-ins."""
-        actor = getattr(self, "actor", None)
-        view = dict(profile)
-        if actor is None:
-            view.pop("actor_sessions", None)
-            return view
-        entry = self._actor_bucket(profile)
-        accounts = dict(entry.get("accounts") or {})
-        active = str(entry.get("account") or "")
+        actor = self.actor
+        bucket = self._actor_bucket(profile)
+        accounts = {}
+        for account, saved in bucket.get("accounts", {}).items():
+            if self._credentials.read(profile, actor, bucket, saved):
+                accounts[account] = {"account": account, "expires_at": saved["expires_at"]}
+        active = bucket.get("account", "")
         if active not in accounts:
             active = ""
-        saved = accounts.get(active) or {}
-        view["accounts"] = accounts
-        view["account"] = active
-        view["session_token"] = str(saved.get("session_token") or "")
-        view["session_expires_at"] = str(saved.get("expires_at") or "")
-        view.pop("actor_sessions", None)
+        view = {k: v for k, v in profile.items() if k != "actor_sessions"}
+        view.update(accounts=accounts, account=active or (profile["account"] if actor is None else ""),
+                    session_saved=bool(active), session_expires_at=accounts.get(active, {}).get("expires_at", ""))
         return view
 
     def _require(self, name):
@@ -425,13 +441,32 @@ class RemoteAdapter:
                 )
             return {}
         entry = profile["actor_sessions"].get(actor)
-        if entry and entry.get("peer_generation") == generation:
+        source = self.local_root_id() if for_login else root_state.root_fingerprint(self.root)
+        if (entry and source and entry.get("peer_generation") == generation
+                and entry.get("local_root_id") == source):
             return entry
         if not for_login:
             return {}
-        entry = {"peer_generation": generation, "accounts": {}, "account": ""}
+        entry = {"local_root_id": source, "peer_generation": generation, "accounts": {}, "account": ""}
         profile["actor_sessions"][actor] = entry
         return entry
+
+    def _session_for(self, view):
+        with self._locked():
+            profile = self._require(view["name"])
+            actor = self.actor
+            bucket = self._actor_bucket(profile)
+            if not bucket:
+                raise RemoteError("remote_login_required", "Sign in with remote.login", exit_code=EXIT_AUTH)
+            account = bucket["account"]
+            saved = bucket["accounts"].get(account)
+            if (not saved or _destination(profile) != _destination(view) or view.get("account") != account
+                    or view.get("session_expires_at") != saved["expires_at"]):
+                raise RemoteError("remote_target_changed", "Review the selected connection again", exit_code=EXIT_STATE)
+            token = self._credentials.read(profile, actor, bucket, saved)
+            if not token or not _session_current(saved["expires_at"]):
+                raise RemoteError("remote_login_required", "Sign in with remote.login", exit_code=EXIT_AUTH)
+            return token
 
     # -- local identity ------------------------------------------------
     def local_root_id(self):
@@ -471,35 +506,78 @@ class RemoteAdapter:
         return self._view(self._require(name))
 
     def remove(self, name):
-        profile = self.get(name)
-        try:
+        with self._locked():
+            profile = self._require(name)
+            view = self._view(profile)
             self.profile_path(name).unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            raise RemoteError(
-                "state_unwritable", "cannot remove %s: %s" % (name, error)
-            ) from error
-        return profile
+            _fsync_dir(self.directory)
+            self._credentials.discard(_entries(profile))
+            return view
 
     def _read(self, path):
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                document = json.load(handle)
-        except (OSError, ValueError) as error:
-            raise RemoteError(
-                "state_corrupt", "cannot read %s: %s" % (path, error), exit_code=EXIT_STATE
-            ) from error
-        try:
-            profile = RemoteProfile.from_dict(document).to_dict()
-        except TypeError as error:
-            raise RemoteError(
-                "state_corrupt", "%s: %s" % (path, error), exit_code=EXIT_STATE
-            ) from error
-        return _normalize_actor_sessions(_normalize_accounts(profile))
+        with self._locked():
+            try:
+                info = path.lstat()
+                if (info.st_nlink != 1 or not stat.S_ISREG(info.st_mode)
+                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    raise _corrupt()
+                with path.open("r", encoding="utf-8") as handle:
+                    document = json.load(handle, object_pairs_hook=_distinct_json_object)
+                profile = RemoteProfile.from_dict(document).to_dict()
+                if profile["name"] != path.stem or profile["channel"] not in CHANNELS:
+                    raise _corrupt()
+                if any(not isinstance(v, str) for k, v in profile.items() if k != "actor_sessions"):
+                    raise _corrupt()
+                return self._upgrade(profile, document)
+            except (ValueError, RecursionError, TypeError, KeyError, OSError):
+                raise _corrupt() from None
+
+    def _upgrade(self, profile, document):
+        sessions = profile["actor_sessions"]
+        if not isinstance(sessions, dict):
+            raise _corrupt()
+        # Top-level sessions from before local identity binding cannot be
+        # assigned to any current account. Keep the connection, require sign-in.
+        changed = bool({"accounts", "session_token", "session_expires_at"} & document.keys())
+        if "profile_id" not in document:
+            profile["profile_id"] = secrets.token_hex(32)
+            changed = True
+        elif not _valid_string(profile["profile_id"], re.compile("[0-9a-f]{64}")):
+            raise _corrupt()
+        with self._credentials.publish() as store:
+            for actor, bucket in list(sessions.items()):
+                if (not _valid_string(actor, USERNAME_PATTERN) or not isinstance(bucket, dict)
+                        or bucket.keys() - {"peer_generation", "local_root_id", "account", "accounts"}):
+                    raise _corrupt()
+                if "peer_generation" not in bucket:
+                    del sessions[actor]
+                    changed = True
+                    continue
+                if (not _valid_string(bucket["peer_generation"], re.compile("[0-9a-f]{32}"))
+                        or not isinstance(bucket.get("accounts"), dict)
+                        or bucket.get("account") not in bucket["accounts"]):
+                    raise _corrupt()
+                for account, entry in bucket["accounts"].items():
+                    if (not _valid_string(account, USERNAME_PATTERN) or not isinstance(entry, dict)
+                            or entry.get("account") != account or not isinstance(entry.get("expires_at"), str)):
+                        raise _corrupt()
+                    if "session_token" in entry:
+                        if "credential_ref" in entry or not profile["root_id"]:
+                            raise _corrupt()
+                        if "local_root_id" not in bucket:
+                            bucket["local_root_id"] = self.local_root_id()
+                        entry["credential_ref"] = store(_binding(profile, actor, bucket, entry),
+                                                        entry.pop("session_token"))
+                        changed = True
+                    if (not _valid_string(bucket.get("local_root_id"), re.compile("root:[0-9a-f]{32}"))
+                            or set(entry) != {"account", "credential_ref", "expires_at"}
+                            or not _valid_string(entry["credential_ref"], re.compile("[0-9a-f]{64}"))):
+                        raise _corrupt()
+            if changed:
+                self._write(profile)
+        return profile
 
     def _write(self, profile):
-        _normalize_actor_sessions(_normalize_accounts(profile))
         path = self.profile_path(profile["name"])
         payload = json.dumps(
             profile, ensure_ascii=False, sort_keys=True, indent=2
@@ -596,6 +674,7 @@ class RemoteAdapter:
                 exit_code=EXIT_USAGE,
             )
         profile = RemoteProfile(
+            profile_id=secrets.token_hex(32),
             name=name,
             channel=channel,
             ssh_host=ssh_host,
@@ -613,7 +692,10 @@ class RemoteAdapter:
             profile["root_id"] = info["root_id"]
             profile["version"] = info["version"]
             profile["last_connected"] = _now_iso()
-        self._write(profile)
+        with self._locked():
+            if self.profile_path(name).exists():
+                raise RemoteError("remote_exists", "remote already exists", exit_code=EXIT_STATE)
+            self._write(profile)
         return self._view(profile)
 
     def require_transport(self, profile):
@@ -641,87 +723,59 @@ class RemoteAdapter:
                 exit_code=EXIT_USAGE,
             )
         actor = self.actor
-        bucket = self._actor_bucket(profile, for_login=True) if actor is not None else None
+        with self._locked():
+            first = self._actor_bucket(profile, for_login=True)
         self._verify_destination(profile)
-        result = self.execute(
-            profile,
-            "auth.login",
-            {"account": account, "password": password},
-        )
-        token = str(result.get("session_token") or "")
-        if not token:
-            raise RemoteError("remote_protocol_error", "peer did not return a session token")
-        signed_in = str(result.get("account") or account)
-        expires = str(result.get("expires_at") or "")
-        saved = {
-            "account": signed_in,
-            "session_token": token,
-            "expires_at": expires,
-        }
-        if actor is None:
-            accounts = dict(profile.get("accounts") or {})
-            accounts[signed_in] = saved
-            profile["accounts"] = accounts
-            profile["account"] = signed_in
-            profile["session_token"] = token
-            profile["session_expires_at"] = expires
-            visible_accounts = sorted(accounts)
-        else:
-            if self.actor != actor or self._actor_bucket(profile) is not bucket:
-                raise RemoteError("remote_login_required", "local account changed during login", exit_code=EXIT_AUTH)
-            bucket["accounts"][signed_in] = saved
-            bucket["account"] = signed_in
-            visible_accounts = sorted(bucket["accounts"])
-        self._write(profile)
-        return {
-            "name": name,
-            "account": signed_in,
-            "expires_at": expires,
-            "root_id": profile.get("root_id") or "",
-            "accounts": visible_accounts,
-        }
+        result = self.execute(profile, "auth.login", {"account": account, "password": password})
+        with self._locked():
+            current = self._require(name)
+            if self.actor != actor or _destination(profile) != _destination(current):
+                raise RemoteError("remote_target_changed", "Review the connection again", exit_code=EXIT_STATE)
+            old = list(_entries(current))
+            bucket = self._actor_bucket(current, for_login=True)
+            if any(first[k] != bucket[k] for k in ("peer_generation", "local_root_id")):
+                raise RemoteError("remote_login_required", "Local account changed during login", exit_code=EXIT_AUTH)
+            expires = result.get("expires_at")
+            if (result.get("account") != account or not _session_current(expires)
+                    or not _valid_string(account, USERNAME_PATTERN)
+                    or not _valid_string(result.get("session_token"), re.compile("rses1_[0-9a-f]{64}"))):
+                raise RemoteError("remote_protocol_error", "Invalid sign-in response")
+            saved = {"account": account, "expires_at": expires}
+            with self._credentials.publish() as store:
+                saved["credential_ref"] = store(_binding(current, actor, bucket, saved), result["session_token"])
+                bucket["accounts"][account] = saved
+                bucket["account"] = account
+                if self.actor != actor or self._actor_bucket(current) is not bucket:
+                    raise RemoteError("remote_login_required", "Local account changed during login", exit_code=EXIT_AUTH)
+                self._write(current)
+            refs = {ref for _, ref in _entries(current)}
+            self._credentials.discard((binding, ref) for binding, ref in old if ref not in refs)
+            return {"name": name, "account": account, "expires_at": expires,
+                    "root_id": current["root_id"], "accounts": sorted(self._view(current)["accounts"])}
 
     def use_account(self, name, account):
-        """Make a previously signed-in account the active account of a profile."""
-
-        profile = self.require_transport(self._require(name))
-        actor = getattr(self, "actor", None)
-        if actor is None:
-            accounts = profile.get("accounts") or {}
-        else:
+        """Select a sign-in belonging to the current local account."""
+        with self._locked():
+            profile = self.require_transport(self._require(name))
             bucket = self._actor_bucket(profile)
-            accounts = bucket.get("accounts") or {}
-        if account not in accounts:
-            raise RemoteError(
-                "remote_account_not_signed_in",
-                "remote %r has no signed-in account %r" % (name, account),
-                exit_code=EXIT_STATE,
-            )
-        entry = accounts[account]
-        if actor is None:
-            profile["account"] = account
-            profile["session_token"] = entry.get("session_token") or ""
-            profile["session_expires_at"] = entry.get("expires_at") or ""
-        else:
+            saved = bucket.get("accounts", {}).get(account)
+            if not saved or not self._credentials.read(profile, self.actor, bucket, saved):
+                raise RemoteError("remote_account_not_signed_in", "Sign in to this account with remote.login",
+                                  exit_code=EXIT_STATE)
             bucket["account"] = account
-        self._write(profile)
-        return {
-            "name": name,
-            "account": account,
-            "expires_at": entry.get("expires_at") or "",
-            "root_id": profile.get("root_id") or "",
-        }
+            self._write(profile)
+            return {"name": name, "account": account, "expires_at": saved["expires_at"], "root_id": profile["root_id"]}
 
     def connect(self, name):
-        """Probe one stored profile, record the result and return it."""
-
         profile = self._require(name)
         info = self.probe(self._view(profile))
-        profile["root_id"] = info["root_id"]
-        profile["version"] = info["version"]
-        profile["last_connected"] = _now_iso()
-        self._write(profile)
-        return self._view(profile)
+        with self._locked():
+            latest = self._require(name)
+            if _destination(profile) != _destination(latest):
+                raise RemoteError("remote_target_changed", "Review the connection again", exit_code=EXIT_STATE)
+            latest.update(root_id=info["root_id"], version=info["version"], last_connected=_now_iso())
+            self._write(latest)
+            return self._view(latest)
 
     # -- transport -----------------------------------------------------
     def _profile(self, profile):
@@ -793,8 +847,8 @@ class RemoteAdapter:
                 raise RemoteError("invalid_request", "Unexpected workspace parameters", exit_code=EXIT_USAGE)
         elif set(params) - {"kind", "_client_task_id"} or not all(isinstance(v, str) for v in params.values()):
             raise RemoteError("invalid_request", "Unexpected history parameters", exit_code=EXIT_USAGE)
-        if method not in ("auth.login", "root.info") and profile.get("session_token"):
-            params["remote_session"] = profile["session_token"]
+        if method not in ("auth.login", "root.info"):
+            params["remote_session"] = self._session_for(profile)
         request = json.dumps(
             {"method": method, "params": params},
             ensure_ascii=False,
@@ -825,7 +879,6 @@ class RemoteAdapter:
             ) from error
 
         stdout = (completed.stdout or b"").decode("utf-8", "replace").strip()
-        stderr = (completed.stderr or b"").decode("utf-8", "replace").strip()
         answer = None
         if stdout:
             try:
@@ -846,7 +899,11 @@ class RemoteAdapter:
             error = answer.get("error")
             error = error if isinstance(error, dict) else {}
             code = str(error.get("code") or "remote_error")
-            message = str(error.get("message") or code)
+            if code not in {"account_disabled", "account_locked", "invalid_credentials", "account_unknown",
+                            "remote_session_invalid", "remote_session_expired", "remote_session_revoked",
+                            "remote_login_required", "remote_method_forbidden", "invalid_request"}:
+                code = "remote_protocol_error"
+            message = "The remote workspace rejected the request"
             try:
                 exit_code = int(error.get("exit_code") or EXIT_REMOTE)
             except (TypeError, ValueError):
@@ -854,19 +911,9 @@ class RemoteAdapter:
             if exit_code not in (EXIT_USAGE, EXIT_AUTH, EXIT_STATE, EXIT_REMOTE):
                 exit_code = EXIT_REMOTE
             raise RemoteError(
-                code, message, details=error.get("details"), exit_code=exit_code
+                code, message, exit_code=exit_code
             )
-        detail = (stdout or stderr)[:600]
-        raise RemoteError(
-            "remote_unreachable",
-            "remote %r did not answer with the __remote-exec protocol "
-            "(exit %s)%s"
-            % (
-                profile.get("name"),
-                completed.returncode,
-                (": " + detail) if detail else "",
-            ),
-        )
+        raise RemoteError("remote_unreachable", "The remote workspace did not return a valid response")
 
     def probe(self, profile):
         """Ask the remote for ``root.info`` and pin its identity."""

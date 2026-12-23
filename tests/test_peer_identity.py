@@ -116,7 +116,7 @@ def test_saved_peer_accounts_do_not_pass_to_another_local_identity(tmp_path, mon
 
     def signed_out():
         view = adapter.get("lab")
-        assert view["accounts"] == {} and not view["session_token"]
+        assert view["accounts"] == {} and not view["session_saved"] and "session_token" not in view
         assert adapter.list()[0]["account"] == ""
         assert public_profile(view, can_connect=False)["state"] == "sign_in_required"
         with pytest.raises(RemoteError) as exc:

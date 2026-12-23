@@ -725,7 +725,7 @@ def test_check_access_across_studio_and_scoped_stdio(live_studio, tmp_path):
                     if change is not None:
                         remote.set_compute_grant('worker', peer_id, granted=change, actor='supervisor')
                     else:
-                        remote.revoke_remote_session(adapter.get('lab')['session_token'])
+                        remote.revoke_remote_session(adapter._session_for(adapter.get('lab')))
                     resume.set()
 
     asyncio.run(asyncio.wait_for(check(), timeout=90))

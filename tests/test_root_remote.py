@@ -539,28 +539,26 @@ def test_remote_saved_signins_are_isolated_by_local_actor(tmp_path):
     assert signed["account"] == "admin"
     assert signed["accounts"] == ["admin"]
     owner_view = owner_adapter.get("b")
-    owner_token = owner_view["session_token"]
+    assert owner_view["session_saved"] and "session_token" not in owner_view
     assert owner_view["account"] == "admin"
     assert set(owner_view["accounts"]) == {"admin"}
-    assert owner_token.startswith("rses1_")
+    assert "credential_ref" not in str(owner_view)
 
     raw = json.loads(
         (client / "data" / "root" / "remotes" / "b.json").read_text(encoding="utf-8")
     )
     assert set(raw["actor_sessions"]) == {"admin"}
-    assert raw["actor_sessions"]["admin"]["accounts"]["admin"][
-        "session_token"
-    ] == owner_token
-    assert raw["session_token"] == ""
-    assert raw["session_expires_at"] == ""
+    owner_ref = raw["actor_sessions"]["admin"]["accounts"]["admin"]["credential_ref"]
+    assert "session_token" not in raw and "rses1_" not in str(raw)
+    assert owner_adapter.check("b")["account"] == "admin"
 
     analyst_adapter = RemoteAdapter(client, client / "data", actor="analyst80")
     analyst_view = analyst_adapter.get("b")
     assert analyst_view["account"] == ""
     assert analyst_view["accounts"] == {}
-    assert analyst_view["session_token"] == ""
+    assert not analyst_view["session_saved"] and "session_token" not in analyst_view
     assert analyst_view["session_expires_at"] == ""
-    assert analyst_adapter.list()[0]["session_token"] == ""
+    assert not analyst_adapter.list()[0]["session_saved"]
     with pytest.raises(RemoteError) as caught:
         analyst_adapter.execute_named("b", "root.inventory", {})
     assert caught.value.code == "remote_method_forbidden"
@@ -577,11 +575,11 @@ def test_remote_saved_signins_are_isolated_by_local_actor(tmp_path):
     analyst_view = analyst_adapter.get("b")
     assert analyst_view["account"] == "analyst80"
     assert set(analyst_view["accounts"]) == {"analyst80"}
-    assert analyst_view["session_token"].startswith("rses1_")
-    assert analyst_view["session_token"] != owner_token
+    assert analyst_view["session_saved"] and "credential_ref" not in str(analyst_view)
+    assert analyst_adapter.check("b")["account"] == "analyst80"
 
     # Signing in as another local account did not change the owner's bucket.
-    assert owner_adapter.get("b")["session_token"] == owner_token
+    assert json.loads(owner_adapter.profile_path("b").read_bytes())["actor_sessions"]["admin"]["accounts"]["admin"]["credential_ref"] == owner_ref
     assert owner_adapter.get("b")["account"] == "admin"
     for signed_adapter in (owner_adapter, analyst_adapter):
         with pytest.raises(RemoteError) as caught:
@@ -591,10 +589,10 @@ def test_remote_saved_signins_are_isolated_by_local_actor(tmp_path):
 
     # Logging out locally drops the actor and the scoped view together.
     assert invoke(client, ["logout"]).code == 0
-    assert analyst_adapter.get("b")["session_token"].startswith("rses1_")
+    assert analyst_adapter.get("b")["session_saved"]
     anonymous = RemoteAdapter(client, client / "data", actor="")
     assert anonymous.get("b")["account"] == ""
-    assert anonymous.get("b")["session_token"] == ""
+    assert not anonymous.get("b")["session_saved"]
     assert anonymous.get("b")["accounts"] == {}
     with pytest.raises(RemoteError) as caught:
         anonymous.use_account("b", "analyst80")
@@ -625,7 +623,7 @@ def test_agent_can_sign_in_and_use_remote_without_admin_privileges(tmp_path):
     owner_adapter = RemoteAdapter(client, client / "data", actor="admin")
     owner_adapter.add("b", "loopback", exec=loopback_exec(server), account="admin")
     assert owner_adapter.login("b", server_password)["account"] == "admin"
-    owner_token = owner_adapter.get("b")["session_token"]
+    owner_ref = json.loads(owner_adapter.profile_path("b").read_bytes())["actor_sessions"]["admin"]["accounts"]["admin"]["credential_ref"]
 
     assert invoke(client, ["logout"]).code == 0
     agent_login = login(client, "analyst-pass-81", user="poolanalyst81")
@@ -653,12 +651,12 @@ def test_agent_can_sign_in_and_use_remote_without_admin_privileges(tmp_path):
 
     raw = json.loads(profile_path.read_text(encoding="utf-8"))
     assert raw["actor_sessions"]["poolanalyst81"]["account"] == "poolanalyst81"
-    token = raw["actor_sessions"]["poolanalyst81"]["accounts"]["poolanalyst81"]["session_token"]
-    assert token.startswith("rses1_") and token != owner_token
+    ref = raw["actor_sessions"]["poolanalyst81"]["accounts"]["poolanalyst81"]["credential_ref"]
+    assert len(ref) == 64 and ref != owner_ref
     # The owner's bucket and active peer account were not touched.
     assert raw["actor_sessions"]["admin"]["account"] == "admin"
-    assert raw["actor_sessions"]["admin"]["accounts"]["admin"]["session_token"] == owner_token
-    assert raw["session_token"] == ""
+    assert raw["actor_sessions"]["admin"]["accounts"]["admin"]["credential_ref"] == owner_ref
+    assert "session_token" not in raw and "rses1_" not in str(raw)
 
     before_inventory = profile_path.read_bytes()
     inventory = invoke(client, ["--json", "remote", "inventory", "b"])
@@ -684,7 +682,7 @@ def test_agent_can_sign_in_and_use_remote_without_admin_privileges(tmp_path):
     raw = json.loads(profile_path.read_text(encoding="utf-8"))
     assert raw["actor_sessions"]["poolanalyst81"]["account"] == "poolanalyst81"
     assert raw["actor_sessions"]["admin"]["account"] == "admin"
-    assert raw["actor_sessions"]["admin"]["accounts"]["admin"]["session_token"] == owner_token
+    assert raw["actor_sessions"]["admin"]["accounts"]["admin"]["credential_ref"] == owner_ref
 
     # Admin-only profile operations remain denied to the ordinary account.
     remotes_dir = profile_path.parent
@@ -854,7 +852,7 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
             }
         assert adapter.profile_path("lima80").read_bytes() == before
         assert not (server / "data" / "incoming").exists()
-        server_accounts.revoke_remote_session(adapter.get("lima80")["session_token"])
+        server_accounts.revoke_remote_session(adapter._session_for(adapter.get("lima80")))
         revoked = mcp_server.dispatch_tool(client, key, "remote.check", args)
         assert revoked["error"]["code"] == "remote_session_revoked" and "rses1_" not in str(revoked)
         assert "capsules" not in owner_row
@@ -1040,7 +1038,7 @@ def test_unknown_or_stale_sign_in_does_not_send_a_capsule(tmp_path, monkeypatch,
 
     adapter = adapter_for(tmp_path)
     profile = dict(name="b", channel="ssh", root_id="pinned", last_connected="2026-01-01T00:00:00Z",
-                   account="a", session_token="private", session_expires_at=expires)
+                   account="a", session_saved=True, session_expires_at=expires)
     monkeypatch.setattr(adapter, "get", lambda name: profile)
     monkeypatch.setattr(adapter, "execute", lambda *a, **kw: pytest.fail("contacted peer"))
     row = public_profile(profile, can_connect=False)
@@ -1058,7 +1056,7 @@ def test_ssh_saved_sign_in_never_starts_a_job_or_transfers_work(tmp_path, monkey
 
     adapter = adapter_for(tmp_path)
     profile = dict(name="lab", channel="ssh", ssh_host="worker", root_id="pinned",
-                   last_connected="2026-01-01T00:00:00Z", account="alice", session_token="private",
+                   last_connected="2026-01-01T00:00:00Z", account="alice", session_saved=True,
                    session_expires_at="2099-01-01T00:00:00Z")
     monkeypatch.setattr(adapter, "get", lambda name: profile)
     monkeypatch.setattr(adapter, "_command", lambda *_: pytest.fail("attempted SSH contact"))
@@ -1129,7 +1127,7 @@ def test_workspace_requires_an_explicit_https_origin_and_separate_sign_in(tmp_pa
             adapter.add("lab", "https", target="https://lab", **{field: "private"})
         assert caught.value.code == "invalid_target" and "private" not in str(caught.value)
     assert not adapter.list()
-    stale = dict(channel="https", target="https://lab", account="private", session_token="private",
+    stale = dict(channel="https", target="https://lab", account="private", session_saved=True,
                  accounts={"private": {}}, root_id="private", last_connected="private")
     view = public_profile(stale, can_connect=True)
     assert "private" not in str(view) and not view["selectable"] and not view["identity_verified"]
@@ -1159,9 +1157,10 @@ def test_no_ambiguous_target_or_url_credentials(tmp_path):
 def test_access_check_sends_only_sign_in_and_rejects_invalid_replies(tmp_path, monkeypatch, change, code):
     adapter = adapter_for(tmp_path)
     profile = dict(name="lab", channel="ssh", ssh_host="worker", root_id="pinned",
-                   last_connected="2026-01-01T00:00:00Z", account="alice", session_token="private",
+                   last_connected="2026-01-01T00:00:00Z", account="alice", session_saved=True,
                    session_expires_at="2099-01-01T00:00:00Z")
     monkeypatch.setattr(adapter, "get", lambda name: profile)
+    monkeypatch.setattr(adapter, "_session_for", lambda profile: "private")
     monkeypatch.setenv("OPERON_COMMAND_TASK_ID", "local-only")
     requests = []
 
