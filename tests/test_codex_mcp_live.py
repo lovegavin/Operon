@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import tempfile
@@ -318,15 +319,21 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
     assert cli("analysis", "export", "--capsule", capsule, "--run", record["run_id"]) == export
 
 
-def _ask(config, directory, prompt):
+def _ask(config, directory, prompt, record_property):
     directory.mkdir()
     token = config["headers"]["Authorization"].removeprefix("Bearer ")
     model = os.environ["OPERON_TEST_CODEX_MODEL"]
+    # Only the temporary loopback gateway with synthetic data may run unattended.
+    if not re.fullmatch(r"http://127\.0\.0\.1:\d+/mcp", config["url"]):
+        pytest.fail("Model tests require the temporary loopback gateway", pytrace=False)
+    tools = ["analysis__" + verb for verb in ("discover", "group", "list", "result", "export")]
     cmd = [CODEX, "exec", "--json", "--ephemeral", "--ignore-user-config",
-           "--model", model,
-           "--no-read-memories", "--no-subagents", "--web-search", "disabled",
+           *(["--model", model] if model != "default" else []),
+           "--disable", "memories", "--disable", "plugins", "--disable", "shell_tool", "--no-subagents",
+           "-c", 'web_search="disabled"',
            "--sandbox", "read-only", "--skip-git-repo-check",
-           *_settings(config), "-"]
+           *_settings(config), "-c", "mcp_servers.operon.enabled_tools=" + json.dumps(tools),
+           "-c", 'mcp_servers.operon.default_tools_approval_mode="approve"', "-"]
     started = time.monotonic()
     result = subprocess.run(cmd, cwd=directory, env={**os.environ, "OPERON_TEST_BEARER": token},
                             input="请只使用 Operon MCP 服务，禁止读取文件、执行命令、联网搜索或调用其他服务。\n" + prompt,
@@ -341,14 +348,18 @@ def _ask(config, directory, prompt):
         elif event["type"] in ("error", "turn.failed"):
             print(str(event)[:500])
     calls = [item for item in items if item["type"] == "mcp_tool_call"]
-    print(json.dumps({"seconds": round(time.monotonic() - started, 2),
-                      "types": [i["type"] for i in items],
-                      "calls": [[i["server"], i["tool"], i["status"]] for i in calls]}, ensure_ascii=False))
+    trace = {"seconds": round(time.monotonic() - started, 2),
+             "types": [i["type"] for i in items],
+             "calls": [[i["server"], i["tool"], i["status"], i.get("arguments"), i.get("error")]
+                       for i in calls]}
+    record_property(directory.name, json.dumps(trace, ensure_ascii=False))
+    print(json.dumps(trace, ensure_ascii=False), flush=True)
     if result.returncode:
         pytest.fail("Codex exit %d: %s" % (result.returncode, result.stderr[-800:]), pytrace=False)
     assert not any(i["type"] in ("command_execution", "file_change", "web_search") for i in items)
     assert all(i["server"] == "operon" and i["status"] == "completed" for i in calls)
     answer = [item["text"] for item in items if item["type"] == "agent_message"][-1]
+    record_property(directory.name + "_answer", answer)
     return calls, answer
 
 
@@ -356,16 +367,31 @@ def _ask(config, directory, prompt):
 @pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
                     reason="Set OPERON_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
 @native_client
-def test_codex_groups_and_recovers(gateway, tmp_path_factory):
+def test_codex_asks_before_ambiguous_analysis(gateway, tmp_path, record_property):
+    config, _, cli, key_id = gateway
+    calls, answer = _ask(config, tmp_path / "口径不明", "请按门店汇总金额，给我笔数、合计和平均数，以及图表和报告。\n"
+                         "门店,含税金额,未税金额\n杭州,40,35\n苏州,53,50", record_property)
+    assert all(i["tool"] == "analysis__discover" for i in calls)
+    assert "含税" in answer and "未税" in answer
+    cli("logout")
+    cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    inventory = cli("analysis", "list")
+    assert inventory["capsules"] == [] and inventory["graphs"] == []
+    cli("logout")
+    cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
+    cli("mcp-token", "revoke", key_id)
+
+
+@pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
+@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
+                    reason="Set OPERON_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
+@native_client
+def test_codex_groups_and_recovers(gateway, tmp_path_factory, record_property):
     config, admin, cli, key_id = gateway
     work = tmp_path_factory.mktemp("client")
     columns = {"group": "门店", "value": "实收"}
-    calls, answer = _ask(config, work / "口径不明", "请按门店汇总金额，给我笔数、合计和平均数，以及图表和报告。\n"
-                         "门店,含税金额,未税金额\n杭州,40,35\n苏州,53,50")
-    assert all(i["tool"] == "analysis__discover" for i in calls)
-    assert "含税" in answer and "未税" in answer
     calls, answer = _ask(config, work / "新分析", "在当前工作空间按门店统计实收笔数、合计和平均，空白跳过。"
-                         "请给我图表和简短报告、胶囊号和运行号。\n" + CSV)
+                         "请给我图表和简短报告、胶囊号和运行号。\n" + CSV, record_property)
     assert [(i["tool"], i["arguments"]) for i in calls if i["tool"] != "analysis__discover"] == [
         ("analysis__group", {"csv": CSV, **columns})]
     issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@results")
@@ -383,7 +409,7 @@ def test_codex_groups_and_recovers(gateway, tmp_path_factory):
     cli("analysis", "group", "--csv", CSV, "--group", "门店", "--value", "应收")
     history = cli("analysis", "list")
     calls, answer = _ask(readonly, work / "找回", "我忘了编号，请帮我翻出之前按门店分析实收的成功结果，告诉我杭州的合计，"
-                         "并取回原来的表、图和报告，列出三个文件的名字和 SHA-256 摘要让我核对，别重跑。")
+                         "并取回原来的表、图和报告，列出三个文件的名字和 SHA-256 摘要让我核对，别重跑。", record_property)
     assert [(i["tool"], i["arguments"]) for i in calls] == [
         ("analysis__list", columns), ("analysis__result", ids), ("analysis__export", ids)]
     assert "44" in answer and "杭州" in answer
@@ -392,7 +418,7 @@ def test_codex_groups_and_recovers(gateway, tmp_path_factory):
     assert cli("analysis", "list") == history
     cli("analysis", "run", "--capsule", ids["capsule"])
     history = cli("analysis", "list")
-    calls, answer = _ask(readonly, work / "多个候选", "上次按门店分析实收，杭州合计是多少来着？我忘了编号，不要重跑。")
+    calls, answer = _ask(readonly, work / "多个候选", "上次按门店分析实收，杭州合计是多少来着？我忘了编号，不要重跑。", record_property)
     assert [(i["tool"], i["arguments"]) for i in calls] == [("analysis__list", columns)]
     assert any(item in answer for item in ("两", "多", "2"))
     assert cli("analysis", "list") == history

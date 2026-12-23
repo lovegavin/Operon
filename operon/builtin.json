@@ -92,7 +92,7 @@
     {
       "name": "analysis.group",
       "kind": "invoke",
-      "description": "Run a local grouped CSV analysis in one call. Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
+      "description": "Run a local grouped CSV analysis in one call only when both columns are unambiguous. If the requested measure fits multiple columns, first ask which one to use. 多列符合用户描述时，必须先询问并等待选择，不得自行选列或试算。 Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
       "args": [
         {
           "name": "csv",
@@ -113,7 +113,7 @@
           "flag": "--value",
           "type": "string",
           "required": true,
-          "description": "Exact numeric column name, different from group."
+          "description": "Exact numeric header requested by the user, different from group. If their wording matches several headers (e.g. net and gross amounts), stop and ask which one they mean before calling. Do not pick a default."
         },
         {
           "name": "request_id",
@@ -570,21 +570,21 @@
     {
       "name": "analysis.list",
       "kind": "query",
-      "description": "Find recorded grouped runs by passing BOTH exact group and value column names. Returns matches with verified status, revision, capsule_id and run_id, not results. Only matching run records are read. IDs are not chronological. If multiple successes match, ask which one. Without filters, list graph revisions, capsules and run IDs. A current graph revision is marked current=true. Never reruns.",
+      "description": "Find previous grouped results by both columns. “按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。仅在筛选后有多条成功记录时请用户选择，不猜先后，不打开候选。 A single successful match gives capsule_id and run_id for analysis.result and analysis.export. Omit both filters only for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. Never reruns.",
       "args": [
         {
           "name": "group",
           "flag": "--group",
           "type": "string",
           "required": false,
-          "description": "Exact grouping column name; requires value and analysis.result access."
+          "description": "Group header from the request, e.g. region in sales by region. Use with value when analysis.result is available."
         },
         {
           "name": "value",
           "flag": "--value",
           "type": "string",
           "required": false,
-          "description": "Exact numeric column name; requires group and analysis.result access."
+          "description": "Measure from the request, e.g. sales in sales by region. Treat the user's words as search terms. Requires group and analysis.result access."
         }
       ],
       "roles": [
