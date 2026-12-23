@@ -19,6 +19,7 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import backup_files
 from .receipts import ReceiptStore
 
 SCHEMA_SHARED = "shared-mounts/1"
@@ -72,14 +73,6 @@ def _read_json(path, default=None):
     except (OSError, ValueError):
         return default
     return document
-
-
-def _sha256_file(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 # -- tickets ---------------------------------------------------------#
@@ -240,53 +233,57 @@ def _running_envelopes(data):
     return active
 
 
-def _backup_sources(data, out):
-    data = Path(data)
-    out = Path(out).resolve() if out else None
-    for path in sorted(data.rglob("*")):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(data)
-        parts = set(relative.parts)
-        if "tmp" in parts:
-            continue
-        if relative.parts[:1] == ("mailbox",) and "running" in relative.parts:
-            continue
-        if out is not None and (path.resolve() == out or out in path.resolve().parents):
-            continue
-        yield relative, path
+def _identity(data):
+    for name in ("root_id", "machine_id"):
+        path = data / name
+        if path.is_file():
+            with backup_files.reader(data, Path(name)) as stream:
+                text = stream.read().decode("utf-8").strip()
+            if text:
+                return text
+    return None
 
 
 def backup(data, out, verify=False, allow_running=False, actor=None):
     data = Path(data)
-    out = Path(str(out)).expanduser()
-    if not str(out):
+    if not out or not str(out).strip():
         raise MaintenanceError("backup_target_invalid", "backup needs an output directory")
+    out = Path(out).expanduser()
     active = _running_envelopes(data)
     if active and not allow_running:
         raise MaintenanceError(
             "root_busy",
             "the root has running plans; wait for them or pass --allow-running",
         )
-    if out.exists() and any(out.iterdir()):
-        raise MaintenanceError("backup_target_invalid", "backup directory is not empty")
-    _ensure_dir(out)
-    files = []
-    for relative, source in _backup_sources(data, out):
-        target = out / relative
-        _ensure_dir(target.parent)
-        shutil.copy2(source, target)
-        files.append({
-            "path": str(relative).replace(os.sep, "/"),
-            "sha256": _sha256_file(target),
-            "size": target.stat().st_size,
-        })
     try:
-        from .tree_registry import root_id
-
-        identity = root_id(data.parent)
-    except Exception:
-        identity = ""
+        copier = backup_files.Copy(data)
+        backup_files.directory(data)
+        destination = out.resolve()
+        if data.resolve().is_relative_to(destination):
+            raise ValueError
+        copier.check_location(destination)
+        out.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if any(backup_files.directory(out).iterdir()):
+            raise ValueError
+    except (OSError, ValueError):
+        raise MaintenanceError("backup_target_invalid", "Expected separate data and empty backup directories") from None
+    files = []
+    try:
+        identity = _identity(data)
+        if not identity:
+            identity = hashlib.sha256(os.urandom(32)).hexdigest()
+            with (data / "root_id").open("x", encoding="ascii") as stream:
+                stream.write(identity + "\n")
+        for relative in copier.files(data, out):
+            if relative == Path(BACKUP_INDEX):
+                raise ValueError("Reserved backup index path")
+            target = copier.copy(data, out, relative)
+            if target is None:
+                continue
+            digest, size = backup_files.digest(out, relative)
+            files.append({"path": relative.as_posix(), "sha256": digest, "size": size})
+    except (OSError, ValueError):
+        raise MaintenanceError("backup_failed", "Cannot safely copy data files") from None
     document = {
         "schema": SCHEMA_BACKUP,
         "build": _app_build(),
@@ -303,34 +300,47 @@ def backup(data, out, verify=False, allow_running=False, actor=None):
         "bytes": sum(item["size"] for item in files),
         "root_id": identity,
         "verified": False,
+        "excluded": copier.skipped,
     }
     if verify:
-        result.update(_verify_backup(out, document))
+        result.update(_verify_backup(out))
         result["verified"] = True
     return result
 
 
+def _read_index(source):
+    try:
+        with backup_files.reader(source, Path(BACKUP_INDEX)) as stream:
+            document = json.load(stream)
+        if (not isinstance(document, dict) or document.get("schema") != SCHEMA_BACKUP
+                or not isinstance(document.get("files"), list)):
+            raise ValueError
+        return document
+    except (OSError, ValueError, RecursionError):
+        raise MaintenanceError("backup_invalid", "backup.json is missing or invalid") from None
+
+
 def _verify_backup(directory, document=None):
     directory = Path(directory)
-    document = document or _read_json(directory / BACKUP_INDEX, None)
-    if not isinstance(document, dict) or document.get("schema") != SCHEMA_BACKUP:
-        raise MaintenanceError("backup_invalid", "backup.json is missing or invalid")
-    missing = []
-    mismatched = []
-    for item in document.get("files") or []:
-        relative = str(item.get("path") or "")
-        target = directory / relative
-        if not target.is_file():
-            missing.append(relative)
-            continue
-        if _sha256_file(target) != item.get("sha256"):
-            mismatched.append(relative)
-    if missing or mismatched:
-        raise MaintenanceError(
-            "backup_invalid",
-            "backup does not verify: %d missing, %d mismatched" % (len(missing), len(mismatched)),
-        )
-    return {"missing": 0, "mismatched": 0, "files": len(document.get("files") or [])}
+    document = _read_index(directory) if document is None else document
+    seen = set()
+    try:
+        if (not isinstance(document, dict) or document.get("schema") != SCHEMA_BACKUP
+                or not isinstance(document.get("files"), list)):
+            raise ValueError
+        for item in document["files"]:
+            if not isinstance(item, dict):
+                raise ValueError
+            relative = backup_files.relative_path(item.get("path"))
+            if relative in seen or relative == Path(BACKUP_INDEX):
+                raise ValueError
+            seen.add(relative)
+            digest, size = backup_files.digest(directory, relative)
+            if (digest != item.get("sha256") or type(item.get("size")) is not int or size != item["size"]):
+                raise ValueError
+    except (ValueError, OSError):
+        raise MaintenanceError("backup_invalid", "Backup contains an invalid, missing or changed file") from None
+    return {"missing": 0, "mismatched": 0, "files": len(seen)}
 
 
 def _app_build():
@@ -346,98 +356,92 @@ def _app_build():
         return 0
 
 
-SESSION_FILES = (
-    "root/session.json",
-    "accounts/sessions.json",
-    "accounts/mcp_keys.json",
-    "accounts/elevated.json",
-    "remote_sessions.json",
-)
-
-
-def _clear_session_state(data):
-    """Remove signed-session state that a restore cannot re-establish.
-
-    A backup never contains ``<secrets>/session.key``, so every token minted by
-    the old root is unverifiable on the new one.  Dropping them lets restored
-    accounts log in again instead of tripping ``invalid_token``.
-    """
-
-    removed = []
-    for relative in SESSION_FILES:
-        target = Path(data) / relative
-        if target.is_file():
-            target.unlink()
-            removed.append(relative)
-        elif target.is_dir():
-            shutil.rmtree(target)
-            removed.append(relative)
-    return removed
-
-
 # -- restore ---------------------------------------------------------#
 def _only_schema_marker(data):
-    """A data directory that only holds the auto-created schema marker.
-
-    Every CLI command opens the root and therefore creates ``root/root.json``
-    before dispatch; restore must treat that marker as "empty" so a fresh
-    install can restore a backup.
-    """
-
-    data = Path(data)
-    for child in data.iterdir():
-        if child.name == "root" and child.is_dir():
-            for nested in child.iterdir():
-                if nested.name != "root.json":
-                    return False
-        else:
-            return False
-    return True
+    """CLI startup may already have created a schema marker and a root identity."""
+    try:
+        for child in backup_files.directory(data).iterdir():
+            if child.name == "root":
+                for nested in backup_files.directory(child).iterdir():
+                    if nested.name != "root.json":
+                        return False
+                    with backup_files.reader(data, Path("root/root.json")):
+                        pass
+            elif child.name == "root_id":
+                with backup_files.reader(data, Path("root_id")):
+                    pass
+            else:
+                return False
+        return True
+    except OSError:
+        return False
 
 
 def restore(root, data, from_dir, adopt_identity=False, actor=None):
-    root = Path(root)
-    data = Path(data)
+    from .accounts import Accounts, AccountsError
+    from .paths import secrets_dir
+
+    root, data = Path(root), Path(data)
     source = Path(str(from_dir)).expanduser()
-    if not source.is_dir():
-        raise MaintenanceError("backup_invalid", "backup directory does not exist")
-    document = _read_json(source / BACKUP_INDEX, None)
-    if not isinstance(document, dict) or document.get("schema") != SCHEMA_BACKUP:
-        raise MaintenanceError("backup_invalid", "backup.json is missing or invalid")
-    if data.exists() and any(data.iterdir()) and not _only_schema_marker(data):
+    document = _read_index(source)
+    if data.exists() and not _only_schema_marker(data):
         raise MaintenanceError(
             "restore_target_not_empty",
             "restore needs an empty data directory; move the old one aside first",
         )
     _verify_backup(source, document)
-    _ensure_dir(data)
-    for item in document.get("files") or []:
-        relative = str(item.get("path") or "")
-        target = data / relative
-        _ensure_dir(target.parent)
-        shutil.copy2(source / relative, target)
-        if _sha256_file(target) != item.get("sha256"):
-            raise MaintenanceError("backup_invalid", "restored file does not match its digest")
-    sessions_cleared = _clear_session_state(data)
-    if adopt_identity and document.get("root_id"):
-        _write_json(data / "root_id", str(document["root_id"]), mode=0o644)
-    elif not (data / "root_id").is_file():
-        from .tree_registry import root_id as _root_id
-
-        _root_id(root)
-    accounts_document = _read_json(data / "accounts" / "accounts.json", None)
-    bootstrap = None
-    if not (isinstance(accounts_document, dict) and accounts_document.get("accounts")):
-        from .accounts import Accounts
-        from .paths import secrets_dir
-
-        bootstrap = Accounts(data, secrets_dir(root)).mint_bootstrap_token()
+    try:
+        copier = backup_files.Copy(data, secrets=secrets_dir(root))
+        paths = {backup_files.relative_path(item["path"]) for item in document["files"]}
+        for relative in paths:
+            copier.exclude_private_store(relative)
+            if relative.name == BACKUP_INDEX and relative.with_name("root_id") in paths:
+                copier.excluded.add(relative.parent)
+        existing = _identity(data) if data.exists() else None
+        identity = document.get("root_id") if adopt_identity else existing or hashlib.sha256(os.urandom(32)).hexdigest()
+        if (not isinstance(identity, str) or not identity or identity.strip() != identity
+                or any(c in identity for c in "\r\n\x00")):
+            raise ValueError
+        if adopt_identity and Path("root_id") in paths and _identity(source) != identity:
+            raise ValueError
+        data.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=data.parent, prefix=".operon-restore-") as temporary:
+            staged = Path(temporary) / "restored"
+            staged.mkdir(mode=0o700)
+            copied = 0
+            for item in document["files"]:
+                relative = backup_files.relative_path(item["path"])
+                if relative in (Path("root_id"), Path("machine_id")):
+                    continue
+                target = copier.copy(source, staged, relative, expected=item["sha256"])
+                if target is not None:
+                    copied += 1
+            (staged / "root_id").write_text(identity + "\n", encoding="utf-8")
+            accounts = Accounts(staged, Path(temporary) / "secrets")
+            if not accounts._load_accounts()["accounts"]:
+                accounts.mint_bootstrap_token()
+            previous = Path(temporary) / "previous"
+            if data.exists():
+                if not _only_schema_marker(data):
+                    raise MaintenanceError("restore_target_not_empty", "The restore destination changed")
+                data.rename(previous)
+            try:
+                staged.rename(data)
+            except OSError:
+                if previous.exists():
+                    previous.rename(data)
+                raise
+    except (OSError, ValueError, AccountsError):
+        raise MaintenanceError("backup_invalid", "Cannot safely restore the backup") from None
+    bootstrap = data / "root" / "bootstrap-token"
     return {
-        "files": len(document.get("files") or []),
-        "root_id": document.get("root_id"),
+        "source": str(source),
+        "files": copied,
+        "root_id": identity,
         "adopted_identity": bool(adopt_identity),
-        "bootstrap_token": (bootstrap or {}).get("path"),
-        "sessions_cleared": len(sessions_cleared),
+        "bootstrap_token": str(bootstrap) if bootstrap.is_file() else None,
+        "sessions_cleared": copier.sessions,
+        "excluded": copier.skipped,
     }
 
 

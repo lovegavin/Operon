@@ -309,6 +309,10 @@ def _bin_shims(install_root: Path, *, windows: bool | None = None) -> None:
     if current:
         installer = install_root / "releases" / str(current) / "scripts" / "install_server.py"
         if installer.is_file():
+            # Keep the standalone updater's filter next to the updater itself.
+            helper = installer.parents[1] / "operon" / "backup_files.py"
+            if helper.is_file():
+                shutil.copyfile(helper, bin_dir / "operon_backup_files.py")
             shutil.copyfile(installer, bin_dir / "install_server.py")
             try:
                 os.chmod(bin_dir / "install_server.py", 0o755)
@@ -782,23 +786,78 @@ def _read_marker(install_root: Path) -> dict | None:
     return document if isinstance(document, dict) else None
 
 
-def _backup_data(data_root: Path, build: int) -> Path | None:
-    """Copy the data tree to ``<data>/backup/pre-<build>`` before switching."""
+def _backup_helper():
+    # Resolve against this installer, never a candidate release or a mutable data directory.
+    import importlib.util
+
+    here = Path(__file__).resolve().parent
+    source = (here / "operon_backup_files.py" if here.name == "bin"
+              else here.parent / "operon" / "backup_files.py")
+    if source.is_symlink() or not source.is_file():
+        raise InstallerError("backup_unavailable", "Installer backup component is missing")
+    spec = importlib.util.spec_from_file_location("_operon_backup_files", source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _backup_data(data_root: Path, build: int, *, secrets_root=None) -> Path | None:
+    """Keep a rollback snapshot without collecting active credentials."""
+    import tempfile
+
     data_root = Path(data_root)
     if not data_root.is_dir():
         return None
-    target = data_root / "backup" / ("pre-%d" % int(build))
-    if target.exists():
-        shutil.rmtree(target)
-    shutil.copytree(data_root, target, ignore=shutil.ignore_patterns("backup"))
+    helper = _backup_helper()
+    try:
+        helper.directory(data_root)
+        copier = helper.Copy(data_root, secrets=secrets_root, operational=True)
+        parent = data_root / "backup"
+        target = parent / ("pre-%d" % int(build))
+        copier.check_location(target)
+        parent.mkdir(mode=0o700, exist_ok=True)
+        helper.directory(parent)
+        if target.exists():
+            helper.directory(target)
+        # A retry must not erase the previous snapshot while a copy is incomplete.
+        with tempfile.TemporaryDirectory(dir=parent, prefix=".pre-") as stage:
+            staged = Path(stage) / "data"
+            staged.mkdir(mode=0o700)
+            for relative in copier.files(data_root, staged):
+                copier.copy(data_root, staged, relative)
+            # Keep the older copy outside automatic cleanup if both renames fail.
+            previous = Path(stage + ".previous")
+            if target.exists():
+                target.rename(previous)
+            try:
+                staged.rename(target)
+            except OSError:
+                if previous.exists():
+                    previous.rename(target)
+                raise
+            if previous.exists():
+                shutil.rmtree(previous)
+    except (OSError, ValueError) as error:
+        raise InstallerError("backup_failed", "Cannot safely snapshot installer data") from error
     return target
 
 
-def _restore_data(data_root: Path, backup: Path) -> None:
-    if not Path(backup).is_dir():
-        return
-    shutil.copytree(Path(backup), Path(data_root), dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("backup"))
+def _restore_data(data_root: Path, backup: Path, *, secrets_root=None) -> None:
+    """Rollback never reinstates an old sign-in or replaces current account credentials."""
+    helper = _backup_helper()
+    data_root, backup = Path(data_root), Path(backup)
+    try:
+        helper.directory(data_root)
+        helper.directory(data_root / "backup")
+        helper.directory(backup)
+        if backup.resolve().parent != (data_root / "backup").resolve() or not re.fullmatch(r"pre-[0-9]+", backup.name):
+            raise OSError("Unexpected rollback source")
+        copier = helper.Copy(data_root, secrets=secrets_root, operational=True)
+        copier.check_location(backup)
+        for relative in copier.files(backup, data_root):
+            copier.copy(backup, data_root, relative, preserve_current=True)
+    except ValueError as error:
+        raise OSError("Invalid rollback snapshot") from error
 
 
 def status(install_root: Path) -> dict:
@@ -823,20 +882,21 @@ def rollback(install_root: Path) -> dict:
     if not marker:
         raise InstallerError("no_rollback", "no interrupted update at %s" % install_root, EXIT_USAGE)
     previous = marker.get("previous_build")
-    restored = False
-    if previous is not None and release_dir(install_root, int(previous)).is_dir():
-        switch_current(install_root, int(previous))
-        restored = True
+    target = marker.get("target_build")
+    if previous is None or not release_dir(install_root, int(previous)).is_dir():
+        raise InstallerError("rollback_failed", "Previous release unavailable")
     backup = marker.get("backup")
     state = read_install(install_root) or {}
     data_root = state.get("data_root")
-    if backup and data_root and Path(backup).is_dir():
+    if backup:
+        if not data_root or Path(backup).name != "pre-%s" % target:
+            raise InstallerError("rollback_failed", "Unexpected rollback data location")
         try:
-            _restore_data(Path(data_root), Path(backup))
+            _restore_data(Path(data_root), Path(backup), secrets_root=state.get("secrets_root"))
         except OSError as error:
-            raise InstallerError("rollback_failed", "cannot restore data backup: %s" % error) from error
+            raise InstallerError("rollback_failed", "Cannot restore data backup") from error
+    switch_current(install_root, int(previous))
     _update_marker(install_root).unlink(missing_ok=True)
-    target = marker.get("target_build")
     if target is not None and int(target) != previous:
         staged = release_dir(install_root, int(target))
         if staged.is_dir():
@@ -848,7 +908,7 @@ def rollback(install_root: Path) -> dict:
         Path(state.get("secrets_root") or install_root / "secrets"),
     )
     return {"action": "rollback", "install_root": str(install_root),
-            "current": current_build(install_root), "restored_release": restored,
+            "current": current_build(install_root), "restored_release": True,
             "previous_build": previous, "data_root": data_root}
 
 
@@ -884,7 +944,7 @@ def update(source: Path, install_root: Path, studio: Path | None = None) -> dict
     try:
         extract_release(source, manifest, destination)
         if data_root:
-            backup_path = _backup_data(Path(data_root), manifest["build"])
+            backup_path = _backup_data(Path(data_root), manifest["build"], secrets_root=install.get("secrets_root"))
         marker["stage"] = "switching"
         marker["backup"] = str(backup_path) if backup_path else None
         _write_json(_update_marker(install_root), marker, mode=0o644)
@@ -896,7 +956,7 @@ def update(source: Path, install_root: Path, studio: Path | None = None) -> dict
             if current_build(install_root) != previous:
                 switch_current(install_root, previous)
             if backup_path:
-                _restore_data(Path(data_root), backup_path)
+                _restore_data(Path(data_root), backup_path, secrets_root=install.get("secrets_root"))
             _update_marker(install_root).unlink(missing_ok=True)
         except OSError:
             pass  # marker survives: status reports it and rollback can retry
