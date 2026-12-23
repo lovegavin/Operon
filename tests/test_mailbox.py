@@ -223,13 +223,24 @@ def test_submit_rejects_path_traversal(tmp_path, field, value, code):
     assert not mailbox.root.exists()
 
 
-@pytest.mark.parametrize("plan_type", ["", "deploy", "RUN", "run ", None])
+@pytest.mark.parametrize("plan_type", ["", "deploy", "RUN", "run ", None, {}, []])
 def test_submit_rejects_unknown_plan_type(tmp_path, plan_type):
     mailbox = make_mailbox(tmp_path)
     with pytest.raises(MailboxError) as info:
         submit(mailbox, plan_type=plan_type)
     assert info.value.code == "invalid_plan_type"
     assert not mailbox.root.exists()
+
+
+@pytest.mark.parametrize("value", [[], {}])
+def test_malformed_stored_plan_type_is_reported_as_corrupt(tmp_path, value):
+    mailbox = make_mailbox(tmp_path)
+    envelope = submit(mailbox)
+    path = entry_for(state_dir(tmp_path, "inbox"), envelope["plan_id"])
+    path.write_text(json.dumps({**envelope, "plan_type": value}), encoding="utf-8")
+    with pytest.raises(MailboxError) as error:
+        mailbox.list(MODULE, VERSION)
+    assert error.value.code == "envelope_corrupt"
 
 
 @pytest.mark.parametrize("payload", [None, [], "text", 7, {"bad": {1, 2}}])
@@ -302,7 +313,7 @@ def test_finish_writes_receipt_and_is_idempotent(tmp_path):
     assert again == receipt
     assert len(mailbox.receipts()) == 1
 
-    submit(mailbox, plan_id="plan-fail", plan_type="graph", payload={"job": "fail"})
+    submit(mailbox, plan_id="plan-fail", plan_type="module-command", payload={"job": "fail"})
     failed_envelope = mailbox.claim(MODULE, VERSION)
     failed = mailbox.finish(
         MODULE,
@@ -312,7 +323,7 @@ def test_finish_writes_receipt_and_is_idempotent(tmp_path):
         detail="boom",
         duration_ms=9,
     )
-    assert failed["kind"] == "graph"
+    assert failed["kind"] == "module-command"
     assert failed["status"] == "failed"
     assert failed["detail"] == "boom"
     assert failed["duration_ms"] == 9
@@ -335,8 +346,8 @@ def test_receipts_list_read_and_index(tmp_path):
         MODULE, VERSION, mailbox.claim(MODULE, VERSION), detail="ok"
     )
 
-    submit(mailbox, plan_id="plan-graph", plan_type="graph")
-    graph_receipt = mailbox.finish(
+    submit(mailbox, plan_id="plan-module", plan_type="module-command")
+    module_receipt = mailbox.finish(
         MODULE,
         VERSION,
         mailbox.claim(MODULE, VERSION),
@@ -345,17 +356,17 @@ def test_receipts_list_read_and_index(tmp_path):
     )
 
     receipts = mailbox.receipts()
-    assert [item["id"] for item in receipts] == [instruction_receipt["id"], graph_receipt["id"]]
+    assert [item["id"] for item in receipts] == [instruction_receipt["id"], module_receipt["id"]]
     assert [item["plan_id"] for item in mailbox.receipts("instruction")] == ["plan-instruction"]
-    assert [item["plan_id"] for item in mailbox.receipts("graph")] == ["plan-graph"]
-    assert mailbox.receipt(graph_receipt["id"]) == graph_receipt
+    assert [item["plan_id"] for item in mailbox.receipts("module-command")] == ["plan-module"]
+    assert mailbox.receipt(module_receipt["id"]) == module_receipt
     assert mailbox.receipt("0" * 32) is None
 
     index_path = tmp_path / "data" / "receipts" / "index.json"
     index = json.loads(index_path.read_text(encoding="utf-8"))
     assert [item["receipt_id"] for item in index] == [
         instruction_receipt["receipt_id"],
-        graph_receipt["receipt_id"],
+        module_receipt["receipt_id"],
     ]
     assert (tmp_path / "data" / "receipts" / "instruction" / f"{instruction_receipt['id']}.json").is_file()
 

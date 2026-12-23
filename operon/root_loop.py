@@ -168,7 +168,7 @@ class RootLoop:
             )
         if retired_history_request(module, envelope.get("plan_type"), envelope.get("payload")):
             return (
-                failure(module, kind, "history_read_only", "Historical capsules and runs are read-only."),
+                failure(module, kind, "history_read_only", "Only historical reads and host status are supported here."),
                 account_id,
                 record,
             )

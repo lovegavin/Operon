@@ -12,6 +12,21 @@ from test_retired_slot_plans import _queued
 
 
 REMOVED = [
+    ("graph", "graph", {"graph": {}}),
+    ("graph", "graph-delete", {"graph_id": "old"}),
+    ("graph", "graph-show", {"graph_id": "old", "kind": "save"}),
+    ("graph", "graph-list", {"action": "delete"}),
+    ("graph", "graph-list", {"file": "old.json"}),
+    ("graph", "graph-show", {"graph_id": "old", "graph": "another"}),
+    ("graph", "graph-list", {"plan_type": "graph.save"}),
+    ("env", "env-resolve", {"save": True}),
+    ("env", "env-status", {"interpreter": {"id": "python"}}),
+    ("env", "env-status", {"command": "env.resolve"}),
+    ("demo", "graph", {"kind": "save"}),
+    ("demo", "graph-delete", {}),
+    ("demo", "env-resolve", {}),
+    ("demo", "module-command", {"command": "env.resolve"}),
+    ("demo", "instruction", {"kind": "graph.save"}),
     ("capsule", "capsule-build", {"graph": "saved"}),
     ("capsule", "capsule-export", {"id": "saved", "out": "unused"}),
     ("capsule", "capsule-import", {"file": "unused"}),
@@ -157,6 +172,7 @@ def test_reserved_history_handlers_never_fall_back_to_extensions(tmp_path, monke
 def test_extensions_cannot_replace_history_or_republish_its_plan_types(tmp_path):
     for module, name, kind in (
         ("run", "run", "run"), ("capsule", "remove", "capsule-remove"),
+        ("graph", "save", "graph"), ("env", "resolve", "env-resolve"),
         ("copy", "status", "run-status"), ("other", "start", "run"),
         ("exporter", "export", "capsule-export"), ("demo", "run", "asset-query"),
     ):
@@ -170,6 +186,7 @@ def test_extensions_cannot_replace_history_or_republish_its_plan_types(tmp_path)
     found = module_cli.discover(tmp_path)
     assert not {"copy", "other", "exporter"}.intersection(found)
     assert set(found["demo"]) == {"1", "2"}
-    for module, commands in (("run", {"journal", "status"}), ("capsule", {"list"})):
+    for module, commands in (("run", {"journal", "status"}), ("capsule", {"list"}),
+                             ("graph", {"list", "show"}), ("env", {"status"})):
         assert set(found[module]) == {"1"}
         assert {entry["name"] for entry in found[module]["1"]["commands"]} == commands

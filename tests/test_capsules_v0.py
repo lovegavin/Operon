@@ -11,7 +11,7 @@ import pytest
 from operon import root_modules
 from operon.assets.canonical import canonical_bytes
 from operon.capsules import build as capsule_build
-from operon.graphs import store as graph_store
+from legacy_graph_fixture import seed_graph
 
 
 def _declaration(slot=("python", 1), params_schema=None, outputs=("result",)):
@@ -83,7 +83,7 @@ def graph_document(**overrides: object) -> dict:
 
 
 def _saved(tmp_path: Path, **overrides: object) -> dict:
-    return graph_store.save_graph(
+    return seed_graph(
         tmp_path / "data", graph_document(**overrides), created_by="alice"
     )
 
@@ -283,7 +283,7 @@ def test_missing_required_param_blocks_build(tmp_path) -> None:
     data = tmp_path / "data"
     document = graph_document()
     document["nodes"][1]["params"] = {}
-    graph_store.save_graph(data, document)
+    seed_graph(data, document)
 
     with pytest.raises(capsule_build.CapsuleError) as info:
         capsule_build.build_capsule(data, "demo", resolver=resolver)
@@ -308,8 +308,7 @@ def test_historical_capsule_module_reads_without_executing_or_altering_files(tmp
 
     data = tmp_path / "data"
     ctx = _module_ctx(tmp_path, actor, role=role)
-    saved = root_modules.handle({"module": "graph", "kind": "save", "graph": graph_document()}, ctx)
-    assert saved["status"] == "succeeded" and saved["revision"] == 1
+    seed_graph(data, graph_document(), created_by=actor)
     assert root_modules.handle({"module": "graph", "kind": "list"}, ctx)["count"] == 1
     document = capsule_build.build_capsule(data, "demo", resolver=resolver, created_by="alice")
     capsule_id = document["capsule_id"]
@@ -350,7 +349,9 @@ def test_historical_capsule_module_reads_without_executing_or_altering_files(tmp
         assert row["step_count"] == 2 and "slot_protocols" not in row
     assert snapshot() == before
     deleted = root_modules.handle({"module": "graph", "kind": "delete", "graph_id": "demo"}, ctx)
-    assert deleted["status"] == "succeeded" and deleted["deleted"]
+    assert deleted["status"] == "failed" and deleted["code"] == "history_read_only"
+    assert snapshot() == before
+    (data / "graphs" / "demo" / "1.json").unlink()
     assert root_modules.handle({"module": "capsule", "kind": "list"}, ctx) == listed
 
 

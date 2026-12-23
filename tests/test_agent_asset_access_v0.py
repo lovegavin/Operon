@@ -27,25 +27,6 @@ def _headers(client, username, password):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
-def _graph_document():
-    return {
-        "graph_id": "analyst_graph",
-        "name": "Analyst graph",
-        "nodes": [
-            {
-                "id": "only",
-                "operator": {
-                    "library": {"name": "demo", "version": "1.0.0"},
-                    "operator": "demo.only",
-                },
-                "params": {},
-            }
-        ],
-        "edges": [],
-        "requirements": [],
-    }
-
-
 def _personal_plan(root, actor):
     data = root / "data"
     workspace = data / "workspaces" / actor
@@ -72,18 +53,22 @@ def test_saved_graph_cannot_start_historical_http_commands(tmp_path):
     _accounts(tmp_path)
     client = TestClient(create_app(tmp_path))
     alice = _headers(client, "alice", "alice-pass-1")
-    graph_file = tmp_path / "analyst_graph.json"
-    graph_file.write_text(json.dumps(_graph_document()), encoding="utf-8")
+    from operon.analysis import discover
 
+    graph = discover()["example"]["graph"]
+    graph["graph_id"] = "analyst_graph"
     saved = client.post(
         "/api/execute",
         headers=alice,
-        json={"command": "graph.save", "args": {"file": str(graph_file)}},
+        json={"command": "analysis.save", "args": {"graph": json.dumps(graph)}},
     )
     assert saved.status_code == 200, saved.text
     assert saved.json().get("ok") is True, saved.text
 
     for command, args in (
+        ("graph.save", {"file": "not-read.json"}),
+        ("graph.delete", {"graph_id": "analyst_graph"}),
+        ("env.resolve", {"lock": "not-read.json"}),
         ("capsule.build", {"graph": "analyst_graph"}),
         ("run.run", {"capsule": "cap1_" + "a" * 64}),
         ("run.resume", {"run": "run1_" + "a" * 32}),

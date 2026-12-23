@@ -3,27 +3,11 @@
   "id": "env",
   "version": "1",
   "protocol": 1,
-  "summary": "Resolve environment locks and report resolution status.",
+  "summary": "Check the local host.",
   "commands": [
     {
-      "name": "resolve",
-      "summary": "Resolve a lock file into an environment plan.",
-      "kind": "env-resolve",
-      "args": [
-        {
-          "name": "save",
-          "flag": "--save",
-          "required": false,
-          "type": "boolean",
-          "help": "Persist the resolved plan."
-        }
-      ],
-      "file_flag": "--lock",
-      "file_required": false
-    },
-    {
       "name": "status",
-      "summary": "Show environment resolution status.",
+      "summary": "Show the local platform and root storage status.",
       "kind": "env-status",
       "args": [
         {

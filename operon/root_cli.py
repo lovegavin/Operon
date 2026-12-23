@@ -32,6 +32,7 @@ from .authorization import (
     is_admin,
     is_owner,
     record_denial,
+    retired_history_request,
     role_allows,
 )
 from .mailbox import Mailbox, MailboxError
@@ -226,8 +227,9 @@ def _json_text(value):
 _KIND_ALIASES = {
     ("library-installer", "install"): "library-install",
     ("library-installer", "uninstall"): "library-uninstall",
-    ("graph", "save"): "graph",
-    ("graph", "delete"): "graph-delete",
+    ("graph", "list"): "graph-list",
+    ("graph", "show"): "graph-show",
+    ("env", "status"): "env-status",
     ("capsule", "list"): "capsule-query",
     ("run", "status"): "run-status",
     ("run", "journal"): "run-journal",
@@ -585,6 +587,9 @@ COMMAND_TREE = """Operon root commands:
   remote check NAME
   remote login NAME [--username USER] [--password-stdin]
   remote use NAME --account ACCOUNT
+  env status
+  graph list  (read-only history)
+  graph show --graph-id ID [--revision NUMBER]  (read-only history)
   capsule list  (read-only history)
   run status|journal --run RUN_ID  (read-only history)
   help
@@ -2524,6 +2529,8 @@ class RootApp:
                 EXIT_USAGE,
             )
         kind = _canonical_kind(module, requested_kind)
+        if retired_history_request(module, kind, payload):
+            raise CLIError("history_read_only", "Only historical reads and host status are supported here.", EXIT_TARGET)
         ticket = self._command_ticket()
         if ticket:
             self._consume_command_ticket(ticket, "mailbox.put")
@@ -3754,20 +3761,6 @@ class RootApp:
         ]
         return {"plans": plans}
 
-    def _remote_graph_list(self, params):
-        from . import root_modules
-        username, record = self._remote_session_account(params)
-        ctx = {"data": Path(self.data), "account": username, "role": str(record.get("role") or ""), "root_id": str(self.remote_adapter.local_root_id() or "")}
-        return root_modules._graph_list({}, ctx)
-
-    def _remote_graph_show(self, params):
-        from . import root_modules
-        username, record = self._remote_session_account(params)
-        payload = {"graph_id": params.get("graph_id") or params.get("graph")}
-        if params.get("revision") is not None: payload["revision"] = params["revision"]
-        ctx = {"data": Path(self.data), "account": username, "role": str(record.get("role") or ""), "root_id": str(self.remote_adapter.local_root_id() or "")}
-        return root_modules._graph_show(payload, ctx)
-
     def _remote_file_list(self, params):
         self._remote_session_account(params, admin=True)
         from .file_browse import FileBrowseError, list_directory
@@ -4317,6 +4310,8 @@ def _run_family(root, token, rest, ticket=None, json_output=False, *, stdout=Non
             )
     if family == "run":
         return _read_run_history(app, verb, rest[2:])
+    if family in ("graph", "capsule", "env"):
+        return _read_module_history(app, module, verb, rest[2:])
     app._consume_command_ticket(app._command_ticket(), command_id)
     started_at = _receipt_timestamp()
     # Module interpreters seal their own receipt for the operation.  Record
@@ -4362,6 +4357,28 @@ def _run_family(root, token, rest, ticket=None, json_output=False, *, stdout=Non
             started_at=started_at,
         )
     return code
+
+
+def _read_module_history(app, module, verb, argv):
+    """Query the built-in handler without persisting another copy of the history."""
+    import io
+    from . import module_cli, root_modules
+
+    _, account = app.require_session()
+    try:
+        _, manifest = module_cli.resolve_module(None, module)
+        command = module_cli.resolve_command(manifest, verb)
+        payload = module_cli.build_payload(command, argv)
+    except module_cli.ModuleError as error:
+        raise CLIError(error.code, error.message, error.exit_code) from error
+    result = root_modules.handle(payload, {
+        "root": app.root, "data": app.data, "module": module, "plan_type": command["kind"],
+        "account": account["username"], "role": account["role"], "console": io.StringIO(),
+    })
+    if result["status"] != "succeeded":
+        raise CLIError(result["code"], result["message"], EXIT_TARGET)
+    app.emit({"status": "ok", "receipt": {"detail": result}}, _json_text(result))
+    return EXIT_OK
 
 
 def _history_id(verb, argv):

@@ -3,27 +3,11 @@
   "id": "graph",
   "version": "1",
   "protocol": 1,
-  "summary": "Save, delete and list plan graphs.",
+  "summary": "Read historical graphs. Use analysis.save for new graphs.",
   "commands": [
     {
-      "name": "delete",
-      "summary": "Delete a graph.",
-      "kind": "graph-delete",
-      "args": [
-        {
-          "name": "graph_id",
-          "flag": "--graph-id",
-          "required": true,
-          "type": "string",
-          "help": "Graph id."
-        }
-      ],
-      "file_flag": null,
-      "file_required": false
-    },
-    {
       "name": "list",
-      "summary": "List graphs.",
+      "summary": "List historical graphs. Use analysis.list for current revisions.",
       "kind": "graph-list",
       "args": [
         {
@@ -38,16 +22,8 @@
       "file_required": false
     },
     {
-      "name": "save",
-      "summary": "Save a graph from a file.",
-      "kind": "graph",
-      "args": [],
-      "file_flag": "--file",
-      "file_required": true
-    },
-    {
       "name": "show",
-      "summary": "Show one stored graph revision.",
+      "summary": "Read a historical graph revision. Use analysis.show for a saved analysis revision.",
       "kind": "graph-show",
       "args": [
         {

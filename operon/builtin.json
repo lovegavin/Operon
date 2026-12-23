@@ -1653,35 +1653,10 @@
       "ticket": "none"
     },
     {
-      "name": "env.resolve",
-      "owner": "env",
-      "kind": "invoke",
-      "description": "Resolve a lock file into an environment plan.",
-      "args": [
-        {
-          "name": "save",
-          "flag": "--save",
-          "type": "boolean",
-          "required": false,
-          "description": "Persist the resolved plan."
-        }
-      ],
-      "file_flag": "--lock",
-      "file_required": true,
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
-      "ticket": "none"
-    },
-    {
       "name": "env.status",
       "owner": "env",
       "kind": "query",
-      "description": "Show environment resolution status.",
+      "description": "Show the local platform and root storage status.",
       "args": [
         {
           "name": "json",
@@ -1698,35 +1673,13 @@
       ],
       "mutates": false,
       "requires_receipt": false,
-      "ticket": "none"
-    },
-    {
-      "name": "graph.delete",
-      "owner": "graph",
-      "kind": "invoke",
-      "description": "Delete a graph.",
-      "args": [
-        {
-          "name": "graph_id",
-          "type": "string",
-          "required": true,
-          "description": "Graph id.",
-          "flag": "--graph-id"
-        }
-      ],
-      "roles": [
-        "owner",
-        "admin"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
       "ticket": "none"
     },
     {
       "name": "graph.list",
       "owner": "graph",
       "kind": "query",
-      "description": "List graphs.",
+      "description": "List historical graphs. Use analysis.list for current revisions.",
       "args": [
         {
           "name": "json",
@@ -1746,27 +1699,10 @@
       "ticket": "none"
     },
     {
-      "name": "graph.save",
-      "owner": "graph",
-      "kind": "invoke",
-      "description": "Save a graph from a file.",
-      "args": [],
-      "file_flag": "--file",
-      "file_required": true,
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
-      "ticket": "none"
-    },
-    {
       "name": "graph.show",
       "owner": "graph",
       "kind": "query",
-      "description": "Show one stored graph revision.",
+      "description": "Read a historical graph revision. Use analysis.show for a saved analysis revision.",
       "args": [
         {
           "name": "graph_id",
@@ -2128,7 +2064,7 @@
           "flag": "--module",
           "type": "string",
           "required": false,
-          "help": "Module that owns the command inside the plan; optional when the plan itself carries plan_type (for example graph.save)."
+          "help": "Module that owns the command inside the plan; optional when the plan itself carries plan_type (for example graph.show)."
         },
         {
           "name": "version",

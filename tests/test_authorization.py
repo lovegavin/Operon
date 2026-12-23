@@ -332,18 +332,23 @@ def test_user_keeps_read_only_commands(tmp_path):
         assert result.code == 0, (argv, result.code, result.err)
 
 
-def test_user_can_still_submit_ordinary_graph_plan(tmp_path):
+def test_user_can_query_graph_history_but_cannot_submit_old_graph_writes(tmp_path):
+    from operon.mailbox import MailboxError
+
     root, passwords = make_root(tmp_path, users=("bob",))
     mailbox = Mailbox(root / "data")
-    submit(mailbox, "graph", "graph", {"kind": "save", "graph": GRAPH},
-           {"account": "bob", "role": "agent"}, "plan-bob-graph")
+    actor = {"account": "bob", "role": "agent"}
+    with pytest.raises(MailboxError) as rejected:
+        submit(mailbox, "graph", "graph", {"kind": "save", "graph": GRAPH}, actor, "old-write")
+    assert rejected.value.code == "history_read_only"
+    submit(mailbox, "graph", "graph-list", {}, actor, "plan-bob-graph")
     RootLoop(root, interval=0.01).run_once()
     receipt = next(
         item for item in mailbox.receipts() if item.get("plan_id") == "plan-bob-graph"
     )
     assert receipt["status"] == "ok"
     stored = sorted((root / "data" / "graphs" / "g1").glob("*.json"))
-    assert stored, "graph revision was not written"
+    assert not stored and receipt["detail"]["graphs"] == []
 
 
 def test_user_cannot_switch_root_mode(tmp_path):
@@ -373,7 +378,7 @@ def test_disabled_account_session_is_rejected(tmp_path):
 def test_root_loop_denies_user_lifecycle_plan(tmp_path):
     root, passwords = make_root(tmp_path, users=("bob",))
     mailbox = Mailbox(root / "data")
-    submit(mailbox, "graph", "graph", {"kind": "root-upgrade"},
+    submit(mailbox, "demo", "instruction", {"kind": "root-upgrade"},
            {"account": "bob", "role": "agent"}, "plan-user-upgrade")
     RootLoop(root, interval=0.01).run_once()
 
@@ -383,7 +388,7 @@ def test_root_loop_denies_user_lifecycle_plan(tmp_path):
     assert receipt["status"] == "failed"
     assert receipt["detail"]["code"] == "forbidden"
     assert "administrator required" in receipt["detail"]["message"]
-    console = mailbox.console_path("bob", "graph", "1", "plan-user-upgrade")
+    console = mailbox.console_path("bob", "demo", "1", "plan-user-upgrade")
     assert "administrator required for root.upgrade" in console.read_text(encoding="utf-8")
     assert not (root / "data" / "root" / "upgrade.json").exists()
 
@@ -391,7 +396,7 @@ def test_root_loop_denies_user_lifecycle_plan(tmp_path):
 def test_admin_lifecycle_plan_reaches_normal_flow(tmp_path):
     root, passwords = make_root(tmp_path)
     mailbox = Mailbox(root / "data")
-    submit(mailbox, "graph", "graph", {"kind": "root-upgrade"},
+    submit(mailbox, "demo", "instruction", {"kind": "root-upgrade"},
            {"account": "admin", "role": "admin"}, "plan-admin-upgrade")
     RootLoop(root, interval=0.01).run_once()
 

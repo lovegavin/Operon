@@ -8,13 +8,8 @@ from operon.accounts import Accounts
 from operon.mailbox import Mailbox
 from operon.root_loop import RootLoop
 
-GRAPH = {
-    "graph_id": "g1",
-    "nodes": [],
-    "edges": [],
-    "slot_version": "1.0",
-    "asset_plan": {},
-}
+from legacy_graph_fixture import seed_graph
+from test_root_modules import graph_document
 
 
 def make_root(tmp_path, extra=()):
@@ -37,7 +32,8 @@ ADMIN = {"account": "admin", "role": "admin"}
 
 def test_graph_plan_round_trip(tmp_path):
     root, mailbox = make_root(tmp_path)
-    submit(mailbox, "graph", "graph", {"kind": "save", "graph": GRAPH}, ADMIN, "plan-graph")
+    seed_graph(root / "data", graph_document(), created_by="admin")
+    submit(mailbox, "graph", "graph-show", {"graph_id": "g1"}, ADMIN, "plan-graph")
     loop = RootLoop(root, interval=0.01)
     assert loop.run_once() == 1
 
@@ -50,12 +46,12 @@ def test_graph_plan_round_trip(tmp_path):
     assert receipt["console_sha256"]
 
     stored = sorted((root / "data" / "graphs" / "g1").glob("*.json"))
-    assert stored, "graph save did not write a revision file"
+    assert len(stored) == 1 and receipt["detail"]["graph_id"] == "g1"
 
     console = mailbox.console_path("admin", "graph", "1", "plan-graph")
     assert console.is_file()
     text = console.read_text(encoding="utf-8")
-    assert "graph saved:" in text
+    assert "graph g1: revision 1" in text
     assert receipt["console_sha256"] == hashlib.sha256(console.read_bytes()).hexdigest()
 
 
@@ -64,8 +60,8 @@ def test_unknown_module_finishes_failed(tmp_path):
     submit(
         mailbox,
         "no-such-module",
-        "graph",
-        {"kind": "save", "graph": GRAPH},
+        "instruction",
+        {"kind": "save"},
         ADMIN,
         "plan-unknown",
     )
@@ -82,8 +78,8 @@ def test_missing_account_finishes_failed(tmp_path):
     submit(
         mailbox,
         "graph",
-        "graph",
-        {"kind": "save", "graph": GRAPH},
+        "graph-list",
+        {},
         {"account": "ghost", "role": "admin"},
         "plan-ghost",
     )
@@ -101,8 +97,8 @@ def test_disabled_account_finishes_failed(tmp_path):
     submit(
         mailbox,
         "graph",
-        "graph",
-        {"kind": "save", "graph": GRAPH},
+        "graph-list",
+        {},
         {"account": "alice", "role": "user"},
         "plan-alice",
     )
@@ -117,8 +113,8 @@ def test_lifecycle_plan_needs_an_administrator(tmp_path):
     root, mailbox = make_root(tmp_path, extra=("bob",))
     submit(
         mailbox,
-        "graph",
-        "graph",
+        "demo",
+        "instruction",
         {"kind": "root-upgrade"},
         {"account": "bob", "role": "user"},
         "plan-upgrade",
@@ -132,7 +128,7 @@ def test_lifecycle_plan_needs_an_administrator(tmp_path):
 
 def test_run_forever_once_drains_one_round(tmp_path):
     root, mailbox = make_root(tmp_path)
-    submit(mailbox, "graph", "graph", {"kind": "save", "graph": GRAPH}, ADMIN, "plan-once")
+    submit(mailbox, "graph", "graph-list", {}, ADMIN, "plan-once")
     loop = RootLoop(root, interval=0.01, once=True)
     assert loop.run_forever() == 1
     assert mailbox.receipts()[0]["status"] == "ok"

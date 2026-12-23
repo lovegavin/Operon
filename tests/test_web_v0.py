@@ -130,13 +130,13 @@ def test_catalog_admin_full_and_agent_role_visibility(env):
     spec = command_catalog.load_catalog()
     expected = {c.id for c in spec.commands if role_allows({"role": "agent", "status": "active"}, c.roles)}
     assert {command["id"] for command in limited.json()["commands"]} == expected
-    assert len(expected) == 70
+    assert len(expected) == 68
     assert {"analysis.submit", "analysis.status", "analysis.jobs", "analysis.cancel"} <= expected
     assert "analysis.assets" in expected and "analysis.link" in ids and "analysis.link" not in expected
     grants = {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
     assert grants <= ids and not grants & expected
     assert {"analysis.group", "analysis.preview", "analysis.review", "analysis.export", "remote.check"} <= expected
-    assert "graph.save" in expected and "account.create" not in expected
+    assert "analysis.save" in expected and "account.create" not in expected
 
 
 def test_catalog_requires_token(env):
@@ -554,14 +554,14 @@ def test_graph_show_reports_unknown_graphs_without_writing(env):
     assert response.status_code == 200
     body = response.json()
     assert body["ok"] is False
-    assert body["error"]["code"] in ("graph_not_found", "usage_error")
+    assert body["error"]["code"] == "graph_not_found"
     assert not (root / "data" / "graphs").exists() or not any(
         (root / "data" / "graphs").iterdir()
     )
 
 @pytest.mark.parametrize("command", [
     "capsule.build", "capsule.remove", "capsule.verify", "capsule.import", "capsule.export",
-    "run.run", "run.resume", "run.cancel", "remote.run",
+    "run.run", "run.resume", "run.cancel", "remote.run", "graph.save", "graph.delete", "env.resolve",
 ])
 def test_retired_writes_leave_no_task_or_capsule(env, command):
     root, _, client = env
@@ -579,11 +579,11 @@ def test_capsule_detail_accepts_native_creator_identity(env):
     root, accounts, client = env
     accounts.create("other-agent", "agent", password="other-pass-1")
     from operon.capsules import build as capsule_build
-    from operon.graphs import store as graph_store
+    from legacy_graph_fixture import seed_graph
     from test_capsules_v0 import graph_document, resolver
 
     data = root / "data"
-    saved = graph_store.save_graph(data, graph_document(), created_by="viewer")
+    saved = seed_graph(data, graph_document(), created_by="viewer")
     assert saved.get("graph_id") == "demo"
 
     from operon.root_remote import RemoteAdapter
@@ -777,12 +777,13 @@ def test_module_pages_endpoint(env):
         for item in pages
         if item.get("page")
     }
-    assert {"Graphs", "Capsules", "Libraries"} <= titles
+    assert {"Historical graphs", "Capsules", "Libraries"} <= titles
     assert "Slots" not in titles
     graph = next(item for item in pages if item["module"] == "graph")
     assert graph["page"]["schema"] == "ui/1"
     assert "graph.list" in graph["commands"]
-    assert "graph.delete" in graph["commands"]
+    assert "graph.show" in graph["commands"]
+    assert not {"graph.save", "graph.delete"}.intersection(graph["commands"])
 
     shell = client.get("/")
     assert "Modules" in shell.text

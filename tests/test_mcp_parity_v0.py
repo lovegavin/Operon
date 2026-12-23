@@ -81,7 +81,7 @@ def test_agent_uses_shared_role_policy_and_cannot_manage_tokens(tmp_path: Path):
     assert denied["error"]["code"] == "permission_denied"
     # A normal mutation in the agent role is authorized by the shared policy and
     # reaches argument validation instead of the old query-only denial.
-    allowed = mcp_server.dispatch_tool(root, key, "graph.save", {})
+    allowed = mcp_server.dispatch_tool(root, key, "analysis.save", {})
     assert allowed.get("error", {}).get("code") == "invalid_arguments"
 
 
@@ -105,7 +105,8 @@ def test_tools_list_tracks_effective_account_role(tmp_path: Path):
     admin_names = names()
     assert admin_names == {mcp_server.tool_name(c.id) for c in commands if "admin" in c.roles}
     assert "account__create" not in admin_names
-    assert "graph__save" in admin_names
+    assert "analysis__save" in admin_names
+    assert {"graph__save", "graph__delete", "env__resolve"}.isdisjoint(admin_names)
 
 
 

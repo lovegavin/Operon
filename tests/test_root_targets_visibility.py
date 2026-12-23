@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from operon import root_cli, root_inventory
 from operon.accounts import Accounts
 from operon.capsules import build as capsule_build
-from operon.graphs import store as graph_store
+from legacy_graph_fixture import seed_graph
 
 
 def _declaration(slot=("python", 1), params_schema=None, outputs=("result",)):
@@ -105,7 +105,7 @@ def _seed(tmp_path):
     accounts.create("lima80", "agent", password="lima-pass-1")
     accounts.create("ada", "admin", password="ada-pass-1")
     data = root / "data"
-    graph_store.save_graph(data, _graph(), created_by="owner")
+    seed_graph(data, _graph(), created_by="owner")
     capsule_ids = {}
     for owner in ("owner", "analyst80", "lima80"):
         built = capsule_build.build_capsule(
@@ -281,7 +281,7 @@ def test_inventory_legacy_and_mapped_capsule_ownership(tmp_path):
     accounts.create("alice", "agent", password="alice-pass-1")
     accounts.create("bob", "agent", password="bob-pass-1")
     data = root / "data"
-    graph_store.save_graph(data, _graph(), created_by="owner")
+    seed_graph(data, _graph(), created_by="owner")
     legacy = capsule_build.build_capsule(
         data,
         "demo",

@@ -1,50 +1,35 @@
-"""The ``graph/1`` store: editable operator graphs, immutable revisions.
-
-A graph is the document a user edits: operator nodes with parameter values,
-edges that move one node's output into another node's input, asset
-requirements and declared resources.  Nothing here executes anything; a
-capsule is built from a graph revision later (see ``operon.capsules.build``).
-
-On disk::
-
-    <data>/graphs/index.json              # {"schema": "graph-index/1", "graphs": [...]}
-    <data>/graphs/<graph_id>/<rev>.json   # one immutable document per revision
-
-Saving never mutates an existing revision: ``save_graph`` always appends the
-next revision number.  Each revision carries ``graph_sha256``: the sha256 of
-the canonical JSON of the document with the digest field removed.
-
-Normative design: docs/design/OPERON-MODEL-1.0.0.md sections 6.1 and 6.2.
-"""
+"""Read archived graph/1 revisions. Current graphs follow docs/protocol/graph.md."""
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
-import json
-import os
+import heapq
 import re
-import shutil
-import tempfile
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from operon import history_files
+from operon.accounts import USERNAME_PATTERN
+from operon.analysis import AnalysisError, _parse
+from operon.analysis_files import _lstat
+from operon.assets import requirements as asset_requirements
 from operon.assets.canonical import canonical_bytes
 from operon.assets.errors import AssetError
-from operon.assets import requirements as asset_requirements
 
 SCHEMA_ID = "graph/1"
-INDEX_SCHEMA_ID = "graph-index/1"
 GRAPHS_DIR = "graphs"
-INDEX_NAME = "index.json"
+_REVISION = re.compile(r"[1-9][0-9]{0,18}")
+_CREATED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)")
+_RECORD_FIELDS = {"revision", "created_at", "created_by", "graph_sha256"}
 
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 LIBRARY_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$")
 PARAM_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
 
-NODE_FIELDS = ("id", "operator", "params", "limits", "slot")
+NODE_FIELDS = ("id", "operator", "params", "limits")
 EDGE_FIELDS = ("from", "to", "to_input")
 RESOURCE_FIELDS = ("cpu", "gpu", "memory_mb", "disk_mb", "network")
 
@@ -71,26 +56,6 @@ def _is_int(value: Any) -> bool:
 def _is_number(value: Any) -> bool:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and value == value and value not in (float("inf"), float("-inf")))
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
-def graphs_root(data: Path | str) -> Path:
-    return Path(data) / GRAPHS_DIR
-
-
-def index_path(data: Path | str) -> Path:
-    return graphs_root(data) / INDEX_NAME
-
-
-def graph_dir(data: Path | str, graph_id: str) -> Path:
-    return graphs_root(data) / graph_id
-
-
-def revision_path(data: Path | str, graph_id: str, revision: int) -> Path:
-    return graph_dir(data, graph_id) / (str(revision) + ".json")
 
 
 def public_document(document: Mapping[str, Any]) -> dict[str, Any]:
@@ -125,15 +90,12 @@ def parse_graph_ref(text: Any) -> tuple[str, int | None]:
     value = text.strip()
     graph_id, _, raw_revision = value.partition("@")
     if not ID_PATTERN.fullmatch(graph_id):
-        raise GraphError("graph_invalid", "invalid graph id: " + repr(graph_id))
+        raise GraphError("graph_invalid", "Invalid graph ID")
     if not _:
         return graph_id, None
-    if not raw_revision.isdigit() or str(int(raw_revision)) != raw_revision:
-        raise GraphError("graph_invalid", "invalid revision in graph reference: " + repr(value))
-    revision = int(raw_revision)
-    if revision < 1:
-        raise GraphError("graph_invalid", "revision must be >= 1")
-    return graph_id, revision
+    if not _REVISION.fullmatch(raw_revision):
+        raise GraphError("graph_invalid", "Invalid graph revision")
+    return graph_id, int(raw_revision)
 
 
 def _validate_operator(reference: Any, where: str) -> dict[str, Any]:
@@ -296,12 +258,7 @@ def _validate_layout(layout: Any, node_ids: set[str]) -> dict[str, Any] | None:
 
 
 def validate_graph_document(document: Any) -> dict[str, Any]:
-    """Validate a graph document and return the normalized, stored shape.
-
-    Store-managed fields (``revision``, ``graph_sha256``, ``created_at``,
-    ``created_by``) are never taken from the caller: revisions are assigned by
-    :func:`save_graph` and timestamps by the store.
-    """
+    """Normalize the graph portion of a historical record without its metadata."""
 
     if not isinstance(document, Mapping):
         raise GraphError("graph_invalid", "a graph document must be an object")
@@ -319,7 +276,7 @@ def validate_graph_document(document: Any) -> dict[str, Any]:
         raise GraphError("graph_invalid", "nodes must be an array")
     nodes = [validate_node(node, index) for index, node in enumerate(raw_nodes)]
     node_ids = [node["id"] for node in nodes]
-    duplicates = sorted({value for value in node_ids if node_ids.count(value) > 1})
+    duplicates = sorted(node for node, count in Counter(node_ids).items() if count > 1)
     if duplicates:
         raise GraphError("graph_invalid", "duplicate node id(s): " + ", ".join(duplicates))
     try:
@@ -330,11 +287,12 @@ def validate_graph_document(document: Any) -> dict[str, Any]:
     raw_edges = document.get("edges", [])
     if not isinstance(raw_edges, list):
         raise GraphError("graph_invalid", "edges must be an array")
+    identifiers = set(node_ids)
     edges = [
-        _validate_edge(edge, index, set(node_ids), asset_ids)
+        _validate_edge(edge, index, identifiers, asset_ids)
         for index, edge in enumerate(raw_edges)
     ]
-    layout = _validate_layout(document.get("layout"), set(node_ids))
+    layout = _validate_layout(document.get("layout"), identifiers)
     result: dict[str, Any] = {
         "schema": SCHEMA_ID,
         "graph_id": graph_id,
@@ -370,17 +328,16 @@ def topological_order(nodes: Iterable[Mapping[str, Any]], edges: Iterable[Mappin
             continue
         successors[source].append(target)
         indegree[target] += 1
-    ready = sorted((node_id for node_id, degree in indegree.items() if degree == 0),
-                   key=lambda node_id: order_of[node_id])
+    ready = [order_of[node_id] for node_id, degree in indegree.items() if degree == 0]
+    heapq.heapify(ready)
     ordered: list[str] = []
     while ready:
-        node_id = ready.pop(0)
+        node_id = node_list[heapq.heappop(ready)]["id"]
         ordered.append(node_id)
         for target in successors[node_id]:
             indegree[target] -= 1
             if indegree[target] == 0:
-                ready.append(target)
-                ready.sort(key=lambda value: order_of[value])
+                heapq.heappush(ready, order_of[target])
     if len(ordered) != len(node_list):
         raise GraphError(
             "graph_cycle",
@@ -393,223 +350,97 @@ def ensure_acyclic(nodes: Iterable[Mapping[str, Any]], edges: Iterable[Mapping[s
     topological_order(nodes, edges)
 
 
-def _json_bytes(document: Any) -> bytes:
-    return (json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+def _read_revision(folder, fd, graph_id, revision):
+    text = history_files.read_text(folder, fd, f"{revision}.json")
+    record = _parse(text, history_files.MAX_BYTES, "invalid_history")
+    owner = record.get("created_by")
+    created_at = record.get("created_at")
+    digest = record.get("graph_sha256")
+    if (record.get("schema") != SCHEMA_ID or record.get("graph_id") != graph_id
+            or not _is_int(record.get("revision")) or record["revision"] != revision
+            or not isinstance(owner, str) or (owner and not USERNAME_PATTERN.fullmatch(owner))
+            or not isinstance(created_at, str) or not _CREATED_AT.fullmatch(created_at)
+            or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)
+            or digest != graph_sha256(record)):
+        raise ValueError
+    datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    body = {k: v for k, v in record.items() if k not in _RECORD_FIELDS}
+    if canonical_bytes(body) != canonical_bytes(validate_graph_document(body)):
+        raise ValueError
+    return record
 
 
-def _write_atomic(path: Path, payload: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
-    try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temporary)
-        raise
-
-
-def _revisions(data: Path | str, graph_id: str) -> list[int]:
-    directory = graph_dir(data, graph_id)
-    if not directory.is_dir():
-        return []
-    revisions = []
-    for entry in directory.iterdir():
-        if entry.suffix == ".json" and entry.stem.isdigit():
-            revisions.append(int(entry.stem))
-    return sorted(revisions)
-
-
-def _read_json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise GraphError("graph_invalid", "cannot read " + str(path) + ": " + str(error)) from error
-
-
-def _scan_entry(data: Path | str, graph_id: str) -> dict[str, Any] | None:
-    revisions = _revisions(data, graph_id)
-    if not revisions:
-        return None
-    latest = _read_json(revision_path(data, graph_id, revisions[-1]))
-    if not isinstance(latest, Mapping):
-        raise GraphError("graph_invalid", "stored graph is not an object: " + graph_id)
-    name = latest.get("name")
-    return {
-        "graph_id": graph_id,
-        "name": name if isinstance(name, str) else graph_id,
-        "revisions": revisions,
-        "latest_revision": revisions[-1],
-        "graph_sha256": str(latest.get("graph_sha256") or ""),
-        "updated_at": str(latest.get("created_at") or ""),
-    }
-
-
-def _scan(data: Path | str) -> dict[str, dict[str, Any]]:
-    root = graphs_root(data)
-    entries: dict[str, dict[str, Any]] = {}
-    if not root.is_dir():
-        return entries
-    for directory in sorted(root.iterdir()):
-        if not directory.is_dir() or not ID_PATTERN.fullmatch(directory.name):
+def _revision_files(folder, fd):
+    # A previously verified revision may be replaced while reading its siblings.
+    files = {}
+    for name in history_files.names(folder, fd):
+        if not name.lower().endswith(".json"):
             continue
-        entry = _scan_entry(data, directory.name)
-        if entry is not None:
-            entries[directory.name] = entry
-    return entries
+        if not name.endswith(".json") or not _REVISION.fullmatch(name[:-5]):
+            raise ValueError
+        info = _lstat(folder / name, fd)
+        files[int(name[:-5])] = (info.st_dev, info.st_ino, info.st_nlink, info.st_size,
+                                info.st_mtime_ns, info.st_ctime_ns)
+    return files
 
 
-def _load_index(data: Path | str) -> dict[str, dict[str, Any]] | None:
-    path = index_path(data)
-    if not path.is_file():
-        return None
+def _history(data, graph_id, revision=None):
+    """Read one revision only when all archived revisions agree on their owner."""
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(document, Mapping) or document.get("schema") != INDEX_SCHEMA_ID:
-        return None
-    raw = document.get("graphs")
-    if not isinstance(raw, list):
-        return None
-    entries: dict[str, dict[str, Any]] = {}
-    for entry in raw:
-        if not isinstance(entry, Mapping):
-            return None
-        graph_id = entry.get("graph_id")
-        revisions = entry.get("revisions")
-        if not isinstance(graph_id, str) or not ID_PATTERN.fullmatch(graph_id):
-            return None
-        if not isinstance(revisions, list) or not all(_is_int(value) for value in revisions):
-            return None
-        entries[graph_id] = dict(entry)
-    return entries
-
-
-def _write_index(data: Path | str, entries: Mapping[str, Mapping[str, Any]]) -> None:
-    document = {
-        "schema": INDEX_SCHEMA_ID,
-        "graphs": [dict(entries[graph_id]) for graph_id in sorted(entries)],
-    }
-    _write_atomic(index_path(data), _json_bytes(document))
-
-
-def _entry_is_live(data: Path | str, entry: Mapping[str, Any]) -> bool:
-    revisions = entry.get("revisions")
-    latest = entry.get("latest_revision")
-    if not isinstance(revisions, list) or not _is_int(latest):
-        return False
-    if revisions != _revisions(data, str(entry.get("graph_id"))):
-        return False
-    return revision_path(data, str(entry.get("graph_id")), latest).is_file()
-
-
-def save_graph(
-    data: Path | str,
-    document: Mapping[str, Any],
-    *,
-    created_by: str = "",
-    created_at: str | None = None,
-) -> dict[str, Any]:
-    """Append a new immutable revision and return its record.
-
-    The caller's ``revision``/``graph_sha256``/``created_*`` fields are ignored:
-    the store assigns them so that a revision can never be rewritten by a
-    resubmitted document.
-    """
-
-    normalized = validate_graph_document(document)
-    graph_id = normalized["graph_id"]
-    revisions = _revisions(data, graph_id)
-    revision = revisions[-1] + 1 if revisions else 1
-    stored = dict(normalized)
-    stored["revision"] = revision
-    stored["created_at"] = created_at or _now()
-    stored["created_by"] = str(created_by or "")
-    stored["graph_sha256"] = graph_sha256(stored)
-    target = revision_path(data, graph_id, revision)
-    if target.exists():
-        raise GraphError("graph_revision_exists", "revision already on disk: " + str(target))
-    _write_atomic(target, _json_bytes(stored))
-    entries = _scan(data)
-    entry = entries.get(graph_id)
-    if entry is None:
-        raise GraphError("graph_invalid", "saved graph is not readable back: " + graph_id)
-    _write_index(data, entries)
-    return {
-        "graph_id": graph_id,
-        "revision": revision,
-        "graph_sha256": stored["graph_sha256"],
-        "path": str(target),
-        "document": stored,
-        **entry,
-    }
-
-
-def _resolve_revision(data: Path | str, graph_id: str, revision: int | None) -> int:
-    revisions = _revisions(data, graph_id)
-    if not revisions:
-        raise GraphError("graph_not_found", "no such graph: " + graph_id)
-    if revision is None:
-        return revisions[-1]
-    if revision not in revisions:
-        raise GraphError(
-            "graph_revision_not_found",
-            "graph " + graph_id + " has no revision " + str(revision),
-        )
-    return revision
+        with history_files.directory(data, GRAPHS_DIR, graph_id) as (folder, fd):
+            files = _revision_files(folder, fd)
+            revisions = sorted(files)
+            if not revisions or (revision is not None and revision not in revisions):
+                raise ValueError
+            owner, selected = None, None
+            for number in revisions:
+                record = _read_revision(folder, fd, graph_id, number)
+                if owner is not None and record["created_by"] != owner:
+                    raise ValueError
+                owner = record["created_by"]
+                if number == (revision or revisions[-1]):
+                    selected = record
+            if _revision_files(folder, fd) != files:
+                raise ValueError
+            return selected, revisions
+    except (OSError, ValueError, OverflowError, RecursionError, AnalysisError, GraphError):
+        raise GraphError("graph_not_found", "No such graph history") from None
 
 
 def load_graph(data: Path | str, graph_id: str, revision: int | None = None) -> dict[str, Any]:
-    """Load and verify one graph revision; ``revision=None`` means the latest."""
-
+    """Return a checked historical revision. Command handlers enforce visibility."""
     if not isinstance(graph_id, str) or not ID_PATTERN.fullmatch(graph_id):
-        raise GraphError("graph_invalid", "invalid graph id: " + repr(graph_id))
-    resolved = _resolve_revision(data, graph_id, revision)
-    path = revision_path(data, graph_id, resolved)
-    document = _read_json(path)
-    if not isinstance(document, Mapping):
-        raise GraphError("graph_invalid", "stored graph is not an object: " + str(path))
-    digest = document.get("graph_sha256")
-    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise GraphError("graph_invalid", "stored graph has no graph_sha256: " + str(path))
-    if document.get("revision") != resolved:
-        raise GraphError("graph_invalid", "stored revision does not match its file: " + str(path))
-    expected = graph_sha256(document)
-    if expected != digest:
-        raise GraphError(
-            "graph_invalid",
-            "graph_sha256 mismatch for " + graph_id + "@" + str(resolved),
-            expected=expected,
-            found=digest,
-        )
-    return dict(document)
+        raise GraphError("graph_invalid", "Invalid graph ID")
+    if revision is not None and (not _is_int(revision) or not 1 <= revision < 10**19):
+        raise GraphError("graph_invalid", "Invalid graph revision")
+    record, _ = _history(data, graph_id, revision)
+    return record
 
 
 def list_graphs(data: Path | str) -> list[dict[str, Any]]:
-    """Read-only listing of every stored graph, newest revision metadata last."""
-
-    indexed = _load_index(data)
-    entries: dict[str, dict[str, Any]]
-    if indexed is None or any(not _entry_is_live(data, entry) for entry in indexed.values()):
-        entries = _scan(data)
-    else:
-        entries = indexed
-    return [dict(entries[graph_id]) for graph_id in sorted(entries)]
-
-
-def delete_graph(data: Path | str, graph_id: str) -> dict[str, Any]:
-    """Remove every revision of one graph and update the index."""
-
-    if not isinstance(graph_id, str) or not ID_PATTERN.fullmatch(graph_id):
-        raise GraphError("graph_invalid", "invalid graph id: " + repr(graph_id))
-    revisions = _revisions(data, graph_id)
-    if not revisions:
-        raise GraphError("graph_not_found", "no such graph: " + graph_id)
-    shutil.rmtree(graph_dir(data, graph_id))
-    entries = _scan(data)
-    _write_index(data, entries)
-    return {"graph_id": graph_id, "revisions": revisions, "deleted": True}
+    """Report metadata and owner from the same verified record, ignoring old indexes."""
+    try:
+        with history_files.directory(data, GRAPHS_DIR) as (folder, fd):
+            names = history_files.names(folder, fd)
+    except (OSError, ValueError):
+        return []
+    entries = []
+    for graph_id in names:
+        if not ID_PATTERN.fullmatch(graph_id):
+            continue
+        try:
+            latest, revisions = _history(data, graph_id)
+        except GraphError:
+            continue
+        entries.append({
+            "graph_id": graph_id,
+            "name": latest.get("name", graph_id),
+            "revisions": revisions,
+            "latest_revision": latest["revision"],
+            "graph_sha256": latest["graph_sha256"],
+            "updated_at": latest["created_at"],
+            "created_by": latest["created_by"],
+            "node_count": len(latest["nodes"]),
+            "edge_count": len(latest["edges"]),
+        })
+    return entries

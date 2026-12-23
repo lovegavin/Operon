@@ -887,6 +887,10 @@ class Accounts:
         except (TypeError, ValueError, OverflowError):
             raise AccountsError("state_corrupt", "invalid retired account time") from None
 
+    def name_reused(self, username):
+        """Unqualified historical ownership cannot follow a deleted account."""
+        return self._retired_at(self._load_accounts(), username)[1] is not None
+
     def _new_account(self, document, username, role, password, now, recovery_sha256=None):
         from .analysis import Workspace
 

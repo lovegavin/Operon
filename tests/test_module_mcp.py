@@ -22,7 +22,7 @@ def test_serve_without_module_prints_usage(capsys):
 
 def test_tool_definitions_filter_by_module():
     specs = module_mcp.tool_definitions("graph")
-    assert {spec.command.id for spec in specs} == {"graph.list", "graph.save", "graph.delete"}
+    assert {spec.command.id for spec in specs} == {"graph.list", "graph.show"}
 
 
 def test_unknown_module_raises_module_unknown():

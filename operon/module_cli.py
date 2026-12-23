@@ -154,7 +154,7 @@ def validate_manifest(document, *, module=None, version=None, source="<manifest>
         command = _validate_command(raw, "%s: commands[%d]" % (source, index))
         _require(
             not retired_history_request(identifier, command["kind"], {"command": command["name"]}),
-            "%s: historical capsules and runs are read-only" % source,
+            "%s: only historical reads and host status are supported here" % source,
         )
         _require(
             command["name"] not in names,
@@ -522,6 +522,8 @@ def build_payload(command, tokens):
             plan_file = value
             index += 1
             continue
+        if command["kind"] == "graph-show" and flag in seen:
+            raise ModuleError("usage_error", "%s was given twice" % flag, EXIT_USAGE)
         spec = specs.get(flag)
         if spec is None:
             raise ModuleError(
@@ -531,16 +533,17 @@ def build_payload(command, tokens):
             )
         if spec["type"] == "boolean" and value is None:
             inline[spec["name"]] = True
-        elif value is None:
-            if index + 1 >= len(tokens):
-                raise ModuleError(
-                    "usage_error", "%s requires a VALUE" % flag, EXIT_USAGE
-                )
-            inline[spec["name"]] = _convert_value(
-                flag, tokens[index + 1], spec["type"]
-            )
-            index += 1
         else:
+            if value is None:
+                if index + 1 >= len(tokens):
+                    raise ModuleError(
+                        "usage_error", "%s requires a VALUE" % flag, EXIT_USAGE
+                    )
+                index += 1
+                value = tokens[index]
+            if command["kind"] == "graph-show" and flag == "--revision":
+                if not re.fullmatch(r"[1-9][0-9]{0,18}", value):
+                    raise ModuleError("usage_error", "Invalid graph revision", EXIT_USAGE)
             inline[spec["name"]] = _convert_value(flag, value, spec["type"])
         seen.add(flag)
         index += 1

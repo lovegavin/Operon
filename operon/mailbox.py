@@ -306,7 +306,7 @@ class Mailbox:
                 raise MailboxError("envelope_corrupt", f"{path}: missing field {key}")
         if not isinstance(document["payload"], dict):
             raise MailboxError("envelope_corrupt", f"{path}: payload must be an object")
-        if document["plan_type"] not in PLAN_TYPES:
+        if not isinstance(document["plan_type"], str) or document["plan_type"] not in PLAN_TYPES:
             raise MailboxError("envelope_corrupt", f"{path}: unknown plan type")
         return document
 
@@ -328,12 +328,12 @@ class Mailbox:
         version = _check_name(version, "version")
         if retired_slot_request(module, plan_type, payload):
             raise MailboxError("slot_retired", "Slot operations are not supported on this root.")
-        if plan_type not in PLAN_TYPES:
+        if not isinstance(plan_type, str) or plan_type not in PLAN_TYPES:
             raise MailboxError("invalid_plan_type", f"unknown plan type: {plan_type!r}")
         if not isinstance(payload, dict):
             raise MailboxError("invalid_payload", "payload must be a JSON object")
         if retired_history_request(module, plan_type, payload):
-            raise MailboxError("history_read_only", "Historical capsules and runs are read-only.")
+            raise MailboxError("history_read_only", "Only historical reads and host status are supported here.")
         try:
             digest = hashlib.sha256(_canonical_bytes(payload)).hexdigest()
         except (TypeError, ValueError) as exc:

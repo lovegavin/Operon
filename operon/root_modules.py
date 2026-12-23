@@ -8,7 +8,7 @@ module, an unknown kind, or a kind 6.0.0 does not cover returns a ``failed``
 result with a stable ``code``.
 
 Every path a handler writes stays under the fixed root carried in ``ctx``.
-Historical run and capsule records are read-only (docs/protocol/capsule-run.md).
+Historical graphs, capsules and runs are read-only (docs/protocol/graph.md and capsule-run.md).
 
 Result contract::
 
@@ -21,7 +21,6 @@ plan can never stop the mailbox drain.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -73,8 +72,8 @@ _MODULE_FALLBACK = (
     {
         "name": 'graph',
         "version": MODULE_VERSION,
-        "description": 'Store, remove or list one plan graph document.',
-        "kinds": ['save', 'delete', 'list'],
+        "description": 'Read historical graph revisions. Use analysis.save for new graphs.',
+        "kinds": ['list', 'show'],
     },
     {
         "name": 'capsule',
@@ -139,17 +138,13 @@ _KIND_BY_PLAN_TYPE = {
     "asset-add": "add",
     "asset-remove": "remove",
     "asset-resolve": "resolve",
-    "graph": "save",
-    "graph-delete": "delete",
     "graph-list": "list",
     "graph-show": "show",
     "capsule-query": "list",
-    "graph-save": "save",
     "run-status": "status",
     "run-journal": "journal",
     "library-build": "build",
     "env-status": "status",
-    "env-resolve": "resolve",
     "asset-plan": "status",
     "asset-install": "install",
 }
@@ -306,6 +301,8 @@ def _target(
     if not kind:
         plan_type = str(ctx.get("plan_type") or header.get("plan_type") or "")
         kind = _KIND_BY_PLAN_TYPE.get(plan_type, "")
+    if module in HISTORY_MODULES:
+        kind = _KIND_BY_PLAN_TYPE.get(kind, kind)
     return module, kind
 
 
@@ -394,14 +391,6 @@ def _visible_owner(owner: Any, ctx: Mapping[str, Any]) -> bool:
     return not owner_root or owner_root == ctx_root
 
 
-def _graph_owner(ctx: Mapping[str, Any], graph_id: str) -> tuple[str, Mapping[str, Any] | None]:
-    try:
-        document = graph_store.load_graph(ctx["data"], graph_id)
-    except graph_store.GraphError:
-        return "", None
-    return _effective_owner(document.get("created_by"), ctx), document
-
-
 def _capsule_owner(ctx: Mapping[str, Any], capsule_id: str) -> str | None:
     try:
         document = capsule_build.load_capsule(ctx["data"], capsule_id)
@@ -413,101 +402,36 @@ def _capsule_owner(ctx: Mapping[str, Any], capsule_id: str) -> str | None:
     return _owner_value(document.get("created_by"), ctx)
 
 
-def _graph_document(payload: Mapping[str, Any]) -> dict:
-    """Return the graph document a plan carries: a file path or the inline body."""
-
-    reference = payload.get("file")
-    if isinstance(reference, str) and reference.strip():
-        path = Path(reference).expanduser()
-        if not path.is_absolute():
-            path = Path.cwd() / path
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except OSError as error:
-            raise _Invalid("invalid_plan", "cannot read graph file: " + str(error)) from error
-        except ValueError as error:
-            raise _Invalid("invalid_plan", "graph file is not valid JSON: " + str(error)) from error
-    inline = payload.get("graph")
-    if isinstance(inline, Mapping):
-        return dict(inline)
-    if isinstance(payload.get("nodes"), list) and isinstance(payload.get("edges"), list):
-        return dict(payload)
-    raise _Invalid(
-        "invalid_plan",
-        "plan must carry a graph document (nodes/edges) or a readable plan.file",
-    )
-
-
 def _graph_failure(kind: str, error: Exception) -> dict:
     result = failure("graph", kind, error.code, error.message)
     result.update(getattr(error, "detail", {}) or {})
     return result
 
 
-def _graph_save(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
-    document = _graph_document(payload)
-    created_by = str(ctx["account"] or "")
-    existing_owner, existing = _graph_owner(ctx, str(document.get("graph_id") or ""))
-    if existing is not None and not _visible_owner(existing_owner, ctx):
-        return failure("graph", "save", "forbidden", "graph belongs to another account")
-    if existing_owner:
-        created_by = existing_owner
-    try:
-        record = graph_store.save_graph(
-            ctx["data"], document, created_by=created_by
-        )
-    except graph_store.GraphError as error:
-        return _graph_failure("save", error)
-    path = Path(record["path"])
-    print("graph saved: " + str(path), file=ctx.get("console"))
-    return success(
-        "graph",
-        "save",
-        graph_id=record["graph_id"],
-        revision=record["revision"],
-        graph_sha256=record["graph_sha256"],
-        revisions=record.get("revisions", []),
-        path=str(path),
-        bytes=path.stat().st_size,
-    )
+def _may_read_graph_history(ctx: Mapping[str, Any]) -> bool:
+    if _ctx_admin(ctx):
+        return True
+    from .accounts import Accounts, AccountsError
 
-
-def _graph_delete(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
-    graph_id = payload.get("graph_id") or payload.get("graph")
-    if not isinstance(graph_id, str) or not graph_id.strip():
-        raise _Invalid("invalid_plan", "plan.graph_id must be a non-empty string")
-    owner, existing = _graph_owner(ctx, graph_id.strip())
-    if existing is not None and not _visible_owner(owner, ctx):
-        return failure("graph", "delete", "forbidden", "graph belongs to another account", graph_id=graph_id.strip())
     try:
-        record = graph_store.delete_graph(ctx["data"], graph_id.strip())
-    except graph_store.GraphError as error:
-        return _graph_failure("delete", error)
-    print("graph deleted: " + record["graph_id"], file=ctx.get("console"))
-    return success(
-        "graph",
-        "delete",
-        graph_id=record["graph_id"],
-        revisions=record.get("revisions", []),
-        deleted=True,
-    )
+        accounts = Accounts(ctx["data"], ctx["root"] / "secrets")
+        return bool(ctx["account"]) and not accounts.name_reused(ctx["account"])
+    except (AccountsError, OSError):
+        return False
 
 
 def _graph_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
+    if not _may_read_graph_history(ctx):
+        return success("graph", "list", graphs=[], count=0)
     try:
         graphs = graph_store.list_graphs(ctx["data"])
     except graph_store.GraphError as error:
         return _graph_failure("list", error)
     visible = []
     for row in graphs:
-        owner, document = _graph_owner(ctx, row.get("graph_id", ""))
-        if document is not None and _visible_owner(owner, ctx):
-            visible.append({
-                **row,
-                "created_by": owner,
-                "node_count": len(document.get("nodes") or []),
-                "edge_count": len(document.get("edges") or []),
-            })
+        owner = _owner_value(row.get("created_by"), ctx)
+        if _visible_owner(owner, ctx):
+            visible.append({**row, "created_by": owner})
     return success("graph", "list", graphs=visible, count=len(visible))
 
 
@@ -517,17 +441,15 @@ def _graph_show(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         raise _Invalid("invalid_plan", "plan.graph_id must be a non-empty string")
     revision = payload.get("revision")
     if revision is not None:
-        try:
-            revision = int(revision)
-        except (TypeError, ValueError) as error:
-            raise _Invalid("invalid_plan", "plan.revision must be an integer") from error
+        if type(revision) is not int or revision < 1:
+            raise _Invalid("invalid_plan", "plan.revision must be a positive integer")
     try:
         document = graph_store.load_graph(ctx["data"], graph_id.strip(), revision)
     except graph_store.GraphError as error:
         return _graph_failure("show", error)
-    owner = _effective_owner(document.get("created_by"), ctx)
-    if not _visible_owner(owner, ctx):
-        return failure("graph", "show", "forbidden", "graph belongs to another account", graph_id=graph_id.strip())
+    owner = _owner_value(document.get("created_by"), ctx)
+    if not _visible_owner(owner, ctx) or not _may_read_graph_history(ctx):
+        return failure("graph", "show", "graph_not_found", "No such graph history")
     print("graph " + graph_id.strip() + ": revision " + str(document.get("revision")), file=ctx.get("console"))
     return success(
         "graph",
@@ -960,65 +882,6 @@ def _env_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     )
 
 
-def _env_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
-    """Validate an environment lock and derive its deterministic plan.
-
-    This command does not install or probe an interpreter.  It proves that the
-    supplied lock is internally consistent and returns a digest-bound plan.
-    ``save`` persists that plan under the root data directory for later use.
-    """
-    from .assets.canonical import canonical_bytes
-    from .assets.errors import AssetError
-    from .assets.lock import validate_lock
-
-    save = payload.get("save", False)
-    if not isinstance(save, bool):
-        raise _Invalid("invalid_plan", "plan.save must be a boolean")
-    control = ("save", "module", "kind", "version", "plan_type", "action")
-    lock = {key: value for key, value in payload.items() if key not in control}
-    try:
-        validate_lock(lock)
-    except AssetError as error:
-        return failure("env", "resolve", error.code, error.message)
-
-    plan = {
-        "schema": "environment-plan/1",
-        "lock_id": lock["lock_id"],
-        "fingerprint": lock.get("fingerprint"),
-        "interpreter": dict(lock["interpreter"]),
-        "dependencies": [dict(item) for item in lock["dependencies"]],
-        "resources": [dict(item) for item in lock["resources"]],
-        "platforms": list(lock.get("platforms") or []),
-    }
-    encoded = canonical_bytes(plan)
-    plan["plan_id"] = hashlib.sha256(encoded).hexdigest()
-    path = None
-    if save:
-        directory = Path(ctx["data"]) / "environment-plans"
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-            destination = directory / (plan["plan_id"] + ".json")
-            temporary = directory / ("." + plan["plan_id"] + "." + uuid.uuid4().hex + ".tmp")
-            temporary.write_bytes(canonical_bytes(plan) + b"\n")
-            os.replace(temporary, destination)
-            path = destination
-        except OSError as error:
-            return failure("env", "resolve", "io_error", str(error))
-    result = success(
-        "env",
-        "resolve",
-        plan=plan,
-        plan_id=plan["plan_id"],
-        lock_id=lock["lock_id"],
-        fingerprint=lock.get("fingerprint"),
-        validated=True,
-        installed=False,
-    )
-    if path is not None:
-        result["plan_path"] = str(path)
-    return result
-
-
 _HANDLERS: dict[tuple[str, str], Callable[[Mapping[str, Any], Mapping[str, Any]], dict]] = {
     ("library-installer", "install"): _library_install,
     ("library-installer", "uninstall"): _library_uninstall,
@@ -1027,15 +890,12 @@ _HANDLERS: dict[tuple[str, str], Callable[[Mapping[str, Any], Mapping[str, Any]]
     ("asset", "add"): _asset_add,
     ("asset", "remove"): _asset_remove,
     ("asset", "resolve"): _asset_resolve,
-    ("graph", "save"): _graph_save,
-    ("graph", "delete"): _graph_delete,
     ("graph", "list"): _graph_list,
     ("graph", "show"): _graph_show,
     ("capsule", "list"): _capsule_list,
     ("run", "status"): lambda payload, ctx: _run_history(payload, ctx, "status"),
     ("run", "journal"): lambda payload, ctx: _run_history(payload, ctx, "journal"),
     ("env", "status"): _env_status,
-    ("env", "resolve"): _env_resolve,
 }
 
 
@@ -1071,7 +931,7 @@ def handle(plan: Any, ctx: Mapping[str, Any]) -> dict:
         if retired_history_request(module, plan_type, payload) or (
             envelope and retired_history_request(str(header.get("module") or module), header.get("plan_type"), payload)
         ):
-            return failure(module, kind, "history_read_only", "Historical capsules and runs are read-only.")
+            return failure(module, kind, "history_read_only", "Only historical reads and host status are supported here.")
         if module in HISTORY_MODULES or (module, kind) == ("asset", "resolve"):
             context["root_id"] = ctx.get("root_id") or root_fingerprint(root) or ""
         if module in HISTORY_MODULES:

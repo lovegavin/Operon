@@ -15,6 +15,7 @@ const state = {
   modulePages: [],
   moduleCatalog: [],
   moduleActionNotice: null,
+  modulesLoadSeq: 0,
   rootTargets: [],
   targetsLoadSeq: 0,
   targetsError: null,
@@ -265,7 +266,7 @@ function resetSessionView() {
   for (const selector of [
     "#task-detail", "#receipt-detail", "#account-detail", "#capsule-detail",
     "#operator-detail", "#library-detail", "#library-tables", "#plan-detail",
-    "#remote-workspace", "#workspace-identity", "#root-audit-detail", "#token-detail",
+    "#remote-workspace", "#workspace-identity", "#root-audit-detail", "#token-detail", "#modules-status",
   ]) {
     const node = $(selector);
     // Detail renderers use textContent (the secret/client-config receipt is
@@ -279,7 +280,7 @@ function resetSessionView() {
     "#capsule-rows", "#library-rows", "#plan-rows", "#token-rows",
     "#profile-rows", "#remote-rows", "#root-audit-rows", "#operator-rows",
     "#asset-saved-rows", "#asset-operators", "#asset-deps-list",
-    "#asset-resources-list", "#asset-file-rows", "#canvas-saved-rows",
+    "#asset-resources-list", "#asset-file-rows", "#canvas-saved-rows", "#modules-root",
   ]) {
     const node = $(selector);
     if (node) node.innerHTML = "";
@@ -2893,6 +2894,7 @@ function renderModuleActionNotice() {
 }
 
 function renderPanel(body, panel, result) {
+  const epoch = state.sessionEpoch;
   body.innerHTML = "";
   if (panel.kind === "table") {
     const rows = firstCollection(result);
@@ -2939,6 +2941,7 @@ function renderPanel(body, panel, result) {
           button.className = "ghost";
           button.textContent = action.label || action.command;
           button.addEventListener("click", async () => {
+            if (epoch !== state.sessionEpoch || !button.isConnected) return;
             if (action.confirm) {
               const translated = currentLanguage() === "zh" ? I18N_ZH[normalizeText(action.confirm)] : null;
               if (!window.confirm(translated || action.confirm)) return;
@@ -2951,9 +2954,10 @@ function renderPanel(body, panel, result) {
               let ticket = null;
               if (action.ticket && action.ticket !== "none") {
                 ticket = await requestTicket(action.command);
-                if (!ticket) return;
+                if (!ticket || epoch !== state.sessionEpoch) return;
               }
               const outcome = await executeCommand(action.command, args, ticket);
+              if (epoch !== state.sessionEpoch) return;
               const outcomeError = outcome && outcome.ok !== true ? outcome.error : null;
               state.moduleActionNotice = {
                 command: action.command,
@@ -2965,6 +2969,7 @@ function renderPanel(body, panel, result) {
                   : null,
               };
             } catch (error) {
+              if (epoch !== state.sessionEpoch) return;
               state.moduleActionNotice = {
                 command: action.command,
                 args,
@@ -2975,6 +2980,7 @@ function renderPanel(body, panel, result) {
             try {
               await loadModules();
             } catch (error) {
+              if (epoch !== state.sessionEpoch) return;
               const status = $("#modules-status");
               status.hidden = false;
               status.textContent = `${b80ErrorBrief(error)}`;
@@ -3015,7 +3021,7 @@ function renderPanel(body, panel, result) {
   body.appendChild(pre);
 }
 
-async function renderModule(item) {
+async function renderModule(item, current) {
   const section = document.createElement("section");
   section.className = "module-page";
   const heading = document.createElement("h3");
@@ -3061,8 +3067,10 @@ async function renderModule(item) {
     grid.appendChild(box);
     try {
       const result = await runQuery(panel.source.command);
+      if (!current()) return null;
       renderPanel(body, panel, result);
     } catch (error) {
+      if (!current()) return null;
       const failure = document.createElement("p");
       failure.className = "error";
       failure.textContent = `${b80ErrorBrief(error)}`;
@@ -3074,6 +3082,8 @@ async function renderModule(item) {
 }
 
 async function loadModules() {
+  const epoch = state.sessionEpoch, seq = ++state.modulesLoadSeq;
+  const current = () => epoch === state.sessionEpoch && seq === state.modulesLoadSeq;
   const status = $("#modules-status");
   const root = $("#modules-root");
   status.hidden = true;
@@ -3083,6 +3093,7 @@ async function loadModules() {
     runQuery("module.pages"),
     runQuery("root.status"),
   ]);
+  if (!current()) return;
   if (outcomes[1].status === "rejected") throw outcomes[1].reason;
   const pagesDocument = outcomes[1].value || {};
   const allPages = Array.isArray(pagesDocument.pages) ? pagesDocument.pages : [];
@@ -3126,7 +3137,9 @@ async function loadModules() {
     return;
   }
   for (const item of pages) {
-    root.appendChild(await renderModule(item));
+    const section = await renderModule(item, current);
+    if (!current()) return;
+    root.appendChild(section);
   }
 }
 
@@ -4050,7 +4063,7 @@ function canvasClear() {
 
 
 // -- bilingual shell -------------------------------------------------
-const I18N_ZH = {"Profile": "个人", "Personal data": "个人数据", "Manage your own account information and password.": "管理个人账户信息和密码。", "Change password": "修改密码", "Username": "用户名", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "Password changed. Please sign in again with the new password.": "密码已修改，请使用新密码重新登录。", "Sign out": "退出", "Sign in": "登录", "Account": "账号", "Password": "密码", "Overview": "总览", "Commands": "命令", "Modules": "模块", "Plans": "计划", "Operators": "算子", "Libraries": "库", "Accounts": "账户", "Tokens": "令牌", "Root": "根", "Canvas": "画布", "Graphs": "图", "Capsules": "胶囊", "Assets": "资产", "Receipts": "回执", "Run command": "运行命令", "Declarative": "声明式", "ui/1 pages installed with modules. Actions that need a ticket stay in the CLI until a ticket field is provisioned.": "随模块安装的 ui/1 页面。需要票据的动作目前只在 CLI 中使用，直到票据字段可用。", "Refresh": "刷新", "plan": "计划", "bytes": "字节", "actions": "动作", "size": "大小", "file": "文件", "kind": "类型", "digest": "摘要", "Library": "库", "No library": "无库", "Build": "构建", "name": "名称", "version": "版本", "protocol": "协议", "path": "路径", "capabilities": "能力", "Uninstall": "卸载", "account": "账号", "role": "角色", "status": "状态", "created": "创建时间", "agent": "代理", "admin": "管理员", "Create": "创建", "MCP tokens": "MCP 令牌", "show revoked": "显示已撤销", "key": "密钥", "expires": "过期时间", "state": "状态", "Issue": "签发", "Refresh status": "刷新状态", "verify chain": "校验链", "Audit": "审计", "seq": "序号", "action": "操作", "actor": "执行者", "Graph": "图", "Save revision": "保存版本", "Open saved": "打开已保存", "Undo": "撤销", "Redo": "重做", "Auto layout": "自动布局", "Clear": "清空", "Drag an operator from the palette, or click it.": "从左侧拖入算子，或单击添加。", "Select a node to edit its parameters.": "选中节点后可编辑参数。", "No graph": "无图", "Build capsule": "构建胶囊", "capsule": "胶囊", "graph": "图", "steps": "步骤", "Library assets": "库资产", "Deploy an installed library's asset plan into this root's store.": "把已安装库的资产计划部署到本根的资产仓库。", "Version": "版本", "Mode": "模式", "auto": "自动", "link": "链接", "copy": "复制", "Store": "仓库", "Budget bytes": "预算字节", "Max bytes/asset": "单项最大字节", "dry run": "试运行", "Deploy assets": "部署资产", "Fetched files": "已获取文件", "Read a fetch loop's durable state and check downloaded files offline.": "读取抓取循环的持久状态，并离线校验已下载文件。", "Fetch dir": "抓取目录", "Fetch status": "抓取状态", "Verify files": "校验文件", "id": "ID", "command": "命令", "Installed libraries": "已安装的库", "Install": "安装", "Choose file": "选择文件", "No operator library installed.": "尚未安装算子库。", "Language": "语言", "connected": "已连接", "disconnected": "未连接", "unreachable": "无法连接", "no rows": "暂无数据", "no data": "暂无数据", "this module ships no declarative page": "该模块没有声明式页面", "No declarative module pages are installed.": "尚未安装声明式模块页面。", "No operator matches.": "没有匹配的算子。", "This command takes no arguments.": "该命令没有参数。", "No plans yet. Upload one from Graphs (Save revision) or POST /api/plans.": "暂无计划。请在“图”页保存版本，或调用 POST /api/plans。", "No accounts.": "暂无账户。", "No MCP tokens issued.": "尚未签发 MCP 令牌。", "No library installed": "未安装算子库", "no library installed": "未安装算子库", "install a library first": "请先安装算子库", "This library has no operators.": "该库没有算子。", "no saved graph yet — save one first": "尚未保存图，请先保存。", "Revision": "修订", "Updated": "更新时间", "Capsule": "胶囊", "Steps": "步骤", "Protocol": "协议", "Digest": "摘要", "Verify": "校验", "Delete": "删除", "Delete this graph?": "确定删除该图吗？", "Delete this capsule?": "确定删除该胶囊吗？", "List": "列表", "list": "列表", "Declarative ui/1 pages installed with modules. Actions that need a ticket prompt for an administrator password.": "随模块安装的声明式 ui/1 页面；需要票据的动作会在执行时提示输入管理员密码。", "Install an operator library package (.whl) from a file path, or uninstall an installed version.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。", "Install operator library package": "安装算子库包", "Drag or click": "拖拽或单击", "Fit": "适配", "Add operator": "添加算子", "Advanced: edit all parameters as JSON": "高级模式：以 JSON 编辑全部参数", "Copy config": "复制配置", "Copied": "已复制", "Copy failed; select the configuration text manually": "复制失败，请手动选择并复制配置文本", "MCP client configuration": "MCP 客户端配置", "Copy this configuration into your MCP client. The configuration contains the new token and is shown only this time.": "把下方配置复制到 MCP 客户端即可。配置包含新令牌，只显示这一次。", "Zoom in": "放大", "Zoom out": "缩小", "Fit view": "适配画布", "System": "跟随系统", "Light": "浅色", "Dark": "深色", "Theme": "主题", "Readers": "读取器", "No reader matches.": "没有匹配的读取器。", "Remotes": "远端", "Add remote": "添加远端", "SSH host": "SSH 主机", "SSH user": "SSH 用户", "Identity": "身份文件", "Target": "目标地址", "Exec (loopback)": "执行命令（loopback）", "Capsule asset plan": "胶囊提取资产计划", "Extract an asset plan from an installed capsule's declared requirements.": "从已安装胶囊声明的需求中提取资产计划。", "Extract asset plan": "提取资产计划", "Operator library asset plan": "算子库合并资产计划", "Choose an installed library and merge asset plans for selected operators.": "选择已安装的算子库并合并所选算子的资产计划。", "Operator filter": "算子筛选", "Select visible": "全选可见", "Clear selection": "清空选择", "Merge asset plan": "合并资产计划", "Deploy library asset plan": "部署算子库资产计划", "Operon 1.0.0": "Operon 1.0.0", "connecting…": "正在连接…", "package": "包", "This root": "本根", "sdk": "SDK", "Bundled operator library packages": "随安装包附带的算子库包", "Install an operator library package from file": "从文件安装算子库包", "Installed libraries on this root": "本根已安装的库", "Saved graph": "已保存的图", "Match roots": "匹配根", "Build capsules": "打包胶囊", "Build on": "打包目标", "Local capsules": "本地胶囊", "Run a capsule": "运行胶囊", "Pick capsule": "选择胶囊", "Choose root / node": "选择根 / 节点", "Run": "运行", "No capsule available": "没有可用胶囊", "Run on": "运行目标", "Best available root": "最佳可用根", "Compute node": "计算节点", "Auto — best node": "自动 — 最佳节点", "Run capsule": "运行胶囊", "Name": "名称", "Channel": "通道", "channel": "通道", "target": "目标", "root id": "根 ID", "last connected": "上次连接", "Pick operators": "选择算子", "Generate asset plan": "生成资产计划", "Deploy to root": "部署到根", "Choose a library and the operators you need, generate an asset plan, then deploy that plan to a root. No dry runs and no extra modes.": "选择算子库和需要的算子，生成资产计划，再将计划部署到根。不需要干运行或额外模式。", "Deploy the plan to a root": "将计划部署到根", "Deploy to": "部署目标", "Deploy plan": "部署计划"};
+const I18N_ZH = {"Historical graphs": "历史图", "View revision": "查看修订", "Profile": "个人", "Personal data": "个人数据", "Manage your own account information and password.": "管理个人账户信息和密码。", "Change password": "修改密码", "Username": "用户名", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "Password changed. Please sign in again with the new password.": "密码已修改，请使用新密码重新登录。", "Sign out": "退出", "Sign in": "登录", "Account": "账号", "Password": "密码", "Overview": "总览", "Commands": "命令", "Modules": "模块", "Plans": "计划", "Operators": "算子", "Libraries": "库", "Accounts": "账户", "Tokens": "令牌", "Root": "根", "Canvas": "画布", "Graphs": "图", "Capsules": "胶囊", "Assets": "资产", "Receipts": "回执", "Run command": "运行命令", "Declarative": "声明式", "ui/1 pages installed with modules. Actions that need a ticket stay in the CLI until a ticket field is provisioned.": "随模块安装的 ui/1 页面。需要票据的动作目前只在 CLI 中使用，直到票据字段可用。", "Refresh": "刷新", "plan": "计划", "bytes": "字节", "actions": "动作", "size": "大小", "file": "文件", "kind": "类型", "digest": "摘要", "Library": "库", "No library": "无库", "Build": "构建", "name": "名称", "version": "版本", "protocol": "协议", "path": "路径", "capabilities": "能力", "Uninstall": "卸载", "account": "账号", "role": "角色", "status": "状态", "created": "创建时间", "agent": "代理", "admin": "管理员", "Create": "创建", "MCP tokens": "MCP 令牌", "show revoked": "显示已撤销", "key": "密钥", "expires": "过期时间", "state": "状态", "Issue": "签发", "Refresh status": "刷新状态", "verify chain": "校验链", "Audit": "审计", "seq": "序号", "action": "操作", "actor": "执行者", "Graph": "图", "Save revision": "保存版本", "Open saved": "打开已保存", "Undo": "撤销", "Redo": "重做", "Auto layout": "自动布局", "Clear": "清空", "Drag an operator from the palette, or click it.": "从左侧拖入算子，或单击添加。", "Select a node to edit its parameters.": "选中节点后可编辑参数。", "No graph": "无图", "Build capsule": "构建胶囊", "capsule": "胶囊", "graph": "图", "steps": "步骤", "Library assets": "库资产", "Deploy an installed library's asset plan into this root's store.": "把已安装库的资产计划部署到本根的资产仓库。", "Version": "版本", "Mode": "模式", "auto": "自动", "link": "链接", "copy": "复制", "Store": "仓库", "Budget bytes": "预算字节", "Max bytes/asset": "单项最大字节", "dry run": "试运行", "Deploy assets": "部署资产", "Fetched files": "已获取文件", "Read a fetch loop's durable state and check downloaded files offline.": "读取抓取循环的持久状态，并离线校验已下载文件。", "Fetch dir": "抓取目录", "Fetch status": "抓取状态", "Verify files": "校验文件", "id": "ID", "command": "命令", "Installed libraries": "已安装的库", "Install": "安装", "Choose file": "选择文件", "No operator library installed.": "尚未安装算子库。", "Language": "语言", "connected": "已连接", "disconnected": "未连接", "unreachable": "无法连接", "no rows": "暂无数据", "no data": "暂无数据", "this module ships no declarative page": "该模块没有声明式页面", "No declarative module pages are installed.": "尚未安装声明式模块页面。", "No operator matches.": "没有匹配的算子。", "This command takes no arguments.": "该命令没有参数。", "No plans yet. Upload one from Graphs (Save revision) or POST /api/plans.": "暂无计划。请在“图”页保存版本，或调用 POST /api/plans。", "No accounts.": "暂无账户。", "No MCP tokens issued.": "尚未签发 MCP 令牌。", "No library installed": "未安装算子库", "no library installed": "未安装算子库", "install a library first": "请先安装算子库", "This library has no operators.": "该库没有算子。", "no saved graph yet — save one first": "尚未保存图，请先保存。", "Revision": "修订", "Updated": "更新时间", "Capsule": "胶囊", "Steps": "步骤", "Protocol": "协议", "Digest": "摘要", "Verify": "校验", "Delete": "删除", "Delete this graph?": "确定删除该图吗？", "Delete this capsule?": "确定删除该胶囊吗？", "List": "列表", "list": "列表", "Declarative ui/1 pages installed with modules. Actions that need a ticket prompt for an administrator password.": "随模块安装的声明式 ui/1 页面；需要票据的动作会在执行时提示输入管理员密码。", "Install an operator library package (.whl) from a file path, or uninstall an installed version.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。", "Install operator library package": "安装算子库包", "Drag or click": "拖拽或单击", "Fit": "适配", "Add operator": "添加算子", "Advanced: edit all parameters as JSON": "高级模式：以 JSON 编辑全部参数", "Copy config": "复制配置", "Copied": "已复制", "Copy failed; select the configuration text manually": "复制失败，请手动选择并复制配置文本", "MCP client configuration": "MCP 客户端配置", "Copy this configuration into your MCP client. The configuration contains the new token and is shown only this time.": "把下方配置复制到 MCP 客户端即可。配置包含新令牌，只显示这一次。", "Zoom in": "放大", "Zoom out": "缩小", "Fit view": "适配画布", "System": "跟随系统", "Light": "浅色", "Dark": "深色", "Theme": "主题", "Readers": "读取器", "No reader matches.": "没有匹配的读取器。", "Remotes": "远端", "Add remote": "添加远端", "SSH host": "SSH 主机", "SSH user": "SSH 用户", "Identity": "身份文件", "Target": "目标地址", "Exec (loopback)": "执行命令（loopback）", "Capsule asset plan": "胶囊提取资产计划", "Extract an asset plan from an installed capsule's declared requirements.": "从已安装胶囊声明的需求中提取资产计划。", "Extract asset plan": "提取资产计划", "Operator library asset plan": "算子库合并资产计划", "Choose an installed library and merge asset plans for selected operators.": "选择已安装的算子库并合并所选算子的资产计划。", "Operator filter": "算子筛选", "Select visible": "全选可见", "Clear selection": "清空选择", "Merge asset plan": "合并资产计划", "Deploy library asset plan": "部署算子库资产计划", "Operon 1.0.0": "Operon 1.0.0", "connecting…": "正在连接…", "package": "包", "This root": "本根", "sdk": "SDK", "Bundled operator library packages": "随安装包附带的算子库包", "Install an operator library package from file": "从文件安装算子库包", "Installed libraries on this root": "本根已安装的库", "Saved graph": "已保存的图", "Match roots": "匹配根", "Build capsules": "打包胶囊", "Build on": "打包目标", "Local capsules": "本地胶囊", "Run a capsule": "运行胶囊", "Pick capsule": "选择胶囊", "Choose root / node": "选择根 / 节点", "Run": "运行", "No capsule available": "没有可用胶囊", "Run on": "运行目标", "Best available root": "最佳可用根", "Compute node": "计算节点", "Auto — best node": "自动 — 最佳节点", "Run capsule": "运行胶囊", "Name": "名称", "Channel": "通道", "channel": "通道", "target": "目标", "root id": "根 ID", "last connected": "上次连接", "Pick operators": "选择算子", "Generate asset plan": "生成资产计划", "Deploy to root": "部署到根", "Choose a library and the operators you need, generate an asset plan, then deploy that plan to a root. No dry runs and no extra modes.": "选择算子库和需要的算子，生成资产计划，再将计划部署到根。不需要干运行或额外模式。", "Deploy the plan to a root": "将计划部署到根", "Deploy to": "部署目标", "Deploy plan": "部署计划"};
 Object.assign(I18N_ZH, {"Follow asset plans, capsule builds and capsule runs submitted from this root. Administrators see every account; other accounts see their own submissions.": "跟踪本根提交的资产计划、胶囊打包和胶囊运行。管理员可查看全部账户，其他账户只看到自己的提交。", "All accounts": "全部账户", "submitted": "提交时间", "task": "任务", "finished": "完成时间", "Receipts ledger": "回执记录", "Command receipts": "命令回执", "No background tasks yet.": "暂无后台任务。"});
 Object.assign(I18N_ZH, {"Manage accounts": "管理账户", "Endpoint: ·": "端点：·", "Undo (Ctrl+Z)": "撤销（Ctrl+Z）", "Redo (Ctrl+Shift+Z)": "重做（Ctrl+Shift+Z）", "Lay out nodes by dependency": "按依赖关系自动布局节点", "saved graph pool": "已保存的图库", "Build flow": "构建流程", "Run flow": "运行流程", "Remote connections and signed-in accounts": "远端连接与已登录账户", "Current identity": "当前身份", "Manage your account, preferences, and MCP access in one place.": "集中管理你的账户、偏好设置与 MCP 访问。", "Preferences": "偏好设置", "Saved in this browser only.": "仅保存在此浏览器中。", "Issue a scoped token for an MCP client. Choose permanent access only when the client should keep working without re-issuing a key.": "为 MCP 客户端签发限定范围的令牌。仅当客户端需要在不重新签发密钥的情况下持续工作时，才选择永久有效。", "Expiry": "有效期", "7 days": "7 天", "30 days": "30 天", "90 days": "90 天", "1 year": "1 年", "Permanent (never)": "永久（不过期）", "MCP service": "MCP 服务", "Select an active token in the list with": "在列表中选择一个有效令牌，点击", "Use for MCP": "用于 MCP", ". The built-in MCP endpoint then accepts that token (Bearer).": "。内置 MCP 端点随后即可接受该令牌（Bearer）。", "Endpoint:": "端点：", "Disable MCP service": "停用 MCP 服务", "0 nodes": "0 个节点", "0 edges": "0 条连接"});
 const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};

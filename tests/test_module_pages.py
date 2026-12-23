@@ -48,7 +48,7 @@ def test_refresh_only_on_query_commands():
     document = _graph_page()
     document["page"]["panels"]["list"] = {
         "kind": "table",
-        "source": {"command": "graph.save", "refresh_seconds": 5},
+        "source": {"command": "analysis.save", "refresh_seconds": 5},
         "columns": [{"field": "graph_id"}],
     }
     with pytest.raises(PageError) as error:
@@ -83,8 +83,8 @@ def test_action_template_and_schema():
     document["page"]["panels"]["list"]["actions"][0]["args"]["graph_id"] = "{{page.id}}"
     page = validate_page(document, catalog)
     action = page["page"]["panels"]["list"]["actions"][0]
-    assert action["command"] == "graph.delete"
-    assert action["ticket"] == load_catalog().by_id("graph.delete").ticket
+    assert action["command"] == "graph.show"
+    assert action["ticket"] == load_catalog().by_id("graph.show").ticket
 
 
 def _write_runtime_module(data_root: Path, *, command: str, roles_page=True):
@@ -150,7 +150,7 @@ def test_discovery_and_role_filtering(tmp_path):
     # Every shipped core page is discovered and valid alongside the runtime one.
     shipped = [item for item in document["pages"] if item["page"] and not item.get("error")]
     titles = {(item["page"]["page"]["title"]) for item in shipped}
-    assert {"Graphs", "Capsules", "Libraries"} <= titles
+    assert {"Historical graphs", "Capsules", "Libraries"} <= titles
     assert "Slots" not in titles
 
 
@@ -219,7 +219,7 @@ def test_builtin_ui_action_args_pass_command_argument_validator(tmp_path):
                 argv = argv_for(spec, args)
                 assert argv, action
                 checked.append(action["command"])
-    assert {"graph.delete", "library-installer.uninstall"} <= set(checked)
+    assert {"graph.show", "library-installer.uninstall"} <= set(checked)
     capsule = next(item["page"]["page"] for item in document["pages"] if item["module"] == "capsule")
     table = capsule["panels"]["list"]
     assert table["source"]["command"] == "capsule.list"

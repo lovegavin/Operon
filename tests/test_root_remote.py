@@ -20,20 +20,13 @@ import sys
 
 import pytest
 
+from legacy_graph_fixture import seed_graph
 from operon import root_cli
 from operon.mailbox import Mailbox
 from operon.root_loop import RootLoop
 from operon.root_remote import RemoteAdapter, RemoteError
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-GRAPH = {
-    "graph_id": "g1",
-    "nodes": [],
-    "edges": [],
-    "slot_version": "1.0",
-    "asset_plan": {},
-}
 
 
 class Result:
@@ -124,27 +117,8 @@ def remote_login(client, name, password):
     )
 
 
-def submit_with_origin(mailbox, root_id_value, plan_id, capsule_id=None):
-    """Write an envelope into B's inbox exactly as a remote put would."""
-
-    payload = {"kind": "save", "graph": GRAPH}
-    if capsule_id is not None:
-        payload["capsule_id"] = capsule_id
-    return mailbox.submit(
-        "graph",
-        "1",
-        "graph",
-        payload,
-        actor={"account": "admin", "role": "admin"},
-        channel="remote",
-        remote="a",
-        plan_id=plan_id,
-        origin_extra={"account": "admin", "root_id": root_id_value},
-    )
-
-
 def write_plan(tmp_path, name="plan.json", **extra):
-    payload = {"kind": "save", "graph": GRAPH}
+    payload = {"kind": "list"}
     payload.update(extra)
     path = tmp_path / name
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -778,7 +752,6 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
 
     from operon.accounts import Accounts
     from operon.capsules import build as capsule_build
-    from operon.graphs import store as graph_store
     from src.web.v0 import create_app
 
     client = tmp_path / "a"
@@ -790,7 +763,7 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
     server_accounts = Accounts(server / "data", server / "secrets")
     server_accounts.create("analyst80", "agent", password="analyst-pass-1")
 
-    graph_store.save_graph(server / "data", _targets_graph(), created_by="admin")
+    seed_graph(server / "data", _targets_graph(), created_by="admin")
     built = capsule_build.build_capsule(
         server / "data",
         "demo",
@@ -901,10 +874,9 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
 
 def test_remote_capsule_management_is_forbidden_without_side_effects(tmp_path):
     from operon.capsules import build as capsule_build
-    from operon.graphs import store as graph_store
 
     client, server, server_password = make_pair(tmp_path)
-    graph_store.save_graph(server / "data", _targets_graph(), created_by="admin")
+    seed_graph(server / "data", _targets_graph(), created_by="admin")
     built = capsule_build.build_capsule(
         server / "data",
         "demo",
@@ -938,10 +910,9 @@ def test_remote_capsule_management_is_forbidden_without_side_effects(tmp_path):
 
 def test_remote_cli_remove_capsule_is_removed_and_keeps_server_capsule(tmp_path):
     from operon.capsules import build as capsule_build
-    from operon.graphs import store as graph_store
 
     client, server, server_password = make_pair(tmp_path)
-    graph_store.save_graph(server / "data", _targets_graph(), created_by="admin")
+    seed_graph(server / "data", _targets_graph(), created_by="admin")
     built = capsule_build.build_capsule(
         server / "data",
         "demo",

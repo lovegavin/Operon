@@ -178,10 +178,10 @@ def _check(data, peer, *, granted=False):
 
 def _legacy_capsule(tmp_path, actor):
     from operon.capsules.build import build_capsule
-    from operon.graphs.store import save_graph
+    from legacy_graph_fixture import seed_graph
     from test_root_remote import _target_resolver, _targets_graph
 
-    save_graph(tmp_path / "data", _targets_graph(), created_by=actor)
+    seed_graph(tmp_path / "data", _targets_graph(), created_by=actor)
     return build_capsule(tmp_path / "data", "demo", created_by=actor, resolver=_target_resolver)["capsule_id"]
 
 

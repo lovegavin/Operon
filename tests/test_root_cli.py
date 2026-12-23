@@ -776,7 +776,25 @@ def test_mailbox_put_infers_plan_kind_from_payload(tmp_path):
     assert json.loads(envelope.read_text(encoding="utf-8"))["plan_type"] == "env-status"
 
 
-def test_mailbox_put_canonicalizes_inferred_kind_and_honors_explicit_override(tmp_path):
+def test_graph_show_refuses_ambiguous_or_noncanonical_references(tmp_path):
+    from legacy_graph_fixture import seed_graph
+    from test_graphs_v0 import graph_document
+    from operon.receipts import ReceiptStore
+
+    root = tmp_path / "root"
+    assert login(root, bootstrap(root)).code == 0
+    seed_graph(root / "data", graph_document())
+    before = ReceiptStore(root / "data").list()
+    for extra in (["--graph-id=demo"], ["--revision=1", "--revision", "1"],
+                  ["--revision", "01"], ["--revision=+1"], ["--revision=１"], ["--submit-only"]):
+        denied = invoke(root, ["--json", "graph", "show", "--graph-id", "demo", *extra])
+        assert denied.code != 0 and not denied.out
+        assert json.loads(denied.err)["error"]["code"] == "usage_error"
+    assert ReceiptStore(root / "data").list() == before
+    assert not list((root / "data/mailbox").rglob("*.json"))
+
+
+def test_mailbox_put_rejects_legacy_graph_write_even_with_a_read_override(tmp_path):
     root = tmp_path / "root"
     password = bootstrap(root)
     assert login(root, password).code == 0
@@ -784,11 +802,13 @@ def test_mailbox_put_canonicalizes_inferred_kind_and_honors_explicit_override(tm
     plan_file = tmp_path / "graph-save.json"
     plan_file.write_text(json.dumps(plan), encoding="utf-8")
     inferred = invoke(root, ["--json", "mailbox", "put", "--file", str(plan_file)])
-    assert inferred.code == 0, inferred.err
-    assert json.loads(inferred.out)["kind"] == "graph"
+    assert inferred.code != 0 and "history_read_only" in inferred.err
     override = invoke(
         root,
         ["--json", "mailbox", "put", "--module", "graph", "--version", "1", "--kind", "graph-show", "--file", str(plan_file)],
     )
-    assert override.code == 0, override.err
-    assert json.loads(override.out)["kind"] == "graph-show"
+    assert override.code != 0 and "history_read_only" in override.err
+    assert not list((root / "data/mailbox/graph").rglob("*.json"))
+    plan_file.write_text(json.dumps({"plan_type": "graph.show", "graph_id": "old"}), encoding="utf-8")
+    valid = invoke(root, ["--json", "mailbox", "put", "--file", str(plan_file)])
+    assert valid.code == 0 and json.loads(valid.out)["kind"] == "graph-show"

@@ -210,16 +210,20 @@ _HISTORY_QUERIES = {
     "run-status": ("run", "status"),
     "run-journal": ("run", "journal"),
     "capsule-query": ("capsule", "list"),
+    "graph-list": ("graph", "list"),
+    "graph-show": ("graph", "show"),
+    "env-status": ("env", "status"),
 }
 HISTORY_MODULES = frozenset(module for module, _ in _HISTORY_QUERIES.values())
 _RETIRED_HISTORY_PLANS = frozenset({
+    "graph", "graph-save", "graph-delete", "env-resolve",
     "run-remote", "run-resume", "run-cancel", "run-start",
     "capsule-build", "capsule-import", "capsule-export", "capsule-remove", "capsule-verify",
 })
 
 
 def retired_history_request(module: str, plan_type: Any, payload: Any) -> bool:
-    """Keep historical operations local and read-only. See docs/protocol/capsule-run.md."""
+    """Keep historical operations and host diagnostics read-only. See docs/protocol/capsule-run.md."""
     fields = payload if isinstance(payload, Mapping) else {}
     routes = [str(fields.get(k) or "").strip() for k in ("kind", "action", "command")]
     declared = str(fields.get("plan_type") or "").strip()
@@ -232,13 +236,25 @@ def retired_history_request(module: str, plan_type: Any, payload: Any) -> bool:
             expected = _HISTORY_QUERIES.get(plan)
         else:
             # In-process callers may dispatch an explicit module and kind.
-            expected = (module, routes[0] or routes[1])
+            kind = routes[0] or routes[1]
+            expected = _HISTORY_QUERIES.get(kind, (module, kind))
         if expected not in _HISTORY_QUERIES.values() or expected[0] != module:
             return True
         kind = expected[1]
         command = module + "." + kind
+        if module in ("env", "graph"):
+            # Only routing and the historical graph reference may be supplied.
+            keys = {"kind", "action", "command", "plan_type", "module", "version", "schema"}
+            if module == "graph" and kind == "show":
+                keys.update(("graph", "graph_id", "revision"))
+                if "graph_id" in fields and "graph" in fields:
+                    return True
+            if fields.get("schema") == "envelope/1" and fields.get("payload") == {}:
+                keys.add("payload")
+            if fields.keys() - keys:
+                return True
         return (
-            any(v and v != kind for v in routes[:2])
+            any(v and v != kind and _HISTORY_QUERIES.get(v) != expected for v in routes[:2])
             or routes[2] not in ("", kind, command)
             or (declared not in ("", command) and _HISTORY_QUERIES.get(declared) != expected)
         )
@@ -250,7 +266,7 @@ def retired_history_request(module: str, plan_type: Any, payload: Any) -> bool:
     # Extension commands may use an unqualified verb such as demo.run.
     for value in (module, plan, declared, nested, *routes):
         name = value.lower()
-        if name.startswith(("run.", "capsule.")) or name == "remote.run":
+        if name.startswith(("run.", "capsule.", "env.", "graph.")) or name == "remote.run":
             return True
         if name in _HISTORY_QUERIES or name in _RETIRED_HISTORY_PLANS:
             return True

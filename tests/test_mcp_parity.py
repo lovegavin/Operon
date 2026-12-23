@@ -32,14 +32,14 @@ COMMANDS = {
     'version': 'version',
     'asset': 'add list remove resolve status',
     'capsule': 'list',
-    'env': 'resolve status',
-    'graph': 'delete list save show',
+    'env': 'status',
+    'graph': 'list show',
     'library-build': 'build',
     'library-installer': 'deploy-assets fetch-assets fetch-status install list search uninstall verify-assets',
     'run': 'journal status',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 112, 'admin': 90, 'agent': 70}
+COUNTS = {'owner': 109, 'admin': 87, 'agent': 68}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -110,7 +110,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 112
+    assert len(IDS) == 109
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS

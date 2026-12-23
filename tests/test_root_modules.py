@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from operon import root_modules
+from legacy_graph_fixture import seed_graph
 
 
 REQUIRED = (
@@ -71,7 +72,7 @@ def test_unknown_kind_is_a_failed_receipt(tmp_path):
     plan = {"module": "graph", "kind": "explode"}
     result = root_modules.handle(plan, context(tmp_path))
     assert result["status"] == "failed"
-    assert result["code"] == "unknown_plan"
+    assert result["code"] == "history_read_only"
 
 
 def test_unimplemented_modules_refuse_every_plan(tmp_path):
@@ -107,29 +108,15 @@ def test_retired_slot_pack_module_is_not_dispatched(tmp_path):
     assert not (tmp_path / "data" / "payloads").exists()
 
 
-def test_graph_save_validates_the_required_fields(tmp_path):
-    result = root_modules.handle({"module": "graph", "kind": "save", "graph": {}}, context(tmp_path))
-    assert result["status"] == "failed"
-    assert result["code"] == "graph_invalid"
-
-
-def test_graph_save_revisions_and_delete(tmp_path):
-    ctx = context(tmp_path)
-    first = root_modules.handle(graph_plan(), ctx)
-    assert first["status"] == "succeeded"
-    assert first["revision"] == 1
-    first_path = tmp_path / "data" / "graphs" / "g1" / "1.json"
-    assert Path(first["path"]) == first_path
-    assert json.loads(first_path.read_text(encoding="utf-8"))["graph_id"] == "g1"
-
-    second = root_modules.handle(graph_plan("g1", name="Demo graph v2"), ctx)
-    assert second["status"] == "succeeded"
-    assert second["revision"] == 2
-    second_path = tmp_path / "data" / "graphs" / "g1" / "2.json"
-    assert Path(second["path"]) == second_path
-    assert json.loads(first_path.read_text(encoding="utf-8"))["name"] == "Demo graph"
-    assert json.loads(second_path.read_text(encoding="utf-8"))["name"] == "Demo graph v2"
+def test_old_graph_store_is_read_only_even_for_admin(tmp_path):
+    ctx = dict(context(tmp_path), role="admin")
+    first = seed_graph(ctx["data"], graph_document(), created_by="admin")
+    second = seed_graph(ctx["data"], graph_document(name="Demo graph v2"), created_by="admin")
     assert second["graph_sha256"] != first["graph_sha256"]
+    snapshots = {Path(row["path"]): Path(row["path"]).read_bytes() for row in (first, second)}
+    for plan in (graph_plan(), {"module": "graph", "kind": "delete", "graph_id": "g1"}):
+        assert root_modules.handle(plan, ctx)["code"] == "history_read_only"
+    assert all(path.read_bytes() == before for path, before in snapshots.items())
 
     listed = root_modules.handle({"module": "graph", "kind": "list"}, ctx)
     assert listed["status"] == "succeeded"
@@ -141,10 +128,9 @@ def test_graph_save_revisions_and_delete(tmp_path):
     assert listed["graphs"][0]["node_count"] == 1
     assert listed["graphs"][0]["edge_count"] == 0
 
-    deleted = root_modules.handle({"module": "graph", "kind": "delete", "graph_id": "g1"}, ctx)
-    assert deleted["status"] == "succeeded"
-    assert deleted["deleted"] is True
-    assert not (tmp_path / "data" / "graphs" / "g1").exists()
+    for row in (first, second):
+        plan = {"module": "graph", "kind": "show", "graph_id": "g1", "revision": row["revision"]}
+        assert root_modules.handle(plan, ctx)["graph"] == row["document"]
 
 
 def test_asset_status_counts_plans_and_assets(tmp_path):
@@ -160,8 +146,7 @@ def test_asset_status_counts_plans_and_assets(tmp_path):
 
 def test_history_cannot_create_a_capsule_or_start_a_run(tmp_path):
     ctx = context(tmp_path)
-    saved = root_modules.handle(graph_plan("g7"), ctx)
-    assert saved["status"] == "succeeded"
+    saved = seed_graph(ctx["data"], graph_document("g7"), created_by="admin")
     graph = Path(saved["path"])
     before = graph.read_bytes()
     for plan in (
@@ -217,34 +202,11 @@ def _env_envelope(lock, save=False):
     return {"module": "env", "kind": "resolve", **lock, "save": save}
 
 
-def test_env_resolve_validates_lock_without_installing(tmp_path):
+def test_no_old_environment_lock_can_choose_an_interpreter_or_save_plans(tmp_path):
     lock = _valid_env_lock()
-    result = root_modules.handle(_env_envelope(lock), context(tmp_path))
-    assert result["status"] == "succeeded", result
-    assert result["validated"] is True and result["installed"] is False
-    assert result["lock_id"] == lock["lock_id"]
-    assert result["plan"]["schema"] == "environment-plan/1"
-    assert len(result["plan_id"]) == 64
-    assert result["plan"] == {**result["plan"], "plan_id": result["plan_id"]}
-    assert not (tmp_path / "data" / "environment-plans").exists()
-
-
-def test_env_resolve_save_persists_digest_bound_plan(tmp_path):
-    lock = _valid_env_lock()
-    result = root_modules.handle(_env_envelope(lock, True), context(tmp_path))
-    assert result["status"] == "succeeded", result
-    destination = tmp_path / "data" / "environment-plans" / (result["plan_id"] + ".json")
-    assert result["plan_path"] == str(destination)
-    assert json.loads(destination.read_text(encoding="utf-8")) == result["plan"]
-
-
-def test_env_resolve_rejects_incomplete_and_tampered_lock(tmp_path):
-    incomplete = {"schema": "environment-lock/1", "interpreter": {"python": "3.11"}, "dependencies": [], "resources": []}
-    result = root_modules.handle(_env_envelope(incomplete), context(tmp_path))
-    assert result["status"] == "failed" and result["code"] == "environment_incomplete"
-    assert not (tmp_path / "data" / "environment-plans").exists()
-    lock = _valid_env_lock()
-    lock["fingerprint"] = "sha256:" + "0" * 64
-    result = root_modules.handle(_env_envelope(lock, True), context(tmp_path))
-    assert result["status"] == "failed" and result["code"] == "environment_incomplete"
-    assert not (tmp_path / "data" / "environment-plans").exists()
+    for candidate in (lock, {**lock, "fingerprint": "sha256:" + "0" * 64}, {}):
+        for save in (False, True):
+            result = root_modules.handle(_env_envelope(candidate, save), context(tmp_path))
+            assert result["status"] == "failed" and result["code"] == "history_read_only"
+            assert "plan" not in result
+    assert not list(tmp_path.iterdir())
