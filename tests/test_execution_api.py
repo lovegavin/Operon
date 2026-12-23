@@ -43,10 +43,13 @@ class FakeExecutions:
         return {'targets': [{'target': {'kind': 'local'}, 'name': 'Local', **self.service.resources()}]}
 
     def launch(self, graph):
-        job = {'id': 'execution-test', 'name': graph.name, 'status': 'queued', 'created_at': '2026-01-01',
+        pytest.fail("retired graph submission reached the coordinator")
+
+    def seed_history(self, graph):
+        job = {'id': 'execution-test', 'name': graph['name'], 'status': 'queued', 'created_at': '2026-01-01',
                'finished_at': None, 'error': None, 'logs_complete': False,
                'progress': {'phase': 'queued', 'completed': 0, 'total': 1, 'percent': 0},
-               'children': [{'id': 'stage-child'}], 'graph': graph.model_dump(mode='json')}
+               'children': [{'id': 'stage-child'}], 'graph': deepcopy(graph)}
         self.jobs[job['id']] = job
         return job
 
@@ -100,7 +103,9 @@ def test_plan_resources_prepare_validate_save_and_job_routing(client, monkeypatc
     assert client.post('/api/contracts', json=client.graph).status_code == 200
     assert client.post('/api/workflows/export', json=client.graph).status_code == 200
     assert '路线包' in client.post('/api/export', json=client.graph).json()['message']
-    job = client.post('/api/jobs', json=client.graph).json()
+    assert client.post('/api/jobs', json=client.graph).status_code == 410
+    assert not client.app.state.executions.jobs
+    job = client.app.state.executions.seed_history(client.graph)
     assert job['status'] == 'queued'
     assert client.get('/api/jobs/' + job['id']).json()['status'] == 'queued'
     monkeypatch.setattr(client.app.state.service, 'history', lambda: [
@@ -112,7 +117,7 @@ def test_plan_resources_prepare_validate_save_and_job_routing(client, monkeypatc
 
 
 def test_history_excludes_reconnected_remote_children_in_old_and_new_summaries(client, monkeypatch):
-    parent = client.post('/api/jobs', json=client.graph).json()
+    parent = client.app.state.executions.seed_history(client.graph)
     execution = client.app.state.executions
     execution.jobs[parent['id']]['children'] = [
         {'id': 'worker-1', 'target': {'kind': 'ssh', 'profile_id': 'server-a'}},
@@ -130,10 +135,12 @@ def test_history_excludes_reconnected_remote_children_in_old_and_new_summaries(c
     expected = {parent['id'], 'ssh-server-b-worker-1', 'worker-1', 'standalone'}
     assert {entry['id'] for entry in client.get('/api/jobs').json()} == expected
     assert {entry['id'] for entry in client.get('/api/bootstrap').json()['history']} == expected
+    monkeypatch.setattr(client.app.state.service.remotes, 'history', lambda: deepcopy(summaries))
+    assert {entry['id'] for entry in client.app.state.application.jobs.list()} == expected
 
 
 def test_parent_sse_waits_for_active_states_and_preserves_final_logs(client):
-    job = client.post('/api/jobs', json=client.graph).json()
+    job = client.app.state.executions.seed_history(client.graph)
     execution = client.app.state.executions
     execution.events_path(job['id']).write_text(json.dumps({'event': 'final-note'}) + '\n', encoding='utf-8')
     execution.console_path(job['id']).write_text('final console evidence', encoding='utf-8')
@@ -151,8 +158,8 @@ def test_parent_sse_waits_for_active_states_and_preserves_final_logs(client):
 
 
 def test_reference_upload_keeps_raw_bytes_without_reader_inference(client):
-    content = b'chr1\t12345\nchr2\t23456\n'
-    result = client.post('/api/assets/reference', params={'filename': 'reference.chrom.sizes', 'base_dir': 'nested'},
+    content = b'west\t12345\neast\t23456\n'
+    result = client.post('/api/assets/reference', params={'filename': 'regions.tsv', 'base_dir': 'nested'},
                          content=content)
     assert result.status_code == 200, result.text
     body = result.json()

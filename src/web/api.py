@@ -37,7 +37,7 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
     if settings is None:
         from .profile import make_settings
         settings = make_settings(root)
-    from operon.application import Application
+    from operon.application import Application, child_job_ids
     application = Application(settings)
     service = application.service
     imports = AssetImports(service)
@@ -560,23 +560,7 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
     @app.get("/api/jobs")
     def history():
         parents = executions.history()
-        child_ids = set()
-        for parent in parents:
-            for child in parent.get('children', []):
-                if not isinstance(child, dict):
-                    continue
-                key = child.get('id') or child.get('job_id')
-                if not key:
-                    continue
-                location = child.get('target') or {}
-                profile = location.get('profile_id') if location.get('kind') == 'ssh' else None
-                if profile:
-                    # Older cached remote summaries omitted parent lineage and
-                    # wrap their server ID when reconnecting to the editor.
-                    prefix = f'ssh-{profile}-'
-                    child_ids.add(key if key.startswith(prefix) else prefix + key)
-                else:
-                    child_ids.add(key)
+        child_ids = child_job_ids(parents)
         local = [job for job in service.history()
                  if not job.get('execution_parent_id') and job['id'] not in child_ids]
         return sorted(local + parents, key=lambda job: job['created_at'], reverse=True)[:60]

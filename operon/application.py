@@ -367,6 +367,28 @@ class WorkflowService:
         return payload['graph']
 
 
+def child_job_ids(parents):
+    """Map host-local child identifiers into the Studio history namespace."""
+    child_ids = set()
+    for parent in parents:
+        for child in parent.get('children', []):
+            if not isinstance(child, dict):
+                continue
+            key = child.get('id') or child.get('job_id')
+            if not key:
+                continue
+            location = child.get('target') or {}
+            profile = location.get('profile_id') if location.get('kind') == 'ssh' else None
+            if profile:
+                # Older cached remote summaries omitted parent lineage and
+                # wrap their server ID when reconnecting to the editor.
+                prefix = f'ssh-{profile}-'
+                child_ids.add(key if key.startswith(prefix) else prefix + key)
+            else:
+                child_ids.add(key)
+    return child_ids
+
+
 class TaskService:
     def __init__(self, application):
         self.app = application
@@ -385,7 +407,7 @@ class TaskService:
 
     def list(self):
         parents = self.app.executions.history()
-        child_ids = {child.get('id') or child.get('job_id') for job in parents for child in job.get('children', [])}
+        child_ids = child_job_ids(parents)
         # Refresh using the existing worker lifecycle, then expose all records.
         # The desktop history's 60-row presentation limit is not an API limit.
         self.service.history()

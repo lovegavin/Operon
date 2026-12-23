@@ -1,46 +1,62 @@
-"""An unavailable server fails submission instead of leaving a queued job."""
+"""Listing historical jobs must not open connections or copy previous results."""
+
 from types import SimpleNamespace
 
 import pytest
 
-from operon.remote.client import RemoteError
+from operon.documents import CommandError
 from src.web.execution import ExecutionService
+from test_remote_self_connection import _manager, _profile
 
 
-class FakeRemotes:
-    def __init__(self, connected):
-        self.connected = dict(connected)
-        self.ensured = []
-
-    def status(self):
-        return [{'profile': {'id': key, 'name': key.upper()}, 'connected': value}
-                for key, value in self.connected.items()]
-
-    def ensure(self, key):
-        self.ensured.append(key)
-
-
-def plan(*keys):
-    return {'units': [{'target': {'kind': 'ssh', 'profile_id': key}} for key in keys]}
-
-
-def coordinator(remotes):
-    instance = object.__new__(ExecutionService)
-    instance.service = SimpleNamespace(remotes=remotes)
-    return instance
-
-
-def test_disconnected_remote_is_rejected_before_any_job_is_recorded():
-    remotes = FakeRemotes({'p1': False})
-    with pytest.raises(RemoteError) as info:
-        coordinator(remotes)._require_connected(plan('p1'))
-    assert info.value.code == 'remote_disconnected'
-    assert '未连接' in str(info.value)
-    assert remotes.ensured == ['p1']
+@pytest.mark.parametrize("connected", [True, False])
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_historical_launch_never_connects_or_transfers_files(tmp_path, connected, mode):
+    manager, holder = _manager(tmp_path, {"history": []})
+    key = manager.save(_profile())["id"]
+    if connected:
+        manager.connect(key, {})
+        holder["connection"].calls.clear()
+    manager.service.remotes = manager
+    history = ExecutionService(manager.service)
+    graph = SimpleNamespace(runtime={"execution": {"mode": mode, "kind": "ssh", "profile_id": key}})
+    with pytest.raises(CommandError) as rejected:
+        history.launch(graph)
+    assert rejected.value.code == "capsule_required"
+    assert not history.history() and not manager.history()
+    if connected:
+        assert not holder["connection"].calls
+    else:
+        assert not holder
+    assert not (manager.service.directory / "exchange").exists()
+    manager.close()
 
 
-def test_connected_remote_passes_and_local_plans_skip_the_check():
-    remotes = FakeRemotes({'p1': True})
-    coordinator(remotes)._require_connected(plan('p1'))
-    coordinator(remotes)._require_connected({'units': [{'target': {'kind': 'local'}}]})
-    assert remotes.ensured == []
+@pytest.mark.parametrize("status", ["queued", "running", "complete", "failed", "cancelled"])
+def test_history_and_status_do_not_start_a_sync(tmp_path, monkeypatch, status):
+    manager, _ = _manager(tmp_path, {"history": []})
+    profile = manager.save(_profile())["id"]
+    entry = {"id": "old", "name": "previous", "status": status, "created_at": "2026-01-01"}
+    key = manager.wrap_job(profile, dict(entry))["id"]
+    calls = []
+    folder = manager.service.directory / "results" / key
+    folder.mkdir(parents=True)
+    local = folder / "notes.txt"
+    local.write_bytes(b"local only")
+
+    def call(peer, method, params):
+        calls.append((peer, method, params))
+        return dict(entry)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unrequested remote copy")
+
+    monkeypatch.setattr(manager, "call", call)
+    monkeypatch.setattr(manager, "request_sync", forbidden, raising=False)
+    assert manager.history()[0]["status"] == status
+    assert not calls
+    assert manager.job(key)["status"] == status
+    assert calls == [(profile, "job", {"job_id": "old"})]
+    assert local.read_bytes() == b"local only"
+    assert not (manager.service.directory / "exchange").exists()
+    manager.close()

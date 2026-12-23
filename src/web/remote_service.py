@@ -1,12 +1,10 @@
 """Editor-side remote references and on-demand, bounded result transfers."""
 from copy import deepcopy
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import threading
 import time
 import uuid
@@ -100,8 +98,6 @@ class RemoteManager:
         self.installing = {}
         self.pools = {}
         self.lock = threading.RLock()
-        self.syncing, self._sync_lock = set(), threading.RLock()
-        self._resumed = False
         self._build = None
         self._build_stamp = None
 
@@ -1059,8 +1055,6 @@ class RemoteManager:
     def job(self, key):
         ref = self.reference(key)
         result = self.wrap_job(ref['profile_id'], self.call(ref['profile_id'], 'job', {'job_id': ref['job_id']}))
-        if str(result.get('status') or '') in self.TERMINAL_JOB_STATES:
-            self.request_sync(key)
         self.persist(); return result
 
     def fetch_output(self, profile, job_id, kind, **fields):
@@ -1138,7 +1132,7 @@ class RemoteManager:
         self.persist(); return result
 
     def history(self):
-        self.resume_syncs()
+        """Return stored summaries without starting a remote transfer."""
         values = []
         for item in self.state['jobs'].values():
             summary = dict(item.get('summary') or {})
@@ -1146,11 +1140,6 @@ class RemoteManager:
                 summary['sync'] = dict(item['sync'])
             values.append(summary)
         return values
-
-    TERMINAL_JOB_STATES = frozenset({'complete', 'failed', 'cancelled', 'interrupted', 'recovery_required'})
-
-    def results_dir(self, key):
-        return self.service.directory / 'results' / key
 
     def run_files(self, key):
         """List every file of one remote run directory (whole tree)."""
@@ -1160,97 +1149,3 @@ class RemoteManager:
     def run_file(self, key, relative):
         """Resolve one file inside a remote run directory for transfer."""
         return self._output(key, 'run', path=relative)
-
-    def request_sync(self, key, force=False, watch=False):
-        """Mirror a finished remote job's results into the local workspace."""
-        with self._sync_lock:
-            entry = self.state['jobs'].get(key)
-            if entry is None or key in self.syncing:
-                return
-            if (entry.get('sync') or {}).get('status') == 'done' and not force:
-                return
-            self.syncing.add(key)
-        threading.Thread(target=self._sync_worker, args=(key, force, watch), daemon=True,
-                         name='operon-result-sync').start()
-
-    def resume_syncs(self):
-        with self._sync_lock:
-            if self._resumed:
-                return
-            self._resumed = True
-            entries = [(key, dict(value)) for key, value in self.state['jobs'].items()]
-        for key, entry in entries:
-            status = str((entry.get('summary') or {}).get('status') or '')
-            if status and status not in self.TERMINAL_JOB_STATES:
-                self.request_sync(key, watch=True)
-            elif not entry.get('sync'):
-                self.request_sync(key)
-
-    def _sync_worker(self, key, force, watch):
-        try:
-            deadline = time.monotonic() + (6 * 3600 if watch else 0)
-            while True:
-                entry = self.state['jobs'].get(key)
-                if not entry:
-                    return
-                job = self.wrap_job(entry['profile_id'],
-                                    self.call(entry['profile_id'], 'job', {'job_id': entry['job_id']}))
-                status = str(job.get('status') or '')
-                if status in self.TERMINAL_JOB_STATES:
-                    break
-                if time.monotonic() > deadline:
-                    return
-                time.sleep(10)
-            listing = self.result_files(key)
-            files = listing.get('files') or []
-            root = self.results_dir(key)
-            remote_root = str((listing or {}).get('root') or '')
-            remote_workspace = str((self.state['jobs'].get(key, {}).get('remote') or {}).get('workspace') or '')
-            if remote_root and remote_workspace:
-                try:
-                    relative_root = PurePosixPath(remote_root).relative_to(PurePosixPath(remote_workspace))
-                    root = self.service.root.joinpath(*relative_root.parts)
-                except ValueError:
-                    pass
-            # One run directory is mirrored as a whole: stale local files are
-            # removed first, every remote file is transferred, and sizes are
-            # compared so the local tree can be trusted byte for byte.
-            if root.is_dir():
-                shutil.rmtree(root)
-            root.mkdir(parents=True, exist_ok=True)
-            downloaded = transferred = 0
-            manifest = []
-            for item in files:
-                relative = str(item.get('path') or '')
-                parts = PurePosixPath(relative).parts
-                if not parts or PurePosixPath(relative).is_absolute() or '..' in parts:
-                    continue
-                target = root.joinpath(*parts)
-                size = int(item.get('bytes') or 0)
-                source = self.result_file(key, relative)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, target)
-                if target.stat().st_size != size:
-                    raise RemoteError('同步校验失败：%s 字节数不一致。' % relative, code='sync_mismatch')
-                downloaded += 1
-                transferred += size
-                manifest.append({'path': relative, 'bytes': size})
-            records = self.directory / 'sync'
-            records.mkdir(parents=True, exist_ok=True)
-            (records / (key + '.json')).write_text(json.dumps({
-                'job': key, 'root': str(root), 'files': manifest, 'bytes': transferred,
-                'at': datetime.now(timezone.utc).isoformat(timespec='seconds')},
-                ensure_ascii=False, indent=2), encoding='utf-8')
-            self.state['jobs'][key]['sync'] = {
-                'status': 'done', 'files': len(manifest), 'downloaded': downloaded, 'bytes': transferred,
-                'dir': str(root), 'verified': True,
-                'at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
-        except Exception as error:  # noqa: BLE001 - a failed mirror must not hide the job
-            if key in self.state['jobs']:
-                self.state['jobs'][key]['sync'] = {
-                    'status': 'failed', 'error': str(error)[:500],
-                    'at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
-        finally:
-            with self._sync_lock:
-                self.syncing.discard(key)
-            self.persist()
