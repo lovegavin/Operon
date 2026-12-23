@@ -16,7 +16,7 @@ from .models import StrictModel, Graph
 from .storage import atomic_json
 from .service import read_json
 from .source_paths import remote_profile
-from operon.remote.client import SSHConnection, HostKeyRequired, RemoteError
+from operon.remote.client import SSHConnection, HostKeyRequired, RemoteError, check_method
 
 # A connect or install worker that never finishes would otherwise answer every
 # later attempt with 422; older attempts are treated as stale and replaced.
@@ -853,6 +853,7 @@ class RemoteManager:
         return self.call(key, 'environments_repair', {'name': name})
 
     def call(self, key, method, params=None):
+        check_method(method)
         profile = self.profile(key)
         for attempt in (0, 1):
             connection = self.connections.get(key)
@@ -1052,26 +1053,8 @@ class RemoteManager:
         return self.state['jobs'][key]
 
     def launch(self, graph):
-        key = remote_profile(graph)
-        graph = self.prepare(graph, require_connection=True)
-        payload = graph.model_dump(mode='json')
-        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-        pending_key = key+':'+digest
-        with self.lock:
-            request_id = self.state['pending'].setdefault(pending_key, uuid.uuid4().hex)
-            self.persist()
-        job = self.call(key, 'run', {'graph': payload, 'request_id': request_id})
-        with self.lock:
-            result = self.wrap_job(key, job)
-            self.state['pending'].pop(pending_key, None); self.persist()
-        # A submitted remote job mirrors its whole run directory back to the
-        # originating machine even when no client polls the job status: the
-        # worker waits for a terminal state and then copies the tree.
-        try:
-            self.request_sync(result['id'], watch=True)
-        except Exception:
-            pass
-        return result
+        from operon.documents import capsule_required
+        raise capsule_required()
 
     def job(self, key):
         ref = self.reference(key)

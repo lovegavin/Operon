@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 
+from . import RETIRED_SUBMISSIONS
 from .protocol import ANSI, Decoder, transmit
 
 # A remote call that keeps receiving frames is making progress; only the
@@ -22,6 +23,13 @@ class RemoteError(ValueError):
     def __init__(self, message, *, code='remote_error', node_id=None, details=None):
         super().__init__(message)
         self.code, self.node_id, self.details = code, node_id, details
+
+
+def check_method(method):
+    if method in RETIRED_SUBMISSIONS:
+        from operon.documents import capsule_required
+        error = capsule_required()
+        raise RemoteError(str(error), code=error.code)
 
 
 class HostKeyRequired(RemoteError):
@@ -206,6 +214,7 @@ class SSHConnection:
         raise TimeoutError('服务器响应超时；任务可能仍在服务器运行，重连后查看运行记录。')
 
     def call(self, method, params=None):
+        check_method(method)
         with self.lock:
             if not self.connected:
                 raise RemoteError('服务器未连接，请重新连接后查看任务。', code='remote_disconnected')
@@ -219,7 +228,6 @@ class SSHConnection:
                 # returning its first frame. Ordinary metadata RPC stays short.
                 response_timeout = (1800 if method == 'validate_environment' and (params or {}).get('repair') is True
                             else 300 if method in ('environments', 'environments_prepare', 'environments_log')
-                            else 1800 if method == 'run'
                             else 100)
                 deadline = min(hard_deadline, time.monotonic() + response_timeout)
                 progress = 0

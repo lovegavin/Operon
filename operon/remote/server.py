@@ -18,6 +18,7 @@ import time
 import traceback
 import uuid
 
+from . import RETIRED_SUBMISSIONS
 from .protocol import Decoder, transmit
 from operon.engine.control import ControlLoop, limits_from_environment
 from operon.documents import CommandError, capsule_required
@@ -711,23 +712,6 @@ class RemoteService:
             return None
         return getattr(runtime, 'journal', None)
 
-    def _recover_run(self, request_id, digest):
-        """Find durable job evidence for an interrupted submission."""
-        for index, item in enumerate(self.service.jobs_dir.glob('*/job.json')):
-            if index >= 10000:
-                break
-            try:
-                record = json.loads(item.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                continue
-            runtime = record.get('graph', {}).get('runtime', {})
-            if runtime.get('remote_request_id') != request_id:
-                continue
-            if runtime.get('remote_request_digest') != digest:
-                raise ValueError('Submission identity was already used with a different graph')
-            return self.service.details(record['id'])
-        return None
-
     def events(self, params):
         if self.service.pool_remote:
             return self.service.events(params.get('after', params.get('cursor', 0)),
@@ -816,12 +800,12 @@ class RemoteService:
                 self._active_requests -= 1
 
     def _dispatch(self, method, params):
+        if method in RETIRED_SUBMISSIONS:
+            raise capsule_required()
         if method != 'transport_release':
             self._purge_transport_leases()
         if method == 'canvas.capabilities':
             return {'prepare': False, 'results': True, 'resumable_transfer': True}
-        if method in ('canvas.prepare', 'canvas.execute', 'canvas.cancel'):
-            raise capsule_required()
         if method.startswith('canvas.'):
             service = self.application.canvas_plans
             if method == 'canvas.status':
@@ -858,17 +842,13 @@ class RemoteService:
                     if 'cluster.controller_fence.v1' in capabilities:
                         value['handshake']['engine_capabilities'].append('cluster.controller_fence.v1')
                         value['cluster_controller'] = capabilities['cluster.controller_fence.v1']
-                    if 'cluster.invocation.v1' in capabilities:
-                        value['handshake']['engine_capabilities'].append('cluster.invocation.v1')
-                    if 'cluster.same_host_artifacts.v1' in capabilities:
-                        value['handshake']['engine_capabilities'].append('cluster.same_host_artifacts.v1')
                 except Exception:
                     # Optional cluster capability never turns unavailable pool
                     # discovery into an assertion that fenced control is ready.
                     pass
             return value
-        if method in ('cluster.submit', 'cluster.lookup', 'cluster.status', 'cluster.cancel',
-                      'cluster.plan.submit', 'cluster.plan.lookup', 'cluster.plan.status', 'cluster.plan.cancel'):
+        if method in ('cluster.lookup', 'cluster.status', 'cluster.cancel',
+                      'cluster.plan.lookup', 'cluster.plan.status', 'cluster.plan.cancel'):
             # This daemon is reached through the SSH-authenticated OS account and
             # its 0600 local socket. Forward only to its existing registered pool.
             if not getattr(self.service, 'pool_remote', False):
@@ -1113,79 +1093,8 @@ class RemoteService:
                     'source': {'reader': reader['id'], 'path': str(path), 'dims': settings.get('dims', ['sample', 'feature']),
                                'labels': settings.get('labels', {'sample': 'auto', 'feature': 'builtin'}),
                                'args': reader.get('runtime_defaults', {})}}
-        if method in ('validate', 'prepare', 'export', 'run'):
+        if method in ('validate', 'prepare', 'export'):
             graph = Graph.model_validate(params['graph'])
-            if method == 'run':
-                request_id = params['request_id']
-                digest = hashlib.sha256(json.dumps(params['graph'], sort_keys=True).encode()).hexdigest()
-                if not isinstance(request_id, str) or not __import__('re').fullmatch('[a-f0-9-]{32,36}', request_id):
-                    raise ValueError('Invalid submission identity')
-                # Reconnect/retry must return the original job, even if the SSH
-                # response vanished after the process was spawned.
-                recovered = self._recover_run(request_id, digest)
-                if recovered is not None:
-                    return recovered
-                graph.runtime['remote_request_id'] = request_id
-                graph.runtime['remote_request_digest'] = digest
-                from operon.readiness import required_ids, required_scripts, inspect_declared_environment
-                checked = inspect_declared_environment(service, required_ids(graph, self.graph_catalog(graph)),
-                                                       graph=graph, scripts=required_scripts(graph))
-                missing = [key for key, item in {**checked['entries'], **checked['scripts']}.items()
-                           if item.get('status') != 'passed']
-                if missing:
-                    raise ValueError('Execution dependencies are not ready: ' + ', '.join(missing))
-                if getattr(service, 'pool_remote', False):
-                    # The pool owns the durable claim. Forward the original key,
-                    # including after a lost SSH response; never scan then launch
-                    # with a new identity in a different allocator.
-                    return service.launch(graph, request_id=request_id)
-                journal = self._journal()
-                if journal is None:
-                    from .client import RemoteError
-                    raise RemoteError('The submission journal is unavailable; no job was started.',
-                                      code='engine_unavailable')
-                try:
-                    claim = journal.claim(request_id, digest, operation='run',
-                                          receipt={'request_id': request_id})
-                except Exception as exc:
-                    if getattr(exc, 'code', None) == 'idempotency_conflict':
-                        raise ValueError('Submission identity was already used with a different graph') from exc
-                    from .client import RemoteError
-                    from operon.engine.contracts import CommitOutcomeUnknown
-                    if isinstance(exc, CommitOutcomeUnknown):
-                        recovered = self._recover_run(request_id, digest)
-                        if recovered is not None:
-                            return recovered
-                        raise RemoteError('Submission acknowledgement was lost; retry the same request identity.',
-                                          code='submission_uncertain') from exc
-                    raise RemoteError('The submission journal is unavailable; no job was started.',
-                                      code='engine_unavailable') from exc
-                if not claim.created:
-                    record = claim.record
-                    if record.get('run_id'):
-                        return service.details(record['run_id'])
-                    if record['state'] in ('claimed', 'launching'):
-                        record = journal.wait(request_id, timeout=120) or record
-                        if record.get('run_id'):
-                            return service.details(record['run_id'])
-                    recovered = self._recover_run(request_id, digest)
-                    if recovered is not None:
-                        journal.bind(request_id, recovered['id'])
-                        return recovered
-                    raise CommandError('submission_uncertain',
-                                       'Submission was interrupted; inspect jobs before retrying', 409,
-                                       {'request_id': request_id})
-                try:
-                    result = service.launch(graph)
-                except Exception as exc:
-                    recovered = self._recover_run(request_id, digest)
-                    if recovered is not None:
-                        journal.bind(request_id, recovered['id'])
-                        return recovered
-                    journal.fail(request_id, str(exc))
-                    raise
-                journal.bind(request_id, result['id'])
-                return result
             catalog = self.graph_catalog(graph)
             if method == 'prepare':
                 return prepare_interface(freeze_graph(service.plugins.pin(graph), catalog, service.root), catalog,

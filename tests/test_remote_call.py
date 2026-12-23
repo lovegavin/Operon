@@ -39,6 +39,26 @@ def profile(instance, auth='key'):
                           'workspace': '/work', 'mode': 'exec', 'menu_choice': ''})['id']
 
 
+def test_retired_submissions_do_not_reconnect_or_change_pending_requests(tmp_path):
+    from operon.documents import CommandError
+
+    instance = manager(tmp_path)
+    key = profile(instance)
+    instance.state['pending']['historical'] = 'old-request'
+    instance.persist()
+    before = instance.path.read_bytes()
+    instance.connect = lambda *a, **k: pytest.fail("Unexpected reconnect")
+    for method in ('run', 'cluster.submit', 'cluster.plan.submit', 'canvas.prepare', 'canvas.execute'):
+        with pytest.raises(RemoteError) as error:
+            instance.call(key, method, {})
+        assert error.value.code == 'capsule_required'
+    with pytest.raises(CommandError) as retired:
+        instance.launch(None)
+    assert retired.value.status == 410 and retired.value.code == 'capsule_required'
+    assert instance.state['pending'] == {'historical': 'old-request'}
+    assert not Connection.instances and instance.path.read_bytes() == before
+
+
 def test_a_missing_connection_is_restored_before_the_call(tmp_path):
     instance = manager(tmp_path)
     key = profile(instance)
