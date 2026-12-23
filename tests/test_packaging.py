@@ -1,9 +1,4 @@
-"""C1.12: deterministic release archives carry identity, protocols and files.
-
-The archive is the only unit the installer accepts (model section 10.1), so a
-build is reproducible byte for byte and the manifest describes exactly what the
-archive contains.
-"""
+"""Application releases carry the fixed interpreter from docs/protocol/capsule-run.md."""
 
 from __future__ import annotations
 
@@ -16,8 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import protocols
-from scripts import package_release
+from scripts import install_server, package_release
 
 
 def _snapshot_source(temporary) -> Path:
@@ -72,8 +66,9 @@ def test_manifest_describes_the_payload(built):
     assert document["entry"] == "scripts/host_entry.py"
     assert version == "1.0.0"
     assert "BUILD = 1" in build_module
-    assert document["protocols"] == list(protocols.PROTOCOL_IDS)
-    assert len(document["protocols"]) >= 18
+    assert set(document) == {"product", "version", "schema", "build", "data_schema", "built_at", "entry", "files"}
+    assert "operon/capsules/interpreter.py" in names
+    assert "operon/capsules/frozen.py" in names
     assert [entry["path"] for entry in document["files"]] == sorted(
         entry["path"] for entry in document["files"]
     )
@@ -115,6 +110,37 @@ def test_check_release_accepts_fresh_archive_and_rejects_tampering(built, tmp_pa
             out.writestr(name, content)
     with pytest.raises(SystemExit):
         package_release.check_release(tampered)
+
+
+@pytest.mark.parametrize("change", ["protocols", "protocol_version", "slot", "interpreter", "absent",
+                                    "duplicate", "undeclared", "member", "build"])
+def test_check_and_install_refuse_an_invalid_application_before_writing(built, tmp_path, change):
+    with _read_zip(built[0]["path"]) as source:
+        document = json.loads(source.read("release.json"))
+    if change in {"protocols", "protocol_version", "slot", "interpreter"}:
+        document[change] = 1
+    elif change == "build":
+        document["build"] = True
+    elif change == "absent":
+        document["files"] = [item for item in document["files"] if item["path"] != "operon/capsules/interpreter.py"]
+    elif change == "duplicate":
+        document["files"].append(document["files"][0])
+    elif change == "member":
+        document["files"][0]["slot"] = "old"
+    target = tmp_path / "bad.zip"
+    with _read_zip(built[0]["path"]) as source, zipfile.ZipFile(target, "w") as dest:
+        dest.writestr("release.json", json.dumps(document))
+        for item in {entry["path"] for entry in document["files"]}:
+            dest.writestr(item, source.read(item))
+        if change == "undeclared":
+            dest.writestr("extra", b"unexpected")
+    with pytest.raises(SystemExit):
+        package_release.check_release(target)
+    directory = tmp_path / "install"
+    with pytest.raises(install_server.InstallerError) as caught:
+        install_server.install(target, directory)
+    assert caught.value.code == "package_invalid"
+    assert not directory.exists()
 
 
 def test_build_writes_stable_version_files(tmp_path):

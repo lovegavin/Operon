@@ -1,13 +1,4 @@
-"""Build the deterministic Operon 1.0.0 release archive.
-
-The archive is the only supported install input (``install --source ZIP``):
-it carries the application package, the operator library source, the host
-entry point, the installer itself and ``release.json`` (schema ``release/1``).
-
-Build output is byte-for-byte reproducible for the same source tree and build
-integer: entries are sorted, timestamps are fixed and ``built_at`` comes from
-``SOURCE_DATE_EPOCH`` (default epoch zero) instead of the wall clock.
-"""
+"""Build a deterministic application archive. Operator libraries install separately."""
 
 from __future__ import annotations
 
@@ -121,8 +112,7 @@ def payload_entries(source: Path, build: int) -> list[tuple[str, bytes]]:
         if not any(entry[0] == arcname for entry in entries):
             entries.append((arcname, path.read_bytes()))
 
-    # The operator library is a separately installed product in 1.0.0; the
-    # application release never carries it (AGENTS.md, model section 6).
+    # Operator libraries are installed separately per docs/protocol/operator-library.md.
     for package in ("operon_sdk", "src"):
         base = source / package
         for path in _walk(base, allow_any=True):
@@ -147,23 +137,12 @@ def payload_entries(source: Path, build: int) -> list[tuple[str, bytes]]:
     return entries
 
 
-def _protocol_ids() -> list[str]:
-    sys.path.insert(0, str(repo_root()))
-    try:
-        from operon.protocols import PROTOCOL_IDS
-
-        return list(PROTOCOL_IDS)
-    finally:
-        sys.path.pop(0)
-
-
 def manifest(source: Path, build: int, entries: list[tuple[str, bytes]]) -> dict:
     return {
         "schema": RELEASE_SCHEMA,
         "product": "operon",
         "version": PRODUCT,
         "build": int(build),
-        "protocols": _protocol_ids(),
         "data_schema": DATA_SCHEMA,
         "built_at": built_at(),
         "entry": "scripts/host_entry.py",
@@ -225,37 +204,15 @@ def check_release(path: Path, source: Path | None = None) -> dict:
     archive = Path(path)
     if not archive.is_file():
         raise FileNotFoundError(str(archive))
-    errors: list[str] = []
-    with zipfile.ZipFile(archive) as handle:
-        try:
-            document = json.loads(handle.read("release.json").decode("utf-8"))
-        except (KeyError, ValueError) as error:
-            raise SystemExit("release.json is missing or invalid: %s" % error) from error
-        if document.get("schema") != RELEASE_SCHEMA:
-            errors.append("release.json schema is %r" % document.get("schema"))
-        if document.get("product") != "operon" or document.get("version") != PRODUCT:
-            errors.append(
-                "release.json declares product/version %r/%r, expected operon/%s"
-                % (document.get("product"), document.get("version"), PRODUCT)
-            )
-        declared = {}
-        for item in document.get("files", []):
-            name = str(item.get("path"))
-            declared[name] = str(item.get("sha256"))
-        names = set(handle.namelist())
-        for name, digest in declared.items():
-            if name not in names:
-                errors.append("missing member: %s" % name)
-                continue
-            if sha256_bytes(handle.read(name)) != digest:
-                errors.append("digest mismatch: %s" % name)
-        undeclared = names - set(declared) - {"release.json"}
-        for name in sorted(undeclared):
-            errors.append("undeclared member: %s" % name)
-    if errors:
-        raise SystemExit("release archive is corrupt: " + "; ".join(errors[:5]))
+    from scripts import install_server
+
+    try:
+        document = install_server.read_manifest(archive)
+        install_server.verify_archive(archive, document)
+    except install_server.InstallerError as error:
+        raise SystemExit("release archive is corrupt: %s" % error) from None
     return {"path": str(archive), "sha256": sha256_file(archive),
-            "build": int(document["build"]), "files": len(declared)}
+            "build": int(document["build"]), "files": len(document["files"])}
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="package_release.py")

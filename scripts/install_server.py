@@ -5,7 +5,7 @@ archive into ``<install>/releases/<build>/``, writes ``current.json``, prepares
 ``<data>`` (``data/1``), mints a one-time bootstrap token and creates the
 launcher shims in ``<install>/bin``.
 
-Layout (see ``docs/design/OPERON-MODEL-1.0.0.md`` §2.1 and §10)::
+Layout::
 
     <install>/releases/<build>/...      immutable application tree
     <install>/current.json              {"schema":"installation/1","build":N,...}
@@ -111,56 +111,67 @@ def _read_json(path: Path):
 # -- archives ---------------------------------------------------------------
 
 
+def _unique_fields(pairs):
+    doc = dict(pairs)
+    if len(doc) != len(pairs):
+        raise ValueError("duplicate release field")
+    return doc
+
+
 def read_manifest(archive: Path) -> dict:
-    """Read and validate ``release.json`` from a release archive."""
+    """Verify application identity independently of any execution parameters."""
     archive = Path(archive)
     if not archive.is_file():
         raise InstallerError("package_missing", "release archive not found: %s" % archive, EXIT_USAGE)
     try:
         with zipfile.ZipFile(archive) as handle:
-            document = json.loads(handle.read("release.json").decode("utf-8"))
-    except (KeyError, ValueError, zipfile.BadZipFile) as error:
-        raise InstallerError("package_invalid", "release archive has no valid release.json: %s" % error) from error
-    if document.get("schema") != RELEASE_SCHEMA:
-        raise InstallerError("package_invalid", "release.json schema is not %s" % RELEASE_SCHEMA)
-    if document.get("product") != "operon" or document.get("version") != PRODUCT:
-        raise InstallerError("package_invalid", "release archive is not an Operon %s package" % PRODUCT)
-    try:
-        document["build"] = int(document["build"])
-    except (KeyError, TypeError, ValueError) as error:
-        raise InstallerError("package_invalid", "release.json has no integer build") from error
-    if not isinstance(document.get("files"), list):
-        raise InstallerError("package_invalid", "release.json has no file list")
+            document = json.loads(handle.read("release.json").decode("utf-8"), object_pairs_hook=_unique_fields)
+    except (KeyError, ValueError, RecursionError, zipfile.BadZipFile) as error:
+        raise InstallerError("package_invalid", "release archive has no valid release.json") from error
+    fields = {"schema", "product", "version", "build", "data_schema", "entry", "built_at", "files"}
+    if (not isinstance(document, dict) or document.keys() != fields
+            or document["schema"] != RELEASE_SCHEMA or document["data_schema"] != DATA_SCHEMA
+            or document["product"] != "operon" or document["version"] != PRODUCT
+            or type(document["build"]) is not int or document["build"] < 0
+            or document["entry"] != "scripts/host_entry.py" or not isinstance(document["built_at"], str)
+            or not isinstance(document["files"], list)):
+        raise InstallerError("package_invalid", "unexpected release manifest or product identity")
     return document
 
 
 def _safe_member(name: str) -> PurePosixPath:
-    pure = PurePosixPath(name)
-    if pure.is_absolute() or any(part in _SKIP_NAMES for part in pure.parts):
-        raise InstallerError("package_invalid", "refusing unsafe archive member: %r" % name)
-    if "\\" in name or ":" in name:
-        raise InstallerError("package_invalid", "refusing unsafe archive member: %r" % name)
-    return pure
+    if (not isinstance(name, str) or name.startswith("/") or "\\" in name or ":" in name
+            or any(part in _SKIP_NAMES or part.endswith((" ", ".")) for part in name.split("/"))):
+        raise InstallerError("package_invalid", "invalid archive member name")
+    return PurePosixPath(name)
 
 
 def verify_archive(archive: Path, manifest: dict) -> None:
-    """Verify every declared member exists with the recorded SHA-256."""
+    """Require the same application files and digests at release check and install."""
     declared = {}
     for item in manifest["files"]:
-        if not isinstance(item, dict) or "path" not in item or "sha256" not in item:
+        if (not isinstance(item, dict) or item.keys() != {"path", "sha256", "mode"}
+                or item["mode"] not in ("0644", "0755") or not isinstance(item["sha256"], str)
+                or not re.fullmatch("[0-9a-f]{64}", item["sha256"])):
             raise InstallerError("package_invalid", "release.json file entry is malformed")
-        _safe_member(str(item["path"]))
-        declared[str(item["path"])] = str(item["sha256"])
-    with zipfile.ZipFile(archive) as handle:
-        names = set(handle.namelist())
-        for name, digest in declared.items():
-            if name not in names:
-                raise InstallerError("package_invalid", "archive member missing: %s" % name)
-            actual = hashlib.sha256(handle.read(name)).hexdigest()
-            if actual != digest:
-                raise InstallerError(
-                    "package_invalid", "archive member digest mismatch: %s (%s != %s)" % (name, actual, digest)
-                )
+        name = _safe_member(item["path"]).as_posix()
+        if name in declared or name == "release.json":
+            raise InstallerError("package_invalid", "duplicate release member")
+        declared[name] = item["sha256"]
+    required = {manifest["entry"], "operon/capsules/interpreter.py", "operon/capsules/frozen.py",
+                "operon/backup_files.py", "scripts/install_server.py"}
+    if not required <= declared.keys():
+        raise InstallerError("package_invalid", "missing application components")
+    try:
+        with zipfile.ZipFile(archive) as handle:
+            names = handle.namelist()
+            if set(names) != declared.keys() | {"release.json"} or len(set(names)) != len(names):
+                raise InstallerError("package_invalid", "release members differ from the manifest")
+            for name, digest in declared.items():
+                if hashlib.sha256(handle.read(name)).hexdigest() != digest:
+                    raise InstallerError("package_invalid", "archive member digest mismatch: %s" % name)
+    except (KeyError, zipfile.BadZipFile) as error:
+        raise InstallerError("package_invalid", "invalid release archive") from error
 
 
 def extract_release(archive: Path, manifest: dict, destination: Path) -> None:
