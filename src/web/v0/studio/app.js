@@ -3939,7 +3939,7 @@ Object.assign(I18N_ZH, {
   "Graph preview": "预览图内容", "2 · Save and build": "2 · 保存与打包", "Saved revisions": "已保存的图修订",
   "Open graph": "打开图", "Current revision": "当前修订", "Build with this CSV": "用当前 CSV 打包",
   "3 · Run or look up results": "3 · 运行或查询结果", "Capsule ID": "胶囊号", "Run ID": "运行号",
-  "Run locally": "在本根运行", "Look up result": "查询结果", "Group statistics": "分组统计",
+  "Preview transfer": "预览外发内容", "Run locally": "在本根运行", "Look up result": "查询结果", "Group statistics": "分组统计",
   "Download table (JSON)": "下载表格（JSON）", "Group label": "组名", "Count": "有效值个数", "Sum": "合计",
   "Mean": "均值", "Group means": "各组均值", "Download SVG": "下载 SVG",
   "Summary report": "汇总报告", "Download report": "下载报告"
@@ -4177,9 +4177,31 @@ async function uninstallLibrary(name, version) {
 const analysisPage = (() => {
   const field = name => $(`#analysis-${name}`);
   const value = name => field(name).value.trim();
-  let example, graph, revision, capsules, notice, busy;
+  let example, graph, revision, capsules, notice, busy, preview;
+
+  function renderPreview() {
+    const scope = field("scope");
+    scope.hidden = !preview;
+    scope.textContent = "";
+    if (!preview) return;
+    const inputs = preview.inputs.map(item => `${item.id}: ${item.bytes} B`).join(", ");
+    const operators = preview.operators.map(op => `${op.name} @ ${op.version}`).join(", ");
+    scope.textContent = [
+      L("仅在本根核验，未发送。未选择目标，费用未知。",
+        "Verified here only. Nothing sent. No destination selected; cost unknown."),
+      L(`冻结计划：${preview.plan_bytes} 字节（不含传输开销）`,
+        `Frozen plan: ${preview.plan_bytes} bytes before transport overhead`),
+      L(`全部原始输入：${preview.input_bytes} 字节`, `All raw inputs: ${preview.input_bytes} bytes`), inputs,
+      L("包括图、参数、文件清单及以下算子的源码与元数据：",
+        "Includes graph, parameters, manifest and source and metadata for:"), operators,
+      L("不含运行结果、资产文件、运行环境或解释器。",
+        "Excludes results, asset files, environments and interpreter."),
+      L("冻结修订：", "Frozen revision: ") + preview.revision,
+    ].join("\n");
+  }
 
   function renderStatus() {
+    renderPreview();
     field("chart").alt = L("各组均值", "Group means");
     field("status").textContent = notice ? L(...notice) : "";
   }
@@ -4192,7 +4214,7 @@ const analysisPage = (() => {
     field("save").disabled = !graph || !group || !measure || group === measure;
     field("quick").disabled = !example || field("save").disabled || !value("csv");
     field("build").disabled = !revision || !value("csv");
-    field("run").disabled = !value("capsule");
+    field("preview").disabled = field("run").disabled = !value("capsule");
     field("lookup").disabled = !value("capsule") || !value("run-id");
     field("revision").textContent = revision || "—";
     field("graph").textContent = graph ? pretty(graph) : "";
@@ -4211,7 +4233,7 @@ const analysisPage = (() => {
   }
 
   function reset() {
-    example = graph = notice = null;
+    example = graph = notice = preview = null;
     revision = "";
     capsules = [];
     busy = false;
@@ -4222,6 +4244,7 @@ const analysisPage = (() => {
   }
 
   function selectCapsule(id) {
+    preview = null;
     clearResult();
     field("capsule").value = id;
     field("run-id").value = "";
@@ -4332,6 +4355,7 @@ const analysisPage = (() => {
     if (busy || !state.token) return;
     const epoch = state.sessionEpoch;
     busy = true;
+    if (action === "preview") preview = null;
     notice = ["处理中…", "Working…"];
     update();
     const capsule = value("capsule"), run = value("run-id");
@@ -4363,6 +4387,15 @@ const analysisPage = (() => {
         if (data.revision !== revision || !data.capsule_id) throw new Error("Invalid capsule revision");
         selectCapsule(data.capsule_id);
         notice = ["已打包，尚未运行。", "Capsule built. No run started."];
+      } else if (action === "preview") {
+        const data = await request("preview", {capsule});
+        if (epoch !== state.sessionEpoch || capsule !== value("capsule")) return;
+        if (data.capsule_id !== capsule || data.sent !== false || data.target !== null || data.cost !== null ||
+            !Array.isArray(data.inputs) || !Array.isArray(data.operators)) {
+          throw new Error(L("预览与所选计划不匹配。", "Preview does not match the selected plan."));
+        }
+        preview = data;
+        notice = null;
       } else if (action === "run" || action === "result") {
         clearResult();
         if (action === "run") field("run-id").value = "";
@@ -4410,7 +4443,7 @@ const analysisPage = (() => {
     field("example").onclick = useExample;
     field("saved").onchange = update;
     for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
-      quick: "group", build: "build", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
+      quick: "group", build: "build", preview: "preview", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
     for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
       field(name).oninput = () => {
         notice = null;

@@ -24,6 +24,38 @@ def sample(tmp_path_factory):
     return plan, record
 
 
+def test_preview_reads_only_verified_plan_and_redacts_contents(tmp_path, monkeypatch):
+    workspace = analysis.Workspace(tmp_path, {"username": "reader", "created_at": "fixture"})
+    graph = analysis.discover()["example"]["graph"]
+    graph["name"] = "Private name"
+    graph["nodes"][0]["params"]["value"] = "Private column"
+    csv = "group,Private column\r\n保密,1\r\n"
+    revision = workspace.save(json.dumps(graph))["revision"]
+    capsule = workspace.build(revision, json.dumps({"csv": csv}))["capsule_id"]
+    path = workspace.capsules / capsule / "plan.json"
+    before = path.read_bytes()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("preview must not publish, assemble, execute or query a library")
+
+    monkeypatch.setattr(analysis, "_create", forbidden)
+    monkeypatch.setattr(analysis, "_catalog", forbidden)
+    monkeypatch.setattr(interpreter, "_prepare", forbidden)
+    monkeypatch.setattr(interpreter, "execute", forbidden)
+    preview = workspace.preview(capsule)
+    assert preview["plan_bytes"] == len(before)
+    assert preview["inputs"] == [{"id": "csv", "bytes": len(csv.encode())}]
+    assert preview["operators"] == sorted([node["operator"] for node in graph["nodes"]], key=lambda op: op["name"])
+    assert not any(word in str(preview) for word in ("Private", "保密", "data.csv", "def run(", str(tmp_path)))
+    assert path.read_bytes() == before and list(path.parent.iterdir()) == [path]
+    plan = json.loads(before)
+    plan["files"]["graph.json"] += "Private"
+    path.write_bytes(analysis._encode(plan))
+    with pytest.raises(analysis.AnalysisError) as error:
+        workspace.preview(capsule)
+    assert error.value.code == "invalid_plan" and "Private" not in str(error.value)
+
+
 def test_check_stored_success_without_replay_or_library(sample, monkeypatch):
     (graph, _, operators), record = sample
     before = deepcopy(sample)

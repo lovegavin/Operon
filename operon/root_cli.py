@@ -497,6 +497,7 @@ COMMAND_TREE = """Operon root commands:
   analysis save --graph JSON
   analysis show --revision REVISION
   analysis build --revision REVISION --inputs JSON
+  analysis preview --capsule ID
   analysis run --capsule ID
   analysis result --capsule ID --run ID
   analysis export --capsule ID --run ID
@@ -1101,6 +1102,7 @@ _ANALYSIS_ARGS = {
     "save": ("graph",),
     "show": ("revision",),
     "build": ("revision", "inputs"),
+    "preview": ("capsule",),
     "run": ("capsule",),
     "result": ("capsule", "run"),
     "export": ("capsule", "run"),

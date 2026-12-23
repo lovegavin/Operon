@@ -145,9 +145,11 @@
           <label>Run ID<input id="analysis-run-id" list="analysis-runs" autocomplete="off" spellcheck="false"></label>
           <datalist id="analysis-runs" data-no-i18n></datalist>
           <div class="row">
+            <button id="analysis-preview" type="button" class="ghost" disabled>Preview transfer</button>
             <button id="analysis-run" type="button">Run locally</button>
             <button id="analysis-lookup" type="button" class="ghost">Look up result</button>
           </div>
+          <pre id="analysis-scope" role="status" data-no-i18n hidden></pre>
         </section>
       </fieldset>
       <p id="analysis-status" role="status" data-no-i18n></p>

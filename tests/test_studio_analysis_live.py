@@ -260,6 +260,7 @@ async function exercise() {
     doc.querySelector('#profile-menu-toggle').click();
     doc.querySelector('#logout').click();
     await wait('logout', () => !doc.querySelector('#login-view').hidden);
+    check(field('scope').hidden && !field('scope').textContent, 'logout preview cleanup');
     check(!field('csv').value && !field('report').textContent && field('result').hidden &&
           !field('download-chart').hasAttribute('href') && !options('saved').length, 'logout cleanup');
   }
@@ -346,6 +347,11 @@ async function exercise() {
     }
     await click('build');
     const bad = field('capsule').value;
+    await click('preview');
+    const scope = field('scope').textContent;
+    check(!field('scope').hidden && scope.includes(edited) && scope.includes('table.group') &&
+          scope.includes('csv: ' + new TextEncoder().encode(csv).length + ' B') &&
+          !scope.includes('华东') && !field('run-id').value && !options('runs').length, 'local preview');
     await click('run');
     const failed = field('run-id').value;
     const invalidNumber = () => /CSV line 4: expected a number.*实收/.test(field('status').textContent);
@@ -353,6 +359,7 @@ async function exercise() {
           !field('download-groups').hasAttribute('href'), 'failed run');
     input('csv', csv.replace('错误','8'));
     check(field('run').disabled && !field('run-id').value, 'corrected input');
+    check(field('preview').disabled && field('scope').hidden && !field('scope').textContent, 'invalidate preview');
     await click('build');
     const capsule = field('capsule').value;
     check(capsule && capsule !== bad && field('revision').textContent === edited, 'rebuilt capsule');
@@ -360,11 +367,15 @@ async function exercise() {
     const original = await result();
     check(original.run && original.run !== failed, 'new success');
     for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+    await click('preview');
+    check(!field('scope').hidden && !field('result').hidden && field('run-id').value === original.run, 'preview after run');
     await observe({downloading:true});
     await logout();
     await login('Bob');
     check(!options('saved').length && !options('capsules').length && !field('csv').value.includes('华东'), 'Bob history');
     input('capsule', capsule); input('run-id', original.run);
+    await click('preview');
+    check(field('scope').hidden && /No such analysis record/.test(field('status').textContent), 'Bob preview');
     await click('lookup');
     check(field('result').hidden && !field('report').textContent &&
           /No such analysis record/.test(field('status').textContent), 'Bob lookup');

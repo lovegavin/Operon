@@ -286,6 +286,25 @@ class Workspace:
         except (ValueError, RecursionError) as exc:
             raise AnalysisError('invalid_plan', str(exc)) from exc
 
+    def preview(self, capsule):
+        """Describe the verified plan, not transport overhead or an authorization."""
+        try:
+            plan, (graph, raw, operators) = self._plan(capsule)
+        except AnalysisError as exc:
+            if exc.code != 'invalid_plan':
+                raise
+            # Validation errors can quote untrusted graph fields.
+            raise AnalysisError('invalid_plan', 'Cannot verify the frozen plan') from exc
+        inputs = [{'id': key, 'bytes': len(text.encode('utf-8'))} for key, text in sorted(raw.items())]
+        return {
+            'capsule_id': capsule, 'revision': _digest(graph), 'plan_bytes': len(_encode(plan)),
+            'inputs': inputs, 'input_bytes': sum(item['bytes'] for item in inputs),
+            'operators': [{'name': name, 'version': version} for name, version in sorted(operators)],
+            'includes': ['graph', 'raw_inputs', 'operator_source', 'operator_metadata', 'manifest'],
+            'excludes': ['run_results', 'asset_contents', 'environments', 'interpreter'],
+            'sent': False, 'target': None, 'cost': None,
+        }
+
     def run(self, capsule):
         graph, raw, operators = self._verified(capsule)
         run = 'run_' + uuid.uuid4().hex

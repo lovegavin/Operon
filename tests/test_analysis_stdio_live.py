@@ -89,7 +89,7 @@ async def stdio(base, key):
         async with ClientSession(*streams) as session:
             await session.initialize()
             tools = {tool.name for tool in (await session.list_tools()).tools}
-            assert {'analysis__' + verb for verb in 'discover group save show build run list result'.split()} <= tools
+            assert {'analysis__' + verb for verb in 'discover group save show build preview run list result'.split()} <= tools
             assert all(name.startswith('analysis__') for name in tools)
 
             async def call(verb, **args):
@@ -115,6 +115,12 @@ def test_stdio_reconnect_revision_handoff_and_live_revocation(live_root):
             first = income['revision']
             built = await call('build', revision=first, inputs=INPUTS)
             capsule = built['capsule_id']
+            preview = await call('preview', capsule=capsule)
+            assert preview == cli('preview', capsule=capsule) == api('preview', capsule=capsule)
+            assert preview['revision'] == first and preview['capsule_id'] == capsule
+            assert preview['input_bytes'] == len(CSV.encode('utf-8')) < preview['plan_bytes']
+            assert preview['cost'] is preview['target'] is None and preview['sent'] is False
+            assert (await call('list'))['capsules'][0]['runs'] == []
             run = await call('run', capsule=capsule)
             assert run['status'] == 'succeeded' and run['revision'] == first
             assert run['capsule_id'] == capsule

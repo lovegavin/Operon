@@ -130,10 +130,10 @@ def test_catalog_admin_full_and_agent_role_visibility(env):
     spec = command_catalog.load_catalog()
     expected = {c.id for c in spec.commands if role_allows({"role": "agent", "status": "active"}, c.roles)}
     assert {command["id"] for command in limited.json()["commands"]} == expected
-    assert len(expected) == 57
+    assert len(expected) == 58
     grants = {"account.grant-compute", "account.revoke-compute"}
     assert grants <= ids and not grants & expected
-    assert {"analysis.group", "analysis.export"} <= expected
+    assert {"analysis.group", "analysis.preview", "analysis.export"} <= expected
     assert "graph.save" in expected and "account.create" not in expected
 
 

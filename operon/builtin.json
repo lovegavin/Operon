@@ -127,6 +127,28 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.preview",
+      "kind": "query",
+      "description": "Verify locally and preview what delegation would send, including all raw inputs. Returns logical input IDs, UTF-8 sizes, operator identities and canonical plan bytes, not contents. No peer contact, approval, transfer or run. Target and cost are unknown, not free.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.run",
       "kind": "invoke",
       "description": "Run one frozen analysis locally. Each call appends a new run; use result to retrieve an existing one. Returns steps, outputs, digests and run_id.",
