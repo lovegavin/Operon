@@ -96,7 +96,10 @@ async function verifyAnalysis() {
   fieldA('build').click(); await settled();
   check(last('build').revision === revision && JSON.parse(last('build').inputs).csv === records.csv && !last('run'), 'build');
   fieldA('run').click(); fieldA('run').click(); await settled();
-  check(calls.filter(c => c.action === 'run').length === 1 && JSON.stringify(last('run')) === JSON.stringify({capsule}), 'local only');
+  const request_id = last('run')?.request_id;
+  check(calls.filter(c => c.action === 'run').length === 1 && typeof request_id === 'string' &&
+        /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(request_id) &&
+        JSON.stringify(last('run')) === JSON.stringify({capsule,request_id}), 'local only');
   check(!fieldA('result').hidden && fieldA('run-id').value === run, 'run: '+fieldA('status').textContent);
   check(fieldA('rows').rows[1].cells[3].textContent === '5' && !fieldA('rows').querySelector('img'), 'escaped rows');
   check(fieldA('report').textContent === records.run.result.report && !fieldA('report').querySelector('img'), 'escaped report');

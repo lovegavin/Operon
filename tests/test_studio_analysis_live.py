@@ -14,7 +14,8 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -124,6 +125,57 @@ def studio_chrome(monkeypatch):
     return chrome
 
 
+@contextmanager
+def _drop_studio_replies(url, root, observations):
+    """Break Chromium's connection only after the real service has replied."""
+    count = exports = 0
+    assert url.startswith('http://127.0.0.1:')
+    origin = url.removesuffix('/_driver')
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def forward(self):
+            nonlocal count, exports
+            body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+            headers = {k: self.headers[k] for k in ('Authorization', 'Content-Type') if k in self.headers}
+            reply = local.request(self.command, origin + self.path, content=body, headers=headers)
+            request = json.loads(body) if self.path == '/api/execute' else {}
+            command = request.get('command')
+            truncate = False
+            if command in ('analysis.group', 'analysis.run'):
+                count += 1
+                paths = list((root / 'data/analysis').glob('*/capsules/*/runs/*.json'))
+                record = reply.json()['result'] or {}
+                observations.put({'submission': command, 'args': request['args'], 'count': len(paths),
+                                  'committed': record.get('run_id') if any(
+                                      json.loads(path.read_bytes())['record'] == record for path in paths) else None})
+                if count in (1, 5, 6):
+                    return
+                truncate = count == 2
+            if command == 'analysis.export':
+                exports += 1
+                truncate = exports == 1
+            self.send_response(reply.status_code)
+            if 'content-type' in reply.headers:
+                self.send_header('Content-Type', reply.headers['content-type'])
+            self.send_header('Content-Length', str(len(reply.content)))
+            self.end_headers()
+            self.wfile.write(reply.content[:4] if truncate else reply.content)
+
+        do_GET = do_POST = forward
+
+    with httpx.Client(trust_env=False, timeout=20) as local, ThreadingHTTPServer(('127.0.0.1', 0), Handler) as proxy:
+        worker = threading.Thread(target=proxy.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f'http://127.0.0.1:{proxy.server_port}/_driver'
+        finally:
+            proxy.shutdown()
+            worker.join(5)
+
+
 @pytest.fixture
 def live_studio(tmp_path, monkeypatch, request, studio_chrome):
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
@@ -177,7 +229,7 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
         observations.put(data)
         if setup is not None and 'commands' in data:
             return {'password': setup.get(timeout=30)}
-        if {'revision', 'downloading', 'granted', 'probe', 'review', 'config', 'link'} & data.keys():
+        if {'revision', 'downloading', 'granted', 'probe', 'review', 'config', 'link', 'lease'} & data.keys():
             resume.wait(60)
             resume.clear()
 
@@ -199,9 +251,11 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
         app.get('/_driver', response_class=HTMLResponse)(driver)
         app.post('/_observe')(observe)
         app.mount('/', gateway)
-        with _serve_studio(app, sock):
+        browser_url = (_drop_studio_replies(url, tmp_path, observations)
+                       if scenario.startswith('await recoverReply(') else nullcontext(url))
+        with _serve_studio(app, sock), browser_url as driver_url:
             with subprocess.Popen([studio_chrome, '--headless', '--no-first-run', '--disable-background-networking',
-                                   *browser_args, f'--user-data-dir={tmp_path / "chrome"}', url],
+                                   *browser_args, f'--user-data-dir={tmp_path / "chrome"}', driver_url],
                                   env={**os.environ, 'HOME': str(tmp_path)}) as browser:
                 try:
                     yield observations, resume, accounts, url.removesuffix('/_driver')
@@ -459,6 +513,59 @@ def test_studio_csv_real_file_picker_and_browser_drag(studio_chrome, tmp_path):
                     assert completed.returncode == 0, completed.stderr
                 finally:
                     browser.terminate()
+
+
+@pytest.mark.parametrize(('live_studio', 'verb'), [
+    ('await recoverReply("quick")', 'group'), ('await recoverReply("run")', 'run')
+], indirect=['live_studio'], ids=['group', 'run'])
+def test_studio_recovers_committed_runs_after_lost_responses(live_studio, verb, record_property):
+    observations, _, _, _ = live_studio
+    attempts = []
+    for _ in range(6):
+        row = observations.get(timeout=30)
+        assert row.get('submission') == 'analysis.' + verb and row['committed'], row
+        attempts.append(row)
+    seen = observations.get(timeout=30)
+    assert 'error' not in seen and 'first' in seen, seen
+    assert [row['count'] for row in attempts] == [1, 1, 1, 2, 3, 4]
+    assert attempts[0] == attempts[1] == attempts[2]
+    unique = attempts[2:]
+    ids = [row['args']['request_id'] for row in unique]
+    assert [ids[0], *ids[2:]] == seen['ids']
+    assert len(set(ids)) == len(set(row['committed'] for row in unique)) == 4
+    assert seen['first'] == unique[0]['committed'] and seen['next'] == unique[1]['committed']
+    assert set(seen['runs']) == {row['committed'] for row in unique}
+    expected = ({'csv': '\ufeffgroup,value\r\nEast-only,7\r\n', 'group': 'group', 'value': 'value'}
+                if verb == 'group' else {'capsule': seen['capsule']})
+    for row in attempts:
+        assert {k: v for k, v in row['args'].items() if k != 'request_id'} == expected
+    record_property('writes_and_retries', len(attempts))
+    record_property('distinct_runs', len(seen['runs']))
+
+
+@pytest.mark.parametrize('live_studio', ['await unavailableReply()'], indirect=True, ids=['active-and-revoked'])
+def test_studio_unfinished_request_does_not_survive_revocation(live_studio, tmp_path):
+    from operon.analysis import Workspace, _digest, _worker_lease
+
+    observations, resume, accounts, _ = live_studio
+    workspace = Workspace(tmp_path / 'data', accounts.list(only='alice')[0])
+    for event in ('conflict', 'revoked'):
+        first = observations.get(timeout=30)
+        assert first.get('lease') == event and first.get('id'), first
+        job = workspace.base / 'requests' / _digest([workspace.base.name, first['id']])
+        job.mkdir(parents=True)
+        with _worker_lease(job) as acquired:
+            assert acquired
+            resume.set()
+            assert observations.get(timeout=30) == {'lease': 'active', 'id': first['id']}
+        if event == 'conflict':
+            workspace.group('group,value\nother,3\n', 'group', 'value', request_id=first['id'])
+        else:
+            accounts.disable('alice')
+        resume.set()
+    assert observations.get(timeout=30) == {'revoked': True}
+    saved, = workspace.list()['capsules']
+    assert len(saved['runs']) == 1
 
 
 @pytest.mark.parametrize('live_studio', ['await quick()'], indirect=True, ids=['quick'])
@@ -1313,6 +1420,104 @@ async function exercise() {
     input('group','店名'); input('value','销售额');
     await click('quick');
     await observe({account:doc.querySelector('#whoami').textContent, rows:(await result()).rows});
+  }
+  async function unavailableReply() {
+    const win = doc.defaultView, send = win.fetch;
+    const lang = doc.getElementById('lang');
+    lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
+    input('csv', 'group,value\nmy-data,12\n');
+    for (const lease of ['conflict','revoked']) {
+      let id;
+      win.fetch = async (url, options) => {
+        const body = JSON.parse(options?.body || '{}');
+        if (body.command === 'analysis.group' && !id) {
+          id = body.args.request_id;
+          await observe({lease, id});
+        }
+        return send.call(win, url, options);
+      };
+      await click('quick');
+      check(field('pending').textContent.includes('still processing') && !field('retry').disabled &&
+        field('request-id').textContent === id, 'active request');
+      await observe({lease:'active', id});
+      await click('retry');
+      check(field('recovery').hidden && !field('request-id').textContent && !field('run-id').value, lease);
+      if (lease === 'conflict') check(field('status').textContent.includes('different inputs'), 'conflict advice');
+    }
+    await wait('revoked session', () => !doc.getElementById('login-view').hidden);
+    check(!field('csv').value && field('retry').disabled && !win.sessionStorage.getItem('operon.token'), 'cleared');
+    await observe({revoked:true});
+  }
+  async function recoverReply(button) {
+    const win = doc.defaultView;
+    const csv = '\ufeffgroup,value\r\nEast-only,7\r\n';
+    const transfer = new win.DataTransfer();
+    transfer.items.add(new win.File([csv], 'store.csv', {type:'text/csv'}));
+    field('file').files = transfer.files;
+    field('file').dispatchEvent(new Event('change', {bubbles:true}));
+    await wait('local file', () => field('csv').value.includes('East-only'));
+    if (button === 'run') { await save(); await click('build'); }
+    const lang = locale => {
+      doc.getElementById('lang').value = locale;
+      doc.getElementById('lang').dispatchEvent(new Event('change', {bubbles:true}));
+    };
+    const requestId = () => field('request-id').textContent;
+    const uncertain = () => {
+      check(!field('recovery').hidden && !field('retry').disabled &&
+        field('quick').disabled && field('run').disabled && field('result').hidden &&
+        !field('run-id').value && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(requestId()), 'unconfirmed');
+      for (const store of [win.sessionStorage, win.localStorage]) {
+        check(!JSON.stringify(store).includes('East-only') && !JSON.stringify(store).includes(requestId()), 'memory only');
+      }
+      return requestId();
+    };
+    await click(button);
+    const id = uncertain();
+    lang('en');
+    check(field('pending').textContent.includes('unconfirmed') &&
+      field('retry').textContent === 'Retry with the same ID', 'English retry');
+    lang('zh');
+    check(field('pending').textContent.includes('尚未确认') && field('retry').textContent.includes('原请求号'),
+      'Chinese retry');
+    await click('refresh');
+    check(uncertain() === id && options('capsules').length === 1, 'history without replay');
+    const key = button === 'run' ? 'capsule' : 'value', original = field(key).value;
+    input(key, original + '2');
+    check(field('retry').disabled && !field('changed').hidden && field('quick').disabled &&
+      field('run').disabled, 'changed parameters');
+    field('retry').click();
+    input(key, original);
+    check(uncertain() === id && field('changed').hidden, 'restored parameters');
+    await click('retry');
+    check(uncertain() === id, 'truncated retry');
+    lang('en');
+    await click('retry');
+    const first = field('run-id').value, capsule = field('capsule').value;
+    check(first && capsule && field('recovery').hidden && !requestId() && !field('lookup').disabled &&
+      field('result').hidden && field('status').textContent.includes('Look up result'), 'recover failed export');
+    lang('zh');
+    check(field('status').textContent.includes('查询结果'), 'localized lookup advice');
+    await click('lookup');
+    check((await result()).rows[0].join() === 'East-only,1,7,7' && field('run-id').value === first, 'lookup');
+    await click(button);
+    const next = (await result()).run;
+    check(next !== first && options('runs').length === 2, 'intentional new run');
+    await click(button);
+    const abandoned = uncertain();
+    await click('dismiss');
+    check(field('recovery').hidden && !requestId() && !field(button).disabled, 'dismiss without resubmitting');
+    await click(button);
+    const finalId = uncertain();
+    await logout();
+    check(field('recovery').hidden && !requestId() && !field('pending').textContent, 'logout clears retry');
+    await login('Bob');
+    check(field('recovery').hidden && !requestId() && field('retry').disabled &&
+      !field('csv').value.includes('East-only') && !options('capsules').length, 'account isolation');
+    await logout();
+    await login('Alice');
+    check(field('recovery').hidden && !requestId() && field('retry').disabled, 'no retry after login');
+    input('capsule', capsule);
+    await observe({first, next, capsule, ids:[id, abandoned, finalId], runs:options('runs')});
   }
   async function quick() {
     input('group', '店名'); input('value', '金额'); input('csv', '');

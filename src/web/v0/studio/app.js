@@ -4253,6 +4253,9 @@ function applyTheme() {
 Object.assign(I18N_ZH, {
   "CSV analysis": "CSV 分组分析", "Compare group means on this root": "在本根比较各组均值",
   "Refresh history": "刷新历史记录",
+  "Request ID": "请求号", "Retry with the same ID": "用原请求号重试", "Dismiss retry": "放弃重试",
+  "Inputs changed. Restore the original inputs to retry with this ID.": "输入已变更。恢复原来的输入后，才能用原请求号重试。",
+  "Dismissing does not cancel the request. Starting another run uses a new ID and may repeat the work.": "放弃重试不会取消原请求。再次运行会使用新请求号，可能重复计算。",
   "Find runs by the two columns in step 1": "按第 1 步的两个列名查找运行", "Matching runs": "匹配的运行",
   "Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.": "保存时只记录图。打包时将 CSV 和已保存的图修订一起冻结。运行仅在当前根执行。",
   "1 · Group data": "1 · 数据分组", "Use sample CSV": "使用示例 CSV",
@@ -4533,6 +4536,28 @@ const analysisPage = (() => {
   // Textareas normalize CRLF. Freeze the original text until the user edits it.
   let importedCSV, inputLimit, activeRead;
   const csvText = () => importedCSV ?? field("csv").value;
+  // A retry belongs to this signed-in page. Keep the exact payload (including CRLF)
+  // only in memory until a definitive response, explicit dismissal or sign-out.
+  let pending;
+
+  function canRetry() {
+    if (!pending) return false;
+    const {action, args} = pending;
+    if (action === "run") return args.capsule === value("capsule");
+    return !regionNode(graph) && args.group === value("group") && args.value === value("value") && args.csv === csvText();
+  }
+
+  function renderRecovery() {
+    field("recovery").hidden = !pending;
+    field("request-id").textContent = pending?.args.request_id || "";
+    field("retry").disabled = !canRetry();
+    field("changed").hidden = !pending || !field("retry").disabled;
+    field("pending").textContent = !pending ? "" : pending.active
+      ? L("请求仍在处理中。稍后可刷新历史记录，或用原请求号重试。",
+          "This request is still processing. Refresh history later or retry with the same ID.")
+      : L("运行结果尚未确认。请刷新历史记录，或用原请求号重试。",
+          "Run outcome unconfirmed. Refresh history or retry with the same ID.");
+  }
 
   function refreshTargets() {
     const select = field("target");
@@ -4646,6 +4671,7 @@ const analysisPage = (() => {
   }
 
   function renderStatus() {
+    renderRecovery();
     renderOperator();
     renderFiles();
     renderPreview();
@@ -4681,9 +4707,10 @@ const analysisPage = (() => {
     field("find").disabled = !group || !measure || group === measure;
     field("save").disabled = !graph || field("find").disabled || Boolean(conflict);
     field("keep").disabled = !conflict?.graph || field("find").disabled;
-    field("quick").disabled = regional || !example || field("save").disabled || !value("csv");
+    field("quick").disabled = Boolean(pending) || regional || !example || field("save").disabled || !value("csv");
     field("build").disabled = !revision || !value("csv");
-    field("preview").disabled = field("run").disabled = field("capsule-files").disabled = !value("capsule");
+    field("preview").disabled = field("capsule-files").disabled = !value("capsule");
+    field("run").disabled = Boolean(pending) || !value("capsule");
     field("review").disabled = !value("capsule") || !value("target");
     field("lookup").disabled = !value("capsule") || !value("run-id");
     field("revision").textContent = revision || "—";
@@ -4703,7 +4730,7 @@ const analysisPage = (() => {
   }
 
   function reset() {
-    example = graph = notice = preview = conflict = null;
+    example = graph = notice = preview = conflict = pending = null;
     baseRevision = "";
     regionVersion = null;
     graphNames.clear();
@@ -4903,7 +4930,7 @@ const analysisPage = (() => {
 
   async function request(action, args = {}) {
     const outcome = await executeCommand(`analysis.${action}`, args);
-    if (!outcome.ok) throw outcome.error || new Error("analysis command failed");
+    if (outcome?.ok !== true) throw (outcome?.ok === false && outcome.error) || new Error("Incomplete analysis response");
     return outcome.result;
   }
 
@@ -4975,6 +5002,12 @@ const analysisPage = (() => {
   async function perform(action) {
     if (busy || !state.token || (action === "group" && regionNode(graph))) return;
     if (action === "keep" && !conflict?.graph) return;
+    if (pending && (action === "run" || action === "group")) return;
+    const retry = action === "retry";
+    if (retry) {
+      if (!canRetry()) return;
+      action = pending.action;
+    }
     const expected = action === "keep" ? conflict.revision : baseRevision;
     if (action === "keep") action = "save";
     const epoch = state.sessionEpoch;
@@ -4986,7 +5019,7 @@ const analysisPage = (() => {
     notice = ["处理中…", "Working…"];
     update();
     const capsule = value("capsule"), run = value("run-id");
-    let refreshing = false;
+    let refreshing = false, submission, confirmed = false;
     try {
       if (action === "load") {
         await loadRootTargets();
@@ -5062,11 +5095,28 @@ const analysisPage = (() => {
         }
         notice = action === "save" ? ["已保存图，未上传 CSV。", "Graph saved without the CSV."] :
           ["已打开图，CSV 未改变。打包前请核对数据。", "Graph opened. Check the unchanged CSV before building."];
-      } else if (action === "group") {
-        selectCapsule("");
-        const record = await request("group", {csv: csvText(), group: value("group"), value: value("value")});
+      } else if (action === "group" || action === "run") {
+        if (action === "group") selectCapsule("");
+        else {
+          clearResult();
+          field("run-id").value = "";
+        }
+        if (retry) {
+          submission = pending;
+        } else {
+          const args = action === "run" ? {capsule} : {csv: csvText(), group: value("group"), value: value("value")};
+          args.request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            byte => byte.toString(16).padStart(2, "0")).join("");
+          submission = {action, args};
+        }
+        const record = await request(action, submission.args);
         if (epoch !== state.sessionEpoch) return;
-        selectGroupRun(record);
+        if (record?.status !== "succeeded" || !/^[0-9a-f]{64}$/.test(record.revision) ||
+            !/^run_[0-9a-f]{32}$/.test(record.run_id) || !/^cap_[0-9a-f]{64}$/.test(record.capsule_id) ||
+            (action === "run" && record.capsule_id !== capsule)) throw new Error("Invalid run identity");
+        pending = null;
+        if (action === "group") selectGroupRun(record);
+        confirmed = true;
         await showResult(record.capsule_id, record.run_id, epoch, record);
       } else if (action === "build") {
         selectCapsule("");
@@ -5098,12 +5148,9 @@ const analysisPage = (() => {
         }
         preview = data;
         notice = null;
-      } else if (action === "run" || action === "result") {
+      } else if (action === "result") {
         clearResult();
-        if (action === "run") field("run-id").value = "";
-        const record = action === "run" ? await request("run", {capsule}) : null;
-        if (epoch !== state.sessionEpoch) return;
-        await showResult(capsule, record ? record.run_id : run, epoch, record);
+        await showResult(capsule, run, epoch);
       }
       if (epoch !== state.sessionEpoch) return;
       if (action === "load") {
@@ -5128,10 +5175,31 @@ const analysisPage = (() => {
       }
     } catch (error) {
       if (epoch !== state.sessionEpoch) return;
-      if (error.status === 401) return signOutLocal();
+      if (error.status === 401 || ["not_logged_in", "unauthorized", "invalid_token"].includes(error.code)) return signOutLocal();
+      if (error.status === 403 || ["forbidden", "permission_denied"].includes(error.code)) pending = null;
       if (refreshing) {
         notice = [`${notice?.[0] || ""} 历史记录刷新失败。`, `${notice?.[1] || ""} History refresh failed.`];
         return;
+      }
+      if (confirmed) {
+        clearResult();
+        notice = ["运行已成功，结果读取失败。请用已保留的运行号查询结果。",
+          "Run succeeded. The result could not be loaded. Use Look up result with the saved run ID."];
+        return;
+      }
+      if (submission) {
+        pending = null;
+        if (error.code === "request_conflict") {
+          notice = ["请求号已用于不同的输入。请先检查历史记录。",
+            "This request ID was used for different inputs. Check history first."];
+          return;
+        }
+        if (!error.detail?.run_id && (!error.code || error.status >= 500 || error.status === 408 ||
+            ["request_in_progress", "analysis_io_error", "cleanup_failed", "command_failed", "internal_error"].includes(error.code))) {
+          pending = {...submission, active: error.code === "request_in_progress"};
+          notice = null;
+          return;
+        }
       }
       if (action === "save" && error.code === "revision_conflict" &&
           error.detail?.base_revision === expected && error.detail.graph_id === graph.graph_id &&
@@ -5168,6 +5236,7 @@ const analysisPage = (() => {
         field("mode").value = regionNode(graph) ? "m49" : "standard";
         busy = false;
         update();
+        if (submission && pending) field("recovery").scrollIntoView({block: "nearest"});
       }
     }
   }
@@ -5198,6 +5267,13 @@ const analysisPage = (() => {
       };
     }
     field("find").onclick = () => perform("find");
+    field("retry").onclick = () => perform("retry");
+    field("dismiss").onclick = () => {
+      if (busy || !pending) return;
+      pending = null;
+      notice = ["已放弃重试。再次运行会使用新请求号。", "Retry dismissed. Another run will use a new request ID."];
+      update();
+    };
     field("matches").onchange = () => {
       const option = field("matches").selectedOptions[0];
       selectCapsule(option.dataset.capsule || "");

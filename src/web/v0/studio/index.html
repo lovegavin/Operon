@@ -129,6 +129,16 @@ operon account bootstrap</pre>
       </div>
       <p class="muted">Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.</p>
       <fieldset id="analysis-controls" class="analysis-grid">
+        <div id="analysis-recovery" hidden>
+          <p id="analysis-pending" role="alert" data-no-i18n></p>
+          <p class="small"><span>Request ID</span> · <code id="analysis-request-id"></code></p>
+          <p id="analysis-changed" class="small" hidden>Inputs changed. Restore the original inputs to retry with this ID.</p>
+          <div class="row">
+            <button id="analysis-retry" type="button">Retry with the same ID</button>
+            <button id="analysis-dismiss" type="button" class="ghost">Dismiss retry</button>
+          </div>
+          <p class="small muted">Dismissing does not cancel the request. Starting another run uses a new ID and may repeat the work.</p>
+        </div>
         <section class="card">
           <div class="section-heading"><h2>1 · Group data</h2><button id="analysis-example" class="ghost" type="button">Use sample CSV</button></div>
           <div id="analysis-drop">

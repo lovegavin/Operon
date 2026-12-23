@@ -108,7 +108,11 @@ try {
   assert.deepEqual(await page(el => Array.from(el("analysis-rows").rows, r => Array.from(r.cells, c => c.textContent))),
     [["东店", "2", "16", "8"]]);
   const bodies = sent.filter(request => request.url === url + "api/execute").map(request => JSON.parse(request.postData));
-  assert.deepEqual(bodies.find(body => body.command === "analysis.group").args, {csv, group:"店名", value:"销售额"});
+  const submissions = bodies.filter(body => body.command === "analysis.group");
+  assert.equal(submissions.length, 1);
+  const {request_id} = submissions[0].args;
+  assert.match(request_id, /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+  assert.deepEqual(submissions[0].args, {csv, group:"店名", value:"销售额", request_id});
   assert.ok(!JSON.stringify(bodies).includes(basename(dropped)));
 } finally {
   socket.close();
