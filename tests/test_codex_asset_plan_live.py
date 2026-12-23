@@ -1,5 +1,6 @@
 """A personal file request through native Codex, with separate local approval."""
 
+from contextlib import contextmanager
 import hashlib
 import json
 import time
@@ -157,6 +158,53 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
     }))
 
 
+@contextmanager
+def _supplier_deployments(config, folder, admin, password, path, plan):
+    from operon.accounts import DEPLOY_ASSETS
+
+    def issue():
+        response = admin.post("/api/elevated", json={"purpose": DEPLOY_ASSETS, "password": password})
+        return response.raise_for_status().json()["ticket"]
+
+    def listed():
+        items = admin.get("/api/receipts?limit=500").raise_for_status().json()["items"]
+        return {row["receipt_id"] for row in items if row["command"] == DEPLOY_ASSETS}
+
+    with _codex(config, folder, family="library_installer") as (tools, call):
+        assert set(tools) == {"library_installer__deploy_assets"}
+        assert "ticket" in tools["library_installer__deploy_assets"]["inputSchema"]["required"]
+        receipts = []
+
+        def deploy(ticket, *, error=None, **options):
+            before = listed()
+            reply = call("deploy_assets", plan=path, ticket=ticket, **options)
+            if ticket in json.dumps(reply):
+                pytest.fail("deployment returned the single-use approval", pytrace=False)
+            if error:
+                assert reply["isError"] and error in reply["content"][0]["text"]
+            new = listed() - before
+            identifier, = new
+            row = admin.get("/api/receipts/" + identifier).raise_for_status().json()
+            assert row["executor"]["account"] == "supplier" and row["command"] == DEPLOY_ASSETS
+            assert row["state"] == ("failed" if error else "succeeded")
+            assert (row.get("error") or {}).get("code") == error
+            if ticket in json.dumps(row):
+                pytest.fail("deployment receipt returned the approval", pytrace=False)
+            receipts.append({"receipt_id": identifier, "sha256": row["sha256"],
+                             "state": row["state"], "error": error})
+            if not error:
+                result = _payload(reply)
+                assert result["plan_id"] == plan["plan_id"] and result["network_downloads"] == 0
+                return result
+
+        yield issue, deploy, receipts
+        assert [row["error"] for row in receipts] == [
+            None, "asset_over_budget", "asset_link_mismatch", "ticket_consumed",
+            None, "ticket_consumed", None,
+        ]
+        assert len({row["sha256"] for row in receipts}) == 7
+
+
 @native_client
 @pytest.mark.parametrize("gateway", [("asset.resolve,analysis.assets", False)], indirect=True)
 def test_codex_administrator_verifies_hardlinks_and_requires_fresh_approval(gateway, tmp_path, record_property):
@@ -191,25 +239,8 @@ def test_codex_administrator_verifies_hardlinks_and_requires_fresh_approval(gate
         assert material["account"] == "supplier"
         path = material["path"]
 
-        def issue():
-            response = admin.post("/api/elevated", json={"purpose": DEPLOY_ASSETS, "password": password})
-            return response.raise_for_status().json()["ticket"]
-
-        with _codex(config, tmp_path / "独立批准", family="library_installer") as (tools, call):
-            assert set(tools) == {"library_installer__deploy_assets"}
-            assert "ticket" in tools["library_installer__deploy_assets"]["inputSchema"]["required"]
-
-            def deploy(ticket, *, error=None, **options):
-                reply = call("deploy_assets", plan=path, ticket=ticket, **options)
-                if ticket in json.dumps(reply):
-                    pytest.fail("deployment returned the single-use approval", pytrace=False)
-                if error:
-                    assert reply["isError"] and error in reply["content"][0]["text"]
-                    return
-                result = _payload(reply)
-                assert result["plan_id"] == plan["plan_id"] and result["network_downloads"] == 0
-                return result
-
+        with _supplier_deployments(config, tmp_path / "独立批准", admin, password, path, plan) as actions:
+            issue, deploy, receipts = actions
             dry = deploy(issue(), **{"dry-run": True})
             assert dry["dry_run"] and not dry["installed"] and dry["entries"][0]["sha256"] == entry["sha256"]
             deploy(issue(), error="asset_over_budget", **{"budget-bytes": len(contents) - 1})
@@ -248,4 +279,5 @@ def test_codex_administrator_verifies_hardlinks_and_requires_fresh_approval(gate
         "plan": plan["plan_id"], "operators": operators, "sha256": entry["sha256"],
         "installed": done["bytes_installed"], "skipped": repeat["bytes_skipped"],
         "samefile": target.samefile(source), "source_preserved": True, "spent_tickets_rejected": 2,
+        "receipts": receipts,
     }))

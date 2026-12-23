@@ -13,7 +13,7 @@ import time
 import httpx
 import pytest
 
-from test_codex_asset_plan_live import _approved_task, _detail
+from test_codex_asset_plan_live import _approved_task, _detail, _supplier_deployments
 from test_codex_mcp_live import _codex, _payload, native_client
 
 
@@ -400,9 +400,64 @@ def _check_downloads(peer, passwords, record_property):
         cli("logout")
 
 
+def _deploy_from_codex(peer, web, admin, password, path, plan, source, target, directory, record_property):
+    from test_codex_queue_live import _select
+
+    entry, = plan["entries"]
+    size = entry["size"]
+    command = "library-installer.deploy-assets"
+    config, key = _select(peer.cli, web, command, account="supplier")
+    index = "Operon/workspace/data/assets/store.json"
+    absent = f"test ! -e {target}; test ! -L {target}; test ! -e {index}"
+    meta = f"stat -c '%d %i %a %s %y' {source}"
+    try:
+        with _supplier_deployments(config, directory, admin, password, path, plan) as actions:
+            issue, deploy, receipts = actions
+            dry = deploy(issue(), **{"dry-run": True})
+            assert dry["dry_run"] and not dry["installed"] and dry["entries"][0]["sha256"] == entry["sha256"]
+            deploy(issue(), error="asset_over_budget", **{"budget-bytes": size - 1})
+            initial = peer.shell(
+                f"{absent}; {meta}; mkdir -p Operon/workspace/data/assets/blobs; cp -n {source} {target}; "
+                f"test ! {source} -ef {target}; cmp {source} {target}", label="independent same-content file")
+            denied = issue()
+            deploy(denied, error="asset_link_mismatch")
+            peer.shell(f"test ! -e {index}; test ! {source} -ef {target}; cmp {source} {target}; "
+                       f"test ! -e prior.csv; mv -n {target} prior.csv; {absent}", label="retain unregistered file")
+            deploy(denied, error="ticket_consumed")
+            peer.shell(absent, label="unspent storage after refusal")
+            approved = issue()
+            result = deploy(approved, **{"budget-bytes": size})
+            assert result["bytes_installed"] == size and not result["skipped"]
+            check = (f"test ! -L {target}; test {source} -ef {target}; cmp prior.csv {target}; "
+                     f"test ! prior.csv -ef {target}; sha256sum {index}; stat -c '%i %s %y' {index}")
+            before = peer.shell(check, label="new registered link").stdout
+            deploy(approved, error="ticket_consumed")
+            repeat = deploy(issue(), **{"budget-bytes": 0})
+            assert not repeat["installed"] and repeat["bytes_skipped"] == size
+            assert peer.shell(check, label="unchanged index").stdout == before
+            assert peer.shell(meta, label="unchanged source").stdout == initial.stdout
+        observed = {row["receipt_id"]: row for row in peer.cli("receipt", "ls")["receipts"]
+                    if row["command"] == command}
+        assert set(observed) == {row["receipt_id"] for row in receipts}
+        for item in receipts:
+            actual = observed[item["receipt_id"]]
+            assert actual["sha256"] == item["sha256"] and actual["state"] == item["state"]
+            assert (actual.get("error") or {}).get("code") == item["error"]
+        record_property("supplier", json.dumps({
+            "receipts": receipts, "plan": plan["plan_id"], "source_unchanged": True, "samefile": True,
+            "installed": result["bytes_installed"], "reused": repeat["bytes_skipped"],
+            "index_sha256": before.split()[0], "sha256": entry["sha256"],
+        }))
+        return result, receipts[4]["receipt_id"]
+    finally:
+        peer.cli("mcp-token", "revoke", key)
+        assert web.post("/mcp", headers=config["headers"], json={}).status_code == 401
+
+
 @native_client
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA), reason="Explicit dedicated peer and portable build required")
-def test_codex_installed_peer_full_library(tmp_path, record_property, request):
+@pytest.mark.parametrize("supply", ["http", "codex"])
+def test_codex_installed_peer_full_library(tmp_path, record_property, request, supply):
     started = time.monotonic()
     peer = Peer()
     record_property("trial", peer.folder)
@@ -466,19 +521,32 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request):
                 source = "Operon/workspace/data/workspaces/supplier/m49-regions.csv"
                 peer.shell("mkdir -p Operon/workspace/data/workspaces/supplier; "
                            f"cp -n ../m49-regions.csv {source}", label="supply declared file")
-                task = _approved_task(admin, path, passwords["supplier"])
-                installed, = task["result"]["installed"]
-                assert not task["result"]["skipped"] and installed["sha256"] == entry["sha256"]
-                target = "Operon/workspace/data/assets/blobs/" + entry["sha256"]
                 assert re.fullmatch("[0-9a-f]{64}", entry["sha256"])
+                target = "Operon/workspace/data/assets/blobs/" + entry["sha256"]
+                if supply == "codex":
+                    supplied, receipt = _deploy_from_codex(
+                        peer, web, admin, passwords["supplier"], path, plan, source, target,
+                        tmp_path / "管理员部署", record_property)
+                    selection = web.post("/api/mcp-service", json={"key_id": issued["key_id"]})
+                    assert selection.raise_for_status().json()["capability"]["effective_key_id"] == issued["key_id"]
+                else:
+                    task = _approved_task(admin, path, passwords["supplier"])
+                    supplied, receipt = task["result"], task["receipt_id"]
+                installed, = supplied["installed"]
+                assert not supplied["skipped"] and installed["sha256"] == entry["sha256"]
+                assert installed["mode"] == "hardlink" and supplied["network_downloads"] == 0
                 observed = peer.shell(f"test {source} -ef {target}; sha256sum {target}", label="compare links")
                 assert observed.stdout.split()[0] == entry["sha256"]
                 repeat = _approved_task(admin, path, passwords["supplier"])
                 assert not repeat["result"]["installed"] and len(repeat["result"]["skipped"]) == 1
+                assert repeat["receipt_id"] != receipt
+                assert repeat["result"]["skipped"][0]["sha256"] == entry["sha256"]
                 admin.post("/api/auth/logout", json={}).raise_for_status()
             peer.shell("Operon/tables remove", label="remove independent library")
             with _codex(config, tmp_path / "供给后复核") as (_, call):
                 assert not _payload(call("discover"))["operators"]
+                verified, = _payload(call("assets", capsule=capsule))["files"]
+                assert verified["verified"] and verified["selector"]["sha256"] == entry["sha256"]
                 failed_again = call("run", capsule=capsule, request_id="before-supply")
                 assert failed_again["isError"] and json.loads(failed_again["content"][0]["text"])["error"] == error
                 result = _payload(call("run", capsule=capsule, request_id="after-supply"))
@@ -524,7 +592,8 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request):
         cli("logout")
     record_property("peer_run", json.dumps({"seconds": round(time.monotonic() - started, 2),
         "operators": names, "assets": sorted(files), "sha256": observed.stdout.split()[0],
-        "plan": plan["plan_id"], "receipt": task["receipt_id"], "capsule": capsule,
+        "plan": plan["plan_id"], "receipt": receipt, "capsule": capsule, "supply": supply,
+        "repeat_receipt": repeat["receipt_id"],
         "failed": error["details"]["run_id"], "run": run, "rerun": rerun["run_id"],
         "files": {k: v["sha256"] for k, v in bundle["files"].items()}}))
     _check_downloads(peer, passwords, record_property)
