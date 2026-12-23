@@ -1230,6 +1230,25 @@ def create_app(root: Path | str | None = None) -> FastAPI:
 
 
     # -- MCP service selection ----------------------------------------
+    def _require_live_selection(key_id: str) -> None:
+        rows = accounts.list_mcp_keys(include_revoked=True)
+        row = next((item for item in rows if item.get("key_id") == key_id), None)
+        if row is None:
+            raise ApiError("key_unknown", "MCP token does not exist", status=404)
+        if row.get("revoked"):
+            raise ApiError("mcp_key_revoked", "MCP token is revoked", status=409)
+        expires = row.get("expires_at")
+        if expires is not None:
+            try:
+                from datetime import datetime, timezone
+                when = datetime.fromisoformat(str(expires).replace("Z", "+00:00"))
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                if when <= datetime.now(timezone.utc):
+                    raise ApiError("mcp_key_expired", "MCP token has expired", status=409)
+            except ValueError as error:
+                raise ApiError("mcp_key_invalid", "Invalid MCP token expiry", status=409) from error
+
     def _mcp_service_document(request: Request) -> dict[str, Any]:
         """Return the stored selection together with what the live process serves.
 
@@ -1246,6 +1265,11 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             effective_key_id = getattr(request.app.state, "mcp_static_key_id", None)
         elif mode == "selected" and service.get("enabled"):
             effective_key_id = service.get("key_id")
+        if effective_key_id:
+            try:
+                _require_live_selection(effective_key_id)
+            except ApiError:
+                effective_key_id = None
         available = mode in ("selected", "static")
         return {
             "schema": mcp_service.SCHEMA,
@@ -1279,26 +1303,8 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             service = mcp_service.clear_service(root_path)
             return _mcp_service_document(request)
         key_id = str(key_id).strip()
-        rows = accounts.list_mcp_keys(include_revoked=True)
-        row = next((item for item in rows if item.get("key_id") == key_id), None)
-        if row is None:
-            raise ApiError("key_unknown", "MCP token does not exist", status=404)
-        if row.get("revoked"):
-            raise ApiError("mcp_key_revoked", "MCP token is revoked", status=409)
-        expires = row.get("expires_at")
-        if expires:
-            try:
-                from datetime import datetime, timezone
-                when = datetime.fromisoformat(str(expires).replace("Z", "+00:00"))
-                if when.tzinfo is None:
-                    when = when.replace(tzinfo=timezone.utc)
-                if when <= datetime.now(timezone.utc):
-                    raise ApiError("mcp_key_expired", "MCP token has expired", status=409)
-            except ApiError:
-                raise
-            except ValueError:
-                pass
-        service = mcp_service.write_service(root_path, key_id)
+        _require_live_selection(key_id)
+        mcp_service.write_service(root_path, key_id)
         return _mcp_service_document(request)
 
     # -- trial release downloads --------------------------------------

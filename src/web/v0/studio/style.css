@@ -1221,6 +1221,8 @@ select#theme, select#lang {
 .profile-data-table td { overflow-wrap: anywhere; }
 .profile-table-wrap { overflow-x: auto; }
 .profile-table-wrap table { margin-top: 10px; }
+.profile-table-wrap .token-scope { min-width: 13ch; max-width: 28ch; overflow-wrap: anywhere; }
+#token-analysis-note { flex-basis: 100%; margin: 0; }
 .profile-token-form { align-items: flex-end; }
 .profile-token-form .profile-expiry {
   flex: 0 1 220px;

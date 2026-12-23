@@ -31,9 +31,10 @@ def _unauthorized(message: str) -> tuple[int, bytes]:
 class McpEndpoint:
     """ASGI adapter that authenticates and forwards to the MCP session manager."""
 
-    def __init__(self, manager: Any, token: str):
+    def __init__(self, manager: Any, token: str, *, verify: Callable[[str], Any] | None = None):
         self.manager = manager
         self.token = token
+        self.verify = verify
 
     async def __call__(self, scope, receive, send) -> None:
         if scope.get("type") != "http":
@@ -44,7 +45,13 @@ class McpEndpoint:
             for key, value in scope.get("headers") or []
         }
         provided = (headers.get("authorization") or "").strip()
-        if provided != f"Bearer {self.token}":
+        authorized = provided == f"Bearer {self.token}"
+        if authorized and self.verify is not None:
+            try:
+                self.verify(self.token)
+            except Exception:
+                authorized = False
+        if not authorized:
             status, body = _unauthorized(
                 "Authorization: Bearer <mcp-token> is required for /mcp"
             )
@@ -189,9 +196,11 @@ def create_gateway(
             token_provider=lambda: _CURRENT_MCP_TOKEN.get(),
         )
         endpoint = None
-    manager = StreamableHTTPSessionManager(app=server, stateless=False)
+    # A UI selection can change between requests. Keep its identity in the
+    # current request only, never in a long-lived SDK session task.
+    manager = StreamableHTTPSessionManager(app=server, stateless=not mcp_token)
     if mcp_token:
-        endpoint = McpEndpoint(manager, mcp_token)
+        endpoint = McpEndpoint(manager, mcp_token, verify=accounts.verify_mcp_key)
     else:
         endpoint = ConfiguredMcpEndpoint(manager, resolved)
 

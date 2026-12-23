@@ -378,7 +378,7 @@ async function testIssuedSecretIsWipedOnLogout() {
   await settle();
   assert.equal(s.el("#token-client-config").hidden, false, "issued token shows client config once");
   assert.ok(s.el("#token-client-config-text").textContent.includes(SECRET));
-  assert.ok(s.el("#token-detail").textContent.includes(SECRET));
+  assert.ok(!s.el("#token-detail").textContent.includes(SECRET), "no duplicate secret outside client config");
   assert.ok(s.el("#token-detail").textContent.includes("请立即复制此令牌"));
   assert.ok(!JSON.stringify(s.state).includes(SECRET), "the one-time secret is not cached in state");
   assert.equal(s.state.tokenDetail.ephemeral, true);
@@ -998,7 +998,7 @@ async function testOneTimeSecretsAreClearedOnLanguageSwitch() {
   takeRpc(s, "tokens").resolve({ keys: [tokenRow("tok-a")] });
   await issue;
   await settle();
-  assert.ok(s.el("#token-detail").textContent.includes(SECRET));
+  assert.ok(!s.el("#token-detail").textContent.includes(SECRET), "no duplicate secret outside client config");
   assert.ok(s.el("#token-client-config-text").textContent.includes(SECRET));
   assert.equal(s.state.tokenDetail.ephemeral, true);
 

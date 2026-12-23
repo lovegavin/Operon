@@ -310,6 +310,9 @@ function resetSessionView() {
     const node = $(selector);
     if (node) node.value = "";
   }
+  $("#token-preset").value = "analysis";
+  $("#token-expires").value = "7d";
+  syncTokenPreset();
   const tokenStatus = $("#token-status");
   if (tokenStatus) {
     delete tokenStatus.dataset.ownerGate;
@@ -1780,6 +1783,7 @@ function noticeText(spec) {
     case "account.actionDone": return L(`已${accountActionLabel(p.action)}账户：${p.name}`, `${accountActionLabel(p.action)} account: ${p.name}`);
     case "account.creating": return L("正在创建…", "creating…");
     case "account.resetting": return L("正在重置密码…", "resetting password…");
+    case "token.incomplete": return L("请填写账户、权限范围和有效期。", "Enter an account, scope and expiry.");
     case "token.issuing": return L("正在签发…", "issuing…");
     case "token.revoking": return L("正在撤销…", "revoking…");
     case "token.configuring": return L("正在配置 MCP 服务…", "configuring MCP service…");
@@ -2195,6 +2199,15 @@ function renderTokenDetail() {
   detail.textContent = text;
 }
 
+const ANALYSIS_SCOPE = "analysis.discover,analysis.group,analysis.list,analysis.result,analysis.export";
+
+function syncTokenPreset() {
+  const custom = $("#token-preset").value === "custom";
+  const scope = $("#token-scope");
+  scope.hidden = scope.disabled = !custom;
+  $("#token-analysis-note").hidden = custom;
+}
+
 function renderTokenRows() {
   if (!Array.isArray(state.keys)) return;
   const status = $("#token-status");
@@ -2232,23 +2245,29 @@ function renderTokenRows() {
     const expires = row.expires_at
       ? `<td data-no-i18n>${esc(row.expires_at)}</td>`
       : `<td>${esc(L("永久", "never"))}</td>`;
-    const actions = usable
-      ? `<button class="ghost" type="button" data-revoke="${esc(row.key_id || "")}">${esc(L("撤销", "Revoke"))}</button> <button class="ghost" type="button" data-use-mcp="${esc(row.key_id || "")}">${esc(L("设为 MCP 服务令牌", "Use for MCP"))}</button>`
-      : "";
+    const actions = [];
+    if (usable) {
+      actions.push(`<button class="ghost" type="button" data-revoke="${esc(row.key_id)}">${esc(L("撤销", "Revoke"))}</button>`);
+      if (!serving && capability.selectable && !state.mcpServiceError) {
+        actions.push(`<button class="ghost" type="button" data-use-mcp="${esc(row.key_id)}">${esc(L("设为 MCP 服务令牌", "Use for MCP"))}</button>`);
+      }
+    }
     return `
     <tr>
       <td data-no-i18n><code>${esc(row.key_id || "")}</code></td>
       <td data-no-i18n>${esc(row.sub || "")}</td>
+      <td class="token-scope" data-no-i18n>${esc(row.scope || "*")}</td>
       <td data-no-i18n>${esc(row.created_at || "")}</td>
       ${expires}
       <td>${esc(stateLabel)}${stateBadge}</td>
-      <td>${actions}</td>
+      <td>${actions.join(" ")}</td>
     </tr>`;
   }).join("");
 }
 
 function syncTokenOwnerGate() {
   const allowed = canManageAccounts();
+  $("#profile-mcp").hidden = !allowed;
   const issueForm = $("#token-issue-form");
   const issue = $("#token-issue");
   const refresh = $("#refresh-tokens");
@@ -2358,6 +2377,8 @@ function renderMcpServiceState() {
         "当前服务进程未启用 MCP 接口。请通过支持 /mcp 的网关或 operon host serve 启动 Studio 后再选择令牌。",
         "The running process does not serve MCP. Start Studio through an /mcp-capable gateway or operon host serve before selecting a token.",
       );
+    } else if (mode === "static" && !effective) {
+      status.textContent = L("启动令牌已失效，请使用有效令牌重启服务。", "The startup token is inactive. Restart with a valid token.");
     } else if (mode === "static") {
       status.textContent = L(
         `MCP 服务由启动参数固定使用令牌 ${effective || "（未指定）"}；此页面的令牌选择不会生效。`,
@@ -2366,7 +2387,9 @@ function renderMcpServiceState() {
     } else if (effective) {
       status.textContent = L(`MCP 服务已启用，正在使用令牌 ${effective}。`, `MCP service is enabled and using token ${effective}.`);
     } else {
-      status.textContent = L("尚未选择令牌。", "No token selected yet.");
+      status.textContent = service.enabled && service.key_id
+        ? L("所选令牌已失效。请选择有效令牌或停用服务。", "Selected token inactive. Choose a valid token or disable the service.")
+        : L("尚未选择令牌。", "No token selected yet.");
     }
   }
   if (disable) disable.hidden = !(selectable && service.enabled);
@@ -2409,10 +2432,16 @@ function tokenOperationCurrent(op, epoch) {
 
 async function configureMcpService(keyId) {
   if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
+  const previous = state.mcpService?.capability?.effective_key_id;
+  if (previous && previous !== keyId && !window.confirm(L(
+    `改用 ${keyId} 后，使用 ${previous} 的客户端将断开。继续吗？`,
+    `Switch to ${keyId}? Clients using ${previous} will lose access.`))) return;
   const op = ++state.tokenOpSeq;
   const epoch = state.sessionEpoch;
   state.tokenGeneration += 1;
-  hideMcpClientConfig();
+  const activate = $("#token-activate");
+  if (activate.dataset.keyId !== keyId) hideMcpClientConfig();
+  else activate.disabled = true;
   state.tokenDetail = { key: "token.configuring" };
   renderTokenDetail();
   try {
@@ -2424,10 +2453,15 @@ async function configureMcpService(keyId) {
     state.tokensLoadSeq += 1;
     renderMcpService(outcome);
     renderTokenRows();
+    if (outcome.capability?.effective_key_id !== keyId) {
+      throw new Error(L("令牌未启用，请核对服务状态。", "Token not enabled. Check the service status."));
+    }
+    activate.hidden = true;
     state.tokenDetail = { key: "token.configured", params: { keyId } };
     renderTokenDetail();
   } catch (error) {
     if (!tokenOperationCurrent(op, epoch)) return;
+    activate.disabled = false;
     state.tokenDetail = errorNotice(error);
     renderTokenDetail();
   }
@@ -2460,6 +2494,10 @@ async function disableMcpService() {
 }
 
 function hideMcpClientConfig() {
+  const activate = $("#token-activate");
+  activate.hidden = true;
+  delete activate.dataset.keyId;
+  $("#token-example").hidden = true;
   const card = $("#token-client-config");
   const text = $("#token-client-config-text");
   const copy = $("#token-copy-config");
@@ -2513,37 +2551,45 @@ async function copyMcpClientConfig() {
 
 async function issueToken() {
   if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
+  const account = $("#token-account").value.trim();
+  const scope = $("#token-preset").value === "custom" ? $("#token-scope").value.trim() : ANALYSIS_SCOPE;
+  const expires = $("#token-expires").value;
+  if (!account || !scope || !expires) {
+    state.tokenDetail = { key: "token.incomplete" };
+    renderTokenDetail();
+    return;
+  }
   const op = ++state.tokenOpSeq;
   const epoch = state.sessionEpoch;
-  state.tokenGeneration += 1;
+  const generation = ++state.tokenGeneration;
   hideMcpClientConfig();
   state.tokenDetail = { key: "token.issuing" };
   renderTokenDetail();
   try {
-    const document = await executeCommand("mcp-token.issue", {
-      account: $("#token-account").value.trim(),
-      scope: $("#token-scope").value.trim(),
-      expires: $("#token-expires").value,
-    });
-    if (!tokenOperationCurrent(op, epoch)) return;
+    const document = await executeCommand("mcp-token.issue", { account, scope, expires });
+    if (!tokenOperationCurrent(op, epoch) || generation !== state.tokenGeneration) return;
     if (!document || !document.ok) {
       state.tokenDetail = errorNotice((document && document.error) || { code: "error", message: "token issue failed" });
       renderTokenDetail();
       return;
     }
-    const generation = ++state.tokenGeneration;
+    const issued = document.result;
     state.tokenDetail = { key: "token.issuedSecret", ephemeral: true };
     const detail = $("#token-detail");
     if (detail) {
       detail.hidden = false;
-      detail.textContent = pretty(document) + "\n\n" + L("请立即复制此令牌；它只显示这一次。", "Copy this token now; it is shown only once.");
+      detail.textContent = L(`已为 ${account} 签发 ${issued.key_id}。请立即复制此令牌的配置；它只显示这一次。`,
+        `Issued ${issued.key_id} for ${account}. Copy the configuration now; it is shown only once.`);
     }
     await loadTokens();
     if (!tokenOperationCurrent(op, epoch) || generation !== state.tokenGeneration) return;
-    renderMcpClientConfig(
-      document.result && typeof document.result.key === "string" ? document.result.key : "",
-      document.result && document.result.mcp_config
-    );
+    renderMcpClientConfig(issued.key, issued.mcp_config);
+    $("#token-example").hidden = issued.scope !== ANALYSIS_SCOPE;
+    const activate = $("#token-activate");
+    if (issued.key_id && state.mcpService?.capability?.selectable && !state.mcpServiceError) {
+      activate.dataset.keyId = issued.key_id;
+      activate.disabled = activate.hidden = false;
+    }
   } catch (error) {
     if (!tokenOperationCurrent(op, epoch)) return;
     hideMcpClientConfig();
@@ -3919,6 +3965,13 @@ const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password":
 const I18N_EN = {
   "CSV 分组分析": "CSV analysis","计算位置": "Compute locations", "Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "槽位": "Slots", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "读取获取循环的持久状态并离线检查已下载资源文件。算子库在“算子库”页安装，槽位在“槽位”页安装。": "Read the fetch loop's durable state and check downloaded resource files offline. Install operator libraries on the Libraries page and slots on the Slots page.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
 Object.assign(I18N_ZH, {
+  "Access": "权限",
+  "Scope": "权限范围",
+  "CSV analysis assistant": "CSV 分析助手",
+  "Custom scope": "自定义权限",
+  "Enable this token for MCP": "启用此令牌作为 MCP 服务令牌",
+  "Allows CSV grouping in this workspace and access to this account’s analysis history, results and exports. No remote or admin tools. Use a dedicated account for separate history.": "允许在当前工作空间按组统计 CSV，查看此账户的分析历史、读取和导出结果。不能使用远程或管理工具。若需隔离历史，请使用专用账户。",
+  "Try in your assistant: Group the attached CSV by region and calculate the mean of sales. Return the chart, report and run ID.": "可以对助手说：请按地区对附件 CSV 分组，计算销售额均值，给出图表、报告和运行编号。",
   "Compute locations": "计算位置",
   "This root is your local workspace. Create graphs and build capsules here. Choose a compute location when you run.": "当前根是你的本地工作空间。图和胶囊在这里创建，运行时再选择计算位置。",
   "Choose where to run and track progress": "选择计算位置并查看进度",
@@ -4611,6 +4664,12 @@ function route() {
       $("#operator-status").textContent = `${b80ErrorBrief(error)}`;
     });
   }
+  if (name !== "profile" && (state.tokenDetail?.ephemeral || state.tokenDetail?.key === "token.issuing" || !$("#token-client-config").hidden)) {
+    state.tokenGeneration += 1;
+    state.tokenDetail = null;
+    renderTokenDetail();
+    hideMcpClientConfig();
+  }
   if (name === "profile") {
     syncTokenOwnerGate();
     loadProfile().catch(() => {});
@@ -4826,7 +4885,13 @@ function bind() {
     if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
     loadTokens().catch(() => {});
   });
+  $("#token-preset").addEventListener("change", syncTokenPreset);
+  $("#token-issue-form").addEventListener("submit", (event) => { event.preventDefault(); issueToken(); });
   $("#token-issue").addEventListener("click", () => { if (canManageAccounts()) issueToken(); });
+  $("#token-activate").addEventListener("click", (event) => {
+    const keyId = event.currentTarget.dataset.keyId;
+    if (keyId) configureMcpService(keyId);
+  });
   const copyConfig = $("#token-copy-config");
   if (copyConfig) copyConfig.addEventListener("click", copyMcpClientConfig);
   $("#token-show-revoked").addEventListener("change", () => {

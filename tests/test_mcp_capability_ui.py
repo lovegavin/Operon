@@ -6,6 +6,7 @@ without configured-MCP support or with a fixed startup token.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from operon import mcp_service
@@ -106,3 +107,30 @@ def test_startup_token_mode_is_not_masqueraded_as_selected(tmp_path):
     assert selected["service"]["key_id"] == other["key_id"]
     assert selected["capability"]["mode"] == "static"
     assert selected["capability"]["effective_key_id"] == startup["key_id"]
+
+
+@pytest.mark.parametrize("fixed", [True, False], ids=["startup", "selected"])
+@pytest.mark.parametrize("inactive", ["revoked", "disabled", "expired"])
+def test_inactive_token_is_not_advertised_or_accepted(tmp_path, fixed, inactive):
+    accounts = _accounts(tmp_path)
+    issued = accounts.issue_mcp_key("viewer")
+    mcp_service.write_service(tmp_path, issued["key_id"])
+    app = create_gateway(tmp_path, mcp_token=issued["key"] if fixed else None, allow_configured_mcp=True)
+    with TestClient(app) as client:
+        headers = _headers(client, "owner", "owner-pass-1")
+        def effective():
+            return client.get("/api/mcp-service", headers=headers).json()["capability"]["effective_key_id"]
+
+        assert effective() == issued["key_id"]
+        if inactive == "revoked":
+            accounts.revoke_mcp_key(issued["key_id"])
+        elif inactive == "disabled":
+            accounts.disable("viewer")
+        else:
+            store = accounts._load_mcp_keys()
+            store["keys"][issued["key_id"]]["expires_at"] = "2000-01-01T00:00:00Z"
+            accounts._save_mcp_keys(store)
+        assert effective() is None
+        assert client.post("/api/mcp-service", headers=headers, json={"key_id": issued["key_id"]}).status_code == 409
+        response = client.post("/mcp", headers={"Authorization": "Bearer " + issued["key"]}, json={})
+        assert response.status_code == 401

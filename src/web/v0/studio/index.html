@@ -298,13 +298,19 @@
         </div>
         <div class="profile-table-wrap">
           <table>
-            <thead><tr><th>key</th><th>account</th><th>created</th><th>expires</th><th>state</th><th></th></tr></thead>
+            <thead><tr><th>key</th><th>account</th><th>Scope</th><th>created</th><th>expires</th><th>state</th><th></th></tr></thead>
             <tbody id="token-rows"></tbody>
           </table>
         </div>
-        <form id="token-issue-form" class="row profile-token-form">
+        <form id="token-issue-form" class="row profile-token-form" hidden>
+          <label class="profile-expiry"><span>Access</span>
+            <select id="token-preset">
+              <option value="analysis">CSV analysis assistant</option>
+              <option value="custom">Custom scope</option>
+            </select>
+          </label>
           <input id="token-account" placeholder="account" aria-label="account" required>
-          <input id="token-scope" placeholder="scope (e.g. root.read)" aria-label="scope (e.g. root.read)" value="*" required>
+          <input id="token-scope" placeholder="scope (e.g. root.read)" aria-label="scope (e.g. root.read)" hidden disabled required>
           <label class="profile-expiry"><span>Expiry</span>
             <select id="token-expires" required>
               <option value="7d">7 days</option>
@@ -315,13 +321,16 @@
             </select>
           </label>
           <button type="button" id="token-issue" class="ghost">Issue</button>
+          <p class="muted small" id="token-analysis-note">Allows CSV grouping in this workspace and access to this account’s analysis history, results and exports. No remote or admin tools. Use a dedicated account for separate history.</p>
         </form>
         <pre id="token-detail" hidden></pre>
         <div id="token-client-config" class="profile-service" hidden>
           <h3>MCP client configuration</h3>
           <p class="muted">Copy this configuration into your MCP client. The configuration contains the new token and is shown only this time.</p>
           <pre id="token-client-config-text"></pre>
+          <button id="token-activate" type="button" hidden>Enable this token for MCP</button>
           <button id="token-copy-config" class="ghost" type="button" disabled>Copy config</button>
+          <p class="muted" id="token-example" hidden>Try in your assistant: Group the attached CSV by region and calculate the mean of sales. Return the chart, report and run ID.</p>
         </div>
         <div id="mcp-service-card" class="profile-service">
           <h3>MCP service</h3>

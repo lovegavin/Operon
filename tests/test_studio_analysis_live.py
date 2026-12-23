@@ -22,8 +22,10 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.client.streamable_http import streamable_http_client
 
 from operon.accounts import Accounts
+from operon.serve import create_gateway
 from src.web.v0 import create_app
 
 
@@ -59,7 +61,9 @@ def live_studio(tmp_path, monkeypatch, request):
 
     # The parent frame only exchanges observations and a wake-up signal with pytest.
     # All Studio assets, login and commands come from the unmodified application.
-    app = FastAPI()
+    assistant = request.param == 'await assistant()'
+    gateway = create_gateway(tmp_path, allow_configured_mcp=True) if assistant else create_app(tmp_path)
+    app = FastAPI(lifespan=gateway.router.lifespan_context)
     observations = queue.Queue()
     resume = threading.Event()
 
@@ -70,15 +74,17 @@ def live_studio(tmp_path, monkeypatch, request):
     @app.post('/_observe')
     def observe(data: dict):
         observations.put(data)
-        if {'revision', 'downloading', 'granted', 'probe', 'review'} & data.keys():
+        if {'revision', 'downloading', 'granted', 'probe', 'review', 'config'} & data.keys():
             resume.wait(60)
             resume.clear()
 
-    app.mount('/', create_app(tmp_path))
+    app.mount('/', gateway)
     server = uvicorn.Server(uvicorn.Config(app, log_level='error'))
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         url = f'http://127.0.0.1:{sock.getsockname()[1]}/_driver'
+        if assistant:
+            monkeypatch.setenv('OPERON_MCP_URL', url.removesuffix('_driver') + 'mcp')
         worker = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
         worker.start()
         try:
@@ -210,6 +216,41 @@ def test_one_click_group_and_recover(live_studio):
     assert observed['rows'] == [['甲', '2', '8', '4']]
     assert '甲: 4' in set(ElementTree.fromstring(observed['chart']).itertext())
     assert '共 1 组，2 个有效值' in observed['report']
+
+
+@pytest.mark.parametrize('live_studio', ['await assistant()'], indirect=True, ids=['assistant'])
+def test_studio_assistant_config_group_revoke_and_recover(live_studio):
+    observations, resume, accounts, url = live_studio
+    issued = observations.get(timeout=45)
+    assert 'config' in issued, issued.get('error')
+    config = issued.pop('config')['mcpServers']['operon']
+    assert config['type'] == 'http' and config['url'] == url + '/mcp'
+    row, = accounts.list_mcp_keys()
+    assert row['sub'] == 'alice' and row['expires_at']
+    assert set(row['scope'].split(',')) == {'analysis.' + v for v in ('discover', 'group', 'list', 'result', 'export')}
+
+    async def analyze():
+        async with httpx.AsyncClient(headers=config['headers'], trust_env=False) as client:
+            async with streamable_http_client(config['url'], http_client=client) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    tools = {t.name: t for t in (await session.list_tools()).tools}
+                    assert set(tools) == {name.replace('.', '__') for name in row['scope'].split(',')}
+                    args = {'csv': 'region,sales\nNorth,4\nNorth,8\n', 'group': 'region', 'value': 'sales'}
+                    assert set(tools['analysis__group'].inputSchema['required']) == args.keys()
+                    reply = await session.call_tool('analysis__group', args)
+                    assert not reply.isError
+                    return json.loads(reply.content[0].text)
+
+    run = asyncio.run(asyncio.wait_for(analyze(), timeout=30))
+    assert run['result']['groups'] == [{'group': 'North', 'count': 2, 'sum': 12, 'mean': 6}]
+    resume.set()
+    observed = observations.get(timeout=45)
+    assert observed == {'capsule': run['capsule_id'], 'run': run['run_id'],
+                        'rows': [['North', '2', '12', '6']], 'report': run['result']['report'],
+                        'chart': run['result']['chart']}
+    assert not accounts.list_mcp_keys()
+    assert httpx.post(config['url'], headers=config['headers'], json={}, trust_env=False).status_code == 401
 
 
 @pytest.mark.parametrize('live_studio', ['await grants()'], indirect=True, ids=['compute-grants'])
@@ -345,11 +386,15 @@ async function exercise() {
     field(button).click();
     await wait(button, () => true);
   }
-  async function login(user, overview=false) {
+  async function login(user, overview=false, profile=false) {
     doc.querySelector('#login-account').value = user.toLowerCase();
     doc.querySelector('#login-password').value = user + '-Test-12345';
     doc.querySelector('#login-form').requestSubmit();
     await wait('login', () => !doc.querySelector('#app-view').hidden);
+    if (profile) {
+      await wait('profile', () => !doc.querySelector('#page-profile').hidden);
+      return;
+    }
     if (overview) {
       await wait('overview', () => !doc.querySelector('#page-overview').hidden);
       doc.querySelector('#page-overview a[href="#/analysis"]').click();
@@ -425,6 +470,37 @@ async function exercise() {
     await logout();
     check(!options('target').length, 'clear peer identity');
     await observe({changed:true});
+  }
+  async function assistant() {
+    const el = id => doc.getElementById(id);
+    const openProfile = async () => {
+      el('profile-menu-toggle').click(); el('menu-profile').click();
+      await wait('profile', () => !el('page-profile').hidden);
+    };
+    await openProfile();
+    check(el('profile-mcp').hidden, 'agent controls');
+    await logout(); await login('Owner', false, true);
+    await wait('service', () => el('mcp-service-url').textContent === location.origin + '/mcp');
+    check(el('token-preset').value === 'analysis' && el('token-scope').disabled &&
+          el('token-expires').value === '7d', 'restricted default');
+    el('token-account').value = 'alice'; el('token-issue').click();
+    const activate = el('token-activate'), text = el('token-client-config-text');
+    await wait('issue', () => !activate.hidden && text.textContent);
+    const config = JSON.parse(text.textContent), id = activate.dataset.keyId;
+    check(!el('token-example').hidden && !el('token-copy-config').disabled, 'assistant instructions');
+    activate.click();
+    await wait('enable', () => activate.hidden && el('mcp-service-state').textContent.includes(id));
+    check(text.textContent && !el('token-client-config').hidden, 'still copyable');
+    await observe({config});
+    doc.defaultView.confirm = message => message.includes(id);
+    doc.querySelector(`[data-revoke="${id}"]`).click();
+    await wait('revoke', () => !doc.querySelector('[data-revoke]') && !el('mcp-service-state').textContent.includes(id));
+    check(!text.textContent && el('token-client-config').hidden && !doc.querySelector('.profile-token-badge'), 'clear configuration');
+    await logout(); await login('Alice', false, true);
+    doc.querySelector('a[href="#/analysis"]').click();
+    await wait('recover', () => options('capsules').length);
+    input('capsule', options('capsules')[0]); input('run-id', options('runs')[0]);
+    await click('lookup'); await observe(await result());
   }
   async function grants() {
     check(doc.querySelector('#topbar-accounts').hidden, 'agent cannot grant');
