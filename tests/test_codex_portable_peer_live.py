@@ -1,6 +1,6 @@
 """Opt-in installation test for a private, operator-provided Linux test host."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
@@ -480,6 +480,7 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
 
     from operon import analysis
     from operon.receipts import ReceiptStore
+    from test_codex_lost_response_live import _DISCONNECTS, _drop_first_reply
     from test_workspace_ssh_live import (CSV, PATH, PRIVATE, VERBS, _checked, _environment, _json, _meta,
                                          _via, _wait, serve_root)
 
@@ -510,7 +511,7 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
                      "--expected-account", "worker", *args)
 
     @contextmanager
-    def tools_for(verbs, session):
+    def tools_for(verbs, session, *, drop=None):
         with serve_root(root, cwd) as web:
             _login(web, "owner", "Owner-Test-12345")
             args = {"account": "alice", "scope": ",".join("workspace." + v for v in verbs), "expires": "1d"}
@@ -520,9 +521,23 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
             key = {"key_id": issued["key_id"]}
             try:
                 web.post("/api/mcp-service", json=key).raise_for_status()
-                with _codex(config, tmp_path / session, family="workspace") as (tools, call):
+                with ExitStack() as clients:
+                    endpoint = config
+                    if drop:
+                        endpoint, calls, committed = clients.enter_context(
+                            _drop_first_reply(config, root, drop, "submit", family="workspace"))
+                    tools, call = clients.enter_context(_codex(endpoint, tmp_path / session, family="workspace"))
                     assert set(tools) == {"workspace__" + verb for verb in verbs}
                     yield _via(call, confirmed)
+                if drop:
+                    assert len(calls) == 1
+                    receipt, = [row for row in _checked(committed) if row["receipt_id"] not in seen]
+                    seen.add(receipt["receipt_id"])
+                    assert receipt["workspace"] == {"account": "worker", "root_id": profile["root_id"],
+                                                    "capsule_id": capsule, "run_id": receipt["run_id"],
+                                                    "state": "queued"}
+                    interrupted.append({"phase": drop, "posts": len(calls), "receipt": receipt["receipt_id"],
+                                        "run_id": receipt["run_id"]})
             finally:
                 reply = web.post("/api/execute", json={"command": "mcp-token.revoke", "args": key})
                 assert reply.raise_for_status().json()["ok"]
@@ -539,10 +554,30 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
         act("save", graph=graph, create_only=True, error="revision_conflict")
         built = act("build", revision=revision, files={"csv": meta})
         capsule = built["capsule_id"]
-        queued = act("submit", capsule=capsule, request_id="work")
-        run = queued["run_id"]
-        assert queued["state"] == "queued" and act("submit", capsule=capsule, request_id="work") == queued
-        extra = act("submit", capsule=capsule, request_id="discard")
+
+    # Drop real MCP replies on the initiating host. The remote worker remains offline.
+    seen = set()
+    interrupted = []
+    for phase, key in (("headers", "work"), ("body", "discard")):
+        with tools_for(["submit"], "断线-" + phase, drop=phase) as act:
+            with pytest.raises(RuntimeError, match="(?i)" + "|".join(_DISCONNECTS)) as failure:
+                act("submit", capsule=capsule, request_id=key)
+        interrupted[-1]["client_error"] = next(s for s in _DISCONNECTS if s in str(failure.value).lower())
+    peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
+    try:
+        jobs = peer.cli("analysis", "jobs")["jobs"]
+    finally:
+        peer.cli("logout")
+    assert jobs == [{"capsule_id": capsule, "state": "queued", "run_id": row["run_id"]} for row in interrupted]
+    queued, extra = jobs
+    run = queued["run_id"]
+    assert run != extra["run_id"]
+    record_property("ssh_disconnected", json.dumps(interrupted))
+    with tools_for(["list", "submit", "cancel"], "提交恢复") as act:
+        assert act("list")["jobs"] == jobs
+        assert act("submit", capsule=capsule, request_id="work") == queued
+        assert act("submit", capsule=capsule, request_id="discard") == extra
+        assert act("list")["jobs"] == jobs
         cancelled = act("cancel", run=extra["run_id"])
         assert cancelled == {**extra, "state": "cancelled"}
     assert workspace("status", "--run", run) == queued
@@ -559,11 +594,21 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
         bundle = act("export", capsule=capsule, run=run)
     assert workspace("export", "--capsule", capsule, "--run", run) == bundle
     assert workspace("submit", "--capsule", capsule, "--request-id", "work") == done
+    with peer.gateway(), tools_for(["submit", "list", "status", "export"], "明确重跑") as act:
+        new_job = act("submit", capsule=capsule, request_id="rerun")
+        rerun = new_job["run_id"]
+        assert rerun not in {run, extra["run_id"]}
+        again = _wait(lambda value: act("status", run=value), new_job, "succeeded")
+        assert act("submit", capsule=capsule, request_id="rerun") == again
+        assert act("export", capsule=capsule, run=rerun) == {**bundle, "run_id": rerun}
+        assert act("list")["jobs"] == [done, cancelled, again]
     peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
     flags = ("--capsule", capsule, "--run", run)
     assert peer.cli("analysis", "export", *flags) == bundle
     actual = peer.cli("analysis", "result", *flags)
     assert actual["status"] == "succeeded" and actual["revision"] == revision
+    assert peer.cli("analysis", "result", "--capsule", capsule, "--run", rerun) == {**actual, "run_id": rerun}
+    assert peer.cli("analysis", "jobs") == {"jobs": [done, cancelled, again]}
     peer.cli("logout")
     assert set(bundle["files"]) == {"chart.svg", "report.txt", "groups.json"}
     assert json.loads(bundle["files"]["groups.json"]["content"]) == [
@@ -585,7 +630,7 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
         record_property("ssh_studio", json.dumps(pickup))
     record_property("ssh_workspace", json.dumps({
         "seconds": round(time.monotonic() - started, 2), "methods": VERBS, "capsule": capsule, "revision": revision,
-        "run": run, "cancelled": extra["run_id"], "files": {k: v["sha256"] for k, v in bundle["files"].items()}}))
+        "run": run, "rerun": rerun, "cancelled": extra["run_id"], "files": {k: v["sha256"] for k, v in bundle["files"].items()}}))
 
 
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_SSH_BROWSER")),

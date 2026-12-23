@@ -18,9 +18,10 @@ _DISCONNECTS = ("http 502", "http request failed", "transport closed", "connecti
 
 
 @contextmanager
-def _drop_first_reply(config, root, phase, verb="group"):
+def _drop_first_reply(config, root, phase, verb="group", *, family="analysis"):
     """Forward test MCP requests, losing only the first successful reply for this tool."""
     assert config["url"].startswith("http://127.0.0.1:")
+    assert phase in ("headers", "body") and family in ("analysis", "workspace")
     calls = []
     committed = []
 
@@ -35,7 +36,7 @@ def _drop_first_reply(config, root, phase, verb="group"):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             request = json.loads(body) if body else {}
             targeted = (request.get("method") == "tools/call"
-                        and request["params"]["name"] == "analysis__" + verb)
+                        and request["params"]["name"] == family + "__" + verb)
             first = False
             if targeted:
                 calls.append(request["id"])
@@ -44,13 +45,18 @@ def _drop_first_reply(config, root, phase, verb="group"):
                 "Authorization", "Content-Type", "Accept", "Mcp-Session-Id", "Mcp-Protocol-Version",
                 "Last-Event-ID") if name in self.headers}
             reply = httpx.request(self.command, config["url"], headers=headers, content=body,
-                                  trust_env=False, timeout=15)
+                                  trust_env=False, timeout=30)
             drop = first and reply.status_code == 200
             if drop:
-                # The client has received no reply bytes. Verify the completed
-                # result on disk now, independent of later readback via MCP.
-                files = list((root / "data/analysis").glob("*/capsules/*/runs/*.json"))
-                committed.extend(json.loads(path.read_bytes())["record"] for path in files)
+                # Observe the actual durable records while the response is still withheld.
+                if family == "workspace":
+                    from operon.receipts import ReceiptStore
+
+                    committed.extend(row for row in ReceiptStore(root / "data").list("workspace")
+                                     if row["command"] == "workspace." + verb and row["state"] == "succeeded")
+                else:
+                    files = list((root / "data/analysis").glob("*/capsules/*/runs/*.json"))
+                    committed.extend(json.loads(path.read_bytes())["record"] for path in files)
                 if phase == "headers":
                     return
             self.send_response(reply.status_code)
