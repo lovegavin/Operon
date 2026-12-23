@@ -425,7 +425,6 @@
           "type": "string",
           "required": true,
           "enum": [
-            "owner",
             "admin",
             "agent"
           ],
@@ -1907,20 +1906,13 @@
     {
       "name": "receipt.show",
       "kind": "query",
-      "description": "Show one receipt, optionally from a remote root.",
+      "description": "Show a receipt from this root by receipt or plan ID.",
       "args": [
         {
           "name": "id",
           "type": "string",
           "required": true,
           "description": "Receipt id."
-        },
-        {
-          "name": "remote",
-          "flag": "--remote",
-          "type": "string",
-          "required": false,
-          "description": "Read the receipt from this remote profile."
         }
       ],
       "roles": [
@@ -2219,7 +2211,7 @@
     {
       "name": "root.audit",
       "kind": "query",
-      "description": "Read, verify or bundle the audit log.",
+      "description": "Read the audit log or verify the sequence of its entries.",
       "args": [
         {
           "name": "limit",
@@ -2233,14 +2225,7 @@
           "flag": "--verify",
           "type": "boolean",
           "required": false,
-          "description": "Verify audit-chain digests."
-        },
-        {
-          "name": "bundle",
-          "flag": "--bundle",
-          "type": "boolean",
-          "required": false,
-          "description": "Write a signed audit bundle."
+          "description": "Verify that audit entries are numbered consecutively."
         }
       ],
       "roles": [
