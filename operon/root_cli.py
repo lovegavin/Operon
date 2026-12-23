@@ -493,7 +493,9 @@ def _pid_alive(pid):
 COMMAND_TREE = """Operon root commands:
 
   version [--json]
-  analysis discover
+  analysis discover [--query TERMS] [--name OPERATOR] [--version VERSION]
+  analysis assets [--capsule ID]
+  analysis link --sources JSON [--capsule ID]
   analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN
   analysis save --graph JSON
   analysis show --revision REVISION
@@ -650,7 +652,8 @@ def _build_parser():
                 source.add_argument("--csv-stdin", action="store_true",
                                     help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
             else:
-                action.add_argument("--" + field.replace("_", "-"), required=verb != "list")
+                required = verb not in ("list", "discover", "assets") and (verb, field) != ("link", "capsule")
+                action.add_argument("--" + field.replace("_", "-"), required=required)
 
     account = subparsers.add_parser("account", help="manage local accounts")
     account_sub = account.add_subparsers(dest="account_command", metavar="<action>")
@@ -1119,7 +1122,9 @@ def _build_parser():
 
 
 _ANALYSIS_ARGS = {
-    "discover": (),
+    "discover": ("query", "name", "version"),
+    "assets": ("capsule",),
+    "link": ("sources", "capsule"),
     "group": ("csv", "group", "value"),
     "save": ("graph",),
     "show": ("revision",),
@@ -3896,7 +3901,7 @@ class RootApp:
                                analysis_submission=access["analysis_submission"], quota=access["quota"],
                                cost=access["cost"], sent=access["plan_sent"])
             else:
-                payload = discover() if verb == "discover" else getattr(workspace, verb)(**fields)
+                payload = discover(**fields) if verb == "discover" else getattr(workspace, verb)(**fields)
         except RemoteError as error:
             raise _map_remote_error(error) from error
         except AnalysisError as error:

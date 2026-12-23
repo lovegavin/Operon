@@ -6,8 +6,30 @@
     {
       "name": "analysis.discover",
       "kind": "query",
-      "description": "Inspect available operators, graph template and synthetic sample without writing. For custom graphs adapt columns, then save, build and run. Never substitute sample data for user data.",
-      "args": [],
+      "description": "Search installed operators or inspect an exact implementation, ports, parameters and requirements. For custom graphs adapt the example to user inputs, save and build. Never substitute sample data for user data.",
+      "args": [
+        {
+          "name": "query",
+          "flag": "--query",
+          "type": "string",
+          "required": false,
+          "description": "Search terms in English or Chinese. All terms must match."
+        },
+        {
+          "name": "name",
+          "flag": "--name",
+          "type": "string",
+          "required": false,
+          "description": "Exact operator name, such as table.group."
+        },
+        {
+          "name": "version",
+          "flag": "--version",
+          "type": "string",
+          "required": false,
+          "description": "Exact operator implementation version."
+        }
+      ],
       "roles": [
         "owner",
         "admin",
@@ -15,6 +37,56 @@
       ],
       "mutates": false,
       "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.assets",
+      "kind": "query",
+      "description": "Inspect required files and verify their local availability without installing or running. Use a capsule ID to inspect that frozen plan, or omit it to inspect the installed table library.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": false,
+          "description": "An exact capsule ID in this account."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.link",
+      "kind": "invoke",
+      "description": "Administrator only. Verify and hardlink selected files from your workspace into the shared local asset library for a capsule or the installed table library. Changes to a linked file affect the shared copy. No execution or network access.",
+      "args": [
+        {
+          "name": "sources",
+          "flag": "--sources",
+          "type": "string",
+          "required": true,
+          "description": "JSON object mapping each required SHA-256 from analysis.assets to a file relative to your workspace, using / as separator."
+        },
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": false,
+          "description": "An exact capsule ID in this account. Omit for the installed table library."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
       "ticket": "none"
     },
     {

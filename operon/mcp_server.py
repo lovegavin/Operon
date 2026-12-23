@@ -440,6 +440,9 @@ def _scope_allows(scope, command_id):
     # Existing analysis.* keys must not gain network access via a combined query.
     if command_id == "analysis.review" and not _scope_allows(scope, "remote.check"):
         return False
+    # An existing analysis wildcard must not grant shared asset library writes.
+    if command_id == "analysis.link":
+        return any(part.strip() in ("*", command_id) for part in str(scope or "*").split(","))
     for part in str(scope or "*").split(","):
         pattern = part.strip()
         if pattern and (pattern == "*" or fnmatch.fnmatchcase(command_id, pattern)):
@@ -518,7 +521,7 @@ def _build_arguments(command: CommandSpec, arguments: Mapping[str, Any]) -> list
                 "%r must be one of %s" % (arg.name, ", ".join(arg.enum)),
             )
         token = str(value)
-        if arg.flag and command.id in ("analysis.group", "analysis.list"):
+        if arg.flag and command.id.startswith("analysis."):
             tail.append(f"{arg.flag}={token}")
         elif arg.flag:
             tail.extend([arg.flag, token])

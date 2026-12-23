@@ -1,0 +1,196 @@
+"""Exercise a real data-file operator through docs/protocol/{operator-library,capsule-run}.md."""
+
+import csv
+import hashlib
+import io
+import json
+from pathlib import Path
+import shutil
+from xml.etree import ElementTree
+
+import pytest
+
+from operon import analysis
+from operon.analysis import AnalysisError, Workspace
+from operon.assets import blob_store, local_files
+
+
+_REGIONS = Path(__file__).resolve().parents[1] / "assets" / "tables" / "m49-regions.csv"
+_NAME = "table.m49_region"
+_BASE = {"table.group", "chart.bar", "report.summary"}
+_ACCOUNT = {"username": "alice", "created_at": "test"}
+
+
+def _names(payload):
+    names = {item["name"] for item in payload["operators"]}
+    assert names == set(payload["descriptions"])
+    return names
+
+
+def test_catalog_search_description_and_complete_examples():
+    full = analysis.discover()
+    assert _names(full) == _BASE | {_NAME}
+    assert full["example"]["graph"] == analysis._group_graph("group", "value")
+    assert _names(analysis.discover("CSV")) == {_NAME, "table.group"}
+    assert _names(analysis.discover("地区代码")) == {_NAME}
+    assert _names(analysis.discover("bar SVG")) == {"chart.bar"}
+    assert _names(analysis.discover("报告")) == {"report.summary"}
+    assert _names(analysis.discover(version="1.0.0")) == _BASE | {_NAME}
+    exact = analysis.discover("m49 column", name=_NAME, version="1.0.0")
+    assert _names(exact) == {_NAME}
+    description = exact["descriptions"][_NAME]
+    assert all("m49-regions.csv" in description[lang] for lang in ("en", "zh"))
+    assert exact["operators"] == [analysis._catalog()[_NAME, "1.0.0"][0]]
+    assert exact["example"]["graph"] == analysis._region_graph("region", "value")
+    assert "source" not in exact["operators"][0]
+    description.clear()
+    assert analysis.discover(name=_NAME)["descriptions"][_NAME]["zh"]
+    for criteria in ({"name": _NAME.upper()}, {"name": _NAME, "version": "1.0.1"},
+                     {"name": _NAME, "query": "chart"}, {"query": "no such operator"}):
+        lookup = analysis.discover(**criteria)
+        assert _names(lookup) == set() and lookup["example"] is None
+
+
+@pytest.mark.parametrize("filters", [{"query": ""}, {"name": " "}, {"version": 1}, {"query": []}])
+def test_invalid_search_arguments(filters):
+    with pytest.raises(AnalysisError) as exc:
+        analysis.discover(**filters)
+    assert exc.value.code == "invalid_argument"
+
+
+@pytest.mark.parametrize("missing", [_NAME, *sorted(_BASE)])
+def test_missing_implementation_cannot_trigger_incomplete_examples(tmp_path, monkeypatch, missing):
+    library = tmp_path / "tables"
+    shutil.copytree(analysis.TABLES, library)
+    (library / missing / "operator.py").unlink()
+    monkeypatch.setattr(analysis, "TABLES", library)
+    full = analysis.discover()
+    assert _names(full) == (_BASE | {_NAME}) - {missing}
+    assert bool(full["example"]) == (missing == _NAME)
+    assert analysis.discover(name=_NAME)["example"] is None
+    if missing == _NAME:
+        result = Workspace(tmp_path / "data", _ACCOUNT).group("key,n\nA,2", "key", "n")
+        assert result["result"]["groups"][0]["sum"] == 2
+
+
+@pytest.mark.parametrize("file", ["operator.py", "operator.json"])
+def test_catalog_rejects_changed_source_or_requirement(tmp_path, monkeypatch, file):
+    library = tmp_path / "tables"
+    shutil.copytree(analysis.TABLES / _NAME, library / _NAME)
+    path = library / _NAME / file
+    if file == "operator.json":
+        meta = json.loads(path.read_bytes())
+        meta["assets"][0]["selector"]["sha256"] = "0" * 64
+        path.write_text(json.dumps(meta), encoding="utf-8")
+    else:
+        path.write_bytes(path.read_bytes() + b"\n")
+    monkeypatch.setattr(analysis, "TABLES", library)
+    with pytest.raises(AnalysisError) as exc:
+        analysis.discover(name=_NAME)
+    assert exc.value.code == "library_invalid"
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    return Workspace(tmp_path / "数据", _ACCOUNT)
+
+
+def _build(workspace, graph, text):
+    saved = workspace.save(json.dumps(graph))
+    inputs = json.dumps({"csv": text}, ensure_ascii=False)
+    return workspace.build(saved["revision"], inputs)["capsule_id"]
+
+
+def _failed(workspace, capsule, code):
+    with pytest.raises(AnalysisError) as exc:
+        workspace.run(capsule)
+    assert exc.value.code == code
+    run = exc.value.details["run_id"]
+    record = json.loads((workspace.capsules / capsule / "runs" / (run + ".json")).read_bytes())["record"]
+    assert "result" not in record and record["status"] == "failed"
+    assert not list((workspace.base / "cache").iterdir())
+    return record
+
+
+def test_real_lookup_missing_asset_install_uninstall_replay_and_export(workspace, monkeypatch):
+    example = analysis.discover(name=_NAME)["example"]
+    capsule = _build(workspace, example["graph"], example["inputs"]["csv"])
+    file = workspace.capsules / capsule / "plan.json"
+    before = file.read_bytes()
+    assert _REGIONS.read_bytes() not in before and b"Africa" not in before
+    requirements = local_files.requirements(workspace._verified(capsule)[2])
+    assert requirements == local_files.requirements(analysis._catalog())
+    asset, = requirements["requirements"]
+    digest = hashlib.sha256(_REGIONS.read_bytes()).hexdigest()
+    assert digest == asset["selector"]["sha256"]
+    assert not (workspace.data / "assets").exists()
+    failed = _failed(workspace, capsule, "environment_failed")
+    assert failed["steps"] == [] and digest in failed["error"]["message"]
+    regular = workspace.group(example["inputs"]["csv"], "region", "value")
+    assert [row["group"] for row in regular["result"]["groups"]] == ["002", "142"]
+
+    monkeypatch.setattr(analysis, "TABLES", workspace.data / "absent")
+    assert not analysis.discover()["operators"]
+    workspace_file = workspace.data / "workspaces" / "alice" / "地区.csv"
+    workspace_file.parent.mkdir(parents=True)
+    shutil.copyfile(_REGIONS, workspace_file)
+    plan = local_files.link_plan(workspace.data, "alice", requirements, {digest: workspace_file.name}, capsule_id=capsule)
+    local_files.link(workspace.data, "alice", requirements, plan)
+    workspace_file.unlink()
+    first = workspace.run(capsule)
+    assert [step["id"] for step in first["steps"]] == ["regions", "grouped", "chart", "summary"]
+    groups = [{"group": "Africa", "count": 2, "sum": 4, "mean": 2},
+              {"group": "Asia", "count": 1, "sum": 4, "mean": 4}]
+    assert first["result"]["groups"] == groups
+    exported = workspace.export(capsule, first["run_id"])["files"]
+    assert json.loads(exported["groups.json"]["content"]) == groups
+    assert {"Africa: 2", "Asia: 4"} <= set(ElementTree.fromstring(exported["chart.svg"]["content"]).itertext())
+    assert '"Asia"' in exported["report.txt"]["content"]
+    reopened = Workspace(workspace.data, _ACCOUNT)
+    replay = reopened.run(capsule)
+    assert replay["run_id"] != first["run_id"]
+    assert replay["result"] == first["result"]
+    assert reopened.result(capsule, first["run_id"]) == first
+    with pytest.raises(AnalysisError) as exc:
+        reopened.result(capsule, failed["run_id"])
+    assert exc.value.code == "environment_failed"
+    assert file.read_bytes() == before and not list((workspace.base / "cache").iterdir())
+
+
+def test_all_region_codes_and_quoted_csv_fields(workspace):
+    text = ('\ufeff金额, 大区 ,备注\r\n1,002,"两个,字段"\r\n2,009,"跨\n行"\r\n'
+            '\r\n3,019,"双""引号"\r\n4, 142 ,\r\n-5,150,end\r\n,150,空值')
+    graph = analysis._region_graph("大区", "金额")
+    blob_store.add_asset(workspace.data, str(_REGIONS))
+    capsule = _build(workspace, graph, text)
+    record = workspace.run(capsule)
+    labeled = record["steps"][0]["outputs"]["csv"]
+    assert list(csv.reader(io.StringIO(labeled, newline=""))) == [
+        ["金额", " 大区 ", "备注"], ["1", "Africa", "两个,字段"], ["2", "Oceania", "跨\n行"], [],
+        ["3", "Americas", '双"引号'], ["4", "Asia", ""], ["-5", "Europe", "end"], ["", "Europe", "空值"],
+    ]
+    assert {row["group"]: row["sum"] for row in record["result"]["groups"]} == {
+        "Africa": 1, "Oceania": 2, "Americas": 3, "Asia": 4, "Europe": -5,
+    }
+
+
+@pytest.mark.parametrize("code", ["", "001", "156", "19", "0142", "Asia", "９９９"])
+def test_unknown_world_country_or_malformed_code_stops_before_grouping(workspace, code):
+    blob_store.add_asset(workspace.data, str(_REGIONS))
+    capsule = _build(workspace, analysis._region_graph("r", "n"), f"r,n\n002,4\n{code},5\n")
+    failed = _failed(workspace, capsule, "step_failed")
+    assert [(step["id"], step["status"]) for step in failed["steps"]] == [("regions", "failed")]
+    assert "line 3" in failed["error"]["message"] and "M49" in failed["error"]["message"]
+
+
+@pytest.mark.parametrize(("text", "detail"), [
+    ("r,r,n\n002,142,4", "unique"),
+    ("id,n\n002,4", "column"),
+    ("r,n\n002,4,extra", "number of fields"),
+    ('r,n\n"unterminated,4', "line 2"),
+])
+def test_invalid_csv_keeps_the_failing_region_step(workspace, text, detail):
+    blob_store.add_asset(workspace.data, str(_REGIONS))
+    capsule = _build(workspace, analysis._region_graph("r", "n"), text)
+    failed = _failed(workspace, capsule, "step_failed")
+    assert failed["steps"][0]["id"] == "regions" and detail in failed["error"]["message"]

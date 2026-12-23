@@ -25,16 +25,26 @@ class TableOperatorTests(unittest.TestCase):
                             {k: {'type': 'string', 'required': True} for k in PARAMS}),
             'chart.bar': ({'groups': 'json'}, {'svg': 'text'}, {}),
             'report.summary': ({'groups': 'json'}, {'report': 'text'}, {}),
+            'table.m49_region': ({'csv': 'text'}, {'csv': 'text'},
+                                 {'column': {'type': 'string', 'required': True}}),
         }
         self.assertEqual({p.name for p in LIBRARY.iterdir()}, set(specs) | {'pyproject.toml'})
         self.assertTrue((LIBRARY / 'pyproject.toml').is_file())
         for name, (inputs, outputs, parameters) in specs.items():
             directory = LIBRARY / name
             self.assertEqual({p.name for p in directory.iterdir()}, {'operator.json', 'operator.py'})
-            self.assertEqual(json.loads((directory / 'operator.json').read_text(encoding='utf-8')), {
-                'name': name, 'version': '1.0.0', 'inputs': inputs, 'outputs': outputs,
-                'parameters': parameters, 'environment': [], 'assets': [],
-            })
+            expected = {'name': name, 'version': '1.0.0', 'inputs': inputs, 'outputs': outputs,
+                        'parameters': parameters, 'environment': [], 'assets': []}
+            if name == 'table.m49_region':
+                expected['environment'] = ['m49_regions']
+                expected['assets'] = [{
+                    'id': 'm49_regions', 'kind': 'file', 'mount': 'm49-regions.csv', 'required': True,
+                    'selector': {
+                        'sha256': 'c6ddcd90c728bc0c7a4996df9c3d4ff21242b8666c772f878db39fbe2f624fc1',
+                        'min_bytes': 68, 'max_bytes': 68,
+                    },
+                }]
+            self.assertEqual(json.loads((directory / 'operator.json').read_text(encoding='utf-8')), expected)
 
     def test_group_and_fan_out_across_json_boundary(self):
         result = invoke('table.group', {'csv': SAMPLE}, PARAMS)

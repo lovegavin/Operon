@@ -36,6 +36,9 @@ def test_asset_add_materialises_verified_blob_and_resolver_can_read_it(tmp_path)
 
     listed = root_modules.handle({"module": "asset", "kind": "list"}, ctx)
     assert listed["store"][0]["sha256"] == digest and listed["store"][0]["blob_present"] is True
+    assert listed["store"][0]["origin_note"] == str(source)
+    viewer = root_modules.handle({"module": "asset", "kind": "list"}, {**ctx, "account": "alice", "role": "agent"})
+    assert "origin_note" not in viewer["store"][0] and viewer["store"][0]["sha256"] == digest
     state = root_modules.handle({"module": "asset", "kind": "status"}, ctx)
     assert state["store_assets"] == 1 and state["blobs"] == 1 and state["store_bytes"] == len(payload)
 

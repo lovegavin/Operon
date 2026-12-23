@@ -7,6 +7,8 @@ import re
 import shlex
 import sys
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+import shutil
 from xml.etree import ElementTree
 
 import pytest
@@ -19,11 +21,11 @@ from src.web.v0 import create_app
 
 
 class Analyst:
-    def __init__(self, root, accounts, client, username):
+    def __init__(self, root, accounts, client, username, role="agent"):
         self.root = root
         self.client = client
         password = f"{username}-Test-12345"
-        accounts.create(username, "agent", password=password)
+        accounts.create(username, role, password=password)
         login = client.post("/api/auth/login", json={"account": username, "password": password})
         assert login.status_code == 200
         self.token = login.json()["token"]
@@ -78,6 +80,94 @@ def analysts(tmp_path):
     accounts.create("owner", "owner", password="Owner-Test-12345")
     with TestClient(create_app(tmp_path)) as client:
         yield tuple(Analyst(tmp_path, accounts, client, user) for user in ("alice", "bob"))
+
+
+def test_search_and_describe_file_operator_across_surfaces(analysts):
+    alice, _ = analysts
+    criteria = dict(query="地区代码", name="table.m49_region", version="1.0.0")
+    expected = alice.cli("discover", **criteria)
+    op, = expected["operators"]
+    assert op["name"] == criteria["name"] and op["environment"] == ["m49_regions"]
+    assert expected["example"]["graph"]["nodes"][0]["operator"]["name"] == op["name"]
+    for read in (alice.http, alice.mcp):
+        assert read("discover", **criteria) == expected
+        assert read("discover", query="--group")["operators"] == []
+        assert read("discover", version="2.0")["example"] is None
+    assert alice.cli("list") == {"graphs": [], "capsules": []}
+
+
+def test_missing_asset_admin_supply_and_same_capsule_recovery(analysts, tmp_path, monkeypatch):
+    from operon import analysis
+
+    alice, bob = analysts
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    admin = Analyst(tmp_path, accounts, alice.client, "curator", role="admin")
+    example = alice.mcp("discover", name="table.m49_region")["example"]
+    revision = alice.http("save", graph=json.dumps(example["graph"]))["revision"]
+    capsule = alice.cli("build", revision=revision, inputs=json.dumps({"csv": "region,value\n142,7\n002,2\n142,4"}))["capsule_id"]
+    required = alice.mcp("assets", capsule=capsule)
+    assert required == alice.cli("assets", capsule=capsule) == alice.http("assets", capsule=capsule)
+    file, = required["files"]
+    assert file["error"] == "asset_not_found" and not file["verified"]
+    assert admin.cli("assets")["files"] == [file]
+    assert not (tmp_path / "data/assets").exists()
+    assert alice.cli("list")["capsules"][0]["runs"] == []
+    bob.http("assets", capsule=capsule, error="not_found")
+    admin.cli("assets", capsule=capsule, error="not_found")
+    failed = alice.http("run", capsule=capsule, error="environment_failed")["detail"]
+    assert failed["failed_step"] is None
+
+    digest = file["selector"]["sha256"]
+    source = "基础数据/大区.csv"
+    sources = json.dumps({digest: source})
+    alice.cli("link", sources=sources, error="forbidden")
+    alice.mcp("link", sources=sources, error="permission_denied")
+    denied = alice.client.post("/api/execute", headers={"Authorization": "Bearer " + alice.token},
+                               json={"command": "analysis.link", "args": {"sources": sources}})
+    assert denied.status_code == 403
+    assert not (tmp_path / "data/assets").exists()
+    error = admin.http("link", sources=sources, error="asset_source_missing")
+    assert str(tmp_path) not in str(error)
+    admin.cli("link", sources=json.dumps({digest: "../other/file.csv"}), error="asset_path_denied")
+    admin.mcp("link", sources="{}", error="asset_plan_incomplete")
+    path = tmp_path / "data/workspaces/curator" / source
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"wrong")
+    admin.http("link", sources=sources, error="asset_mismatch")
+    assert not (tmp_path / "data/assets").exists()
+    shutil.copyfile(Path(__file__).parents[1] / "assets/tables/m49-regions.csv", path)
+    receipt = admin.mcp("link", sources=sources)
+    assert receipt == admin.http("link", sources=sources) == admin.cli("link", sources=sources)
+    assert receipt["files"][0]["sha256"] == digest and str(tmp_path) not in str(receipt)
+    assert path.samefile(tmp_path / "data/assets/blobs" / digest)
+    monkeypatch.setattr(analysis, "TABLES", tmp_path / "uninstalled")
+    assert alice.cli("assets")["files"] == []
+    file, = alice.http("assets", capsule=capsule)["files"]
+    assert file["verified"] and file["error"] is None
+    success = alice.mcp("run", capsule=capsule)
+    assert success["run_id"] != failed["run_id"]
+    assert success["result"]["groups"] == [
+        {"group": "Africa", "sum": 2, "mean": 2, "count": 1},
+        {"group": "Asia", "sum": 11, "mean": 5.5, "count": 2},
+    ]
+    lookup = dict(capsule=capsule, run=success["run_id"])
+    assert alice.cli("export", **lookup) == alice.http("export", **lookup)
+    assert alice.mcp("result", capsule=capsule, run=failed["run_id"], error="environment_failed")["details"] == failed
+    path.write_bytes(path.read_bytes().replace(b"Asia", b"asia"))
+    damaged, = alice.cli("assets", capsule=capsule)["files"]
+    assert not damaged["verified"] and damaged["error"] == "asset_store_corrupt"
+    alice.mcp("run", capsule=capsule, error="environment_failed")
+    assert alice.http("result", **lookup) == success
+
+
+def test_analysis_wildcard_cannot_publish_assets(analysts, tmp_path):
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    for scope, allowed in (("analysis.*", False), ("@analysis", False), ("analysis.link", True)):
+        key = accounts.issue_mcp_key("owner", scope=scope)["key"]
+        tools = {t.name for t in mcp_server.tool_definitions(account=accounts.verify_mcp_key(key))}
+        assert ("analysis__link" in tools) == allowed
+        response = mcp_server.dispatch_tool(tmp_path, key, "analysis.link", {"sources": "{}"})
+        assert response["error"]["code"] == ("asset_plan_incomplete" if allowed else "scope_denied")
 
 
 def test_discover_edit_freeze_run_and_reopen_across_surfaces(analysts):

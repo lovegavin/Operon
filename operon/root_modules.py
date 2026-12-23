@@ -627,6 +627,9 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     assets = _entry_names(data / "assets")
     try:
         stored = blob_store.list_assets(data)
+        if not _ctx_admin(ctx):
+            for row in stored:
+                row.pop("origin_note", None)
         materialized = _materialized_asset_rows(data)
     except blob_store.BlobStoreError as error:
         return failure("asset", "list", error.code, error.message)

@@ -1,0 +1,23 @@
+{
+  "name": "table.m49_region",
+  "version": "1.0.0",
+  "inputs": {"csv": "text"},
+  "outputs": {"csv": "text"},
+  "parameters": {
+    "column": {"type": "string", "required": true}
+  },
+  "environment": ["m49_regions"],
+  "assets": [
+    {
+      "id": "m49_regions",
+      "kind": "file",
+      "mount": "m49-regions.csv",
+      "required": true,
+      "selector": {
+        "sha256": "c6ddcd90c728bc0c7a4996df9c3d4ff21242b8666c772f878db39fbe2f624fc1",
+        "min_bytes": 68,
+        "max_bytes": 68
+      }
+    }
+  ]
+}

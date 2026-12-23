@@ -59,7 +59,8 @@ def test_wheel_resources_are_complete_and_separate(wheels):
     with zipfile.ZipFile(library) as bundle:
         files = {name for name in bundle.namelist() if ".dist-info/" not in name}
         assert files == {f"library/tables/{op}/operator.{ext}"
-                         for op in ("table.group", "chart.bar", "report.summary") for ext in ("py", "json")}
+                         for op in ("table.group", "chart.bar", "report.summary", "table.m49_region")
+                         for ext in ("py", "json")}
         for name in files:
             assert bundle.read(name) == (stage / name).read_bytes()
 
@@ -67,8 +68,6 @@ def test_wheel_resources_are_complete_and_separate(wheels):
 @pytest.mark.skipif(os.environ.get("OPERON_TEST_CLEAN_INSTALL") != "1",
                     reason="Set OPERON_TEST_CLEAN_INSTALL=1 to install dependencies in a new venv")
 def test_clean_install_first_login_live_mcp_and_offline_replay(wheels, tmp_path, record_property):
-    from test_analysis_http_mcp import connect
-
     app, library, stage = wheels
     runtime = tmp_path / "runtime"
     bin_dir = runtime / ("Scripts" if os.name == "nt" else "bin")
@@ -86,7 +85,13 @@ def test_clean_install_first_login_live_mcp_and_offline_replay(wheels, tmp_path,
     pip("install", app)
     pip("check")
     record_property("install_seconds", round(time.monotonic() - started, 2))
-    command = [operon, "--root", root]
+    check_installed_gateway([operon, "--root", root], env, tmp_path, stage, root, record_property,
+                            lambda: pip("install", "--no-index", library),
+                            lambda: pip("uninstall", "-y", "operon-table-library"))
+
+
+def check_installed_gateway(command, env, tmp_path, stage, root, record_property, install, remove):
+    from test_analysis_http_mcp import connect
 
     def cli(*args, stdin=""):
         process = subprocess.run([*command, "--json", *args], cwd=tmp_path, env=env, input=stdin,
@@ -123,8 +128,8 @@ def test_clean_install_first_login_live_mcp_and_offline_replay(wheels, tmp_path,
                 login = web.post("/api/auth/login", json={"account": "alice", "password": password})
                 web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
                 assert web.get("/api/bootstrap").json()["bootstrap_required"] is False
-                pip("install", "--no-index", library)
-                assert len(cli("analysis", "discover")["operators"]) == 3
+                install()
+                assert len(cli("analysis", "discover")["operators"]) == 4
                 started = time.monotonic()
                 issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@analysis")
                 config = issued["mcp_config"]["mcpServers"]["operon"]
@@ -143,14 +148,58 @@ def test_clean_install_first_login_live_mcp_and_offline_replay(wheels, tmp_path,
                 ids = {"capsule": result["capsule_id"], "run": result["run_id"]}
                 response = web.post("/api/execute", json={"command": "analysis.result", "args": ids})
                 assert response.json()["result"] == result
+                if os.getenv("OPERON_TEST_CODEX"):
+                    from test_codex_mcp_live import _codex, _payload
+
+                    started = time.monotonic()
+                    with _codex(config, tmp_path / "独立 Codex") as (tools, call):
+                        assert set(tools) == {"analysis__" + verb for verb in "discover group list result export".split()}
+                        assert len(_payload(call("discover"))["operators"]) == 4
+                        again = _payload(call("group", csv="门店,收入\n西,4\n西,8\n", group="门店", value="收入"))
+                        record_property("codex_to_result_seconds", round(time.monotonic() - started, 2))
+                        assert again["capsule_id"] == ids["capsule"] and again["run_id"] != ids["run"]
+                        assert again["result"] == result["result"]
+                        assert _payload(call("result", **ids)) == result
+                        assert _payload(call("export", **ids)) == cli(
+                            "analysis", "export", "--capsule", ids["capsule"], "--run", ids["run"])
+                    assert cli("analysis", "result", "--capsule", ids["capsule"],
+                               "--run", again["run_id"]) == again
                 cli("mcp-token", "revoke", issued["key_id"])
                 assert web.post("/mcp", headers=config["headers"], json={}).status_code == 401
         finally:
+            if os.name == "nt" and server.poll() is None:
+                import psutil
+
+                # When launched via .cmd, terminate its gateway subprocess too.
+                for child in psutil.Process(server.pid).children(recursive=True):
+                    if child.is_running():
+                        child.terminate()
             server.terminate()
             server.wait(timeout=15)
 
-    pip("uninstall", "-y", "operon-table-library")
+    example = cli("analysis", "discover", "--name", "table.m49_region")["example"]
+    revision = cli("analysis", "save", "--graph", json.dumps(example["graph"]))["revision"]
+    capsule = cli("analysis", "build", "--revision", revision, "--inputs",
+                  json.dumps(example["inputs"]))["capsule_id"]
+    missing, = cli("analysis", "assets", "--capsule", capsule)["files"]
+    assert missing["verified"] is False and missing["mount"] == "m49-regions.csv"
+    failed = subprocess.run([*command, "--json", "analysis", "run", "--capsule", capsule],
+                            cwd=tmp_path, env=env, capture_output=True, timeout=30)
+    assert failed.returncode and b"environment_failed" in failed.stdout + failed.stderr
+    remove()
     assert cli("analysis", "discover")["operators"] == []
+    source = root / "data/workspaces/alice/地区 素材.csv"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "assets/tables/m49-regions.csv", source)
+    digest = missing["selector"]["sha256"]
+    linked = cli("analysis", "link", "--capsule", capsule, "--sources",
+                 json.dumps({digest: source.name}, ensure_ascii=False))
+    assert linked["files"][0]["sha256"] == digest
+    assert source.samefile(root / "data/assets/blobs" / digest)
+    source.unlink()
+    assert cli("analysis", "assets", "--capsule", capsule)["files"][0]["verified"] is True
+    regions = cli("analysis", "run", "--capsule", capsule)
+    assert [row["group"] for row in regions["result"]["groups"]] == ["Africa", "Asia"]
     replay = cli("analysis", "run", "--capsule", ids["capsule"])
     assert replay["run_id"] != ids["run"] and replay["result"] == result["result"]
     export = cli("analysis", "export", "--capsule", ids["capsule"], "--run", ids["run"])

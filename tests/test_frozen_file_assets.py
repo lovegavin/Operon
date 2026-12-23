@@ -5,7 +5,9 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import stat
 from threading import Barrier
+from types import SimpleNamespace
 
 import pytest
 
@@ -65,7 +67,8 @@ def sample(tmp_path, monkeypatch):
         capsule = workspace.build(revision, json.dumps({"sales": "store,price\nA,1\nB,2\nA,3\n"}))["capsule_id"]
     monkeypatch.setattr(analysis, "_catalog", lambda: pytest.fail("unexpected library lookup"))
     requirements = local_files.requirements(workspace._verified(capsule)[2])
-    assert requirements == local_files.requirements(catalog)
+    assert requirements == local_files.requirements({key: catalog[key]})
+    assert requirements["requirements"] == [_ASSET]
     source = data / "workspaces" / "alice" / _FILENAME
     source.parent.mkdir(parents=True)
     source.write_bytes(_LABELS)
@@ -379,3 +382,24 @@ def test_failed_registration_removes_only_new_blob(sample, monkeypatch):
     assert source.read_bytes() == _LABELS
     assert not (workspace.data / "assets/blobs" / _SHA).exists()
     assert not blob_store.list_assets(workspace.data)
+
+
+@pytest.mark.parametrize("component", ["", "store.json", "blobs", ".assets.lock"])
+@pytest.mark.parametrize(("mode", "flags"), [
+    (stat.S_IFLNK, 0), (stat.S_IFDIR, stat.FILE_ATTRIBUTE_REPARSE_POINT),
+])
+def test_library_rejects_links_and_windows_reparse_points(tmp_path, monkeypatch, component, mode, flags):
+    # Reparse points need a Windows host and some links require elevated privileges.
+    # Exercise both metadata forms on each supported filesystem.
+    selected = tmp_path / "assets" / component
+    original = Path.lstat
+
+    def inspect(path):
+        if path == selected:
+            return SimpleNamespace(st_mode=mode, st_file_attributes=flags)
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", inspect)
+    with pytest.raises(blob_store.BlobStoreError) as exc:
+        blob_store.list_assets(tmp_path)
+    assert exc.value.code == "asset_store_invalid"

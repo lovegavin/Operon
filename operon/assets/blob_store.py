@@ -12,6 +12,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,13 +84,19 @@ def _write_atomic(path: Path, document: Mapping[str, Any]) -> None:
 
 
 def _check_paths(data: str | Path) -> None:
-    try:
-        root = Path(data).resolve() / "assets"
-        for path in (root, root / "store.json", root / "blobs", root / ".assets.lock"):
-            if path.resolve() != path:
-                raise BlobStoreError("asset_store_invalid", "unexpected link in local asset library")
-    except (OSError, RuntimeError) as exc:
-        raise BlobStoreError("asset_store_invalid", "cannot check local asset paths") from exc
+    root = _root(data)
+    # During concurrent first imports, Windows can retain an extended path prefix
+    # when a missing parent appears between resolve() calls. Inspect each entry directly.
+    for path in (root, root / "store.json", root / "blobs", root / ".assets.lock"):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise BlobStoreError("asset_store_invalid", "cannot check local asset paths") from exc
+        if (stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise BlobStoreError("asset_store_invalid", "unexpected link in local asset library")
 
 
 def _load_store(data: str | Path) -> dict[str, Any]:
@@ -205,7 +212,7 @@ def check_selector(selector: Mapping[str, Any], size: int, media_type: str) -> N
         raise BlobStoreError("asset_mismatch", "file does not match the size or media type requirement")
 
 
-def supply(data: str | Path, selector: Mapping[str, Any], writer: BinaryIO) -> None:
+def supply(data: str | Path, selector: Mapping[str, Any], writer: BinaryIO | None) -> None:
     """Verify exactly the bytes supplied to the root, per docs/protocol/asset-library.md."""
     sha = _digest(selector["sha256"])
     try:
@@ -225,7 +232,7 @@ def supply(data: str | Path, selector: Mapping[str, Any], writer: BinaryIO) -> N
                 if size > record["size"]:
                     raise BlobStoreError("asset_store_corrupt", "asset size changed: " + sha)
                 digest.update(chunk)
-                if writer.write(chunk) != len(chunk):
+                if writer is not None and writer.write(chunk) != len(chunk):
                     raise BlobStoreError("asset_unavailable", "incomplete asset write: " + sha)
         if size != record["size"] or digest.hexdigest() != sha:
             raise BlobStoreError("asset_store_corrupt", "asset digest mismatch: " + sha)

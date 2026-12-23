@@ -249,6 +249,59 @@ def test_codex_client_calls_live_operon(gateway, tmp_path_factory, record_proper
     assert cli("analysis", "export", "--capsule", ids["capsule"], "--run", ids["run"]) == bundle
 
 
+@native_client
+@pytest.mark.parametrize("gateway", [("analysis.*", False)], indirect=True)
+def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path, tmp_path_factory):
+    config, admin, cli, key_id = gateway
+    directory = tmp_path_factory.mktemp("codex-author")
+    with _codex(config, directory / "建图") as (tools, call):
+        assert {"analysis__assets", "analysis__save", "analysis__build", "analysis__run"} <= tools.keys()
+        assert not {"analysis__link", "analysis__review", "asset__add"}.intersection(tools)
+        catalog = _payload(call("discover", name="table.m49_region", version="1.0.0"))
+        graph = catalog["example"]["graph"]
+        graph["nodes"][0]["params"]["column"] = "大区"
+        graph["nodes"][1]["params"] = {"group": "大区", "value": "实收"}
+        saved = _payload(call("save", graph=json.dumps(graph, ensure_ascii=False)))
+        csv = "大区,实收,应收\r\n142,5,8\r\n002,11,14\r\n142,4,5\r\n"
+        plan = _payload(call("build", revision=saved["revision"], inputs=json.dumps({"csv": csv})))
+        capsule = plan["capsule_id"]
+        required, = _payload(call("assets", capsule=capsule))["files"]
+        assert required["error"] == "asset_not_found"
+        failure = call("run", capsule=capsule)
+        assert failure["isError"]
+        error = json.loads(failure["content"][0]["text"])["error"]
+        assert error["code"] == "environment_failed" and error["details"]["failed_step"] is None
+        failed_run = error["details"]["run_id"]
+
+    source = Path(__file__).parents[1] / "assets/tables/m49-regions.csv"
+    selected = tmp_path / "data/workspaces/owner/地区表.csv"
+    selected.parent.mkdir(parents=True, exist_ok=True)
+    selected.write_bytes(source.read_bytes())
+    digest = required["selector"]["sha256"]
+    receipt = cli("analysis", "link", "--sources", json.dumps({digest: selected.name}))
+    assert receipt["files"][0]["sha256"] == digest
+    assert cli("analysis", "list") == {"graphs": [], "capsules": []}
+    with _codex(config, directory / "接续") as (_, call):
+        item, = _payload(call("list"))["capsules"]
+        assert item["capsule_id"] == capsule and item["runs"] == [failed_run]
+        assert _payload(call("assets", capsule=capsule))["files"][0]["verified"]
+        record = _payload(call("run", capsule=capsule))
+        assert record["run_id"] != failed_run and record["revision"] == saved["revision"]
+        assert [s["id"] for s in record["steps"]] == ["regions", "grouped", "chart", "summary"]
+        assert record["result"]["groups"] == [
+            {"group": "Africa", "sum": 11, "count": 1, "mean": 11},
+            {"group": "Asia", "sum": 9, "count": 2, "mean": 4.5},
+        ]
+        read = call("result", capsule=capsule, run=failed_run)
+        assert read["isError"] and json.loads(read["content"][0]["text"])["error"] == error
+        export = _payload(call("export", capsule=capsule, run=record["run_id"]))
+    cli("mcp-token", "revoke", key_id)
+    assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+    cli("logout")
+    cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    assert cli("analysis", "export", "--capsule", capsule, "--run", record["run_id"]) == export
+
+
 def _ask(config, directory, prompt):
     directory.mkdir()
     token = config["headers"]["Authorization"].removeprefix("Bearer ")

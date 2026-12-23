@@ -13,6 +13,8 @@ import uuid
 from pathlib import Path
 from xml.etree import ElementTree
 
+from .assets import AssetError, blob_store, local_files
+from .authorization import is_admin
 from .capsules import frozen, interpreter
 from .graphs.bindings import normalize
 
@@ -116,17 +118,42 @@ def _read(path):
         raise AnalysisError('integrity_error', 'Damaged analysis record') from exc
 
 
+_REGION = 'table.m49_region'
+_DESCRIPTIONS = {
+    'table.group': {
+        'en': 'Group CSV rows by one column. Count, sum and average nonblank measurements in another.',
+        'zh': '按一列对 CSV 分组，计算另一列非空数值的数量、合计和均值。',
+    },
+    'chart.bar': {
+        'en': 'Draw an SVG bar chart of the mean for each group.',
+        'zh': '将各组均值绘制成 SVG 条形图。',
+    },
+    'report.summary': {
+        'en': 'Write a plain text report of grouped counts, sums and means.',
+        'zh': '生成各组计数、合计和均值的纯文本汇总报告。',
+    },
+    _REGION: {
+        'en': 'Replace three-digit UN M49 region codes in a CSV column with English region names. '
+              'Requires m49-regions.csv in the local asset library. Country codes are unsupported.',
+        'zh': '将 CSV 一列中的联合国 M49 三位地区代码转换成英文大区名称。需要本地资产库中的 '
+              'm49-regions.csv，不支持国家代码。',
+    },
+}
+
+
 def _catalog():
     operators = {}
-    for name in ('table.group', 'chart.bar', 'report.summary'):
+    for name in _DESCRIPTIONS:
         directory = TABLES / name
         if not directory.exists():
             continue
         try:
             metadata = json.loads((directory / 'operator.json').read_bytes(), object_pairs_hook=_unique)
-            source = (directory / 'operator.py').read_text(encoding='utf-8')
+            source = (directory / 'operator.py').read_bytes().decode('utf-8')
             key = (name, metadata['version'])
             interpreter.check_trusted({key: (metadata, source)})
+        except FileNotFoundError:
+            continue
         except (OSError, TypeError, KeyError, ValueError, RecursionError) as exc:
             raise AnalysisError('library_invalid', f'Cannot verify installed operator {name}') from exc
         operators[key] = (metadata, source)
@@ -146,14 +173,47 @@ def _group_graph(group, value):
              'outputs': {'groups': 'grouped.groups', 'chart': 'chart.svg', 'report': 'summary.report'}}
 
 
-def discover():
+def _region_graph(group, value):
+    graph = _group_graph(group, value)
+    graph.update(graph_id='grouped_m49_csv', name='Grouped CSV by UN M49 region')
+    graph['nodes'][0]['inputs']['csv'] = 'regions.csv'
+    graph['nodes'].insert(0, {
+        'id': 'regions', 'operator': {'name': _REGION, 'version': '1.0.0'},
+        'params': {'column': group}, 'inputs': {'csv': 'input.csv'},
+    })
+    return graph
+
+
+def discover(query=None, name=None, version=None):
+    """Find approved, installed declarations without adding display text to frozen metadata."""
+    for field, value in (('query', query), ('name', name), ('version', version)):
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise AnalysisError('invalid_argument', f'Expected a nonempty {field}')
+    words = (query or '').casefold().split()
     catalog = _catalog()
-    payload = {'operators': [meta for meta, _ in catalog.values()], 'target': 'local',
-               'max_inputs_json_bytes': _MAX_INPUT, 'example': None}
-    if len(catalog) == 3:
+    operators, descriptions = [], {}
+    for (key, implementation), (meta, _) in catalog.items():
+        if (name is not None and key != name) or (version is not None and implementation != version):
+            continue
+        description = _DESCRIPTIONS[key]
+        text = ' '.join([key, implementation, *description.values(), *meta['inputs'],
+                         *meta['outputs'], *meta['parameters'], *meta['environment']]).casefold()
+        if all(word in text for word in words):
+            operators.append(meta)
+            descriptions[key] = description.copy()
+
+    example = None
+    if name == _REGION:
+        graph = _region_graph('region', 'value')
+        sample = 'region,value\n002,1\n142,4\n002,3\n'
+    else:
         graph = _group_graph('group', 'value')
-        payload['example'] = {'graph': graph, 'inputs': {'csv': 'group,value\nA,1\nB,4\nA,3\n'}}
-    return payload
+        sample = 'group,value\nA,1\nB,4\nA,3\n'
+    required = {(node['operator']['name'], node['operator']['version']) for node in graph['nodes']}
+    if required <= catalog.keys() and any(key in descriptions for key, _ in required):
+        example = {'graph': graph, 'inputs': {'csv': sample}}
+    return {'operators': operators, 'descriptions': descriptions, 'target': 'local',
+            'max_inputs_json_bytes': _MAX_INPUT, 'example': example}
 
 
 def _id(pattern, value):
@@ -228,6 +288,8 @@ class Workspace:
         if not account.get('username') or not account.get('created_at'):
             raise AnalysisError('not_logged_in', 'Verified account required')
         self.data = data
+        self.username = account['username']
+        self.admin = is_admin(account)
         self.base = data / 'analysis' / _digest([account['username'], account['created_at']])
         self.graphs = self.base / 'graphs'
         self.capsules = self.base / 'capsules'
@@ -287,6 +349,41 @@ class Workspace:
 
     def _verified(self, capsule):
         return self._plan(capsule)[1]
+
+    def _requirements(self, capsule):
+        operators = _catalog() if capsule is None else self._verified(capsule)[2]
+        try:
+            return local_files.requirements(operators)
+        except AssetError as exc:
+            raise AnalysisError(exc.code, 'Cannot combine the declared file requirements') from exc
+
+    def assets(self, capsule=None):
+        """Inspect declared files without running a step or preparing an environment."""
+        files = []
+        for item in self._requirements(capsule)['requirements']:
+            issue = None
+            try:
+                blob_store.supply(self.data, item['selector'], None)
+            except blob_store.BlobStoreError as exc:
+                issue = exc.code
+            files.append({'id': item['id'], 'mount': item['mount'], 'selector': item['selector'],
+                          'verified': issue is None, 'error': issue})
+        return {'capsule_id': capsule, 'files': files}
+
+    def link(self, sources, capsule=None):
+        """Acquire exactly the selected files per docs/protocol/asset-plan.md."""
+        if not self.admin:
+            raise AnalysisError('forbidden', 'Only an administrator can add shared files')
+        selected = _parse(sources, _MAX_GRAPH, 'invalid_argument')
+        requirements = self._requirements(capsule)
+        actor = self.username
+        try:
+            plan = local_files.link_plan(self.data, actor, requirements, selected, capsule_id=capsule)
+            receipts = local_files.link(self.data, actor, requirements, plan)
+        except AssetError as exc:
+            # The resolver's diagnostic may include a host path.
+            raise AnalysisError(exc.code, 'Check the workspace files and digests in analysis.assets') from exc
+        return {'capsule_id': capsule, 'files': receipts}
 
     @staticmethod
     def _verify_plan(capsule, plan):
