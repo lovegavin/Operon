@@ -1,9 +1,11 @@
 """Account-owned, byte-exact multi-file builds under docs/protocol/capsule.md."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 import subprocess
+import threading
 
 import pytest
 
@@ -67,7 +69,10 @@ def test_real_account_recreation_does_not_reuse_an_input_directory(tmp_path):
         assert not folder.exists()
         revision = save(current, 'csv')
         denied('not_found', analysis_files.build, current, revision, {'csv': old_binding})
-        put(current, 'invoice.csv', COST)
+        imported = analysis_files.import_csv(current, 'invoice.csv', COST.decode())
+        assert imported == analysis_files.inspect_file(current, 'invoice.csv')
+        assert analysis_files.inspect_file(old, 'invoice.csv') == old_binding
+        assert (legacy / 'invoice.csv').read_bytes() == SALES
         denied('input_changed', analysis_files.build, current, revision, {'csv': old_binding})
         assert not current.list()['capsules']
 
@@ -118,6 +123,7 @@ def test_only_portable_relative_paths(ws, path):
     put(ws, 'in.csv')
     denied('invalid_argument', analysis_files.list_files, ws, path)
     denied('invalid_argument', analysis_files.inspect_file, ws, path)
+    denied('invalid_argument', analysis_files.import_csv, ws, path, SALES.decode())
 
 
 def test_no_file_contents_or_csv_errors_leak(ws):
@@ -185,6 +191,7 @@ def test_hardlinks_and_non_files_are_not_inputs(ws):
     assert analysis_files.list_files(ws) == {'directories': ['folder.csv'], 'files': []}
     for name in names:
         denied('input_unavailable', analysis_files.inspect_file, ws, name)
+        denied('input_unavailable', analysis_files.import_csv, ws, name, SALES.decode())
 
 
 @pytest.mark.parametrize('component', ['analysis', 'account', 'inputs', 'nested'])
@@ -205,6 +212,8 @@ def test_linked_directories_never_expose_another_workspace(ws, component):
         assert analysis_files.list_files(ws) == {'directories': [], 'files': []}
     denied('input_unavailable', analysis_files.list_files, ws, 'reports')
     denied('input_unavailable', analysis_files.inspect_file, ws, 'reports/private.csv')
+    denied('input_unavailable', analysis_files.import_csv, ws, 'reports/new/another.csv', COST.decode())
+    assert list(outside.iterdir()) == [outside / 'private.csv']
 
 
 @pytest.mark.parametrize('during', [1, 2])
@@ -227,3 +236,146 @@ def test_changes_during_any_read_cannot_publish_a_mixed_snapshot(ws, monkeypatch
     monkeypatch.setattr(analysis_files, 'read_csv_stream', change)
     denied('input_unavailable' if os.name == 'nt' else 'input_changed', analysis_files.build, ws, revision, files)
     assert calls == during and not ws.capsules.exists()
+
+
+def test_import_preserves_exact_bytes_and_freezes_on_build(ws):
+    path = '门店 1/12 月/销售.CSV'
+    expected = {'path': path, 'bytes': len(SALES), 'sha256': hashlib.sha256(SALES).hexdigest()}
+    assert analysis_files.import_csv(ws, path, SALES.decode()) == expected
+    source = analysis_files.directory(ws) / path
+    stamp = source.stat()
+    assert source.read_bytes() == SALES and stamp.st_nlink == 1
+    if os.name == 'posix':
+        assert stamp.st_mode & 0o777 == 0o600
+        for folder in (ws.data, ws.base.parent, ws.base, *list(source.parents)[:3]):
+            assert folder.stat().st_mode & 0o777 == 0o700
+    assert analysis_files.inspect_file(ws, path) == expected
+    assert analysis_files.import_csv(ws, path, SALES.decode()) == expected
+    for change in (COST.decode(), SALES.decode().removeprefix('\ufeff'), SALES.decode().replace('\r\n', '\n')):
+        denied('input_conflict', analysis_files.import_csv, ws, path, change)
+    assert os.path.samestat(stamp, source.stat()) and stamp.st_mtime_ns == source.stat().st_mtime_ns
+    assert list(source.parent.iterdir()) == [source]
+    built = analysis_files.build(ws, save(ws, 'csv'), {'csv': expected})
+    source.unlink()
+    assert ws._verified(built['capsule_id'])[1] == {'csv': SALES.decode()}
+    assert ws.run(built['capsule_id'])['result']['csv'][0]['sum'] == 6
+
+
+def test_import_checks_strict_raw_byte_budget_before_creating_any_directory(ws):
+    exact = MARK + '测' * ((analysis._MAX_INPUT - len(MARK)) // 3)
+    exact += 'x' * (analysis._MAX_INPUT - len(exact.encode()))
+    for value in (None, False, SALES, '', '\ufeff \r\n', MARK + '\x00', MARK + '\udc80', exact + 'x',
+                  'x' * (analysis._MAX_INPUT + 1)):
+        denied('invalid_inputs', analysis_files.import_csv, ws, 'new/new.csv', value)
+    for path in ('', 'report.txt', 'folder/LPT¹.CSV', 'x' * 252 + '.csv', 'nested/../name.csv'):
+        denied('invalid_argument', analysis_files.import_csv, ws, path, SALES.decode())
+    assert not ws.data.exists()
+    actual = analysis_files.import_csv(ws, 'new/new.csv', exact)
+    assert actual['bytes'] == analysis._MAX_INPUT
+    assert actual == analysis_files.inspect_file(ws, 'new/new.csv')
+
+
+@pytest.mark.parametrize('old', [b'', b'\xff', b'x' * (analysis._MAX_INPUT + 1)], ids=['empty', 'binary', 'large'])
+def test_import_never_replaces_unreadable_csv_content(ws, old):
+    source = put(ws, 'previous.csv', old)
+    denied('input_conflict', analysis_files.import_csv, ws, 'previous.csv', SALES.decode())
+    assert source.read_bytes() == old
+
+
+@pytest.mark.parametrize('different, named', [
+    (True, False), (False, False),
+    pytest.param(False, True, marks=pytest.mark.skipif(os.name != 'posix', reason='POSIX named staging')),
+])
+def test_simultaneous_imports_publish_one_whole_file(ws, monkeypatch, different, named):
+    if named:
+        monkeypatch.delattr(os, 'O_TMPFILE', raising=False)
+    path = 'new/month/sales.csv'
+    barrier = threading.Barrier(8)
+
+    def writer(index):
+        raw = (COST if index % 2 and different else SALES) * 1000
+        barrier.wait(timeout=20)
+        try:
+            result = analysis_files.import_csv(ws, path, raw.decode())
+        except analysis.AnalysisError as error:
+            assert error.code == 'input_conflict'
+            result = None
+        return raw, result
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        rows = list(pool.map(writer, range(8)))
+    winner = analysis_files.inspect_file(ws, path)
+    source = analysis_files.directory(ws) / path
+    data = source.read_bytes()
+    assert sum(result is not None for _, result in rows) == (4 if different else 8)
+    for raw, result in rows:
+        assert result == (winner if raw == data else None)
+    assert source.stat().st_nlink == 1
+    assert list(source.parent.iterdir()) == [source]
+
+
+def test_import_flush_failure_keeps_the_destination_invisible(ws, monkeypatch):
+    path = 'nested/failed.csv'
+    source = analysis_files.directory(ws) / path
+    seen = []
+
+    def fail(fd):
+        seen.append(os.fstat(fd).st_size)
+        assert not source.exists()
+        assert analysis_files.list_files(ws, 'nested')['files'] == []
+        raise OSError(f'{MARK} {source}')
+
+    monkeypatch.setattr(os, 'fsync', fail)
+    denied('input_unavailable', analysis_files.import_csv, ws, path, SALES.decode())
+    assert seen == [len(SALES)]
+    assert list(source.parent.iterdir()) == []
+
+
+def test_import_does_not_replace_a_late_winner(ws, monkeypatch):
+    path = 'nested/sale.csv'
+    source = analysis_files.directory(ws) / path
+    sync = os.fsync
+
+    def publish_first(fd):
+        sync(fd)
+        source.write_bytes(COST)
+
+    monkeypatch.setattr(os, 'fsync', publish_first)
+    denied('input_conflict', analysis_files.import_csv, ws, path, SALES.decode())
+    assert list(source.parent.iterdir()) == [source] and source.read_bytes() == COST
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='A pinned Windows directory cannot be renamed')
+def test_replaced_parent_during_import_never_receives_a_file(ws, monkeypatch):
+    nested = analysis_files.directory(ws) / 'nested'
+    moved = nested.with_name('moved')
+    other = ws.data / 'other'
+    sync = os.fsync
+
+    def replace(fd):
+        sync(fd)
+        nested.rename(moved)
+        other.mkdir()
+        nested.symlink_to(other, target_is_directory=True)
+
+    monkeypatch.setattr(os, 'fsync', replace)
+    denied('input_changed', analysis_files.import_csv, ws, 'nested/secret.csv', SALES.decode())
+    assert list(moved.iterdir()) == [] and list(other.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows pins directories against renaming')
+def test_windows_keeps_input_ancestors_pinned_until_publication(ws, monkeypatch):
+    nested = analysis_files.directory(ws) / 'pinned'
+    sync = os.fsync
+    attempts = []
+
+    def check(fd):
+        sync(fd)
+        for path in (ws.data, ws.base.parent, ws.base, nested.parent, nested):
+            with pytest.raises(PermissionError):
+                path.rename(path.with_name('moved'))
+            attempts.append(path)
+
+    monkeypatch.setattr(os, 'fsync', check)
+    assert analysis_files.import_csv(ws, 'pinned/a.csv', COST.decode())['bytes'] == len(COST)
+    assert len(attempts) == 5
