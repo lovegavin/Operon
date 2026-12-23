@@ -1,9 +1,11 @@
 """Unpack and use the standalone Studio release without a system Python on PATH."""
 
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import time
 import zipfile
@@ -48,6 +50,9 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
                 portable_tables.install(bad, target)
             assert not target.exists()
     portable_tables.install(library, target)
+    for bad in tmp_path.glob("*.whl"):
+        with pytest.raises(ValueError):
+            portable_tables.repair(bad, target)
     with zipfile.ZipFile(library) as wheel:
         for file in target.glob("*/operator.*"):
             assert file.read_bytes() == wheel.read("library/tables/" + file.relative_to(target).as_posix())
@@ -61,6 +66,175 @@ def test_untrusted_or_incomplete_tables_never_replace_a_library(wheels, tmp_path
     extra.unlink()
     portable_tables.remove(target)
     assert not target.exists()
+
+
+def _snapshot(root):
+    return {path.relative_to(root): path.read_bytes() if path.is_file() else None for path in root.rglob("*")}
+
+
+def test_repair_restores_missing_files_and_directories_without_rewriting_good_files(wheels, tmp_path):
+    app, wheel, _ = wheels
+    target = tmp_path / "library/tables"
+    portable_tables.repair(wheel, target)
+    original = _snapshot(target)
+    kept = target / "report.summary/operator.py"
+    unchanged = kept.stat()
+    (target / "table.group/operator.py").unlink()
+    (target / "chart.bar/operator.json").write_bytes(b"broken")
+    shutil.rmtree(target / "table.m49_region")
+    damaged = _snapshot(target)
+    with pytest.raises(ValueError):
+        portable_tables.repair(app, target)
+    with pytest.raises(ValueError):
+        portable_tables.remove(target)
+    assert _snapshot(target) == damaged
+    portable_tables.repair(wheel, target)
+    portable_tables.repair(wheel, target)
+    assert _snapshot(target) == original
+    assert kept.stat().st_ino == unchanged.st_ino and kept.stat().st_mtime_ns == unchanged.st_mtime_ns
+    portable_tables.remove(target)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("entry", ["unknown", "directory", "hardlink", "junction" if os.name == "nt" else "symlink"])
+def test_repair_and_remove_refuse_foreign_entries(wheels, tmp_path, entry):
+    _, wheel, _ = wheels
+    target = tmp_path / "library/tables"
+    portable_tables.install(wheel, target)
+    outside = tmp_path / "assets"
+    outside.mkdir()
+    source = outside / "operator.py"
+    source.write_bytes(b"external")
+    (target / "chart.bar/operator.py").unlink()
+    path = target / "table.group/operator.py"
+    if entry == "unknown":
+        (target / "report.summary/raw.csv").write_text("preserve")
+    elif entry == "directory":
+        path.unlink()
+        path.mkdir()
+    elif entry == "hardlink":
+        path.unlink()
+        path.hardlink_to(source)
+    else:
+        shutil.rmtree(path.parent)
+        if entry == "symlink":
+            path.parent.symlink_to(outside, target_is_directory=True)
+        else:
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(path.parent), str(outside)],
+                           check=True, timeout=10)
+    before = _snapshot(target)
+    with pytest.raises(ValueError, match="unexpected"):
+        portable_tables.repair(wheel, target)
+    with pytest.raises(ValueError, match="unexpected"):
+        portable_tables.remove(target)
+    assert _snapshot(target) == before and source.read_bytes() == b"external"
+
+
+def test_repair_rolls_back_each_published_file_on_io_failure(wheels, tmp_path, monkeypatch):
+    _, wheel, _ = wheels
+    target = tmp_path / "library/tables"
+    portable_tables.install(wheel, target)
+    shutil.rmtree(target / "chart.bar")
+    (target / "report.summary/operator.py").write_bytes(b"damaged")
+    (target / "table.group/operator.json").unlink()
+    before = _snapshot(target.parent)
+    replace = Path.replace
+
+    def fail_last(path, destination):
+        if destination == target / "table.group/operator.json":
+            assert (target / "chart.bar/operator.py").is_file()
+            assert (target / "report.summary/operator.py").read_bytes() != b"damaged"
+            raise PermissionError("publication refused")
+        return replace(path, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_last)
+        with pytest.raises(PermissionError, match="publication refused"):
+            portable_tables.repair(wheel, target)
+    assert _snapshot(target.parent) == before
+    portable_tables.repair(wheel, target)
+    portable_tables.remove(target)
+
+
+def test_three_operator_repair_cannot_drop_an_installed_region_operator(wheels, tmp_path):
+    _, wheel, _ = wheels
+    small = tmp_path / "small.whl"
+    linked = tmp_path / "linked.whl"
+    with zipfile.ZipFile(wheel) as source, zipfile.ZipFile(small, "w") as base, zipfile.ZipFile(linked, "w") as bad:
+        for item in source.infolist():
+            data = source.read(item)
+            if not item.filename.startswith("library/tables/table.m49_region/"):
+                base.writestr(item.filename, data)
+            if item.filename.endswith("table.group/operator.py"):
+                item.external_attr = 0o120777 << 16
+            bad.writestr(item, data)
+    target = tmp_path / "library/tables"
+    portable_tables.install(small, target)
+    file = target / "table.group/operator.py"
+    file.unlink()
+    portable_tables.repair(small, target)
+    assert file.is_file() and not (target / "table.m49_region").exists()
+    portable_tables.repair(wheel, target)
+    original = _snapshot(target)
+    with pytest.raises(ValueError, match="every installed operator"):
+        portable_tables.repair(small, target)
+    with pytest.raises(ValueError, match="unexpected link"):
+        portable_tables.repair(linked, target)
+    assert _snapshot(target) == original
+
+
+def test_retains_backup_if_rollback_itself_fails(wheels, tmp_path, monkeypatch):
+    _, wheel, _ = wheels
+    target = tmp_path / "library/tables"
+    portable_tables.install(wheel, target)
+    source = target / "chart.bar/operator.py"
+    source.write_bytes(b"restore this")
+    failed = target / "report.summary/operator.json"
+    failed.unlink()
+    replace = Path.replace
+
+    def refuse_rollback(path, destination):
+        if destination == failed or (destination == source and path.read_bytes() == b"restore this"):
+            raise PermissionError("file in use")
+        return replace(path, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", refuse_rollback)
+        with pytest.raises(OSError, match="rollback incomplete") as error:
+            portable_tables.repair(wheel, target)
+    backup, = target.parent.glob(".tables-originals-*")
+    assert str(backup) in str(error.value)
+    assert (backup / source.relative_to(target)).read_bytes() == b"restore this"
+    portable_tables.repair(wheel, target)
+    portable_tables.remove(target)
+    assert (backup / source.relative_to(target)).read_bytes() == b"restore this"
+
+
+def test_install_repair_and_removal_share_a_process_lock(wheels, tmp_path):
+    _, wheel, _ = wheels
+    target = tmp_path / "library/tables"
+    portable_tables.install(wheel, target)
+    (target / "chart.bar/operator.py").unlink()
+    before = _snapshot(target)
+    script = """
+from pathlib import Path
+from scripts.portable_tables import install, repair, remove
+import sys
+wheel, target = map(Path, sys.argv[1:])
+for operation, args in ((install, (wheel, target)), (repair, (wheel, target)), (remove, (target,))):
+    try:
+        operation(*args)
+    except ValueError as exc:
+        assert "in progress" in str(exc)
+    else:
+        raise AssertionError("operation was not excluded")
+"""
+    with portable_tables._exclusive(target):
+        subprocess.run([sys.executable, "-B", "-c", script, wheel, target], check=True, timeout=30,
+                       cwd=Path(__file__).resolve().parents[1])
+    assert _snapshot(target) == before
+    portable_tables.repair(wheel, target)
+    portable_tables.remove(target)
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"),
@@ -113,3 +287,29 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
                             lambda: manage("install", library), lambda: manage("remove"))
     assert (directory / "workspace/data").is_dir()
     assert not (home / ".operon").exists()
+
+    def analysis_cli(*args):
+        result = subprocess.run([operon, "--json", "analysis", *args], cwd=tmp_path, env=env,
+                                check=True, timeout=30, capture_output=True)
+        return json.loads(result.stdout)
+
+    # The flow above removed the library and linked a real M49 asset. Repair
+    # from an empty installation, then restore a partial copy with a bad member.
+    match = analysis_cli("list", "--group", "门店", "--value", "收入")["matches"][0]
+    flags = ("--capsule", match["capsule_id"], "--run", match["run_id"])
+    bundle = analysis_cli("export", *flags)
+    root = directory / "workspace/data"
+    assets, analysis = _snapshot(root / "assets"), _snapshot(root / "analysis")
+    assert assets and analysis
+    manage("repair", library)
+    group, = (directory / "python").glob("**/site-packages/library/tables/table.group/operator.py")
+    original = _snapshot(group.parents[1])
+    group.unlink()
+    (group.parent / "operator.json").write_bytes(b"broken")
+    manage("repair", library)
+    assert _snapshot(group.parents[1]) == original
+    assert _snapshot(root / "assets") == assets and _snapshot(root / "analysis") == analysis
+    assert len(analysis_cli("discover")["operators"]) == 4
+    assert analysis_cli("export", *flags) == bundle
+    manage("remove")
+    assert analysis_cli("export", *flags) == bundle
