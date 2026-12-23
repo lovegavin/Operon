@@ -22,7 +22,7 @@ import time
 from . import __version__
 from .engine.facade import owner_identity
 from .engine.fs import FileLock, atomic_json
-from .pool_service import PoolClient, PoolClientError, PoolControlServer, PoolError, PoolService
+from .pool_service import RETIRED_SUBMISSIONS, PoolClient, PoolClientError, PoolControlServer, PoolError, PoolService
 from src.web.admission import process_alive
 from .installation_maintenance import start_guard, maintenance_active, InstallationBusy
 
@@ -235,6 +235,7 @@ class ManagedPoolClient(PoolClient):
                 self.session_id = reopened['session_id']
 
     def request(self, method, params=None, *, _retry_session=True):
+        self._check_method(method)
         self._bind()
         try:
             return super().request(method, params, _retry_session=_retry_session)
@@ -296,32 +297,30 @@ class ManagedControlServer(PoolControlServer):
 
     def dispatch(self, method, params):
         self._check(params or {})
+        if method in RETIRED_SUBMISSIONS:
+            return super().dispatch(method, params)
         if method in ('workspace.register', 'pool.retire'):
             from .engine.facade import pool_owner
             with self.principal_limiter.admit(pool_owner(), lane='lifecycle' if method == 'pool.retire' else 'normal'):
                 return self._managed_dispatch(method, params)
         return self._managed_dispatch(method, params)
 
-    def _serve_gateway(self, method):
-        """Wake the on-demand gateway for work; observation never starts it."""
+    def _touch_gateway(self):
         try:
             from . import gateway
-            if method in gateway.REQUEST_METHODS:
-                gateway.ensure_gateway(root=self.root, busy_check=self._work_active)
-            else:
-                gateway.touch(root=self.root)
+            gateway.touch(root=self.root)
         except Exception as exc:
             self.gateway_error = f'{type(exc).__name__}: {exc}'
 
     def _managed_dispatch(self, method, params):
-        if method in ('workspace.register', 'run.submit', 'cluster.submit', 'cluster.plan.submit', 'plan.submit', 'session.open', 'transport.lease') and maintenance_active(self.code_root):
+        if method in ('workspace.register', 'session.open', 'transport.lease') and maintenance_active(self.code_root):
             raise InstallationBusy('Operon installation maintenance is draining this pool')
         with self.lifecycle:
             if self.closing:
                 raise PoolError('The idle shared pool is stopping; reconnect', code='pool_draining')
             self.inflight += 1
             self.last_activity = time.monotonic()
-        self._serve_gateway(method)
+        self._touch_gateway()
         try:
             if method == 'workspace.register':
                 force = params.get('force') is True

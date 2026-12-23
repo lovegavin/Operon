@@ -50,6 +50,9 @@ def execute_gateway(args):
 
 
 def execute_pool(args):
+    if args.action == 'submit':
+        from .documents import capsule_required
+        raise capsule_required()
     if args.action in ('plans', 'instruction'):
         from .pool_plans import read_history
         return read_history(args)
@@ -136,11 +139,7 @@ def execute_pool(args):
     if args.action == 'stop-workspace':
         return client.stop_workspace(args.workspace, principal=args.principal)
     if not args.workspace:
-        raise ValueError('pool submit/cancel requires --workspace')
-    if args.action == 'submit':
-        graph = read_graph_file(args.file)
-        return client.submit(args.workspace, graph, request_id=args.request_id,
-                             principal=args.principal)
+        raise ValueError('pool cancel requires --workspace')
     if not args.run_id:
         raise ValueError('pool cancel requires --run-id')
     return client.cancel(args.workspace, args.run_id, principal=args.principal)
@@ -263,8 +262,8 @@ def parser():
     engine.add_argument('--after', type=int, default=0, help='Resume after this durable event cursor')
     engine.add_argument('--limit', type=int, default=200, help='Maximum events per page (1–1000)')
     pool = commands.add_parser('pool', allow_abbrev=False, help='Run or query the dedicated multi-workspace resource pool')
-    pool.add_argument('action', choices=['serve', 'status', 'stop', 'submit', 'cancel',
-                                         'stop-workspace', 'gateway', 'plans', 'instruction'])
+    pool_actions = ('serve', 'status', 'stop', 'cancel', 'stop-workspace', 'gateway', 'plans', 'instruction')
+    pool.add_argument('action', choices=(*pool_actions, 'submit'), metavar='{' + ','.join(pool_actions) + '}')
     pool.add_argument('gateway_action', nargs='?',
                       choices=['status', 'start', 'stop', 'serve', 'list', 'get', 'issue'],
                       help='Gateway action, history (list/get) or local asset query (issue)')
@@ -278,10 +277,10 @@ def parser():
     pool.add_argument('--config', type=Path, help='Pool config JSON for serve')
     pool.add_argument('--address', help='Pool control address host:port for client commands')
     pool.add_argument('--token', action=_PoolOption, help='Pool control token (or OPERON_POOL_TOKEN)')
-    pool.add_argument('--workspace', type=Path, help='Registered workspace for submit/cancel')
-    pool.add_argument('--file', type=Path, help='Workflow graph/YAML/bundle for submit')
+    pool.add_argument('--workspace', type=Path, help='Registered workspace for cancellation')
+    pool.add_argument('--file', type=Path, help=argparse.SUPPRESS)
     pool.add_argument('--run-id', help='Run ID for cancel')
-    pool.add_argument('--request-id', help='Stable idempotency key for submit')
+    pool.add_argument('--request-id', help=argparse.SUPPRESS)
     pool.add_argument('--principal', help='Trusted scheduling principal for the workspace')
     pool.add_argument('--port', type=int, help='Loopback port; 0 selects an available port')
     pool.add_argument('--tree', action=_PoolOption, help='Historical tree fingerprint')
@@ -1164,7 +1163,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         raise SystemExit(130)
     except Exception as error:
-        if args.command == 'serve' or (args.command == 'pool' and args.action not in ('plans', 'instruction')):
+        if args.command == 'serve' or (args.command == 'pool' and args.action not in ('plans', 'instruction', 'submit')):
             import traceback
             traceback.print_exc(file=sys.stderr)
         code = getattr(error, "code", "invalid_request")

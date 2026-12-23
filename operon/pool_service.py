@@ -1,20 +1,11 @@
-"""Dedicated multi-workspace resource-pool service.
+"""Resource-pool administration, historical receipts and cancellation.
 
-The pool service is the only allocator for one physical capacity domain.  It
-does not share a process-global working directory: every submitted job belongs
-to a registered workspace and is executed by that workspace's existing
-JobService worker contract.  Client sessions are observation/submission
-channels; closing one never stops the pool or another workspace's work.
-
-This is a product adapter around the tested engine coordinator, not a second
-execution engine.  The scientific worker, task.yaml, frozen parameters and
-memory planner remain exactly the existing implementation.
+New runs require capsule admission as described in docs/protocol/capsule-run.md.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
 import hmac
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +15,7 @@ import threading
 import time
 import uuid
 
+from .documents import capsule_required
 from .engine.contracts import EngineError, UnauthorizedError, StaleRevisionError
 from .engine.control import ControlLoop, ControlLimits, ControlError, limits_from_environment
 from .engine.admission_limits import PrincipalLimiter
@@ -31,6 +23,9 @@ from .engine.environment import EnvironmentBusy, EnvironmentGuard
 from .engine.executor import ExecutionContext, ExecutionResult
 from .engine.facade import EngineRuntime, owner_identity, pool_owner
 from .engine.supervisor import SupervisorError, identity_alive
+
+
+RETIRED_SUBMISSIONS = frozenset({'run.submit', 'plan.submit', 'cluster.submit', 'cluster.plan.submit'})
 
 
 class PoolError(EngineError):
@@ -250,8 +245,6 @@ class PoolService:
         self.root.mkdir(parents=True, exist_ok=True)
         self.code_root = _resolve(code_root) if code_root else None
         self.owner = owner_identity()
-        self._submission_lock = threading.Lock()
-        self._pending_submissions = {}
         self._plan_executors = {}
         from src.web.admission import HostAdmission
         # A crashed daemon may leave live workers whose leases only exist in
@@ -527,33 +520,7 @@ class PoolService:
                 'pool_closed': False, 'running_jobs': running}
 
     def launch(self, workspace, graph, *, request_id=None, principal=None, session_id=None):
-        service = self.resolve(workspace)
-        if session_id is not None:
-            session = self._session(session_id, workspace=workspace, principal=principal)
-            principal = session['principal']
-        principal = self._authorize(service, principal)
-        store = self.engine.store
-        if request_id is not None and (not isinstance(request_id, str) or not request_id or len(request_id) > 512):
-            raise ControlError('request_id must be a non-empty string of at most 512 characters')
-        key = 'req-' + hashlib.sha256(request_id.encode('utf-8')).hexdigest()[:24] if request_id else None
-        replay = key is not None and store.request(principal, key) is not None
-        with self._submission_lock:
-            if not replay:
-                store.check_submission_capacity(principal, pending=sum(self._pending_submissions.values()),
-                                                principal_pending=self._pending_submissions.get(principal, 0))
-                if len(graph.model_dump_json().encode('utf-8')) > store.queue_limits.submission_bytes:
-                    from .engine.contracts import BusyError
-                    raise BusyError('Workflow exceeds submission size limit', code='queue_full')
-            self._pending_submissions[principal] = self._pending_submissions.get(principal, 0) + 1
-        try:
-            return service.launch(graph, request_id=request_id, principal=principal)
-        finally:
-            with self._submission_lock:
-                remaining = self._pending_submissions[principal] - 1
-                if remaining:
-                    self._pending_submissions[principal] = remaining
-                else:
-                    del self._pending_submissions[principal]
+        raise capsule_required()
 
     def invocation_executor(self, run):
         execution = run.get('plan', {}).get('execution', {})
@@ -583,66 +550,7 @@ class PoolService:
             return executor
 
     def submit_plan(self, workspace, plan, binding, *, request_id, principal=None, session_id=None, run_id=None):
-        from .contracts.run_plan import RunPlan
-        from .contracts.base import sha256_hex
-        from .planning.validation import validate_run_plan
-        from .execution.unit_executor import unit_dependencies
-        from .environment_store.verification import confined
-        from .environment_store import EnvironmentStore
-        from .contracts.plan_operations import PlanExecutionBinding
-        service = self.resolve(workspace)
-        if session_id is not None:
-            principal = self._session(session_id, workspace=workspace, principal=principal)['principal']
-        principal = self._authorize(service, principal)
-        plan = RunPlan.model_validate(plan)
-        validate_run_plan(plan)
-        binding = PlanExecutionBinding.model_validate(binding).model_dump(mode='json')
-        if not isinstance(request_id, str) or not request_id or len(request_id) > 512:
-            raise ControlError('plan.submit requires a stable request_id')
-        if run_id is not None:
-            # Internal fenced-controller hook only: the public plan RPC never
-            # accepts a caller-chosen run ID. Preserve its durable pre-send ID.
-            from .contracts.plan_operations import PlanLookupControl
-            from .engine.contracts import IdempotencyConflictError
-            PlanLookupControl(workspace=str(service.root), run_id=run_id)
-            claimed = self.engine.store.request(principal, 'plan:' + request_id)
-            if claimed and (claimed['run_id'] != run_id or claimed['operation'] != 'run-plan'
-                            or claimed['digest'] != sha256_hex({'plan': plan.plan_id, 'binding': binding})):
-                raise IdempotencyConflictError('Internal plan ID differs from the original submission receipt')
-            try:
-                existing = self.engine.store.run(run_id)
-            except KeyError:
-                existing = None
-            if existing and (not claimed or existing['principal'] != principal
-                    or existing['workspace_id'] != service.engine.workspace_id
-                    or existing['plan']['graph'].get('plan_id') != plan.plan_id
-                    or existing['plan']['execution'].get('invocation_binding') != binding):
-                raise IdempotencyConflictError('Internal plan ID is already bound to another execution')
-        confined(service.root, binding['package_root'])
-        for relative in binding['storage'].values():
-            confined(service.root, relative)
-        for value in binding['inputs'].values():
-            from .execution.codecs import validate_reference
-            validate_reference({**value, 'path': str(confined(service.root, value['path']))})
-        store = EnvironmentStore(confined(service.root, binding['environment_store']), create=False)
-        for unit in plan.units:
-            if unit.placement.executor != 'local':
-                raise PoolError('A host pool accepts only local units', code='unsupported_target')
-            environment = binding['environments'][unit.invocation.environment_ref]
-            resolved = store.binding(environment['generation_id'])
-            expected = plan.execution_policy.get('environment_refs', {}).get(unit.invocation.environment_ref)
-            if expected is None and len(plan.environment_requirements) == 1:
-                expected = sha256_hex(plan.environment_requirements[0])
-            if resolved.requirement_digest != expected:
-                raise PoolError('Bound environment differs from the unit requirement', code='environment_unverified')
-        parents = unit_dependencies(plan)
-        return self.coordinator.submit(key='plan:' + request_id,
-            digest=sha256_hex({'plan': plan.plan_id, 'binding': binding}),
-            graph=plan.model_dump(mode='json'), parameters={}, execution={'invocation_binding': binding},
-            units=[{'unit_id': unit.unit_id, 'node_ids': list(unit.node_ids), 'depends_on': sorted(parents[unit.unit_id]),
-                    'requirement': unit.resource_request.model_dump(mode='json'), 'capability': 'invocation-v1',
-                    'retry_limit': unit.retry_policy.maximum_attempts} for unit in plan.units],
-            workspace_id=service.engine.workspace_id, principal=principal, operation='run-plan', run_id=run_id)
+        raise capsule_required()
 
     def _plan_authorize(self, workspace, run_id, *, principal=None, session_id=None):
         from .contracts.plan_operations import PlanLookupControl
@@ -708,37 +616,7 @@ class PoolService:
         return self.plan_details(workspace, run_id, principal=principal, session_id=session_id)
 
     def submit_run(self, service, job, *, principal=None):
-        """Register an already-prepared workspace job with the pool coordinator."""
-        if self.coordinator is None:
-            raise PoolError('The pool coordinator is not running')
-        principal = self._authorize(service, principal or job.get('principal'))
-        job_id = job['id']
-        parameters = {}
-        try:
-            parameters = json.loads((service.jobs_dir / job_id / 'parameters.json').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            pass
-        digest = job.get('request_digest')
-        if not digest:
-            import hashlib
-            digest = hashlib.sha256(json.dumps(
-                {'graph': job.get('graph'), 'parameters': parameters},
-                sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
-        allocation = job.get('allocation') or {}
-        return self.coordinator.submit(
-            key=job_id, digest=digest, graph=job.get('graph') or {},
-            parameters=parameters, execution=(job.get('graph', {}).get('runtime', {})
-                                              .get('execution') or {}),
-            units=[{'unit_id': 'main', 'node_ids': list(job.get('order') or []),
-                    'depends_on': [], 'target': {'kind': 'local'},
-                    'requirement': {
-                        'managed_budget_bytes': int(allocation.get('budget_bytes', 0)),
-                        'process_reservation_bytes': int(allocation.get('reserved_bytes', 0)),
-                        'cpu_threads': max(1, int(allocation.get('cpu_threads', 1))),
-                        'scratch_reserved_bytes': 0},
-                    'capability': 'legacy-sequential', 'retry_limit': 1}],
-            workspace_id=service.engine.workspace_id, principal=principal,
-            run_id=job_id, operation='job')
+        raise capsule_required()
 
     def details(self, workspace, run_id, *, principal=None, session_id=None):
         service = self.resolve(workspace)
@@ -989,13 +867,8 @@ class PoolControlServer:
     def capabilities(self):
         value = {'control.lifecycle_lane.v1': {'address': list(self.lifecycle_address),
                                              'max_frame_bytes': 65536, 'handlers': 4}}
-        if self.pool is not None and hasattr(self.pool, 'submit_plan'):
-            value['execution.invocation.v1'] = {'schema_version': 1}
         if self.cluster_endpoint is not None:
             value['cluster.controller_fence.v1'] = {'controller_id': self.cluster_endpoint.controller_id}
-            value['cluster.invocation.v1'] = {'controller_id': self.cluster_endpoint.controller_id,
-                                              'schema_version': 1}
-            value['cluster.same_host_artifacts.v1'] = {'schema_version': 1}
         return value
 
     def dispatch_lifecycle(self, method, params):
@@ -1029,6 +902,8 @@ class PoolControlServer:
             return self._dispatch(method, params)
 
     def _dispatch(self, method, params):
+        if method in RETIRED_SUBMISSIONS:
+            raise capsule_required()
         if method in ('plan.artifact_files', 'plan.artifact_preview', 'plan.artifact_file'):
             from .contracts.plan_artifacts import (PlanArtifactFilesControl, PlanArtifactPreviewControl,
                                                    PlanArtifactFileControl)
@@ -1048,12 +923,6 @@ class PoolControlServer:
             arguments = request.model_dump(mode='json')
             workspace, run_id = arguments.pop('workspace'), arguments.pop('run_id')
             return getattr(self.pool, method.replace('.', '_'))(workspace, run_id, **arguments)
-        if method == 'plan.submit':
-            from .contracts.plan_operations import PlanSubmitControl
-            request = PlanSubmitControl.model_validate({key: value for key, value in params.items()
-                                                       if key not in ('_token', '_compact')})
-            return self.pool.submit_plan(request.workspace, request.plan, request.binding.model_dump(mode='json'),
-                request_id=request.request_id, principal=request.principal, session_id=request.session_id)
         if method in ('plan.details', 'plan.cancel'):
             from .contracts.plan_operations import PlanLookupControl
             request = PlanLookupControl.model_validate({key: value for key, value in params.items()
@@ -1068,8 +937,7 @@ class PoolControlServer:
         if method.startswith('cluster.'):
             if self.cluster_endpoint is None:
                 raise PoolError('Controller access is not configured on this host', code='capability_unavailable')
-            from src.web.models import Graph
-            return self.cluster_endpoint.dispatch(method, params, graph_validator=Graph.model_validate)
+            return self.cluster_endpoint.dispatch(method, params)
         if method == 'pool.status':
             return {**self.pool.status(), 'capabilities': self.capabilities()}
         if method == 'pool.ping':
@@ -1115,16 +983,6 @@ class PoolControlServer:
             return {'reserved': self.pool.engine.store.transport_lease(
                 pool_id=self.pool.engine.spec.pool_id, lease_id=params['lease_id'], owner=params['owner'],
                 size=params.get('size'), release=params.get('release') is True)}
-        if method == 'run.submit':
-            graph = params.get('graph')
-            if not isinstance(graph, dict):
-                raise ControlError('run.submit requires a graph object')
-            from src.web.models import Graph
-            value = self.pool.launch(params.get('workspace'), Graph.model_validate(graph),
-                                     request_id=params.get('request_id'),
-                                     principal=params.get('principal'),
-                                     session_id=params.get('session_id'))
-            return value
         if method == 'run.details':
             return self.pool.details(params.get('workspace'), params.get('run_id'),
                                      principal=params.get('principal'),
@@ -1210,10 +1068,17 @@ class PoolClient:
         return self.request('workspace.stop', {'workspace': str(workspace),
                                                'principal': principal})
 
+    @staticmethod
+    def _check_method(method):
+        if method in RETIRED_SUBMISSIONS:
+            error = capsule_required()
+            raise PoolClientError(str(error), code=error.code, status=error.status)
+
     def request(self, method, params=None, *, _retry_session=True):
+        self._check_method(method)
         payload = dict(params or {})
-        session_method = method in ('run.submit', 'run.status', 'run.details', 'run.cancel', 'events.page',
-                                    'plan.submit', 'plan.details', 'plan.cancel', 'plan.events', 'plan.attempts',
+        session_method = method in ('run.status', 'run.details', 'run.cancel', 'events.page',
+                                    'plan.details', 'plan.cancel', 'plan.events', 'plan.attempts',
                                     'plan.artifacts', 'plan.logs', 'plan.artifact_files', 'plan.artifact_preview',
                                     'plan.artifact_file')
         if session_method and self._session_context and self.session_id:
@@ -1234,8 +1099,6 @@ class PoolClient:
             if (value.get('code') == 'session_not_open' and session_method
                     and self._session_context and _retry_session):
                 # A restarted pool loses subscriptions, not durable run keys.
-                # Rejection happens before dispatch, so retrying this same
-                # request after reopening the subscription cannot double-launch.
                 self.open_session(**self._session_context)
                 payload['session_id'] = self.session_id
                 return self.request(method, payload, _retry_session=False)

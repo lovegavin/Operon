@@ -1,4 +1,4 @@
-"""Product-level multi-workspace pool service with real workers and clients."""
+"""Pool control, historical job ownership, and capsule-only admission."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -59,22 +59,54 @@ def test_pool_uses_configured_planning_limit_without_changing_lifecycle_capacity
         server.close()
 
 
-def test_queue_rejection_happens_before_job_directory_creation(pool):
-    from dataclasses import replace
-    from operon.engine.contracts import BusyError
-    service, server, wsa, wsb = pool
-    service.engine.store.queue_limits = replace(service.engine.store.queue_limits, principal_active_runs=1)
-    first = service.launch(wsa, graph_for(wsa), request_id='accepted', principal='alice')
-    before = set(service.resolve(wsa).jobs_dir.iterdir())
-    with pytest.raises(BusyError) as error:
-        service.launch(wsa, graph_for(wsa), request_id='excess', principal='alice')
-    assert error.value.code == 'queue_full'
-    assert set(service.resolve(wsa).jobs_dir.iterdir()) == before
-    assert service.launch(wsa, graph_for(wsa), request_id='accepted', principal='alice')['id'] == first['id']
-    # Another principal retains its own allowance.
-    other = service.launch(wsb, graph_for(wsb), request_id='bob-job', principal='bob')
-    service.cancel(wsa, first['id'], principal='alice')
-    service.cancel(wsb, other['id'], principal='bob')
+def test_no_workspace_job_or_gateway_for_obsolete_submissions(pool, monkeypatch, tmp_path):
+    from operon.documents import CommandError
+    from operon.managed_pool import ManagedControlServer, ManagedPoolClient
+    from operon.pool_service import PoolAuthError, PoolClientError
+
+    service, server, workspace, _ = pool
+    space = service.resolve(workspace)
+    client = PoolClient(server.address, 'test-token')
+    managed = ManagedPoolClient(space.settings, principal='alice')
+    listener = ManagedControlServer(service, token='managed', root=tmp_path / 'pool-state', code_root=tmp_path / 'code')
+    before = set(space.jobs_dir.iterdir())
+    graph = graph_for(workspace)
+
+    def unexpected(*a, **kw):
+        pytest.fail('An obsolete submission connected, prepared the graph or woke the gateway')
+
+    monkeypatch.setattr(managed, '_bind', unexpected)
+    monkeypatch.setattr(space.plugins, 'snapshot', unexpected)
+    monkeypatch.setattr('operon.gateway.ensure_gateway', unexpected)
+    monkeypatch.setattr('operon.gateway.touch', unexpected)
+    try:
+        for fn, args in ((space.launch, (graph,)), (service.launch, (workspace, graph)),
+                         (service.submit_run, (space, {}))):
+            with pytest.raises(CommandError) as error:
+                fn(*args)
+            assert error.value.code == 'capsule_required' and error.value.status == 410
+        for one in (client, managed):
+            with pytest.raises(PoolClientError) as rejected:
+                one.submit(workspace, graph, request_id='request')
+            assert rejected.value.code == 'capsule_required'
+            with pytest.raises(PoolClientError) as rejected:
+                one.submit_plan(workspace, {}, {}, request_id='request')
+            assert rejected.value.code == 'capsule_required'
+        for method in ('run.submit', 'plan.submit', 'cluster.submit', 'cluster.plan.submit'):
+            for endpoint, token in ((server, 'test-token'), (listener, 'managed')):
+                params = dict(workspace=str(workspace), principal='alice', request_id='request')
+                with pytest.raises(PoolAuthError):
+                    endpoint.dispatch(method, {**params, '_token': 'wrong'})
+                with pytest.raises(PoolAuthError):
+                    endpoint.dispatch(method, {**params, '_token': token, 'principal': 'bob'})
+                with pytest.raises(CommandError) as blocked:
+                    endpoint.dispatch(method, {**params, '_token': token})
+                assert blocked.value.code == 'capsule_required'
+        assert set(space.jobs_dir.iterdir()) == before and not space.jobs
+        assert not service.engine.store.list_runs() and not service.engine.store.lease_details(service.engine.spec.pool_id)
+        assert not listener.gateway_error and not listener.inflight
+    finally:
+        listener.close()
 
 
 def test_authenticated_control_quota_cannot_be_reset_by_claiming_another_principal(pool):
@@ -101,8 +133,7 @@ def test_separate_lifecycle_listener_survives_saturated_bulk_handlers(pool):
     service, server, wsa, _ = pool
     client = PoolClient(server.address, 'test-token', timeout=4)
     client.open_session(wsa, principal='alice')
-    job = client.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                        request_id='lifecycle-cancel', principal='alice')
+    job = _historical_job(service, wsa, 'alice', 'lifecycle-cancel')
     client.status()
     assert client.lifecycle_address == server.lifecycle_address
     peers = []
@@ -119,7 +150,7 @@ def test_separate_lifecycle_listener_survives_saturated_bulk_handlers(pool):
         assert client.close_session()['closed']
         assert time.monotonic() - started < 3
         direct = PoolClient(server.lifecycle_address, 'test-token')
-        for forbidden in ('run.submit', 'pool.status', 'events.page', 'environment.fingerprint'):
+        for forbidden in ('pool.status', 'events.page', 'environment.fingerprint'):
             with pytest.raises(PoolClientError, match='bounded lifecycle'):
                 direct.request(forbidden)
         with pytest.raises(PoolClientError, match='token'):
@@ -174,25 +205,14 @@ def test_both_pool_listener_threads_stop_on_close(pool):
 @pytest.fixture
 def pool(tmp_path):
     code = tmp_path / 'code'
-    (code / 'scripts').mkdir(parents=True)
-    (code / 'scripts/run.py').write_text('''import json, os, sys, time
-from pathlib import Path
-task = Path(sys.argv[1]); output = task / 'output'; output.mkdir(parents=True, exist_ok=True)
-(output / 'started.json').write_text(json.dumps({'pid': os.getpid(), 'cwd': os.getcwd()}))
-(output / 'cwd.txt').write_text(os.getcwd())
-while not (task / 'finish').exists():
-    if (task / 'cancel.requested').exists():
-        sys.exit(2)
-    time.sleep(.03)
-(output / 'run_summary.json').write_text(json.dumps({'status': 'complete'}))
-''', encoding='utf-8')
+    code.mkdir()
     wsa = make_workspace(tmp_path / 'alpha')
     wsb = make_workspace(tmp_path / 'beta')
     service = PoolService(
         root=tmp_path / 'pool-state', admission_dir=tmp_path / 'admission',
         workspaces=[{'root': wsa, 'principal': 'alice'},
                     {'root': wsb, 'principal': 'bob'}],
-        code_root=code, capacity_bytes=256 * MIB, cpu_threads=4)
+        code_root=code, capacity_bytes=256 * MIB, cpu_threads=4, start=False)
     server = PoolControlServer(service, token='test-token', port=0).start()
     try:
         yield service, server, wsa, wsb
@@ -201,276 +221,99 @@ while not (task / 'finish').exists():
         service.shutdown()
 
 
-def finish(service, workspace, job_id):
-    (service.resolve(workspace).jobs_dir / job_id / 'finish').touch()
+def _historical_job(service, workspace, principal, key):
+    """Persist a pre-existing queue record for history and cancellation, without any worker."""
+    space = service.resolve(workspace)
+    store = service.engine.store
+    assert not service.coordinator.thread
+    job = {'id': key, 'principal': principal, 'status': 'queued', 'name': key,
+           'created_at': '2026-01-01T00:00:00+00:00', 'logs_complete': False,
+           'graph': {}, 'order': [], 'scheduling': 'coordinator'}
+    folder = space.jobs_dir / key
+    folder.mkdir()
+    (folder / 'job.json').write_text(json.dumps(job), encoding='utf-8')
+    store.claim_submission(principal=principal, key=key, digest='a' * 64, operation='job',
+        run={'id': key, 'workspace_id': space.engine.workspace_id, 'project': 'default',
+             'plan_key': key, 'plan_digest': 'a' * 64, 'plan': {'graph': {}, 'execution': {}}},
+        units=[{'unit_id': 'main', 'node_ids': [], 'depends_on': [],
+                'requirement': {'process_reservation_bytes': 1024, 'cpu_threads': 1}}])
+    assert space.require(key) == job
+    return job
 
 
-def test_two_workspaces_parallel_clients_respect_budget(pool):
+def test_parallel_reconnect_and_cancel_keep_the_two_histories_separate(pool):
+    from operon.pool_service import PoolClientError
     service, server, wsa, wsb = pool
-    client_a = PoolClient(server.address, 'test-token')
-    client_b = PoolClient(server.address, 'test-token')
-    with ThreadPoolExecutor(max_workers=2) as pool_threads:
-        a = pool_threads.submit(client_a.submit, wsa, graph_for(wsa).model_dump(mode='json'),
-                                request_id='alpha-1', principal='alice').result(timeout=15)
-        b = pool_threads.submit(client_b.submit, wsb, graph_for(wsb).model_dump(mode='json'),
-                                request_id='beta-1', principal='bob').result(timeout=15)
-    assert a['id'] != b['id']
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / a['id'] / 'output/started.json').exists())
-    wait_until(lambda: (service.resolve(wsb).jobs_dir / b['id'] / 'output/started.json').exists())
-    jobs = [service.details(wsa, a['id'], principal='alice'),
-            service.details(wsb, b['id'], principal='bob')]
-    assert all(job['pool']['workspace'] == str(service.resolve(job['pool']['workspace']).root)
-               for job in jobs)
-    assert (service.resolve(wsa).jobs_dir / a['id'] / 'output/cwd.txt').read_text() == str(wsa)
-    assert (service.resolve(wsb).jobs_dir / b['id'] / 'output/cwd.txt').read_text() == str(wsb)
-    leases = [service.details(wsa, a['id'], principal='alice')['pool']['lease'],
-              service.details(wsb, b['id'], principal='bob')['pool']['lease']]
-    assert len(service.engine.store.lease_details(service.engine.spec.pool_id)) == 2
-    used = sum(item['committed']['process_reservation_bytes'] for item in leases)
-    assert used <= service.engine.resources.snapshot().capacity
-    assert service.admission.resources()['reservations'] == {}
-    finish(service, wsa, a['id']); finish(service, wsb, b['id'])
-    wait_until(lambda: service.details(wsa, a['id'], principal='alice')['status'] == 'complete')
-    wait_until(lambda: service.details(wsb, b['id'], principal='bob')['status'] == 'complete')
-    wait_until(lambda: service.engine.store.run(a['id'])['status'] == 'complete' and
-               service.engine.store.run(b['id'])['status'] == 'complete')
-    for workspace, principal, job in ((wsa, 'alice', a), (wsb, 'bob', b)):
-        details = service.details(workspace, job['id'], principal=principal)
-        assert details['lifecycle'] == {
-            'compute_complete': True, 'artifact_committed': True, 'tree_exited': True,
-            'resources_released': True, 'lease_state': 'released',
-            'resource_authority': 'coordinator'}
-        assert details['artifact_id']
+    store = service.engine.store
+    _historical_job(service, wsa, 'alice', 'a')
+    _historical_job(service, wsb, 'bob', 'b')
 
+    def observe(user, workspace, run):
+        client = PoolClient(server.address, 'test-token')
+        session = client.open_session(workspace, principal=user)
+        assert client.details(workspace, run)['pool']['principal'] == user
+        assert client.request('run.status', {'workspace': str(workspace), 'run_id': run})['status'] == 'queued'
+        return client, session['session_id']
 
-def test_duplicate_request_and_disconnect_do_not_launch_twice(pool):
-    service, server, wsa, _ = pool
-    first = PoolClient(server.address, 'test-token')
-    job = first.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                       request_id='disconnect-1', principal='alice')
-    # A transport/session connection is not the pool lifetime; reconnect with
-    # a fresh client and retry the same durable request.
-    second = PoolClient(server.address, 'test-token')
-    duplicate = second.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                              request_id='disconnect-1', principal='alice')
-    assert duplicate['id'] == job['id']
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / job['id'] / 'output/started.json').exists())
-    assert len(service.engine.store.attempts(job['id'])) == 1
-    finish(service, wsa, job['id'])
-    wait_until(lambda: service.details(wsa, job['id'], principal='alice')['status'] == 'complete')
-    wait_until(lambda: service.engine.store.run(job['id'])['status'] == 'complete')
-    assert len(service.engine.store.attempts(job['id'])) == 1
-
-
-def test_cancel_one_workspace_does_not_cancel_other(pool):
-    service, server, wsa, wsb = pool
-    client = PoolClient(server.address, 'test-token')
-    a = client.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                      request_id='cancel-a', principal='alice')
-    b = client.submit(wsb, graph_for(wsb).model_dump(mode='json'),
-                      request_id='cancel-b', principal='bob')
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / a['id'] / 'output/started.json').exists())
-    wait_until(lambda: (service.resolve(wsb).jobs_dir / b['id'] / 'output/started.json').exists())
-    cancelled = client.cancel(wsa, a['id'], principal='alice')
-    assert cancelled['id'] == a['id']
-    wait_until(lambda: service.details(wsa, a['id'], principal='alice')['status'] == 'cancelled')
-    wait_until(lambda: service.engine.store.lease(
-        service.engine.store.attempts(a['id'])[0]['id'])['state'] == 'released')
-    assert service.details(wsb, b['id'], principal='bob')['status'] in ('running', 'preparing')
-    finish(service, wsb, b['id'])
-    wait_until(lambda: service.details(wsb, b['id'], principal='bob')['status'] == 'complete')
-    wait_until(lambda: service.engine.store.run(b['id'])['status'] == 'complete')
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        a, b, c = [task.result() for task in (workers.submit(observe, 'alice', wsa, 'a'),
+                                              workers.submit(observe, 'bob', wsb, 'b'),
+                                              workers.submit(observe, 'alice', wsa, 'a'))]
+    assert len({a[1], b[1], c[1]}) == 3
+    assert a[0].close_session()['closed']
+    assert not store.run('a')['cancel_requested']
+    with pytest.raises(PoolClientError) as denied:
+        b[0].cancel(wsa, 'a')
+    assert denied.value.code == 'unauthorized'
+    assert not store.run('a')['cancel_requested']
+    assert c[0].cancel(wsa, 'a')['id'] == 'a'
+    assert store.run('a')['cancel_requested'] and not store.run('b')['cancel_requested']
+    assert b[0].details(wsb, 'b')['status'] == 'queued'
+    assert not store.attempts('a') and not store.attempts('b')
+    assert not store.lease_details(service.engine.spec.pool_id)
 
 
 def test_environment_repair_is_shared_across_workspaces(pool):
-    service, server, wsa, wsb = pool
-    alpha = service.resolve(wsa)
-    beta = service.resolve(wsb)
-    job = service.launch(wsa, graph_for(wsa), request_id='env-alpha', principal='alice')
-    wait_until(lambda: (alpha.jobs_dir / job['id'] / 'output/started.json').exists())
-    assert alpha.environment_identity() == beta.environment_identity()
-    with pytest.raises(EnvironmentBusy):
-        beta.environment_guard.begin(owner=beta.owner, kind='repair',
-                                     environment=beta.environment_identity())
-    finish(service, wsa, job['id'])
-    wait_until(lambda: service.details(wsa, job['id'], principal='alice')['status'] == 'complete')
-    wait_until(lambda: service.engine.store.lease(
-        service.engine.store.attempts(job['id'])[0]['id'])['state'] == 'released')
-    token = beta.environment_guard.begin(owner=beta.owner, kind='repair',
-                                         environment=beta.environment_identity())
+    service, _, wsa, wsb = pool
+    alpha, beta = service.resolve(wsa), service.resolve(wsb)
+    identity = alpha.environment_identity()
+    assert identity == beta.environment_identity()
+    alpha.environment_guard.acquire_job('active', service=alpha.owner, environment=identity)
+    try:
+        with pytest.raises(EnvironmentBusy):
+            beta.environment_guard.begin(owner=beta.owner, kind='repair', environment=identity)
+    finally:
+        alpha.environment_guard.release_job('active')
+    token = beta.environment_guard.begin(owner=beta.owner, kind='repair', environment=identity)
     assert beta.environment_guard.end(token)
 
 
-def test_pool_restart_adopts_live_worker_without_duplicate(pool, tmp_path):
-    service, server, wsa, _ = pool
-    job = service.launch(wsa, graph_for(wsa), request_id='restart-1', principal='alice')
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / job['id'] / 'output/started.json').exists())
-    attempts = service.engine.store.attempts(job['id'])
-    assert len(attempts) == 1
-    old = service
-    old.restart()
-    replacement = PoolService(
-        root=tmp_path / 'pool-state', admission_dir=tmp_path / 'admission',
-        workspaces=[{'root': wsa, 'principal': 'alice'},
-                    {'root': tmp_path / 'beta', 'principal': 'bob'}],
-        code_root=tmp_path / 'code', capacity_bytes=256 * MIB, cpu_threads=4)
-    try:
-        wait_until(lambda: replacement.coordinator is not None)
-        finish(replacement, wsa, job['id'])
-        wait_until(lambda: replacement.details(wsa, job['id'], principal='alice')['status'] == 'complete')
-        wait_until(lambda: replacement.engine.store.run(job['id'])['status'] == 'complete')
-        assert len(replacement.engine.store.attempts(job['id'])) == 1
-        # Resource release follows the terminal compute commit; verify the
-        # release phase explicitly instead of sampling in that commit gap.
-        wait_until(lambda: replacement.engine.store.lease(attempts[0]['id'])['state'] == 'released')
-    finally:
-        replacement.shutdown()
-
-def test_connections_do_not_multiply_physical_capacity(pool):
-    service, server, wsa, wsb = pool
-    client_a1 = PoolClient(server.address, 'test-token')
-    client_a2 = PoolClient(server.address, 'test-token')
-    client_b = PoolClient(server.address, 'test-token')
-    a1 = client_a1.submit(wsa, graph_for(wsa, budget=100, process_limit=110).model_dump(mode='json'),
-                          request_id='fair-a1', principal='alice')
-    a2 = client_a2.submit(wsa, graph_for(wsa, budget=100, process_limit=110).model_dump(mode='json'),
-                          request_id='fair-a2', principal='alice')
-    b = client_b.submit(wsb, graph_for(wsb, budget=30, process_limit=40).model_dump(mode='json'),
-                        request_id='fair-b', principal='bob')
-    wait_until(lambda: service.details(wsa, a1['id'], principal='alice')['status'] in ('running', 'complete'))
-    wait_until(lambda: service.details(wsb, b['id'], principal='bob')['status'] in ('running', 'complete'))
-    # Alice's second connection cannot manufacture capacity; Bob's independent
-    # small request still runs while Alice's second request waits.
-    assert service.details(wsa, a2['id'], principal='alice')['status'] == 'queued'
-    finish(service, wsa, a1['id']); finish(service, wsb, b['id'])
-    wait_until(lambda: service.details(wsa, a1['id'], principal='alice')['status'] == 'complete')
-    wait_until(lambda: service.details(wsb, b['id'], principal='bob')['status'] == 'complete')
-    wait_until(lambda: service.details(wsa, a2['id'], principal='alice')['status'] in ('running', 'complete'))
-    finish(service, wsa, a2['id'])
-    wait_until(lambda: service.details(wsa, a2['id'], principal='alice')['status'] == 'complete')
-
-def test_closing_workspace_session_does_not_cancel_pool_work(pool):
-    service, server, wsa, wsb = pool
-    client = PoolClient(server.address, 'test-token')
-    session = client.open_session(wsa, principal='alice')
-    job = client.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                        request_id='session-close', principal='alice')
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / job['id'] / 'output/started.json').exists())
-    closed = client.close_session(session['session_id'])
-    assert closed['pool_closed'] is False and closed['closed'] is True
-    assert service.details(wsa, job['id'], principal='alice')['status'] in ('running', 'preparing')
-    finish(service, wsa, job['id'])
-    reconnect = PoolClient(server.address, 'test-token')
-    wait_until(lambda: reconnect.details(wsa, job['id'], principal='alice')['status'] == 'complete')
-    wait_until(lambda: service.engine.store.run(job['id'])['status'] == 'complete')
-
-
-def test_two_sessions_same_workspace_are_independent(pool):
-    service, server, wsa, _ = pool
-    alpha = PoolClient(server.address, 'test-token')
-    beta = PoolClient(server.address, 'test-token')
-    alpha.open_session(wsa, principal='alice', name='alpha')
-    beta.open_session(wsa, principal='alice', name='beta')
-    a = alpha.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                     request_id='session-a', principal='alice')
-    b = beta.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                    request_id='session-b', principal='alice')
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / a['id'] / 'output/started.json').exists())
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / b['id'] / 'output/started.json').exists())
-    alpha.close_session()
-    # B's session remains usable for submit/query/cancel; A's running job is not affected.
-    assert beta.details(wsa, b['id'])['id'] == b['id']
-    c = beta.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                    request_id='session-c', principal='alice')
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / c['id'] / 'output/started.json').exists())
-    assert beta.cancel(wsa, b['id'])['id'] == b['id']
-    wait_until(lambda: service.details(wsa, b['id'], principal='alice')['status'] == 'cancelled')
-    assert service.details(wsa, a['id'], principal='alice')['status'] in ('running', 'preparing')
-    # A can reconnect and observe its historical/running work.
-    again = PoolClient(server.address, 'test-token')
-    again.open_session(wsa, principal='alice', name='alpha-reconnect')
-    assert again.details(wsa, a['id'])['id'] == a['id']
-    finish(service, wsa, a['id']); finish(service, wsa, c['id'])
-    wait_until(lambda: service.details(wsa, a['id'], principal='alice')['status'] == 'complete')
-    wait_until(lambda: service.details(wsa, c['id'], principal='alice')['status'] == 'complete')
-
-def test_pool_submission_failure_is_visible_and_pool_recovers(pool, monkeypatch):
-    from operon.engine.contracts import UnavailableStateError
+def test_client_reopens_lost_subscription_without_relaunch(pool):
     from operon.pool_service import PoolClientError
     service, server, wsa, _ = pool
-    client = PoolClient(server.address, 'test-token')
-    original = service.coordinator.submit
-    def unavailable(**kwargs):
-        raise UnavailableStateError('injected durable-store failure')
-    monkeypatch.setattr(service.coordinator, 'submit', unavailable)
-    with pytest.raises(PoolClientError) as error:
-        client.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                      request_id='db-failure', principal='alice')
-    assert error.value.code in ('engine_unavailable', 'state_unavailable', 'unavailable')
-    failed = [job for job in service.resolve(wsa).jobs.values()
-              if job.get('request_id') == 'db-failure']
-    assert failed and failed[0]['status'] == 'failed'
-    assert not service.resolve(wsa).processes
-    assert not service.engine.store.list_runs()
-    monkeypatch.setattr(service.coordinator, 'submit', original)
-    job = client.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                        request_id='db-recovered', principal='alice')
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / job['id'] / 'output/started.json').exists())
-    finish(service, wsa, job['id'])
-    wait_until(lambda: service.details(wsa, job['id'], principal='alice')['status'] == 'complete')
-
-def test_artifact_publication_failure_is_distinct_from_compute_success(pool, monkeypatch):
-    from operon.engine.artifacts import ArtifactError
-    service, server, wsa, _ = pool
-    alpha = service.resolve(wsa)
-    def fail(_payload, _result):
-        raise ArtifactError('injected staging disk failure')
-    monkeypatch.setattr(alpha, '_commit_job_artifacts', fail)
-    job = service.launch(wsa, graph_for(wsa), request_id='artifact-fail', principal='alice')
-    wait_until(lambda: (alpha.jobs_dir / job['id'] / 'output/started.json').exists())
-    finish(service, wsa, job['id'])
-    wait_until(lambda: service.engine.store.run(job['id'])['status'] == 'failed')
-    result = service.details(wsa, job['id'], principal='alice')
-    assert result['status'] == 'complete'  # scientific computation itself completed
-    assert result['lifecycle']['compute_complete'] is True
-    assert result['lifecycle']['tree_exited'] is True
-    assert result['lifecycle']['artifact_committed'] is False
-    assert result['lifecycle']['resources_released'] is True
-    assert result.get('artifact_committed') is False
-    cancelled = service.cancel(wsa, job['id'], principal='alice')
-    assert cancelled['pool']['run']['status'] == 'failed'
-    assert cancelled['pool']['attempt']['error'] == result['pool']['attempt']['error']
-
-def test_client_reopens_lost_subscription_without_relaunch(pool):
-    service, server, wsa, _ = pool
+    _historical_job(service, wsa, 'alice', 'reopened')
     client = PoolClient(server.address, 'test-token')
     old = client.open_session(wsa, principal='alice')['session_id']
-    graph = graph_for(wsa).model_dump(mode='json')
-    job = client.submit(wsa, graph, request_id='subscription-recovery', principal='alice')
-    service.sessions.clear()  # volatile state after a pool restart
-    assert client.details(wsa, job['id'])['id'] == job['id']
+    service.sessions.clear()
+    assert client.details(wsa, 'reopened')['id'] == 'reopened'
     assert client.session_id != old
-    assert client.submit(wsa, graph, request_id='subscription-recovery')['id'] == job['id']
+    with pytest.raises(PoolClientError) as error:
+        client.submit(wsa, {}, request_id='reopened')
+    assert error.value.code == 'capsule_required'
     assert len(service.resolve(wsa).jobs) == 1
-    client.cancel(wsa, job['id'])
+    assert not service.engine.store.attempts('reopened')
+    assert client.cancel(wsa, 'reopened')['cancel_requested']
 
 
-def test_workspace_stop_is_explicit_and_does_not_cancel_running_work(pool):
-    from operon.pool_service import PoolClientError
+def test_workspace_stop_does_not_cancel_durable_work(pool):
     service, server, wsa, _ = pool
+    _historical_job(service, wsa, 'alice', 'retained')
     client = PoolClient(server.address, 'test-token')
-    session = client.open_session(wsa, principal='alice')
-    job = client.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                        request_id='workspace-stop', principal='alice')
-    wait_until(lambda: (service.resolve(wsa).jobs_dir / job['id'] / 'output/started.json').exists())
+    client.open_session(wsa, principal='alice')
     stopped = client.stop_workspace(wsa, principal='alice')
     assert stopped['accepting'] is False and stopped['pool_closed'] is False
-    with pytest.raises(PoolClientError):
-        client.submit(wsa, graph_for(wsa).model_dump(mode='json'),
-                      request_id='workspace-stop-2', principal='alice')
-    assert service.details(wsa, job['id'], principal='alice')['status'] in ('running', 'preparing')
-    finish(service, wsa, job['id'])
-    wait_until(lambda: service.details(wsa, job['id'], principal='alice')['status'] == 'complete')
+    assert not service.engine.store.run('retained')['cancel_requested']
+    assert not service.engine.store.attempts('retained')
 
 
 def test_reregistration_reaps_session_from_dead_process(pool, tmp_path):

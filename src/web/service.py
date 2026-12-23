@@ -2,7 +2,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import getpass
-import hashlib
 import json
 import math
 import os
@@ -15,15 +14,14 @@ import time
 import traceback
 import uuid
 
-import yaml
 from operon.nodes import execution_node, srun_command
 from operon.run_log import append_event
 
-from .graph import GraphError, compile_graph, relative_manifest
+from .graph import GraphError, compile_graph
 from .models import Graph
-from .routes import RouteLibrary, expand_routes
+from .routes import RouteLibrary
 from .storage import FileLock, atomic_json, io_path
-from .admission import HostAdmission, MIB, process_alive, process_identity
+from .admission import HostAdmission, process_alive, process_identity
 
 
 def safe_json(value):
@@ -76,11 +74,6 @@ TABLE_PREVIEW_COLUMNS = 64
 class PoolSubmissionError(GraphError):
     code = 'engine_unavailable'
     status = 503
-
-
-class SubmissionConflictError(GraphError):
-    code = 'idempotency_conflict'
-    status = 409
 
 
 class _AdoptedWorker:
@@ -826,179 +819,8 @@ class JobService:
                 raise error from exc
 
     def launch(self, graph: Graph, *, request_id=None, principal=None):
-        from .source_paths import remote_profile
-        from operon.job_paths import require_absolute_base
-        require_absolute_base(graph)
-        if self.remotes and remote_profile(graph):
-            return self.remotes.launch(graph)
-        if self.pool_remote:
-            self._ensure_pool_session()
-            try:
-                return self.pool_client.submit(
-                    self.root, graph.model_dump(mode='json'),
-                    request_id=request_id, principal=principal or self.pool_principal)
-            except Exception as exc:  # noqa: BLE001 - no second allocator
-                self.pool_error = f'{type(exc).__name__}: {exc}'
-                if isinstance(exc, PoolSubmissionError):
-                    raise
-                if getattr(exc, 'code', None) == 'idempotency_conflict':
-                    raise SubmissionConflictError(str(exc)) from exc
-                if getattr(exc, 'code', None) in ('queue_full', 'rate_limited', 'installation_maintenance'):
-                    raise
-                raise PoolSubmissionError(
-                    f'The shared pool rejected this submission: {type(exc).__name__}: {exc}') from exc
-        if getattr(self, 'pool', None) is None and self.coordinator is None:
-            owner = self.admission.coordinator_owner()
-            if owner:
-                raise GraphError(
-                    'This host pool is owned by a coordinator; the legacy launcher is blocked. '
-                    'Submit through the pool service or stop the coordinator first')
-        if getattr(self, 'pool', None) is not None:
-            allowed = self._pool_principal or self.engine.principal
-            principal = principal or allowed
-            if principal != allowed:
-                raise GraphError('This workspace does not accept work for another scheduling principal')
-        plugin_snapshot = self.plugins.snapshot(graph)
-        graph = self.plugins.pin(graph, snapshot=plugin_snapshot)
-        catalog = self.plugins._catalog(plugin_snapshot, self.base_catalog)
-        invocation_marker = graph.runtime.get('native_invocation')
-        if invocation_marker:
-            from operon.execution.invocation import verify_implementations
-            if not isinstance(invocation_marker, dict) or invocation_marker.get('abi') != 1:
-                raise GraphError('Unsupported native invocation ABI')
-        from .parameters import freeze_graph
-        from operon.parameter_values import split_task
-        graph = freeze_graph(graph, catalog, self.root, input_roots=self.settings.input_roots)
-        manifest, order = compile_graph(graph, catalog, self.root, require_files=True, input_roots=self.settings.input_roots)
-        if invocation_marker:
-            verify_implementations(invocation_marker['implementations'], catalog, manifest=manifest)
-        try:
-            allocation = self.admission.request(manifest)
-        except ValueError as exc:
-            raise GraphError(str(exc)) from exc
-        if request_id is not None:
-            if not isinstance(request_id, str) or not request_id or len(request_id) > 512:
-                raise GraphError('request_id must be a non-empty string of at most 512 characters')
-            key = 'req-' + hashlib.sha256(request_id.encode('utf-8')).hexdigest()[:24]
-        else:
-            key = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
-        directory = self.jobs_dir / key
-        memory = manifest['runtime']['memory']
-        if allocation['memory_enabled']:
-            memory['budget_mb'] = allocation['budget_bytes'] / MIB
-            memory['process_limit_mb'] = allocation['process_limit_bytes'] / MIB
-        task, parameter_values = split_task(
-            relative_manifest(manifest, directory, catalog, workflow_paths=False))
-        request_digest = hashlib.sha256(json.dumps(
-            {'graph': graph.model_dump(mode='json'), 'parameters': parameter_values},
-            sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
-        existing = None
-        with self.lock:
-            self._refresh_jobs()
-            if self._closed.is_set():
-                raise GraphError('Studio is shutting down; no new jobs can be submitted')
-            existing = read_json(directory / 'job.json') if directory.exists() else None
-            if existing is not None:
-                prior = existing.get('request_digest')
-                if prior and prior != request_digest:
-                    raise SubmissionConflictError('idempotency_conflict: this request_id was already used '
-                                     'with different content')
-                existing_key = existing.get('id') or key
-            else:
-                io_path(directory).mkdir(exist_ok=True)
-                write_json(directory / "plugins.lock.json", plugin_snapshot)
-                # Keep the saved graph unchanged. Only this run receives the fixed
-                # host reservation; a worker never independently claims 90% again.
-                write_json(directory / "parameters.json", parameter_values)
-                io_path(directory / "task.yaml").write_text(yaml.safe_dump(task, sort_keys=False, allow_unicode=True), encoding="utf-8")
-                job = {"id": key, "name": graph.name, "status": "queued", "created_at": datetime.now(timezone.utc).isoformat(),
-                       "finished_at": None, "error": None, "exit_code": None, "logs_complete": False,
-                       "order": order, "graph": graph.model_dump(mode="json"), "owner": self.owner,
-                       "request_id": request_id, "request_digest": request_digest,
-                       "principal": principal or (self._pool_principal or
-                                                  (self.engine.principal if self.engine is not None else None) or
-                                                  self.owner.get('service_id')),
-                       "output_dir": self._job_output_dir(graph, key),
-                       "allocation": allocation, 'queued_reason': 'Waiting for available host memory and CPU',
-                       'reservation_key': str(directory.resolve()),
-                       'compute_complete': False, 'tree_exited': False,
-                       'artifact_committed': False, 'resources_released': False,
-                       'scheduling': 'coordinator' if (self.coordinator is not None or
-                                                       getattr(self, 'pool', None) is not None) else 'local',
-                       'progress': {'phase': 'queued', 'completed': 0, 'total': len(order), 'percent': 0}}
-                libraries, operators = self._operator_provenance(graph, plugin_snapshot)
-                job["plugins"] = {"generation": plugin_snapshot["generation"],
-                                  "packages": plugin_snapshot["packages"],
-                                  "libraries": libraries, "operators": operators}
-                if plugin_snapshot.get('bundled_updates'):
-                    job['plugins']['bundled_updates'] = plugin_snapshot['bundled_updates']
-                if plugin_snapshot.get('library_pin_updates'):
-                    job['plugins']['library_pin_updates'] = plugin_snapshot['library_pin_updates']
-                if any(node.kind == "route" for node in graph.nodes):
-                    _, job["node_owners"] = expand_routes(graph, self.catalog)
-                self.jobs[key] = job
-                write_json(directory / "job.json", job)
-                self._schedule_run_skeleton(job)
-                self._launcher_event(job, 'job_queued', allocation=allocation)
-        if existing is not None:
-            return {**self.details(existing_key), 'reused': True, 'request_id': request_id}
-        if self.coordinator is not None:
-            self._submit_coordinated(job)
-        elif getattr(self, 'pool', None) is not None:
-            try:
-                self.pool.submit_run(self, job, principal=job.get('principal'))
-            except Exception as exc:
-                with self.lock:
-                    current = self.jobs.get(key) or job
-                    current['status'] = 'failed'
-                    current['finished_at'] = datetime.now(timezone.utc).isoformat()
-                    current['logs_complete'] = True
-                    current['error'] = f'pool submission failed: {type(exc).__name__}: {exc}'
-                    current['progress']['phase'] = 'failed'
-                    write_json(self.jobs_dir / key / 'job.json', current)
-                    self._sync_run_skeleton(current)
-                raise PoolSubmissionError(current['error']) from exc
-        else:
-            self._shadow_decision(job)
-            # Admission and process launch happen after releasing the job-state
-            # lock so concurrent status/cancel requests are not serialized behind
-            # a worker spawn.
-            self._dispatch()
-            self._wake.set()
-        return {**self.details(key), 'reused': False, 'request_id': request_id}
-
-    def _submit_coordinated(self, job):
-        """Register a prepared JobService run with the pool coordinator."""
-        key = job['id']
-        try:
-            parameters = read_json(self.jobs_dir / key / 'parameters.json', {})
-            execution = (job.get('graph', {}).get('runtime', {}).get('execution') or {})
-            allocation = job['allocation']
-            digest = hashlib.sha256(json.dumps({'graph': job['graph'], 'parameters': parameters},
-                                              sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-            self.engine.facade.submit(
-                key=key, digest=digest, graph=job['graph'], parameters=parameters,
-                execution=execution,
-                units=[{'unit_id': 'main', 'node_ids': list(job.get('order') or []),
-                        'depends_on': [], 'target': {'kind': 'local'},
-                        'requirement': {
-                            'managed_budget_bytes': int(allocation.get('budget_bytes', 0)),
-                            'process_reservation_bytes': int(allocation.get('reserved_bytes', 0)),
-                            'cpu_threads': max(1, int(allocation.get('cpu_threads', 1))),
-                            'scratch_reserved_bytes': 0},
-                        'capability': 'legacy-sequential', 'retry_limit': 1}],
-                run_id=key, operation='job')
-        except Exception as exc:
-            with self.lock:
-                current = self.jobs.get(key) or job
-                current['status'] = 'failed'
-                current['finished_at'] = datetime.now(timezone.utc).isoformat()
-                current['logs_complete'] = True
-                current['error'] = f'coordinator submission failed: {type(exc).__name__}: {exc}'
-                current['progress']['phase'] = 'failed'
-                write_json(self.jobs_dir / key / 'job.json', current)
-                self._sync_run_skeleton(current)
-            raise GraphError(current['error']) from exc
+        from operon.documents import capsule_required
+        raise capsule_required()
 
     def _commit_job_artifacts(self, payload, result):
         """Publish the final JobService output as an immutable artifact receipt."""

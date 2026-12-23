@@ -31,9 +31,6 @@ _STATE_FIELDS = frozenset({
     "bind_host", "port", "base_url", "instance_id",
 })
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-REQUEST_METHODS = frozenset({
-    "run.submit", "cluster.submit", "cluster.plan.submit", "plan.submit",
-})
 _WATCHDOG_LOCK = threading.Lock()
 _WATCHDOGS: dict[str, threading.Event] = {}
 _BUSY: dict[str, object] = {}

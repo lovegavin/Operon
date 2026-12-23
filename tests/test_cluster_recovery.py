@@ -4,7 +4,6 @@ from dataclasses import replace
 import json
 
 from operon.cluster.executors.ssh_pool import CAPABILITY, SSHPoolExecutor
-from operon.cluster.invocation import CAPABILITY as INVOCATION_CAPABILITY
 from operon.cluster.receipts import Dispatch
 from test_cluster_invocation import prepared_payload
 
@@ -16,28 +15,27 @@ def dispatch():
 
 class Host:
     def __init__(self): self.calls = []
-    def supports(self, capability): return capability in (CAPABILITY, INVOCATION_CAPABILITY)
+    def supports(self, capability): return capability == CAPABILITY
     def call(self, method, params):
         self.calls.append((method, params))
-        if method == 'cluster.plan.submit': raise TimeoutError('Reply lost after acceptance')
         return {'submission_kind': 'plan', 'request_key': params['request_key'], 'command_id': params['command_id'],
                 'cluster_attempt_id': params['cluster_attempt_id'], 'host_identity': 'pool-physical1',
                 'host_run_id': 'host-run', 'host_attempt_id': 'host-attempt', 'lease_id': 'lease',
                 'host_fence': 71, 'state': 'running'}
 
 
-def test_lost_reply_looks_up_same_key_on_same_host_without_resubmit():
+def test_old_receipt_looks_up_same_key_on_same_host_without_resubmit():
     host, leases = Host(), []
     @contextmanager
     def lease(node_id, lane):
         leases.append((node_id, lane))
         yield host
     executor = SSHPoolExecutor(lease, controller_epoch=lambda: 5, expected_host_identity=lambda _: 'pool-physical1')
-    attempt = dispatch()
-    assert executor.launch(attempt).state == 'recovery_required'
+    attempt = replace(dispatch(), phase='submission_unknown')
+    assert executor.launch(attempt).state == 'recovery_required' and not leases
     result = executor.reconcile(attempt)
     assert result.state == 'running' and result.host_fence == 71
-    assert [item[0] for item in host.calls] == ['cluster.plan.submit', 'cluster.plan.lookup']
+    assert [item[0] for item in host.calls] == ['cluster.plan.lookup']
     assert {item[1]['request_key'] for item in host.calls} == {'operon-key'}
     assert {item[1]['controller_epoch'] for item in host.calls} == {5}
     assert {item[0] for item in leases} == {'host1'}
@@ -46,11 +44,11 @@ def test_lost_reply_looks_up_same_key_on_same_host_without_resubmit():
 
 def test_missing_capability_fails_closed_without_legacy_launch():
     host = Host()
-    host.supports = lambda capability: capability == CAPABILITY
+    host.supports = lambda capability: False
     @contextmanager
     def lease(*_): yield host
     executor = SSHPoolExecutor(lease, controller_epoch=lambda: 4, expected_host_identity=lambda _: 'pool-physical1')
-    result = executor.launch(dispatch())
+    result = executor.reconcile(dispatch())
     assert result.state == 'recovery_required' and not host.calls
 
 
@@ -60,7 +58,13 @@ def test_legacy_graph_is_never_launched_by_new_ssh_adapter():
     def lease(*_): yield host
     executor = SSHPoolExecutor(lease, controller_epoch=lambda: 4, expected_host_identity=lambda _: 'pool-physical1')
     legacy = replace(dispatch(), payload_json=json.dumps({'workspace': '/test', 'graph': {}}))
-    assert executor.launch(legacy).state == 'recovery_required'
+    for request in (legacy, dispatch(), replace(dispatch(), phase='dispatching')):
+        result = executor.launch(request)
+        assert result.state == 'failed' and result.stop_confirmed
+        assert result.evidence == {'code': 'capsule_required', 'sent': False}
+    owned = replace(legacy, external_handle='prior-job', host_fence=12)
+    prior = executor.launch(owned)
+    assert not prior.stop_confirmed and prior.external_handle == 'prior-job' and prior.host_fence == 12
     assert host.calls == []
 
 

@@ -7,13 +7,13 @@ from types import SimpleNamespace
 import pytest
 
 from operon.cluster.executors.ssh_pool import CAPABILITY, SSHPoolExecutor
-from operon.cluster.invocation import (CAPABILITY as INVOCATION_CAPABILITY, CONSUMER_CAPABILITY,
-    ConsumerIntent, ConsumerTemplate, consumer_intent)
+from operon.cluster.invocation import ConsumerIntent, ConsumerTemplate, consumer_intent
 from operon.cluster.receipts import Dispatch
 from operon.cluster.scheduler import ClusterController
 from operon.cluster.host import HostControllerEndpoint
 from operon.cluster.invocation import project_unit
-from operon.contracts.base import ContractError, sha256_hex
+from operon.contracts.base import ContractError
+from operon.documents import CommandError
 from operon.contracts.run_plan import RunPlan
 from test_cluster_invocation import binding, source_plan
 from test_cluster_artifact_bindings import producer
@@ -157,19 +157,16 @@ def consumer_dispatch():
 
 class ConsumerHost:
     def __init__(self): self.calls = []
-    def supports(self, capability): return capability in (CAPABILITY, INVOCATION_CAPABILITY, CONSUMER_CAPABILITY)
+    def supports(self, capability): return capability == CAPABILITY
     def call(self, method, params):
         self.calls.append((method, params))
-        if method == 'cluster.plan.submit':
-            assert 'preparation' in params and 'plan' not in params and 'graph' not in params
-            raise TimeoutError('Reply dropped after host acceptance')
         return {'submission_kind': 'plan', 'request_key': params['request_key'], 'command_id': params['command_id'],
             'cluster_attempt_id': params['cluster_attempt_id'], 'host_identity': 'host-pool',
             'host_run_id': 'consumer-host-run', 'host_attempt_id': 'consumer-host-attempt', 'lease_id': 'lease',
             'host_fence': 81, 'state': 'running'}
 
 
-def test_consumer_lost_response_lookup_and_cancel_keep_one_host_key():
+def test_consumer_historical_lookup_and_cancel_keep_one_host_key():
     host, leases = ConsumerHost(), []
     @contextmanager
     def lease(node_id, lane):
@@ -177,32 +174,32 @@ def test_consumer_lost_response_lookup_and_cancel_keep_one_host_key():
         yield host
     executor = SSHPoolExecutor(lease, controller_epoch=lambda: 8, expected_host_identity=lambda _: 'host-pool')
     dispatch = consumer_dispatch()
-    assert executor.launch(dispatch).state == 'recovery_required'
+    assert executor.launch(dispatch).phase == 'capsule_required' and not leases
     observed = executor.reconcile(dispatch)
     assert observed.state == 'running'
     owned = replace(dispatch, external_handle=observed.external_handle, host_fence=observed.host_fence)
     assert executor.cancel(owned).state == 'running'
-    assert [call[0] for call in host.calls] == ['cluster.plan.submit', 'cluster.plan.lookup', 'cluster.plan.cancel']
+    assert [call[0] for call in host.calls] == ['cluster.plan.lookup', 'cluster.plan.cancel']
     assert {call[1]['request_key'] for call in host.calls} == {'consumer-key'}
     assert {call[1]['controller_epoch'] for call in host.calls} == {8}
     assert {node for node, _ in leases} == {'node'}
     assert host.calls[-1][1]['host_run_id'] == 'consumer-host-run'
 
 
-def test_missing_consumer_capability_never_falls_back_to_raw_plan_or_graph():
+def test_missing_controller_capability_never_falls_back_to_raw_plan_or_graph():
     host = ConsumerHost()
-    host.supports = lambda value: value in (CAPABILITY, INVOCATION_CAPABILITY)
+    host.supports = lambda value: False
     @contextmanager
     def lease(*_): yield host
     executor = SSHPoolExecutor(lease, controller_epoch=lambda: 7, expected_host_identity=lambda _: 'host-pool')
-    assert executor.launch(consumer_dispatch()).state == 'recovery_required'
+    assert executor.reconcile(consumer_dispatch()).state == 'recovery_required'
     assert not host.calls
 
 
 @pytest.fixture
 def consumer_host(producer):
-    """Real journals, artifact hashing and preparation; no scientific execution."""
-    p, submissions, cancellations = producer, [], []
+    """Real producer evidence must not be converted into a new host submission."""
+    p = producer
     raw = template().source_plan.model_dump(mode='json')
     raw['units'][0].update(unit_id='producer', node_ids=['producer'],
         output_contracts=[{'name': 'result', 'representation': 'table'}],
@@ -220,23 +217,9 @@ def consumer_host(producer):
     workspace = SimpleNamespace(root=p['workspace'], directory=p['workspace'],
                                 engine=SimpleNamespace(workspace_id='workspace'))
 
-    def submit(workspace_root, plan, bound, *, request_id, principal, run_id):
-        submissions.append(dict(plan=plan, binding=bound, request_id=request_id, run_id=run_id))
-        p['store'].claim_submission(principal=principal, key='plan:' + request_id,
-            digest=sha256_hex({'plan': plan, 'binding': bound}), operation='plan',
-            run={'id': run_id, 'workspace_id': 'workspace', 'project': 'project', 'plan_key': plan['plan_id'],
-                 'plan_digest': plan['plan_id'], 'plan': {'graph': plan, 'execution': {'invocation_binding': bound}}},
-            units=[{'unit_id': 'unit', 'node_ids': ['unit'], 'depends_on': [],
-                    'requirement': {'process_reservation_bytes': 1024, 'cpu_threads': 1}}])
-        raise TimeoutError('Dropped acceptance response after durable host admission')
-
-    def cancel(workspace_root, run_id, *, principal):
-        cancellations.append(run_id)
-        return p['store'].request_cancel(run_id)
-
     pool = SimpleNamespace(resolve=lambda _: workspace, _authorize=lambda _, principal: principal,
         engine=SimpleNamespace(store=p['store'], spec=SimpleNamespace(pool_id='host-pool', capacity_domain='fixture')),
-        coordinator=SimpleNamespace(epoch=2), submit_plan=submit, plan_cancel=cancel,
+        coordinator=SimpleNamespace(epoch=2),
         plan_details=lambda _, run_id, **kwargs: p['store'].run(run_id))
     endpoint = HostControllerEndpoint(pool, authenticated_controller_id='controller')
     consumer = ConsumerTemplate(workspace=str(p['workspace']), source_plan=source, source_unit_id='unit',
@@ -254,64 +237,31 @@ def consumer_host(producer):
         host_fence=p['request']['host_fence'], state='succeeded', unit_state='succeeded', evidence=receipt)
     prepared = consumer_intent(consumer, [row], principal='alice', cluster_run_id='cluster-run',
                               controller_id='controller', controller_epoch=7)
-    return SimpleNamespace(endpoint=endpoint, control=control, intent=prepared, submissions=submissions,
-                           cancellations=cancellations, producer=p)
+    return SimpleNamespace(endpoint=endpoint, control=control, intent=prepared, producer=p)
 
 
-def test_host_prepares_current_run_output_once_and_lost_reply_never_resubmits(consumer_host):
+@pytest.mark.parametrize('changed_proof', [False, True])
+def test_rejected_consumer_preserves_producer_and_consumes_no_request(consumer_host, changed_proof):
     case = consumer_host
-    params = {**case.control, 'preparation': case.intent.model_dump(mode='json')}
-    with pytest.raises(TimeoutError):
-        case.endpoint.dispatch('cluster.plan.submit', params)
-    found = case.endpoint.dispatch('cluster.plan.lookup', case.control)
-    again = case.endpoint.dispatch('cluster.plan.submit', params)
-    assert found['host_run_id'] == again['host_run_id'] == case.submissions[0]['run_id']
-    assert len(case.submissions) == 1
-    submitted = case.submissions[0]
-    lineage = submitted['plan']['execution_policy']['cluster_projection']
-    assert lineage['prepared_binding']['cluster_run_id'] == 'cluster-run'
-    provenance = lineage['materialized_inputs']['artifact:producer/result']
-    assert provenance['host_attempt_id'] == case.producer['attempt']['id']
-    bound = submitted['binding']['inputs'][provenance['input_key']]
-    assert bound['path'] == (case.producer['output'] / 'table.csv').relative_to(case.producer['workspace']).as_posix()
-    assert bound['sha256'] == case.producer['resolver'].resolve(case.producer['request'], principal='alice').input.sha256
-    newer = case.intent.model_dump(mode='json')
-    for producer in newer['producers'].values():
-        producer['controller_epoch'] = 8
-    newer_control = {**case.control, 'controller_epoch': 8}
-    replay = case.endpoint.dispatch('cluster.plan.submit', {**newer_control, 'preparation': newer})
-    assert replay['host_run_id'] == found['host_run_id'] and len(case.submissions) == 1
-    case.endpoint.dispatch('cluster.plan.cancel', {**newer_control, 'host_run_id': found['host_run_id'], 'host_fence': None})
-    assert case.cancellations == [found['host_run_id']]
-
-
-def test_raw_audited_projection_cannot_bypass_host_preparation(consumer_host):
-    case = consumer_host
-    with pytest.raises(TimeoutError):
-        case.endpoint.dispatch('cluster.plan.submit', {**case.control, 'preparation': case.intent.model_dump(mode='json')})
-    submitted = case.submissions[0]
-    lineage = submitted['plan']['execution_policy']['cluster_projection']
-    forged = {**case.control, 'request_key': 'forged-key', 'command_id': 'forged-command',
-        'source_plan_id': lineage['source_plan_id'], 'source_unit_id': 'unit',
-        'source_unit_digest': lineage['source_unit_digest'], 'plan': submitted['plan'], 'binding': submitted['binding']}
-    with pytest.raises(ContractError) as failure:
-        case.endpoint.dispatch('cluster.plan.submit', forged)
-    assert failure.value.code == 'unverified_artifact_provenance'
-    assert len(case.submissions) == 1
-
-
-def test_producer_tree_proof_changed_before_submission_never_launches_consumer(consumer_host):
-    case = consumer_host
-    proof = json.loads(case.producer['proof'].read_text(encoding='utf-8'))
-    proof['identity']['created'] += 1
-    case.producer['proof'].write_text(json.dumps(proof), encoding='utf-8')
-    params = {**case.control, 'preparation': case.intent.model_dump(mode='json')}
-    with pytest.raises(ContractError) as failure:
-        case.endpoint.dispatch('cluster.plan.submit', params)
-    assert failure.value.code == 'producer_not_stopped'
-    assert not case.submissions
-    unknown = case.endpoint.dispatch('cluster.plan.lookup', case.control)
-    assert unknown['state'] == 'recovery_required' and unknown['phase'] == 'submission_unknown'
-    # A claimed request is reconciled; changing the proof never silently retries.
-    case.endpoint.dispatch('cluster.plan.submit', params)
-    assert not case.submissions
+    producer = case.producer
+    if changed_proof:
+        proof = json.loads(producer['proof'].read_text(encoding='utf-8'))
+        proof['identity']['created'] += 1
+        producer['proof'].write_text(json.dumps(proof), encoding='utf-8')
+        with pytest.raises(ContractError) as invalid:
+            producer['resolver'].resolve(producer['request'], principal='alice')
+        assert invalid.value.code == 'producer_not_stopped'
+    before = producer['store'].list_runs()
+    data = (producer['output'] / 'table.csv').read_bytes()
+    for epoch in (7, 8):
+        control = {**case.control, 'controller_epoch': epoch}
+        preparation = case.intent.model_dump(mode='json')
+        for parent in preparation['producers'].values():
+            parent['controller_epoch'] = epoch
+        for extra in ({'preparation': preparation}, {'plan': preparation['source_plan'], 'binding': binding()}):
+            with pytest.raises(CommandError) as rejected:
+                case.endpoint.dispatch('cluster.plan.submit', {**control, **extra})
+            assert rejected.value.code == 'capsule_required'
+        assert case.endpoint.dispatch('cluster.plan.lookup', control)['found'] is False
+    assert producer['store'].list_runs() == before
+    assert (producer['output'] / 'table.csv').read_bytes() == data

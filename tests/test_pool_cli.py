@@ -24,6 +24,17 @@ def test_pool_is_not_exposed_as_a_root_command(tmp_path, action):
     assert not (root / "data" / "pool").exists()
 
 
+def test_pool_submit_is_rejected_before_opening_a_graph_or_contacting_a_pool(tmp_path):
+    blocked = subprocess.run(
+        [*POOL_CLI, "submit", "--workspace", str(tmp_path), "--file", str(tmp_path / "missing.json"),
+         "--request-id", "old-request"], cwd=ROOT,
+        env={k: v for k, v in os.environ.items() if not k.startswith("OPERON_")},
+        capture_output=True, text=True, timeout=15)
+    assert blocked.returncode == 2 and not blocked.stdout
+    assert json.loads(blocked.stderr)["error"]["code"] == "capsule_required"
+    assert not list(tmp_path.iterdir())
+
+
 def free_port():
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))

@@ -1,7 +1,6 @@
 """Host endpoint glue; existing pool/StateStore retain all resource authority."""
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import os
@@ -11,12 +10,10 @@ import sys
 
 from pydantic import Field
 
-from operon.contracts.base import ContractError, ContractModel, canonical_json
-from operon.contracts.plan_operations import PlanExecutionBinding
-from operon.contracts.run_plan import RunPlan
-from operon.engine.contracts import BusyError, IdempotencyConflictError, UnauthorizedError
+from operon.contracts.base import ContractModel
+from operon.documents import capsule_required
+from operon.engine.contracts import IdempotencyConflictError, UnauthorizedError
 from operon.engine.supervisor import preparation_rejection_proof
-from .invocation import ConsumerIntent, InvocationDispatch
 
 CAPABILITY = 'cluster.controller_fence.v1'
 
@@ -88,22 +85,6 @@ class HostControl(ContractModel):
     principal: str = Field(min_length=1, max_length=128)
 
 
-class HostSubmit(HostControl):
-    graph: dict
-
-
-class HostPlanSubmit(HostControl):
-    source_plan_id: str = Field(min_length=1, max_length=64)
-    source_unit_id: str = Field(min_length=1, max_length=200)
-    source_unit_digest: str = Field(pattern=r'^[a-f0-9]{64}$')
-    plan: RunPlan
-    binding: PlanExecutionBinding
-
-
-class HostConsumerSubmit(HostControl):
-    preparation: ConsumerIntent
-
-
 class HostCancel(HostControl):
     host_run_id: str = Field(min_length=1, max_length=200)
     host_fence: int | None = Field(default=None, strict=True, ge=0)
@@ -126,17 +107,16 @@ class HostControllerEndpoint:
             result['submission_kind'] = 'plan'
         return result
 
-    def dispatch(self, method, params, *, graph_validator=None):
-        models = {'cluster.submit': HostSubmit, 'cluster.lookup': HostControl,
-                  'cluster.status': HostControl, 'cluster.cancel': HostCancel,
-                  'cluster.plan.submit': HostPlanSubmit, 'cluster.plan.lookup': HostControl,
-                  'cluster.plan.status': HostControl, 'cluster.plan.cancel': HostCancel}
+    def dispatch(self, method, params):
+        if method in ('cluster.submit', 'cluster.plan.submit'):
+            raise capsule_required()
+        models = {'cluster.lookup': HostControl, 'cluster.status': HostControl, 'cluster.cancel': HostCancel,
+                  'cluster.plan.lookup': HostControl, 'cluster.plan.status': HostControl, 'cluster.plan.cancel': HostCancel}
         if method not in models:
             raise ValueError('Unknown cluster host operation')
         # Transport/session metadata has already been authenticated by the server.
         values = {key: value for key, value in params.items() if key not in ('_token', '_compact', 'session_id')}
-        model = HostConsumerSubmit if method == 'cluster.plan.submit' and 'preparation' in values else models[method]
-        request = model.model_validate(values)
+        request = models[method].model_validate(values)
         if request.controller_id != self.controller_id:
             raise UnauthorizedError('Controller identity is not authorized by this authenticated host endpoint')
         workspace = self.pool.resolve(request.workspace)
@@ -148,55 +128,7 @@ class HostControllerEndpoint:
         store = self.pool.engine.store
         identity = dict(controller_id=self.controller_id, epoch=request.controller_epoch,
                         principal=principal, request_key=request.request_key)
-        if method in ('cluster.submit', 'cluster.plan.submit'):
-            consumer = isinstance(request, HostConsumerSubmit)
-            if consumer:
-                intent = request.preparation
-                if (intent.source_unit_id != request.cluster_unit_id or intent.cluster_run_id != request.cluster_run_id
-                        or intent.target_host_identity != self.pool.engine.spec.pool_id
-                        or self.pool.resolve(intent.workspace).root != workspace.root):
-                    raise IdempotencyConflictError('Consumer preparation differs from its owned run, workspace or host')
-                payload = intent.identity_payload()
-            elif invocation:
-                prepared = InvocationDispatch(workspace=request.workspace, source_plan_id=request.source_plan_id,
-                    source_unit_id=request.source_unit_id, source_unit_digest=request.source_unit_digest,
-                    plan=request.plan, binding=request.binding)
-                if prepared.source_unit_id != request.cluster_unit_id:
-                    raise IdempotencyConflictError('Host invocation names another cluster unit')
-                lineage = prepared.plan.execution_policy.get('cluster_projection', {})
-                if lineage.get('prepared_binding') or lineage.get('materialized_inputs') or lineage.get('source_dependencies'):
-                    raise ContractError('Dependent invocations must be prepared from owned producer receipts on this host',
-                                        code='unverified_artifact_provenance')
-                payload = prepared.model_dump(mode='json')
-            else:
-                if graph_validator is None:
-                    raise ValueError('Host graph validator is required')
-                graph = graph_validator(request.graph)
-                payload = {'graph': request.graph}
-            digest = hashlib.sha256(canonical_json({'envelope': envelope, 'payload': payload} if invocation
-                else {'envelope': envelope, 'graph': request.graph}).encode()).hexdigest()
-            created, record = store.claim_cluster_request(**identity, digest=digest, envelope=envelope)
-            if created:
-                # No StateStore lock spans graph preparation. The actual existing
-                # claim_submission transaction rechecks this epoch before admission.
-                with store.controller_guard(self.controller_id, request.controller_epoch):
-                    try:
-                        if invocation:
-                            if consumer:
-                                prepared = self._prepare_consumer(request, record, workspace, principal)
-                            self.pool.submit_plan(workspace.root, prepared.plan.model_dump(mode='json'),
-                                prepared.binding.model_dump(mode='json'), request_id=record['host_request_id'],
-                                principal=principal, run_id=record['host_run_id'])
-                        else:
-                            self.pool.launch(workspace.root, graph, request_id=record['host_request_id'], principal=principal)
-                    except BusyError:
-                        # Graph preparation and plan admission raise BusyError
-                        # before acceptance. Commit uncertainty has a distinct
-                        # error; this guard also refuses rejection if a run exists.
-                        store.reject_cluster_request(**identity)
-                        record = store.cluster_request(**identity)
-        else:
-            record = store.cluster_request(**identity)
+        record = store.cluster_request(**identity)
         machine = platform.machine().lower()
         response = {**envelope, 'host_identity': self.pool.engine.spec.pool_id,
                     'host_pool_epoch': self.pool.coordinator.epoch,
@@ -219,25 +151,6 @@ class HostControllerEndpoint:
                     self.pool.cancel(workspace.root, request.host_run_id, principal=principal,
                                      reason='cluster controller cancellation', compact=True)
         return self._receipt(record, response, workspace, principal)
-
-    def _prepare_consumer(self, request, record, workspace, principal):
-        from .artifact_bindings import CommittedArtifactResolver
-        from .prepared_bindings import SharedConsumerPreparer
-
-        intent = request.preparation
-        root = workspace.directory / 'invocations'
-        resolver = CommittedArtifactResolver(self.pool.engine.store, invocation_root=root,
-            workspace_root=workspace.root, workspace_id=workspace.engine.workspace_id,
-            host_identity=self.pool.engine.spec.pool_id, authenticated_controller_id=self.controller_id,
-            verify_stopped=lambda run, unit, attempt, lease: stopped_attempt_proof(root, attempt))
-        # Current controller authority may observe producers accepted by an old
-        # epoch. Producer attempt/fence/artifact ownership remains unchanged.
-        producers = {edge: value.model_copy(update={'controller_epoch': request.controller_epoch})
-                     for edge, value in intent.producers.items()}
-        preparation = SharedConsumerPreparer(resolver, target_node_id=intent.target_node_id).prepare(
-            intent.source_plan, cluster_run_id=request.cluster_run_id, consumer_unit_id=request.cluster_unit_id,
-            binding=intent.binding, producers=producers, request_id=record['host_request_id'], principal=principal)
-        return InvocationDispatch.model_validate(preparation.dispatch_payload())
 
     def _receipt(self, record, response, workspace, principal):
         store = self.pool.engine.store

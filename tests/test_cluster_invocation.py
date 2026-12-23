@@ -1,14 +1,13 @@
 """Invocation projection and real host-journal fixtures, not two-host E2E."""
 import hashlib
 import json
-from types import SimpleNamespace
 
 import pytest
 
 from operon.cluster.invocation import InvocationDispatch, InvocationTemplate, project_unit
 from operon.contracts.base import ContractError, sha256_hex
 from operon.contracts.run_plan import RunPlan
-from operon.pool_service import PoolClient, PoolClientError, PoolControlServer
+from operon.pool_service import PoolClient, PoolControlServer
 from test_pool_service import pool
 
 
@@ -93,48 +92,31 @@ def test_projected_host_retry_policy_is_rejected_without_rewriting():
         InvocationDispatch.model_validate(payload)
 
 
-def test_real_host_request_uses_stable_plan_id_and_no_graph_fallback(pool, monkeypatch):
+def test_host_rejects_old_projected_plan_without_consuming_a_request_key(pool, monkeypatch):
+    from operon.documents import CommandError
+    from test_cluster_host import envelope
+
     service, _, workspace, _ = pool
-    # This is a durable admission fixture. Stop the scheduler, and stub only
-    # generation metadata; no scientific worker or containment gate is claimed.
-    service.coordinator.stop()
-    monkeypatch.setattr('operon.environment_store.EnvironmentStore',
-                        lambda *a, **kw: SimpleNamespace(binding=lambda _: SimpleNamespace(requirement_digest='c' * 64)))
-    original = service.submit_plan
-    calls = []
-    def record(*args, **kwargs):
-        calls.append(kwargs)
-        return original(*args, **kwargs)
-    monkeypatch.setattr(service, 'submit_plan', record)
-    monkeypatch.setattr(service, 'launch', lambda *a, **k: pytest.fail('Invocation must never launch a legacy graph'))
+    payload = prepared_payload(str(workspace))
+    control = envelope(workspace, cluster_unit_id='unit')
+    extra = {key: value for key, value in payload.items() if key not in ('workspace', 'format', 'schema_version')}
     server = PoolControlServer(service, token='cluster-plan', controller_id='configured').start()
     client = PoolClient(server.address, 'cluster-plan', capabilities=server.capabilities())
-    from test_cluster_host import envelope
-    control = envelope(workspace, cluster_unit_id='unit')
-    payload = prepared_payload(str(workspace))
-    extra = {key: value for key, value in payload.items() if key not in ('workspace', 'format', 'schema_version')}
     try:
-        assert 'cluster.invocation.v1' in server.capabilities()
-        first = client.request('cluster.plan.submit', {**control, **extra})
-        # Model a discarded response by looking up only the original stable key.
-        found = client.request('cluster.plan.lookup', control)
-        again = client.request('cluster.plan.submit', {**control, **extra})
-        assert first['host_run_id'] == found['host_run_id'] == again['host_run_id']
-        assert len(calls) == 1 and calls[0]['run_id'] == first['host_run_id']
-        assert first['submission_kind'] == found['submission_kind'] == 'plan'
-        saved = service.engine.store.cluster_request(controller_id='configured', epoch=4,
-            principal='alice', request_key=control['request_key'])
-        assert saved['envelope']['submission_kind'] == 'plan'
-        claimed = service.engine.store.request('alice', 'plan:' + saved['host_request_id'])
-        assert claimed['run_id'] == saved['host_run_id'] == first['host_run_id']
-        assert service.engine.store.run(first['host_run_id'])['plan']['execution']['invocation_binding'] == binding()
-        with pytest.raises(PoolClientError) as namespace:
-            client.request('cluster.lookup', control)
-        assert namespace.value.code == 'idempotency_conflict'
-        with pytest.raises(Exception) as conflict:
-            original(workspace, payload['plan'], payload['binding'], request_id='different-key',
-                     principal='alice', run_id=first['host_run_id'])
-        assert conflict.value.code == 'idempotency_conflict'
-        client.request('cluster.plan.cancel', {**control, 'host_run_id': first['host_run_id'], 'host_fence': None})
+        def unexpected(*args, **kwargs):
+            pytest.fail('Attempted preparation or submission of a historical plan')
+
+        monkeypatch.setattr('operon.environment_store.EnvironmentStore', unexpected)
+        monkeypatch.setattr(service.coordinator, 'submit', unexpected)
+        with pytest.raises(CommandError) as rejected:
+            service.submit_plan(workspace, payload['plan'], payload['binding'], request_id='plan', principal='alice')
+        assert rejected.value.code == 'capsule_required'
+        with pytest.raises(CommandError) as refused:
+            server.dispatch('cluster.plan.submit', {**control, **extra, '_token': 'cluster-plan'})
+        assert refused.value.code == 'capsule_required'
+        assert client.request('cluster.plan.lookup', control)['found'] is False
+        assert service.engine.store.cluster_request(controller_id='configured', epoch=4,
+            principal='alice', request_key=control['request_key']) is None
+        assert not service.engine.store.list_runs()
     finally:
         server.close()

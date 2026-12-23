@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 
 from ..receipts import ClusterError, Observation
-from ..invocation import ConsumerIntent, InvocationDispatch, CAPABILITY as INVOCATION_CAPABILITY, CONSUMER_CAPABILITY
 
 CAPABILITY = 'cluster.controller_fence.v1'
 _PLAN_FORMATS = ('operon.cluster-invocation-dispatch', 'operon.cluster-consumer-intent')
@@ -35,15 +34,10 @@ class SSHPoolExecutor:
     def _call(self, dispatch, method, extra=None, *, lifecycle=False):
         params = {**self._params(dispatch), **(extra or {})}
         with self.lease(dispatch.node_id, 'lifecycle' if lifecycle else 'control') as connection:
-            required = (CAPABILITY, INVOCATION_CAPABILITY) if method.startswith('cluster.plan.') else (CAPABILITY,)
-            if dispatch.payload.get('format') == 'operon.cluster-consumer-intent':
-                required += (CONSUMER_CAPABILITY,)
-            for capability in required:
-                supported = (connection.supports(capability) if hasattr(connection, 'supports')
-                             else capability in getattr(connection, 'capabilities', ()))
-                if not supported:
-                    raise ClusterError('Host lacks the required fenced invocation capability',
-                                       code='capability_unavailable')
+            supported = (connection.supports(CAPABILITY) if hasattr(connection, 'supports')
+                         else CAPABILITY in getattr(connection, 'capabilities', ()))
+            if not supported:
+                raise ClusterError('Host cannot verify controller ownership', code='capability_unavailable')
             call = getattr(connection, 'call', None) or connection.request
             return call(method, params)
 
@@ -87,24 +81,13 @@ class SSHPoolExecutor:
         return Observation(state, value.get('phase', 'host_receipt'), handle, fence, evidence, stop_confirmed=stop)
 
     def launch(self, dispatch):
-        # Called exactly once after claim_dispatch commits. Exceptions are unknown.
-        try:
-            if dispatch.payload.get('format') == 'operon.cluster-consumer-intent':
-                prepared = ConsumerIntent.model_validate(dispatch.payload)
-                if (prepared.cluster_run_id != dispatch.run_id or prepared.target_node_id != dispatch.node_id
-                        or prepared.target_host_identity != self.expected_host_identity(dispatch.node_id)):
-                    raise ValueError('Prepared consumer intent differs from its owned run or host')
-                extra = {'preparation': prepared.model_dump(mode='json')}
-            else:
-                prepared = InvocationDispatch.model_validate(dispatch.payload)
-                extra = prepared.model_dump(mode='json', exclude={'format', 'schema_version', 'workspace'})
-            if prepared.source_unit_id != dispatch.unit_id:
-                raise ValueError('Prepared invocation names another cluster unit')
-            return self._observation(dispatch, self._call(dispatch, 'cluster.plan.submit', extra))
-        except Exception as exc:
-            return Observation('recovery_required', 'submission_unknown',
-                               evidence_json=json.dumps({'error': type(exc).__name__,
-                                                         'code': getattr(exc, 'code', 'remote_unavailable')}))
+        # Only an unsent request can be rejected conclusively. Old receipts need reconciliation.
+        if (dispatch.external_handle is not None or dispatch.host_fence is not None
+                or dispatch.phase not in ('pending', 'dispatching')):
+            return Observation('recovery_required', 'submission_unknown', dispatch.external_handle,
+                               dispatch.host_fence)
+        return Observation('failed', 'capsule_required', stop_confirmed=True,
+                           evidence_json=json.dumps({'code': 'capsule_required', 'sent': False}))
 
     def reconcile(self, dispatch):
         try:

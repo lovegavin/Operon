@@ -4,7 +4,7 @@ import pytest
 from operon.engine.state import StateStore
 from operon.engine.contracts import StaleAttemptError
 from operon.pool_service import PoolClient, PoolClientError, PoolControlServer
-from test_pool_service import pool, graph_for, wait_until  # existing real worker fixture
+from test_pool_service import pool, graph_for
 
 
 def test_controller_epoch_survives_host_store_restart(tmp_path):
@@ -35,26 +35,41 @@ def envelope(workspace, **changes):
             'cluster_attempt_id': 'attempt', 'workspace': str(workspace), 'principal': 'alice', **changes}
 
 
-def test_fenced_real_pool_submission_lookup_and_owned_cancel(pool):
+def test_host_rejects_submissions_before_validation_or_claim_and_preserves_history(pool):
+    from operon.documents import CommandError
     service, _, workspace, _ = pool
     server = PoolControlServer(service, token='cluster-token', controller_id='configured').start()
     client = PoolClient(server.address, 'cluster-token', capabilities=server.capabilities())
     try:
         assert 'cluster.controller_fence.v1' in client.capabilities
-        params = envelope(workspace)
-        first = client.request('cluster.submit', {**params, 'graph': graph_for(workspace).model_dump(mode='json')})
-        assert first['host_run_id'] and first['host_identity'] == service.engine.spec.pool_id
-        # Discarding the first receipt cannot change the key or produce a second run.
-        again = client.request('cluster.submit', {**params, 'graph': graph_for(workspace).model_dump(mode='json')})
-        assert again['host_run_id'] == first['host_run_id']
-        observed = wait_until(lambda: (value if (value := client.request('cluster.lookup', params)).get('host_fence') else None))
-        assert observed['host_fence'] != params['controller_epoch']
-        cancelled = client.request('cluster.cancel', {**params, 'host_run_id': observed['host_run_id'],
-                                                      'host_fence': observed['host_fence']})
-        assert cancelled['host_run_id'] == first['host_run_id']
-        with pytest.raises(PoolClientError) as error:
+        assert not {'execution.invocation.v1', 'cluster.invocation.v1',
+                    'cluster.same_host_artifacts.v1'}.intersection(client.capabilities)
+        control = envelope(workspace)
+        store = service.engine.store
+        identity = dict(controller_id='configured', epoch=4, principal='alice', request_key='cluster-key')
+        for method, extra in [('cluster.submit', {'graph': graph_for(workspace).model_dump(mode='json')}),
+                              ('cluster.plan.submit', {'plan': {}}),
+                              ('cluster.plan.submit', {'preparation': {}})]:
+            params = {**control, **extra}
+            with pytest.raises(CommandError) as blocked:
+                server.cluster_endpoint.dispatch(method, params)
+            assert blocked.value.code == 'capsule_required'
+            with pytest.raises(PoolClientError) as rejected:
+                client.request(method, params)
+            assert rejected.value.code == 'capsule_required'
+        assert store.cluster_request(**identity) is None
+        history = {k: v for k, v in control.items() if k not in ('controller_id', 'controller_epoch')}
+        created, receipt = store.claim_cluster_request(**identity, digest='a' * 64, envelope=history)
+        assert created
+        assert client.request('cluster.lookup', control)['phase'] == 'submission_unknown'
+        with pytest.raises(PoolClientError) as foreign:
+            client.request('cluster.cancel', {**control, 'host_run_id': 'unrelated'})
+        assert foreign.value.code == 'unauthorized'
+        with pytest.raises(PoolClientError) as stale:
             client.request('cluster.lookup', envelope(workspace, controller_epoch=3))
-        assert error.value.code == 'stale_controller_epoch'
+        assert stale.value.code == 'stale_controller_epoch'
+        assert store.cluster_request(**identity) == receipt
+        assert not service.resolve(workspace).jobs and not store.list_runs()
     finally:
         server.close()
 

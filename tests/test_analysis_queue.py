@@ -151,6 +151,92 @@ def test_root_lease_account_rotation_and_same_request_ids_are_independent(local,
     assert [row['run_id'] for row in bob.jobs()['jobs']] == runs[bob]
 
 
+def test_competing_worker_processes_reopen_two_accounts_without_repeating_a_request(local, tmp_path):
+    accounts, user, alice, _, capsule = local
+    bob_user = accounts.create('bob')['account']
+    bob = LocalQueue(accounts, bob_user)
+    assert build(bob.workspace) == capsule
+    jobs = {owner: [queue.submit(capsule, key)['run_id'] for key in ('first', 'second', 'third')]
+            for owner, queue in (('alice', alice), ('bob', bob))}
+    assert len(set(jobs['alice'] + jobs['bob'])) == 6
+    failure('not_found', bob.cancel, jobs['alice'][1])
+    assert alice.cancel(jobs['alice'][1])['state'] == 'cancelled'
+    plans = [(q.workspace.capsules / capsule / 'plan.json') for q in (alice, bob)]
+    before = [p.read_bytes() for p in plans]
+    script = """
+import sys, time
+from pathlib import Path
+from operon.accounts import Accounts
+from operon.analysis_queue import work_once
+accounts = Accounts(*sys.argv[1:3])
+start = Path(sys.argv[3])
+start.with_suffix(sys.argv[4]).touch()
+deadline = time.monotonic() + 20
+while not start.exists():
+    if time.monotonic() >= deadline:
+        raise TimeoutError('No start signal')
+    time.sleep(.02)
+pending = [Path(p) for p in sys.argv[5:]]
+count = 0
+while any(any(path.iterdir()) for path in pending):
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Queue did not drain')
+    if work_once(accounts):
+        count += 1
+    else:
+        time.sleep(.01)
+print(count)
+"""
+    signal = tmp_path / 'dispatch'
+    workers = []
+    try:
+        for i in range(3):
+            workers.append(subprocess.Popen(
+                [sys.executable, '-B', '-c', script, str(accounts.data_root), str(accounts.secrets_root),
+                 str(signal), f'.{i}', str(alice.base / 'pending'), str(bob.base / 'pending')],
+                cwd=Path(__file__).resolve().parents[1],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+        deadline = time.monotonic() + 20
+        while not all(signal.with_suffix(f'.{i}').exists() for i in range(3)):
+            assert time.monotonic() < deadline and all(p.poll() is None for p in workers)
+            time.sleep(.02)
+        signal.touch()
+        counts = []
+        for worker in workers:
+            output, errors = worker.communicate(timeout=45)
+            assert worker.returncode == 0, errors
+            counts.append(int(output))
+    finally:
+        for worker in workers:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(timeout=10)
+    fresh = Accounts(accounts.data_root, accounts.secrets_root)
+    assert sum(counts) == 5 and not work_once(fresh)
+    expected = None
+    for owner, account in (('alice', user), ('bob', bob_user)):
+        reopened = LocalQueue(fresh, account)
+        workspace = reopened.workspace
+        assert {job['run_id'] for job in reopened.jobs()['jobs']} == set(jobs[owner])
+        assert set(workspace.list()['capsules'][0]['runs']) == set(jobs[owner])
+        for run, key in zip(jobs[owner], ('first', 'second', 'third')):
+            row = reopened.submit(capsule, key)
+            assert row['run_id'] == run
+            if run == jobs['alice'][1]:
+                assert row['state'] == 'cancelled'
+                failure('cancelled', workspace.result, capsule, run)
+                continue
+            assert row['state'] == 'succeeded'
+            assert workspace.result(capsule, run) == stored(workspace, capsule, run)
+            files = workspace.export(capsule, run)['files']
+            assert set(files) == {'chart.svg', 'groups.json', 'report.txt'}
+            if expected is None:
+                expected = files
+            assert files == expected
+        assert not list((workspace.base / 'cache').iterdir())
+    assert not work_once(accounts) and [p.read_bytes() for p in plans] == before
+
+
 def test_concurrent_submit_and_shared_namespace(local):
     accounts, _, queue, ws, capsule = local
     barrier = Barrier(8, timeout=10)
