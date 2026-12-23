@@ -631,6 +631,75 @@ def _workspace_pair(tmp_path, request, record_property):
     return peer, password, remote, root, cwd
 
 
+def _interrupting_entry(peer):
+    """A one-shot SSH test entry beside an untouched disposable installation."""
+    # Pass stdin directly to the installed launcher. No login or request is
+    # inspected. Arm only after sign-in. End this command on an actual queued
+    # answer, before OpenSSH has sent the reply to the calling root.
+    entry = r"""#!/bin/sh
+set -eu
+umask 077
+here="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"
+test "$#" = 3 && test "$1" = --root && test "$2" = "$here" && test "$3" = __remote-exec || exit 2
+cd "$here"
+root="$(cd ../Operon/workspace && pwd -P)"
+set -- "$root/bin/operon" --root "$root" __remote-exec
+if ! test -d armed || test -e interrupted; then
+    exec "$@"
+fi
+"$@" | ../Operon/python/bin/python3 -I -B -c '
+import json, signal, sys
+raw = sys.stdin.buffer.read()
+reply = json.loads(raw)
+job = reply.get("result", {}).get("data", {})
+if reply.get("ok") is True and job.get("state") == "queued":
+    with open("interrupted", "x") as proof:
+        json.dump({k: job[k] for k in ("capsule_id", "run_id", "state")}, proof)
+    signal.raise_signal(signal.SIGTERM)
+    sys.exit(1)
+sys.stdout.buffer.write(raw)
+'
+"""
+    result = peer.shell("mkdir interrupt && mkdir interrupt/bin && "
+                        "cat >interrupt/bin/operon && chmod 700 interrupt/bin/operon && "
+                        "cd interrupt && pwd -P", stdin=entry, label="prepare SSH test entry")
+    path = result.stdout.strip()
+    assert path.endswith("/" + peer.folder + "/interrupt")
+    return path
+
+
+def _queue_after_command_loss(peer, password, root, tools_for, capsule, before):
+    from operon.receipts import ReceiptStore
+    from test_workspace_ssh_live import _checked
+
+    peer.shell("mkdir interrupt/armed", label="arm one command")
+    with tools_for(["submit"], "单次 SSH 中断") as act:
+        act("submit", target="interrupt", capsule=capsule, request_id="rerun", error="remote_unreachable")
+    accepted = _checked(json.loads(peer.shell("cat interrupt/interrupted", label="interrupted command").stdout))
+    assert accepted["state"] == "queued" and accepted["capsule_id"] == capsule
+    assert accepted["run_id"] not in {row["run_id"] for row in before}
+    peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
+    try:
+        assert peer.cli("analysis", "jobs")["jobs"] == [*before, accepted]
+    finally:
+        peer.cli("logout")
+    receipts = _checked(ReceiptStore(root / "data").list("workspace"))
+    failed, = [r for r in receipts if r["target"] == "interrupt" and r["command"] == "workspace.submit"]
+    assert failed["state"] == "failed" and failed["error"]["code"] == "remote_unreachable"
+    assert "run_id" not in failed and "workspace" not in failed
+    with tools_for(["submit", "list"], "单次 SSH 恢复") as act:
+        assert act("list")["jobs"] == [*before, accepted]
+        for target in ("interrupt", "lab"):
+            assert act("submit", target=target, capsule=capsule, request_id="rerun") == accepted
+        assert act("list")["jobs"] == [*before, accepted]
+    receipts = _checked(ReceiptStore(root / "data").list("workspace"))
+    recovered = [r for r in receipts if r.get("run_id") == accepted["run_id"] and r["command"] == "workspace.submit"]
+    assert sorted(r["target"] for r in recovered) == ["interrupt", "lab"]
+    assert all(r["state"] == "succeeded" and r["workspace"]["state"] == "queued" for r in recovered)
+    return {"failed_receipt": failed["receipt_id"], "error": failed["error"]["code"],
+            "before_retry": accepted, "recovered_receipts": [r["receipt_id"] for r in recovered]}
+
+
 @native_client
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA), reason="Explicit dedicated peer and portable build required")
 def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
@@ -657,9 +726,13 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
     local("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
     profile = local("remote", "add", "--channel", "ssh", "--name", "lab", "--ssh-host", HOST,
                     "--remote-root", remote)
+    interrupted_profile = local("remote", "add", "--channel", "ssh", "--name", "interrupt", "--ssh-host", HOST,
+                                "--remote-root", _interrupting_entry(peer))
+    assert interrupted_profile["root_id"] == profile["root_id"]
     local("logout")
     local("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
     local("remote", "login", "lab", "--username", "worker", "--password-stdin", stdin=password + "\n")
+    local("remote", "login", "interrupt", "--username", "worker", "--password-stdin", stdin=password + "\n")
     shown = local("remote", "show", "lab")
     assert shown["root_id"] == profile["root_id"] and shown["account"] == "worker"
     confirmed = dict(target="lab", expected_root_id=profile["root_id"], expected_account="worker")
@@ -752,10 +825,11 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
         bundle = act("export", capsule=capsule, run=run)
     assert workspace("export", "--capsule", capsule, "--run", run) == bundle
     assert workspace("submit", "--capsule", capsule, "--request-id", "work") == done
+    loss = _queue_after_command_loss(peer, password, root, tools_for, capsule, [done, cancelled])
     with peer.gateway(), tools_for(["submit", "list", "status", "export"], "明确重跑") as act:
         new_job = act("submit", capsule=capsule, request_id="rerun")
         rerun = new_job["run_id"]
-        assert rerun not in {run, extra["run_id"]}
+        assert rerun == loss["before_retry"]["run_id"] and rerun not in {run, extra["run_id"]}
         again = _wait(lambda value: act("status", run=value), new_job, "succeeded")
         assert act("submit", capsule=capsule, request_id="rerun") == again
         assert act("export", capsule=capsule, run=rerun) == {**bundle, "run_id": rerun}
@@ -767,7 +841,10 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
     assert actual["status"] == "succeeded" and actual["revision"] == revision
     assert peer.cli("analysis", "result", "--capsule", capsule, "--run", rerun) == {**actual, "run_id": rerun}
     assert peer.cli("analysis", "jobs") == {"jobs": [done, cancelled, again]}
+    assert peer.cli("analysis", "export", "--capsule", capsule, "--run", rerun) == {**bundle, "run_id": rerun}
     peer.cli("logout")
+    assert again == {**loss["before_retry"], "state": "succeeded"}
+    record_property("ssh_command_loss", json.dumps({**loss, "after": again}))
     assert set(bundle["files"]) == {"chart.svg", "report.txt", "groups.json"}
     assert json.loads(bundle["files"]["groups.json"]["content"]) == [
         {"group": "北", "count": 2, "sum": 4, "mean": 2},
