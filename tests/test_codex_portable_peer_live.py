@@ -22,7 +22,7 @@ BUNDLE = os.environ.get("OPERON_TEST_SSH_BUNDLE")
 SHA = os.environ.get("OPERON_TEST_SSH_SHA256")
 SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
        "-o", "ForwardAgent=no", "-o", "UpdateHostKeys=no", "-o", "ConnectTimeout=10",
-       "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
+       "-o", "ConnectionAttempts=3", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
 
 
 class Peer:
@@ -45,6 +45,10 @@ class Peer:
         if result.returncode:
             code = re.search(r'"code":\s*"([a-z_]+)"', result.stdout + result.stderr)
             reason = code.group(1) if code else "unknown"
+            if result.returncode == 255:
+                reason = next((s for s in ("timed out", "Connection reset", "Connection closed", "refused",
+                                           "Host key verification failed", "Permission denied", "Could not resolve")
+                               if s.casefold() in result.stderr.casefold()), "SSH transport")
             pytest.fail(f"SSH {label} failed with status {result.returncode} ({reason})", pytrace=False)
         return result
 
@@ -368,6 +372,57 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request):
     _check_downloads(peer, passwords, record_property)
 
 
+def _studio_history(peer, tmp_path, browser, password, capsule, run, bundle):
+    from pathlib import Path
+    import shutil
+
+    from test_studio_analysis_live import wait_for_downloads
+
+    node = shutil.which("node")
+    assert node, "Node.js with WebSocket is required for live Studio checks"
+    driver = Path(__file__).with_name("studio_restart_live.mjs")
+    profile = tmp_path / "browser"
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    prefs = profile / "Default/Preferences"
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({
+        "download": {"default_directory": str(downloads), "prompt_for_download": False},
+        "profile": {"default_content_setting_values": {"automatic_downloads": 1}},
+    }), encoding="utf-8")
+    with peer.gateway() as (web, _):
+        url = str(web.base_url.join("/"))
+
+        def studio(phase, **values):
+            inputs = {"phase": phase, "url": url, "profile": str(profile), **values}
+            result = subprocess.run([node, driver], cwd=tmp_path, input=json.dumps(inputs).encode(),
+                                    capture_output=True, timeout=55)
+            if result.returncode:
+                reason = next((row for row in result.stderr.decode("utf-8", "replace").splitlines()
+                               if row.startswith("Error: ")), "Browser driver failed")
+                pytest.fail(reason.replace(password, "[redacted]")[:130], pytrace=False)
+            return json.loads(result.stdout)
+
+        with subprocess.Popen([browser, "--headless", "--no-first-run", "--disable-background-networking",
+                               "--remote-debugging-port=0", f"--user-data-dir={profile}", url],
+                              cwd=tmp_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as chrome:
+            try:
+                selected = studio("pickup", password=password, account="worker", capsule=capsule, run=run)
+                assert selected == {"rows": [["北", "2", "4", "2"], ["南,区", "1", "9", "9"]],
+                                    "capsule": capsule, "run": run}
+                files = wait_for_downloads(tmp_path)
+                hashes = {}
+                for name, item in bundle["files"].items():
+                    raw = (files / name).read_bytes()
+                    assert raw == item["content"].encode("utf-8")
+                    hashes[name] = hashlib.sha256(raw).hexdigest()
+                    assert hashes[name] == item["sha256"]
+                assert studio("signout") == {"signedOut": True}
+                return {**selected, "files": hashes, "signed_out": True}
+            finally:
+                chrome.terminate()
+
+
 @native_client
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA), reason="Explicit dedicated peer and portable build required")
 def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
@@ -501,6 +556,10 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
         if path.is_file() and PRIVATE.encode() in path.read_bytes():
             pytest.fail("Remote source data found at the initiator", pytrace=False)
     local("logout")
+    browser = os.environ.get("OPERON_TEST_SSH_BROWSER")
+    if browser:
+        pickup = _studio_history(peer, tmp_path, browser, password, capsule, run, bundle)
+        record_property("ssh_studio", json.dumps(pickup))
     record_property("ssh_workspace", json.dumps({
         "seconds": round(time.monotonic() - started, 2), "methods": VERBS, "capsule": capsule, "revision": revision,
         "run": run, "cancelled": extra["run_id"], "files": {k: v["sha256"] for k, v in bundle["files"].items()}}))

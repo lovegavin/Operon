@@ -32,7 +32,7 @@ function send(method, params = {}) {
   });
 }
 
-async function exercise({phase, password, capsule, run, revision, portable, launcher, wheel}) {
+async function exercise({phase, password, account = "alice", capsule, run, revision, portable, launcher, wheel}) {
   const el = id => document.getElementById(id);
   const field = name => el("analysis-" + name);
   const check = (ok, label) => { if (!ok) throw Error(label); };
@@ -56,14 +56,14 @@ async function exercise({phase, password, capsule, run, revision, portable, laun
   }
   async function login() {
     await wait("login", () => document.readyState === "complete" && el("login-view") && !el("login-view").hidden);
-    el("login-account").value = "alice";
+    el("login-account").value = account;
     el("login-password").value = password;
     el("login-form").requestSubmit();
-    await wait("sign in", () => !el("app-view").hidden && el("whoami").textContent === "alice");
+    await wait("sign in", () => !el("app-view").hidden && el("whoami").textContent === account);
     check(!el("login-password").value, "submitted password remains in form");
   }
   function historyReady() {
-    return el("whoami")?.textContent === "alice" && !el("page-analysis").hidden &&
+    return el("whoami")?.textContent === account && !el("page-analysis").hidden &&
       Array.from(field("capsules").options).some(option => option.value === capsule);
   }
   const draft = "门店,实收\n北店,2\n南店,-3\n北店,\n北店,8\n";
@@ -76,11 +76,31 @@ async function exercise({phase, password, capsule, run, revision, portable, laun
     check(field("csv").value === draft && field("group").value === "门店" &&
       field("value").value === "实收" && !field("capsule").value, "unsaved CSV and columns must survive maintenance");
   }
-  if (phase === "empty" || (phase === "create" && !portable)) {
+  if (phase === "empty" || phase === "pickup" || (phase === "create" && !portable)) {
     await login();
     await wait("overview", () => !el("page-overview").hidden);
     el("page-overview").querySelector('a[href="#/analysis"]').click();
     await wait("initial analysis", () => !el("page-analysis").hidden && !field("file").disabled);
+  }
+  if (phase === "pickup") {
+    await wait("remote history", historyReady);
+    input("capsule", capsule);
+    check(Array.from(field("runs").options).some(option => option.value === run), "missing remote run");
+    input("run-id", run);
+    await click("lookup");
+    check(!field("result").hidden && field("run-id").value === run, "missing historical result");
+    await field("chart").decode();
+    const rows = Array.from(field("rows").rows, row => Array.from(row.cells, cell => cell.textContent));
+    for (const kind of ["groups", "chart", "report"]) field("download-" + kind).click();
+    return {rows, capsule:field("capsule").value, run:field("run-id").value};
+  }
+  if (phase === "signout") {
+    el("profile-menu-toggle").click();
+    el("logout").click();
+    await wait("sign out", () => !el("login-view").hidden);
+    check(!field("capsule").value && !field("report").textContent && !el("whoami").textContent &&
+      !field("download-groups").hasAttribute("href"), "remote download retained after logout");
+    return {signedOut:true};
   }
   if (phase === "empty") {
     const info = field("install");
@@ -181,7 +201,7 @@ async function exercise({phase, password, capsule, run, revision, portable, laun
 }
 
 try {
-  if (inputs.phase === "create" || inputs.phase === "empty") {
+  if (["create", "empty", "pickup"].includes(inputs.phase)) {
     while (true) {
       const ready = await send("Runtime.evaluate", {
         expression: 'document.readyState === "complete" && !!document.getElementById("login-form")'
