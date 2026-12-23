@@ -837,6 +837,22 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
         public = mcp_server.dispatch_tool(client, key, "remote.show", {"name": "lima80"})
         assert public["state"] == "saved"
         assert all(owner_row[k] == v for k, v in public.items())
+        before = adapter.profile_path("lima80").read_bytes()
+        for granted in (False, True, False):
+            server_accounts.set_compute_grant("admin", owner_row["root_id"], granted=granted, actor="admin")
+            args = {"name": "lima80"}
+            checked = mcp_server.dispatch_tool(client, key, "remote.check", args)
+            response = web.post("/api/execute", headers=owner, json={"command": "remote.check", "args": args})
+            assert response.json()["result"] == checked == {
+                "name": "lima80", "root_id": owner_row["root_id"], "account": "admin", "signed_in": True,
+                "compute_granted": granted, "analysis_submission": False, "quota": None, "cost": None,
+                "plan_sent": False, "next_action": None,
+            }
+        assert adapter.profile_path("lima80").read_bytes() == before
+        assert not (server / "data" / "incoming").exists()
+        server_accounts.revoke_remote_session(adapter.get("lima80")["session_token"])
+        revoked = mcp_server.dispatch_tool(client, key, "remote.check", args)
+        assert revoked["error"]["code"] == "remote_session_revoked" and "rses1_" not in str(revoked)
         assert "capsules" not in owner_row
         assert "libraries" not in owner_row
         assert "slots" not in owner_row
@@ -965,6 +981,7 @@ def test_remote_command_catalog_is_run_only():
     remote = {command.id for command in commands if command.id.startswith("remote.")}
     assert remote == {
         "remote.add",
+        "remote.check",
         "remote.connect",
         "remote.list",
         "remote.login",
@@ -1047,12 +1064,12 @@ def test_changed_peer_gets_no_credentials_or_capsule(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(command, 0, b'{"ok":true,"result":{"root_id":"changed"}}', b'')
 
     monkeypatch.setattr(subprocess, "run", changed)
-    for attempt in (lambda: adapter.login("b", password),
+    for attempt in (lambda: adapter.login("b", password), lambda: adapter.check("b"),
                     lambda: adapter.execute_named("b", "run.start", {"capsule_document": {"raw": 1}})):
         with pytest.raises(RemoteError) as exc:
             attempt()
         assert exc.value.code == "root_identity_mismatch"
-    assert requests == [{"method": "root.info", "params": {}}] * 2
+    assert requests == [{"method": "root.info", "params": {}}] * 3
 
 
 def test_no_ambiguous_target_or_url_credentials(tmp_path):
@@ -1063,3 +1080,39 @@ def test_no_ambiguous_target_or_url_credentials(tmp_path):
             adapter.add(name, "https", target=endpoint)
     assert adapter.list() == []
     assert "StrictHostKeyChecking=yes" in adapter._command({"channel": "ssh", "ssh_host": "worker"})
+
+
+@pytest.mark.parametrize("change, code", [
+    ({"root_id": "changed"}, "remote_target_changed"),
+    ({"account": "other"}, "remote_target_changed"),
+    ({"compute_granted": 1}, "remote_protocol_error"),
+    ({"analysis_submission": True}, "remote_protocol_error"),
+    ({"extra": "private"}, "remote_protocol_error"),
+    (None, "remote_session_revoked"),
+])
+def test_access_check_sends_only_sign_in_and_rejects_invalid_replies(tmp_path, monkeypatch, change, code):
+    adapter = adapter_for(tmp_path)
+    profile = dict(name="lab", channel="ssh", ssh_host="worker", root_id="pinned",
+                   last_connected="2026-01-01T00:00:00Z", account="alice", session_token="private",
+                   session_expires_at="2099-01-01T00:00:00Z")
+    monkeypatch.setattr(adapter, "get", lambda name: profile)
+    monkeypatch.setenv("OPERON_COMMAND_TASK_ID", "local-only")
+    requests = []
+
+    def peer(command, **kwargs):
+        requests.append(json.loads(kwargs["input"]))
+        if len(requests) == 1:
+            reply = {"ok": True, "result": {"root_id": "pinned"}}
+        elif change is None:
+            reply = {"ok": False, "error": {"code": code, "message": "private", "details": {"token": "private"}}}
+        else:
+            reply = {"ok": True, "result": {"root_id": "pinned", "account": "alice", "compute_granted": True,
+                                            "analysis_submission": False, **change}}
+        return subprocess.CompletedProcess(command, 0, json.dumps(reply).encode(), b"")
+
+    monkeypatch.setattr(subprocess, "run", peer)
+    with pytest.raises(RemoteError) as exc:
+        adapter.check("lab")
+    assert requests == [{"method": "root.info", "params": {}},
+                        {"method": "compute.access", "params": {"remote_session": "private"}}]
+    assert exc.value.code == code and "private" not in str(exc.value) + str(exc.value.details)

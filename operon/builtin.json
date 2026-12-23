@@ -1845,6 +1845,28 @@
       "ticket": "none"
     },
     {
+      "name": "remote.check",
+      "kind": "query",
+      "description": "Contact a saved target to verify its identity, your current sign-in and your compute grant. No plan or inputs sent. A grant does not enable analysis submission. Unknown quota and cost are not zero. Never switch to a local run without permission.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "description": "Remote profile name."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "remote.connect",
       "kind": "invoke",
       "description": "Verify a peer identity and self-test the connection.",

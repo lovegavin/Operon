@@ -40,12 +40,17 @@ const targets = [local, peer, ...["expired", "unverified", "unsupported", "sign_
   ({target:state, name:state, state, local:false, selectable:false, identity_verified:["expired", "sign_in_required"].includes(state)}))];
 const tasks = [], queries = [], confirmations = [];
 let allow = false;
+let access = {name:"cluster", root_id:"executor", account:"Bob", signed_in:true,
+  analysis_submission:false, compute_granted:false, plan_sent:false, quota:null, cost:null};
 window.confirm = text => { confirmations.push(text); return allow; };
 window.fetch = async (url, options) => {
   const body = JSON.parse(options.body || "{}");
   if (url === "/api/tasks" && options.method === "POST") tasks.push(body);
   if (url === "/api/execute") queries.push(body);
-  const result = ({"auth.profile":{username:"Alice",role:"user"}, "root.targets":{targets},
+  if (body.command === "remote.check" && !access) {
+    return {ok:true, json:async () => ({ok:false, error:{code:"remote_session_revoked"}})};
+  }
+  const result = ({"remote.check":access, "auth.profile":{username:"Alice",role:"user"}, "root.targets":{targets},
     "capsule.list":{capsules:[{capsule_id:"frozen",step_count:1}]}})[body.command] || {};
   const snapshot = structuredClone({ok:true, result});
   return {ok:true, json:async () => snapshot};
@@ -71,6 +76,23 @@ async function verify() {
   choose("#lang", "en");
   check($("#remote-rows").innerText.includes("Connectivity not checked"), "saved state");
   check($("#remote-rows").innerText.includes("Sign-in expired"), "expired state");
+  const probe = $("[data-remote-check=cluster]");
+  check(probe && document.querySelectorAll("[data-remote-check]").length === 1, "check only saved account");
+  const checked = async text => {
+    probe.click(); probe.click();
+    await until(() => !probe.disabled && $("#remote-rows").innerText.includes(text), text);
+  };
+  await checked("No compute grant");
+  access.compute_granted = true;
+  await checked("Compute access granted");
+  check(["Signed in as Bob", "submission unavailable", "Quota and cost unknown", "No plan sent"].every(
+    s => $("#remote-rows").innerText.includes(s)), "capability boundaries");
+  access.account = "changed";
+  await checked("account changed");
+  access = null;
+  await checked("Sign-in no longer valid");
+  const probes = queries.filter(q => q.command === "remote.check");
+  check(probes.length === 4 && probes.every(q => JSON.stringify(q.args) === '{"name":"cluster"}') && !tasks.length, "read-only check");
   $("[data-remote-login=cluster][data-remote-account]").click();
   check($("#credential-input").type === "password" && $("#credential-dialog").open, "login dialog");
   $("#credential-input").value = "fixture-password";

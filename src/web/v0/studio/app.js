@@ -1009,7 +1009,7 @@ function locationStateText(row) {
       : L("尚未验证执行方身份，请联系本地管理员。", "Identity unverified. Ask a local administrator to verify it.");
     case "sign_in_required": return L("需要登录执行方的 Operon 账户。", "Sign in to an Operon account on the executor.");
     case "expired": return L("登录已过期或失效，请重新登录。", "Sign-in expired or invalid. Sign in again.");
-    case "saved": return L("已保存登录，可在胶囊页选择。未检测实时连通性。", "Sign-in saved. Select on the Capsules page. Connectivity not checked.");
+    case "saved": return L("已保存登录。请检查连接和计算授权。", "Sign-in saved. Connectivity not checked. Check access before proceeding.");
     default: return L("状态未知，请刷新。", "Unknown state. Refresh to check again.");
   }
 }
@@ -1068,9 +1068,10 @@ function renderLocations() {
         <span class="remote-channel">${esc(row.channel)}</span>
         <span class="remote-target">${esc(row.display_target)}</span>
         <span class="remote-meta">${esc(L("执行方标识", "Executor ID"))} ${esc(row.root_id || "—")}</span>
-        <span>${esc(locationStateText(row))}</span>
+        <span role="status" data-remote-status>${esc(locationStateText(row))}</span>
         <span class="remote-root-actions">
           ${admin && row.next_action === "remote.connect" ? `<button type="button" data-remote-connect="${name}">${esc(L("验证身份", "Verify identity"))}</button>` : ""}
+          ${verified && row.state === "saved" && row.account ? `<button type="button" data-remote-check="${name}">${esc(L("检查连接", "Check connection"))}</button>` : ""}
           ${verified ? `<button type="button" data-remote-login="${name}">${esc(accounts.length ? L("登录其他账户", "Sign in to another account") : L("登录", "Sign in"))}</button>` : ""}
           ${admin ? `<button class="ghost" type="button" data-remote-remove="${name}">${esc(L("移除配置", "Remove profile"))}</button>` : ""}
         </span>
@@ -1082,6 +1083,8 @@ function renderLocations() {
 
 async function loadRemotes() {
   $("#remote-status").hidden = true;
+  // Don't offer actions on the overview snapshot while reloading this page.
+  $("#remote-rows").textContent = L("正在读取计算位置…", "Loading compute locations…");
   await loadRootTargets();
 }
 
@@ -1120,6 +1123,35 @@ async function addRemote() {
     return;
   }
   await changeLocation("remote.add", args);
+}
+
+async function checkLocation(row, button) {
+  const status = button.closest(".remote-root-row").querySelector("[data-remote-status]");
+  const epoch = state.sessionEpoch;
+  const current = () => epoch === state.sessionEpoch && state.rootTargets.includes(row) && button.isConnected;
+  button.disabled = true;
+  status.textContent = L("正在检查登录和计算授权，不发送计划…", "Checking sign-in and compute access without sending a plan…");
+  try {
+    const result = await runQuery("remote.check", { name: row.name });
+    if (!current()) return;
+    if (result.name !== row.name || result.root_id !== row.root_id || result.account !== row.account) {
+      status.textContent = L("位置或账户已变更，请刷新后重新检查。", "Location or account changed. Refresh and check again.");
+      return;
+    }
+    if (result.signed_in !== true || typeof result.compute_granted !== "boolean" ||
+        result.analysis_submission !== false || result.plan_sent !== false) throw new Error("remote_protocol_error");
+    const grant = result.compute_granted ? L("已获计算授权。", "Compute access granted.")
+      : L("尚无计算授权，请联系对端所有者。", "No compute grant. Contact the remote owner.");
+    status.textContent = [L(`${row.account} 登录有效。`, `Signed in as ${row.account}.`), grant,
+      L("暂不支持远程提交分析。额度和费用未知，未发送计划。", "Remote analysis submission unavailable. Quota and cost unknown. No plan sent.")].join(" ");
+  } catch (error) {
+    if (!current()) return;
+    status.textContent = ["remote_session_invalid", "remote_session_expired", "remote_session_revoked", "remote_login_required"].includes(error.code)
+      ? L("登录失效，请重新登录。", "Sign-in no longer valid. Sign in again.")
+      : L("无法核实授权，请检查地址、对端身份和服务支持后重试。", "Access not verified. Check the address, peer identity and service support, then retry.");
+  } finally {
+    if (current()) button.disabled = false;
+  }
 }
 
 async function remoteAction(action, name, account) {
@@ -4687,6 +4719,11 @@ function bind() {
   $("#remote-rows").addEventListener("click", (event) => {
     const target = event.target.closest ? event.target.closest("button") : null;
     if (!target) return;
+    if (target.dataset.remoteCheck) {
+      const row = state.rootTargets.find(item => !item.local && item.name === target.dataset.remoteCheck);
+      if (row?.identity_verified && row.state === "saved" && row.account && !target.disabled) checkLocation(row, target);
+      return;
+    }
     for (const action of ["connect", "login", "use", "remove"]) {
       const name = target.getAttribute(`data-remote-${action}`);
       if (name) {
@@ -6523,7 +6560,7 @@ const b80ReceiptFamilyZh = {
   "capsule.list": "胶囊列表", "capsule-query": "查询胶囊", "capsule-verify": "校验胶囊",
   "capsule-build": "构建胶囊", "capsule.remove": "删除胶囊", "graph-list": "图列表", "graph-show": "查看图",
   "graph.save": "保存图", "asset-resolve": "解析资产", "asset-list": "资产列表",
-  "run.run": "运行胶囊", "remote.login": "远端登录", "remote.connect": "远端连接",
+  "run.run": "运行胶囊", "remote.login": "远端登录", "remote.connect": "远端连接", "remote.check": "检查连接",
   "remote.add": "添加远端", "remote.run": "远端运行",
       "account.create": "创建账户",
   "account.grant-compute": "授予委托计算权限", "account.revoke-compute": "撤销委托计算权限",
@@ -6542,7 +6579,7 @@ const b80ReceiptFamilyEn = {
   "capsule.list": "Capsule list", "capsule-query": "Query capsules", "capsule-verify": "Verify capsules",
   "capsule-build": "Build capsule", "capsule.remove": "Remove capsule", "graph-list": "List graphs", "graph-show": "View graph",
   "graph.save": "Save graph", "asset-resolve": "Resolve assets", "asset-list": "List asset plans",
-  "run.run": "Run capsule", "remote.login": "Sign in to remote", "remote.connect": "Connect remote",
+  "run.run": "Run capsule", "remote.login": "Sign in to remote", "remote.connect": "Connect remote", "remote.check": "Check connection",
   "remote.add": "Add remote", "remote.run": "Run on remote",
       "account.create": "Create account",
   "account.grant-compute": "Grant compute access", "account.revoke-compute": "Revoke compute access",
@@ -6732,7 +6769,7 @@ function b80CommandLabel(name, fallback) {
       "library-installer.fetch-status": "View operator-library download progress", "library-installer.verify-assets": "Verify operator-library assets",
       "library-build.build": "Build operator library", "slot-installer.install": "Install slot",
       "slot-installer.uninstall": "Uninstall slot", "slot-installer.list": "List slots", "slot-build.build": "Build slot",
-      "remote.add": "Add remote", "remote.connect": "Connect remote", "remote.list": "List remotes",
+      "remote.add": "Add remote", "remote.connect": "Connect remote", "remote.check": "Check connection", "remote.list": "List remotes",
       "remote.login": "Sign in to remote", "remote.remove": "Remove remote", "remote.run": "Run on remote", "remote.use": "Select remote"
     };
     if (labelsEn[name]) return labelsEn[name];
@@ -6763,7 +6800,7 @@ function b80CommandLabel(name, fallback) {
     "library-build.build": "构建算子库",
     "slot-installer.install": "安装槽位", "slot-installer.uninstall": "卸载槽位",
     "slot-installer.list": "查看槽位", "slot-build.build": "构建槽位",
-    "remote.add": "添加远端", "remote.connect": "连接远端", "remote.list": "查看远端",
+    "remote.add": "添加远端", "remote.connect": "连接远端", "remote.check": "检查连接", "remote.list": "查看远端",
     "remote.login": "远端登录", "remote.remove": "移除远端", "remote.run": "在远端运行", "remote.use": "选用远端"
   };
   if (labels[name]) return labels[name];

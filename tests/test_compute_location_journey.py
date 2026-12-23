@@ -101,7 +101,7 @@ def _location(client, actor, peer_id, account="", *, accounts=None):
         assert saved["account"] == name and saved["expires_at"]
     assert remote["ok"] is remote["selectable"] is remote["logged_in"] is bool(account)
     assert remote["state"] == ("saved" if account else "sign_in_required")
-    assert remote["next_action"] == ("remote.run" if account else "remote.login")
+    assert remote["next_action"] == ("remote.check" if account else "remote.login")
     return remote
 
 
@@ -140,7 +140,11 @@ def test_switching_local_users_keeps_remote_accounts_separate(pair):
     _cli(client, "remote", "remove", "lab", error=(3, "forbidden"))
     _cli(client, "remote", "use", "lab", "--account", "supervisor",
          error=(4, "remote_account_not_signed_in"))
+    _cli(client, "remote", "check", "lab", error=(3, "remote_login_required"))
     assert _remote_login(client, "worker", worker_password)["accounts"] == ["worker"]
+    access = _cli(client, "remote", "check", "lab")
+    assert access["root_id"] == peer_id and access["account"] == "worker"
+    assert access["signed_in"] and not access["compute_granted"] and not access["analysis_submission"]
     analyst_view = _location(client, "analyst", peer_id, "worker")
     assert _cli(client, "remote", "show", "lab")["accounts"] == analyst_view["accounts"]
 

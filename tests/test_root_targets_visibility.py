@@ -242,7 +242,7 @@ def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
     assert remote["admin"] is False
     assert "connected" not in remote
     assert remote["channel"] == "ssh"
-    assert remote["state"] == "saved" and remote["next_action"] == "remote.run"
+    assert remote["state"] == "saved" and remote["next_action"] == "remote.check"
     assert "private" not in app.stdout.getvalue() and "stored-remote-login" not in app.stdout.getvalue()
     # The saved sign-in is a run target, never a lease to read target state.
     for key in ("libraries", "slots", "capsules", "compute_nodes"):

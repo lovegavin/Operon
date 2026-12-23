@@ -75,6 +75,7 @@ _REMOVED_REMOTE_COMMANDS = frozenset("remote." + verb for verb in _REMOVED_REMOT
 _ALLOWED_REMOTE_COMMANDS = frozenset(
     {
         "remote.add",
+        "remote.check",
         "remote.connect",
         "remote.list",
         "remote.login",
@@ -559,6 +560,7 @@ COMMAND_TREE = """Operon root commands:
   remote show [NAME]
   remote remove NAME
   remote connect NAME
+  remote check NAME
   remote login NAME [--username USER] [--password-stdin]
   remote use NAME --account ACCOUNT
   remote run NAME --capsule CAPSULE_ID [--compute-node NODE]
@@ -1078,6 +1080,8 @@ def _build_parser():
     remote_connect = remote_sub.add_parser("connect", help="probe a remote root")
     remote_connect.add_argument("name", nargs="?", default=None)
     remote_connect.add_argument("--name", dest="name_option", default=None)
+    remote_check = remote_sub.add_parser("check", help="check sign-in and compute access without sending a plan")
+    remote_check.add_argument("name")
     remote_run = remote_sub.add_parser(
         "run", help="delegate a local capsule to a compute target"
     )
@@ -1183,6 +1187,7 @@ _HANDLERS = {
     ("remote", "show"): "cmd_remote_show",
     ("remote", "remove"): "cmd_remote_remove",
     ("remote", "connect"): "cmd_remote_connect",
+    ("remote", "check"): "cmd_remote_check",
     ("remote", "run"): "cmd_remote_run",
     ("__remote-exec", None): "cmd_remote_exec",
     ("help", None): "cmd_help",
@@ -3308,6 +3313,18 @@ class RootApp:
         )
         return EXIT_OK
 
+    def cmd_remote_check(self, args):
+        self.require_session()
+        try:
+            result = self.remote_adapter.check(args.name)
+        except RemoteError as error:
+            raise _map_remote_error(error) from error
+        grant = "granted" if result["compute_granted"] else "not granted"
+        self.emit(result, f"Signed in to {result['name']} ({result['root_id']}) as {result['account']}. "
+                  f"Compute access: {grant}. Remote analysis submission unavailable. "
+                  "Quota and cost unknown. No plan sent.")
+        return EXIT_OK
+
     def cmd_remote_connect(self, args):
         name = _remote_name(args)
         try:
@@ -4001,6 +4018,7 @@ class RootApp:
         handlers = {
             "root.info": self._remote_root_info,
             "auth.login": self._remote_auth_login,
+            "compute.access": self._remote_compute_access,
             "run.start": self._remote_run_start,
             "task.progress": self._remote_task_progress,
         }
@@ -4126,6 +4144,25 @@ class RootApp:
             "account": result["account"],
             "expires_at": result["expires_at"],
         }
+
+    def _remote_compute_access(self, params):
+        from .root_state import root_fingerprint
+
+        if set(params) - {"remote_session"}:
+            raise CLIError("invalid_request", "Only the current sign-in can be checked", EXIT_USAGE)
+        try:
+            token = params.get("remote_session")
+            user = self.accounts.verify_remote_session(token)["sub"]
+            root_id = root_fingerprint(self.root)
+            if not root_id:
+                raise CLIError("root_identity_unavailable", "Cannot verify this root", EXIT_STATE)
+            granted = self.accounts.compute_binding(user, root_id) is not None
+            if self.accounts.verify_remote_session(token)["sub"] != user:
+                raise CLIError("remote_session_invalid", "Account changed", EXIT_AUTH)
+        except AccountsError as error:
+            raise CLIError(error.code, "Cannot verify access", EXIT_AUTH) from None
+        return {"root_id": root_id, "account": user, "compute_granted": granted,
+                "analysis_submission": False}
 
     def _remote_root_info(self, params):
         try:
@@ -5194,6 +5231,7 @@ _READ_ONLY_COMMANDS = frozenset(
         "receipt.ls",
         "receipt.show",
         "receipt.wait",
+        "remote.check",
         "remote.list",
         "remote.show",
         "root.audit",

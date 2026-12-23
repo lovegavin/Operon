@@ -240,7 +240,7 @@ def public_profile(profile, *, can_connect):
     elif not _session_current(row["session_expires_at"]):
         state, action = "expired", "remote.login"
     else:
-        state, action = "saved", "remote.run"
+        state, action = "saved", "remote.check"
     row.update(
         accounts={name: {"account": name, "expires_at": saved.get("expires_at") or ""}
                   for name, saved in (profile.get("accounts") or {}).items()},
@@ -791,7 +791,7 @@ class RemoteAdapter:
         if token and method not in ("auth.login", "root.info"):
             params.setdefault("remote_session", token)
         correlation = os.environ.get("OPERON_COMMAND_TASK_ID", "").strip()
-        if correlation:
+        if correlation and method not in ("root.info", "compute.access"):
             params.setdefault("_client_task_id", correlation)
         request = json.dumps(
             {"method": method, "params": params},
@@ -964,6 +964,30 @@ class RemoteAdapter:
             raise RemoteError(code, "sign in to this target with remote.login", exit_code=EXIT_AUTH)
         # Validate the stored pin before sending a password or a local capsule.
         self.probe(profile)
+
+    def check(self, name):
+        """Check this actor's saved sign-in without submitting a plan or caching permission."""
+        profile = self.get(name)
+        try:
+            self._verify_destination(profile, for_run=True)
+            reply = self.execute(profile, "compute.access")
+        except RemoteError as error:
+            # Never forward a peer's free-form errors or echoed request.
+            if error.code in {"remote_session_expired", "remote_session_invalid",
+                              "remote_session_revoked", "remote_login_required"}:
+                raise RemoteError(error.code, "Sign in again with remote.login",
+                                  details={"next_action": "remote.login"}, exit_code=EXIT_AUTH) from None
+            if error.code in {"remote_unverified", "root_identity_mismatch", "remote_unsupported_channel",
+                              "remote_unreachable", "remote_timeout", "remote_method_forbidden"}:
+                raise RemoteError(error.code, "Cannot verify access; check the saved target and peer support") from None
+            raise RemoteError("remote_protocol_error", "Cannot verify peer access") from None
+        if (reply.get("root_id"), reply.get("account")) != (profile["root_id"], profile["account"]):
+            raise RemoteError("remote_target_changed", "Check the target identity and account again")
+        if (set(reply) != {"root_id", "account", "compute_granted", "analysis_submission"}
+                or not isinstance(reply["compute_granted"], bool) or reply["analysis_submission"] is not False):
+            raise RemoteError("remote_protocol_error", "Unexpected peer capabilities")
+        return {"name": name, **reply, "signed_in": True, "cost": None, "quota": None,
+                "next_action": None, "plan_sent": False}
 
     def execute_named(self, name, method, params=None, *, timeout=None,
                       expected_root_id=None, expected_account=None):

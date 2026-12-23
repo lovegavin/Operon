@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import queue
+import shlex
 import shutil
 import socket
 import subprocess
@@ -37,6 +38,16 @@ def live_studio(tmp_path, monkeypatch, request):
     accounts.create('owner', 'owner', password='Owner-Test-12345')
     accounts.create('alice', 'agent', password='Alice-Test-12345')
     accounts.create('bob', 'agent', password='Bob-Test-12345')
+    if request.param == 'await checkPeer()':
+        from operon.root_remote import RemoteAdapter
+
+        peer = tmp_path / 'peer workspace'
+        remote = Accounts(peer / 'data', peer / 'secrets')
+        remote.create('supervisor', 'owner', password='Supervisor-Test-12345')
+        remote.create('worker', 'agent', password='Worker-Test-12345')
+        command = shlex.join([sys.executable, '-B', '-m', 'operon.root_cli', '--root', str(peer), '__remote-exec'])
+        RemoteAdapter(tmp_path, tmp_path / 'data', actor='owner').add('lab', 'loopback', exec=command)
+        RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice').login('lab', 'Worker-Test-12345', username='worker')
     downloads = tmp_path / 'Downloads'
     downloads.mkdir()
     profile = tmp_path / 'chrome' / 'Default'
@@ -59,8 +70,9 @@ def live_studio(tmp_path, monkeypatch, request):
     @app.post('/_observe')
     def observe(data: dict):
         observations.put(data)
-        if 'revision' in data or 'downloading' in data or 'granted' in data:
+        if 'revision' in data or 'downloading' in data or 'granted' in data or 'probe' in data:
             resume.wait(60)
+            resume.clear()
 
     app.mount('/', create_app(tmp_path))
     server = uvicorn.Server(uvicorn.Config(app, log_level='error'))
@@ -221,6 +233,50 @@ def test_owner_grants_and_revokes_across_live_studio_and_worker(live_studio, tmp
     assert accounts.verify_remote_session(session)['sub'] == 'alice'
 
 
+@pytest.mark.parametrize('live_studio', ['await checkPeer()'], indirect=True, ids=['remote-access'])
+def test_check_access_across_studio_and_scoped_stdio(live_studio, tmp_path):
+    from operon.root_remote import RemoteAdapter
+    from operon.root_state import root_fingerprint
+
+    observations, resume, accounts, _ = live_studio
+    peer = tmp_path / 'peer workspace'
+    remote = Accounts(peer / 'data', peer / 'secrets')
+    peer_id = root_fingerprint(peer)
+    adapter = RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice')
+    profile = adapter.profile_path('lab')
+    before = profile.read_bytes()
+    config = StdioServerParameters(
+        command=sys.executable, args=['-B', '-m', 'operon.entry', '--root', str(tmp_path), 'mcp', 'serve'],
+        env={'OPERON_MCP_TOKEN': accounts.issue_mcp_key('alice', scope='remote.check')['key']},
+    )
+
+    async def check():
+        async with stdio_client(config) as streams:
+            async with ClientSession(*streams) as session:
+                await session.initialize()
+                assert [t.name for t in (await session.list_tools()).tools] == ['remote__check']
+                for granted, change in ((False, True), (True, False), (False, None)):
+                    seen = await asyncio.to_thread(observations.get, timeout=25)
+                    assert seen == {'probe': granted}, seen
+                    reply = await session.call_tool('remote__check', {'name': 'lab'})
+                    assert not reply.isError
+                    assert json.loads(reply.content[0].text) == {
+                        'name': 'lab', 'account': 'worker', 'root_id': peer_id, 'signed_in': True,
+                        'compute_granted': granted, 'analysis_submission': False, 'plan_sent': False,
+                        'quota': None, 'cost': None, 'next_action': None,
+                    }
+                    if change is not None:
+                        remote.set_compute_grant('worker', peer_id, granted=change, actor='supervisor')
+                    else:
+                        remote.revoke_remote_session(adapter.get('lab')['session_token'])
+                    resume.set()
+
+    asyncio.run(asyncio.wait_for(check(), timeout=90))
+    assert observations.get(timeout=25) == {'expired': True}
+    assert profile.read_bytes() == before
+    assert not (peer / 'data' / 'incoming').exists()
+
+
 DRIVER = r"""<!doctype html><meta charset="utf-8"><iframe src="/"></iframe><script>
 const observe = data => fetch('/_observe', {method:'POST', headers:{'Content-Type':'application/json'},
                                          body:JSON.stringify(data)});
@@ -276,6 +332,30 @@ async function exercise() {
     return {capsule:field('capsule').value, run:field('run-id').value,
       rows:Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent)),
       report:field('report').textContent, chart:await (await fetch(field('chart').src)).text()};
+  }
+  async function checkPeer() {
+    const lang = doc.querySelector('#lang');
+    lang.value = 'en';
+    lang.dispatchEvent(new Event('change', {bubbles:true}));
+    doc.querySelector('a[href="#/remotes"]').click();
+    const button = () => doc.querySelector('[data-remote-check=lab]');
+    await wait('location', () => !doc.querySelector('#page-remotes').hidden && button());
+    check(doc.querySelector('#remote-management').hidden, 'agent controls');
+    const status = () => button().closest('.remote-root-row').querySelector('[data-remote-status]').textContent;
+    async function probe(expected) {
+      const clicked = button();
+      clicked.click();
+      await wait(expected, () => !clicked.disabled || !clicked.isConnected);
+      check(clicked === button(), 'check interrupted by another location refresh');
+      check(status().includes(expected), expected + ': ' + status());
+    }
+    for (const granted of [false, true, false]) {
+      await probe(granted ? 'Compute access granted' : 'No compute grant');
+      check(['Signed in as worker', 'submission unavailable', 'No plan sent'].every(t => status().includes(t)), 'scope');
+      await observe({probe:granted});
+    }
+    await probe('Sign-in no longer valid');
+    await observe({expired:true});
   }
   async function grants() {
     check(doc.querySelector('#topbar-accounts').hidden, 'agent cannot grant');
