@@ -419,6 +419,15 @@ def load_module_catalog():
     return entries, "root_modules"
 
 
+def _file_selection(text):
+    from .analysis import AnalysisError, _MAX_GRAPH, _parse
+
+    try:
+        return _parse(text, _MAX_GRAPH, "invalid_inputs")
+    except AnalysisError:
+        raise CLIError("invalid_inputs", "Expected a JSON object of inspected CSV files", EXIT_USAGE) from None
+
+
 def _split_globals(argv):
     """Pull the global options out of argv so they may appear anywhere."""
     root = None
@@ -493,6 +502,10 @@ COMMAND_TREE = """Operon root commands:
   analysis assets [--capsule ID]
   analysis link --sources JSON [--capsule ID]
   analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN [--request-id ID]
+  analysis import-csv --path RELATIVE.csv --csv-stdin  (save a copy in this account without replacing files)
+  analysis files [--path DIRECTORY]
+  analysis inspect --path RELATIVE.csv
+  analysis build-files --revision REVISION --files JSON  (use the path, bytes and sha256 from inspect)
   analysis save (--graph JSON | --graph-stdin) [--create-only | --base-revision REVISION]
   analysis show --revision REVISION
   analysis build --revision REVISION (--inputs JSON | --inputs-stdin | --csv-stdin)
@@ -658,7 +671,7 @@ def _build_parser(stdout=None, stderr=None):
     analysis = subparsers.add_parser("analysis", help="work with local frozen analyses")
     actions = analysis.add_subparsers(dest="analysis_command", required=True)
     for verb, fields in _ANALYSIS_ARGS.items():
-        action = actions.add_parser(verb)
+        action = actions.add_parser(verb, allow_abbrev=False)
         for field in fields:
             if field in ("csv", "inputs", "graph"):
                 source = action.add_mutually_exclusive_group(required=True)
@@ -668,8 +681,9 @@ def _build_parser(stdout=None, stderr=None):
                     source.add_argument(f"--{field}-stdin", action="store_true",
                                         help=f"read UTF-8 {field} JSON from stdin (up to {size} including BOM)")
                 if field in ("csv", "inputs"):
-                    source.add_argument("--csv-stdin", action="store_true",
-                                        help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
+                    source.add_argument("--csv-stdin", action="store_true", help=(
+                        "save UTF-8 CSV in this account on this root (up to 1 MiB)" if verb == "import-csv"
+                        else "read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)"))
             elif field == "create_only":
                 action.add_argument("--create-only", action="store_true",
                                     help="reject an existing graph ID, incompatible with --base-revision")
@@ -679,7 +693,7 @@ def _build_parser(stdout=None, stderr=None):
                 action.add_argument("--request-id", required=verb == "submit",
                                     help="reuse on retry only, choose a new ID to rerun")
             else:
-                required = (verb not in ("list", "discover", "assets")
+                required = (verb not in ("list", "discover", "assets", "files")
                             and (verb, field) not in (("link", "capsule"), ("save", "base_revision")))
                 action.add_argument("--" + field.replace("_", "-"), required=required)
 
@@ -1136,6 +1150,10 @@ _ANALYSIS_ARGS = {
     "assets": ("capsule",),
     "link": ("sources", "capsule"),
     "group": ("csv", "group", "value", "request_id"),
+    "import-csv": ("path", "csv"),
+    "files": ("path",),
+    "inspect": ("path",),
+    "build-files": ("revision", "files"),
     "save": ("graph", "base_revision", "create_only"),
     "show": ("revision",),
     "build": ("revision", "inputs"),
@@ -3338,11 +3356,22 @@ class RootApp:
                     raise AnalysisError("invalid_" + field, f"Cannot read UTF-8 {field} JSON from stdin") from error
             elif getattr(args, "csv_stdin", False):
                 csv = read_csv_stream(self.stdin)
-                if verb == "group":
+                if "csv" in fields:
                     fields["csv"] = csv
                 else:
                     fields["inputs"] = json.dumps({"csv": csv}, ensure_ascii=False, separators=(",", ":"))
-            if verb in ("submit", "jobs", "status", "cancel"):
+            if verb in ("files", "inspect", "import-csv", "build-files"):
+                from . import analysis_files
+
+                if verb == "files":
+                    payload = analysis_files.list_files(workspace, args.path or "")
+                elif verb == "inspect":
+                    payload = analysis_files.inspect_file(workspace, args.path)
+                elif verb == "import-csv":
+                    payload = analysis_files.import_csv(workspace, args.path, fields["csv"])
+                else:
+                    payload = analysis_files.build(workspace, args.revision, _file_selection(args.files))
+            elif verb in ("submit", "jobs", "status", "cancel"):
                 from .analysis_queue import LocalQueue
 
                 payload = getattr(LocalQueue(self.accounts, account), verb)(**fields)
@@ -3367,8 +3396,6 @@ class RootApp:
         return EXIT_OK
 
     def cmd_workspace(self, args):
-        from .analysis import AnalysisError, _MAX_GRAPH, _parse
-
         session, account = self.require_session()
         actor = account["username"]
         if self.remote_adapter.actor != actor:
@@ -3376,10 +3403,7 @@ class RootApp:
         verb = args.workspace_command
         fields = {key: getattr(args, key) for key in _WORKSPACE_ARGS[verb] if getattr(args, key) is not None}
         if verb == "build":
-            try:
-                fields["files"] = _parse(fields["files"], _MAX_GRAPH, "invalid_inputs")
-            except AnalysisError:
-                raise CLIError("invalid_inputs", "Expected a JSON object of inspected CSV files", EXIT_USAGE) from None
+            fields["files"] = _file_selection(fields["files"])
         try:
             payload = self.remote_adapter.workspace(
                 args.target, verb, fields, expected_root_id=args.expected_root_id,
@@ -4121,6 +4145,8 @@ _READ_ONLY_COMMANDS = frozenset(
         "account.compute-usage",
         "analysis.jobs",
         "analysis.status",
+        "analysis.files",
+        "analysis.inspect",
         "asset.list",
         "asset.status",
         "capsule.list",

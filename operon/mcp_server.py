@@ -323,7 +323,7 @@ def input_schema(
                 and not _scope_allows(account.get("scope"), "analysis.result")):
             continue
         properties[arg.name] = _argument_schema(arg)
-        if command.id == "workspace.build" and arg.name == "files":
+        if command.id in ("workspace.build", "analysis.build-files") and arg.name == "files":
             properties[arg.name].update(minProperties=1, additionalProperties={
                 "type": "object", "additionalProperties": False,
                 "required": ["path", "bytes", "sha256"],
@@ -456,10 +456,11 @@ def _scope_allows(scope, command_id):
     # Existing analysis.* keys must not gain network access via a combined query.
     if command_id == "analysis.review" and not _scope_allows(scope, "remote.check"):
         return False
-    # Preserve existing presets and family wildcards when adding queue operations.
+    # Existing presets and family wildcards do not include these account-local files or queue operations.
     if command_id.startswith("workspace.") or command_id in (
             "analysis.link", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
-            "analysis.status", "analysis.cancel"):
+            "analysis.status", "analysis.cancel", "analysis.import-csv", "analysis.files",
+            "analysis.inspect", "analysis.build-files"):
         return any(part.strip() in ("*", command_id) for part in str(scope or "*").split(","))
     for part in str(scope or "*").split(","):
         pattern = part.strip()

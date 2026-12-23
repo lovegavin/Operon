@@ -133,6 +133,108 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.import-csv",
+      "kind": "invoke",
+      "description": "Save a persistent CSV copy for this account on the current root only. Use when the user requests storage. Repeating identical bytes returns the same path, bytes and SHA-256. A different existing file is never replaced. No SSH transfer or analysis.",
+      "args": [
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": true,
+          "description": "Relative CSV path in this account, using / between names. Example: monthly/sales.csv."
+        },
+        {
+          "name": "csv",
+          "flag": "--csv",
+          "type": "string",
+          "required": true,
+          "description": "Actual nonempty UTF-8 CSV text up to 1 MiB. Preserve headers and line endings."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.files",
+      "kind": "query",
+      "description": "List CSV names, sizes and folders saved in this account on the current root. Use analysis.inspect to confirm an input. No contents returned.",
+      "args": [
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": false,
+          "description": "Relative folder using / between names. Omit to list the top directory."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.inspect",
+      "kind": "query",
+      "description": "Check a saved CSV in this account on the current root. Returns only path, bytes and SHA-256 for analysis.build-files.",
+      "args": [
+        {
+          "name": "path",
+          "flag": "--path",
+          "type": "string",
+          "required": true,
+          "description": "Relative CSV path in this account, using / between names. Example: monthly/sales.csv."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "analysis.build-files",
+      "kind": "invoke",
+      "description": "Freeze a local saved graph revision with files already in this account. Select one inspected file per input. If a file changed, confirm the new selection before retrying. Returns capsule_id without running it.",
+      "args": [
+        {
+          "name": "revision",
+          "flag": "--revision",
+          "type": "string",
+          "required": true,
+          "description": "Exact revision from analysis.save or analysis.list."
+        },
+        {
+          "name": "files",
+          "flag": "--files",
+          "type": "object",
+          "required": true,
+          "description": "Map each graph input name to the exact {path, bytes, sha256} from analysis.inspect or analysis.import-csv."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.save",
       "kind": "invoke",
       "description": "Validate and save all nodes and connections together, without raw data. Returns a revision and normalized graph. Use create_only=true for a new graph or base_revision for an edit. On revision_conflict, inspect the current revision and keep the user's draft.",

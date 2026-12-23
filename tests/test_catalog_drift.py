@@ -94,9 +94,11 @@ def test_workspace_file_map_is_typed_and_does_not_allow_inline_content():
     tools = {tool.command.id: tool for tool in mcp_server.tool_definitions()}
     objects = {(name, key) for name, tool in tools.items()
                for key, field in tool.input_schema["properties"].items() if field["type"] == "object"}
-    assert objects == {("workspace.build", "files")}
+    assert objects == {("workspace.build", "files"), ("analysis.build-files", "files")}
     files = tools["workspace.build"].input_schema["properties"]["files"]
-    assert files["minProperties"] == 1
+    local = tools["analysis.build-files"].input_schema["properties"]["files"]
+    assert local["additionalProperties"] == files["additionalProperties"]
+    assert local["minProperties"] == files["minProperties"] == 1
     item = files["additionalProperties"]
     assert item["additionalProperties"] is False
     assert set(item["required"]) == set(item["properties"]) == {"path", "bytes", "sha256"}

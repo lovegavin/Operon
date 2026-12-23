@@ -16,7 +16,7 @@ from src.web.v0 import commands, create_app
 # shared by the HTTP and MCP catalog loaders must still fail the audit.
 COMMANDS = {
     'workspace': 'files inspect save build list submit status cancel export',
-    'analysis': 'assets build cancel discover export group jobs link list preview result review run save show status submit',
+    'analysis': 'assets build build-files cancel discover export files group import-csv inspect jobs link list preview result review run save show status submit',
     'account': ('bootstrap compute-usage create delete disable enable grant-compute list password '
                 'recover reset revoke-compute set-compute-limits unlock'),
     'auth': 'login logout profile',
@@ -39,7 +39,7 @@ COMMANDS = {
     'run': 'journal status',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 108, 'admin': 86, 'agent': 66}
+COUNTS = {'owner': 112, 'admin': 90, 'agent': 70}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -110,7 +110,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 108
+    assert len(IDS) == 112
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS

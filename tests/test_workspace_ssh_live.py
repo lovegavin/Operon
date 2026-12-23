@@ -97,13 +97,31 @@ def serve_root(root, cwd):
                 pytest.fail("Temporary Operon service did not shut down")
 
 
+def _save_on_peer(peer, path, data):
+    """Prepare the file as its owner on the destination, outside the SSH link."""
+    base = [sys.executable, "-B", "-m", "operon.entry", "--root", str(peer.root), "--json"]
+
+    def local(*args, stdin=b""):
+        command = subprocess.run([*base, *args], input=stdin, cwd=ROOT, env=_environment(),
+                                 capture_output=True, timeout=20)
+        assert command.returncode == 0, command.stderr
+        return json.loads(command.stdout)
+
+    assert local("login", "--user", "worker", "--password-stdin", stdin=b"Worker-Test-12345\n")["logged_in"]
+    try:
+        assert local("analysis", "import-csv", "--path", path, "--csv-stdin", stdin=data) == _meta(path, data)
+        assert local("analysis", "inspect", "--path", path) == _meta(path, data)
+    finally:
+        local("logout")
+
+
 @pytest.fixture
 def linked(ssh_peer, tmp_path):
     peer = ssh_peer
     workspace = enable_workspace(peer)
     source = analysis_files.directory(workspace) / PATH
-    source.parent.mkdir(parents=True)
-    source.write_bytes(CSV)
+    _save_on_peer(peer, PATH, CSV)
+    assert source.read_bytes() == CSV
 
     # The initiating installation has no operator library and cannot build this graph locally.
     root = tmp_path / "initiator root"
@@ -202,8 +220,7 @@ def _json(value):
 def test_ssh_cli_binds_multiple_files_and_keeps_jobs_separate_across_account_changes(linked):
     peer, workspace, cli, call = linked.peer, linked.workspace, linked.cli, linked.call
     other = analysis_files.directory(workspace) / OTHER
-    other.parent.mkdir(parents=True)
-    other.write_bytes(CSV.replace(b",9,", b",19,"))
+    _save_on_peer(peer, OTHER, CSV.replace(b",9,", b",19,"))
     graph = analysis._group_graph("地区", "净额")
     graph["inputs"]["costs"] = {"type": "text", "file": "costs.csv"}
     graph["nodes"].append({**graph["nodes"][0], "id": "costs", "inputs": {"csv": "input.costs"}})
