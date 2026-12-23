@@ -366,3 +366,141 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request):
         "failed": error["details"]["run_id"], "run": run, "rerun": rerun["run_id"],
         "files": {k: v["sha256"] for k, v in bundle["files"].items()}}))
     _check_downloads(peer, passwords, record_property)
+
+
+@native_client
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA), reason="Explicit dedicated peer and portable build required")
+def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
+    import sys
+    from pathlib import Path
+
+    from operon import analysis
+    from operon.accounts import Accounts
+    from operon.receipts import ReceiptStore
+    from test_workspace_ssh_live import (CSV, PATH, PRIVATE, VERBS, _checked, _environment, _json, _meta,
+                                         _via, _wait, serve_root)
+
+    started = time.monotonic()
+    peer = Peer()
+    record_property("trial", peer.folder)
+    record_property("bundle_sha256", SHA)
+    record_property("install_seconds", peer.install())
+    peer.cli("account", "bootstrap-token")
+    owner = peer.cli("account", "bootstrap", "--user", "owner", "--token-file")
+    peer.cli("login", "--user", "owner", "--password-stdin", stdin=owner + "\n")
+    request.addfinalizer(lambda: peer.shell(
+        "if test -f Operon/workspace/data/root/session.json; then Operon/operon --json logout; fi",
+        label="logout",
+    ))
+    ticket = peer.cli("elevated", "issue", "--purpose", "account.create", "--password-stdin", stdin=owner + "\n")
+    password = peer.cli("account", "create", "worker", "--role", "agent", ticket=ticket["token"])
+    peer.cli("logout")
+    peer.shell("Operon/tables install ../operon_table_library-1.0.0-py3-none-any.whl", label="install tables")
+    remote = peer.shell("cd Operon/workspace && pwd -P").stdout.strip()
+    assert remote.endswith("/" + peer.folder + "/Operon/workspace")
+    peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
+    assert peer.cli("analysis", "import-csv", "--path", PATH, "--csv-stdin", stdin=CSV.decode()) == _meta(PATH, CSV)
+    peer.cli("logout")
+
+    root = tmp_path / "发起 工作空间"
+    cwd = Path(analysis.__file__).resolve().parents[1]
+    accounts = Accounts(root / "data", root / "secrets")
+    accounts.create("owner", "owner", password="Owner-Test-12345")
+    accounts.create("alice", "agent", password="Alice-Test-12345")
+
+    def local(*args, stdin=""):
+        result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "operon.entry",
+                                 "--root", str(root), "--json", *args],
+                                input=stdin.encode(), capture_output=True, cwd=cwd, env=_environment(), timeout=60)
+        if result.returncode:
+            code = re.search(rb'"code":\s*"([a-z_]+)"', result.stderr)
+            pytest.fail(f"Local {args[:2]} failed: {code.group(1) if code else result.returncode}", pytrace=False)
+        return _checked(json.loads(result.stdout))
+
+    local("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
+    profile = local("remote", "add", "--channel", "ssh", "--name", "lab", "--ssh-host", HOST,
+                    "--remote-root", remote)
+    local("logout")
+    local("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    local("remote", "login", "lab", "--username", "worker", "--password-stdin", stdin=password + "\n")
+    shown = local("remote", "show", "lab")
+    assert shown["root_id"] == profile["root_id"] and shown["account"] == "worker"
+    confirmed = dict(target="lab", expected_root_id=profile["root_id"], expected_account="worker")
+
+    def workspace(action, *args):
+        return local("workspace", action, "--target", "lab", "--expected-root-id", profile["root_id"],
+                     "--expected-account", "worker", *args)
+
+    @contextmanager
+    def tools_for(verbs, session):
+        with serve_root(root, cwd) as web:
+            _login(web, "owner", "Owner-Test-12345")
+            args = {"account": "alice", "scope": ",".join("workspace." + v for v in verbs), "expires": "1d"}
+            issued = web.post("/api/execute", json={"command": "mcp-token.issue", "args": args})
+            issued = issued.raise_for_status().json()["result"]
+            config = issued["mcp_config"]["mcpServers"]["operon"]
+            key = {"key_id": issued["key_id"]}
+            try:
+                web.post("/api/mcp-service", json=key).raise_for_status()
+                with _codex(config, tmp_path / session, family="workspace") as (tools, call):
+                    assert set(tools) == {"workspace__" + verb for verb in verbs}
+                    yield _via(call, confirmed)
+            finally:
+                reply = web.post("/api/execute", json={"command": "mcp-token.revoke", "args": key})
+                assert reply.raise_for_status().json()["ok"]
+                assert web.post("/mcp", headers=config["headers"], json={}).status_code == 401
+                web.post("/api/auth/logout", json={}).raise_for_status()
+
+    with tools_for(VERBS, "编图") as act:
+        act("files", expected_account="other", error="remote_target_changed")
+        assert act("files", path="11 月") == {"directories": [], "files": [{"path": PATH, "bytes": len(CSV)}]}
+        meta = act("inspect", path=PATH)
+        assert meta == _meta(PATH, CSV)
+        graph = _json(analysis._group_graph("地区", "净额"))
+        revision = act("save", graph=graph, create_only=True)["revision"]
+        act("save", graph=graph, create_only=True, error="revision_conflict")
+        built = act("build", revision=revision, files={"csv": meta})
+        capsule = built["capsule_id"]
+        queued = act("submit", capsule=capsule, request_id="work")
+        run = queued["run_id"]
+        assert queued["state"] == "queued" and act("submit", capsule=capsule, request_id="work") == queued
+        extra = act("submit", capsule=capsule, request_id="discard")
+        cancelled = act("cancel", run=extra["run_id"])
+        assert cancelled == {**extra, "state": "cancelled"}
+    assert workspace("status", "--run", run) == queued
+    receipts = _checked(ReceiptStore(root / "data").list("workspace"))
+    assert any(r["command"] == "workspace.submit" and r["run_id"] == run
+               and r["executor"]["account"] == "alice" and r["workspace"]["account"] == "worker"
+               for r in receipts)
+    peer.shell("Operon/tables remove", label="remove independent library")
+    with peer.gateway(), tools_for(["list", "status", "export"], "只读重连") as act:
+        done = _wait(lambda value: act("status", run=value), queued, "succeeded")
+        act("submit", capsule=capsule, request_id="denied", error="scope_denied")
+        history = act("list")
+        assert sorted(history["jobs"], key=lambda item: item["state"]) == [cancelled, done]
+        bundle = act("export", capsule=capsule, run=run)
+    assert workspace("export", "--capsule", capsule, "--run", run) == bundle
+    assert workspace("submit", "--capsule", capsule, "--request-id", "work") == done
+    peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
+    flags = ("--capsule", capsule, "--run", run)
+    assert peer.cli("analysis", "export", *flags) == bundle
+    actual = peer.cli("analysis", "result", *flags)
+    assert actual["status"] == "succeeded" and actual["revision"] == revision
+    peer.cli("logout")
+    assert set(bundle["files"]) == {"chart.svg", "report.txt", "groups.json"}
+    assert json.loads(bundle["files"]["groups.json"]["content"]) == [
+        {"group": "北", "count": 2, "sum": 4, "mean": 2},
+        {"group": "南,区", "count": 1, "sum": 9, "mean": 9}]
+    for name, item in bundle["files"].items():
+        target = tmp_path / name
+        target.write_bytes(item["content"].encode())
+        assert hashlib.sha256(target.read_bytes()).hexdigest() == item["sha256"]
+    assert not list((root / "data").rglob("plan.json"))
+    assert not (root / "data/incoming").exists()
+    for path in (root / "data").rglob("*"):
+        if path.is_file() and PRIVATE.encode() in path.read_bytes():
+            pytest.fail("Remote source data found at the initiator", pytrace=False)
+    local("logout")
+    record_property("ssh_workspace", json.dumps({
+        "seconds": round(time.monotonic() - started, 2), "methods": VERBS, "capsule": capsule, "revision": revision,
+        "run": run, "cancelled": extra["run_id"], "files": {k: v["sha256"] for k, v in bundle["files"].items()}}))
