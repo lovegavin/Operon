@@ -67,7 +67,12 @@ def named_run(live_studio, tmp_path):
             accounts.revoke_mcp_key(issued['key_id'])
         _check_branches(initial)
         _verify(initial, bundle)
-        assert cli('analysis', 'export', '--capsule', capsule, '--run', initial['run_id'], '--format', 'json') == bundle
+        from test_cli_output_files import verify_saved
+
+        flags = ('analysis', 'export', '--capsule', capsule, '--run', initial['run_id'], '--format', 'json')
+        assert cli(*flags) == bundle
+        dest = tmp_path / 'CLI 副本'
+        verify_saved(cli(*flags, '--output-dir', str(dest)), dest, bundle)
         resume.set()
         yield observations, resume, api, initial, bundle
 
@@ -210,9 +215,11 @@ def test_named_outputs_lookup_rerun_download_background_and_account_switch(named
         time.sleep(.05)
     assert list(file.parent.iterdir()) == [file]
     data = file.read_bytes()
-    assert data == bundle['files']['outputs.json']['content'].encode()
+    assert data == (tmp_path / 'CLI 副本/outputs.json').read_bytes() == bundle['files']['outputs.json']['content'].encode()
     assert hashlib.sha256(data).hexdigest() == initial['result_sha256']
     record_property('download_sha256', initial['result_sha256'])
+    record_property('named_copy', json.dumps({'run': initial['run_id'], 'capsule': initial['capsule_id'],
+                                              'outputs': sorted(initial['result']), 'bytes': len(data)}))
     resume.set()
     queued = observations.get(timeout=35)
     assert queued.get('lease') == 'queued', queued

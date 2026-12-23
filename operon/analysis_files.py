@@ -70,13 +70,24 @@ def _lstat(path, parent):
     return os.stat(path.name, dir_fd=parent, follow_symlinks=False)
 
 
-@contextmanager
 def _folder(workspace, parts, *, create=False):
+    relative = directory(workspace).relative_to(workspace.data)
+    return _pinned_directory(workspace.data, (*relative.parts, *parts), create=create)
+
+
+@contextmanager
+def _pinned_directory(start, parts, *, create=False, protected=()):
     # Pin directories including the account boundary, not only the final filename.
+    reserved = []
+    for path in protected:
+        try:
+            reserved.append(io_path(path).stat())
+        except FileNotFoundError:
+            pass
     with ExitStack() as stack:
-        folder, parent = workspace.data, None
+        folder, parent = start, None
         pinned = []
-        for name in (None, *directory(workspace).relative_to(workspace.data).parts, *parts):
+        for name in (None, *parts):
             if name is not None:
                 folder /= name
             try:
@@ -99,6 +110,8 @@ def _folder(workspace, parts, *, create=False):
             opened = os.fstat(parent)
             if not _plain(opened) or not os.path.samestat(info, opened):
                 raise AnalysisError('input_changed', 'Workspace directory changed')
+            if any(os.path.samestat(opened, item) for item in reserved):
+                raise AnalysisError('invalid_output_dir', 'Choose a directory outside root data and secrets')
             pinned.append((folder, opened))
 
         def verify():
@@ -198,7 +211,8 @@ def _stage(folder, parent):
     return os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=parent), name
 
 
-def _publish_csv(folder, parent, verify, name, data):
+@contextmanager
+def _prepare_file(folder, parent, verify, name, data):
     descriptor, temp = _stage(folder, parent)
     original = None
     try:
@@ -211,26 +225,31 @@ def _publish_csv(folder, parent, verify, name, data):
             staged = os.fstat(descriptor)
             if (not _plain(staged) or not stat.S_ISREG(staged.st_mode) or staged.st_size != len(data)
                     or staged.st_nlink != int(temp is not None)):
-                raise AnalysisError('input_changed', 'CSV changed during import')
-            if temp is None:
+                raise AnalysisError('input_changed', 'Staged file changed')
+
+            def publish():
+                nonlocal temp
                 verify()
-                os.link('/proc/self/fd/' + str(descriptor), name, dst_dir_fd=parent, follow_symlinks=True)
-        if temp is not None:
-            verify()
-            current = _lstat(folder / temp, parent)
-            if not _regular(current) or not os.path.samestat(staged, current):
-                raise AnalysisError('input_changed', 'CSV changed during import')
-            if os.name == 'nt':
-                os.rename(temp, io_path(folder / name))  # Windows rename refuses an existing destination.
-            else:
-                os.link(temp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
-                os.unlink(temp, dir_fd=parent)
-            temp = None
-        if os.name != 'nt':
-            os.fsync(parent)
-        final = _lstat(folder / name, parent)
-        if not _regular(final) or not os.path.samestat(staged, final):
-            raise AnalysisError('input_changed', 'CSV changed during import')
+                if temp is None:
+                    os.link('/proc/self/fd/' + str(descriptor), name, dst_dir_fd=parent, follow_symlinks=True)
+                else:
+                    stream.close()
+                    current = _lstat(folder / temp, parent)
+                    if not _regular(current) or not os.path.samestat(staged, current):
+                        raise AnalysisError('input_changed', 'Staged file changed')
+                    if os.name == 'nt':
+                        os.rename(temp, io_path(folder / name))  # Refuses an existing destination.
+                    else:
+                        os.link(temp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                        os.unlink(temp, dir_fd=parent)
+                    temp = None
+                if os.name != 'nt':
+                    os.fsync(parent)
+                final = _lstat(folder / name, parent)
+                if not _regular(final) or not os.path.samestat(staged, final):
+                    raise AnalysisError('input_changed', 'Published file changed')
+
+            yield staged, publish
     finally:
         if temp is not None and original is not None:
             try:
@@ -261,7 +280,8 @@ def import_csv(workspace: Workspace, path: str, csv: str) -> dict:
             _lstat(folder / parts[-1], parent)
         except FileNotFoundError:
             try:
-                _publish_csv(folder, parent, verify, parts[-1], data)
+                with _prepare_file(folder, parent, verify, parts[-1], data) as (_, publish):
+                    publish()
             except FileExistsError:
                 pass  # Another importer published first. Compare against its complete file.
         try:

@@ -17,7 +17,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     from .root_cli import main as root_main
 
-    return root_main(argv)
+    return root_main(argv, local_output=True)
 
 
 if __name__ == "__main__":

@@ -247,6 +247,26 @@ def test_reopen_from_overview_after_removal_with_one_damaged_run(tmp_path, recor
         with _browser(web, tmp_path, studio_chrome) as browser:
             shown = browser('history', password=app.analyst, capsule=capsule, run=run)
             verified = _verify_downloads(browser, tmp_path, shown, capsule, run, bundle)
+    from test_cli_output_files import verify_saved
+
+    app.login('alice', app.analyst)
+    try:
+        path = tmp_path / '分析 导出' / '已复核'
+        flags = ('--capsule', capsule, '--run', run)
+        copied = {}
+        for extra in ((), ('--format', 'json')):
+            reference = cli('analysis', 'export', *flags, *extra)
+            args = ('analysis', 'export', *flags, *extra, '--output-dir', str(path))
+            first_copy = cli(*args)
+            copied.update(verify_saved(first_copy, path, reference))
+            unchanged = snapshot(path)
+            assert cli(*args) == first_copy
+            assert snapshot(path) == unchanged
+        assert {name: copied[name] for name in bundle['files']} == verified['files']
+        assert copied['outputs.json'] == first['result_sha256']
+        record_property('cli_saved', json.dumps({'run': run, 'files': copied, 'repeat_unchanged': True}))
+    finally:
+        cli('logout')
     assert snapshot(base) == before
     assert not (app.root / 'data/root/session.json').exists()
     record_property('reopen', json.dumps({'seconds': seconds, 'verified': verified,

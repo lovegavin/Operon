@@ -1056,10 +1056,16 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
     assert json.loads(bundle["files"]["groups.json"]["content"]) == [
         {"group": "北", "count": 2, "sum": 4, "mean": 2},
         {"group": "南,区", "count": 1, "sum": 9, "mean": 9}]
-    for name, item in bundle["files"].items():
-        target = tmp_path / name
-        target.write_bytes(item["content"].encode())
-        assert hashlib.sha256(target.read_bytes()).hexdigest() == item["sha256"]
+    from test_analysis_queue import snapshot
+    from test_cli_output_files import verify_saved
+
+    folder = tmp_path / "远程 交付" / "北与南"
+    summary = workspace("export", *flags, "--output-dir", str(folder))
+    hashes = verify_saved(summary, folder, bundle)
+    stamps = snapshot(folder)
+    assert workspace("export", *flags, "--output-dir", str(folder)) == summary
+    assert snapshot(folder) == stamps
+    record_property("ssh_cli_saved", json.dumps({"run": run, "files": hashes, "repeat_unchanged": True}))
     assert not list((root / "data").rglob("plan.json"))
     assert not (root / "data/incoming").exists()
     for path in (root / "data").rglob("*"):

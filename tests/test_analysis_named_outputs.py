@@ -257,7 +257,15 @@ def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tm
     assert owner.post('/mcp', headers=readonly['headers'], json={}).status_code == 401
     cli('logout')
     cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')
-    assert cli('analysis', 'export', '--capsule', capsule, '--run', ids['run'], '--format', 'json') == bundle
+    from test_cli_output_files import verify_saved
+
+    flags = ('analysis', 'export', '--capsule', capsule, '--run', ids['run'], '--format', 'json')
+    assert cli(*flags) == bundle
+    dest = tmp_path / '七步交付'
+    saved = cli(*flags, '--output-dir', str(dest))
+    verify_saved(saved, dest, bundle)
+    assert list(dest.iterdir()) == [dest / 'outputs.json']
+    assert json.loads((dest / 'outputs.json').read_bytes()) == record['result']
     assert cli('analysis', 'list') == history
 
 

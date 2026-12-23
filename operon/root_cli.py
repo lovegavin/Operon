@@ -522,14 +522,14 @@ COMMAND_TREE = """Operon root commands:
   analysis status --run ID
   analysis cancel --run ID
   analysis result --capsule ID --run ID
-  analysis export --capsule ID --run ID [--format json]
+  analysis export --capsule ID --run ID [--format json] [--output-dir DIR]
   analysis list [--group COLUMN --value COLUMN]
   workspace ACTION --target NAME --expected-root-id ID --expected-account ACCOUNT
     files [--path FOLDER] | inspect --path CSV
     save --graph JSON [--create-only | --base-revision REVISION]
     build --revision REVISION --files JSON
     list | submit --capsule ID --request-id ID | status --run ID | cancel --run ID
-    export --capsule ID --run ID
+    export --capsule ID --run ID [--output-dir DIR]  (save on this computer)
   account bootstrap [--user USER] [--token-file FILE]
   account bootstrap-token [--token-file FILE]
   account list
@@ -648,7 +648,12 @@ def _serve_arguments(parser):
     parser.add_argument("--public-url", help="HTTPS origin for clients, e.g. https://lab.example.org:8765")
 
 
-def _build_parser(stdout=None, stderr=None):
+def _build_parser(stdout=None, stderr=None, *, local_output=False):
+    def add_output_dir(action):
+        if local_output:
+            action.add_argument("--output-dir", metavar="DIR",
+                                help="save verified files in a local directory, reusing identical sets only")
+
     class CommandParser(argparse.ArgumentParser):
         # Subparsers inherit this class. Route usage and parse errors to the same caller.
         def _print_message(self, message, file=None):
@@ -681,6 +686,8 @@ def _build_parser(stdout=None, stderr=None):
     actions = analysis.add_subparsers(dest="analysis_command", required=True)
     for verb, fields in _ANALYSIS_ARGS.items():
         action = actions.add_parser(verb, allow_abbrev=False)
+        if verb == "export":
+            add_output_dir(action)
         for field in fields:
             if field in ("csv", "inputs", "graph"):
                 source = action.add_mutually_exclusive_group(required=True)
@@ -710,6 +717,8 @@ def _build_parser(stdout=None, stderr=None):
     work = workspace.add_subparsers(dest="workspace_command", required=True)
     for verb, fields in _WORKSPACE_ARGS.items():
         action = work.add_parser(verb, allow_abbrev=False)
+        if verb == "export":
+            add_output_dir(action)
         action.add_argument("--target", required=True, help="signed-in SSH alias from root targets")
         action.add_argument("--expected-root-id", required=True, help="selected peer root_id")
         action.add_argument("--expected-account", required=True, help="selected account on the peer")
@@ -3368,10 +3377,27 @@ class RootApp:
         self.emit(self._public_remote(profile), text)
         return EXIT_OK
 
+    def _emit_analysis(self, args, payload, session):
+        directory = getattr(args, "output_dir", None)
+        if directory is not None:
+            from .analysis import AnalysisError
+            from .analysis_export import save_export
+
+            current, _ = self.require_session()
+            if current["token"] != session["token"]:
+                raise CLIError("not_logged_in", "Local session changed. Sign in again.", EXIT_AUTH)
+            try:
+                payload = save_export(payload, directory, named=getattr(args, "format", None) == "json",
+                                      protected=(self.data, self.secrets))
+            except AnalysisError as error:
+                raise CLIError(error.code, str(error)) from error
+        self.emit(payload, text=_json_text(payload))
+        return EXIT_OK
+
     def cmd_analysis(self, args):
         from .analysis import AnalysisError, Workspace, discover, read_csv_stream
 
-        _, account = self.require_session()
+        session, account = self.require_session()
         verb = args.analysis_command
         try:
             workspace = Workspace(self.data, account)
@@ -3427,8 +3453,7 @@ class RootApp:
             raise CLIError(error.code, str(error), details=error.details) from error
         except OSError as error:
             raise CLIError("analysis_io_error", "Cannot read or write local analysis storage") from error
-        self.emit(payload, text=_json_text(payload))
-        return EXIT_OK
+        return self._emit_analysis(args, payload, session)
 
     def cmd_workspace(self, args):
         session, account = self.require_session()
@@ -3456,8 +3481,7 @@ class RootApp:
                 "root_id": args.expected_root_id, "account": args.expected_account,
                 **{key: payload[key] for key in ("revision", "capsule_id", "run_id", "state") if key in payload},
             }
-        self.emit(payload, text=_json_text(payload))
-        return EXIT_OK
+        return self._emit_analysis(args, payload, session)
 
     def cmd_root_targets(self, args):
         from .analysis import Workspace, table_library
@@ -4381,7 +4405,7 @@ def _root_command_names(parser):
     return set()
 
 
-def main(argv=None, stdin=None, *, stdout=None, stderr=None, target_actions=None):
+def main(argv=None, stdin=None, *, stdout=None, stderr=None, target_actions=None, local_output=False):
     stdout = sys.stdout if stdout is None else stdout
     stderr = sys.stderr if stderr is None else stderr
     if argv is None:
@@ -4401,7 +4425,7 @@ def main(argv=None, stdin=None, *, stdout=None, stderr=None, target_actions=None
         error = _removed_remote_error("remote." + rest[1])
         _report_bootstrap_error(error, json_output, stderr)
         return error.exit_code
-    parser = _build_parser(stdout, stderr)
+    parser = _build_parser(stdout, stderr, local_output=local_output)
     if not rest:
         _write_stream(stdout, COMMAND_TREE.rstrip())
         return EXIT_USAGE
@@ -4488,4 +4512,4 @@ def main(argv=None, stdin=None, *, stdout=None, stderr=None, target_actions=None
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(local_output=True))

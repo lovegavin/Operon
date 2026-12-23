@@ -50,6 +50,8 @@ def enable_workspace(peer):
         assert params["expected_account"] in {"worker", "reviewer"}
         assert isinstance(params["arguments"], dict)
         _checked(params["arguments"])
+        if method == "workspace.export":
+            assert set(params["arguments"]) == {"capsule", "run"}
         if response is not None:
             reply = _checked(json.loads(response))
             if "result" in reply:
@@ -279,6 +281,14 @@ def test_ssh_cli_binds_multiple_files_and_keeps_jobs_separate_across_account_cha
     call("export", "--capsule", bad, "--run", failed["run_id"], error="step_failed")
     bundle = call("export", "--capsule", capsule, "--run", done["run_id"])
     _verify_bundle(workspace, done, bundle)
+    from test_cli_output_files import verify_saved
+
+    out = linked.cwd / "取回 结果"
+    args = ("--capsule", capsule, "--run", done["run_id"], "--output-dir", out.name)
+    saved = call("export", *args)
+    verify_saved(saved, out, bundle)
+    assert call("export", *args) == saved
+    assert not list(peer.root.rglob(out.name))
     assert (plan.read_bytes(), plan.stat().st_mtime_ns) == frozen
     assert submit("success") == done
     assert sorted(call("list")["jobs"], key=lambda item: item["state"]) == [cancelled, failed, done]
