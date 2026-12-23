@@ -105,7 +105,7 @@ def first_password():
 
 
 @pytest.fixture
-def live_studio(tmp_path, monkeypatch, request):
+def studio_chrome(monkeypatch):
     chrome = shutil.which('google-chrome') or shutil.which('chromium')
     if not chrome and sys.platform == 'win32':
         chrome = shutil.which('chrome.exe') or shutil.which('msedge.exe')
@@ -121,6 +121,11 @@ def live_studio(tmp_path, monkeypatch, request):
         pytest.skip('Chrome or Chromium required for live Studio regression')
     for name in ('OPERON_DATA', 'OPERON_SECRETS', 'OPERON_ROOT', 'OPERON_DATA_ROOT'):
         monkeypatch.delenv(name, raising=False)
+    return chrome
+
+
+@pytest.fixture
+def live_studio(tmp_path, monkeypatch, request, studio_chrome):
     accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
     setup = request.getfixturevalue('first_password') if request.param == 'await firstLogin()' else None
     if setup is None:
@@ -187,7 +192,7 @@ def live_studio(tmp_path, monkeypatch, request):
         app.post('/_observe')(observe)
         app.mount('/', gateway)
         with _serve_studio(app, sock):
-            with subprocess.Popen([chrome, '--headless', '--no-first-run', '--disable-background-networking',
+            with subprocess.Popen([studio_chrome, '--headless', '--no-first-run', '--disable-background-networking',
                                    *browser_args, f'--user-data-dir={tmp_path / "chrome"}', url],
                                   env={**os.environ, 'HOME': str(tmp_path)}) as browser:
                 try:
@@ -348,6 +353,43 @@ def test_local_file_import_and_cli_identity(live_studio, tmp_path):
     built = cli('analysis', 'build', '--revision', record['revision'], '--csv-stdin', stdin=data)
     assert built['capsule_id'] == observed['capsule']
     assert cli('analysis', 'list')['capsules'][0]['runs'] == [observed['run']]
+
+
+@pytest.mark.parametrize('live_studio', ['await dropFile()'], indirect=True, ids=['drop'])
+def test_studio_csv_drop_validation_size_and_session_isolation(live_studio):
+    observations, _, _, _ = live_studio
+    assert observations.get(timeout=45) == {'account': 'bob', 'rows': [['新店', '1', '42', '42']]}
+
+
+def test_studio_csv_real_file_picker_and_browser_drag(studio_chrome, tmp_path):
+    """Chromium reads real disk paths. Drag events come from Chromium, not a desktop file manager."""
+    node = shutil.which('node') or Path.home() / '.local/node/bin/node'
+    if not Path(node).is_file() or subprocess.run([node, '-e', 'process.exit(typeof WebSocket === "function" ? 0 : 1)']).returncode:
+        pytest.skip('Node with built-in WebSocket required for Chromium file transfer')
+    root = tmp_path / 'workspace'
+    Accounts(root / 'data', root / 'secrets').create('alice', 'agent', password='Alice-Test-12345')
+    folder = tmp_path / '本地 12月 #1'
+    directory = folder / '目录.csv'
+    directory.mkdir(parents=True)
+    selected = directory / '销售额 25% & +.CSV'
+    dropped = folder / selected.name
+    selected.write_bytes('店名,销售额\n旧店,20\n'.encode())
+    dropped.write_bytes('\ufeff店名,销售额\r\n东店,5\r\n东店,11\r\n'.encode())
+    profile = tmp_path / 'chrome'
+    driver = Path(__file__).with_name('studio_csv_files.mjs')
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        url = f'http://127.0.0.1:{sock.getsockname()[1]}/'
+        with _serve_studio(create_app(root), sock):
+            with subprocess.Popen([studio_chrome, '--headless', '--no-first-run', '--disable-background-networking',
+                                   '--remote-debugging-port=0', '--window-size=1366,1024', f'--user-data-dir={profile}', url],
+                                  env={**os.environ, 'HOME': str(tmp_path)}) as browser:
+                try:
+                    completed = subprocess.run([node, driver, url, profile, selected, dropped, directory],
+                                               capture_output=True, encoding='utf-8', timeout=60)
+                    assert completed.returncode == 0, completed.stderr
+                finally:
+                    browser.terminate()
 
 
 @pytest.mark.parametrize('live_studio', ['await quick()'], indirect=True, ids=['quick'])
@@ -875,6 +917,95 @@ async function exercise() {
     await choose(csv); await logout();
     check(!picker.value, 'file cleared at logout');
     await observe(original);
+  }
+  async function dropFile() {
+    const zone = field('drop'), picker = field('file'), win = doc.defaultView;
+    check(zone && zone.contains(picker) && zone.innerText.includes('拖'), 'CSV drop area');
+    const csv = '店名,销售额\r\n旧店,9\r\n';
+    function file(text, name='季度报表 1.CSV') {
+      return new win.File([text], name, {type:'application/vnd.ms-excel'});
+    }
+    function drop(...items) {
+      const transfer = new win.DataTransfer();
+      for (const item of items) {
+        if (typeof item === 'string') transfer.setData('text/uri-list', item);
+        else transfer.items.add(item);
+      }
+      for (const type of ['dragover','drop']) {
+        const event = new win.DragEvent(type, {dataTransfer:transfer, bubbles:true, cancelable:true});
+        check(!zone.dispatchEvent(event), type + ' prevented');
+      }
+    }
+    function empty() {
+      check(!picker.value && !field('csv').value && field('quick').disabled && field('build').disabled &&
+        !field('capsule').value && !field('run-id').value && field('result').hidden && field('scope').hidden &&
+        !field('download-chart').hasAttribute('href') && field('status').textContent, 'clear invalid replacement');
+    }
+    await click('quick'); await click('preview');
+    check(!field('scope').hidden && !field('result').hidden, 'initial result');
+    const originalFetch = win.fetch;
+    let requests = 0;
+    win.fetch = (...args) => { requests++; return originalFetch.apply(win, args); };
+    drop(file(csv), file(csv));
+    await wait('reject multiple', () => true);
+    empty();
+    drop(file(csv));
+    await wait('recover from multiple', () => true);
+    check(picker.files.length === 1 && field('csv').value.includes('旧店'), 'loaded before URL drop');
+    drop('file:///C:/private/table.csv');
+    await wait('reject URL', () => true);
+    empty();
+    check(field('status').textContent.includes('链接'), 'link feedback');
+    const encoder = new TextEncoder();
+    const prefix = '\ufeff店名,销售额,备注\r\n' + ('南店,9,' + 'x'.repeat(1000) + '\r\n').repeat(1000) + '南店,9,';
+    const boundary = prefix + 'x'.repeat(1048576 - encoder.encode(JSON.stringify({csv:prefix})).length);
+    drop(file(boundary));
+    await wait('exact JSON limit', () => true);
+    check(!requests && field('csv').value === boundary.replaceAll('\r\n','\n'), 'exact limit');
+    input('group','店名'); input('value','销售额');
+    await click('quick');
+    check((await result()).rows[0].join() === '南店,1001,9009,9', 'run at exact JSON limit');
+    requests = 0;
+    drop(file(boundary + ' '));
+    await wait('JSON over limit', () => true);
+    empty();
+    check(field('status').textContent.includes('1 MiB'), 'limit feedback');
+    const unreadable = file(csv);
+    unreadable.arrayBuffer = async () => { throw Error('file removed'); };
+    drop(unreadable);
+    await wait('read error', () => true);
+    empty();
+    check(field('status').textContent.includes('UTF-8') && !field('status').textContent.includes('file removed'),
+      'local error details');
+    function pendingDrop() {
+      const slow = file(csv);
+      let resolve;
+      slow.arrayBuffer = () => new Promise(done => { resolve = done; });
+      drop(slow);
+      check(resolve && field('controls').disabled, 'slow read started');
+      return async () => {
+        resolve(encoder.encode(csv).buffer);
+        await new Promise(done => setTimeout(done, 0));
+      };
+    }
+    const releaseFirst = pendingDrop();
+    const next = '店名,销售额\n新店,42\n';
+    drop(file(next));
+    await wait('newer drop', () => true);
+    await releaseFirst();
+    check(field('csv').value === next && !requests, 'last local file wins');
+    win.fetch = originalFetch;
+    const releaseSecond = pendingDrop();
+    await logout();
+    await login('Bob');
+    const sample = field('csv').value;
+    await releaseSecond();
+    check(!picker.value && sample && field('csv').value === sample && !options('saved').length, 'discard previous session read');
+    drop(file(next));
+    await wait('read after login', () => true);
+    input('group','店名'); input('value','销售额');
+    await click('quick');
+    await observe({account:doc.querySelector('#whoami').textContent, rows:(await result()).rows});
   }
   async function quick() {
     input('group', '店名'); input('value', '金额'); input('csv', '');
