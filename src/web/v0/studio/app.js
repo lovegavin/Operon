@@ -4935,7 +4935,10 @@ const sshWorkspace = (() => {
       view.message = ["在此账户下找不到记录，请刷新历史。", "No matching record in this account. Refresh history."];
     } else if (["remote_unreachable", "remote_timeout"].includes(code)) {
       view.message = ["无法连接服务器。请确认 SSH 连接后重试。", "Server unavailable. Check your SSH connection and retry."];
-    } else if (["step_failed", "environment_failed", "cancelled", "worker_interrupted"].includes(code)) {
+    } else if (code === "worker_interrupted") {
+      view.message = ["服务器运行中断，未自动重跑。如需重新计算，请重新提交。",
+        "Run interrupted on the server. It was not retried automatically. Submit a new run to compute again."];
+    } else if (["step_failed", "environment_failed", "cancelled"].includes(code)) {
       view.message = ["这次运行未成功，无法取回结果。", "No results are available for this unsuccessful run."];
     } else if (code === "unsupported_export") {
       view.message = ["只能取回分组表格、图表和报告。", "Only grouped tables, charts and reports can be retrieved."];
@@ -5981,6 +5984,13 @@ const analysisPage = (() => {
       }
       if (action === "group" && error.detail?.status === "failed" && error.detail.revision &&
           error.detail.capsule_id && error.detail.run_id) selectGroupRun(error.detail, submission.template);
+      if (error.code === "worker_interrupted" && error.detail?.status === "failed" &&
+          error.detail.run_id === value("run-id") && error.detail.capsule_id === value("capsule")) {
+        clearResult();
+        notice = ["运行中断，无法确认已完成哪些步骤。未自动重跑，也没有可下载的结果。如需重新计算，请发起新的运行。",
+          "Run interrupted. We couldn't confirm which steps finished. No automatic retry occurred. No results are available. Start a new run to compute again."];
+        return;
+      }
       if (action === "link" && error.code) {
         if (error.status === 403 || error.code === "forbidden") setFiles(null);
         notice = error.code === "asset_mismatch" ?

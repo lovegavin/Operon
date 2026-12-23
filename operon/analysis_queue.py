@@ -93,10 +93,7 @@ class LocalQueue:
     def _job(self, key):
         if not isinstance(key, str) or not _REVISION.fullmatch(key):
             _damaged()
-        path = self.base / 'requests' / key
-        if any(p.is_symlink() for p in (self.base.parent, self.base, path.parent, path)):
-            _damaged()
-        return path
+        return self.workspace._request_directory(key)
 
     def _lookup(self, run, *, entry=None):
         index = self.base / 'queue' / (_id(_RUN, run) + '.json')
@@ -126,6 +123,8 @@ class LocalQueue:
                 raise AnalysisError('request_in_progress', 'Request is active. Retry with the same request_id')
             if _present(job / 'claim.json'):
                 raise AnalysisError('request_conflict', 'Request ID already used for synchronous analysis')
+            if self.workspace._request_marker(key).exists():
+                _damaged()
             path = job / 'queue.json'
             if _present(path):
                 entry = _ticket(path, self.base.name)
@@ -330,6 +329,13 @@ def work_once(accounts):
             order = order[offset:] + order[:offset]
         for owner in order:
             queue = queues[owner]
+            try:
+                if queue.workspace._recover_one():
+                    if previous != owner:
+                        _create(cursor, {'owner': owner}, replace=True)
+                    return True
+            except (AnalysisError, OSError):
+                pass
             try:
                 entries = queue._pending()
             except (AnalysisError, OSError):

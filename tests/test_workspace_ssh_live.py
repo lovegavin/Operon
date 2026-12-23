@@ -66,7 +66,7 @@ def _environment():
 
 
 @contextmanager
-def serve_root(root, cwd, *, entry=None, env=None):
+def serve_root(root, cwd, *, entry=None, env=None, on_start=None):
     """Use the real HTTP service, including its automatic queue worker."""
     with socket.socket() as sock:
         sock.bind((HOST, 0))
@@ -88,6 +88,8 @@ def serve_root(root, cwd, *, entry=None, env=None):
                         continue
                     assert ready["ok"] and Path(ready["root"]) == root
                     break
+                if on_start:
+                    on_start(server)
                 yield client
         finally:
             server.terminate()

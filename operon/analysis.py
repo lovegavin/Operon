@@ -127,10 +127,24 @@ def _edit_graphs(directory):
         yield
 
 
+def _local_paths(*paths):
+    """Never follow links or Windows reparse points when claiming or retiring a run."""
+    for path in paths:
+        try:
+            info = path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if (not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
+                or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise AnalysisError('integrity_error', 'Unexpected entry in local analysis storage')
+
+
 @contextmanager
-def _worker_lease(job):
+def _worker_lease(job, *, name='worker.lock', create=True):
     """A separate non-reentrant handle per probe. Close releases the OS lock."""
-    with (job / 'worker.lock').open('a+b') as handle:
+    path = job / name
+    _local_paths(job, path)
+    with path.open('a+b' if create else 'r+b') as handle:
         try:
             if os.name == 'nt':
                 import msvcrt
@@ -626,6 +640,134 @@ class Workspace:
             'sent': False, 'target': None, 'cost': None,
         }
 
+    def _request_directory(self, key):
+        path = self.base / 'requests' / _id(_REVISION, key)
+        _local_paths(self.base.parent, self.base, path.parent, path)
+        return path
+
+    def _claim(self, job):
+        path = job / 'claim.json'
+        _local_paths(path)
+        claim = _read(path)
+        capsule, run, signature = claim.get('capsule_id'), claim.get('run_id'), claim.get('signature')
+        if (not isinstance(capsule, str) or not _CAPSULE.fullmatch(capsule)
+                or not isinstance(run, str) or not _RUN.fullmatch(run)
+                or not isinstance(signature, str) or not _REVISION.fullmatch(signature)
+                or claim != _request_claim(job.name, signature, capsule, run)):
+            raise AnalysisError('integrity_error', 'Invalid analysis request binding')
+        return claim
+
+    def _request_marker(self, key):
+        marker = self.base / 'running' / (_id(_REVISION, key) + '.json')
+        _local_paths(self.base.parent, self.base, marker.parent, marker)
+        return marker
+
+    def _sync_paths(self, capsule, run, claim):
+        result = self.capsules / _id(_CAPSULE, capsule) / 'runs' / (_id(_RUN, run) + '.json')
+        marker = self._request_marker(claim['key']) if claim else self.base / 'running' / (run + '.json')
+        cache = self.base / 'cache' / run
+        _local_paths(self.base.parent, self.base, self.capsules, result.parent.parent, result.parent, result,
+                     marker.parent, marker, cache.parent, cache)
+        return result, marker, cache
+
+    @contextmanager
+    def _anonymous_lease(self, run, *, create):
+        directory = self.base / 'running'
+        _local_paths(self.base.parent, self.base, directory)
+        if create:
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        lock = run + '.lock'
+        acquired = False
+        try:
+            with _worker_lease(directory, name=lock, create=create) as acquired:
+                yield acquired
+        finally:
+            if acquired and not (directory / (run + '.json')).exists():
+                (directory / lock).unlink(missing_ok=True)
+
+    def _marker(self, capsule, run, revision, claim):
+        binding = {'owner': self.base.name, 'capsule_id': capsule, 'run_id': run,
+                   'revision': revision, 'request': claim}
+        return {**binding, 'sha256': _digest(binding)}
+
+    @staticmethod
+    def _retire_cache(cache, binding):
+        # Only this marker's own subtree can be removed. Leave foreign siblings untouched.
+        environment = cache / binding['sha256']
+        _local_paths(cache.parent, cache, environment)
+        if not cache.parent.is_dir() or not cache.is_dir():
+            return
+        _clear_cache(environment)
+        try:
+            cache.rmdir()
+        except OSError as exc:
+            if exc.errno not in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST):
+                raise AnalysisError('cleanup_failed', 'Cannot remove the run environment cache') from exc
+
+    def _recover_sync(self, marker, claim):
+        """Called with the original lease. Never guess which steps returned before a crash."""
+        binding = _read(marker)
+        capsule, run, revision = (binding.get(k) for k in ('capsule_id', 'run_id', 'revision'))
+        result, expected, cache = self._sync_paths(capsule, run, claim)
+        if (marker != expected or not isinstance(revision, str) or not _REVISION.fullmatch(revision)
+                or binding != self._marker(capsule, run, revision, claim)
+                or (claim and (claim['capsule_id'] != capsule or claim['run_id'] != run))):
+            raise AnalysisError('integrity_error', 'Invalid running analysis binding')
+        if not result.exists():
+            self._retire_cache(cache, binding)
+            self._interrupted(result, capsule, run, revision)
+        marker.unlink()
+
+    @staticmethod
+    def _interrupted(result, capsule, run, revision):
+        error = {'code': 'worker_interrupted',
+                 'message': 'Worker exited without a published result; execution progress unknown'}
+        record = {'capsule_id': capsule, 'revision': revision, 'run_id': run,
+                  'status': 'failed', 'steps': [], 'error': error}
+        _publish(result, {'record': record, 'sha256': _digest(record)})
+
+    def _recover_one(self):
+        """Probe only outstanding synchronous runs, never the entire run history."""
+        directory = self.base / 'running'
+        _local_paths(self.base.parent, self.base, directory)
+        if not directory.is_dir():
+            return False
+        for marker in directory.glob('*.json'):
+            try:
+                _local_paths(marker)
+                if _RUN.fullmatch(marker.stem):
+                    with self._anonymous_lease(marker.stem, create=False) as acquired:
+                        if not acquired:
+                            continue
+                        self._recover_sync(marker, None)
+                elif _REVISION.fullmatch(marker.stem):
+                    job = self._request_directory(marker.stem)
+                    with _worker_lease(job, create=False) as acquired:
+                        if not acquired or any((job / name).exists() for name in ('queue.json', 'action.json')):
+                            continue
+                        self._recover_sync(marker, self._claim(job))
+                else:
+                    continue
+                return True
+            except (AnalysisError, OSError):
+                # A racing completion or a damaged marker must not block unrelated work.
+                continue
+        return False
+
+    def _start_sync(self, capsule, run, verified, claim=None):
+        result, marker, cache = self._sync_paths(capsule, run, claim)
+        if result.exists() or marker.exists() or cache.exists():
+            raise AnalysisError('integrity_error', 'Run identity already exists')
+        binding = self._marker(capsule, run, _digest(verified[0]), claim)
+        if claim:
+            _publish(self._request_directory(claim['key']) / 'claim.json', claim)
+        _publish(marker, binding)
+        obj = self._execute(capsule, run, *verified, cache / binding['sha256'], data=self.data)
+        self._retire_cache(cache, binding)
+        _publish(result, obj)
+        marker.unlink()
+        return obj['record']
+
     def _run_once(self, request_id, arguments, prepare):
         """Keep the request binding outside the immutable docs/protocol/capsule.md plan."""
         if not isinstance(request_id, str) or not _REQUEST.fullmatch(request_id):
@@ -633,7 +775,7 @@ class Workspace:
                                 'starting with a letter or digit')
         key = _digest([self.base.name, request_id])
         signature = _digest([key, arguments])
-        job = self.base / 'requests' / key
+        job = self._request_directory(key)
         job.mkdir(parents=True, exist_ok=True, mode=0o700)
         path = job / 'claim.json'
         with _worker_lease(job) as acquired:
@@ -642,45 +784,36 @@ class Workspace:
             if any((job / name).exists() or (job / name).is_symlink() for name in ('queue.json', 'action.json')):
                 raise AnalysisError('request_conflict', 'Request ID already used for queued analysis')
             if path.exists() or path.is_symlink():
-                claim = _read(path)
-                capsule, run, original = claim.get('capsule_id'), claim.get('run_id'), claim.get('signature')
-                if (not isinstance(capsule, str) or not _CAPSULE.fullmatch(capsule)
-                        or not isinstance(run, str) or not _RUN.fullmatch(run)
-                        or not isinstance(original, str) or not _REVISION.fullmatch(original)
-                        or claim != _request_claim(key, original, capsule, run)):
-                    raise AnalysisError('integrity_error', 'Invalid analysis request binding')
-                if original != signature:
+                claim = self._claim(job)
+                if claim['signature'] != signature:
                     raise AnalysisError('request_conflict', 'Request ID already used with different arguments')
-                result = self.capsules / capsule / 'runs' / (run + '.json')
-                if not result.exists() and not result.is_symlink():
-                    # A process died holding the lease. Its progress is unknown. Never run its steps twice.
+                capsule, run = claim['capsule_id'], claim['run_id']
+                result, marker, _ = self._sync_paths(capsule, run, claim)
+                if marker.exists():
+                    self._recover_sync(marker, claim)
+                elif not result.exists():
                     graph, _, _ = self._verified(capsule)
-                    _clear_cache(self.base / 'cache' / run)
-                    error = {'code': 'worker_interrupted',
-                             'message': 'Worker exited without a published result; execution progress unknown'}
-                    record = {'capsule_id': capsule, 'revision': _digest(graph), 'run_id': run,
-                              'status': 'failed', 'steps': [], 'error': error}
-                    _publish(result, {'record': record, 'sha256': _digest(record)})
+                    self._interrupted(result, capsule, run, _digest(graph))
                 return self.result(capsule, run)
 
+            if self._request_marker(key).exists():
+                raise AnalysisError('integrity_error', 'Missing analysis request binding')
             capsule = prepare()
-            graph, raw, operators = self._verified(capsule)
+            verified = self._verified(capsule)
             run = 'run_' + uuid.uuid4().hex
-            cache = self.base / 'cache' / run
-            _publish(path, _request_claim(key, signature, capsule, run))
-            obj = self._execute(capsule, run, graph, raw, operators, cache, data=self.data)
-            _clear_cache(cache)
-            _publish(self.capsules / capsule / 'runs' / (run + '.json'), obj)
-            return self._outcome(obj['record'])
+            claim = _request_claim(key, signature, capsule, run)
+            return self._outcome(self._start_sync(capsule, run, verified, claim))
 
     def run(self, capsule, request_id=None):
         if request_id is not None:
             return self._run_once(request_id, ['run', capsule], lambda: capsule)
-        graph, raw, operators = self._verified(capsule)
+        verified = self._verified(capsule)
         run = 'run_' + uuid.uuid4().hex
-        obj = self._execute(capsule, run, graph, raw, operators, self.base / 'cache', data=self.data)
-        _publish(self.capsules / capsule / 'runs' / (run + '.json'), obj)
-        return self._outcome(obj['record'])
+        with self._anonymous_lease(run, create=True) as acquired:
+            if not acquired:
+                raise AnalysisError('request_in_progress', 'Run is active')
+            record = self._start_sync(capsule, run, verified)
+        return self._outcome(record)
 
     @staticmethod
     def _execute(capsule, run, graph, raw, operators, cache, **options):

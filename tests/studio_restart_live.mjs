@@ -33,7 +33,7 @@ function send(method, params = {}) {
 }
 
 async function exercise({phase, password, account = "alice", capsule, run, revision, portable, launcher, wheel,
-                         host, remote, remotePassword, inputHash}) {
+                         host, remote, remotePassword, inputHash, interrupted = []}) {
   const el = id => document.getElementById(id);
   const field = name => el("analysis-" + name);
   const check = (ok, label) => { if (!ok) throw Error(label); };
@@ -167,6 +167,18 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
   if (phase === "pickup") {
     await wait("remote history", historyReady);
     input("capsule", capsule);
+    for (const failed of interrupted) {
+      check(Array.from(field("runs").options).some(option => option.value === failed), "missing interrupted run");
+      input("run-id", failed);
+      await click("lookup");
+      check(field("result").hidden && field("named").hidden && field("run-id").value === failed,
+            "interruption shown as success");
+      for (const [lang, text] of [["zh","运行中断"],["en","Run interrupted"]]) {
+        el("lang").value = lang;
+        el("lang").dispatchEvent(new Event("change", {bubbles:true}));
+        await wait("interruption notice " + lang, () => field("status").textContent.includes(text));
+      }
+    }
     check(Array.from(field("runs").options).some(option => option.value === run), "missing remote run");
     input("run-id", run);
     await click("lookup");

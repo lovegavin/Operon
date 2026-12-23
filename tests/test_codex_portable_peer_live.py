@@ -604,8 +604,8 @@ def _browser(web, tmp_path, browser):
     from pathlib import Path
     import shutil
 
-    node = shutil.which("node")
-    assert node, "Node.js with WebSocket is required for live Studio checks"
+    node = shutil.which("node") or Path.home() / ".local/node/bin/node"
+    assert Path(node).is_file(), "Node.js with WebSocket is required for live Studio checks"
     driver = Path(__file__).with_name("studio_restart_live.mjs")
     profile = tmp_path / "browser"
     downloads = tmp_path / "Downloads"
@@ -784,10 +784,10 @@ class Initiator:
         result = self.call("login", "--user", account, "--password-stdin", stdin=password + "\n")
         assert result["logged_in"] and result["username"] == account
 
-    def serve(self):
+    def serve(self, *, on_start=None):
         from test_workspace_ssh_live import serve_root
 
-        return serve_root(self.root, self.cwd, entry=self.host, env=self.env)
+        return serve_root(self.root, self.cwd, entry=self.host, env=self.env, on_start=on_start)
 
 
 @pytest.mark.parametrize("missing", ["archive", "digest", "mismatch"])
