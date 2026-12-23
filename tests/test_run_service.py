@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import run_service as history
+from operon import history_files, run_service as history
 
 
 RUN = "run1_" + "a" * 32
@@ -204,7 +204,7 @@ def test_oversized_or_inconsistent_files_are_never_partly_reported(tmp_path):
     journal = _journal(tmp_path, EVENT)
     for file in (path, journal):
         with file.open("ab") as stream:
-            stream.truncate(history._MAX_HISTORY_BYTES + 1)
+            stream.truncate(history_files.MAX_BYTES + 1)
     _missing(history.read_history, tmp_path, RUN, **ADMIN)
     _missing(history.journal_events, tmp_path, RUN)
 
@@ -213,7 +213,7 @@ def test_record_replaced_before_open_does_not_cross_accounts(tmp_path, monkeypat
     path = _record(tmp_path)
     replacement = tmp_path / "incoming"
     replacement.write_text(path.read_text(encoding="utf-8").replace("alice", "other"), encoding="utf-8")
-    original = history._open
+    original = history_files._open
     attempts = []
 
     def replace(file, parent, *, folder):
@@ -227,7 +227,7 @@ def test_record_replaced_before_open_does_not_cross_accounts(tmp_path, monkeypat
                 raise
         return original(file, parent, folder=folder)
 
-    monkeypatch.setattr(history, "_open", replace)
+    monkeypatch.setattr(history_files, "_open", replace)
     _missing(history.read_history, tmp_path, RUN, **ADMIN)
     assert attempts == [path]
     if replacement.exists():

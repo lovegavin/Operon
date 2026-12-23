@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import re
-import stat
-from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
+from . import history_files
 from .accounts import USERNAME_PATTERN
 from .analysis import AnalysisError, _parse
-from .analysis_files import _lstat, _open, _plain, _regular
-from .bytecode import io_path
 
 
 RUN_SCHEMA = "run/1"
@@ -20,7 +16,6 @@ JOURNAL_SCHEMA = "journal/1"
 RUN_ID_PREFIX = "run1_"
 RUN_ID_PATTERN = re.compile(r"run1_[0-9a-f]{32}")
 _JOURNAL_STATES = {"start": "running", "finish": "succeeded", "fail": "failed", "cancel": "cancelled"}
-_MAX_HISTORY_BYTES = 16 * 1024 * 1024
 
 
 class RunError(Exception):
@@ -55,55 +50,17 @@ def run_dir(data: str | Path, run_id: str) -> Path:
     return Path(data) / "runs" / validate_run_id(run_id)
 
 
-@contextmanager
-def _directory(data, *names):
-    """Pin every component from data down, including Windows reparse boundaries."""
-    with ExitStack() as stack:
-        folder, parent = Path(data), None
-        pinned = []
-        for name in (None, *names):
-            if name is not None:
-                folder /= name
-            info = _lstat(folder, parent)
-            if not _plain(info) or not stat.S_ISDIR(info.st_mode):
-                raise _missing()
-            parent = _open(folder, parent, folder=True)
-            stack.callback(os.close, parent)
-            opened = os.fstat(parent)
-            if not _plain(opened) or not os.path.samestat(info, opened):
-                raise _missing()
-            pinned.append((folder, opened))
-        yield folder, parent
-        for path, opened in pinned:
-            if not os.path.samestat(io_path(path).lstat(), opened):
-                raise _missing()
-
-
 def _text(data, *parts):
     try:
-        with _directory(data, *parts[:-1]) as (folder, parent):
-            path = folder / parts[-1]
-            before = _lstat(path, parent)
-            if not _regular(before) or before.st_size > _MAX_HISTORY_BYTES:
-                raise _missing()
-            with os.fdopen(_open(path, parent, folder=False), "rb") as stream:
-                opened = os.fstat(stream.fileno())
-                if not _regular(opened) or not os.path.samestat(before, opened) or opened.st_size != before.st_size:
-                    raise _missing()
-                raw = stream.read(before.st_size + 1)
-                after = os.fstat(stream.fileno())
-                if (not _regular(after) or not os.path.samestat(after, _lstat(path, parent))
-                        or before.st_size != len(raw) or after.st_size != len(raw)
-                        or opened.st_mtime_ns != after.st_mtime_ns or opened.st_ctime_ns != after.st_ctime_ns):
-                    raise _missing()
-                return raw.decode("utf-8")
+        with history_files.directory(data, *parts[:-1]) as (folder, parent):
+            return history_files.read_text(folder, parent, parts[-1])
     except (OSError, ValueError, OverflowError):
         raise _missing() from None
 
 
 def _object(text):
     try:
-        return _parse(text, _MAX_HISTORY_BYTES, "invalid_history")
+        return _parse(text, history_files.MAX_BYTES, "invalid_history")
     except AnalysisError:
         raise _missing() from None
 
@@ -202,9 +159,9 @@ def list_runs(data: str | Path, *, account="", role="", root_id="") -> list[dict
     if not _known(account, role):
         return []
     try:
-        with _directory(data, "runs") as (folder, fd):
-            names = sorted(os.listdir(io_path(folder) if os.name == "nt" else fd))
-    except (OSError, ValueError, RunError):
+        with history_files.directory(data, "runs") as (folder, fd):
+            names = history_files.names(folder, fd)
+    except (OSError, ValueError):
         return []
     rows = []
     for name in names:
