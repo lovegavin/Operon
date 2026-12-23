@@ -497,7 +497,7 @@ COMMAND_TREE = """Operon root commands:
   analysis assets [--capsule ID]
   analysis link --sources JSON [--capsule ID]
   analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN
-  analysis save --graph JSON
+  analysis save --graph JSON [--base-revision REVISION]
   analysis show --revision REVISION
   analysis build --revision REVISION (--inputs JSON | --csv-stdin)
   analysis preview --capsule ID
@@ -652,7 +652,8 @@ def _build_parser():
                 source.add_argument("--csv-stdin", action="store_true",
                                     help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
             else:
-                required = verb not in ("list", "discover", "assets") and (verb, field) != ("link", "capsule")
+                required = (verb not in ("list", "discover", "assets")
+                            and (verb, field) not in (("link", "capsule"), ("save", "base_revision")))
                 action.add_argument("--" + field.replace("_", "-"), required=required)
 
     account = subparsers.add_parser("account", help="manage local accounts")
@@ -1126,7 +1127,7 @@ _ANALYSIS_ARGS = {
     "assets": ("capsule",),
     "link": ("sources", "capsule"),
     "group": ("csv", "group", "value"),
-    "save": ("graph",),
+    "save": ("graph", "base_revision"),
     "show": ("revision",),
     "build": ("revision", "inputs"),
     "preview": ("capsule",),

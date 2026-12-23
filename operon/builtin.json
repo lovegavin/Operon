@@ -128,7 +128,7 @@
     {
       "name": "analysis.save",
       "kind": "invoke",
-      "description": "Validate and save one complete graph revision locally, without raw data. Returns revision and normalized graph.",
+      "description": "Validate and save all nodes and connections together, without raw data. Returns a revision and normalized graph. When editing, supply base_revision. On revision_conflict, inspect the current revision and keep the user's draft.",
       "args": [
         {
           "name": "graph",
@@ -136,6 +136,13 @@
           "type": "string",
           "required": true,
           "description": "JSON object as a string, based on analysis.discover example.graph. No source, CSV contents or results."
+        },
+        {
+          "name": "base_revision",
+          "flag": "--base-revision",
+          "type": "string",
+          "required": false,
+          "description": "Revision you edited. A conflicting newer save prevents this write. Omit for an independent save."
         }
       ],
       "roles": [
@@ -346,7 +353,7 @@
     {
       "name": "analysis.list",
       "kind": "query",
-      "description": "Find recorded grouped runs by passing BOTH exact group and value column names. Returns matches with verified status, revision, capsule_id and run_id, not results. Only matching run records are read. IDs are not chronological. If multiple successes match, ask which one. Without filters, list saved graphs, capsules and run IDs only. Never reruns.",
+      "description": "Find recorded grouped runs by passing BOTH exact group and value column names. Returns matches with verified status, revision, capsule_id and run_id, not results. Only matching run records are read. IDs are not chronological. If multiple successes match, ask which one. Without filters, list graph revisions, capsules and run IDs. A current graph revision is marked current=true. Never reruns.",
       "args": [
         {
           "name": "group",

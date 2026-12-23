@@ -10,6 +10,7 @@ import os
 import re
 import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -83,8 +84,8 @@ def _publish(path, obj):
         raise AnalysisError('integrity_error', 'Existing record does not match its identity')
 
 
-def _create(path, obj):
-    """Only the process that links the complete file wins a concurrent claim."""
+def _create(path, obj, *, replace=False):
+    """Link an immutable snapshot once, or update a mutable index under its writer lock."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     data = _encode(obj)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
@@ -94,6 +95,9 @@ def _create(path, obj):
             out.write(data)
             out.flush()
             os.fsync(out.fileno())
+        if replace:
+            os.replace(tmp, path)
+            return True
         try:
             os.link(tmp, path)
         except FileExistsError:
@@ -101,6 +105,21 @@ def _create(path, obj):
         return True
     finally:
         tmp.unlink(missing_ok=True)
+
+
+@contextmanager
+def _edit_graphs(directory):
+    """Serialize graph saves across CLI, MCP and HTTP processes for one account."""
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (directory / 'edit.lock').open('a+b') as lock:
+        if os.name == 'nt':
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def _read(path):
@@ -313,7 +332,27 @@ class Workspace:
         built = self.build(saved['revision'], inputs.decode('utf-8'))
         return self.run(built['capsule_id'])
 
-    def save(self, graph):
+    def _current_revision(self, graph_id):
+        path = self.graphs / 'current' / _digest(graph_id)
+        try:
+            marker = _read(path)
+        except AnalysisError as exc:
+            if exc.code == 'not_found':
+                return None
+            raise
+        revision = marker.get('revision')
+        if (marker.keys() != {'graph_id', 'revision'} or marker['graph_id'] != graph_id
+                or not isinstance(revision, str) or not _REVISION.fullmatch(revision)):
+            raise AnalysisError('integrity_error', 'Invalid current graph revision')
+        try:
+            graph = self.show(revision)['graph']
+        except AnalysisError as exc:
+            raise AnalysisError('integrity_error', 'Invalid current graph revision') from exc
+        if graph.get('graph_id') != graph_id:
+            raise AnalysisError('integrity_error', 'Current revision belongs to another graph')
+        return revision
+
+    def save(self, graph, base_revision=None):
         obj = _parse(graph, _MAX_GRAPH, 'invalid_graph')
         catalog = _catalog()
         try:
@@ -323,7 +362,18 @@ class Workspace:
         except ValueError as exc:
             raise AnalysisError('invalid_graph', str(exc)) from exc
         revision = _digest(obj)
-        _publish(self.graphs / (revision + '.json'), obj)
+        graph_id = obj['graph_id']
+        with _edit_graphs(self.graphs):
+            if base_revision is not None and self.show(base_revision)['graph']['graph_id'] != graph_id:
+                raise AnalysisError('invalid_argument', 'The base revision belongs to another graph')
+            current = self._current_revision(graph_id)
+            if base_revision is not None and current not in (None, base_revision, revision):
+                raise AnalysisError('revision_conflict', 'Open the current revision and review changes before saving',
+                                    {'graph_id': graph_id, 'base_revision': base_revision, 'current_revision': current})
+            _publish(self.graphs / (revision + '.json'), obj)
+            if current != revision:
+                _create(self.graphs / 'current' / _digest(graph_id),
+                        {'graph_id': graph_id, 'revision': revision}, replace=True)
         return {'revision': revision, 'graph': obj}
 
     def show(self, revision):
@@ -490,10 +540,14 @@ class Workspace:
                 raise AnalysisError('invalid_argument', 'Provide both distinct group and value column names')
             return self._group_history(group, value)
         graphs, capsules = [], []
+        current = {}
         for path in sorted(self.graphs.glob('*.json')):
             if _REVISION.fullmatch(path.stem):
                 graph = self.show(path.stem)['graph']
+                if graph['graph_id'] not in current:
+                    current[graph['graph_id']] = self._current_revision(graph['graph_id'])
                 graphs.append({'revision': path.stem, 'graph_id': graph['graph_id'],
+                               'current': current[graph['graph_id']] == path.stem,
                                'name': graph.get('name', graph['graph_id'])})
         for path in sorted(self.capsules.glob('cap_*/plan.json')):
             capsule = path.parent.name

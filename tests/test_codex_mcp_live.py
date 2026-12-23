@@ -262,6 +262,20 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
         graph["nodes"][0]["params"]["column"] = "大区"
         graph["nodes"][1]["params"] = {"group": "大区", "value": "实收"}
         saved = _payload(call("save", graph=json.dumps(graph, ensure_ascii=False)))
+        with httpx.Client(base_url=config["url"].removesuffix("/mcp"), trust_env=False) as web:
+            login = web.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
+            web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
+            concurrent = web.post("/api/execute", json={"command": "analysis.save", "args": {
+                "base_revision": saved["revision"], "graph": json.dumps({**graph, "name": "原始口径"})}})
+            current = concurrent.raise_for_status().json()["result"]["revision"]
+        draft = json.dumps({**graph, "name": "月度实收"})
+        conflict = call("save", base_revision=saved["revision"], graph=draft)
+        assert conflict["isError"]
+        detail = json.loads(conflict["content"][0]["text"])["error"]
+        assert detail["code"] == "revision_conflict" and detail["details"]["current_revision"] == current
+        assert _payload(call("show", revision=current))["graph"]["name"] == "原始口径"
+        assert _payload(call("show", revision=saved["revision"])) == saved
+        assert len(_payload(call("list"))["graphs"]) == 2
         csv = "大区,实收,应收\r\n142,5,8\r\n002,11,14\r\n142,4,5\r\n"
         plan = _payload(call("build", revision=saved["revision"], inputs=json.dumps({"csv": csv})))
         capsule = plan["capsule_id"]
