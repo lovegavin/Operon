@@ -219,3 +219,117 @@ def test_retired_gateway_commands_do_not_control_a_managed_process(tmp_path, mon
         assert _gone(pid)
     finally:
         gateway.stop_gateway(root=state, timeout=5.0)
+
+
+def test_stopping_one_gateway_leaves_the_other_root_of_this_installation_online(tmp_path, monkeypatch):
+    root = tmp_path / "install"
+    tree_fp, _ = _make_tree(root)
+    monkeypatch.setattr(processes, "resolve_tree_identity", lambda code_root=None: (root, tree_fp))
+    first, second = tmp_path / "first", tmp_path / "second"
+    left = gateway.ensure_gateway(root=first, command=COMMAND)["pid"]
+    try:
+        right = gateway.ensure_gateway(root=second, command=COMMAND)["pid"]
+        assert left != right and processes.list_processes(tree_fp=tree_fp, root=root)["alive"] == 2
+        assert gateway.stop_gateway(root=first, timeout=3)["stopped"]
+        assert _gone(left) and processes.probe_process(right)["alive"]
+        assert gateway.status(root=second)["pid"] == right
+        assert _until(lambda: processes.list_processes(tree_fp=tree_fp, root=root)["alive"] == 1)
+    finally:
+        for directory in (first, second):
+            gateway.stop_gateway(root=directory, timeout=3)
+
+
+@pytest.mark.parametrize("changed", ["root", "time", "argv", "pgid", "unknown"])
+def test_stop_requires_the_registered_gateway_identity(tmp_path, monkeypatch, changed):
+    state = tmp_path / "pool"
+    state.mkdir()
+    record = {"pid": 41018, "pgid": 41018, "command": COMMAND, "start_token": "specific-start",
+              "root_fp": gateway.root_fingerprint(state)}
+    probe = {"pid": 41018, "alive": True, "cmdline": COMMAND, "start_token": "specific-start"}
+    if changed == "root":
+        record["root_fp"] = gateway.root_fingerprint(tmp_path / "other")
+    elif changed == "time":
+        record.pop("start_token")
+    elif changed == "argv":
+        probe["cmdline"] = [*COMMAND, "--other"]
+    elif changed == "pgid":
+        record["pgid"] = 41111
+    elif changed == "unknown":
+        probe["alive"] = None
+    path = gateway.state_path(state)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    original = path.read_bytes()
+    monkeypatch.setattr(processes, "probe_process", lambda pid: probe)
+    monkeypatch.setattr(gateway, "_terminate_record", lambda *a, **kw: pytest.fail("unverified gateway"))
+    result = gateway.stop_gateway(root=state)
+    assert result.get("unverified") and not result["stopped"] and path.read_bytes() == original
+
+
+@pytest.mark.parametrize("raw", [b"{", b"null", b"{}", b'{"pid":false}', b'{"pid":"unknown"}'])
+def test_unreadable_registration_is_preserved_across_observation_and_start(tmp_path, monkeypatch, raw):
+    path = gateway.state_path(tmp_path)
+    path.write_bytes(raw)
+    monkeypatch.setattr(processes, "spawn_managed", lambda *a, **kw: pytest.fail("unconfirmed gateway"))
+    status = gateway.status(tmp_path)
+    assert status["state"] == "unverified" and not status["stopped"] and not status["ready"]
+    with pytest.raises(gateway.GatewayError) as info:
+        gateway.ensure_gateway(root=tmp_path, command=COMMAND)
+    assert info.value.code == "gateway_unverified"
+    assert gateway.mark_serving(tmp_path, pid=41018, host="127.0.0.1", port=1234) is None
+    assert path.read_bytes() == raw
+
+
+@pytest.mark.parametrize("change", ["updating", "process", "replacement"])
+def test_stop_rechecks_the_registration_before_any_second_signal(tmp_path, monkeypatch, change):
+    import psutil
+
+    record = {"pid": 41018, "pgid": 41018, "command": COMMAND, "start_token": "first",
+              "last_used_at": 1, "root_fp": gateway.root_fingerprint(tmp_path)}
+    probe = {"alive": True, "cmdline": COMMAND, "start_token": "first"}
+    path = gateway.state_path(tmp_path)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    signals = []
+
+    class Process:
+        def terminate(self):
+            signals.append("terminate")
+
+        def kill(self):
+            pytest.fail("the first registration is no longer authoritative")
+
+        def wait(self, timeout):
+            if change == "process":
+                probe["start_token"] = "second"
+            elif change == "replacement":
+                path.write_text(json.dumps({**record, "pid": 41019, "pgid": 41019}), encoding="utf-8")
+            else:
+                path.write_text(json.dumps({**record, "last_used_at": 3}), encoding="utf-8")
+            raise psutil.TimeoutExpired(timeout)
+
+    monkeypatch.setattr(psutil, "Process", lambda pid: Process())
+    monkeypatch.setattr(processes, "probe_process", lambda pid: probe)
+    result = gateway.stop_gateway(root=tmp_path)
+    assert signals == ["terminate"] and not result["stopped"] and path.exists()
+    if change == "replacement":
+        assert json.loads(path.read_bytes())["pid"] == 41019
+
+
+def test_idling_watchdog_cannot_interrupt_activity_observed_after_its_snapshot(tmp_path, monkeypatch):
+    record = {"pid": 41021, "pgid": 41021, "start_token": "first", "command": COMMAND,
+              "last_used_at": 1, "idle_seconds": 1, "root_fp": gateway.root_fingerprint(tmp_path)}
+    path = gateway.state_path(tmp_path)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    monkeypatch.setattr(processes, "probe_process", lambda pid: {
+        "alive": True, "start_token": "first", "cmdline": COMMAND})
+    monkeypatch.setattr(gateway, "_terminate_record", lambda *a, **kw: pytest.fail("gateway was touched"))
+
+    def read_busy_state():
+        gateway.touch(root=tmp_path)
+        return False
+
+    gateway.bind_busy_check(read_busy_state, root=tmp_path)
+    try:
+        assert not gateway._idle_tick(tmp_path)
+        assert json.loads(path.read_bytes())["last_used_at"] > 1
+    finally:
+        gateway.bind_busy_check(None, root=tmp_path)

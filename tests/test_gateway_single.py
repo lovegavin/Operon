@@ -133,7 +133,8 @@ def test_mark_serving_publishes_one_instance_identity(tmp_path, monkeypatch):
 
 
 def test_registration_discards_obsolete_metadata_and_keeps_process_identity(tmp_path, monkeypatch):
-    _patch_process(monkeypatch, [])
+    monkeypatch.setattr(gateway.processes, "probe_process", lambda pid: {
+        "pid": pid, "alive": True, "start_token": "test-token", "cmdline": ["example"]})
     path = gateway.state_path(tmp_path)
     old = {"schema": 1, "protocol_major": 1, "protocols": {"instruction": 1},
            "capabilities": ["unsupported"], "protocol_version": "unused"}
@@ -152,7 +153,7 @@ def test_registration_discards_obsolete_metadata_and_keeps_process_identity(tmp_
     assert json.loads(path.read_text(encoding="utf-8")) == record
     assert gateway.handshake(tmp_path) == {"root_fp": record["root_fp"], "instance_id": record["instance_id"],
                                            "started_at": "1970-01-01T00:16:40+00:00"}
-    assert gateway.clear_serving(tmp_path, pid=43002)
+    assert gateway.clear_serving(tmp_path, pid=43002, instance_id=record["instance_id"])
     assert not path.exists()
 
 
@@ -165,3 +166,30 @@ def test_non_loopback_bind_is_rejected(tmp_path):
     with pytest.raises(gateway.GatewayError) as caught:
         gateway.validate_bind_host("192.168.1.2")
     assert caught.value.code == "gateway_config_invalid"
+
+
+def test_a_delayed_shutdown_does_not_clear_a_new_instance_reusing_the_pid(tmp_path, monkeypatch):
+    monkeypatch.setattr(gateway, "verify_record", lambda record: {
+        "pid": record["pid"], "alive": True, "verified": True, "reason": "test"})
+    original = gateway.mark_serving(tmp_path, pid=43005, host="127.0.0.1", port=12001)
+    latest = gateway.mark_serving(tmp_path, pid=43005, host="127.0.0.1", port=12002)
+    assert latest["instance_id"] != original["instance_id"]
+    assert not gateway.clear_serving(tmp_path, pid=43005, instance_id=original["instance_id"])
+    assert json.loads(gateway.state_path(tmp_path).read_bytes()) == latest
+    assert gateway.clear_serving(tmp_path, pid=43005, instance_id=latest["instance_id"])
+
+
+def test_refused_listener_registration_never_serves_or_clears_existing_state(tmp_path, monkeypatch):
+    from operon import gateway_serve
+    import uvicorn
+
+    path = gateway.state_path(tmp_path)
+    path.write_bytes(b'{"pid":123,"state":"ready"}')
+    original = path.read_bytes()
+    monkeypatch.setattr(gateway, "mark_serving", lambda *a, **kw: None)
+    monkeypatch.setattr(gateway, "clear_serving", lambda *a, **kw: pytest.fail("no registration"))
+    monkeypatch.setattr(uvicorn.Server, "run", lambda *a, **kw: pytest.fail("unregistered server"))
+    monkeypatch.setattr(gateway_serve.signal, "signal", lambda *a: None)
+    with pytest.raises(gateway.GatewayError) as error:
+        gateway_serve.serve(root=tmp_path)
+    assert error.value.code == "gateway_unverified" and path.read_bytes() == original

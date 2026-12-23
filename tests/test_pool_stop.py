@@ -189,22 +189,37 @@ def test_unknown_identity_does_not_authorize_cleanup(pool, owner):
     assert path.read_bytes() == content
 
 
-@pytest.mark.parametrize('different', ['time', 'host', 'application', 'root', 'admission', 'launcher', 'after-wait'])
+@pytest.mark.parametrize('different', [
+    'time', 'host', 'application', 'root', 'admission', 'launcher', 'after-wait',
+    'installer', 'implementation', 'python', 'changed-announcement',
+])
 def test_force_never_signals_an_unrelated_process(monkeypatch, tmp_path, different):
     import psutil
     import socket
+    import sys
 
     signals = []
     root = pool_root(tmp_path)
     admission = tmp_path / 'admission'
     record = instance(root)
+    code = Path(managed_pool.__file__).resolve().parents[1]
+    if different != 'implementation':
+        record['implementation'] = managed_pool.implementation(str(code))
     owner = record['owner']
     owner['host'] = 'other-host' if different == 'host' else socket.gethostname()
     path = root / 'instance.json'
     path.write_text(json.dumps(record), encoding='utf-8')
-    args = ['python', '-m', 'operon.managed_pool', '--root', str(root),
-            '--admission', str(admission), '--code-root', str(tmp_path / 'code')]
-    if different == 'application':
+    args = [sys.executable, '-m', 'operon.managed_pool', '--root', str(root),
+            '--admission', str(admission), '--code-root', str(code)]
+    if different == 'installer':
+        args[8] = str(tmp_path / 'other-installation')
+    elif different == 'implementation':
+        assert record['implementation'] != managed_pool.implementation(str(code))
+    elif different == 'python':
+        args[0] = str(tmp_path / 'other-python')
+    elif different == 'changed-announcement':
+        path.write_text(json.dumps({**record, 'managed': False}), encoding='utf-8')
+    elif different == 'application':
         args[2] = 'other'
     elif different == 'root':
         args[4] = str(tmp_path / 'other-pool')
@@ -277,3 +292,31 @@ def test_unverified_admission_owner_cannot_be_reported_stopped(pool, tmp_path, o
     with pytest.raises(managed_pool.PoolClientError) as failure:
         managed_pool.stop_pool(force=True)
     assert failure.value.code == 'pool_busy' and path.read_bytes() == original
+
+
+@pytest.mark.parametrize('filename,raw', [
+    ('resources.json', b'[]'), ('resources.json', b'null'), ('resources.json', b'false'),
+    ('instance.json', b'null'), ('gateway.json', b'{'), ('gateway.json', b'null'),
+    ('gateway.json', b'{}'), ('gateway.json', b'{"pid":0}'),
+])
+def test_incomplete_records_are_never_evidence_of_a_confirmed_stop(pool, tmp_path, filename, raw):
+    path = (tmp_path / 'admission' if filename == 'resources.json' else pool) / filename
+    path.write_bytes(raw)
+    with pytest.raises(managed_pool.PoolClientError) as failure:
+        managed_pool.stop_pool(force=True)
+    assert failure.value.code == 'pool_busy'
+    assert path.read_bytes() == raw
+
+
+def test_local_cli_stop_uses_the_same_confirmed_retirement(monkeypatch):
+    from types import SimpleNamespace
+    from operon import cli, gateway
+
+    monkeypatch.delenv('OPERON_POOL_ADDRESS', raising=False)
+    monkeypatch.delenv('OPERON_POOL_TOKEN', raising=False)
+    monkeypatch.setattr(managed_pool, 'inspect_pool', lambda **kw: {'stale': True, 'running': True})
+    monkeypatch.setattr(gateway, 'stop_gateway', lambda **kw: pytest.fail('unconfirmed pool shutdown'))
+    expected = {'running': False, 'stopped': True, 'forced': False}
+    monkeypatch.setattr(managed_pool, 'stop_pool', lambda: expected)
+    args = SimpleNamespace(action='stop', address=None, token=None, gateway_action=None)
+    assert cli.execute_pool(args) == expected

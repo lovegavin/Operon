@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import shlex
-import signal
 import subprocess
 import sys
 import threading
@@ -151,6 +150,8 @@ def state_path(root=None, settings=None):
 
 def _read_state(directory):
     path = Path(directory) / STATE_NAME
+    if path.is_symlink():
+        return {}
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -180,44 +181,39 @@ def _cmdline_matches(command, cmdline):
     norm = (lambda item: str(item).replace("\\", "/").lower()) if os.name == "nt" else str
     recorded = [norm(item) for item in command]
     observed = [norm(item) for item in cmdline]
-    return observed == recorded or observed[:len(recorded)] == recorded
+    return observed == recorded
 
 
 def verify_record(record):
     """Decide whether a registered PID is still the process we started."""
-    try:
-        pid = int(record.get("pid") or 0)
-    except (TypeError, ValueError):
-        pid = 0
-    result = {"pid": pid, "alive": False, "verified": False, "reason": "no_pid",
+    pid = record.get("pid")
+    result = {"pid": pid, "alive": None, "verified": False, "reason": "no_pid",
               "cmdline": None, "start_token": ""}
-    if pid <= 0:
+    if type(pid) is not int or not 0 < pid <= 2**31 - 1:
         return result
     probe = processes.probe_process(pid)
     result.update(probe)
-    if not probe.get("alive"):
-        result["reason"] = "dead"
+    if probe.get("alive") is not True:
+        result["reason"] = "dead" if probe.get("alive") is False else "unverified"
         return result
-    token = probe.get("start_token") or ""
-    recorded_token = record.get("start_token") or ""
-    if recorded_token and token:
-        if str(token) != str(recorded_token):
-            result["reason"] = "pid_reused"
-            return result
-        command = list(record.get("command") or [])
-        if command and probe.get("cmdline") and not _cmdline_matches(command, probe["cmdline"]):
-            result["reason"] = "command_mismatch"
-            return result
-        result["verified"] = True
-        result["reason"] = "start_token"
+    recorded = record.get("start_token")
+    if not recorded or recorded != probe.get("start_token"):
+        result["reason"] = "pid_reused" if recorded and probe.get("start_token") else "unverified"
         return result
-    command = list(record.get("command") or [])
-    if command and probe.get("cmdline") and _cmdline_matches(command, probe["cmdline"]):
-        result["verified"] = True
-        result["reason"] = "cmdline"
+    command = record.get("command")
+    if not isinstance(command, list) or not _cmdline_matches(command, probe.get("cmdline")):
+        result["reason"] = "command_mismatch"
         return result
-    result["reason"] = "unverified"
+    result.update(verified=True, reason="start_token")
     return result
+
+
+def _check_registration(directory, record):
+    check = verify_record(record)
+    if (record.get("root_fp") != root_fingerprint(directory)
+            or record.get("pgid") != record.get("pid")):
+        return {**check, "verified": False, "reason": "registration_mismatch"}
+    return check
 
 
 def _iso(timestamp):
@@ -246,7 +242,7 @@ def _status_fields(directory, record, *, idle_seconds):
     now = time.time()
     last_used = record.get("last_used_at")
     started = record.get("started_at")
-    check = verify_record(record) if record else {"alive": False, "verified": False, "reason": "dead"}
+    check = _check_registration(directory, record) if record else {"alive": False, "verified": False, "reason": "dead"}
     running = bool(record) and bool(check["alive"]) and bool(check["verified"])
     ready = (running and record.get("state") == "ready" and bool(record.get("instance_id"))
              and bool(record.get("bind_host")) and bool(record.get("port")))
@@ -280,11 +276,11 @@ def _status_fields(directory, record, *, idle_seconds):
         "state_file": str(Path(directory) / STATE_NAME),
         "validated_by": check.get("reason") if running else None,
     }
-    if record and check["alive"] and not check["verified"]:
-        document.update({"unverified": True, "alive_pid": record.get("pid"),
+    if record and check["alive"] is not False and not check["verified"]:
+        document.update({"state": "unverified", "stopped": False, "unverified": True, "alive_pid": record.get("pid"),
                          "reason": check.get("reason"),
                          "message": "The registered PID is alive but cannot be proven to be this gateway"})
-    elif record and not check["alive"]:
+    elif record and check["alive"] is False:
         document["stale"] = True
     return document
 
@@ -296,90 +292,49 @@ def status(root=None, settings=None, *, command=None, idle_seconds=None):
     record = _read_state(directory)
     if record:
         check = verify_record(record)
-        if not check["alive"]:
+        if check["alive"] is False:
             with FileLock(directory / LOCK_NAME, timeout=2):
                 current = _read_state(directory)
-                if current and not verify_record(current)["alive"]:
+                if current == record and verify_record(current)["alive"] is False:
                     _clear_state(directory)
-            record = {}
+                record = _read_state(directory)
     if record and idle_seconds is None:
         try:
             idle = float(record.get("idle_seconds") or idle)
         except (TypeError, ValueError):
             pass
     document = _status_fields(directory, record, idle_seconds=idle)
+    if not record and (state_path(directory).exists() or state_path(directory).is_symlink()):
+        document.update(state="unverified", stopped=False, unverified=True, reason="unreadable")
     document["configured"] = True
     return document
 
 
-def _sleep_until_dead(pid, timeout):
-    deadline = time.monotonic() + max(0.0, float(timeout))
-    while time.monotonic() < deadline:
-        if not processes.probe_process(pid).get("alive"):
-            return True
-        time.sleep(0.05)
-    return not processes.probe_process(pid).get("alive")
+def _terminate_record(directory, record, timeout):
+    """Signal one confirmed gateway and recheck identity before escalating."""
+    import psutil
 
-
-def _signal_group(pid, pgid, sig):
-    if os.name == "nt":
+    pid = record["pid"]
+    if pid == os.getpid():
         return False
     try:
-        os.killpg(int(pgid), sig)
-        return True
-    except ProcessLookupError:
-        return True
-    except OSError:
-        try:
-            os.kill(int(pid), sig)
-            return True
-        except OSError:
-            return False
-
-
-def _terminate_record(record, timeout):
-    pid = int(record.get("pid") or 0)
-    pgid = int(record.get("pgid") or pid)
-    if pid <= 0:
-        return True
-    if os.name != "nt":
-        _signal_group(pid, pgid, signal.SIGTERM)
-        if _sleep_until_dead(pid, timeout):
-            return True
-        _signal_group(pid, pgid, getattr(signal, "SIGKILL", signal.SIGTERM))
-        return _sleep_until_dead(pid, timeout)
-    try:
-        import psutil
-    except ImportError:
-        return not processes.probe_process(pid).get("alive")
-    try:
         process = psutil.Process(pid)
-        children = process.children(recursive=True)
-        for child in children:
+        for send in (process.terminate, process.kill):
+            with FileLock(directory / LOCK_NAME, timeout=10):
+                if _read_state(directory) != record or not _check_registration(directory, record)["verified"]:
+                    return False
+                send()
+            # The gateway can take its own lock to unregister on a normal exit.
             try:
-                child.terminate()
-            except psutil.Error:
-                pass
-        try:
-            process.terminate()
-        except psutil.Error:
-            pass
-        try:
-            process.wait(timeout=timeout)
-        except psutil.TimeoutExpired:
-            for child in children:
-                try:
-                    child.kill()
-                except psutil.Error:
-                    pass
-            try:
-                process.kill()
                 process.wait(timeout=timeout)
-            except psutil.Error:
+                return True
+            except psutil.TimeoutExpired:
                 pass
-    except psutil.Error:
-        pass
-    return not processes.probe_process(pid).get("alive")
+    except psutil.NoSuchProcess:
+        return True
+    except (psutil.Error, OSError, ValueError):
+        return False
+    return False
 
 
 def _supervisor_alive(record):
@@ -446,8 +401,10 @@ def ensure_gateway(*, root=None, settings=None, command=None, idle_seconds=None,
     directory.mkdir(parents=True, exist_ok=True)
     with FileLock(directory / LOCK_NAME, timeout=10):
         record = _read_state(directory)
+        if not record and (state_path(directory).exists() or state_path(directory).is_symlink()):
+            raise GatewayError("The gateway record cannot be read", code="gateway_unverified")
         if record:
-            check = verify_record(record)
+            check = _check_registration(directory, record)
             if check["alive"] and check["verified"]:
                 record["last_used_at"] = time.time()
                 record["idle_seconds"] = idle
@@ -459,7 +416,7 @@ def ensure_gateway(*, root=None, settings=None, command=None, idle_seconds=None,
                 document["configured"] = True
                 document["started"] = False
                 return document
-            if check["alive"] and not check["verified"]:
+            if check["alive"] is not False and not check["verified"]:
                 raise GatewayError(
                     "A live process is registered as this gateway but its identity cannot be verified",
                     code="gateway_unverified",
@@ -568,7 +525,7 @@ def handshake(root=None, settings=None):
 
     directory = Path(pool_root(root, settings))
     record = _read_state(directory)
-    running = bool(record) and verify_record(record)["verified"]
+    running = bool(record) and _check_registration(directory, record)["verified"]
     return {
         "root_fp": root_fingerprint(directory),
         "instance_id": (record.get("instance_id") or None) if running else None,
@@ -584,13 +541,19 @@ def mark_serving(directory, *, pid, host, port, command=None):
     host = validate_bind_host(host)
     with FileLock(directory / LOCK_NAME, timeout=10):
         record = _read_state(directory)
-        if record and int(record.get("pid") or 0) not in (0, int(pid)):
+        if record:
+            if (record.get("pid") != pid or not verify_record(record)["verified"]
+                    or record.get("root_fp", root_fingerprint(directory)) != root_fingerprint(directory)):
+                return None
+        elif state_path(directory).exists() or state_path(directory).is_symlink():
             return None
         now = time.time()
         if not record:
             record = {"pid": int(pid), "pgid": int(pid),
                       "started_at": now, "last_used_at": now,
                       "command": list(command or gateway_command())}
+            if pid == os.getpid():
+                record["start_token"] = processes.probe_process(pid).get("start_token") or ""
         record.update({
             "pid": int(pid),
             "pgid": int(record.get("pgid") or pid),
@@ -607,15 +570,16 @@ def mark_serving(directory, *, pid, host, port, command=None):
         return record
 
 
-def clear_serving(directory, *, pid):
-    """Drop this process's record on a clean exit; leave another PID alone."""
+def clear_serving(directory, *, pid, instance_id):
+    """Drop only this listener's registration on a clean exit."""
 
     directory = Path(directory)
     with FileLock(directory / LOCK_NAME, timeout=10):
         record = _read_state(directory)
-        if record and int(record.get("pid") or 0) == int(pid):
+        if (instance_id and record.get("pid") == pid and record.get("instance_id") == instance_id
+                and record.get("root_fp") == root_fingerprint(directory)):
             _clear_state(directory)
-            return True
+            return not state_path(directory).exists()
     return False
 
 
@@ -625,7 +589,7 @@ def touch(root=None, settings=None):
     record = _read_state(directory)
     if not record:
         return None
-    if not verify_record(record)["verified"]:
+    if not _check_registration(directory, record)["verified"]:
         return None
     now = time.time()
     previous = float(record.get("last_used_at") or 0)
@@ -633,48 +597,44 @@ def touch(root=None, settings=None):
         return record
     with FileLock(directory / LOCK_NAME, timeout=2):
         current = _read_state(directory)
-        if current:
+        if current == record:
             current["last_used_at"] = now
             _write_state(directory, current)
     return record
 
 
-def stop_gateway(root=None, settings=None, *, timeout=5.0, reason="manual", quiet=False):
-    """Terminate the gateway and clear its state; unverified PIDs are reported."""
+def stop_gateway(root=None, settings=None, *, timeout=5.0, reason="manual", quiet=False, _expected=None):
+    """Stop only the registered gateway for this directory."""
     directory = Path(pool_root(root, settings))
+    path = state_path(directory)
     with FileLock(directory / LOCK_NAME, timeout=10):
         record = _read_state(directory)
-        if not record:
-            return {"running": False, "stopped": True, "pid": None, "reason": reason}
-        check = verify_record(record)
         pid = record.get("pid")
-        if not check["alive"]:
+        if not record and not path.exists() and not path.is_symlink():
+            return {"running": False, "stopped": True, "pid": None, "reason": reason}
+        unavailable = {"running": None, "stopped": False, "pid": pid, "unverified": True}
+        if not record or path.is_symlink() or (_expected is not None and record != _expected):
+            return {**unavailable, "verify_reason": "invalid_or_changed"}
+        check = _check_registration(directory, record)
+        stale = check["alive"] is False
+        if not stale and not check["verified"]:
+            return {**unavailable, "running": check["alive"], "verify_reason": check["reason"]}
+    if not stale and not _terminate_record(directory, record, timeout):
+        return {**unavailable, "running": verify_record(record)["alive"], "verify_reason": "exit_unconfirmed"}
+    with FileLock(directory / LOCK_NAME, timeout=10):
+        current = _read_state(directory)
+        if (current and current != record) or verify_record(record)["alive"] is not False:
+            return {**unavailable, "verify_reason": "invalid_or_changed"}
+        if current:
             _clear_state(directory)
-            return {"running": False, "stopped": True, "pid": pid, "stale": True,
-                    "reason": reason}
-        if not check["verified"]:
-            return {"running": True, "stopped": False, "pid": pid, "unverified": True,
-                    "verify_reason": check.get("reason"),
-                    "message": "Not killing a PID that cannot be proven to belong to this tree"}
-        terminated = _terminate_record(record, timeout)
-        remaining = verify_record(record)
-        if remaining["alive"] or not terminated:
-            return {"running": True, "stopped": False, "pid": pid, "unverified": False,
-                    "message": "The gateway did not exit before the timeout"}
-        _clear_state(directory)
-    if record.get("tree_fp") and record.get("tree_root"):
-        try:
-            processes.terminate_tree(record["tree_fp"], root=record["tree_root"],
-                                     kinds={"gateway"}, timeout=min(float(timeout), 2.0),
-                                     reason=reason)
-        except Exception:
-            pass
-    with _WATCHDOG_LOCK:
-        event = _WATCHDOGS.pop(str(directory), None)
-    if event is not None:
-        event.set()
-    return {"running": False, "stopped": True, "pid": pid, "terminated": terminated,
-            "reason": reason}
+        if path.exists() or path.is_symlink():
+            return {**unavailable, "verify_reason": "cleanup_unconfirmed"}
+        with _WATCHDOG_LOCK:
+            event = _WATCHDOGS.pop(str(directory), None)
+        if event is not None:
+            event.set()
+    return {"running": False, "stopped": True, "pid": pid, "terminated": not stale,
+            "stale": stale, "reason": reason}
 
 
 def bind_busy_check(callback, root=None, settings=None):
@@ -707,9 +667,12 @@ def _idle_tick(directory):
     record = _read_state(directory)
     if not record:
         return True
-    check = verify_record(record)
-    if not check["alive"]:
-        _clear_state(directory)
+    check = _check_registration(directory, record)
+    if check["alive"] is False:
+        with FileLock(directory / LOCK_NAME, timeout=2):
+            if _read_state(directory) != record:
+                return False
+            _clear_state(directory)
         return True
     if not check["verified"]:
         return True
@@ -727,8 +690,8 @@ def _idle_tick(directory):
                 return False
         except Exception:
             pass
-    stop_gateway(root=directory, timeout=2.0, reason="idle", quiet=True)
-    return True
+    result = stop_gateway(root=directory, timeout=2.0, reason="idle", quiet=True, _expected=record)
+    return result["stopped"]
 
 
 def _watchdog_loop(directory, stop_event):

@@ -122,12 +122,8 @@ def execute_pool(args):
     address = args.address or os.environ.get('OPERON_POOL_ADDRESS')
     token = args.token or os.environ.get('OPERON_POOL_TOKEN')
     if not address and not token and args.action in ('status', 'stop'):
-        from .managed_pool import inspect_pool
-        result = inspect_pool(stop=args.action == 'stop')
-        if args.action == 'stop':
-            from . import gateway
-            result['gateway'] = gateway.stop_gateway(timeout=3, reason='pool_stop')
-        return result
+        from .managed_pool import inspect_pool, stop_pool
+        return stop_pool() if args.action == 'stop' else inspect_pool()
     if not address or not token:
         raise ValueError('pool client commands require --address/OPERON_POOL_ADDRESS and --token/OPERON_POOL_TOKEN')
     host, port = address.rsplit(':', 1)

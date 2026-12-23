@@ -66,8 +66,29 @@ def _identified(owner):
             and type(created) in (int, float) and 0 < created < math.inf)
 
 
+def _announcement(root):
+    missing = object()
+    record = _read(root / 'instance.json', missing)
+    if record is missing:
+        return None
+    if not isinstance(record, dict) or not _identified(record.get('owner')):
+        raise PoolClientError('The shared pool owner cannot be verified', code='pool_busy')
+    return record
+
+
 def _admission_state_path(admission):
     return Path(admission) / 'resources.json'
+
+
+def _admission_state(path):
+    state = _read(path, {})
+    if not isinstance(state, dict):
+        raise PoolClientError('The admission record cannot be verified', code='pool_busy')
+    coordinator = state.get('coordinator')
+    if coordinator is not None and (
+            not isinstance(coordinator, dict) or not _identified(coordinator.get('owner'))):
+        raise PoolClientError('The admission owner cannot be verified', code='pool_busy')
+    return state
 
 
 def _coordinator_owner(admission):
@@ -77,26 +98,17 @@ def _coordinator_owner(admission):
     record while an older build's process keeps the admission domain.  Reading
     the ledger is the only reliable answer to "is something still there".
     """
-    state = _read(_admission_state_path(admission), {}) or {}
-    coordinator = state.get('coordinator') if isinstance(state, dict) else state
-    if coordinator is None:
-        return None
-    owner = coordinator.get('owner') if isinstance(coordinator, dict) else None
-    if not _identified(owner):
-        raise PoolClientError('The admission owner cannot be verified', code='pool_busy')
-    return dict(owner) if _alive({'owner': owner}) else None
+    coordinator = _admission_state(_admission_state_path(admission)).get('coordinator')
+    return dict(coordinator['owner']) if _alive(coordinator) else None
 
 
 def _release_dead_coordinator(admission):
     path = _admission_state_path(admission)
     directory = Path(admission)
     with FileLock(directory / 'resources.lock', timeout=10):
-        state = _read(path, None)
-        if not state:
-            return False
-        coordinator = state.get('coordinator') or {}
-        owner = coordinator.get('owner') or {}
-        if coordinator and _identified(owner) and not _alive({'owner': owner}):
+        state = _admission_state(path)
+        coordinator = state.get('coordinator')
+        if coordinator and not _alive(coordinator):
             state['coordinator'] = None
             atomic_json(path, state)
             return True
@@ -414,9 +426,7 @@ def serve(root, admission, code_root):
 def inspect_pool(*, stop=False, settings=None):
     """CLI observation never starts a daemon just to display its status."""
     admission, root = locations(settings)
-    record = _read(root / 'instance.json')
-    if record is not None and (not isinstance(record, dict) or not _identified(record.get('owner'))):
-        raise PoolClientError('The shared pool owner cannot be verified', code='pool_busy')
+    record = _announcement(root)
     if not _alive(record):
         stale = _coordinator_owner(admission)
         if stale is not None:
@@ -438,12 +448,11 @@ def inspect_pool(*, stop=False, settings=None):
 
 
 def _same_instance(root, record):
-    current = _read(root / 'instance.json')
+    current = _announcement(root)
     if current is None or record is None:
         return current is record
-    return (isinstance(current, dict) and current.get('owner') == record.get('owner')
-            and current.get('address') == record.get('address')
-            and current.get('implementation') == record.get('implementation'))
+    # The service publishes this one change when acknowledging retirement.
+    return current == record or current == {**record, 'closing': True}
 
 
 def _terminate(record, root, admission):
@@ -451,8 +460,10 @@ def _terminate(record, root, admission):
     import psutil
 
     owner = record.get('owner') or {}
+    code_root = Path(__file__).resolve().parents[1]
     if (not _identified(owner) or record.get('managed') is not True or not owner.get('service_id')
-            or owner.get('host') != socket.gethostname() or owner['pid'] == os.getpid()):
+            or owner.get('host') != socket.gethostname() or owner['pid'] == os.getpid()
+            or record.get('implementation') != implementation(str(code_root))):
         return False
 
     def matches(process):
@@ -463,8 +474,11 @@ def _terminate(record, root, admission):
         # incidentally mentions the module is the owner of this pool.
         return (len(args) == 9 and args[1:4] == ['-m', 'operon.managed_pool', '--root']
                 and args[5] == '--admission' and args[7] == '--code-root'
+                and all(Path(args[i]).is_absolute() for i in (0, 4, 6, 8))
+                and Path(args[0]).resolve() == Path(sys.executable).resolve()
                 and Path(args[4]).resolve() == root.resolve()
-                and Path(args[6]).resolve() == admission.resolve())
+                and Path(args[6]).resolve() == admission.resolve()
+                and Path(args[8]).resolve() == code_root)
 
     try:
         process = psutil.Process(owner['pid'])
@@ -489,8 +503,6 @@ def _stop_gateway_quiet(root):
     """Leave an unverified gateway and its discovery evidence intact."""
     try:
         from . import gateway
-        if not gateway.state_path(root=root).exists():
-            return {'stopped': True, 'running': False}
         return gateway.stop_gateway(root=root, timeout=3, reason='pool_stop', quiet=True)
     except Exception as exc:
         return {'stopped': False, 'error': f'{type(exc).__name__}: {exc}'}
@@ -515,9 +527,7 @@ def stop_pool(*, force=False, settings=None):
 
 
 def _stop_instance(admission, root, *, force):
-    record = _read(root / 'instance.json')
-    if record is not None and (not isinstance(record, dict) or not _identified(record.get('owner'))):
-        raise PoolClientError('The shared pool owner cannot be verified', code='pool_busy')
+    record = _announcement(root)
     coordinator = _coordinator_owner(admission)
     if coordinator and coordinator != (record or {}).get('owner'):
         raise PoolClientError('A separate coordinator still owns this admission domain', code='pool_busy')

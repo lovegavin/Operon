@@ -45,9 +45,11 @@ def serve(*, root=None, settings=None, host=None, port=None):
     sock, bound_port = _listen(host, port)
     from .gateway_app import create_gateway_app
 
-    app = create_gateway_app(root=directory, settings=settings)
+    registration = None
     try:
         import uvicorn
+
+        app = create_gateway_app(root=directory, settings=settings)
 
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False,
                                                lifespan="off"))
@@ -61,14 +63,16 @@ def serve(*, root=None, settings=None, host=None, port=None):
         if os.name != "nt":
             signal.signal(signal.SIGTERM, _request_shutdown)
             signal.signal(signal.SIGINT, _request_shutdown)
-        gateway.mark_serving(directory, pid=os.getpid(), host=host, port=bound_port)
+        registration = gateway.mark_serving(directory, pid=os.getpid(), host=host, port=bound_port)
+        if registration is None:
+            raise gateway.GatewayError("Cannot confirm ownership of this gateway", code="gateway_unverified")
         server.run(sockets=[sock])
     finally:
-        gateway.clear_serving(directory, pid=os.getpid())
         try:
+            if registration:
+                gateway.clear_serving(directory, pid=os.getpid(), instance_id=registration["instance_id"])
+        finally:
             sock.close()
-        except OSError:
-            pass
     return 0
 
 
