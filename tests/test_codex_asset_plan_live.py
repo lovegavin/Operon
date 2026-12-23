@@ -155,3 +155,97 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
         "receipt": task["receipt_id"], "seconds": round(time.monotonic() - started, 2),
         "files": {k: f["sha256"] for k, f in bundle["files"].items()},
     }))
+
+
+@native_client
+@pytest.mark.parametrize("gateway", [("asset.resolve,analysis.assets", False)], indirect=True)
+def test_codex_administrator_verifies_hardlinks_and_requires_fresh_approval(gateway, tmp_path, record_property):
+    from operon.accounts import Accounts, DEPLOY_ASSETS
+    from test_codex_queue_live import _select
+
+    reader, owner, cli, reader_key = gateway
+    data = tmp_path / "data"
+    operators = ["chart.bar", "report.summary", "table.group", "table.m49_region"]
+    with _codex(reader, tmp_path / "普通用户", family="asset") as (tools, call):
+        assert set(tools) == {"asset__resolve", "analysis__assets"}
+        plan = _detail(call("resolve", library="tables", operators=",".join(operators), save=True),
+                       tmp_path)["plan"]
+        assert sorted(plan["operators"]) == operators
+    entry, = plan["entries"]
+    password = "Supply-Test-12345"
+    Accounts(data, tmp_path / "secrets").create("supplier", "admin", password=password)
+    config, key = _select(cli, owner, DEPLOY_ASSETS, account="supplier")
+    source = data / "workspaces/supplier" / entry["sources"][0]["path"]
+    target = data / entry["placement"]
+    source.parent.mkdir(parents=True, exist_ok=True)
+    contents = (Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes()
+    source.write_bytes(contents)
+    metadata = source.stat().st_mode, source.stat().st_mtime_ns
+    index = data / "assets/store.json"
+    with httpx.Client(base_url=owner.base_url, trust_env=False, timeout=10) as admin:
+        login = admin.post("/api/auth/login", json={"account": "supplier", "password": password})
+        admin.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
+        visible, = admin.get("/api/asset-plans").raise_for_status().json()["plans"]
+        assert visible["owner"] == "alice" and visible["plan_id"] == plan["plan_id"]
+        material = admin.post("/api/plans", json={"document": plan}).raise_for_status().json()
+        assert material["account"] == "supplier"
+        path = material["path"]
+
+        def issue():
+            response = admin.post("/api/elevated", json={"purpose": DEPLOY_ASSETS, "password": password})
+            return response.raise_for_status().json()["ticket"]
+
+        with _codex(config, tmp_path / "独立批准", family="library_installer") as (tools, call):
+            assert set(tools) == {"library_installer__deploy_assets"}
+            assert "ticket" in tools["library_installer__deploy_assets"]["inputSchema"]["required"]
+
+            def deploy(ticket, *, error=None, **options):
+                reply = call("deploy_assets", plan=path, ticket=ticket, **options)
+                if ticket in json.dumps(reply):
+                    pytest.fail("deployment returned the single-use approval", pytrace=False)
+                if error:
+                    assert reply["isError"] and error in reply["content"][0]["text"]
+                    return
+                result = _payload(reply)
+                assert result["plan_id"] == plan["plan_id"] and result["network_downloads"] == 0
+                return result
+
+            dry = deploy(issue(), **{"dry-run": True})
+            assert dry["dry_run"] and not dry["installed"] and dry["entries"][0]["sha256"] == entry["sha256"]
+            deploy(issue(), error="asset_over_budget", **{"budget-bytes": len(contents) - 1})
+            assert not target.exists() and not index.exists()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(contents)
+            assert not target.samefile(source)
+            failed = issue()
+            deploy(failed, error="asset_link_mismatch")
+            assert not index.exists() and target.read_bytes() == contents
+            target.unlink()
+            deploy(failed, error="ticket_consumed")
+            assert not target.exists() and not index.exists()
+            approved = issue()
+            done = deploy(approved, **{"budget-bytes": len(contents)})
+            assert done["bytes_installed"] == len(contents) and not done["skipped"]
+            assert target.samefile(source) and not target.is_symlink()
+            assert done["installed"][0]["mode"] == "hardlink"
+            before = index.read_bytes(), index.stat().st_mtime_ns
+            deploy(approved, error="ticket_consumed")
+            repeat = deploy(issue(), **{"budget-bytes": 0})
+            assert not repeat["installed"] and repeat["bytes_skipped"] == len(contents)
+            assert (index.read_bytes(), index.stat().st_mtime_ns) == before
+            assert (source.stat().st_mode, source.stat().st_mtime_ns) == metadata
+            assert target.read_bytes() == source.read_bytes() == contents
+        admin.post("/api/auth/logout", json={}).raise_for_status()
+    cli("mcp-token", "revoke", key)
+    assert owner.post("/mcp", headers=config["headers"], json={}).status_code == 401
+    owner.post("/api/mcp-service", json={"key_id": reader_key}).raise_for_status()
+    with _codex(reader, tmp_path / "原用户复查") as (_, call):
+        row, = _payload(call("assets"))["files"]
+        assert row["verified"] and row["selector"]["sha256"] == entry["sha256"]
+        assert str(data) not in str(row)
+    cli("mcp-token", "revoke", reader_key)
+    record_property("administrator", json.dumps({
+        "plan": plan["plan_id"], "operators": operators, "sha256": entry["sha256"],
+        "installed": done["bytes_installed"], "skipped": repeat["bytes_skipped"],
+        "samefile": target.samefile(source), "source_preserved": True, "spent_tickets_rejected": 2,
+    }))

@@ -406,3 +406,97 @@ def test_library_rejects_links_and_windows_reparse_points(tmp_path, monkeypatch,
     with pytest.raises(blob_store.BlobStoreError) as exc:
         blob_store.list_assets(tmp_path)
     assert exc.value.code == "asset_store_invalid"
+
+
+@pytest.mark.parametrize("point", ["second_link", "index"])
+def test_all_files_share_one_publication_and_disk_errors_leave_no_partial_registration(
+        sample, monkeypatch, point):
+    import errno
+    import os
+
+    ws, capsule, requirements, source = sample
+    data = ws.data
+    extra = source.with_name("city.csv")
+    extra.write_bytes(b"store,city\nA,West\n")
+    digest = hashlib.sha256(extra.read_bytes()).hexdigest()
+    requirements["requirements"].append({
+        "id": "regions", "kind": "file", "mount": "regions.csv", "required": True,
+        "selector": {"sha256": digest},
+    })
+    plan = local_files.link_plan(data, "alice", requirements, {_SHA: _FILENAME, digest: "素材/city.csv"})
+    original = source.with_name("unrelated.csv")
+    original.write_bytes(b"keep\n")
+    prior = blob_store.add_asset(data, str(original))
+    store = data / "assets/store.json"
+    blobs = data / "assets/blobs"
+    before = store.stat().st_mtime_ns, store.read_bytes()
+    contents = {p: (p.read_bytes(), p.stat().st_mode, p.stat().st_nlink) for p in (source, extra, original)}
+    link = os.link
+    writes = []
+    publish = blob_store._write_atomic
+
+    def interrupted(src, target):
+        if Path(target).name == digest:
+            raise OSError(errno.ENOSPC, "test volume is full")
+        return link(src, target)
+
+    def index(path, doc):
+        writes.append(len(doc["assets"]))
+        if point == "index":
+            raise OSError(errno.ENOSPC, "test volume is full")
+        publish(path, doc)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(blob_store, "_write_atomic", index)
+        if point == "second_link":
+            patch.setattr(os, "link", interrupted)
+        with pytest.raises(AssetError) as rejected:
+            local_files.link(data, "alice", requirements, plan)
+    assert rejected.value.code == "asset_disk_full"
+    assert writes == ([] if point == "second_link" else [3])
+    assert (store.stat().st_mtime_ns, store.read_bytes()) == before
+    assert {p.name for p in blobs.iterdir()} == {prior["sha256"]}
+    assert not list(store.parent.glob(".store.*"))
+    for path, expected in contents.items():
+        assert (path.read_bytes(), path.stat().st_mode, path.stat().st_nlink) == expected
+
+    assert len(local_files.link(data, "alice", requirements, plan)) == 2
+    assert (blobs / _SHA).samefile(source) and (blobs / digest).samefile(extra)
+    assert len(blob_store.list_assets(data)) == 3
+    assert ws.run(capsule)["result"] == _EXPECTED
+
+
+def test_hardlink_across_real_volumes_cannot_fall_back_to_copy(tmp_path, record_property):
+    import os
+    import tempfile
+
+    peer = os.environ.get("OPERON_TEST_SECOND_VOLUME")
+    if not peer:
+        pytest.skip("a second writable test volume is required")
+    with tempfile.TemporaryDirectory(dir=peer, prefix="operon-volume-") as directory:
+        source = Path(directory) / "目录.csv"
+        source.write_bytes(_LABELS)
+        assert source.stat().st_dev != tmp_path.stat().st_dev
+        before = source.stat().st_mode, source.stat().st_nlink, source.read_bytes()
+        with pytest.raises(blob_store.BlobStoreError) as preview:
+            blob_store.link_assets(tmp_path, [{"path": source, "media_type": "text/csv",
+                                               "sha256": _SHA, "size": len(_LABELS)}], dry_run=True)
+        assert preview.value.code == "asset_link_unavailable"
+        assert not (tmp_path / "assets").exists()
+        with pytest.raises(blob_store.BlobStoreError) as rejected:
+            blob_store.link_asset(tmp_path, source, "text/csv", _SHA, len(_LABELS))
+        assert isinstance(rejected.value.__cause__, OSError)
+        assert rejected.value.code == "asset_link_unavailable"
+        assert "same volume" in rejected.value.message and str(source) not in rejected.value.message
+        assert not (tmp_path / "assets/blobs" / _SHA).exists()
+        assert not (tmp_path / "assets/store.json").exists()
+        assert (source.stat().st_mode, source.stat().st_nlink, source.read_bytes()) == before
+        local_source = tmp_path / "本卷.csv"
+        local_source.write_bytes(source.read_bytes())
+        blob_store.link_asset(tmp_path, local_source, "text/csv", _SHA, len(_LABELS))
+        target = tmp_path / "assets/blobs" / _SHA
+        assert local_source.samefile(target) and target.read_bytes() == source.read_bytes()
+        record_property("cross_volume", json.dumps({
+            "different_devices": True, "error": rejected.value.code, "retry_samefile": True,
+            "source_bytes": len(_LABELS), "sha256": _SHA,
+        }))

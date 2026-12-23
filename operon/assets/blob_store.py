@@ -8,12 +8,14 @@ whose payload bytes live at ``$DATA/assets/blobs/<sha256>``.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import mimetypes
 import os
 import stat
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Mapping
@@ -241,48 +243,104 @@ def supply(data: str | Path, selector: Mapping[str, Any], writer: BinaryIO | Non
         raise BlobStoreError("asset_unavailable", "cannot supply local asset: " + sha) from exc
 
 
-def _register(data: str | Path, source: Path, media_type: str, sha: str, size: int,
-              *, temporary: Path | None = None) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Incoming:
+    source: Path
+    media_type: str
+    sha: str
+    size: int
+    temporary: Path | None = None
+
+
+_SAME_VOLUME = "Choose a source on the same volume as the asset library"
+
+
+def _storage_error(exc: OSError) -> BlobStoreError:
+    if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)) or getattr(exc, "winerror", None) in (39, 112):
+        return BlobStoreError("asset_disk_full", "Free space in the asset library and retry")
+    if exc.errno == errno.EXDEV or getattr(exc, "winerror", None) == 17:
+        return BlobStoreError("asset_link_unavailable", _SAME_VOLUME)
+    return BlobStoreError("asset_link_unavailable", "Cannot register the selected file in the asset library")
+
+
+def _check_link(source: Path, target: Path) -> None:
+    if target.is_symlink() or source.is_symlink():
+        raise BlobStoreError("asset_store_corrupt", "unexpected link in the blob store")
+    if target.exists():
+        if not target.is_file() or not target.samefile(source):
+            raise BlobStoreError("asset_link_mismatch", "Existing blob is not linked to the selected file")
+        return
+    parent = target.parent
+    while not parent.exists() and parent != parent.parent:
+        parent = parent.parent
+    if source.stat().st_dev != parent.stat().st_dev:
+        raise BlobStoreError("asset_link_unavailable", _SAME_VOLUME)
+
+
+def _register(data: str | Path, items: list[_Incoming]) -> tuple[dict, set[str]]:
+    """Publish all new digests together. An unsuccessful batch owns only its new paths."""
+    if not items:
+        return {}, set()
     _check_paths(data)
     with _exclusive(_root(data)):
         document = _load_store(data)
-        existing = next((row for row in document["assets"] if row["sha256"] == sha), None)
-        if existing and (existing["size"] != size or
-                         (temporary is None and existing["media_type"] != media_type)):
-            raise BlobStoreError("asset_mismatch", "existing registration disagrees with source")
-        target = _blob_path(data, sha)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        created = False
+        records = {row["sha256"]: row for row in document["assets"]}
+        additions = set()
+        created = []
         try:
-            if not target.exists() and not target.is_symlink():
-                if temporary is None:
-                    try:
-                        os.link(source, target)
-                    except OSError as exc:
-                        raise BlobStoreError("asset_link_unavailable", "cannot hardlink local file") from exc
-                else:
-                    os.replace(temporary, target)
-                created = True
-            if (target.is_symlink() or not target.is_file() or target.stat().st_size != size
-                    or _sha256_file(target) != sha):
-                raise BlobStoreError("asset_store_corrupt", "blob does not match its digest: " + sha)
-            if existing is not None:
-                return existing
-            record = {"sha256": sha, "size": size, "media_type": media_type, "added_at": _now(),
-                      "origin_note": str(source), "ref_count": 0}
-            document["assets"].append(record)
-            document["assets"].sort(key=lambda row: row["sha256"])
-            _write_atomic(_store_path(data), document)
-            return record
+            for item in items:
+                sha = _digest(item.sha)
+                existing = records.get(sha)
+                if existing and (existing["size"] != item.size or
+                                 (item.temporary is None and existing["media_type"] != item.media_type)):
+                    raise BlobStoreError("asset_mismatch", "existing registration disagrees with source")
+                target = _blob_path(data, sha)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if not target.exists() and not target.is_symlink():
+                    if item.temporary is None:
+                        os.link(item.source, target)
+                    else:
+                        os.replace(item.temporary, target)
+                    created.append(target)
+                if (target.is_symlink() or not target.is_file() or target.stat().st_size != item.size
+                        or _sha256_file(target) != sha):
+                    raise BlobStoreError("asset_store_corrupt", "blob does not match its digest: " + sha)
+                if existing is not None:
+                    continue
+                if item.temporary is None:
+                    _check_link(item.source, target)
+                records[sha] = {"sha256": sha, "size": item.size, "media_type": item.media_type,
+                                "added_at": _now(), "origin_note": str(item.source), "ref_count": 0}
+                additions.add(sha)
+            if additions:
+                document["assets"] = [records[key] for key in sorted(records)]
+                _write_atomic(_store_path(data), document)
         except Exception:
-            if created:
-                target.unlink(missing_ok=True)
+            for path in reversed(created):
+                path.unlink(missing_ok=True)
             raise
+        return records, additions
+
+
+def link_assets(data: str | Path, entries: list[dict], *, dry_run: bool = False) -> set[str]:
+    """Return the digests newly registered by this writer, excluding concurrent installs."""
+    items = [_Incoming(Path(row["path"]), row["media_type"], _digest(row["sha256"]), row["size"])
+             for row in entries]
+    try:
+        if dry_run:
+            existing = {row["sha256"] for row in _load_store(data)["assets"]}
+            for item in items:
+                if item.sha not in existing:
+                    _check_link(item.source, _blob_path(data, item.sha))
+            return set()
+        return _register(data, items)[1]
+    except OSError as exc:
+        raise _storage_error(exc) from exc
 
 
 def link_asset(data: str | Path, source: Path, media_type: str, sha256: str, size: int) -> None:
     """Hardlink one approved plan entry into the same library as local imports."""
-    _register(data, source, media_type, _digest(sha256), size)
+    link_assets(data, [{"path": source, "media_type": media_type, "sha256": sha256, "size": size}])
 
 
 def add_asset(data: str | Path, file: Any, media_type: Any = None) -> dict[str, Any]:
@@ -312,9 +370,9 @@ def add_asset(data: str | Path, file: Any, media_type: Any = None) -> dict[str, 
             writer.flush()
             os.fsync(writer.fileno())
         media = media_type.strip() if media_type else mimetypes.guess_type(source.name)[0]
-        record = _register(data, source, media or "application/octet-stream", digest.hexdigest(),
-                           size, temporary=Path(temporary))
-        return _public_record(data, record)
+        item = _Incoming(source, media or "application/octet-stream", digest.hexdigest(), size, Path(temporary))
+        records, _ = _register(data, [item])
+        return _public_record(data, records[item.sha])
     finally:
         Path(temporary).unlink(missing_ok=True)
 

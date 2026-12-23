@@ -162,3 +162,55 @@ def test_mcp_deployment_cannot_issue_its_own_approval_or_reuse_one(selection):
     assert result["installed"][0]["sha256"] == doc["entries"][0]["sha256"]
     replay = mcp_server.dispatch_tool(root, key, command, approved)
     assert ticket not in str(replay) and mcp_server.payload_is_error(replay, command_id=command)
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_equal_bytes_in_unregistered_file_are_not_a_verified_hardlink(selection, dry):
+    data, owner, _, _, doc = selection
+    entry, = doc["entries"]
+    path = plan.publish_plan(data, doc)
+    source = data / "workspaces/owner" / SOURCE.name
+    target = data / entry["placement"]
+    for file in (source, target):
+        file.parent.mkdir(parents=True)
+        file.write_bytes(SOURCE.read_bytes())
+    assert not target.samefile(source)
+    with pytest.raises(LibraryError) as rejected:
+        deploy_assets(data, plan=str(path), account=owner, dry_run=dry)
+    assert rejected.value.code == "asset_link_mismatch"
+    assert str(source) not in str(rejected.value)
+    assert not (data / "assets/store.json").exists()
+    assert not target.samefile(source) and target.read_bytes() == source.read_bytes()
+    target.unlink()
+    target.hardlink_to(source)
+    result = deploy_assets(data, plan=str(path), account=owner)
+    assert target.samefile(source) and result["installed"][0]["sha256"] == entry["sha256"]
+    assert plan.prepare_store_plan(doc, data / "assets")["status"] == "plan_ready"
+
+
+def test_concurrent_approved_installers_count_a_new_blob_once(selection, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from operon.assets import blob_store
+
+    data, owner, _, _, doc = selection
+    path = plan.publish_plan(data, doc)
+    source = data / "workspaces/owner" / SOURCE.name
+    source.parent.mkdir(parents=True)
+    source.write_bytes(SOURCE.read_bytes())
+    gate = Barrier(4)
+    link = blob_store.link_assets
+
+    def together(*args, **kwargs):
+        gate.wait(timeout=15)
+        return link(*args, **kwargs)
+
+    monkeypatch.setattr(blob_store, "link_assets", together)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: deploy_assets(data, plan=str(path), account=owner), range(4)))
+    assert sum(r["bytes_installed"] for r in results) == source.stat().st_size
+    assert sum(r["bytes_skipped"] for r in results) == 3 * source.stat().st_size
+    assert sorted(len(r["installed"]) for r in results) == [0, 0, 0, 1]
+    assert all(len(r["installed"]) + len(r["skipped"]) == 1 for r in results)
+    assert source.samefile(data / doc["entries"][0]["placement"])
+    assert len(blob_store.list_assets(data)) == 1

@@ -82,6 +82,10 @@ def link_plan(data: Path, actor: str, requirements: dict, sources: dict, *, caps
 
 
 def link(data: Path, actor: str, requirements: dict, plan: dict) -> list[dict]:
+    return _apply_links(data, actor, requirements, plan)[0]
+
+
+def _apply_links(data: Path, actor: str, requirements: dict, plan: dict) -> tuple[list[dict], set[str]]:
     """Recheck the complete plan against current sources before linking any file."""
     try:
         checked = resolver.validate_resolved(plan)
@@ -94,12 +98,10 @@ def link(data: Path, actor: str, requirements: dict, plan: dict) -> list[dict]:
         expected["created_at"] = checked["created_at"]
         if canonical_bytes(expected) != canonical_bytes(checked):
             raise AssetError("asset_plan_invalid", "local file plan differs from its requirements")
-        records = []
-        for entry in expected["entries"]:
-            blob_store.link_asset(data, Path(entry["path"]), entry["media_type"],
-                                  entry["sha256"], entry["size"])
-            records.append({field: entry[field] for field in ("requirement_id", "sha256", "size", "media_type")})
-        return records
+        added = blob_store.link_assets(data, expected["entries"])
+        records = [{field: entry[field] for field in ("requirement_id", "sha256", "size", "media_type")}
+                   for entry in expected["entries"]]
+        return records, added
     except blob_store.BlobStoreError as exc:
         raise AssetError(exc.code, exc.message) from exc
     except (KeyError, ValueError) as exc:
@@ -227,9 +229,21 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
               "dry_run": dry_run, "installed": [], "skipped": skipped,
               "entries": [{"id": row["requirement_id"], "size": row["size"], "sha256": row["sha256"],
                            "placement": row["placement"]} for row in checked["entries"]]}
-    if not dry_run and needed:
-        receipts = link(data, actor, request, checked)
-        result["installed"] = [{"id": row["requirement_id"], "mode": "hardlink", **row} for row in receipts]
+    if dry_run and needed:
+        try:
+            blob_store.link_assets(data, checked["entries"], dry_run=True)
+        except blob_store.BlobStoreError as exc:
+            raise AssetError(exc.code, exc.message) from exc
+    elif needed:
+        receipts, added = _apply_links(data, actor, request, checked)
+        for row in receipts:
+            digest = row["sha256"]
+            if digest in added:
+                result["installed"].append({"id": row["requirement_id"], "mode": "hardlink", **row})
+                added.remove(digest)
+            else:
+                skipped.append({"id": row["requirement_id"], "mode": "existing",
+                                "sha256": digest, "size": row["size"]})
     return result
 
 
