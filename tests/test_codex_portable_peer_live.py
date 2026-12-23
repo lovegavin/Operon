@@ -244,26 +244,32 @@ def _exercise_downloads():
         def log_message(self, *args):
             pass
 
-    def download(name, files, *, success=True):
+    def entry(key, routes, platform="any", version="1"):
+        sources = [{"kind": "https", "url": base + route, "size": len(entries[route]),
+                    "sha256": sha(entries[route])} for route in routes]
+        return {"id": key, "version": version, "platform": platform, "kind": "resource",
+                "unpack": "none", "sources": sources}
+
+    def make_plan(name, rows):
         path = folder / (name + ".json")
-        dest = folder / name
-        rows = []
-        for key, routes in files.items():
-            sources = [{"kind": "https", "url": base + route, "size": len(entries[route]),
-                        "sha256": sha(entries[route])} for route in routes]
-            rows.append({"id": key, "version": "1", "platform": "any", "kind": "resource",
-                         "unpack": "none", "sources": sources})
         doc = finalize_plan({"schema": "asset-plan/1", "entries": rows,
                              "source": {"type": "library", "name": "summary"}})
         path.write_text(json.dumps(doc))
+        return path, folder / name
+
+    def fetch(path, dest, *options, success=True):
         reply = subprocess.run(["Operon/operon", "--json", "library-installer", "fetch-assets",
-                                "--plan", str(path), "--dest", str(dest)], timeout=30,
+                                "--plan", str(path), "--dest", str(dest), *options], timeout=30,
                                env={**os.environ, "OPERON_ASSET_CA_BUNDLE": str(tls / "ca.pem")},
                                capture_output=True)
         assert (reply.returncode == 0) == success
         data = json.loads(reply.stdout)
         assert data["verified"] == data["done"] == success
-        return dest, data
+        return data
+
+    def download(name, files, *, success=True):
+        path, dest = make_plan(name, [entry(key, routes) for key, routes in files.items()])
+        return dest, fetch(path, dest, success=success)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Source) as server:
         server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -288,10 +294,66 @@ def _exercise_downloads():
             assert (dest / "west/rates.csv").read_bytes() == b"USD"
             assert (dest / "east/rates.csv").read_bytes() == b"CNY"
             assert (dest / "east/fees.csv").read_bytes() == b"2.00"
-            print(json.dumps({"files": evidence, "transfers": report["transfers"], "plan": report["plan_id"]}))
+            proof = {"files": evidence, "transfers": report["transfers"], "plan": report["plan_id"]}
+
+            calls.clear()
+            rows, prices = [], []
+            for platform, version in [("win-x64", "1"), ("win-x64", "2"), ("linux-x64", "1"),
+                                      ("darwin-arm64", "1"), ("any", "1")]:
+                route = f"/{platform}/{version}/prices.csv"
+                body = (platform + "," + version).encode()
+                entries[route] = served[route] = body
+                rows.append(entry("rates", [route], platform, version))
+                prices.append({"platform": platform, "version": version, "route": route,
+                               "sha256": sha(body), "bytes": len(body)})
+            path, dest = make_plan("prices", rows)
+            first = fetch(path, dest, "--max-entries", "1")
+            assert len(calls) == first["fetched"] == first["files_total"] == 1
+            all_prices = fetch(path, dest, "--only", "rates")
+            assert all_prices["plan_id"] == first["plan_id"]
+            assert all_prices["fetched"] == 4 and all_prices["skipped"] == 1
+            assert sorted(calls) == sorted(row["route"] for row in prices)
+            proof["prices"] = {"files": prices, "plan": first["plan_id"], "first": calls[0],
+                               "fetched": [first["fetched"], all_prices["fetched"]]}
+            print(json.dumps(proof))
         finally:
             server.shutdown()
             worker.join(timeout=10)
+
+
+def _check_platform_links(peer, prices, approve, record_property):
+    def key(row):
+        return row["platform"], row["version"]
+
+    expected = {key(row): row["sha256"] for row in prices["files"]}
+    total = sum(row["bytes"] for row in prices["files"])
+    assert len(set(expected.values())) == 5
+    args = ("--plan", "sources/prices.json", "--dest", "sources/prices")
+    status = peer.cli("library-installer", "fetch-status", *args)
+    assert status["files_expected"] == status["files_verified"] == 5
+    assert status["bytes_done"] == status["bytes_declared"] == total
+    checked = peer.cli("library-installer", "verify-assets", *args)
+    assert checked["verified"] and checked["files_total"] == 5
+    assert {key(row): row["observed_sha256"] for row in checked["results"]} == expected
+    sources = {key(row): row["target"] for row in checked["results"]}
+    assert len(set(sources.values())) == 5
+    result = approve("prices")
+    assert len(result["installed"]) == 5 and not result["skipped"] and not result["unverified"]
+    assert result["bytes_installed"] == total and result["network_downloads"] == 0
+    for row in result["installed"]:
+        assert row["id"] == "rates"
+        source = shlex.quote(sources[key(row)])
+        target = shlex.quote(row["path"])
+        actual = peer.shell(f"test {target} -ef {source}; sha256sum {target}", label="linked platform asset")
+        assert actual.stdout.split()[0] == expected[key(row)]
+    repeat = approve("prices")
+    assert result["plan_id"] == repeat["plan_id"] == prices["plan"]
+    assert not repeat["installed"] and not repeat["network_downloads"] and len(repeat["skipped"]) == 5
+    assert {key(row): row["path"] for row in result["installed"]} == {
+        key(row): row["path"] for row in repeat["skipped"]}
+    assert {key(row) for row in repeat["skipped"]} == set(expected)
+    prices.update(linked=len(result["installed"]), reused=len(repeat["skipped"]), bytes=total)
+    record_property("remote_platform_assets", json.dumps(prices))
 
 
 def _check_downloads(peer, passwords, record_property):
@@ -313,11 +375,11 @@ def _check_downloads(peer, passwords, record_property):
         assert status["bytes_declared"] == status["bytes_done"] == 10
         assert cli("library-installer", "verify-assets", *files)["verified"]
 
-        def approve():
+        def approve(name="all"):
             ticket = cli("elevated", "issue", "--purpose", "library-installer.deploy-assets",
                          "--password-stdin", stdin=passwords["supplier"] + "\n")
-            return cli("library-installer", "deploy-assets", *plan, "--fetched-dir", "sources/all",
-                       "--mode", "link", ticket=ticket["token"])
+            return cli("library-installer", "deploy-assets", "--plan", f"sources/{name}.json",
+                       "--fetched-dir", f"sources/{name}", "--mode", "link", ticket=ticket["token"])
 
         result = approve()
         assert result["plan_id"] == proof["plan"] and not result["unverified"]
@@ -332,6 +394,7 @@ def _check_downloads(peer, passwords, record_property):
         repeat = approve()
         assert len(repeat["skipped"]) == 2 and not repeat["installed"]
         proof.update(linked=3, reused=2, bytes=status["bytes_done"])
+        _check_platform_links(peer, proof.pop("prices"), approve, record_property)
         record_property("remote_https", json.dumps(proof))
     finally:
         cli("logout")
