@@ -4075,6 +4075,10 @@ Object.assign(I18N_ZH, {
   "Check library files": "检查算子库所需文件", "Check capsule files": "检查胶囊所需文件",
   "Enter paths relative to your account workspace on this server. Use / between folders. Hard links share file contents. Editing a source changes the shared file for everyone.": "请输入相对于你在本机账户工作区的文件路径，目录间用 / 分隔。硬链接共享文件内容，修改源文件会影响所有使用者。",
   "Hard link files to the shared library": "将文件硬链接到共享资产库",
+  "A different revision was saved. Your draft and CSV are still here.": "这张图已有不同的修订。你的草稿和 CSV 已保留。",
+  "Review saved graph": "查看最新保存的图",
+  "Replace draft with saved graph": "用已保存的图替换草稿",
+  "Save my draft as another revision": "将我的草稿另存为新修订",
   "Choose or drop one UTF-8 CSV file here": "选择一个 UTF-8 编码的 CSV 文件，或将它拖到这里",
   "Your browser reads the file locally. Building or analyzing sends the CSV to this workspace. Limit: 1 MiB including JSON.": "浏览器在本机读取文件。打包或分析时才将 CSV 发送到当前工作空间。含 JSON 在内最多 1 MiB。",
   "Paste CSV with headers": "粘贴带表头的 CSV", "Group column": "分组列", "Value column": "数值列",
@@ -4327,6 +4331,7 @@ const analysisPage = (() => {
   const field = name => $(`#analysis-${name}`);
   const value = name => field(name).value.trim();
   let example, graph, revision, capsules, notice, busy, preview;
+  let baseRevision, conflict;
   const regionOperator = "table.m49_region";
   const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
   const graphNames = new Map();
@@ -4450,6 +4455,9 @@ const analysisPage = (() => {
     renderOperator();
     renderFiles();
     renderPreview();
+    for (const option of field("saved").querySelectorAll("option[data-current]")) {
+      option.text = L("最新保存", "Latest save") + " · " + graphNames.get(option.value) + " · " + option.value;
+    }
     for (const option of field("matches").querySelectorAll("option")) {
       const status = option.dataset.status === "succeeded" ? L("成功", "Succeeded") : L("失败", "Failed");
       const name = graphNames.get(option.dataset.revision) || option.dataset.revision;
@@ -4462,6 +4470,11 @@ const analysisPage = (() => {
   function update() {
     const group = value("group"), measure = value("value");
     const regional = Boolean(regionNode(graph));
+    field("conflict").hidden = !conflict;
+    field("newer").textContent = conflict?.revision || "";
+    field("comparison").hidden = !conflict?.graph;
+    field("comparison").textContent = conflict?.graph ? pretty(conflict.graph) : "";
+    field("adopt").disabled = !conflict?.graph;
     field("controls").disabled = field("refresh").disabled = busy;
     field("file").disabled = !inputLimit;
     field("mode").disabled = !example;
@@ -4472,7 +4485,8 @@ const analysisPage = (() => {
     field("open").disabled = !value("saved");
     field("open-match").disabled = !value("matches");
     field("find").disabled = !group || !measure || group === measure;
-    field("save").disabled = !graph || field("find").disabled;
+    field("save").disabled = !graph || field("find").disabled || Boolean(conflict);
+    field("keep").disabled = !conflict?.graph || field("find").disabled;
     field("quick").disabled = regional || !example || field("save").disabled || !value("csv");
     field("build").disabled = !revision || !value("csv");
     field("preview").disabled = field("run").disabled = field("capsule-files").disabled = !value("capsule");
@@ -4495,7 +4509,8 @@ const analysisPage = (() => {
   }
 
   function reset() {
-    example = graph = notice = preview = null;
+    example = graph = notice = preview = conflict = null;
+    baseRevision = "";
     regionVersion = null;
     graphNames.clear();
     field("mode").value = "standard";
@@ -4550,7 +4565,8 @@ const analysisPage = (() => {
       throw new Error(L("这里只能编辑 CSV 分组分析图。", "Only CSV group analysis graphs can be edited here."));
     }
     graph = structuredClone(source);
-    revision = saved;
+    revision = baseRevision = saved;
+    conflict = null;
     field("mode").value = region ? "m49" : "standard";
     field("group").value = group.params.group;
     field("value").value = group.params.value;
@@ -4764,6 +4780,9 @@ const analysisPage = (() => {
 
   async function perform(action) {
     if (busy || !state.token || (action === "group" && regionNode(graph))) return;
+    if (action === "keep" && !conflict?.graph) return;
+    const expected = action === "keep" ? conflict.revision : baseRevision;
+    if (action === "keep") action = "save";
     const epoch = state.sessionEpoch;
     busy = true;
     if (["preview", "review", "load"].includes(action)) preview = null;
@@ -4822,9 +4841,22 @@ const analysisPage = (() => {
         notice = count ? [`找到 ${count} 条记录。请选择一条，再点“查询结果”。`,
           `Found ${count} matching runs. Choose one, then select Look up result.`] :
           ["未找到匹配的运行。请核对两个列名。", "No matching runs. Check both column names."];
+      } else if (action === "compare") {
+        const saved = await request("show", {revision: conflict.revision});
+        if (epoch !== state.sessionEpoch) return;
+        if (saved.revision !== conflict.revision || saved.graph?.graph_id !== graph.graph_id) {
+          throw new Error("Invalid revision");
+        }
+        conflict = saved;
+        notice = null;
+      } else if (action === "adopt") {
+        openGraph(conflict.graph, conflict.revision);
+        notice = ["已打开对照的修订，CSV 未改变。", "Opened the reviewed revision. Your CSV is unchanged."];
       } else if (action === "save" || action === "show" || action === "match") {
         const saved = action === "match" ? field("matches").selectedOptions[0]?.dataset.revision : value("saved");
-        const data = action === "save" ? await request("save", {graph: JSON.stringify(graph)}) :
+        const data = action === "save" ? await request("save", {
+          graph: JSON.stringify(graph), ...(expected ? {base_revision: expected} : {})
+        }) :
           await request("show", {revision: saved});
         if (epoch !== state.sessionEpoch) return;
         if (!data.revision || (action !== "save" && data.revision !== saved)) throw new Error("Invalid revision");
@@ -4884,15 +4916,18 @@ const analysisPage = (() => {
         notice = example ? null : ["本根缺少分组算子，仍可查询已打包的运行记录。",
           "Grouping operators unavailable. Existing capsule results can still be queried."];
       }
-      if (["load", "save", "build", "run", "group"].includes(action)) {
+      if (["load", "save", "build", "run", "group", "adopt"].includes(action)) {
         refreshing = true;
         const history = await request("list");
         if (epoch !== state.sessionEpoch) return;
         capsules = history.capsules;
         graphNames.clear();
         for (const item of history.graphs) graphNames.set(item.revision, item.name || item.graph_id);
-        field("saved").replaceChildren(new Option("—", ""), ...history.graphs.map(item =>
-          new Option(`${item.name || item.graph_id} · ${item.revision}`, item.revision)));
+        field("saved").replaceChildren(new Option("—", ""), ...history.graphs.map(item => {
+          const option = new Option(`${item.name || item.graph_id} · ${item.revision}`, item.revision);
+          if (item.current) option.dataset.current = "true";
+          return option;
+        }));
         field("saved").value = revision;
         field("capsules").replaceChildren(...capsules.map(item => new Option(item.revision, item.capsule_id)));
         updateRuns();
@@ -4902,6 +4937,15 @@ const analysisPage = (() => {
       if (error.status === 401) return signOutLocal();
       if (refreshing) {
         notice = [`${notice?.[0] || ""} 历史记录刷新失败。`, `${notice?.[1] || ""} History refresh failed.`];
+        return;
+      }
+      if (action === "save" && error.code === "revision_conflict" &&
+          error.detail?.base_revision === expected && error.detail.graph_id === graph.graph_id &&
+          /^[0-9a-f]{64}$/.test(error.detail.current_revision)) {
+        conflict = {revision: error.detail.current_revision};
+        notice = null;
+        field("conflict").hidden = false;
+        field("conflict").scrollIntoView({block: "nearest"});
         return;
       }
       if (action === "review" && error.code?.startsWith("remote_")) {
@@ -4970,6 +5014,7 @@ const analysisPage = (() => {
     field("saved").onchange = update;
     field("target").onchange = () => { preview = notice = null; update(); };
     for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
+      compare: "compare", keep: "keep", adopt: "adopt",
       example: "sample", search: "search", "open-match": "match", "library-files": "library-files",
       "capsule-files": "capsule-files", link: "link",
       quick: "group", build: "build", preview: "preview", review: "review", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);

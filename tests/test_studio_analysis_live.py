@@ -261,6 +261,41 @@ def test_studio_save_cli_run_studio_lookup(live_studio, tmp_path):
     }
 
 
+@pytest.mark.parametrize('live_studio', ['await concurrentEditor()'], indirect=True, ids=['conflict'])
+def test_studio_reviews_concurrent_graph_edits_without_losing_csv(live_studio):
+    observations, resume, _, url = live_studio
+    with httpx.Client(base_url=url, trust_env=False, timeout=10) as client:
+        response = client.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
+        client.headers['Authorization'] = 'Bearer ' + response.raise_for_status().json()['token']
+
+        def command(verb, **args):
+            reply = client.post('/api/execute', json={'command': 'analysis.' + verb, 'args': args})
+            data = reply.raise_for_status().json()
+            assert data['ok'], data
+            return data['result']
+
+        original = observations.get(timeout=30)
+        assert 'revision' in original, original
+        previous = original['revision']
+        for value in ('应收', '含税'):
+            graph = command('show', revision=previous)['graph']
+            next(node for node in graph['nodes'] if node['id'] == 'grouped')['params']['value'] = value
+            saved = command('save', graph=json.dumps(graph), base_revision=previous)
+            resume.set()
+            reviewed = observations.get(timeout=30)
+            assert reviewed.get('revision') == saved['revision'], reviewed
+            previous = saved['revision']
+        assert len(command('list')['graphs']) == 3
+        resume.set()
+        merged = observations.get(timeout=30)
+        assert 'kept' in merged, merged
+        history = command('list')
+        assert len(history['graphs']) == 4 and not history['capsules']
+        assert [row['revision'] for row in history['graphs'] if row['current']] == [merged['kept']]
+        graph = command('show', revision=merged['kept'])['graph']
+        assert next(n for n in graph['nodes'] if n['id'] == 'grouped')['params']['value'] == '实收'
+
+
 def wait_for_downloads(tmp_path):
     files = tmp_path / 'Downloads'
     deadline = time.monotonic() + 10
@@ -1207,6 +1242,39 @@ async function exercise() {
     check(!field('capsule').value && !field('run-id').value && field('result').hidden &&
           !field('download-chart').hasAttribute('href'), 'invalid header clears output');
     await observe(original);
+  }
+  async function concurrentEditor() {
+    const csv = '店名,预算,应收,含税,实收\n华东,12,10,11,9\n';
+    input('csv', csv); input('group', '店名'); input('value', '预算');
+    const first = await save();
+    input('value', '实收');
+    await observe({revision:first});
+    for (const column of ['应收','含税']) {
+      await click(column === '应收' ? 'save' : 'keep');
+      check(!field('conflict').hidden && field('comparison').hidden && field('keep').disabled &&
+        field('save').disabled && field('build').disabled && field('quick').disabled, 'review before retry');
+      check(field('value').value === '实收' && field('csv').value === csv, 'draft retained');
+      await click('compare');
+      const other = JSON.parse(field('comparison').textContent);
+      check(other.nodes.find(n => n.id === 'grouped').params.value === column, 'review current graph');
+      check(field('value').value === '实收' && field('csv').value === csv, 'compare leaves draft intact');
+      await observe({revision:field('newer').textContent});
+    }
+    await click('keep');
+    const kept = field('revision').textContent;
+    check(field('conflict').hidden && !field('comparison').textContent && !field('build').disabled &&
+      options('saved').length === 4 && kept !== first && field('csv').value === csv, 'save draft');
+    check(field('saved').querySelectorAll('[data-current]').length === 1 &&
+      field('saved').selectedOptions[0].text.includes('最新保存'), 'identify latest save');
+    field('saved').value = first;
+    field('saved').dispatchEvent(new Event('change', {bubbles:true}));
+    await click('open'); input('value', '另一个口径'); await click('save');
+    await click('compare'); await click('adopt');
+    check(field('conflict').hidden && field('revision').textContent === kept && field('csv').value === csv &&
+      field('value').value === '实收' && field('saved').value === kept, 'adopt saved graph');
+    await logout();
+    check(field('conflict').hidden && !field('comparison').textContent && !field('newer').textContent, 'clear on logout');
+    await observe({kept});
   }
   async function handoff() {
     input('group', 'team'); input('value', 'cost');

@@ -1673,6 +1673,8 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-library, #analysis-link-controls { margin-top: 12px; }
 #analysis-file-list, #analysis-sources { overflow-wrap: anywhere; }
 #analysis-link-controls { border-left: 2px solid var(--accent); padding-left: 12px; }
+#analysis-conflict { border-left: 2px solid var(--accent); padding-left: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
+#analysis-comparison { max-height: 16rem; overflow: auto; }
 .analysis-run-heading { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 16px; }
 .analysis-scroll { overflow: auto; max-height: 26rem; }
 #analysis-chart { display: block; max-width: 100%; height: auto; }

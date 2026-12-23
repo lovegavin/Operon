@@ -172,6 +172,18 @@ operon account bootstrap</pre>
             <button id="analysis-save" type="button">Save revision</button>
           </div>
           <p class="small muted"><span>Current revision</span> · <code id="analysis-revision"></code></p>
+          <div id="analysis-conflict" hidden>
+            <p role="alert">A different revision was saved. Your draft and CSV are still here.</p>
+            <code id="analysis-newer"></code>
+            <div class="row">
+              <button id="analysis-compare" class="ghost" type="button">Review saved graph</button>
+            </div>
+            <pre id="analysis-comparison" hidden></pre>
+            <div class="row">
+              <button id="analysis-adopt" class="ghost" type="button">Replace draft with saved graph</button>
+              <button id="analysis-keep" type="button">Save my draft as another revision</button>
+            </div>
+          </div>
           <button id="analysis-build" type="button">Build with this CSV</button>
           <h2 class="analysis-run-heading">3 · Run or look up results</h2>
           <button id="analysis-find" type="button" class="ghost" disabled>Find runs by the two columns in step 1</button>
