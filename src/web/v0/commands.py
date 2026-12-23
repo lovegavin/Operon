@@ -176,7 +176,7 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
                         "invalid_argument",
                         f"argument {arg.name!r} must be true or false",
                     )
-            elif spec.id == "analysis.group":
+            elif spec.id in ("analysis.group", "analysis.list"):
                 if not isinstance(value, str):
                     raise ApiError("invalid_argument", f"argument {arg.name!r} must be a string")
                 argv.append(f"{flag}={value}")

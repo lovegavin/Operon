@@ -140,6 +140,8 @@
           <p class="small muted"><span>Current revision</span> · <code id="analysis-revision"></code></p>
           <button id="analysis-build" type="button">Build with this CSV</button>
           <h2 class="analysis-run-heading">3 · Run or look up results</h2>
+          <button id="analysis-find" type="button" class="ghost" disabled>Find runs by the two columns in step 1</button>
+          <label id="analysis-history" hidden>Matching runs<select id="analysis-matches" data-no-i18n></select></label>
           <label>Capsule ID<input id="analysis-capsule" list="analysis-capsules" autocomplete="off" spellcheck="false"></label>
           <datalist id="analysis-capsules" data-no-i18n></datalist>
           <label>Run ID<input id="analysis-run-id" list="analysis-runs" autocomplete="off" spellcheck="false"></label>

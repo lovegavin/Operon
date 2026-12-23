@@ -4020,6 +4020,7 @@ function applyTheme() {
 Object.assign(I18N_ZH, {
   "CSV analysis": "CSV 分组分析", "Compare group means on this root": "在本根比较各组均值",
   "Refresh history": "刷新历史记录",
+  "Find runs by the two columns in step 1": "按第 1 步的两个列名查找运行", "Matching runs": "匹配的运行",
   "Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.": "保存时只记录图。打包时将 CSV 和已保存的图修订一起冻结。运行仅在当前根执行。",
   "1 · Group data": "1 · 数据分组", "Use sample CSV": "使用示例 CSV",
   "Paste CSV with headers": "粘贴带表头的 CSV", "Group column": "分组列", "Value column": "数值列",
@@ -4314,6 +4315,10 @@ const analysisPage = (() => {
 
   function renderStatus() {
     renderPreview();
+    for (const option of field("matches").querySelectorAll("option")) {
+      const status = option.dataset.status === "succeeded" ? L("成功", "Succeeded") : L("失败", "Failed");
+      option.text = option.value ? `${status} · ${option.value}` : L("选择一条运行记录", "Choose a run");
+    }
     field("chart").alt = L("各组均值", "Group means");
     field("status").textContent = notice ? L(...notice) : "";
   }
@@ -4323,7 +4328,8 @@ const analysisPage = (() => {
     field("controls").disabled = field("refresh").disabled = busy;
     field("example").disabled = !example;
     field("open").disabled = !value("saved");
-    field("save").disabled = !graph || !group || !measure || group === measure;
+    field("find").disabled = !group || !measure || group === measure;
+    field("save").disabled = !graph || field("find").disabled;
     field("quick").disabled = !example || field("save").disabled || !value("csv");
     field("build").disabled = !revision || !value("csv");
     field("preview").disabled = field("run").disabled = !value("capsule");
@@ -4349,12 +4355,18 @@ const analysisPage = (() => {
     example = graph = notice = preview = null;
     revision = "";
     capsules = [];
+    clearMatches();
     busy = false;
     for (const el of field("controls").querySelectorAll("input,textarea")) el.value = "";
     field("target").disabled = true;
     for (const name of ["saved", "capsules", "runs", "target"]) field(name).replaceChildren();
     clearResult();
     update();
+  }
+
+  function clearMatches() {
+    field("history").hidden = true;
+    field("matches").replaceChildren();
   }
 
   function selectCapsule(id) {
@@ -4470,6 +4482,7 @@ const analysisPage = (() => {
     const epoch = state.sessionEpoch;
     busy = true;
     if (["preview", "review", "load"].includes(action)) preview = null;
+    if (!["result", "preview", "review"].includes(action)) clearMatches();
     notice = ["处理中…", "Working…"];
     update();
     const capsule = value("capsule"), run = value("run-id");
@@ -4484,6 +4497,28 @@ const analysisPage = (() => {
         if (epoch !== state.sessionEpoch) return;
         example = data.example;
         if (example && !graph && !value("csv") && !capsule) useExample();
+      } else if (action === "find") {
+        selectCapsule("");
+        const group = value("group"), measure = value("value");
+        const data = await request("list", {group, value: measure});
+        if (epoch !== state.sessionEpoch) return;
+        if (data.group !== group || data.value !== measure || !Array.isArray(data.matches) ||
+            data.matches.some(row => !row.capsule_id || !row.run_id || !["succeeded", "failed"].includes(row.status))) {
+          throw new Error(L("历史记录不匹配。", "Unexpected history response."));
+        }
+        const count = data.matches.length;
+        if (count) {
+          field("matches").replaceChildren(new Option("", ""), ...data.matches.map(row => {
+            const option = new Option("", row.run_id);
+            option.dataset.capsule = row.capsule_id;
+            option.dataset.status = row.status;
+            return option;
+          }));
+          field("history").hidden = false;
+        }
+        notice = count ? [`找到 ${count} 条记录。请选择一条，再点“查询结果”。`,
+          `Found ${count} matching runs. Choose one, then select Look up result.`] :
+          ["未找到匹配的运行。请核对两个列名。", "No matching runs. Check both column names."];
       } else if (action === "save" || action === "show") {
         const saved = value("saved");
         const data = await request(action, action === "save" ? {graph: JSON.stringify(graph)} : {revision: saved});
@@ -4577,7 +4612,15 @@ const analysisPage = (() => {
 
   function bind() {
     reset();
-    field("example").onclick = useExample;
+    field("example").onclick = () => { clearMatches(); useExample(); };
+    field("find").onclick = () => perform("find");
+    field("matches").onchange = () => {
+      const option = field("matches").selectedOptions[0];
+      selectCapsule(option.dataset.capsule || "");
+      field("run-id").value = option.value;
+      notice = null;
+      update();
+    };
     field("saved").onchange = update;
     field("target").onchange = () => { preview = notice = null; update(); };
     for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
@@ -4585,6 +4628,7 @@ const analysisPage = (() => {
     for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
       field(name).oninput = () => {
         notice = null;
+        clearMatches();
         if ((name === "group" || name === "value") && graph) {
           graph.nodes.find(node => node.operator.name === "table.group").params[name] = value(name);
           revision = "";

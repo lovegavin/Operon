@@ -503,7 +503,7 @@ COMMAND_TREE = """Operon root commands:
   analysis run --capsule ID
   analysis result --capsule ID --run ID
   analysis export --capsule ID --run ID
-  analysis list
+  analysis list [--group COLUMN --value COLUMN]
   account bootstrap [--user USER] [--token-file FILE]
   account bootstrap-token [--token-file FILE]
   account list
@@ -631,7 +631,7 @@ def _build_parser():
     for verb, fields in _ANALYSIS_ARGS.items():
         action = actions.add_parser(verb)
         for field in fields:
-            action.add_argument("--" + field.replace("_", "-"), required=True)
+            action.add_argument("--" + field.replace("_", "-"), required=verb != "list")
 
     account = subparsers.add_parser("account", help="manage local accounts")
     account_sub = account.add_subparsers(dest="account_command", metavar="<action>")
@@ -1112,7 +1112,7 @@ _ANALYSIS_ARGS = {
     "run": ("capsule",),
     "result": ("capsule", "run"),
     "export": ("capsule", "run"),
-    "list": (),
+    "list": ("group", "value"),
 }
 
 _HANDLERS = {

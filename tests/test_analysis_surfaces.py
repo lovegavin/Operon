@@ -187,6 +187,61 @@ def test_group_uses_only_explicit_inputs_and_keeps_real_failures(analysts):
         assert surface("group", **args)["result"]["groups"] == [{"group": "A", "count": 2, "sum": 4, "mean": 2}]
 
 
+def test_history_matches_verified_column_pairs_without_opening_other_runs(analysts, monkeypatch):
+    from operon import analysis
+
+    alice, bob = analysts
+    args = dict(group="门店", value="收入")
+    raw = "门店,收入,支出\n西店,12,3\n"
+    first = alice.cli("group", csv=raw, **args)
+    second = alice.http("run", capsule=first["capsule_id"])
+    graph = alice.cli("show", revision=first["revision"])["graph"]
+    next(node for node in graph["nodes"] if node["operator"]["name"] == "table.group")["params"]["value"] = " 收入 "
+    revision = alice.http("save", graph=json.dumps(graph))["revision"]
+    built = alice.cli("build", revision=revision, inputs=json.dumps({"csv": raw}))
+    spaced = alice.http("run", capsule=built["capsule_id"])
+    failed = alice.mcp("group", csv="门店,收入\n西店,错\n", **args, error="step_failed")["details"]
+    unrelated = alice.mcp("group", csv=raw, group="门店", value="支出")
+    before = alice.cli("list")
+    expected = sorted([{k: r[k] for k in ("capsule_id", "revision", "run_id", "status")}
+                       for r in (first, second, spaced, failed)], key=lambda r: (r["capsule_id"], r["run_id"]))
+    read = analysis._read
+
+    def guarded(path):
+        assert path.stem != unrelated["run_id"]
+        return read(path)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("history must not execute, write or consult installed operators")
+
+    monkeypatch.setattr(analysis, "_read", guarded)
+    monkeypatch.setattr(analysis, "_catalog", forbidden)
+    monkeypatch.setattr(analysis, "_create", forbidden)
+    monkeypatch.setattr(analysis.interpreter, "execute", forbidden)
+    for surface in (alice.cli, alice.http, alice.mcp):
+        assert surface("list", **args) == {**args, "matches": expected}
+        assert surface("list", group="门店", value="收")["matches"] == []
+        for bad in ({"group": "门店"}, {"value": "收入"}, {"group": "x", "value": " x "}, {"group": " ", "value": "y"}):
+            surface("list", **bad, error="invalid_argument")
+    assert bob.mcp("list", **args) == {**args, "matches": []}
+    assert alice.http("list") == before
+    path, = (alice.root / "data" / "analysis").glob(f"*/capsules/*/runs/{first['run_id']}.json")
+    path.write_bytes(b'{}')
+    alice.mcp("list", **args, error="integrity_error")
+
+
+def test_history_filters_require_result_access(analysts, tmp_path):
+    alice, _ = analysts
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    key = accounts.issue_mcp_key("alice", scope="analysis.list")["key"]
+    tool, = mcp_server.tool_definitions(account=accounts.verify_mcp_key(key))
+    assert tool.name == "analysis__list" and tool.input_schema["properties"] == {}
+    assert "column" not in tool.description and "run IDs only" in tool.description
+    assert mcp_server.dispatch_tool(tmp_path, key, "analysis.list", {}) == alice.cli("list")
+    denied = mcp_server.dispatch_tool(tmp_path, key, "analysis.list", {"group": "x", "value": "y"})
+    assert denied["error"]["code"] == "scope_denied"
+
+
 def test_review_checks_only_the_selected_peer_after_local_verification(analysts, tmp_path, monkeypatch):
     from operon.root_remote import RemoteAdapter
     from operon.root_state import root_fingerprint

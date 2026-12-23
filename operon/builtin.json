@@ -274,8 +274,23 @@
     {
       "name": "analysis.list",
       "kind": "query",
-      "description": "List this account’s saved analysis revisions, capsules and run IDs, without input data.",
-      "args": [],
+      "description": "Find recorded grouped runs by passing BOTH exact group and value column names. Returns matches with verified status, revision, capsule_id and run_id, not results. Only matching run records are read. IDs are not chronological. If multiple successes match, ask which one. Without filters, list saved graphs, capsules and run IDs only. Never reruns.",
+      "args": [
+        {
+          "name": "group",
+          "flag": "--group",
+          "type": "string",
+          "required": false,
+          "description": "Exact grouping column name; requires value and analysis.result access."
+        },
+        {
+          "name": "value",
+          "flag": "--value",
+          "type": "string",
+          "required": false,
+          "description": "Exact numeric column name; requires group and analysis.result access."
+        }
+      ],
       "roles": [
         "owner",
         "admin",

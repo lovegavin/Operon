@@ -499,7 +499,11 @@ async function exercise() {
     await logout(); await login('Alice', false, true);
     doc.querySelector('a[href="#/analysis"]').click();
     await wait('recover', () => options('capsules').length);
-    input('capsule', options('capsules')[0]); input('run-id', options('runs')[0]);
+    input('group', 'region'); input('value', 'sales'); input('csv', '');
+    await click('find');
+    check(options('matches').length === 1 && !field('run-id').value && field('lookup').disabled, 'no auto-open');
+    field('matches').selectedIndex = 1;
+    field('matches').dispatchEvent(new Event('change', {bubbles:true}));
     await click('lookup'); await observe(await result());
   }
   async function grants() {
@@ -541,7 +545,27 @@ async function exercise() {
           options('runs').length === 1 && options('runs')[0] === original.run, 'quick history');
     await click('lookup');
     check(JSON.stringify(await result()) === JSON.stringify(original), 'quick lookup');
-    input('value', '不存在'); await click('quick');
+    await click('find');
+    const matches = field('matches');
+    check(!field('history').hidden && !matches.value && options('matches').length === 2 &&
+          !field('capsule').value && field('result').hidden, 'choose between runs');
+    for (const [run, status] of [[failed, 'failed'], [original.run, 'succeeded']]) {
+      matches.value = run; matches.dispatchEvent(new Event('change', {bubbles:true}));
+      check(matches.selectedOptions[0].dataset.status === status && field('run-id').value === run &&
+            !field('lookup').disabled && field('result').hidden, 'select ' + status);
+    }
+    const lang = doc.querySelector('#lang');
+    for (const [locale, text] of [['en', 'Succeeded'], ['zh', '成功']]) {
+      lang.value = locale; lang.dispatchEvent(new Event('change', {bubbles:true}));
+      check(matches.value === original.run && matches.selectedOptions[0].text.startsWith(text), 'translated selection');
+    }
+    await click('lookup');
+    check(JSON.stringify(await result()) === JSON.stringify(original), 'filtered lookup');
+    input('value', '不存在');
+    check(field('history').hidden && !matches.options.length && !field('run-id').value, 'clear matches');
+    await click('find');
+    check(field('history').hidden && !field('capsule').value, 'no match');
+    await click('quick');
     check(!field('capsule').value && !field('run-id').value && field('result').hidden &&
           !field('download-chart').hasAttribute('href'), 'invalid header clears output');
     await observe(original);

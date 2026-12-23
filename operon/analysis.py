@@ -371,7 +371,12 @@ class Workspace:
         return {**{key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status', 'result_sha256')},
                 'files': files}
 
-    def list(self):
+    def list(self, group=None, value=None):
+        if group is not None or value is not None:
+            group, value = (group or '').strip(), (value or '').strip()
+            if not group or not value or group == value:
+                raise AnalysisError('invalid_argument', 'Provide both distinct group and value column names')
+            return self._group_history(group, value)
         graphs, capsules = [], []
         for path in sorted(self.graphs.glob('*.json')):
             if _REVISION.fullmatch(path.stem):
@@ -385,3 +390,25 @@ class Workspace:
                 runs = sorted(p.stem for p in (path.parent / 'runs').glob('*.json') if _RUN.fullmatch(p.stem))
                 capsules.append({'capsule_id': capsule, 'revision': _digest(graph), 'runs': runs})
         return {'graphs': graphs, 'capsules': capsules}
+
+    def _group_history(self, group, value):
+        """Verify only matching run records; never infer recency from random IDs."""
+        matches = []
+        for path in sorted(self.capsules.glob('cap_*/plan.json')):
+            capsule = path.parent.name
+            if not _CAPSULE.fullmatch(capsule):
+                continue
+            graph, _, operators = self._verified(capsule)
+            if not _group_outputs(graph):
+                continue
+            owner, _ = graph['outputs']['groups'].split('.')
+            params = next(node['params'] for node in graph['nodes'] if node['id'] == owner)
+            if params['group'].strip() != group or params['value'].strip() != value:
+                continue
+            for file in sorted((path.parent / 'runs').glob('*.json')):
+                run = file.stem
+                if not _RUN.fullmatch(run):
+                    continue
+                record = self._verify_record(capsule, run, graph, operators, _read(file))
+                matches.append({key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status')})
+        return {'group': group, 'value': value, 'matches': matches}
