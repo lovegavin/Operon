@@ -1,22 +1,15 @@
-"""RunPlan facade over the existing durable task and host-admission service.
-
-This module must never spawn a scientific process. The pool/JobService owns
-admission, environment exclusion, process trees, cancellation and recovery.
-"""
+"""File preparation for historical invocations. See docs/protocol/capsule-run.md."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-import json
 import re
-import time
-import uuid
 
 from operon.contracts.base import ContractError
 from operon.contracts.run_plan import RunPlan
 from operon.planning.validation import validate_run_plan
 from .adapters.native import NativeInvocationAdapter
-from .invocation import ExitReceipt, InvocationContext, PreparedInvocation
+from .invocation import InvocationContext
 
 
 @dataclass(frozen=True)
@@ -78,96 +71,5 @@ class InvocationRunner:
 
     def execute(self, plan, *, run_id=None, unit_id=None, inputs=None,
                 timeout=1800.0, poll_seconds=0.1, stop_timeout=30.0):
-        app = self.application
-        if app is None:
-            raise ContractError('An authoritative application/host pool is required; no direct launch fallback',
-                                code='admission_required')
-        plan, unit = self._unit(plan, unit_id)
-        if inputs:
-            raise ContractError('Recompile changed input bindings before execution', code='recompile_required')
-        if timeout <= 0 or poll_seconds <= 0 or stop_timeout <= 0:
-            raise ContractError('Timeouts and poll interval must be positive', code='invalid_timeout')
-        run_id = safe_id(run_id or uuid.uuid4().hex)
-        graph = unit.model_dump(mode='json')['payload']['graph']
-        from operon.planning.graph_models import Graph
-        from operon.planning.source_paths import remote_profile
-        parsed = Graph.model_validate(graph)
-        if remote_profile(parsed) or app.executions.applies(parsed):
-            raise ContractError('Remote/staged RunPlan execution is not implemented in K02', code='unsupported_boundary')
-        # A digest is integrity, not authority. Recompile with the selected live
-        # catalog before accepting executable payload supplied by a caller.
-        current = app.compile_plan(graph, require_files=True)
-        if current.plan_id != plan.plan_id:
-            raise ContractError('The frozen plan no longer matches the selected catalog/graph; recompile',
-                                code='stale_plan_identity')
-        graph.setdefault('runtime', {})['native_invocation'] = {
-            'abi': 1, 'plan_id': plan.plan_id, 'implementations': plan.model_dump(mode='json')['implementations']}
-        request_id = 'run-plan:' + run_id
-        # A RunPlan is itself a frozen execution unit (compiled values, pinned
-        # implementations): mark the submission as belonging to it so the
-        # task-service capsule gate can tell it apart from a bare graph run.
-        from operon.capsule.provenance import capsule_execution
-        with capsule_execution('plan:' + plan.plan_id, run_id=run_id):
-            job = app.jobs.submit({'request_id': request_id, 'graph': graph})
-        key = job['id']
-        self.root.mkdir(parents=True, exist_ok=True)
-        from operon.engine.fs import atomic_json
-        from operon.bytecode import io_path
-        receipt_path = io_path(self.root / (run_id + '.json'))
-        atomic_json(receipt_path, {'format': 'operon.run-receipt', 'schema_version': 1,
-                                  'plan_id': plan.plan_id, 'request_id': request_id,
-                                  'receipt': {'status': job['status'], 'job_id': key}})
-        deadline = time.monotonic() + timeout
-        stop_deadline = None
-        try:
-            while True:
-                job = app.jobs.details(key)
-                lifecycle = job.get('lifecycle') or {}
-                if lifecycle:
-                    job = {**job, **{field: lifecycle[field] for field in
-                           ('tree_exited', 'resources_released', 'artifact_committed') if field in lifecycle}}
-                if job.get('logs_complete') and job['status'] in ('complete', 'failed', 'cancelled'):
-                    if not job.get('coordinator_attempt') or job.get('resources_released'):
-                        break
-                if job['status'] == 'recovery_required':
-                    break
-                if time.monotonic() >= deadline and stop_deadline is None:
-                    app.jobs.cancel(key)
-                    stop_deadline = time.monotonic() + stop_timeout
-                if stop_deadline is not None and time.monotonic() >= stop_deadline:
-                    job = {**job, 'status': 'recovery_required',
-                           'error': 'Cancellation is not confirmed; ownership and leases remain with the pool'}
-                    break
-                time.sleep(poll_seconds)
-        except BaseException:
-            # A disconnected/failed observer does not own the accepted job.
-            # Its durable submission receipt allows later query/cancellation.
-            raise
-        directory = app.service.jobs_dir / key
-        output_dir = Path(job.get('output_dir') or directory / 'output')
-        status = {'complete': 'succeeded'}.get(job['status'], job['status'])
-        error = job.get('error')
-        if status == 'succeeded' and job.get('coordinator_attempt') and not job.get('artifact_committed'):
-            status, error = 'failed', 'The authoritative pool did not commit the outputs'
-        if status == 'succeeded':
-            prepared = PreparedInvocation(unit.invocation,
-                InvocationContext(directory, key, key, unit.unit_id, 0, {}),
-                directory, directory / 'task.yaml', output_dir, (), {})
-            result = NativeInvocationAdapter().collect(prepared, ExitReceipt(
-                job.get('exit_code'), 'succeeded', not job.get('tree_exited', False)))
-            if result.status != 'complete':
-                status, error = 'failed', result.error
-        if status in ('succeeded', 'cancelled') and not job.get('tree_exited'):
-            status = 'recovery_required'
-            error = 'Process-tree exit has not been confirmed by the authoritative service'
-        receipt = RunReceipt(run_id, unit.unit_id, str(job.get('coordinator_attempt') or key),
-            status, job.get('exit_code'), str(output_dir),
-            str(directory / unit.invocation.output_manifest) if (directory / unit.invocation.output_manifest).is_file() else None,
-            str(receipt_path), str(directory / 'console.log'), error,
-            fence=int(job.get('coordinator_fence') or 0),
-            job_id=key, tree_exited=bool(job.get('tree_exited')),
-            resources_released=bool(job.get('resources_released')))
-        atomic_json(receipt_path, {'format': 'operon.run-receipt', 'schema_version': 1,
-                                  'plan_id': plan.plan_id, 'request_id': request_id,
-                                  'receipt': receipt.to_json()})
-        return receipt
+        raise ContractError("Only a verified capsule can run. Use analysis.build and analysis.run.",
+                            code="capsule_required")

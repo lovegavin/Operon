@@ -1,184 +1,107 @@
-"""Shared application submission: engine journal first, compatibility files retained."""
+"""Durable submission and recovery of frozen runs. See docs/protocol/capsule-run.md."""
+
 from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
-import json
-from pathlib import Path
-import sqlite3
-import threading
-import types
+from threading import Barrier
 
 import pytest
 
-from operon.application import Application
-from operon.documents import CommandError
-from operon.engine.contracts import CommitOutcomeUnknown
-from src.web.service import Settings
-
-ROOT = Path(__file__).resolve().parents[1]
+from operon import analysis_queue
+from operon.analysis import AnalysisError
+from operon.analysis_queue import LocalQueue, work_once
+from test_analysis_queue import build, failure, local, snapshot, stored
 
 
-@pytest.fixture
-def application(tmp_path, monkeypatch):
-    monkeypatch.setenv('OPERON_ADMISSION_DIR', str(tmp_path / 'admission'))
-    monkeypatch.setenv('OPERON_ENGINE_DIR', str(tmp_path / 'engine'))
-    app = Application(Settings(tmp_path, tmp_path / '.studio', tmp_path / 'ui', testing=True,
-                                code_root=ROOT))
-    launched = []
-    lock = threading.Lock()
-    fake = {'id': 'job-fixture', 'status': 'queued', 'name': 'fixture'}
-    monkeypatch.setattr(app.jobs, '_prepare_submission',
-                        lambda graph: types.SimpleNamespace(runtime={}))
-    monkeypatch.setattr(app.jobs, 'details', lambda key: {**fake, 'id': key})
+def test_concurrent_identical_submissions_have_one_durable_identity(local):
+    accounts, user, queue, ws, capsule = local
+    gate = Barrier(16, timeout=10)
 
-    def launch(prepared, *, validated=False):
-        with lock:
-            launched.append(prepared)
-        return dict(fake)
+    def submit(_):
+        client = LocalQueue(accounts, user)
+        gate.wait()
+        try:
+            return client.submit(capsule, "shared")
+        except AnalysisError as exc:
+            assert exc.code == "request_in_progress"
 
-    monkeypatch.setattr(app.jobs, '_launch', launch)
-    yield app, launched
-    app.shutdown()
-
-
-def test_concurrent_identical_submissions_have_one_durable_identity(application):
-    app, launched = application
-    payload = {'graph': {'schema_version': 2, 'name': 'fixture', 'nodes': [], 'edges': []},
-               'request_id': 'shared-request'}
     with ThreadPoolExecutor(max_workers=16) as pool:
-        results = list(pool.map(lambda _: app.jobs._submit(deepcopy(payload)), range(24)))
-    assert len(launched) == 1
-    assert len({item['id'] for item in results}) == 1
-    assert len({item['request_id'] for item in results}) == 1
-    assert sum(1 for item in results if not item.get('reused')) == 1
-    record = app.service.engine.journal.request(
-        __import__('hashlib').sha256(b'shared-request').hexdigest())
-    assert record['state'] == 'submitted' and record['run_id'] == 'job-fixture'
-    receipts = list((app.requests).glob('*.json'))
-    assert len(receipts) == 1
-    assert json.loads(receipts[0].read_text(encoding='utf-8'))['job_id'] == 'job-fixture'
+        attempts = list(pool.map(submit, range(16)))
+    job, = queue.jobs()["jobs"]
+    assert job in attempts and all(item is None or item == job for item in attempts)
+    assert len(list(queue.base.glob("requests/*/queue.json"))) == 1
+    assert queue.submit(capsule, "shared") == job
+    assert work_once(accounts) and not work_once(accounts)
+    assert stored(ws, capsule, job["run_id"])["status"] == "succeeded"
+    assert ws.list()["capsules"][0]["runs"] == [job["run_id"]]
 
 
-def test_commit_outcome_unknown_queries_but_never_relaunches(application, monkeypatch):
-    app, launched = application
-    journal = app.service.engine.journal
-    original = journal.claim
+@pytest.mark.parametrize("point", ["queue", "pending", "ticket"])
+@pytest.mark.parametrize("published", [False, True], ids=["before-write", "lost-ack"])
+def test_reopen_after_publication_error_never_duplicates_an_accepted_run(local, monkeypatch, point, published):
+    accounts, user, queue, ws, capsule = local
+    publish = analysis_queue._publish
+    affected = []
 
-    def lost_after_commit(*args, **kwargs):
-        original(*args, **kwargs)
-        raise CommitOutcomeUnknown('commit acknowledgement lost')
+    def fail_at(path, document):
+        stage = "ticket" if path.name == "queue.json" else path.parent.name
+        if stage != point:
+            return publish(path, document)
+        affected.append(path)
+        if published:
+            publish(path, document)
+        raise OSError("interrupted publication")
 
-    monkeypatch.setattr(journal, 'claim', lost_after_commit)
-    payload = {'graph': {'schema_version': 2, 'name': 'unknown-commit', 'nodes': [], 'edges': []},
-               'request_id': 'unknown-commit'}
-    with pytest.raises(CommandError) as error:
-        app.jobs._submit(payload)
-    assert error.value.code == 'submission_uncertain'
-    assert launched == []
-    record = journal.request(__import__('hashlib').sha256(b'unknown-commit').hexdigest())
-    assert record is not None and record['state'] == 'claimed'
-
-
-def test_definite_claim_failure_returns_engine_unavailable_without_launch(application, monkeypatch):
-    app, launched = application
-    journal = app.service.engine.journal
-    original = journal.claim
-
-    def unavailable(*args, **kwargs):
-        raise sqlite3.OperationalError('database is temporarily locked')
-
-    monkeypatch.setattr(journal, 'claim', unavailable)
-    payload = {'graph': {'schema_version': 2, 'name': 'unavailable', 'nodes': [], 'edges': []},
-               'request_id': 'definite-failure'}
-    with pytest.raises(CommandError) as error:
-        app.jobs._submit(payload)
-    assert error.value.code == 'engine_unavailable'
-    assert launched == []
-    monkeypatch.setattr(journal, 'claim', original)
-    result = app.jobs._submit(payload)
-    assert result['id'] == 'job-fixture'
-    assert len(launched) == 1
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis_queue, "_publish", fail_at)
+        failure("storage_error", queue.submit, capsule, "lost")
+    path, = affected
+    assert path.is_file() == published
+    reopened = LocalQueue(accounts, user)
+    before = reopened.jobs()["jobs"]
+    if published and point == "ticket":
+        original, = before
+        assert original["run_id"] == analysis_queue._read(path)["entry"]["run_id"]
+    else:
+        assert not before and not work_once(accounts)
+    job = reopened.submit(capsule, "lost")
+    if before:
+        assert job == original
+    assert reopened.jobs() == {"jobs": [job]}
+    assert work_once(accounts) and not work_once(accounts)
+    actual = stored(ws, capsule, job["run_id"])
+    assert actual["status"] == "succeeded" and actual["capsule_id"] == capsule
+    assert ws.list()["capsules"][0]["runs"] == [job["run_id"]]
+    assert reopened.submit(capsule, "lost") == {**job, "state": "succeeded"}
 
 
-def test_request_index_unavailable_without_durable_evidence_refuses_to_launch(application, monkeypatch):
-    app, launched = application
-    journal = app.service.engine.journal
-    monkeypatch.setattr(journal, 'request', lambda key: (_ for _ in ()).throw(
-        sqlite3.OperationalError('index unavailable')))
-    payload = {'graph': {'schema_version': 2, 'name': 'no-index', 'nodes': [], 'edges': []},
-               'request_id': 'no-index'}
-    with pytest.raises(CommandError) as error:
-        app.jobs._submit(payload)
-    assert error.value.code == 'submission_uncertain'
-    assert launched == []
+def test_existing_request_with_unreadable_index_cannot_start_or_rebind(local, monkeypatch):
+    accounts, user, queue, ws, capsule = local
+    job = queue.submit(capsule, "reopen")
+    index = queue.base / "queue" / (job["run_id"] + ".json")
+    read = analysis_queue._read
+
+    def unavailable(path):
+        if path == index:
+            raise OSError("index unavailable")
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis_queue, "_read", unavailable)
+        failure("storage_error", LocalQueue(accounts, user).submit, capsule, "reopen")
+        assert not work_once(accounts)
+        assert not ws.list()["capsules"][0]["runs"]
+    assert queue.submit(capsule, "reopen") == job
+    assert work_once(accounts) and not work_once(accounts)
+    assert stored(ws, capsule, job["run_id"])["status"] == "succeeded"
 
 
-def test_request_index_unavailable_with_existing_receipt_returns_the_job(application, monkeypatch):
-    app, launched = application
-    payload = {'graph': {'schema_version': 2, 'name': 'existing', 'nodes': [], 'edges': []},
-               'request_id': 'existing-receipt'}
-    first = app.jobs._submit(payload)
-    assert first['id'] == 'job-fixture' and len(launched) == 1
-    journal = app.service.engine.journal
-    monkeypatch.setattr(journal, 'request', lambda key: (_ for _ in ()).throw(
-        sqlite3.OperationalError('index unavailable')))
-    retried = app.jobs._submit(payload)
-    assert retried['id'] == first['id'] and retried['reused']
-    assert len(launched) == 1
-
-
-def test_different_graph_for_the_same_request_is_a_conflict(application):
-    app, launched = application
-    first = {'graph': {'schema_version': 2, 'name': 'one', 'nodes': [], 'edges': []},
-             'request_id': 'conflict'}
-    app.jobs._submit(first)
-    second = deepcopy(first)
-    second['graph']['name'] = 'two'
-    with pytest.raises(CommandError) as error:
-        app.jobs._submit(second)
-    assert error.value.code == 'idempotency_conflict'
-    assert len(launched) == 1
-
-
-def test_unknown_launch_result_is_never_relaunched(application, monkeypatch):
-    app, launched = application
-
-    def lost(prepared, *, validated=False):
-        launched.append(prepared)
-        raise OSError('transport vanished after acceptance')
-
-    monkeypatch.setattr(app.jobs, '_launch', lost)
-    payload = {'graph': {'schema_version': 2, 'name': 'lost', 'nodes': [], 'edges': []},
-               'request_id': 'lost-result'}
-    with pytest.raises(OSError):
-        app.jobs._submit(payload)
-    with pytest.raises(CommandError) as error:
-        app.jobs._submit(payload)
-    assert error.value.code == 'submission_uncertain'
-    assert len(launched) == 1
-
-
-def test_recovered_job_evidence_binds_the_durable_request(application, monkeypatch):
-    app, launched = application
-    original = app.jobs._launch
-
-    def accepted_then_lost(prepared, *, validated=False):
-        result = original(prepared, validated=validated)
-        raise OSError('response lost after launch')
-
-    record = {'id': 'job-recovered', 'name': 'fixture', 'status': 'queued', 'created_at': 'now',
-              'finished_at': None, 'error': None, 'order': [], 'allocation': {},
-              'progress': {'completed': 0, 'total': 0, 'percent': 0},
-              'graph': {'runtime': {'submission_key': 'placeholder'}}}
-    folder = app.service.jobs_dir / 'job-recovered'
-    folder.mkdir(parents=True)
-    monkeypatch.setattr(app.jobs, '_launch', accepted_then_lost)
-    payload = {'graph': {'schema_version': 2, 'name': 'recovered', 'nodes': [], 'edges': []},
-               'request_id': 'recover-me'}
-    import hashlib
-    key = hashlib.sha256(b'recover-me').hexdigest()
-    record['graph']['runtime']['submission_key'] = key
-    (folder / 'job.json').write_text(json.dumps(record), encoding='utf-8')
-    monkeypatch.setattr(app.jobs, 'details', lambda value: {'id': value, 'status': 'queued'})
-    result = app.jobs._submit(payload)
-    assert result['id'] == 'job-recovered' and result['reused']
-    assert app.service.engine.journal.request(key)['run_id'] == 'job-recovered'
+def test_different_capsule_for_the_same_request_is_a_conflict(local):
+    accounts, user, queue, ws, capsule = local
+    other = build(ws, csv="group,value\nother,2\n")
+    assert other != capsule
+    original = queue.submit(capsule, "conflict")
+    before = snapshot(queue.base)
+    failure("request_conflict", LocalQueue(accounts, user).submit, other, "conflict")
+    assert snapshot(queue.base) == before
+    assert queue.jobs() == {"jobs": [original]}
+    assert work_once(accounts) and not work_once(accounts)
+    assert stored(ws, capsule, original["run_id"])["status"] == "succeeded"

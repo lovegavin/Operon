@@ -55,12 +55,26 @@ def test_no_graph_submission_in_openapi(studio):
             assert not route.include_in_schema
 
 
-def test_internal_gate_rejects_graphs_without_a_capsule(studio):
-    jobs = studio.app.state.application.jobs
-    for method in (jobs._launch, jobs._submit):
-        with pytest.raises(CommandError) as raised:
-            method({"graph": {}})
-        assert raised.value.code == "capsule_required"
+def test_internal_gate_rejects_graphs_without_a_capsule(studio, archive, monkeypatch):
+    app = studio.app.state.application
+    jobs = app.jobs
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("A retired call tried to select an executor, compile or submit work")
+
+    for target, name in ((app, "compile_plan"), (app.service, "launch"), (app.executions, "launch"),
+                         (app.workflows, "graph"), (app, "prepare")):
+        monkeypatch.setattr(target, name, forbidden)
+    before = _snapshot(archive)
+    requests = set(app.requests.iterdir())
+    for method in (jobs.launch, jobs.submit, jobs._launch, jobs._submit):
+        for payload in ({"graph": {}}, {"workflow_id": "absent", "tree_fp": "old"},
+                        {"capsule": {"token": "invalid", "capsule_id": "plan:old"}, "graph": {}}):
+            with pytest.raises(CommandError) as raised:
+                method(payload)
+            assert raised.value.code == "capsule_required" and raised.value.status == 410
+    assert _snapshot(archive) == before
+    assert set(app.requests.iterdir()) == requests
 
 
 @pytest.mark.parametrize("args", [["run", "graph.json"], ["run", "--document", "test", "--expected-revision", "0"],

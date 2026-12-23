@@ -208,11 +208,13 @@ def test_uri_encoding_roundtrip_does_not_turn_filename_percent_into_traversal(bo
         bound_app.service.root / 'literal%20.csv')
 
 
-def test_application_validation_and_submission_pass_bound_graph_to_existing_service(bound_app, monkeypatch):
+def test_application_validation_binds_storage_without_authorizing_a_run(bound_app):
+    from operon.documents import CommandError
     from operon.application import Application, TaskService
     graph = graph_for(selected(bound_app.storage))
     app = bound_app
     app.executions = SimpleNamespace(applies=lambda _: False)
+    app.binding_installed = lambda: {}
     calls = []
     app.service.validate_graph = lambda value, **_: calls.append(('validate', value)) or {'valid': True}
     from operon.readiness import ReadinessService, _digest, semantic_graph
@@ -224,8 +226,11 @@ def test_application_validation_and_submission_pass_bound_graph_to_existing_serv
     response = app.validate(graph, require_files=True)
     assert response['readiness']['bound_graph_digest'] != response['readiness']['graph_digest']
     assert response['graph']['nodes'][0]['source']['storage_ref']['version'] == selected(app.storage).version
-    assert TaskService(app)._launch(graph) == {'id': 'existing-pool-job'}
-    assert [kind for kind, _ in calls] == ['validate', 'validate', 'launch']
+    assert app._execution_binding(graph, response) == calls[0][1]
+    with pytest.raises(CommandError) as refused:
+        TaskService(app)._launch(graph, validated=True)
+    assert refused.value.code == 'capsule_required'
+    assert [kind for kind, _ in calls] == ['validate']
     assert all(value.nodes[0].source.storage_ref is None for _, value in calls)
     assert all(value.nodes[0].source.path == str(app.service.root / 'files/input.csv') for _, value in calls)
     changed = graph.model_copy(deep=True); changed.nodes[1].params['changed'] = True

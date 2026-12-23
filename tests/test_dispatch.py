@@ -1,9 +1,4 @@
-"""Dispatch target resolution tests (REMOTE-CAPSULE-v1 section 2.2).
-
-The pool's target set is flat: a capsule sent to the local root is a normal
-target, not a self-connection.  These tests cover local tree selection and the
-two resolution outcomes; no network or peer registration is involved.
-"""
+"""Historical trees cannot route work. See docs/protocol/capsule-run.md."""
 
 from __future__ import annotations
 
@@ -14,12 +9,6 @@ from pathlib import Path
 import pytest
 
 from operon import tree_cli as tree_cli_module
-from operon.dispatch import (
-    DispatchError,
-    dispatch_capsule,
-    resolve_target,
-    select_local_tree,
-)
 from operon.tree_cli import main as tree_main
 from operon.tree_registry import TreeRegistry
 
@@ -50,63 +39,11 @@ def _install(root, version, token, slots=()):
     return result
 
 
-def test_single_tree_needs_no_requirement(root):
-    installed = _install(root, "6.0.9", "alpha")
-    selected = select_local_tree(root)
-    assert selected["tree_fp"] == installed["tree_fp"]
-    assert selected["version"] == "6.0.9"
-    assert selected["path"] == installed["path"]
-    assert selected["slot_abi"] is None
-    assert selected["slot_version"] is None
-    assert [item["tree_fp"] for item in selected["candidates"]] == [installed["tree_fp"]]
+@pytest.mark.parametrize("module", ["dispatch", "tree_capability"])
+def test_cannot_select_or_forward_through_old_dispatcher(module):
+    from importlib.util import find_spec
 
-
-def test_requirement_skips_tree_without_the_slot(root):
-    plain = _install(root, "6.0.9", "plain")
-    capable = _install(root, "6.0.10", "capable", slots=[(2, "2.0")])
-    selected = select_local_tree(root, required_slot_abi=2)
-    assert plain["tree_fp"] != capable["tree_fp"]
-    assert selected["tree_fp"] == capable["tree_fp"]
-    assert selected["slot_abi"] == "2"
-    assert selected["slot_version"] == "2.0"
-    assert [item["tree_fp"] for item in selected["candidates"]] == [capable["tree_fp"]]
-
-
-def test_newer_version_then_smaller_fingerprint_wins(root):
-    older = _install(root, "6.0.9", "older", slots=[(2, "2.0")])
-    newer_a = _install(root, "6.0.10", "newer-a", slots=[(2, "2.0")])
-    newer_b = _install(root, "6.0.10", "newer-b", slots=[(2, "2.0")])
-    same_version = sorted([newer_a["tree_fp"], newer_b["tree_fp"]])
-    selected = select_local_tree(root, required_slot_abi="2")
-    assert selected["version"] == "6.0.10"
-    assert selected["tree_fp"] == same_version[0]
-    order = [item["tree_fp"] for item in selected["candidates"]]
-    assert order == [same_version[0], same_version[1], older["tree_fp"]]
-
-
-def test_missing_slot_requirement_reports_required_abi(root):
-    _install(root, "6.0.9", "only", slots=[(1, "1.0")])
-    with pytest.raises(DispatchError) as caught:
-        select_local_tree(root, required_slot_abi=7)
-    error = caught.value
-    assert error.code == "slot_abi_unavailable"
-    assert error.details["required_slot_abi"] == 7
-    assert error.details["required_slot_version"] is None
-
-
-@pytest.mark.parametrize("target", [None, "self", "local"])
-def test_local_targets_resolve_without_egress(root, target):
-    installed = _install(root, "6.0.9", "self-tree", slots=[(2, "2.0")])
-    resolved = resolve_target(root, target=target, required_slot_abi=2)
-    assert resolved["kind"] == "local"
-    assert resolved["egress"] is False
-    assert resolved["tree"]["tree_fp"] == installed["tree_fp"]
-    assert resolved["tree"]["slot_version"] == "2.0"
-
-
-def test_remote_profile_is_resolved_with_egress(root):
-    resolved = resolve_target(root, target="peer-x")
-    assert resolved == {"kind": "remote", "profile": "peer-x", "egress": True}
+    assert find_spec("operon." + module) is None
 
 
 @pytest.mark.parametrize("value", ["2", "9"])
@@ -118,74 +55,6 @@ def test_tree_cannot_select_an_interpreter(root, capsys, value):
     assert not capsys.readouterr().out
     assert not hasattr(tree_cli_module, "select_tree")
     assert tree_main(["--root", str(root), "list"]) == 0
-
-
-class _Pool:
-    """Minimal pool handle: records the one run dispatch asks for."""
-
-    def __init__(self):
-        self.calls = []
-
-    def run(self, capsule_id, **kwargs):
-        self.calls.append((capsule_id, kwargs))
-        return {"run_id": "run-test", "status": "completed", "executed": True}
-
-
-def test_dispatch_without_a_pool_is_pool_unavailable(root):
-    _install(root, "6.0.9", "no-pool", slots=[(2, "2.0")])
-    with pytest.raises(DispatchError) as caught:
-        dispatch_capsule(root, "cap-1", required_slot_abi=2)
-    assert caught.value.code == "pool_unavailable"
-    assert caught.value.details["root"] == str(root)
-
-
-def test_dispatch_self_executes_on_the_selected_tree(root):
-    installed = _install(root, "6.0.9", "self-run", slots=[(2, "2.0")])
-    pool = _Pool()
-    result = dispatch_capsule(root, "cap-1", required_slot_abi=2, pool=pool)
-    assert result["kind"] == "local"
-    assert result["egress"] is False
-    assert result["tree"]["tree_fp"] == installed["tree_fp"]
-    assert result["run"]["status"] == "completed"
-    capsule_id, kwargs = pool.calls[0]
-    assert capsule_id == "cap-1"
-    assert kwargs["target"] == "self"
-    assert kwargs["tree_fp"] == installed["tree_fp"]
-    assert kwargs["need_slot_abi"] == 2
-    assert kwargs["tree_root"] == root
-
-
-def test_dispatch_profile_forwards_with_egress(root):
-    calls = []
-
-    def forward(profile, capsule_id, *, execute=True):
-        calls.append((profile, capsule_id, execute))
-        return {"job_id": "job-1"}
-
-    result = dispatch_capsule(root, "cap-2", target="peer-x", forward=forward)
-    assert result["kind"] == "remote"
-    assert result["egress"] is True
-    assert result["forwarded"] is True
-    assert result["profile"] == "peer-x"
-    assert result["run"] == {"job_id": "job-1"}
-    assert calls == [("peer-x", "cap-2", True)]
-
-
-def test_preselected_tree_is_never_reselected(root, monkeypatch):
-    installed = _install(root, "6.0.9", "preselected", slots=[(2, "2.0")])
-    _install(root, "6.1.0", "newer", slots=[(2, "2.0")])
-
-    def refuse(*args, **kwargs):
-        raise AssertionError("dispatch must use the preselected tree, not select again")
-
-    monkeypatch.setattr("operon.dispatch.select_local_tree", refuse)
-    pool = _Pool()
-    result = dispatch_capsule(root, "cap-9", tree_fp=installed["tree_fp"], pool=pool)
-    assert result["tree"]["tree_fp"] == installed["tree_fp"]
-    assert result["tree"]["version"] == "6.0.9"
-    capsule_id, kwargs = pool.calls[0]
-    assert capsule_id == "cap-9"
-    assert kwargs["tree_fp"] == installed["tree_fp"]
 
 
 def test_tree_has_no_public_run_entry(root):

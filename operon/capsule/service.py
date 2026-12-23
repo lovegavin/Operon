@@ -1,7 +1,4 @@
-"""Capsule service: build, inspect/open, export, import, accept, repack and run.
-
-One implementation shared by the CLI, the HTTP routes and the MCP tools
-(``AGENTS.md`` rule 3: adapters are not separate engines).
+"""Historical capsule archives. Live execution follows docs/protocol/capsule-run.md.
 
 Store layout under ``<store>`` (normally ``<operon data dir>/capsules``)::
 
@@ -2472,60 +2469,6 @@ class CapsuleService:
         self._write_acceptance(capsule_id, record)
         return self.inspect(capsule_id)
 
-    def _tree_root(self, explicit=None):
-        """Return the fixed root whose trees this gateway dispatches to."""
-        if explicit is not None:
-            root = Path(explicit)
-            return root.parent if root.name == "data" else root
-        application = getattr(self, "application", None)
-        settings = getattr(getattr(application, "service", None), "settings", None)
-        value = getattr(settings, "root", None)
-        if value:
-            root = Path(value)
-            return root.parent if root.name == "data" else root
-        from ..installation import stable_root
-
-        stable = stable_root()
-        if stable is None:
-            raise CapsuleError(TREE_REQUIRED, "cannot locate this gateway's tree root")
-        root = Path(stable)
-        return root.parent if root.name == "data" else root
-
-    def _executor_tree(self, *, target: str, tree_fp, tree_root, need_slot_abi, need_slot_minor):
-        """Bind a gateway dispatch to one tree of this root by capability.
-
-        A plain local run keeps its legacy behaviour and carries no tree
-        binding.  A dispatch the gateway sends to itself must name an executor:
-        an explicit ``tree_fp`` wins, otherwise the most capable tree of the
-        root is chosen and recorded.  ``current``/``active`` is never consulted.
-        """
-        if target not in ("local", "self"):
-            raise CapsuleError(CAPSULE_RUN_FAILED, f"unknown dispatch target: {target!r}")
-        from ..tree_capability import TREE_REQUIRED, select_executor, tree_capability
-        from ..tree_registry import TreeRegistry, TreeRegistryError
-
-        if tree_fp:
-            if target == "self":
-                try:
-                    TreeRegistry(self._tree_root(tree_root)).require(str(tree_fp))
-                except TreeRegistryError as error:
-                    raise CapsuleError(error.code or TREE_REQUIRED, str(error), error.details) from error
-            return str(tree_fp)
-        if need_slot_abi is None and not need_slot_minor:
-            if target == "local":
-                return None
-            raise CapsuleError(TREE_REQUIRED,
-                               "dispatching to this gateway needs a tree_fp or a slot requirement")
-        registry = TreeRegistry(self._tree_root(tree_root))
-        chosen = select_executor(registry, abi=need_slot_abi, minor_version=need_slot_minor)
-        if chosen is None:
-            raise CapsuleError(
-                TREE_REQUIRED,
-                "no tree in this root can execute the capsule; pass tree_fp explicitly",
-                {"trees": [{key: capability[key] for key in ("tree_fp", "version", "slot_abi", "ready", "reason")}
-                           for capability in (tree_capability(record) for record in registry.trees())]})
-        return chosen["tree_fp"]
-
     def run(
         self,
         capsule_id: str,
@@ -2535,19 +2478,11 @@ class CapsuleService:
         runner: Runner | None = None,
         run_id: str | None = None,
         requested_by: str | None = None,
-        target: str = "local",
-        tree_fp: str | None = None,
-        tree_root: str | Path | None = None,
-        need_slot_abi: int | None = None,
-        need_slot_minor: str | None = None,
     ) -> dict:
+        if mode != "local" or (execute and runner is None):
+            raise CapsuleError("history_read_only", "Use analysis.build and analysis.run for a new run")
         capsule_id = self._require_id(capsule_id)
         identity = self._identity(capsule_id)
-        executor_tree = self._executor_tree(target=target, tree_fp=tree_fp, tree_root=tree_root,
-                                            need_slot_abi=need_slot_abi, need_slot_minor=need_slot_minor)
-        if mode != "local":
-            raise CapsuleError(CAPSULE_RUN_FAILED, f"unknown run mode: {mode!r}; submit to a peer through /api/v1/remote/capsules")
-
         report = self._report(capsule_id)
         if not report["runnable"]:
             failure = next((check for check in report["checks"] if not check["ok"]), None)
@@ -2580,7 +2515,6 @@ class CapsuleService:
             "executed": False,
             "requested_at": _now(),
             "requested_by": requested_by or self.created_by,
-            "tree_fp": executor_tree,
             "acceptance": (report.get("acceptance") or {}).get("decision"),
             "checks": report["checks"],
             "steps": steps,
@@ -2589,7 +2523,7 @@ class CapsuleService:
         _write_json(run_dir / "run.json", record)
         try:
             self._append_run_event(capsule_id, run_id, receipt_events.run_started(
-                origin=capsule_id, executor=executor_tree or capsule_id,
+                origin=capsule_id, executor=capsule_id,
                 executed_by=str(record.get("requested_by") or self.created_by),
                 capsule_id=capsule_id, run_id=run_id))
         except receipt_events.ReceiptError:
@@ -2597,12 +2531,6 @@ class CapsuleService:
         except Exception as error:  # noqa: BLE001 - a ledger failure is a run failure
             raise CapsuleError(CAPSULE_RUN_FAILED, f"{run_id}: cannot open receipt: {error}") from error
 
-        if execute and runner is None and self.application is not None:
-            from .runner import application_runner
-
-            runner = application_runner(self.application)
-        if execute and runner is None:
-            raise CapsuleError(CAPSULE_RUN_FAILED, "capsule execution needs an application or an explicit runner")
         if execute and runner is not None:
             try:
                 outcome = runner(
@@ -2623,7 +2551,7 @@ class CapsuleService:
                 _write_json(run_dir / "run.json", record)
                 try:
                     self._append_run_event(capsule_id, run_id, receipt_events.failed(
-                        origin=capsule_id, executor=executor_tree or capsule_id,
+                        origin=capsule_id, executor=capsule_id,
                         executed_by=str(record.get("requested_by") or self.created_by),
                         capsule_id=capsule_id, run_id=run_id))
                 except receipt_events.ReceiptError:
@@ -2640,7 +2568,7 @@ class CapsuleService:
             _write_json(run_dir / "run.json", record)
             try:
                 self._append_run_event(capsule_id, run_id, receipt_events.succeeded(
-                    origin=capsule_id, executor=executor_tree or capsule_id,
+                    origin=capsule_id, executor=capsule_id,
                     executed_by=str(record.get("requested_by") or self.created_by),
                     capsule_id=capsule_id, run_id=run_id))
             except receipt_events.ReceiptError as error:
@@ -2696,6 +2624,8 @@ class CapsuleService:
 
     def resume(self, capsule_id: str, run_id: str, *, execute: bool = True,
                runner: Runner | None = None, requested_by: str | None = None) -> dict:
+        if runner is None:
+            raise CapsuleError("history_read_only", "Use analysis.build and analysis.run for a new run")
         capsule_id = self._require_id(capsule_id)
         run_dir, record = self._run_record(capsule_id, run_id)
         status = str(record.get("status") or "")
@@ -2718,12 +2648,6 @@ class CapsuleService:
             failure = next((check for check in report["checks"] if not check["ok"]), None)
             raise CapsuleError((failure or {}).get("code") or PLAN_NOT_READY,
                                (failure or {}).get("detail") or "capsule is not runnable")
-        if runner is None and self.application is not None:
-            from .runner import application_runner
-            runner = application_runner(self.application)
-        if runner is None:
-            raise CapsuleError(CAPSULE_RUN_FAILED,
-                               "capsule execution needs an application or an explicit runner")
         attempts = int(record.get("attempts") or 1) + 1
         record.update({
             "status": "running", "executed": False, "attempts": attempts,
@@ -2941,11 +2865,7 @@ def run_capsule(
     remote_key: str | None = None,
 ) -> dict:
     if mode != "local" or remote is not None or remote_key is not None:
-        raise ValueError(
-            "remote capsule execution is not performed by CapsuleService.run; "
-            "submit through POST /api/v1/remote/capsules (operon remote submit). "
-            "See docs/design/CAPSULE-RUN-MODES-2026-12-11.md"
-        )
+        raise ValueError("remote capsule execution is unavailable for historical archives")
     return service_for(application, directory=store).run(
         capsule_id,
         execute=execute,

@@ -1,40 +1,53 @@
-"""Regression: capsule runs compile through the execution preparation boundary."""
+"""A historical plan cannot invoke the catalog or a worker. See docs/protocol/capsule-run.md."""
 
-import json
-from pathlib import Path
 from types import SimpleNamespace
 
-from operon.capsule.runner import application_runner
+import pytest
+
+from operon.application import Application
+from operon.capsule.errors import CapsuleError
+from operon.capsule.service import CapsuleService
+from operon.contracts import ContractError
+from operon.documents import CommandError
+from operon.execution import InvocationRunner
 
 
-class _Receipt:
-    status = "succeeded"
-    job_id = "job_1"
-
-    def to_json(self):
-        return {"status": self.status, "job_id": self.job_id}
+def _forbidden(*args, **kwargs):
+    pytest.fail("A historical request reached the catalog or worker")
 
 
-class _Application:
-    def __init__(self):
-        self.calls = []
+@pytest.mark.parametrize("action", ["run", "resume"])
+def test_application_cannot_execute_an_archived_graph(action, tmp_path, monkeypatch):
+    app = SimpleNamespace(compile_plan=_forbidden, run_plan=_forbidden)
+    archive = CapsuleService(tmp_path / "archive", application=app)
+    monkeypatch.setattr(archive, "_report", _forbidden)
+    with pytest.raises(CapsuleError) as caught:
+        if action == "run":
+            archive.run("sbx1_" + "a" * 64, execute=True)
+        else:
+            archive.resume("sbx1_" + "a" * 64, "old")
+    assert caught.value.code == "history_read_only"
+    assert not list(archive.root.iterdir())
 
-    def compile_plan(self, graph, values=None, *, require_files=False):
-        self.calls.append({"values": values, "require_files": require_files})
-        return SimpleNamespace(plan_id="plan-1")
 
-    def run_plan(self, plan, *, run_id=None, **kwargs):
-        return _Receipt()
+@pytest.mark.parametrize("arg", ["tree_fp", "tree_root", "target", "need_slot_abi", "need_slot_minor"])
+def test_archive_cannot_select_an_executor(tmp_path, arg):
+    archive = CapsuleService(tmp_path)
+    with pytest.raises(TypeError, match=arg):
+        archive.run("old", execute=True, runner=_forbidden, **{arg: "old"})
+    assert not list(tmp_path.iterdir())
 
 
-def test_application_runner_compiles_without_explicit_values(tmp_path: Path):
-    plan_root = tmp_path / "plan"
-    plan_root.mkdir()
-    (plan_root / "graph.json").write_text(json.dumps({"graph": {"nodes": [], "edges": []}}), encoding="utf-8")
-    application = _Application()
-    runner = application_runner(application)
-    result = runner({"plan_root": str(plan_root), "run_dir": str(tmp_path / "run"), "run_id": "run-1"})
-
-    assert application.calls == [{"values": None, "require_files": True}]
-    assert result["status"] == "completed"
-    assert result["plan_id"] == "plan-1"
+def test_invocation_cannot_assert_capsule_identity(tmp_path, monkeypatch):
+    app = SimpleNamespace(jobs=SimpleNamespace(submit=_forbidden), compile_plan=_forbidden)
+    plan = {"plan_id": "plan:" + "a" * 64, "graph": {}, "capsule": {"token": "obsolete"}}
+    with pytest.raises(CommandError) as error:
+        Application.run_plan(app, plan, root=tmp_path)
+    assert error.value.code == "capsule_required" and error.value.status == 410
+    for application in (None, app):
+        runner = InvocationRunner(tmp_path, application=application)
+        monkeypatch.setattr(runner, "_unit", _forbidden)
+        with pytest.raises(ContractError) as error:
+            runner.execute(plan, run_id="old")
+        assert error.value.code == "capsule_required"
+    assert not list(tmp_path.iterdir())

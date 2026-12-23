@@ -409,7 +409,7 @@ class RemotePlans:
     def _run_capsule(self, params: Mapping[str, Any]) -> dict:
         capsule_id = self._capsule_id(params)
         execute = bool(params.get("execute", False))
-        if execute and self.runner is None and self.application is None:
+        if execute and self.runner is None:
             raise CommandError("run_unavailable",
                                "no capsule runner is available on this workspace",
                                status=409)
@@ -418,10 +418,7 @@ class RemotePlans:
                 capsule_id, mode="local", execute=execute,
                 runner=self.runner, requested_by="remote")
         except CapsuleError as error:
-            code = error.code
-            if execute and "needs an application or an explicit runner" in error.message:
-                code = "run_unavailable"
-            raise CommandError(code, error.message, details=error.details)
+            raise CommandError(error.code, error.message, details=error.details) from error
         job_id = str(result.get("run_id") or "")
         status = str(result.get("status") or "prepared")
         run_receipt: dict = {}

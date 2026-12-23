@@ -416,33 +416,21 @@ def test_real_cli_autostart_and_mcp_no_window(environment):
             assert not instances(directory)
 
 
-def test_remote_submission_preserves_pins_for_target_verification():
+def test_remote_graph_submission_never_refreshes_pins_or_contacts_target():
+    from copy import deepcopy
     from types import SimpleNamespace
-    from operon.application import Application as SharedApplication, TaskService
-    from operon.storage.inputs import StorageInputBindings
-    captured = {}
-    fresh = {'version': '9.9.9', 'sha256': 'f' * 64}
+    from operon.application import TaskService
+    from operon.documents import CommandError
 
-    class Application:
-        service = SimpleNamespace()
-        _execution_binding = SharedApplication._execution_binding
+    def forbidden(*args, **kwargs):
+        pytest.fail("A retired request attempted to prepare or launch a remote graph")
 
-        def __init__(self):
-            self.storage_inputs = StorageInputBindings(self)
-
-        def prepare(self, graph):
-            captured['pins'] = dict(graph.plugin_lock)
-            graph.plugin_lock['describe'] = fresh
-            return graph
-
-        def validate(self, *args, **kwargs):
-            return {}
-
-        readiness = SimpleNamespace(require_ready=lambda *args, **kwargs: None)
-
+    app = SimpleNamespace(service=SimpleNamespace(launch=forbidden), prepare=forbidden)
     body = {'schema_version': 2, 'name': 'remote pin refresh', 'nodes': [], 'edges': [],
             'runtime': {'execution': {'kind': 'ssh', 'profile_id': 'offline'}},
             'plugin_lock': {'describe': {'version': '0.0.1', 'sha256': '0' * 64}}}
-    prepared = TaskService(Application())._prepare_submission(body)
-    assert captured['pins'] == body['plugin_lock']
-    assert prepared.plugin_lock == body['plugin_lock']
+    before = deepcopy(body)
+    with pytest.raises(CommandError) as caught:
+        TaskService(app).submit({"graph": body, "allow_version_mismatch": True})
+    assert caught.value.code == "capsule_required" and caught.value.status == 410
+    assert before == body

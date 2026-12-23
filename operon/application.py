@@ -1,24 +1,14 @@
-"""Transport-independent application services shared by Studio, CLI and MCP.
-
-The scientific worker, host admission ledger, streaming store and SSH execution
-coordinator remain the single execution implementation. No canvas is required.
-"""
+"""Historical Studio services. See docs/protocol/capsule-run.md for execution."""
 from copy import deepcopy
-from datetime import datetime, timezone
 import base64
-import hashlib
-import json
 from pathlib import Path
 import threading
-import uuid
 from urllib.parse import urlencode
 
 from .documents import CommandError, layout
 from .task_files import TaskFiles
 from .bytecode import io_path
-from .engine.contracts import CommitOutcomeUnknown
 from src.web.models import Graph, SaveWorkflow
-from src.web.storage import FileLock, atomic_json
 from src.web.service import JobService, read_json
 from .libraries.binding import backfill_graph, installed_versions, validate_graph_bindings
 
@@ -93,10 +83,7 @@ class Application:
             require_files=require_files, freeze_defaults=values is None)
 
     def run_plan(self, plan, *, root=None, run_id=None, **kwargs):
-        """Submit a checked plan through the authoritative task/pool service."""
-        from .execution import InvocationRunner
-        directory = root or (self.service.directory / 'plans')
-        return InvocationRunner(directory, application=self).execute(plan, run_id=run_id, **kwargs)
+        raise _capsule_required()
 
     def prepare(self, graph):
         graph = Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph
@@ -386,36 +373,6 @@ class TaskService:
         self.app = application
         self.service = application.service
 
-    _BINDING_ERRORS = {
-        'missing': 'graph_binding_required',
-        'library_not_installed': 'library_not_installed',
-        'version_mismatch': 'library_version_mismatch',
-        'operator_unknown': 'operator_unknown',
-        'operator_ambiguous': 'operator_ambiguous',
-    }
-
-    def _require_bindings(self, graph, *, allow_version_mismatch=False):
-        """Reject a run whose operator nodes are not bound to an installed release.
-
-        Reading an old graph backfills uniquely resolvable operators, so legacy
-        workflows keep working; anything still unresolved (or pinned to a release
-        that is not installed) must be fixed before execution.
-        """
-        graph, _backfilled, _unresolved = backfill_graph(graph)
-        report = validate_graph_bindings(
-            graph, installed=self.app.binding_installed(),
-            allow_version_mismatch=bool(allow_version_mismatch))
-        problems = [row for row in report if row['status'] != 'bound']
-        if problems:
-            first = problems[0]
-            code = self._BINDING_ERRORS.get(first['status'], 'graph_binding_required')
-            details = {'nodes': [{'node_id': row['node_id'], 'status': row['status'],
-                                  'reasons': row['reasons']} for row in problems],
-                       'protocol': 'operon.graph/1'}
-            raise CommandError(code, f"Graph binding rejected for {first['node_id']}: {first['status']}",
-                               422, details)
-        return graph
-
     def backend(self, key):
         if self.app.executions.owns(key):
             return self.app.executions
@@ -454,321 +411,17 @@ class TaskService:
                   if j.get('summary', {}).get('status') in ACTIVE]
         return sorted(set(local + coordinated + remote))
 
-    def _recover(self, request_key):
-        # Only needed after an interrupted response/publication, not on polling.
-        for folder in (self.app.executions.directory, self.service.jobs_dir):
-            for path in folder.glob('*/job.json'):
-                value = read_json(path, {})
-                runtime = value.get('graph', {}).get('runtime', {})
-                if runtime.get('submission_key') == request_key and not runtime.get('execution_parent_id'):
-                    return self.details(value['id'])
-        for record in self.service.remotes.state.get('jobs', {}).values():
-            value = record.get('job') or record.get('last_job') or {}
-            if value.get('graph', {}).get('runtime', {}).get('submission_key') == request_key:
-                return self.details(value['id'])
-        return None
-
     def launch(self, graph, *, allow_version_mismatch=False):
-        """Compatibility entry for a user click without an idempotency key.
-
-        A graph is not an execution unit: when the caller is outside a capsule
-        execution (the canvas Run button, operon run through the bridge, a
-        script), the graph is frozen into an ephemeral capsule and that capsule
-        is dispatched.  A build failure is a 422; there is no direct fallback.
-        """
-        from .capsule import provenance, session_run
-
-        if provenance.current() is None:
-            return session_run.launch_graph_as_capsule(
-                self.app, graph, allow_version_mismatch=allow_version_mismatch)
-        with self.app.submission_guard:
-            if self.app.stopping:
-                raise CommandError('service_stopping', 'The service is stopping; retry after it restarts', 503)
-            graph = Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph
-            result = self._launch(graph, allow_version_mismatch=allow_version_mismatch)
-            return {**result, 'binding_override': True} if allow_version_mismatch else result
+        raise _capsule_required()
 
     def _launch(self, graph, *, validated=False, allow_version_mismatch=False):
-        from .capsule.provenance import require as _require_capsule_origin
-
-        _require_capsule_origin()
-        graph = self._require_bindings(graph, allow_version_mismatch=allow_version_mismatch)
-        if not validated:
-            graph = self.app._execution_binding(graph, self.app.validate(graph, require_files=True))
-        else:
-            graph = self.app.storage_inputs.bind(graph)
-        if getattr(self.service, 'pool_remote', False) and not self.app.executions.applies(graph):
-            try:
-                return self.service.launch(graph)
-            except Exception as exc:  # noqa: BLE001 - pool authority failure is explicit
-                raise _pool_error(exc) from exc
-        try:
-            return (self.app.executions.launch(graph) if self.app.executions.applies(graph)
-                    else self.service.launch(graph))
-        except Exception as exc:  # noqa: BLE001 - pool authority failure is explicit
-            if getattr(self.service, 'pool_remote', False):
-                raise _pool_error(exc) from exc
-            raise
-
-    def _prepare_submission(self, graph, *, allow_version_mismatch=False):
-        original = Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph
-        original = self._require_bindings(original, allow_version_mismatch=allow_version_mismatch)
-        from src.web.source_paths import remote_profile
-        remote = remote_profile(original)
-        prepared = self.app.prepare(original.model_copy(deep=True))
-        # Freeze values while retaining historical implementation requirements.
-        # The worker-launch snapshot must resolve those pins itself so its
-        # migration receipt remains attached to this run's immutable evidence.
-        def retain_pins(before, after):
-            after.plugin_lock.update(before.plugin_lock)
-            nodes = {node.id: node for node in after.nodes}
-            for node in before.nodes:
-                if node.kind == 'route':
-                    retain_pins(node.route.graph, nodes[node.id].route.graph)
-        # Placement does not grant permission to replace executable identities.
-        retain_pins(original, prepared)
-        return self.app._execution_binding(prepared, self.app.validate(prepared, require_files=True))
+        raise _capsule_required()
 
     def submit(self, payload):
-        # A bare graph payload is a request to run, not a run.  Freeze it into a
-        # capsule first; the capsule runner re-enters this method with a
-        # provenance marker to start the ordinary job.
-        from .capsule import provenance, session_run
-
-        if provenance.current() is None:
-            return session_run.submit_payload_as_capsule(self.app, payload)
-        # Serialize durable acceptance with shutdown; scientific jobs still run
-        # concurrently under the existing admission/memory coordinator.
-        with self.app.submission_guard:
-            if self.app.stopping:
-                raise CommandError('service_stopping', 'The service is stopping; retry after it restarts', 503)
-            return self._submit(payload)
+        raise _capsule_required()
 
     def _submit(self, payload):
-        from .capsule.provenance import require as _require_capsule_origin
-
-        _require_capsule_origin(payload=payload)
-        allow_version_mismatch = bool(payload.get('allow_version_mismatch'))
-        tree_fp = str(payload.get('tree_fp') or '')
-        request_id = payload.get('request_id') or uuid.uuid4().hex
-        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 200:
-            raise CommandError('invalid_request', 'request_id must be a nonempty string of at most 200 characters')
-        request = {k: payload[k] for k in ('graph', 'workflow_id', 'expected_version') if k in payload}
-        digest = hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
-        request_key = hashlib.sha256(request_id.encode()).hexdigest()
-        receipt_path = self.app.requests / (request_key + '.json')
-        if getattr(self.service, 'pool_remote', False):
-            if getattr(self.service, 'pool_client', None) is None:
-                raise CommandError(
-                    'engine_unavailable',
-                    'The shared pool address/token is invalid; no local executor fallback was used',
-                    503, {'reason': self.service.pool_error or 'invalid pool configuration'})
-            graph = self.app.workflows.graph(payload)
-            if self.app.executions.applies(Graph.model_validate(layout(graph)) if isinstance(graph, dict) else graph):
-                # The workflow journal owns orchestration; each scientific unit
-                # is submitted idempotently to its execution host's pool.
-                return self._submit_file(payload, request_id, request_key, digest,
-                                         allow_version_mismatch=allow_version_mismatch)
-            prepared = self._prepare_submission(graph, allow_version_mismatch=allow_version_mismatch)
-            prepared.runtime['submission_key'] = request_key
-            try:
-                result = self.service.launch(self.app.storage_inputs.bind(prepared), request_id=request_id)
-            except Exception as exc:  # noqa: BLE001 - pool failure is explicit
-                code = getattr(exc, 'code', None)
-                if code == 'idempotency_conflict':
-                    raise CommandError('idempotency_conflict',
-                                       'request_id was already used for a different graph', 409) from exc
-                raise CommandError(
-                    'engine_unavailable',
-                    'The shared pool is unavailable; no local executor fallback was used',
-                    503, {'request_id': request_id,
-                          'reason': f'{type(exc).__name__}: {exc}'}) from exc
-            try:
-                atomic_json(receipt_path, {
-                    'request_id': request_id, 'digest': digest, 'state': 'submitted',
-                    'run_id': result.get('id'), 'authority': 'pool', 'tree_fp': tree_fp,
-                    'created_at': datetime.now(timezone.utc).isoformat()})
-            except OSError as exc:
-                # The pool submission already committed; a compatibility mirror
-                # failure must not turn it into an apparent submission failure.
-                self.service.pool_error = f'receipt mirror: {type(exc).__name__}: {exc}'
-            return result
-        journal = self._journal
-        if journal is None:
-            return self._submit_file(payload, request_id, request_key, digest)
-        # Fast path: a durable engine claim is the idempotency authority.
-        try:
-            existing = journal.request(request_key)
-        except Exception as exc:  # noqa: BLE001 - the durable outcome must be classified
-            # The request index cannot answer.  An existing legacy receipt can
-            # still be recovered safely; otherwise no new work may start.
-            if read_json(receipt_path) is not None:
-                return self._submit_file(payload, request_id, request_key, digest)
-            self.app.service.engine_error = f'{type(exc).__name__}: {exc}'
-            raise CommandError(
-                'submission_uncertain',
-                'The durable request index is unavailable; the submission outcome is unknown',
-                503, {'request_id': request_id, 'reason': f'{type(exc).__name__}: {exc}'}) from exc
-        if existing is not None:
-            return self._reuse(existing, request_id, digest, request_key)
-        graph = self.app.workflows.graph(payload)
-        prepared = self._prepare_submission(graph, allow_version_mismatch=allow_version_mismatch)
-        prepared.runtime['submission_key'] = request_key
-        try:
-            claim = journal.claim(request_key, digest, operation='submit',
-                                  receipt={'request_id': request_id})
-        except CommitOutcomeUnknown as exc:
-            # The transaction may have committed.  Probe and recover, but never
-            # launch again under an uncertain claim.
-            try:
-                existing = journal.request(request_key)
-            except Exception as probe:
-                self.app.service.engine_error = f'{type(probe).__name__}: {probe}'
-                raise CommandError(
-                    'submission_uncertain',
-                    'The submission transaction outcome is unknown and could not be verified',
-                    503, {'request_id': request_id,
-                          'reason': f'{type(exc).__name__}: {exc}',
-                          'probe': f'{type(probe).__name__}: {probe}'}) from exc
-            if existing is not None:
-                if existing.get('run_id'):
-                    return self._reuse(existing, request_id, digest, request_key)
-                if existing['state'] not in ('claimed', 'launching'):
-                    return self._reuse(existing, request_id, digest, request_key)
-                raise CommandError(
-                    'submission_uncertain',
-                    'The submission transaction outcome is unknown; inspect jobs before retrying',
-                    409, {'request_id': request_id, 'reason': str(exc)}) from exc
-            raise CommandError(
-                'submission_uncertain',
-                'The submission transaction outcome is unknown; inspect jobs before retrying',
-                409, {'request_id': request_id, 'reason': str(exc)}) from exc
-        except Exception as exc:  # noqa: BLE001 - every other rollback is definite
-            code = getattr(exc, 'code', None)
-            if code == 'idempotency_conflict':
-                raise CommandError('idempotency_conflict',
-                                   'request_id was already used for a different graph', 409) from exc
-            # The transaction rolled back before commit.  Do not fall back to a
-            # second submission path: that would create two authorities for one
-            # request while the engine is enabled.
-            self.app.service.engine_error = f'{type(exc).__name__}: {exc}'
-            raise CommandError(
-                'engine_unavailable',
-                'The durable request store is temporarily unavailable; retry the same request_id',
-                503, {'request_id': request_id, 'reason': f'{type(exc).__name__}: {exc}'}) from exc
-        if not claim.created:
-            return self._reuse(claim.record, request_id, digest, request_key)
-        # Compatibility mirror for older binaries and manual recovery.
-        path = receipt_path
-        receipt = {'request_id': request_id, 'digest': digest, 'state': 'pending',
-                   'tree_fp': tree_fp,
-                   'created_at': datetime.now(timezone.utc).isoformat()}
-        atomic_json(path, receipt)
-        try:
-            result = self._launch(prepared, validated=True, allow_version_mismatch=allow_version_mismatch)
-        except Exception as error:
-            recovered = self._recover(request_key)
-            if recovered:
-                try:
-                    journal.bind(request_key, recovered['id'],
-                                 receipt={'request_id': request_id, 'digest': digest})
-                except Exception as bind_error:  # noqa: BLE001 - recovery evidence is still returned
-                    self.app.service.engine_error = f'{type(bind_error).__name__}: {bind_error}'
-                atomic_json(path, {**receipt, 'state': 'submitted', 'job_id': recovered['id']})
-                return {**recovered, 'request_id': request_id, 'reused': True}
-            try:
-                journal.fail(request_key, str(error))
-            except Exception as journal_error:  # noqa: BLE001 - the original failure is authoritative
-                self.app.service.engine_error = f'{type(journal_error).__name__}: {journal_error}'
-            atomic_json(path, {**receipt, 'state': 'pending', 'error': str(error)})
-            raise
-        try:
-            journal.bind(request_key, result['id'],
-                         receipt={'request_id': request_id, 'digest': digest})
-        except Exception as bind_error:  # noqa: BLE001 - the launched job is the durable evidence
-            # The worker is running and its submission_key is in job.json; a
-            # later retry can recover and bind it.  Do not report a false failure.
-            self.app.service.engine_error = f'{type(bind_error).__name__}: {bind_error}'
-        atomic_json(path, {**receipt, 'state': 'submitted', 'job_id': result['id']})
-        return {**result, 'request_id': request_id, 'reused': False}
-
-    @property
-    def _journal(self):
-        runtime = getattr(self.service, 'engine', None)
-        if runtime is None or getattr(runtime, 'error', None):
-            return None
-        return getattr(runtime, 'journal', None)
-
-    def _reuse(self, record, request_id, digest, request_key):
-        if record['digest'] != digest:
-            raise CommandError('idempotency_conflict', 'request_id was already used for a different graph', 409)
-        if record.get('run_id'):
-            try:
-                return {**self.details(record['run_id']), 'request_id': request_id, 'reused': True}
-            except (KeyError, CommandError):
-                pass
-        if record['state'] in ('claimed', 'launching'):
-            record = self._journal.wait(request_key, timeout=120) or record
-            if record.get('run_id'):
-                return {**self.details(record['run_id']), 'request_id': request_id, 'reused': True}
-        recovered = self._recover(request_key)
-        if recovered:
-            self._journal.bind(request_key, recovered['id'],
-                               receipt={'request_id': request_id, 'digest': digest})
-            receipt_path = self.app.requests / (request_key + '.json')
-            receipt = read_json(receipt_path, {})
-            atomic_json(receipt_path, {**receipt, 'request_id': request_id, 'digest': digest,
-                                       'state': 'submitted', 'job_id': recovered['id']})
-            return {**recovered, 'request_id': request_id, 'reused': True}
-        if record['state'] in ('claimed', 'launching', 'pending'):
-            raise CommandError('submission_uncertain',
-                               'Submission was interrupted; inspect jobs before using a new request_id', 409,
-                               {'request_id': request_id})
-        raise CommandError('submission_failed',
-                           (record.get('receipt') or {}).get('error') or
-                           'Submission failed; use a new request_id after fixing the cause')
-
-    def _submit_file(self, payload, request_id, request_key, digest, *, prepared=None,
-                     allow_version_mismatch=False):
-        path = self.app.requests / (request_key + '.json')
-        with FileLock(path.with_suffix('.lock'), timeout=120):
-            receipt = read_json(path)
-            if receipt:
-                if receipt['digest'] != digest:
-                    raise CommandError('idempotency_conflict', 'request_id was already used for a different graph', 409)
-                if receipt.get('job_id'):
-                    return {**self.details(receipt['job_id']), 'request_id': request_id, 'reused': True}
-                recovered = self._recover(request_key)
-                if recovered:
-                    atomic_json(path, {**receipt, 'state': 'submitted', 'job_id': recovered['id']})
-                    return {**recovered, 'request_id': request_id, 'reused': True}
-                # A crash before/around submission must never silently duplicate
-                # work. The retained receipt is evidence for manual reconciliation.
-                if receipt['state'] == 'pending':
-                    raise CommandError('submission_uncertain', 'Submission was interrupted; inspect jobs before using a new request_id', 409,
-                                       {'request_id': request_id})
-                raise CommandError('submission_failed', receipt.get('error', 'Submission failed; use a new request_id after fixing the cause'))
-            if prepared is None:
-                graph = self.app.workflows.graph(payload)
-                prepared = self._prepare_submission(graph, allow_version_mismatch=allow_version_mismatch)
-            prepared.runtime['submission_key'] = request_key
-            receipt = {'request_id': request_id, 'digest': digest, 'state': 'pending',
-                       'created_at': datetime.now(timezone.utc).isoformat()}
-            atomic_json(path, receipt)
-            try:
-                result = self._launch(prepared, validated=True, allow_version_mismatch=allow_version_mismatch)
-            except Exception as error:
-                recovered = self._recover(request_key)
-                if recovered:
-                    atomic_json(path, {**receipt, 'state': 'submitted', 'job_id': recovered['id']})
-                    return {**recovered, 'request_id': request_id, 'reused': True}
-                # A transport exception can arrive after a remote worker was
-                # accepted. Without durable job evidence this remains uncertain;
-                # never advise a blind resubmission under a fresh identity.
-                atomic_json(path, {**receipt, 'state': 'pending', 'error': str(error)})
-                raise
-            atomic_json(path, {**receipt, 'state': 'submitted', 'job_id': result['id']})
-            return {**result, 'request_id': request_id, 'reused': False}
+        raise _capsule_required()
 
     def logs(self, key, *, offset=0, limit=65536):
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 1048576:
@@ -808,8 +461,10 @@ class TaskService:
                 'status': job['status'], 'error': job.get('error')}
 
 
-
-
+def _capsule_required():
+    return CommandError("capsule_required",
+                        "Save a revision with analysis.save, freeze it with analysis.build, then use analysis.run.",
+                        410)
 
 
 def _pool_error(exc: Exception) -> CommandError:
