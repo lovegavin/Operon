@@ -248,12 +248,13 @@ def test_viewer_cannot_view_or_edit_local_asset_plans(tmp_path):
 
 def _strict_capsule_plan(tmp_path, plan_id, username, capsule_id):
     from operon.assets import plan as asset_plan
+    from operon.root_remote import RemoteAdapter
 
     document = {
         "schema": "asset-plan/1",
         "source": {"type": "library", "name": capsule_id, "library_version": "1.0.0"},
         "entries": [],
-        "created_by": {"username": username, "root_id": "test-root"},
+        "created_by": {"username": username, "root_id": RemoteAdapter(tmp_path, tmp_path / "data").local_root_id()},
         "capsule_id": capsule_id,
     }
     document = asset_plan.finalize_plan(document, created_at="2026-12-16T04:00:00+00:00")

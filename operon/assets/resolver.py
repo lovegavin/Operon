@@ -20,7 +20,6 @@ PLAN_ID_PATTERN = re.compile(r"^asp1_[0-9a-f]{32}$")
 
 BLOBS_DIR = "blobs"
 ASSET_DIR = "assets"
-PLANS_DIR = "plans"
 WORKSPACES_DIR = "workspaces"
 
 
@@ -553,15 +552,9 @@ def finalize_plan_edit(
 
 
 def save_plan(data: str | Path, plan: Mapping[str, Any]) -> Path:
-    plan = validate_resolved(plan)
-    directory = Path(data) / PLANS_DIR
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / (plan["plan_id"] + ".json")
-    path.write_text(
-        canonical_bytes(plan).decode("utf-8") + "\n",
-        encoding="utf-8",
-    )
-    return path
+    from .saved import persist_resolved
+
+    return persist_resolved(data, plan)
 
 
 __all__ = [

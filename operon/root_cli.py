@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from . import root_state
+from .assets import saved as saved_assets
 from .version import build_int as _product_build
 from .accounts import (COMPUTE_COMMANDS, DEFAULT_MCP_KEY_TTL_DAYS, LIMIT_FIELDS, SET_COMPUTE_LIMITS,
                        Accounts, AccountsError, compute_limit_target)
@@ -1257,34 +1259,6 @@ _HANDLERS = {
     ("__remote-exec", None): "cmd_remote_exec",
     ("help", None): "cmd_help",
 }
-
-
-def _asset_plan_visible_to(document, username, role, root_id=None):
-    """Whether this root identity may see, use, edit or delete a saved plan.
-
-    Asset plans are account-scoped: ordinary accounts are limited to their own
-    plans, while any active root owner/admin may inspect and edit every plan.
-    This is also the management predicate (visibility == editability).  When
-    a recorded root id is present, it must match the current root as well;
-    legacy plans that only recorded a username remain readable at that root.
-    """
-
-    if str(role or "") in ("owner", "admin"):
-        return True
-    if not isinstance(document, dict):
-        return False
-    created_by = document.get("created_by")
-    owner_root = None
-    if isinstance(created_by, dict):
-        owner = created_by.get("username") or created_by.get("account")
-        owner_root = created_by.get("root_id")
-    else:
-        owner = created_by
-    if not (isinstance(owner, str) and owner and owner == str(username or "")):
-        return False
-    if root_id is not None and owner_root not in (None, ""):
-        return str(owner_root) == str(root_id)
-    return True
 
 
 class RootApp:
@@ -3753,29 +3727,16 @@ class RootApp:
         document["admin"] = record.get("role") in ("owner", "admin")
         return document
 
-    def _saved_asset_plan_file(self, plan_id):
-        for directory in (Path(self.data) / "asset-plans", Path(self.data) / "plans"):
-            if not directory.is_dir():
-                continue
-            for candidate in sorted(directory.glob("*.json")):
-                try:
-                    document = json.loads(candidate.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                if isinstance(document, dict) and document.get("plan_id") == plan_id:
-                    return candidate
-        return None
-
     def _remote_asset_plan_list(self, params):
-        username, record = self._remote_session_account(params)
+        _, record = self._remote_session_account(params)
         from .assets import plan as asset_plan
 
-        executor_root_id = str(self.remote_adapter.local_root_id() or "")
+        access = saved_assets.PlanAccess(self.accounts, record, root_state.root_fingerprint(self.root) or "")
         plans = asset_plan.list_plans(Path(self.data))
         plans = [
             {**plan, **asset_plan.completeness(plan)}
             for plan in plans
-            if _asset_plan_visible_to(plan, username, record.get("role"), root_id=executor_root_id)
+            if access.allows(plan)
         ]
         return {"plans": plans}
 
@@ -3792,140 +3753,37 @@ class RootApp:
             raise CLIError(error.code, error.message, EXIT_TARGET) from None
 
     def _remote_asset_plan_save(self, params):
-        username, record = self._remote_session_account(params)
-        import stat
-        from .assets import plan as asset_plan
-        from .assets import resolver as asset_resolver
+        _, account = self._remote_session_account(params)
+        from .assets import AssetError
 
+        access = saved_assets.PlanAccess(self.accounts, account, saved_assets.local_identity(self.root, self.data))
         original = params.get("plan")
         if not isinstance(original, dict):
             raise CLIError("invalid_argument", "plan must be an object", EXIT_USAGE)
-        requested_id = str(original.get("plan_id") or "")
-        target = self._saved_asset_plan_file(requested_id) if requested_id else None
-        existing = None
-        if target is not None:
-            try:
-                existing = json.loads(target.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                existing = None
-            if not isinstance(existing, dict):
-                raise CLIError("asset_plan_not_found", "no saved asset plan with that id", EXIT_TARGET)
-            if not _asset_plan_visible_to(
-                existing, username, record.get("role"),
-                root_id=str(self.remote_adapter.local_root_id() or ""),
-            ):
-                raise CLIError(
-                    "permission_denied",
-                    "an account may only edit its own asset plans",
-                    EXIT_AUTH,
-                )
         try:
-            candidate = dict(original)
-            if existing is not None:
-                # Ownership and provenance are server-owned metadata.  Restore
-                # them before finalizing because created_by and capsule_id are
-                # covered by the plan digest; finalize_plan drops origin, so put
-                # the stored origin back on the checked result afterwards.
-                for key in ("created_by", "capsule_id", "origin", "created_at"):
-                    if key in existing:
-                        candidate[key] = existing[key]
-                    else:
-                        candidate.pop(key, None)
-            else:
-                # Uploading a new plan is allowed for every signed-in local
-                # account.  The target root stamps its own owner, time and plan
-                # identity; client-supplied creation metadata is never trusted.
-                for key in ("plan_id", "created_at", "origin", "created_by"):
-                    candidate.pop(key, None)
-                candidate["created_by"] = {
-                    "username": username,
-                    "root_id": str(self.remote_adapter.local_root_id() or ""),
-                }
-            if existing is not None:
-                # Saved library and resolver plans both keep their identity;
-                # finalize_plan_edit records the new content digest.
-                checked = asset_plan.finalize_plan_edit(
-                    candidate, existing, data_root=Path(self.data)
-                )
-            elif asset_resolver.is_resolver_plan(original):
-                checked = asset_plan.finalize_plan(
-                    candidate,
-                    created_at=(existing or {}).get("created_at"),
-                    data_root=Path(self.data),
-                )
-            else:
-                checked = asset_plan.finalize_plan(candidate)
-            if existing is not None and existing.get("origin") is not None:
-                checked["origin"] = existing["origin"]
-        except Exception as error:
-            code = str(getattr(error, "code", "") or "asset_plan_invalid")
-            raise CLIError(code, str(error), EXIT_TARGET) from None
-        try:
-            payload_text = json.dumps(checked, ensure_ascii=False, indent=2) + "\n"
-            is_resolver = asset_resolver.is_resolver_plan(checked)
-            if existing is not None:
-                destination = target
-            else:
-                folder = Path(self.data) / ("plans" if is_resolver else "asset-plans")
-                folder.mkdir(parents=True, exist_ok=True)
-                destination = folder / (str(checked["plan_id"]) + ".json")
-            if existing is None and destination.exists():
-                raise CLIError(
-                    "asset_plan_exists",
-                    "an asset plan with that id already exists",
-                    EXIT_TARGET,
-                )
-            temporary = destination.with_name(
-                "." + destination.name + "." + os.urandom(6).hex() + ".tmp"
-            )
-            temporary.write_text(payload_text, encoding="utf-8")
-            os.chmod(temporary, stat.S_IREAD)
-            if destination.exists():
-                try:
-                    os.chmod(destination, stat.S_IREAD | stat.S_IWRITE)
-                except OSError:
-                    pass
-            os.replace(temporary, destination)
-            from .assets.install import forget_readiness
-            forget_readiness(Path(self.data), str(checked["plan_id"]))
-        except CLIError:
-            raise
+            checked = saved_assets.save_plan(self.data, original, access, allow_new=True)
+        except AssetError as error:
+            code = EXIT_AUTH if error.code == "permission_denied" else EXIT_TARGET
+            raise CLIError(error.code, error.message, code) from None
         except OSError as error:
             raise CLIError("asset_plan_save_failed", str(error), EXIT_TARGET) from None
         return {"plan": checked}
 
     def _remote_asset_plan_delete(self, params):
-        username, record = self._remote_session_account(params)
-        import stat
+        from .assets import AssetError
 
+        _, record = self._remote_session_account(params)
         plan_id = str(params.get("plan_id") or "").strip()
         if not plan_id:
             raise CLIError("invalid_argument", "plan_id is required", EXIT_USAGE)
-        removed = 0
-        for directory in (Path(self.data) / "asset-plans", Path(self.data) / "plans"):
-            if not directory.is_dir():
-                continue
-            for candidate in sorted(directory.glob("*.json")):
-                try:
-                    document = json.loads(candidate.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                if isinstance(document, dict) and document.get("plan_id") == plan_id:
-                    if not _asset_plan_visible_to(
-                        document, username, record.get("role"),
-                        root_id=str(self.remote_adapter.local_root_id() or ""),
-                    ):
-                        raise CLIError(
-                            "permission_denied",
-                            "an account may only delete its own asset plans",
-                            EXIT_AUTH,
-                        )
-                    try:
-                        os.chmod(candidate, stat.S_IREAD | stat.S_IWRITE)
-                        candidate.unlink()
-                        removed += 1
-                    except OSError:
-                        pass
+        access = saved_assets.PlanAccess(self.accounts, record, root_state.root_fingerprint(self.root) or "")
+        try:
+            removed = saved_assets.delete_plan(self.data, plan_id, access)
+        except AssetError as error:
+            code = EXIT_AUTH if error.code == "permission_denied" else EXIT_TARGET
+            raise CLIError(error.code, error.message, code) from None
+        except OSError as error:
+            raise CLIError("asset_plan_delete_failed", str(error), EXIT_TARGET) from None
         return {"removed": removed, "plan_id": plan_id}
 
     def _remote_asset_deploy_plan(self, params, progress=None):

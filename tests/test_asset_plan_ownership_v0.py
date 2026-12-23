@@ -172,7 +172,8 @@ def test_remote_asset_plan_upload_assigns_native_owner_and_reports_completeness(
     viewer_token = _remote_token(app, "viewer")
     saved = app._remote_asset_plan_save({"remote_session": viewer_token, "plan": forged})["plan"]
     assert saved["created_by"] == {
-        "username": "viewer", "root_id": app.remote_adapter.local_root_id()
+        "username": "viewer", "root_id": app.remote_adapter.local_root_id(),
+        "account_created_at": app.accounts.list(only="viewer")[0]["created_at"],
     }
     assert (data / "plans" / (saved["plan_id"] + ".json")).is_file()
     viewer_rows = app._remote_asset_plan_list({"remote_session": viewer_token})["plans"]
@@ -387,7 +388,7 @@ def test_local_asset_plan_edit_keeps_id_records_digest_and_rejects_forgery(tmp_p
 
 
 def test_asset_plan_ownership_is_root_qualified_with_legacy_fallback():
-    from operon.root_cli import _asset_plan_visible_to
+    from operon.assets.saved import visible_to as _asset_plan_visible_to
 
     foreign = {"created_by": {"username": "viewer", "root_id": "root-b"}}
     assert _asset_plan_visible_to(foreign, "viewer", "agent", root_id="root-b")
@@ -396,3 +397,150 @@ def test_asset_plan_ownership_is_root_qualified_with_legacy_fallback():
     legacy = {"created_by": {"username": "viewer"}}
     assert _asset_plan_visible_to(legacy, "viewer", "agent", root_id="root-a")
     assert not _asset_plan_visible_to(legacy, "other", "agent", root_id="root-a")
+
+
+def _external():
+    return asset_plan.finalize_plan({
+        "schema": "asset-plan/1", "source": {"type": "library", "name": "demo"},
+        "entries": [], "created_by": {"username": "owner", "root_id": "outside"},
+    })
+
+
+def _upload(client, headers, document):
+    return client.post("/api/asset-plans/save", headers=headers, json={"upload": True, "plan": document})
+
+
+def test_first_upload_serializes_identical_files_and_recovers_after_failed_write(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from operon.assets import saved
+    from operon.root_state import root_fingerprint
+
+    client, accounts = _client_and_accounts(tmp_path)
+    headers = _headers(client, "viewer", "viewer-pass-1")
+    source = _external()
+    invalid = {**source, "plan_id": "a" * 64}
+    assert _upload(client, headers, invalid).status_code == 422
+    assert client.post("/api/plans", headers=headers, json={"document": invalid}).status_code == 422
+    assert root_fingerprint(tmp_path) is None
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        replies = list(pool.map(lambda _: _upload(client, headers, source), range(4)))
+    assert sorted(r.status_code for r in replies) == [200, 409, 409, 409], [r.text for r in replies]
+    document, = [r.json()["plan"] for r in replies if r.status_code == 200]
+    assert document["created_by"] == {
+        "username": "viewer", "root_id": root_fingerprint(tmp_path),
+        "account_created_at": accounts.list(only="viewer")[0]["created_at"],
+    }
+    assert document["plan_id"] != source["plan_id"]
+    folder = tmp_path / "data/asset-plans"
+    target, = folder.iterdir()
+    assert asset_plan.load_plan(target) == document
+    before = target.read_bytes(), target.stat().st_mode
+
+    def fail_replace(src, dst):
+        assert dst == target
+        raise OSError("simulated disk failure")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(saved.os, "replace", fail_replace)
+        with pytest.raises(OSError, match="disk failure"):
+            saved.edit_plan(tmp_path / "data", target, document, document)
+    assert list(folder.iterdir()) == [target]
+    assert (target.read_bytes(), target.stat().st_mode) == before
+    edit = {**document, "source": {"type": "library", "name": "changed"}}
+    res = _upload(client, headers, edit)
+    assert res.status_code == 422 and "asset_plan_id_mismatch" in res.text
+    assert target.read_bytes() == before[0]
+    updated = client.post("/api/asset-plans/save", headers=headers, json={"plan": edit})
+    assert updated.status_code == 200, updated.text
+    assert asset_plan.load_plan(target)["source"]["name"] == "changed"
+    stale = client.post("/api/asset-plans/save", headers=headers, json={"plan": document})
+    assert stale.status_code == 409 and "asset_plan_changed" in stale.text
+    assert asset_plan.load_plan(target) == updated.json()["plan"]
+
+
+def test_existing_id_upload_keeps_author_and_account_recreation_does_not_inherit_plans(tmp_path):
+    client, accounts = _client_and_accounts(tmp_path)
+    accounts.create("other", "agent", password="other-pass-1")
+    owner = _headers(client, "owner", "owner-pass-1")
+    viewer = _headers(client, "viewer", "viewer-pass-1")
+    other = _headers(client, "other", "other-pass-1")
+    app = _root_app(tmp_path)
+    old_token = _remote_token(app, "viewer")
+    legacy = _plan(tmp_path, "viewer", "d" * 64)
+    source = _external()
+    original = _upload(client, viewer, source).json()["plan"]
+    edited = asset_plan.finalize_plan_edit({
+        **original, "created_by": source["created_by"], "source": {"type": "library", "name": "changed"},
+    }, original)
+    assert _upload(client, other, edited).status_code == 403
+    response = _upload(client, owner, edited)
+    assert response.status_code == 200, response.text
+    result = response.json()["plan"]
+    for key in ("created_by", "created_at", "plan_id"):
+        assert result[key] == original[key]
+    assert result["source"]["name"] == "changed"
+    ids = {result["plan_id"], legacy["plan_id"]}
+    assert {r["plan_id"] for r in app._remote_asset_plan_list({"remote_session": old_token})["plans"]} == ids
+    accounts.delete("viewer")
+    accounts.create("viewer", "agent", password="new-viewer-pass")
+    assert client.get("/api/asset-plans", headers=viewer).status_code == 401
+    with pytest.raises(CLIError):
+        app._remote_asset_plan_list({"remote_session": old_token})
+    fresh = _headers(client, "viewer", "new-viewer-pass")
+    token = _remote_token(app, "viewer")
+    assert client.get("/api/asset-plans", headers=fresh).json()["plans"] == []
+    assert app._remote_asset_plan_list({"remote_session": token})["plans"] == []
+    for doc in (legacy, result):
+        assert _upload(client, fresh, doc).status_code == 403
+        with pytest.raises(CLIError) as denied:
+            app._remote_asset_plan_delete({"remote_session": token, "plan_id": doc["plan_id"]})
+        assert denied.value.code == "permission_denied"
+    new = _upload(client, fresh, source).json()["plan"]
+    assert new["plan_id"] not in ids
+    assert new["created_by"]["account_created_at"] != result["created_by"]["account_created_at"]
+    assert [row["plan_id"] for row in app._remote_asset_plan_list({"remote_session": token})["plans"]] == [new["plan_id"]]
+    path = tmp_path / "data/asset-plans/readiness" / (new["plan_id"] + ".json")
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(b"{}")
+    assert app._remote_asset_plan_delete({"remote_session": token, "plan_id": new["plan_id"]})["removed"] == 1
+    assert not path.exists()
+    assert {r["plan_id"] for r in client.get("/api/asset-plans", headers=owner).json()["plans"]} == ids
+
+
+def test_unresolved_plans_are_independent_for_each_account_and_safe_to_list(tmp_path):
+    from operon import root_modules
+    from operon.assets import resolver
+    from operon.assets.index import AssetIndex
+
+    client, accounts = _client_and_accounts(tmp_path)
+    accounts.create("other", "agent", password="other-pass-1")
+    data = tmp_path / "data"
+    requirements = {"schema": "asset-requirements/1", "requirements": [
+        {"id": "absent", "kind": "file", "mount": "input", "required": True, "selector": {"sha256": "0" * 64}},
+    ]}
+    source = resolver.resolve(data, requirements, "viewer")
+    first, second = [_upload(client, _headers(client, name, name + "-pass-1"), source).json()["plan"]
+                     for name in ("viewer", "other")]
+    assert first["plan_id"] != second["plan_id"]
+    assert source["content_sha256"] == first["content_sha256"] == second["content_sha256"]
+    with pytest.raises(asset_plan.AssetError) as conflict:
+        resolver.save_plan(data, {**first, "created_by": second["created_by"]})
+    assert conflict.value.code == "asset_plan_exists"
+    index = AssetIndex(data / "assets")
+    index.register({"kind": "resource", "id": "x", "version": "1", "size": 3},
+                   data / "private", "a" * 64, {"link_target": "private"})
+    ctx = {"root": tmp_path, "data": data, "account": "viewer", "role": "agent"}
+    for kind in ("list", "status"):
+        response = root_modules.handle({"module": "asset", "kind": kind}, ctx)
+        assert response["status"] == "succeeded", response
+        assert response["plans"] == ([first["plan_id"] + ".json"] if kind == "list" else 1)
+        assert "private" not in json.dumps(response) and "assets_root" not in response
+    admin = {**ctx, "account": "owner", "role": "owner"}
+    query = {"module": "asset", "kind": "resolve", "requirements": requirements, "save": True}
+    saved = root_modules.handle(query, admin)
+    assert saved["code"] == "asset_unresolved", saved
+    record, = [row for row in asset_plan.list_plans(data) if row["created_by"]["username"] == "owner"]
+    assert record["created_by"]["account_created_at"] == accounts.list(only="owner")[0]["created_at"]
+    assert record["created_by"]["root_id"] == first["created_by"]["root_id"]
+    assert root_modules.handle(query, admin)["code"] == "asset_unresolved"
+    assert len(asset_plan.list_plans(data)) == 3

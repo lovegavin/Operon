@@ -79,3 +79,89 @@ def test_operator_assets_read_only_and_scoped_to_account(saved_library, live_stu
     assert saved["plan_id"] == saved["content_sha256"] == original["plan_id"]
     assert {"environment", "environments", "requirements"}.isdisjoint(saved)
     record_property("saved_plan", json.dumps(saved))
+
+
+def _upload(name):
+    return finalize_plan({
+        "schema": "asset-plan/1",
+        "source": {"type": "library", "name": name, "library_version": "1.0.0"},
+        "created_by": {"username": "bob", "root_id": "foreign"},
+        "operators": {"report": []}, "entries": [],
+    })
+
+
+UPLOAD = r"""
+  const win = doc.defaultView;
+  const el = name => doc.getElementById('asset-' + name);
+  const assets = async () => {
+    doc.querySelector('#nav a[href="#/assets"]').click();
+    await wait('no saved plans', () => !doc.querySelector('#page-assets').hidden &&
+      el('saved-count').textContent.includes('0 ') && !el('saved-rows').querySelector('button'));
+  };
+  await assets();
+  el('upload-panel').querySelector('summary').click();
+  const file = el('upload-file'), submit = el('upload-submit'), notice = el('upload-status');
+  const pick = plan => {
+    const transfer = new win.DataTransfer();
+    transfer.items.add(new win.File([JSON.stringify(plan)], '表资产.json', {type:'application/json'}));
+    file.files = transfer.files;
+    file.dispatchEvent(new win.Event('change', {bubbles:true}));
+    check(!submit.disabled && notice.hidden, 'can submit');
+    submit.click();
+  };
+  const uploaded = async code => {
+    await wait('upload response', () => !notice.hidden && !submit.disabled);
+    check(notice.textContent.includes(code), notice.textContent);
+    return notice.textContent;
+  };
+  const original = __FIRST__;
+  pick({...original, source:{...original.source, name:'changed'}});
+  const invalid = await uploaded('asset_plan_id_mismatch');
+  check(el('plan-editor').hidden && !el('saved-rows').querySelector('button'), 'invalid not saved');
+  pick(original);
+  const saved = await uploaded('alice');
+  check(!file.value && !el('plan-editor').hidden && el('plan-run').disabled && !el('plan-save').disabled,
+        'own file can be edited but not deployed');
+  pick(original);
+  const duplicate = await uploaded('asset_plan_exists');
+  check(el('saved-rows').querySelectorAll('[data-asset-plan-action="edit"]').length === 1, 'one file');
+  const real = win.fetch.bind(win);
+  let release, received, delivered;
+  const blocked = new Promise(resolve => { release = resolve; });
+  win.fetch = async (...args) => {
+    const response = await real(...args);
+    if (String(args[0]).endsWith('/api/asset-plans/save')) {
+      received = await response.clone().json();
+      await blocked;
+      delivered = true;
+    }
+    return response;
+  };
+  pick(__SECOND__);
+  await wait('second response', () => received?.plan?.plan_id);
+  await logout();
+  doc.defaultView.location.hash = '#/analysis';
+  await login('Bob');
+  await assets();
+  release();
+  await wait('late response released', () => delivered);
+  await new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
+  check(!file.value && !submit.disabled && notice.hidden && !notice.textContent &&
+        el('plan-editor').hidden && !el('saved-rows').querySelector('button') &&
+        !doc.querySelector('#page-assets').textContent.includes(received.plan.plan_id), 'account changed');
+  await observe({invalid, saved, duplicate, late:received.plan.plan_id});
+""".replace("__FIRST__", json.dumps(_upload("first"))).replace("__SECOND__", json.dumps(_upload("second")))
+
+
+@pytest.mark.parametrize("live_studio", [UPLOAD], indirect=True, ids=["asset-upload"])
+def test_upload_and_delayed_response_after_login(tmp_path, live_studio, record_property):
+    observed = live_studio[0].get(timeout=45)
+    assert "late" in observed, observed
+    plans = [load_plan(p) for p in (tmp_path / "data/asset-plans").glob("*.json")]
+    assert len(plans) == 2
+    assert {doc["source"]["name"] for doc in plans} == {"first", "second"}
+    for doc in plans:
+        assert doc["created_by"]["username"] == "alice"
+        assert doc["created_by"]["account_created_at"]
+        assert doc["plan_id"] in observed["saved" if doc["source"]["name"] == "first" else "late"]
+    record_property("asset_upload", json.dumps(observed, ensure_ascii=False))

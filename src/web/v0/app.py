@@ -25,6 +25,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from operon import command_tasks, mcp_service
+from operon.assets import saved as saved_assets
+from operon.assets.errors import AssetError
 from operon.receipts import HistoryAccess
 from operon.accounts import COMPUTE_COMMANDS, SET_COMPUTE_LIMITS, Accounts
 from operon.paths import data_dir, secrets_dir, workspaces_dir
@@ -141,36 +143,12 @@ def _can_manage_root(principal: Principal, target: str, root_path: Path) -> bool
     return _remote_target_admin(root_path, target, principal.username)
 
 
-def _may_view_asset_plan(principal: Principal, document: dict[str, Any]) -> bool:
-    """Asset plans are visible to their creator and to root administrators."""
-    return _may_manage_asset_plan(principal, document)
-
-
 def _asset_plan_owner_name(document: dict[str, Any]) -> str | None:
     """Return the original creator recorded in a plan's provenance."""
     creator = document.get("created_by")
     if isinstance(creator, dict):
         creator = creator.get("username")
     return creator if isinstance(creator, str) and creator else None
-
-
-def _may_manage_asset_plan(principal: Principal, document: dict[str, Any]) -> bool:
-    """Only the original creator or a root operator may edit or delete a plan."""
-    return bool(principal.is_operator) or _asset_plan_owner_name(document) == principal.username
-
-
-def _find_asset_plan(root_path: Path, plan_id: str) -> tuple[Path | None, dict[str, Any] | None]:
-    for directory in (root_path / "data" / "asset-plans", root_path / "data" / "plans"):
-        if not directory.is_dir():
-            continue
-        for candidate in sorted(directory.glob("*.json")):
-            try:
-                document = json.loads(candidate.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            if isinstance(document, dict) and document.get("plan_id") == plan_id:
-                return candidate, document
-    return None, None
 
 
 def _studio_root(root_path: Path) -> Path:
@@ -247,6 +225,11 @@ def create_app(root: Path | str | None = None) -> FastAPI:
 
     def _principal(request: Request) -> Principal:
         return authenticate(accounts, request.headers.get("authorization"))
+
+    def _plan_access(principal: Principal):
+        from operon.root_state import root_fingerprint
+
+        return saved_assets.PlanAccess(accounts, principal.account, root_fingerprint(root_path) or "")
 
     async def _body(request: Request) -> dict[str, Any]:
         try:
@@ -852,6 +835,11 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         document = payload.get("document")
         if not isinstance(document, dict):
             raise ApiError("invalid_argument", "'document' must be a JSON object")
+        if document.get("schema") == "asset-plan/1":
+            try:
+                saved_assets.validate_upload(document)
+            except AssetError as error:
+                raise ApiError(error.code, error.message) from None
         raw_name = payload.get("name")
         if raw_name is None:
             name = uuid.uuid4().hex + ".json"
@@ -954,6 +942,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
                 raise ApiError(getattr(error, "code", "remote_error"), str(getattr(error, "message", error))) from None
             plans = result.get("plans") or []
         else:
+            local_access = _plan_access(principal)
             plans = asset_plan.list_plans(root_path / "data")
         decorated: list[dict[str, Any]] = []
         for item in plans:
@@ -962,7 +951,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             row = dict(item)
             owner = _asset_plan_owner_name(row)
             if target == "local":
-                visible = bool(principal.is_operator) or owner == principal.username
+                visible = local_access.allows(row)
             else:
                 visible = remote_admin or (bool(owner) and owner == remote_account)
             if not visible:
@@ -998,13 +987,16 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     @app.post("/api/asset-plans/save")
     async def asset_plan_save(request: Request) -> dict[str, Any]:
         principal = _principal(request)
-        import stat
-        from operon.assets import resolver as asset_resolver
 
         payload = await _body(request)
         target_name = str(payload.get("target") or "local").strip() or "local"
         plan = payload.get("plan")
+        if not isinstance(plan, dict):
+            raise ApiError("asset_plan_invalid", "plan must be an object")
+        upload = payload.get("upload") is True
         if target_name != "local":
+            if upload:
+                raise ApiError("invalid_argument", "Upload to the signed-in local root only")
             if _remote_target_access(root_path, target_name, principal.username) is None:
                 raise ApiError("permission_denied", "sign in to the target root to edit asset plans")
             from operon.root_remote import RemoteError
@@ -1017,48 +1009,16 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             except RemoteError as error:
                 raise ApiError(getattr(error, "code", "remote_error"), str(getattr(error, "message", error))) from None
             return {"schema": "asset-plans/1", "ok": True, "plan": result.get("plan") or plan}
-        from operon.assets import plan as asset_plan
-
-        if not isinstance(plan, dict) or not str(plan.get("plan_id") or ""):
-            raise ApiError("asset_plan_invalid", "plan must carry its saved plan_id")
-        target, existing = _find_asset_plan(root_path, str(plan.get("plan_id") or ""))
-        if target is None:
-            raise ApiError("asset_plan_not_found", "no saved asset plan with that id", status=404)
-        if not _may_manage_asset_plan(principal, existing or {}):
-            raise ApiError("permission_denied", "you may only edit your own asset plans")
         try:
-            candidate = dict(plan)
-            # Ownership and provenance come from the saved document, never
-            # from editable request content.  created_by and capsule_id are
-            # covered by the plan digest, so restore them before finalizing;
-            # restoring them afterwards would silently invalidate plan_id.
-            for key in ("created_by", "capsule_id", "origin", "created_at"):
-                if existing and key in existing:
-                    candidate[key] = existing[key]
-                else:
-                    candidate.pop(key, None)
-            # Saved library and resolver plans both keep their original id;
-            # their new content digest is recorded separately for verification.
-            checked = asset_plan.finalize_plan_edit(
-                candidate, existing, data_root=root_path / "data"
-            )
-            # finalize_plan deliberately leaves provenance out of the digest
-            # and out of its return value; keep the stored origin.
-            if existing and existing.get("origin") is not None:
-                checked["origin"] = existing["origin"]
-        except Exception as error:
-            code = str(getattr(error, "code", "") or "asset_plan_invalid")
-            raise ApiError(code, str(error)) from None
-        try:
-            payload_text = json.dumps(checked, ensure_ascii=False, indent=2) + "\n"
-            # An edit rewrites the same saved identity. run_service reads the
-            # plan file by id on every run, so the new content_sha256 is picked
-            # up there; readiness caches derived from the old content must go.
-            os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
-            target.write_text(payload_text, encoding="utf-8")
-            os.chmod(target, stat.S_IREAD)
-            from operon.assets.install import forget_readiness
-            forget_readiness(root_path / "data", str(checked["plan_id"]))
+            access = _plan_access(principal)
+            if upload and not access.root_id:
+                saved_assets.validate_upload(plan)
+                root_id = await run_in_threadpool(saved_assets.local_identity, root_path, data_dir(root_path))
+                access = saved_assets.PlanAccess(accounts, principal.account, root_id)
+            checked = await run_in_threadpool(
+                saved_assets.save_plan, data_dir(root_path), plan, access, upload=upload)
+        except AssetError as error:
+            raise ApiError(error.code, error.message) from None
         except OSError as error:
             raise ApiError("asset_plan_save_failed", str(error)) from None
         return {"schema": "asset-plans/1", "ok": True, "plan": checked}
@@ -1066,7 +1026,6 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     @app.post("/api/asset-plans/delete")
     async def asset_plan_delete(request: Request) -> dict[str, Any]:
         principal = _principal(request)
-        import stat
 
         payload = await _body(request)
         target_name = str(payload.get("target") or "local").strip() or "local"
@@ -1086,24 +1045,13 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             except RemoteError as error:
                 raise ApiError(getattr(error, "code", "remote_error"), str(getattr(error, "message", error))) from None
             return {"schema": "asset-plans/1", "ok": True, "removed": result.get("removed") or 0, "plan_id": plan_id}
-        removed = 0
-        for directory in (root_path / "data" / "asset-plans", root_path / "data" / "plans"):
-            if not directory.is_dir():
-                continue
-            for candidate in sorted(directory.glob("*.json")):
-                try:
-                    document = json.loads(candidate.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                if isinstance(document, dict) and document.get("plan_id") == plan_id:
-                    if not _may_manage_asset_plan(principal, document):
-                        raise ApiError("permission_denied", "you may only delete your own asset plans")
-                    try:
-                        os.chmod(candidate, stat.S_IREAD | stat.S_IWRITE)
-                        candidate.unlink()
-                        removed += 1
-                    except OSError:
-                        pass
+        try:
+            removed = await run_in_threadpool(
+                saved_assets.delete_plan, data_dir(root_path), plan_id, _plan_access(principal))
+        except AssetError as error:
+            raise ApiError(error.code, error.message) from None
+        except OSError as error:
+            raise ApiError("asset_plan_delete_failed", str(error)) from None
         return {"schema": "asset-plans/1", "ok": True, "removed": removed, "plan_id": plan_id}
 
     # -- receipts -----------------------------------------------------

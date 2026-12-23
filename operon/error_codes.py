@@ -56,7 +56,9 @@ ERROR_CODES: dict[str, tuple[int, str]] = {
     "asset_plan_invalid": (422, "the asset plan fails validation"),
     "asset_schema_invalid": (422, "the asset declaration fails validation"),
     "asset_plan_id_mismatch": (422, "the plan identity or content digest is invalid"),
+    "asset_plan_not_found": (404, "no saved asset plan with this id"),
     "asset_plan_exists": (409, "a saved asset plan already has this identity"),
+    "asset_plan_changed": (409, "the asset plan changed while saving"),
     "asset_plan_incomplete": (422, "the plan omits a required asset"),
     "asset_assembly_failed": (409, "the asset store could not assemble the requested requirements"),
     # runs and receipts

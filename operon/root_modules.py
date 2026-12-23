@@ -28,7 +28,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .assets import blob_store
+from .assets import blob_store, saved as saved_assets
 from .assets.errors import AssetError
 from .assets.index import AssetIndex
 from .authorization import HISTORY_MODULES, retired_history_request, retired_slot_request
@@ -467,6 +467,32 @@ def _graph_show(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
 # -- asset ----------------------------------------------------------------
 
 
+def _asset_access(ctx, *, create=False):
+    from .accounts import Accounts, AccountsError
+
+    accounts = Accounts(ctx["data"], ctx["root"] / "secrets")
+    try:
+        rows = accounts.list(only=ctx["account"])
+        if not rows or rows[0]["status"] != "active" or rows[0]["role"] != ctx["role"]:
+            raise AssetError("permission_denied", "An active local account is required")
+        root_id = (saved_assets.local_identity(ctx["root"], ctx["data"]) if create
+                   else root_fingerprint(ctx["root"]) or "")
+        return saved_assets.PlanAccess(accounts, rows[0], root_id)
+    except AccountsError as error:
+        raise AssetError(error.code, str(error)) from None
+
+
+def _visible_plan_names(ctx):
+    from .assets import plan as plan_lib
+
+    documents = plan_lib.list_plans(ctx["data"])
+    if not documents:
+        return []
+    access = None if _ctx_admin(ctx) else _asset_access(ctx)
+    return [doc["plan_id"] + ".json" for doc in documents
+            if access is None or access.allows(doc)]
+
+
 def _materialized_asset_rows(data: Path) -> list[dict[str, Any]]:
     document = AssetIndex(data / "assets").load()
     return [dict(record, key=key) for key, record in sorted(document["entries"].items())]
@@ -474,9 +500,9 @@ def _materialized_asset_rows(data: Path) -> list[dict[str, Any]]:
 
 def _asset_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     data = ctx["data"]
-    plans = _count_files(data / "plans")
     assets = len(_entry_names(data / "assets"))
     try:
+        plans = len(_visible_plan_names(ctx))
         store = blob_store.summary(data)
         materialized = _materialized_asset_rows(data)
     except blob_store.BlobStoreError as error:
@@ -485,7 +511,7 @@ def _asset_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         return failure("asset", "status", getattr(error, "code", "asset_index_invalid"), str(error))
     return success(
         "asset", "status", plans=plans, assets=assets,
-        plans_root=str(data / "plans"), assets_root=str(data / "assets"),
+        **({"plans_root": str(data / "plans"), "assets_root": str(data / "assets")} if _ctx_admin(ctx) else {}),
         store_assets=store["assets"], blobs=store["blobs"], store_bytes=store["bytes"],
         materialized=len(materialized),
         materialized_bytes=sum(int(row.get("size") or 0) for row in materialized),
@@ -494,14 +520,16 @@ def _asset_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
 
 def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     data = ctx["data"]
-    plans = [name for name in _entry_names(data / "plans") if name.endswith(".json")]
-    assets = _entry_names(data / "assets")
+    assets = _entry_names(data / "assets") if _ctx_admin(ctx) else []
     try:
+        plans = _visible_plan_names(ctx)
         stored = blob_store.list_assets(data)
+        materialized = _materialized_asset_rows(data)
         if not _ctx_admin(ctx):
             for row in stored:
                 row.pop("origin_note", None)
-        materialized = _materialized_asset_rows(data)
+            fields = ("key", "kind", "id", "version", "platform", "size", "sha256", "tree_sha256", "mode")
+            materialized = [{key: row[key] for key in fields if key in row} for row in materialized]
     except blob_store.BlobStoreError as error:
         return failure("asset", "list", error.code, error.message)
     except AssetError as error:
@@ -591,11 +619,8 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         library_root = Path(chosen["path"]) / WHEEL_DIST / library_name
         try:
             plan = plan_lib.build_library_plan(library_root, operators=selected)
-            # Library extraction by any authenticated account creates a plan
-            # owned by the extracting account on this root.  Include the
-            # creator in the digest (finalize) before publishing so a reload
-            # keeps the same owner and valid plan identity.
-            plan["created_by"] = {"username": actor}
+            plan["created_by"] = (_asset_access(ctx, create=True).creator() if payload.get("save")
+                                  else {"username": actor})
             plan = plan_lib.finalize_plan(plan)
         except AssetError as error:
             return failure("asset", "resolve", error.code, error.message)
@@ -630,7 +655,8 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         # An ordinary account may extract library plans (above) or its own
         # capsule's requirements (below).  Arbitrary raw requirements remain
         # an administrator operation.
-        if not capsule_id:
+        if (not capsule_id or payload.get("requirements") is not None
+                or payload.get("schema") == requirement_lib.SCHEMA_ID or not _may_read_graph_history(ctx)):
             return failure(
                 "asset", "resolve", "permission_denied",
                 "only an administrator may resolve requirements other than an owned capsule",
@@ -675,8 +701,7 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         }
     try:
         checked = requirement_lib.validate(requirements)
-        root_id_file = data / "root_id"
-        root_id = root_id_file.read_text(encoding="utf-8").strip() if root_id_file.exists() else None
+        root_id = root_fingerprint(ctx["root"])
         plan = resolver.resolve(
             data,
             checked,
@@ -689,6 +714,7 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     path = None
     if payload.get("save"):
         try:
+            plan = saved_assets.bind_resolved(plan, _asset_access(ctx, create=True).creator())
             path = resolver.save_plan(data, plan)
         except AssetError as error:
             return failure("asset", "resolve", error.code, error.message)
