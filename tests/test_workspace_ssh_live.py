@@ -66,14 +66,16 @@ def _environment():
 
 
 @contextmanager
-def serve_root(root, cwd):
+def serve_root(root, cwd, *, entry=None, env=None):
     """Use the real HTTP service, including its automatic queue worker."""
     with socket.socket() as sock:
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
-    command = [sys.executable, "-B", "-m", "operon.entry", "--root", str(root),
-               "host", "serve", "--port", str(port)]
-    with subprocess.Popen(command, cwd=cwd, env=_environment(), stdin=subprocess.DEVNULL) as server:
+    if entry is None:
+        entry = [sys.executable, "-B", "-m", "operon.entry", "--root", str(root)]
+    command = [*entry, "host", "serve", "--port", str(port)]
+    with subprocess.Popen(command, cwd=cwd, env=_environment() if env is None else env,
+                          stdin=subprocess.DEVNULL) as server:
         try:
             with httpx.Client(base_url=f"http://{HOST}:{port}", trust_env=False, timeout=15) as client:
                 deadline = time.monotonic() + 15

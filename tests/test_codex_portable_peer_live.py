@@ -663,13 +663,150 @@ def _studio_history(peer, tmp_path, browser, password, capsule, run, bundle):
         return _verify_downloads(studio, tmp_path, selected, capsule, run, bundle)
 
 
-def _workspace_pair(tmp_path, request, record_property):
-    from pathlib import Path
+class Initiator:
+    """An empty source or independently unpacked root with CLI-created test accounts."""
 
-    from operon import analysis
-    from operon.accounts import Accounts
+    def __init__(self, tmp_path, record_property):
+        from pathlib import Path
+        import shutil
+        import sys
+        import tarfile
+        import zipfile
+
+        from operon import analysis
+        from test_workspace_ssh_live import _environment
+
+        self.env = _environment()
+        self.cwd = Path(analysis.__file__).resolve().parents[1]
+        self.root = tmp_path / "发起 工作空间"
+        self.host = self.cli = [sys.executable, "-B", "-X", "utf8", "-m", "operon.entry", "--root", str(self.root)]
+        archive = os.environ.get("OPERON_TEST_INITIATOR_ARCHIVE")
+        expected = os.environ.get("OPERON_TEST_INITIATOR_SHA256")
+        self.proof = {"platform": sys.platform, "mode": "source"}
+        if archive or expected:
+            if not archive or not re.fullmatch("[a-f0-9]{64}", expected or ""):
+                raise ValueError("Provide the local portable archive and SHA256 together")
+            started = time.monotonic()
+            destination = tmp_path / "全新 发起端"
+            with Path(archive).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                    raise ValueError("Local portable archive digest mismatch")
+                stream.seek(0)
+                destination.mkdir()
+                if os.name == "nt":
+                    with zipfile.ZipFile(stream) as bundle:
+                        bundle.extractall(destination)
+                else:
+                    with tarfile.open(fileobj=stream, mode="r:gz") as bundle:
+                        bundle.extractall(destination, filter="data")
+            installation = destination / "Operon"
+            self.root = installation / "workspace"
+            self.cwd = tmp_path / "外部 启动"
+            self.cwd.mkdir()
+            python = installation / ("python/python.exe" if os.name == "nt" else "python/bin/python3")
+            launcher = installation / ("operon.cmd" if os.name == "nt" else "operon")
+            assert python.is_file() and launcher.is_file() and not (self.root / "data").exists()
+            self.cli = [launcher]
+            self.host = [python, "-I", "-B", "-X", "utf8", "-m", "operon.entry", "--root", str(self.root)]
+            # Keep the OS OpenSSH client and its configured alias. No host Python or checkout.
+            ssh = shutil.which("ssh")
+            assert ssh
+            if os.name == "nt":
+                self.env["PATH"] = os.pathsep.join([str(Path(os.environ["SystemRoot"]) / "System32"),
+                                                     str(Path(ssh).parent)])
+            else:
+                tools = tmp_path / "bin"
+                tools.mkdir()
+                for name in ("dirname", "ssh"):
+                    (tools / name).symlink_to(shutil.which(name))
+                self.env["PATH"] = str(tools)
+            for name in ("PYTHONHOME", "VIRTUAL_ENV", "PYTHONPATH"):
+                self.env.pop(name, None)
+            assert all(shutil.which(name, path=self.env["PATH"]) is None for name in ("python", "python3", "pip"))
+            self.proof.update(mode="portable", archive_sha256=expected, install_seconds=round(time.monotonic() - started, 2),
+                              host_python_on_path=False)
+        if os.name == "nt":
+            import ctypes
+
+            self.proof["admin"] = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        self.call("account", "bootstrap-token")
+        self.owner = self.call("account", "bootstrap", "--user", "owner", "--token-file")
+        self.login("owner", self.owner)
+        try:
+            if archive:
+                listing = self.call("analysis", "discover")
+                assert listing["operators"] == [] and listing["table_library"]["state"] == "absent"
+                self.proof["local_operators"] = 0
+            grant = self.call("elevated", "issue", "--purpose", "account.create",
+                              "--password-stdin", stdin=self.owner + "\n")
+            self.analyst = self.call("account", "create", "alice", "--role", "agent", ticket=grant["token"])
+        finally:
+            self.call("logout")
+        record_property("initiator", json.dumps(self.proof))
+
+    def call(self, *args, stdin="", ticket=None):
+        from test_workspace_ssh_live import _checked
+
+        env = dict(self.env)
+        if ticket:
+            env["OPERON_TICKET"] = ticket
+        result = subprocess.run([*self.cli, "--json", *args], cwd=self.cwd, env=env, timeout=60,
+                                input=stdin.encode(), capture_output=True)
+        if result.returncode:
+            code = re.search(rb'"code":\s*"([a-z_]+)"', result.stderr)
+            pytest.fail(f"Local {args[:2]} failed: {code.group(1) if code else result.returncode}", pytrace=False)
+        if args[:2] in (("account", "bootstrap"), ("account", "create")):
+            return next(line.split(": ", 1)[1] for line in result.stderr.decode("utf-8").splitlines()
+                        if line.startswith("one-time password for "))
+        data = json.loads(result.stdout)
+        if args[:2] in (("account", "bootstrap-token"), ("elevated", "issue")):
+            return data
+        return _checked(data)
+
+    def login(self, account, password):
+        result = self.call("login", "--user", account, "--password-stdin", stdin=password + "\n")
+        assert result["logged_in"] and result["username"] == account
+
+    def serve(self):
+        from test_workspace_ssh_live import serve_root
+
+        return serve_root(self.root, self.cwd, entry=self.host, env=self.env)
+
+
+@pytest.mark.parametrize("missing", ["archive", "digest", "mismatch"])
+def test_local_package_checks_precede_installation_and_remote_access(tmp_path, monkeypatch, missing):
+    archive = tmp_path / "unverified.zip"
+    archive.write_bytes(b"invalid package")
+    for name, value in [("ARCHIVE", str(archive)), ("SHA256", "0" * 64)]:
+        key = "OPERON_TEST_INITIATOR_" + name
+        if (missing == "archive" and name == "ARCHIVE") or (missing == "digest" and name == "SHA256"):
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected process"))
+    with pytest.raises(ValueError, match="Local portable archive|Provide the local portable"):
+        _workspace_pair(tmp_path, None, None)
+    assert list(tmp_path.iterdir()) == [archive]
+
+
+def test_initiator_accounts_and_reopened_gateway(tmp_path, record_property):
+    initiator = Initiator(tmp_path, record_property)
+    initiator.login("alice", initiator.analyst)
+    assert initiator.call("analysis", "list") == {"graphs": [], "capsules": []}
+    initiator.call("logout")
+    for user, password in (("owner", initiator.owner), ("alice", initiator.analyst)):
+        with initiator.serve() as web:
+            _login(web, user, password)
+            info = web.get("/api/bootstrap").raise_for_status().json()
+            assert info["authenticated"] is True
+            web.post("/api/auth/logout", json={}).raise_for_status()
+    assert not (initiator.root / "data/root/session.json").exists()
+
+
+def _workspace_pair(tmp_path, request, record_property):
     from test_workspace_ssh_live import CSV, PATH, _meta
 
+    initiator = Initiator(tmp_path, record_property)
     peer = Peer()
     record_property("trial", peer.folder)
     record_property("bundle_sha256", SHA)
@@ -691,13 +828,7 @@ def _workspace_pair(tmp_path, request, record_property):
     assert peer.cli("analysis", "import-csv", "--path", PATH, "--csv-stdin", stdin=CSV.decode()) == _meta(PATH, CSV)
     peer.cli("logout")
 
-    root = tmp_path / "发起 工作空间"
-    cwd = Path(analysis.__file__).resolve().parents[1]
-    accounts = Accounts(root / "data", root / "secrets")
-    accounts.create("owner", "owner", password="Owner-Test-12345")
-    accounts.create("alice", "agent", password="Alice-Test-12345")
-
-    return peer, password, remote, root, cwd
+    return peer, password, remote, initiator
 
 
 def _interrupting_entry(peer):
@@ -772,34 +903,22 @@ def _queue_after_command_loss(peer, password, root, tools_for, capsule, before):
 @native_client
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA), reason="Explicit dedicated peer and portable build required")
 def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
-    import sys
-
     from operon import analysis
     from operon.receipts import ReceiptStore
     from test_codex_lost_response_live import _DISCONNECTS, _drop_first_reply
-    from test_workspace_ssh_live import (CSV, PATH, PRIVATE, VERBS, _checked, _environment, _json, _meta,
-                                         _via, _wait, serve_root)
+    from test_workspace_ssh_live import (CSV, PATH, PRIVATE, VERBS, _checked, _json, _meta, _via, _wait)
 
     started = time.monotonic()
-    peer, password, remote, root, cwd = _workspace_pair(tmp_path, request, record_property)
-
-    def local(*args, stdin=""):
-        result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "operon.entry",
-                                 "--root", str(root), "--json", *args],
-                                input=stdin.encode(), capture_output=True, cwd=cwd, env=_environment(), timeout=60)
-        if result.returncode:
-            code = re.search(rb'"code":\s*"([a-z_]+)"', result.stderr)
-            pytest.fail(f"Local {args[:2]} failed: {code.group(1) if code else result.returncode}", pytrace=False)
-        return _checked(json.loads(result.stdout))
-
-    local("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
+    peer, password, remote, initiator = _workspace_pair(tmp_path, request, record_property)
+    root, local = initiator.root, initiator.call
+    initiator.login("owner", initiator.owner)
     profile = local("remote", "add", "--channel", "ssh", "--name", "lab", "--ssh-host", HOST,
                     "--remote-root", remote)
     interrupted_profile = local("remote", "add", "--channel", "ssh", "--name", "interrupt", "--ssh-host", HOST,
                                 "--remote-root", _interrupting_entry(peer))
     assert interrupted_profile["root_id"] == profile["root_id"]
     local("logout")
-    local("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    initiator.login("alice", initiator.analyst)
     local("remote", "login", "lab", "--username", "worker", "--password-stdin", stdin=password + "\n")
     local("remote", "login", "interrupt", "--username", "worker", "--password-stdin", stdin=password + "\n")
     shown = local("remote", "show", "lab")
@@ -812,8 +931,8 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
 
     @contextmanager
     def tools_for(verbs, session, *, drop=None):
-        with serve_root(root, cwd) as web:
-            _login(web, "owner", "Owner-Test-12345")
+        with initiator.serve() as web:
+            _login(web, "owner", initiator.owner)
             args = {"account": "alice", "scope": ",".join("workspace." + v for v in verbs), "expires": "1d"}
             issued = web.post("/api/execute", json={"command": "mcp-token.issue", "args": args})
             issued = issued.raise_for_status().json()["result"]
@@ -844,7 +963,9 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
                 assert web.post("/mcp", headers=config["headers"], json={}).status_code == 401
                 web.post("/api/auth/logout", json={}).raise_for_status()
 
+    first_connect = time.monotonic()
     with tools_for(VERBS, "编图") as act:
+        record_property("initiator_mcp_seconds", round(time.monotonic() - first_connect, 2))
         act("files", expected_account="other", error="remote_target_changed")
         assert act("files", path="11 月") == {"directories": [], "files": [{"path": PATH, "bytes": len(CSV)}]}
         meta = act("inspect", path=PATH)
@@ -928,6 +1049,7 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
         if path.is_file() and PRIVATE.encode() in path.read_bytes():
             pytest.fail("Remote source data found at the initiator", pytrace=False)
     local("logout")
+    assert not (root / "data/root/session.json").exists()
     browser = os.environ.get("OPERON_TEST_SSH_BROWSER")
     if browser:
         pickup = _studio_history(peer, tmp_path, browser, password, capsule, run, bundle)
@@ -940,18 +1062,19 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_SSH_BROWSER")),
                     reason="Explicit peer, portable build and desktop browser required")
 def test_studio_ssh_installed_workspace(tmp_path, record_property, request):
-    from test_workspace_ssh_live import CSV, PRIVATE, serve_root
+    from test_workspace_ssh_live import CSV, PRIVATE
 
     started = time.monotonic()
-    peer, password, remote, root, cwd = _workspace_pair(tmp_path, request, record_property)
+    peer, password, remote, initiator = _workspace_pair(tmp_path, request, record_property)
+    root = initiator.root
     browser = os.environ["OPERON_TEST_SSH_BROWSER"]
-    with serve_root(root, cwd) as web:
+    with initiator.serve() as web:
         with _browser(web, tmp_path / "owner", browser) as studio:
-            assert studio("connect", account="owner", password="Owner-Test-12345",
+            assert studio("connect", account="owner", password=initiator.owner,
                           host=HOST, remote=remote) == {"verified": True}
             assert studio("signout") == {"signedOut": True}
         with _browser(web, tmp_path / "analyst", browser) as studio:
-            saved = studio("workspace", password="Alice-Test-12345", remotePassword=password,
+            saved = studio("workspace", password=initiator.analyst, remotePassword=password,
                            inputHash=hashlib.sha256(CSV).hexdigest())
             assert saved["run"] != saved["cancelled"]
             assert studio("signout") == {"signedOut": True}
@@ -974,10 +1097,10 @@ def test_studio_ssh_installed_workspace(tmp_path, record_property, request):
             bundle = web.post("/api/execute", json=query).raise_for_status().json()["result"]
         finally:
             web.post("/api/auth/logout", json={}).raise_for_status()
-    with serve_root(root, cwd) as web:
+    with initiator.serve() as web:
         fresh = tmp_path / "reconnected"
         with _browser(web, fresh, browser) as studio:
-            selected = studio("retrieve", password="Alice-Test-12345", capsule=saved["capsule"], run=saved["run"])
+            selected = studio("retrieve", password=initiator.analyst, capsule=saved["capsule"], run=saved["run"])
             checked = _verify_downloads(studio, fresh, selected, saved["capsule"], saved["run"], bundle)
     assert not list((root / "data").rglob("plan.json"))
     for path in (root / "data").rglob("*"):
