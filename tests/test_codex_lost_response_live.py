@@ -14,9 +14,12 @@ from test_analysis_http_mcp import gateway
 from test_codex_mcp_live import CSV, _codex, _payload, _read_groups, native_client
 
 
+_DISCONNECTS = ("http 502", "http request failed", "transport closed", "connection closed", "unexpected eof")
+
+
 @contextmanager
-def _drop_first_group_reply(config, root, phase):
-    """Forward only test MCP requests, dropping the first successful group response."""
+def _drop_first_reply(config, root, phase, verb="group"):
+    """Forward test MCP requests, losing only the first successful reply for this tool."""
     assert config["url"].startswith("http://127.0.0.1:")
     calls = []
     committed = []
@@ -31,10 +34,10 @@ def _drop_first_group_reply(config, root, phase):
                 return
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             request = json.loads(body) if body else {}
-            grouping = (request.get("method") == "tools/call"
-                        and request["params"]["name"] == "analysis__group")
+            targeted = (request.get("method") == "tools/call"
+                        and request["params"]["name"] == "analysis__" + verb)
             first = False
-            if grouping:
+            if targeted:
                 calls.append(request["id"])
                 first = len(calls) == 1
             headers = {name: self.headers[name] for name in (
@@ -42,7 +45,7 @@ def _drop_first_group_reply(config, root, phase):
                 "Last-Event-ID") if name in self.headers}
             reply = httpx.request(self.command, config["url"], headers=headers, content=body,
                                   trust_env=False, timeout=15)
-            drop = grouping and first and reply.status_code == 200
+            drop = first and reply.status_code == 200
             if drop:
                 # The client has received no reply bytes. Verify the completed
                 # result on disk now, independent of later readback via MCP.
@@ -78,7 +81,7 @@ def test_codex_recovers_persisted_run_after_lost_reply(gateway, phase, tmp_path,
     config, admin, cli, key_id = gateway
     work = tmp_path_factory.mktemp("codex-recovery")
     columns = {"group": "门店", "value": "实收"}
-    with _drop_first_group_reply(config, tmp_path, phase) as (endpoint, calls, committed):
+    with _drop_first_reply(config, tmp_path, phase) as (endpoint, calls, committed):
         with _codex(endpoint, work / "发送") as (tools, call):
             assert "analysis__group" in tools
             assert _payload(call("list")) == {"graphs": [], "capsules": []}
@@ -94,9 +97,7 @@ def test_codex_recovers_persisted_run_after_lost_reply(gateway, phase, tmp_path,
         record_property("run_count_after_disconnect",
                         len(list((tmp_path / "data/analysis").glob("*/capsules/*/runs/*.json"))))
     assert len(calls) == 1
-    reason = next((label for label in (
-        "http 502", "http request failed", "transport closed", "connection closed", "unexpected eof")
-        if label in failure.lower()), None)
+    reason = next((label for label in _DISCONNECTS if label in failure.lower()), None)
     assert reason
     record_property("client_failure", reason)
     stored, = committed
@@ -169,3 +170,96 @@ def test_codex_recovers_persisted_run_after_lost_reply(gateway, phase, tmp_path,
     assert cli("analysis", "result", *flags) == record
     after = cli("analysis", "list", "--group", "门店", "--value", "实收")["matches"]
     assert len(after) == 2 and {row["run_id"] for row in after} == {ids["run"], repeat["run_id"]}
+
+
+@native_client
+@pytest.mark.parametrize("gateway,verb,phase", [
+    (("@analysis", False), "group", "headers"),
+    (("analysis.*", False), "run", "body"),
+], indirect=["gateway"], ids=["group", "run"])
+def test_codex_request_id_survives_lost_reply(gateway, verb, phase, tmp_path, tmp_path_factory, record_property):
+    config, admin, cli, key_id = gateway
+    work = tmp_path_factory.mktemp("codex-request-id")
+    request_id = "store_2026-" + "9" * 53
+    assert len(request_id) == 64
+    columns = {"group": "门店", "value": "实收"}
+    changed = CSV.replace("19", "21")
+
+    def runs():
+        return {path.stem: path.read_bytes()
+                for path in (tmp_path / "data/analysis").glob("*/capsules/*/runs/*.json")}
+
+    with _drop_first_reply(config, tmp_path, phase, verb) as (endpoint, calls, committed):
+        with _codex(endpoint, work / "首次提交") as (tools, call):
+            schema = tools["analysis__" + verb]["inputSchema"]
+            field = schema["properties"]["request_id"]
+            assert field["type"] == "string" and "request_id" not in schema["required"]
+            description = field["description"].lower()
+            assert "retry" in description and "rerun" in description and "1-64" in description
+            if verb == "group":
+                args = dict(csv=CSV, **columns)
+                alternate = dict(csv=changed, **columns)
+                flags = ("--csv", CSV, "--group", "门店", "--value", "实收")
+            else:
+                graph = _payload(call("discover"))["example"]["graph"]
+                node, = [item for item in graph["nodes"] if item["operator"]["name"] == "table.group"]
+                node["params"] = columns
+                saved = _payload(call("save", graph=json.dumps(graph)))
+
+                def build(csv):
+                    plan = _payload(call("build", revision=saved["revision"], inputs=json.dumps({"csv": csv})))
+                    return {"capsule": plan["capsule_id"]}
+
+                args, alternate = build(CSV), build(changed)
+                assert alternate != args and not runs()
+                flags = ("--capsule", args["capsule"])
+            with pytest.raises(RuntimeError, match="(?i)" + "|".join(_DISCONNECTS)):
+                call(verb, request_id=request_id, **args)
+        record_property("first_post_count", len(calls))
+        record_property("committed_before_drop", len(committed))
+    assert len(calls) == 1
+    stored, = committed
+    ids = _read_groups(stored)
+    original = runs()
+    assert set(original) == {ids["run"]}
+
+    cli("logout")
+    cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    started = time.monotonic()
+    with _codex(config, work / "同号重试") as (_, call):
+        assert _payload(call(verb, request_id=request_id, **args)) == stored
+        record_property("same_request_seconds", round(time.monotonic() - started, 2))
+        assert cli("analysis", verb, *flags, "--request-id", request_id) == stored
+        assert _payload(call("result", **ids)) == stored
+        assert runs() == original
+        before = _payload(call("list"))
+        for invalid in ("", "_first", "-first", "a b", "重复", request_id + "0"):
+            rejected = call(verb, request_id=invalid, **args)
+            assert rejected["isError"], invalid
+            error = json.loads(rejected["content"][0]["text"])["error"]
+            assert error["code"] == "invalid_argument"
+            assert all(term in error["message"].lower() for term in ("request_id", "1-64", "letter or digit"))
+        conflict = call(verb, request_id=request_id, **alternate)
+        assert conflict["isError"]
+        error = json.loads(conflict["content"][0]["text"])["error"]
+        assert error["code"] == "request_conflict"
+        assert "request" in error["message"].lower() and not any(
+            text in error["message"] for text in ("杭州", "苏州", str(tmp_path)))
+        assert _payload(call("list")) == before and runs() == original
+        assert _payload(call(verb, request_id=request_id, **args)) == stored
+        assert runs() == original
+        record_property("runs_after_retries", len(runs()))
+
+        repeat = _payload(call(verb, request_id="R", **args))
+        assert repeat["capsule_id"] == ids["capsule"] and repeat["run_id"] != ids["run"]
+        assert repeat["result"] == stored["result"]
+        assert cli("analysis", verb, *flags, "--request-id", "R") == repeat
+        assert cli("analysis", verb, *flags, "--request-id", request_id) == stored
+        matches = _payload(call("list", **columns))["matches"]
+        assert len(matches) == 2 and {row["run_id"] for row in matches} == {ids["run"], repeat["run_id"]}
+    assert set(runs()) == {ids["run"], repeat["run_id"]}
+    record_property("runs_after_new_id", len(runs()))
+    cli("logout")
+    cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
+    cli("mcp-token", "revoke", key_id)
+    assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401

@@ -497,13 +497,13 @@ COMMAND_TREE = """Operon root commands:
   analysis discover [--query TERMS] [--name OPERATOR] [--version VERSION]
   analysis assets [--capsule ID]
   analysis link --sources JSON [--capsule ID]
-  analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN
+  analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN [--request-id ID]
   analysis save --graph JSON [--base-revision REVISION]
   analysis show --revision REVISION
   analysis build --revision REVISION (--inputs JSON | --csv-stdin)
   analysis preview --capsule ID
   analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT
-  analysis run --capsule ID
+  analysis run --capsule ID [--request-id ID]
   analysis result --capsule ID --run ID
   analysis export --capsule ID --run ID
   analysis list [--group COLUMN --value COLUMN]
@@ -654,6 +654,8 @@ def _build_parser():
                 source.add_argument("--" + field)
                 source.add_argument("--csv-stdin", action="store_true",
                                     help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
+            elif field == "request_id":
+                action.add_argument("--request-id", help="reuse on retry only, choose a new ID to rerun")
             else:
                 required = (verb not in ("list", "discover", "assets")
                             and (verb, field) not in (("link", "capsule"), ("save", "base_revision")))
@@ -1135,13 +1137,13 @@ _ANALYSIS_ARGS = {
     "discover": ("query", "name", "version"),
     "assets": ("capsule",),
     "link": ("sources", "capsule"),
-    "group": ("csv", "group", "value"),
+    "group": ("csv", "group", "value", "request_id"),
     "save": ("graph", "base_revision"),
     "show": ("revision",),
     "build": ("revision", "inputs"),
     "preview": ("capsule",),
     "review": ("capsule", "target", "expected_root_id", "expected_account"),
-    "run": ("capsule",),
+    "run": ("capsule", "request_id"),
     "result": ("capsule", "run"),
     "export": ("capsule", "run"),
     "list": ("group", "value"),

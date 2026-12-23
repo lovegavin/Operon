@@ -3,43 +3,11 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-import errno
-import os
-import shutil
 import uuid
 
 from .accounts import AccountsError
-from .analysis import AnalysisError, Workspace, _CAPSULE, _RUN, _create, _digest, _encode, _id, _publish, _read
-
-
-@contextmanager
-def _worker_lease(job):
-    """A separate non-reentrant handle per probe. Close releases the OS lock."""
-    with (job / 'worker.lock').open('a+b') as handle:
-        try:
-            if os.name == 'nt':
-                import msvcrt
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            if exc.errno not in (errno.EACCES, errno.EAGAIN):
-                raise
-            yield False
-        else:
-            yield True
-
-
-def _clear_cache(path):
-    # Only the lease holder can remove this run's private cache.
-    try:
-        shutil.rmtree(path)
-    except FileNotFoundError:
-        pass
-    except OSError as exc:
-        raise AnalysisError('cleanup_failed', 'Cannot remove the run environment cache') from exc
+from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _clear_cache, _create, _digest, _encode,
+                       _id, _publish, _read, _worker_lease)
 
 
 def _entries(directory):

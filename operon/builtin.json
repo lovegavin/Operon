@@ -92,7 +92,7 @@
     {
       "name": "analysis.group",
       "kind": "invoke",
-      "description": "Run a local grouped CSV analysis in one call. Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. Not for preview, remote execution or reading history.",
+      "description": "Run a local grouped CSV analysis in one call. Saves a standard graph, freezes the supplied CSV and appends a run. Returns counts, sums, means, SVG, report and revision/capsule/run IDs. Skips blank values. If a reply is lost without a request_id, check analysis.list before retrying. Not for preview, remote execution or reading history.",
       "args": [
         {
           "name": "csv",
@@ -114,6 +114,13 @@
           "type": "string",
           "required": true,
           "description": "Exact numeric column name, different from group."
+        },
+        {
+          "name": "request_id",
+          "flag": "--request-id",
+          "type": "string",
+          "required": false,
+          "description": "Optional unique ID per account. Retry the identical request with the same ID after a lost reply. Use a fresh ID to rerun. 1-64 ASCII letters, digits, _ or -, starting with a letter or digit."
         }
       ],
       "roles": [
@@ -273,7 +280,7 @@
     {
       "name": "analysis.run",
       "kind": "invoke",
-      "description": "Run one frozen analysis locally. Each call appends a new run; use result to retrieve an existing one. Returns steps, outputs, digests and run_id.",
+      "description": "Run one frozen analysis locally. Without a request_id each call appends a run. Use analysis.result to retrieve an existing run. Returns steps, outputs, digests and run_id.",
       "args": [
         {
           "name": "capsule",
@@ -281,6 +288,13 @@
           "type": "string",
           "required": true,
           "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "request_id",
+          "flag": "--request-id",
+          "type": "string",
+          "required": false,
+          "description": "Optional unique ID per account. Retry the identical request with the same ID after a lost reply. Use a fresh ID to rerun. 1-64 ASCII letters, digits, _ or -, starting with a letter or digit."
         }
       ],
       "roles": [

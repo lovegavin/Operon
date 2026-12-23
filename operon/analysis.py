@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import csv as csv_reader
+import errno
 import hashlib
 import io
 import json
 import os
 import re
+import shutil
 import tempfile
 import uuid
 from contextlib import contextmanager
@@ -24,6 +26,7 @@ TABLES = Path(__file__).resolve().parents[1] / 'library' / 'tables'
 _REVISION = re.compile('[0-9a-f]{64}')
 _CAPSULE = re.compile('cap_[0-9a-f]{64}')
 _RUN = re.compile('run_[0-9a-f]{32}')
+_REQUEST = re.compile('[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
 _MAX_INPUT = 1024 * 1024
 _MAX_GRAPH = 65536
 
@@ -120,6 +123,41 @@ def _edit_graphs(directory):
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+@contextmanager
+def _worker_lease(job):
+    """A separate non-reentrant handle per probe. Close releases the OS lock."""
+    with (job / 'worker.lock').open('a+b') as handle:
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            yield False
+        else:
+            yield True
+
+
+def _clear_cache(path):
+    # Only the lease holder can remove this run's private cache.
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise AnalysisError('cleanup_failed', 'Cannot remove the run environment cache') from exc
+
+
+def _request_claim(key, signature, capsule, run):
+    binding = {'key': key, 'signature': signature, 'capsule_id': capsule, 'run_id': run}
+    return {**binding, 'sha256': _digest(binding)}
 
 
 def _read(path):
@@ -313,7 +351,7 @@ class Workspace:
         self.graphs = self.base / 'graphs'
         self.capsules = self.base / 'capsules'
 
-    def group(self, csv, group, value):
+    def group(self, csv, group, value, request_id=None):
         """Run the standard local graph with the supplied CSV, never sample data."""
         group, value = group.strip(), value.strip()
         try:
@@ -328,9 +366,14 @@ class Workspace:
                 raise ValueError('Select distinct group and value columns from the CSV header')
         except (ValueError, csv_reader.Error) as exc:
             raise AnalysisError('invalid_inputs', str(exc)) from exc
-        saved = self.save(_encode(_group_graph(group, value)).decode('utf-8'))
-        built = self.build(saved['revision'], inputs.decode('utf-8'))
-        return self.run(built['capsule_id'])
+
+        def build():
+            saved = self.save(_encode(_group_graph(group, value)).decode('utf-8'))
+            return self.build(saved['revision'], inputs.decode('utf-8'))['capsule_id']
+
+        if request_id is None:
+            return self.run(build())
+        return self._run_once(request_id, ['group', csv, group, value], build)
 
     def _current_revision(self, graph_id):
         path = self.graphs / 'current' / _digest(graph_id)
@@ -467,7 +510,54 @@ class Workspace:
             'sent': False, 'target': None, 'cost': None,
         }
 
-    def run(self, capsule):
+    def _run_once(self, request_id, arguments, prepare):
+        """Keep the request binding outside the immutable docs/protocol/capsule.md plan."""
+        if not isinstance(request_id, str) or not _REQUEST.fullmatch(request_id):
+            raise AnalysisError('invalid_argument', 'Use 1-64 ASCII letters, digits, _ or - for request_id, '
+                                'starting with a letter or digit')
+        key = _digest([self.base.name, request_id])
+        signature = _digest([key, arguments])
+        job = self.base / 'requests' / key
+        job.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = job / 'claim.json'
+        with _worker_lease(job) as acquired:
+            if not acquired:
+                raise AnalysisError('request_in_progress', 'Request is active. Retry with the same request_id')
+            if path.exists() or path.is_symlink():
+                claim = _read(path)
+                capsule, run, original = claim.get('capsule_id'), claim.get('run_id'), claim.get('signature')
+                if (not isinstance(capsule, str) or not _CAPSULE.fullmatch(capsule)
+                        or not isinstance(run, str) or not _RUN.fullmatch(run)
+                        or not isinstance(original, str) or not _REVISION.fullmatch(original)
+                        or claim != _request_claim(key, original, capsule, run)):
+                    raise AnalysisError('integrity_error', 'Invalid analysis request binding')
+                if original != signature:
+                    raise AnalysisError('request_conflict', 'Request ID already used with different arguments')
+                result = self.capsules / capsule / 'runs' / (run + '.json')
+                if not result.exists() and not result.is_symlink():
+                    # A process died holding the lease. Its progress is unknown. Never run its steps twice.
+                    graph, _, _ = self._verified(capsule)
+                    _clear_cache(self.base / 'cache' / run)
+                    error = {'code': 'worker_interrupted',
+                             'message': 'Worker exited without a published result; execution progress unknown'}
+                    record = {'capsule_id': capsule, 'revision': _digest(graph), 'run_id': run,
+                              'status': 'failed', 'steps': [], 'error': error}
+                    _publish(result, {'record': record, 'sha256': _digest(record)})
+                return self.result(capsule, run)
+
+            capsule = prepare()
+            graph, raw, operators = self._verified(capsule)
+            run = 'run_' + uuid.uuid4().hex
+            cache = self.base / 'cache' / run
+            _publish(path, _request_claim(key, signature, capsule, run))
+            obj = self._execute(capsule, run, graph, raw, operators, cache, data=self.data)
+            _clear_cache(cache)
+            _publish(self.capsules / capsule / 'runs' / (run + '.json'), obj)
+            return self._outcome(obj['record'])
+
+    def run(self, capsule, request_id=None):
+        if request_id is not None:
+            return self._run_once(request_id, ['run', capsule], lambda: capsule)
         graph, raw, operators = self._verified(capsule)
         run = 'run_' + uuid.uuid4().hex
         obj = self._execute(capsule, run, graph, raw, operators, self.base / 'cache', data=self.data)
