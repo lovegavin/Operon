@@ -529,6 +529,39 @@ def test_studio_assistant_config_group_revoke_and_recover(live_studio):
     assert httpx.post(reader['url'], headers=reader['headers'], json={}, trust_env=False).status_code == 401
 
 
+@pytest.mark.parametrize('live_studio', ['await allocation()'], indirect=True, ids=['compute-limits'])
+def test_studio_confirm_limits_then_view_real_reservations(live_studio, tmp_path):
+    from operon import analysis
+    from operon.analysis_delegation import Inbox, Outbox
+    from operon.root_state import root_fingerprint
+
+    observations, resume, accounts, _ = live_studio
+    granted = observations.get(timeout=45)
+    assert granted == {'granted': 'no limits'}, granted
+    root_id = root_fingerprint(tmp_path)
+    worker = Inbox(accounts, root_id, accounts.issue_remote_session('alice')['session_token'])
+    assert worker.usage()['limits'] is None
+    resume.set()
+    configured = observations.get(timeout=45)
+    assert configured == {'granted': 'allocated'}, configured
+    assert worker.usage()['limits'] == dict(max_plan_bytes=131072, max_runs=7, max_running=2, step_budget=13)
+    source = analysis.Workspace(tmp_path / 'source', {'username': 'reader', 'created_at': 'test'})
+    example = analysis.discover()['example']
+    revision = source.save(json.dumps(example['graph']))['revision']
+    capsule = source.build(revision, json.dumps(example['inputs']))['capsule_id']
+    out = Outbox(source)
+    run = out.prepare(capsule, worker.target)
+    request, plan = out.submission(run, worker.target)
+    assert worker.submit(request, plan)['state'] == 'queued'
+    resume.set()
+    result = observations.get(timeout=45)
+    assert 'usage' in result, result
+    assert all(value in result['usage'] for value in
+               ('1 / 7', '0 / 2', '3 / 13', 'Queued runs: 1', 'Cost unknown', 'Network submissions are disabled')), result
+    assert worker.status(request)['state'] == 'queued'
+    assert worker.cancel(request)['state'] == 'cancelled'
+
+
 @pytest.mark.parametrize('live_studio', ['await grants()'], indirect=True, ids=['compute-grants'])
 def test_owner_grants_and_revokes_across_live_studio_and_worker(live_studio, tmp_path):
     from operon.analysis import AnalysisError
@@ -924,6 +957,86 @@ async function exercise() {
     field('matches').selectedIndex = 1;
     field('matches').dispatchEvent(new Event('change', {bubbles:true}));
     await click('lookup'); await observe(await result());
+  }
+  async function allocation() {
+    const el = id => doc.getElementById(id);
+    const form = el('compute-limits'), button = () => doc.querySelector('[data-limits-for="alice"]');
+    check(form.hidden && !button(), 'no owner form');
+    await logout(); await login('Owner');
+    el('topbar-accounts').click();
+    const grant = () => doc.querySelector('[data-account-action="grant-compute"][data-account-name="alice"]');
+    await wait('grant', grant);
+    check(!button(), 'no quotas before grant');
+    const ticket = async (action, required) => {
+      action();
+      await wait('confirm ' + (el('account-detail').textContent || ''), () => el('credential-dialog').open);
+      const detail = el('credential-detail').textContent;
+      check(['alice','owner', ...required].every(part => detail.includes(part)), 'confirm target and exact limits: ' + detail);
+    };
+    const approve = () => {
+      el('credential-input').value = 'Owner-Test-12345';
+      el('credential-form').requestSubmit();
+    };
+    await ticket(() => grant().click(), []); approve();
+    await wait('limits available', button);
+    button().click();
+    const keys = ['max_plan_bytes','max_runs','max_running','step_budget'];
+    const values = ['131072','7','2','13'];
+    const inputs = keys.map(name => form.elements.namedItem(name));
+    check(!form.hidden && inputs.every(input => input.value === ''), 'no implicit budget');
+    inputs.forEach((input,i) => {input.value = values[i];});
+    const language = async value => {
+      const oldButton = button();
+      el('lang').value = value;
+      el('lang').dispatchEvent(new Event('change', {bubbles:true}));
+      const translated = button();
+      check(translated && translated !== oldButton, 'translated owner actions');
+      await wait('refreshed accounts', () => button() && button() !== translated);
+      check(!form.hidden && inputs.every((input,i) => input.value === values[i]), 'retain draft after language switch');
+    };
+    await language('en'); await language('zh');
+    inputs[0].value = '3.5'; form.requestSubmit();
+    check(!el('credential-dialog').open && el('account-detail').textContent.includes('非负整数'), 'fraction blocked');
+    inputs[0].value = values[0];
+    await ticket(() => form.requestSubmit(), values);
+    el('credential-cancel').click();
+    await wait('cancel limits', () => !el('credential-dialog').open && !el('limits-submit').disabled);
+    await observe({granted:'no limits'});
+    doc.querySelector('a[href="#/commands"]').click();
+    const item = () => doc.querySelector('#command-list [data-id="account.set-compute-limits"]');
+    await wait('owner command', () => !el('page-commands').hidden && item());
+    item().click();
+    el('arg-name').value = 'alice';
+    keys.forEach((name,i) => {el('arg-' + name).value = values[i];});
+    await ticket(() => el('command-form').requestSubmit(), values);
+    el('credential-cancel').click();
+    await wait('cancel command', () => !el('credential-dialog').open);
+    el('topbar-accounts').click();
+    await wait('accounts again', () => !el('page-accounts').hidden && button() && form.hidden);
+    button().click();
+    check(inputs.every(input => !input.value), 'no write from cancelled command');
+    inputs.forEach((input,i) => {input.value = values[i];});
+    await ticket(() => form.requestSubmit(), values); approve();
+    await wait('set limits', () => form.hidden && el('account-detail').textContent.includes('131072'));
+    check(!el('credential-input').value, 'credential cleared');
+    button().click();
+    check(inputs.every((input,i) => input.value === values[i]), 'confirmed limits shown on reopen');
+    await observe({granted:'allocated'});
+    el('profile-menu-toggle').click(); el('menu-profile').click();
+    await wait('owner profile', () => !el('page-profile').hidden && el('profile-rows').textContent.includes('owner'));
+    await logout(); await login('Alice', false, true);
+    check(form.hidden && !button() && inputs.every(input => !input.value), 'clear owner inputs');
+    check(!item() && el('command-form').hidden && !el('arg-max_runs'), 'clear owner command form');
+    await wait('profile ready', () => !el('page-profile').hidden && el('profile-rows').textContent.includes('alice'));
+    el('profile-usage').click();
+    const output = el('profile-usage-result');
+    await wait('usage', () => !output.hidden);
+    check(output.textContent.includes('3 / 13') && output.textContent.includes('费用未知'), 'reserved steps: ' + output.textContent);
+    el('lang').value = 'en'; el('lang').dispatchEvent(new Event('change', {bubbles:true}));
+    const usage = output.textContent;
+    await logout();
+    check(output.hidden && !output.textContent, 'usage cleared');
+    await observe({usage});
   }
   async function grants() {
     check(doc.querySelector('#topbar-accounts').hidden, 'agent cannot grant');

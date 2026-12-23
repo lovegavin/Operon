@@ -319,6 +319,8 @@ operon account bootstrap</pre>
           <table class="profile-data-table">
             <tbody id="profile-rows"></tbody>
           </table>
+          <button id="profile-usage" class="ghost" type="button">Check my compute limits</button>
+          <div id="profile-usage-result" class="small" role="status" hidden></div>
         </section>
         <section class="profile-panel">
           <h3>Preferences</h3>
@@ -413,6 +415,20 @@ operon account bootstrap</pre>
         <thead><tr><th>account</th><th>role</th><th>status</th><th>created</th><th>action</th></tr></thead>
         <tbody id="account-rows"></tbody>
       </table>
+      <form id="compute-limits" hidden>
+        <h3><span>Compute limits</span> · <span id="limits-user" data-no-i18n></span></h3>
+        <p class="muted small">Enter whole numbers. Zero blocks new work. Reducing limits can stop active work after the current step. This does not enable network submissions.</p>
+        <div class="limits-grid">
+          <label>Stored plan bytes<input name="max_plan_bytes" type="text" inputmode="numeric" autocomplete="off" required></label>
+          <label>Total accepted runs<input name="max_runs" type="text" inputmode="numeric" autocomplete="off" required></label>
+          <label>Concurrent runs<input name="max_running" type="text" inputmode="numeric" autocomplete="off" required></label>
+          <label>Total operator steps<input name="step_budget" type="text" inputmode="numeric" autocomplete="off" required></label>
+        </div>
+        <div class="row">
+          <button id="limits-submit" type="submit">Review and set limits</button>
+          <button id="limits-cancel" class="ghost" type="button">Cancel</button>
+        </div>
+      </form>
       <form id="account-create-form" class="row">
         <input id="account-name" placeholder="account name" required>
         <select id="account-role"><option value="agent">普通用户</option><option value="admin">管理员</option></select>

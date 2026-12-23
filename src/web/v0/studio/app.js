@@ -40,6 +40,8 @@ const state = {
   // Structured, non-secret transient notices. They are rendered from the
   // current language instead of caching a translated string that goes stale.
   profileNotice: null,
+  computeUsage: null,
+  usageSeq: 0,
   remoteNotice: null,
   accountDetail: null,
   accountListError: null,
@@ -185,6 +187,11 @@ function resetSessionView() {
   closeAssetPlanEditor();
   state.selected = null;
   state.catalog = [];
+  $("#command-form").hidden = true;
+  $("#command-fields").innerHTML = "";
+  $("#command-title").textContent = "";
+  $("#command-list").innerHTML = "";
+  $("#command-filter").value = "";
   state.libraries = [];
   state.operators = [];
   state.graphs = [];
@@ -196,6 +203,7 @@ function resetSessionView() {
   state.keys = [];
   state.profile = null;
   state.profileNotice = null;
+  resetComputeUsage();
   state.remoteNotice = null;
   state.accountDetail = null;
   state.accountListError = null;
@@ -421,8 +429,10 @@ async function refreshStatus() {
 }
 
 async function refreshCatalog() {
+  const epoch = state.sessionEpoch;
   try {
     const document = await api("/api/catalog");
+    if (epoch !== state.sessionEpoch) return;
     state.catalog = document.commands || [];
     renderCatalog();
   } catch (_) { /* surface through status pill */ }
@@ -446,12 +456,14 @@ const COMMAND_VERB_ZH = {
   stop: "停止", start: "启动", health: "健康检查", token: "签发令牌", rename: "重命名", export: "导出",
   "remove-capsule": "移除胶囊", "remove-library": "移除算子库",
   "uninstall-library": "卸载算子库", "uninstall-slot": "卸载槽位",
+  "set-compute-limits": "设置计算额度", "compute-usage": "查看我的计算额度",
 };
 const ARG_ZH = {
   user: "用户名", username: "用户名", name: "名称", role: "角色", account: "账户", version: "版本",
   file: "文件", path: "路径", scope: "权限范围", expires: "有效期", json: "JSON 输出", token: "令牌",
   ticket: "一次性票据", source: "来源", out: "输出目录", library: "算子库", graph: "图", capsule: "胶囊",
   mode: "模式", force: "强制", yes: "确认", silent: "静默", host: "主机", port: "端口", week: "周",
+  max_plan_bytes: "计划存储量（字节）", max_runs: "累计接收运行数", max_running: "同时运行数", step_budget: "累计算子步数",
 };
 function commandSummaryZh(command) {
   const parts = String(command.id || "").split(".");
@@ -503,6 +515,7 @@ function fieldValue(field) {
   if (field.type === "boolean") return $(`#arg-${field.name}`).checked;
   const raw = $(`#arg-${field.name}`).value.trim();
   if (raw === "") return undefined;
+  if (field.type === "integer" && /^-?\d+$/.test(raw) && Number.isSafeInteger(Number(raw))) return Number(raw);
   return raw;
 }
 
@@ -540,12 +553,15 @@ async function runCommand(event) {
     args[field.name] = value;
   }
   const output = $("#command-result");
+  const epoch = state.sessionEpoch;
   output.textContent = "running…";
   try {
     const document = await commandWithTicket(command.id, args);
+    if (epoch !== state.sessionEpoch || command !== state.selected) return;
     output.textContent = pretty(document);
     await refreshReceipts();
   } catch (error) {
+    if (epoch !== state.sessionEpoch || command !== state.selected) return;
     output.textContent = `${b80ErrorBrief(error)}`;
   }
 }
@@ -959,19 +975,30 @@ async function loadRootTargets() {
 }
 
 async function withTicket(command, args, run) {
+  const epoch = state.sessionEpoch;
   let outcome = await run(command, args);
   if (!outcome.ok && outcome.error && outcome.error.code === "ticket_required") {
+    if (epoch !== state.sessionEpoch) throw new Error("Session changed");
     const who = state.account ? `${state.account.username} (${accountRoleLabel(String(state.account.role || "").toLowerCase())})` : "";
     const compute = command === "account.grant-compute" || command === "account.revoke-compute";
-    const detail = compute
+    let detail = compute
       ? L(`确认对本根账户 ${args.name} 执行“${accountActionLabel(command.split(".")[1])}”？不会开启网络服务或改变登录权限。请输入 ${who} 的密码：`,
           `${accountActionLabel(command.split(".")[1])} for ${args.name} on this root? This does not start a service or change login rights. Enter the password for ${who}:`)
       : L(
       `请输入本根所有者/管理员 ${who} 的密码以确认执行 ${command}：`,
       `Enter the password of this root's owner/administrator ${who} to confirm ${command}:`,
     );
-    const purpose = compute ? `${command}:${args.name}` : command;
+    let purpose = compute ? `${command}:${args.name}` : command;
+    if (command === "account.set-compute-limits") {
+      const values = limitFields.map(key => args[key]);
+      if (!values.every(validLimit)) throw new Error(L("请输入有效的额度。", "Enter valid limits."));
+      purpose = [command, args.name, ...values].join(":");
+      detail = L(`核对本根账户 ${args.name} 的计算额度。`, `Review compute limits for ${args.name} on this root.`) +
+        " " + formatLimits(args) + " " +
+        L(`降低额度可能中止运行。请输入 ${who} 的密码。`, `Lower limits may stop active runs. Enter the password for ${who}.`);
+    }
     const ticket = await requestTicket(purpose, detail, "local", state.account ? state.account.username : "");
+    if (epoch !== state.sessionEpoch) throw new Error("Session changed");
     if (!ticket) {
       const cancelled = new Error("cancelled");
       cancelled.code = "cancelled";
@@ -1738,8 +1765,10 @@ async function askCredential(message, options = {}) {
 }
 
 async function requestTicket(purpose, detail, target, username) {
+  const epoch = state.sessionEpoch;
   const password = await askCredential(detail || `请输入执行「${b80CommandLabel(purpose, purpose)}」所需的管理员密码：`);
   if (!password) return null;
+  if (epoch !== state.sessionEpoch) return null;
   const body = { password, purpose };
   if (target && target !== "local") {
     body.target = target;
@@ -1795,6 +1824,7 @@ function accountActionLabel(action) {
     unlock: L("解锁", "Unlock"),
     "grant-compute": L("授予委托计算权限", "Grant compute access"),
     "revoke-compute": L("撤销委托计算权限", "Revoke compute access"),
+    "set-compute-limits": L("设置计算额度", "Set compute limits"),
     delete: L("删除", "Delete"),
   }[action] || String(action || "");
 }
@@ -1813,6 +1843,8 @@ function noticeText(spec) {
     case "profile.changing": return L("正在修改密码…", "changing password…");
     case "account.actionLoading": return L(`正在${accountActionLabel(p.action)}账户 ${p.name}…`, `${accountActionLabel(p.action)} ${p.name} ...`);
     case "account.actionDone": return L(`已${accountActionLabel(p.action)}账户：${p.name}`, `${accountActionLabel(p.action)} account: ${p.name}`);
+    case "account.invalidLimits": return L("请输入非负整数。", "Enter nonnegative whole numbers.");
+    case "account.limitsUpdated": return L(`已更新 ${p.name} 的额度。`, `Updated limits for ${p.name}. `) + formatLimits(p);
     case "account.creating": return L("正在创建…", "creating…");
     case "account.resetting": return L("正在重置密码…", "resetting password…");
     case "token.incomplete": return L("请填写账户、权限范围和有效期。", "Enter an account, scope and expiry.");
@@ -1876,6 +1908,7 @@ function resetAccountAuthorityView() {
   state.accountsLoaded = false;
   state.accountListError = null;
   state.accountDetail = null;
+  closeLimits();
   renderAccountDetail();
   const rows = $("#account-rows");
   if (rows) rows.innerHTML = "";
@@ -1895,6 +1928,141 @@ function syncAccountOwnerGate() {
 
 function accountOperationCurrent(op, epoch) {
   return op === state.accountOpSeq && epoch === state.sessionEpoch && canManageAccounts();
+}
+
+const limitFields = ["max_plan_bytes", "max_runs", "max_running", "step_budget"];
+const validLimit = n => Number.isSafeInteger(n) && n >= 0;
+
+function formatLimits(limits, usage = null) {
+  const labels = [L("计划存储量（字节）", "Stored plan bytes"), L("累计接收运行数", "Total accepted runs"),
+    L("同时运行数", "Concurrent runs"), L("累计算子步数", "Total operator steps")];
+  const used = usage && [usage.stored_plan_bytes, usage.accepted_runs, usage.running,
+    usage.recorded_steps + usage.interrupted_steps + usage.reserved_steps];
+  return limitFields.map((key, i) => `${labels[i]} ${used ? used[i] + " / " : ""}${limits[key]}`).join(used ? "\n" : " · ");
+}
+
+function renderComputeUsage() {
+  const output = $("#profile-usage-result"), info = state.computeUsage;
+  if (!output) return;
+  output.hidden = !info;
+  output.textContent = "";
+  if (!info) return;
+  if (info.error) {
+    output.textContent = L("暂时无法核实计算额度，请重试。", "Cannot verify compute limits. Try again.");
+    return;
+  }
+  const summary = !info.compute_granted ? L("未获委托计算权限。", "Compute access has not been granted.") :
+    !info.limits ? L("已授权，所有者尚未设置额度。", "Access granted. The owner has not allocated limits yet.") :
+    [L("已用或预留 / 上限", "Used or reserved / limit"), formatLimits(info.limits, info.usage),
+      L(`排队 ${info.usage.queued} 次。步数包含预留和中断的任务。`,
+        `Queued runs: ${info.usage.queued}. Steps include reserved and interrupted work.`),
+      info.exceeded?.length ? L("已超出额度。", "Limits exceeded.") : ""].filter(Boolean).join("\n");
+  output.textContent = summary + "\n" + L("费用未知。未开放网络委托。", "Cost unknown. Network submissions are disabled.");
+}
+
+function resetComputeUsage() {
+  state.usageSeq += 1;
+  state.computeUsage = null;
+  const button = $("#profile-usage");
+  if (button) button.disabled = false;
+  renderComputeUsage();
+}
+
+async function checkComputeUsage() {
+  if (!state.token) return;
+  resetComputeUsage();
+  const epoch = state.sessionEpoch, seq = state.usageSeq;
+  const current = () => epoch === state.sessionEpoch && seq === state.usageSeq;
+  $("#profile-usage").disabled = true;
+  try {
+    const info = await runQuery("account.compute-usage");
+    if (!current()) return;
+    const counters = ["recorded_steps", "reserved_steps", "interrupted_steps", "stored_plan_bytes", "accepted_runs", "running", "queued"];
+    if (info.username !== state.account?.username || typeof info.compute_granted !== "boolean" ||
+        info.analysis_submission !== false || info.cost !== null || (info.limits !== null &&
+        (!limitFields.every(key => validLimit(info.limits[key])) ||
+         !counters.every(key => validLimit(info.usage?.[key]))))) throw new Error("Invalid compute usage");
+    state.computeUsage = info;
+  } catch (error) {
+    if (!current()) return;
+    if (error.status === 401) return signOutLocal();
+    state.computeUsage = {error: true};
+  } finally {
+    if (current()) {
+      $("#profile-usage").disabled = false;
+      renderComputeUsage();
+    }
+  }
+}
+
+function closeLimits() {
+  const form = $("#compute-limits");
+  if (!form) return;
+  form.hidden = true;
+  for (const input of form.querySelectorAll("input")) input.value = "";
+  $("#limits-user").textContent = "";
+  $("#limits-submit").disabled = false;
+}
+
+function grantedUser(name) {
+  if (!canManageAccounts() || state.accountListError) return null;
+  return state.accounts.find(row => row.username === name && row.compute_granted &&
+    row.status === "active" && !row.locked);
+}
+
+function editLimits(name) {
+  closeLimits();
+  const row = grantedUser(name);
+  if (!row) return;
+  const form = $("#compute-limits");
+  $("#limits-user").textContent = name;
+  if (row.compute_limits) {
+    for (const key of limitFields) form.elements.namedItem(key).value = String(row.compute_limits[key]);
+  }
+  state.accountDetail = row.compute_limits_error ? errorNotice({code: row.compute_limits_error}) : null;
+  renderAccountDetail();
+  form.hidden = false;
+  form.elements.namedItem("max_plan_bytes").focus();
+}
+
+async function setLimits(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const name = $("#limits-user").textContent;
+  if (form.hidden || !grantedUser(name)) return closeLimits();
+  const args = {name};
+  for (const key of limitFields) {
+    const input = form.elements.namedItem(key);
+    const n = Number(input.value);
+    if (!/^\d+$/.test(input.value) || !validLimit(n)) {
+      input.focus();
+      state.accountDetail = {key: "account.invalidLimits"};
+      renderAccountDetail();
+      return;
+    }
+    args[key] = n;
+  }
+  const op = ++state.accountOpSeq, epoch = state.sessionEpoch;
+  $("#limits-submit").disabled = true;
+  try {
+    const result = await commandWithTicket("account.set-compute-limits", args);
+    if (!accountOperationCurrent(op, epoch)) return;
+    if (!result.ok) throw result.error;
+    if (result.result?.username !== name || !limitFields.every(key => result.result.limits?.[key] === args[key])) {
+      throw new Error("Invalid limit receipt");
+    }
+    state.accountDetail = {key: "account.limitsUpdated", params: args};
+    resetComputeUsage();
+    await loadAccounts();
+  } catch (error) {
+    if (!accountOperationCurrent(op, epoch)) return;
+    state.accountDetail = error?.code === "cancelled" ? null : errorNotice(error);
+  } finally {
+    if (accountOperationCurrent(op, epoch)) {
+      $("#limits-submit").disabled = false;
+      renderAccountDetail();
+    }
+  }
 }
 
 function renderProfileRows() {
@@ -1920,7 +2088,8 @@ function renderProfileRows() {
     </tr>`).join("");
 }
 
-async function loadProfile() {
+async function loadProfile(keepUsage = false) {
+  if (!keepUsage) resetComputeUsage();
   const seq = ++state.profileLoadSeq;
   const epoch = state.sessionEpoch;
   let data;
@@ -1928,10 +2097,12 @@ async function loadProfile() {
     data = await runQuery("auth.profile");
   } catch (error) {
     if (seq !== state.profileLoadSeq || epoch !== state.sessionEpoch) return;
+    resetComputeUsage();
     setProfileNotice(Object.assign(errorNotice(error), { scope: "load" }));
     return;
   }
   if (seq !== state.profileLoadSeq || epoch !== state.sessionEpoch) return;
+  if (data?.username !== state.account?.username || data?.role !== state.account?.role) resetComputeUsage();
   state.profile = data;
   const hadOwner = canManageAccounts();
   if (data && (data.username || data.role)) {
@@ -2064,6 +2235,9 @@ function renderAccounts() {
       if (stateName === "active" && typeof row.compute_granted === "boolean") {
         const action = row.compute_granted ? "revoke-compute" : "grant-compute";
         buttons.push(`<button class="ghost" type="button" data-account-action="${action}" data-account-name="${name}">${accountActionLabel(action)}</button>`);
+        if (row.compute_granted && !row.locked) {
+          buttons.push(`<button class="ghost" type="button" data-limits-for="${name}">${accountActionLabel("set-compute-limits")}</button>`);
+        }
       }
       buttons.push(`<button class="ghost" type="button" data-reset-password="${name}">${L("改密", "Change password")}</button>`);
       if (row.locked) buttons.push(`<button class="ghost" type="button" data-account-action="unlock" data-account-name="${name}">${L("解锁", "Unlock")}</button>`);
@@ -2082,7 +2256,8 @@ function renderAccounts() {
   }).join("");
 }
 
-async function loadAccounts() {
+async function loadAccounts(keepDraft = false) {
+  if (!keepDraft) closeLimits();
   const seq = ++state.accountsLoadSeq;
   const epoch = state.sessionEpoch;
   let result;
@@ -2091,13 +2266,22 @@ async function loadAccounts() {
   } catch (error) {
     if (seq !== state.accountsLoadSeq || epoch !== state.sessionEpoch) return;
     state.accountListError = noticeError(error);
+    closeLimits();
     renderAccounts();
     return;
   }
   if (seq !== state.accountsLoadSeq || epoch !== state.sessionEpoch) return;
+  const name = $("#limits-user").textContent;
+  const previous = grantedUser(name);
   state.accounts = result.accounts || [];
   state.accountsLoaded = true;
   state.accountListError = null;
+  if (name) {
+    const current = grantedUser(name);
+    if (!previous || !current || previous.created_at !== current.created_at ||
+        previous.compute_limits_error !== current.compute_limits_error ||
+        limitFields.some(key => previous.compute_limits?.[key] !== current.compute_limits?.[key])) closeLimits();
+  }
   renderAccounts();
 }
 
@@ -4068,6 +4252,11 @@ Object.assign(I18N_ZH, {
   "Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.": "保存时只记录图。打包时将 CSV 和已保存的图修订一起冻结。运行仅在当前根执行。",
   "1 · Group data": "1 · 数据分组", "Use sample CSV": "使用示例 CSV",
   "Grouping method": "分组方式", "Original column values": "按列原值分组", "UN M49 regions": "按联合国 M49 大区分组",
+  "Check my compute limits": "查看我的计算额度", "Compute limits": "计算额度",
+  "Stored plan bytes": "计划存储量（字节）", "Total accepted runs": "累计接收运行数",
+  "Concurrent runs": "同时运行数", "Total operator steps": "累计算子步数",
+  "Review and set limits": "核对并设置额度",
+  "Enter whole numbers. Zero blocks new work. Reducing limits can stop active work after the current step. This does not enable network submissions.": "请填写非负整数。设为零会阻止新任务。降低额度可能使运行中的任务在当前步骤结束后停止。设置额度不会开放网络提交。",
   "Use three-digit region codes, not country codes. Save and build in step 2, then check the capsule files before running.": "请使用三位大区代码，不支持国家代码。在第 2 步保存并打包，运行前先检查胶囊所需文件。",
   "Find table operators": "查找表格算子", "Search terms": "搜索关键词", "Exact operator name": "完整算子名",
   "Exact version": "准确版本号", "Search operators": "搜索算子", "Installed operators": "已安装的算子",
@@ -5166,6 +5355,7 @@ function renderLocalizedSnapshots() {
   renderProfileRows();
   renderProfileNotice();
   renderAccounts();
+  renderComputeUsage();
   renderAccountDetail();
   if (canManageAccounts()) {
     renderTokenRows();
@@ -5313,8 +5503,13 @@ function bind() {
   });
   $("#profile-password-form").addEventListener("submit", changePassword);
   $("#account-create").addEventListener("click", createAccount);
+  $("#compute-limits").addEventListener("submit", setLimits);
+  $("#limits-cancel").addEventListener("click", closeLimits);
+  $("#profile-usage").addEventListener("click", checkComputeUsage);
   $("#account-rows").addEventListener("click", (event) => {
     if (!event.target || !event.target.getAttribute) return;
+    const target = event.target.getAttribute("data-limits-for");
+    if (target) { editLimits(target); return; }
     const action = event.target.getAttribute("data-account-action");
     const actionName = event.target.getAttribute("data-account-name");
     if (action && actionName) {
@@ -5367,11 +5562,11 @@ function bind() {
       if (state.selected) openCommand(state.selected);
       if (!$("#page-modules").hidden) loadModules().catch(() => {});
       if (!$("#page-profile").hidden) {
-        loadProfile().catch(() => {});
+        loadProfile(true).catch(() => {});
         if (canManageAccounts()) loadTokens().catch(() => {});
         else syncTokenOwnerGate();
       }
-      if (!$("#page-accounts").hidden) loadAccounts().catch(() => {});
+      if (!$("#page-accounts").hidden) loadAccounts(true).catch(() => {});
     });
   }
   $("#refresh-libraries").addEventListener("click", () => {

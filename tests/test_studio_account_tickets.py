@@ -55,7 +55,8 @@ def test_with_ticket_retries_same_command_and_args_once_with_fresh_ticket() -> N
 
     assert "let outcome = await run(command, args);" in with_ticket
     assert 'outcome.error.code === "ticket_required"' in with_ticket
-    assert 'const purpose = compute ? `${command}:${args.name}` : command;' in with_ticket
+    assert 'let purpose = compute ? `${command}:${args.name}` : command;' in with_ticket
+    assert 'purpose = [command, args.name, ...values].join(":");' in with_ticket
     assert 'const ticket = await requestTicket(purpose, detail, "local", state.account ? state.account.username : "");' in with_ticket
     assert "outcome = await run(command, args, ticket);" in with_ticket
     assert with_ticket.count("run(command, args") == 2
