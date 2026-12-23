@@ -77,7 +77,7 @@ def _compile(staging: Path, source: str, target: Path, *options: str) -> None:
     shutil.copyfile(ROOT / "scripts/windows_setup" / source, staging / source)
     icon = ["/win32icon:operon.ico"] if (staging / "operon.ico").is_file() else []
     command = [str(CSC), "/nologo", "/target:winexe", f"/out:{target.relative_to(staging)}",
-               "/r:System.Windows.Forms.dll", *icon, *options, source]
+               "/r:System.Windows.Forms.dll", "/r:System.Web.Extensions.dll", *icon, *options, source]
     result = subprocess.run(command, cwd=staging, capture_output=True, text=True)
     if result.returncode:
         raise ValueError(f"{source} compilation failed: {result.stdout}\n{result.stderr}")

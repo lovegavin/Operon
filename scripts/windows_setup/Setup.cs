@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -6,6 +7,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Security.Principal;
 using System.Text;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 namespace OperonSetup
@@ -17,20 +19,24 @@ namespace OperonSetup
         {
             string root = @"C:\Operon";
             bool silent = false;
+            bool shortcuts = true;
             string adminUser = "admin";
             string adminPasswordFile = null;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--silent") silent = true;
+                else if (args[i] == "--no-shortcuts") shortcuts = false;
                 else if (args[i] == "--install-root" && i + 1 < args.Length) root = args[++i];
                 else if (args[i] == "--admin-user" && i + 1 < args.Length) adminUser = args[++i];
                 else if (args[i] == "--admin-password-file" && i + 1 < args.Length) adminPasswordFile = args[++i];
+                else if (args[i] != "--elevated") return 2;
             }
+            if (!silent && !shortcuts) return 2;
             if (silent)
             {
                 string log = Path.Combine(Path.GetTempPath(), "operon-setup.log");
                 Action<string> sink = delegate (string line) { File.AppendAllText(log, line + Environment.NewLine); };
-                int code = Installer.Install(root, sink, log);
+                int code = Installer.Install(root, sink, log, shortcuts);
                 if (code != 0) return code;
                 if (AccountSetup.HasOwner(root))
                 {
@@ -100,7 +106,7 @@ namespace OperonSetup
             }
         }
 
-        public static int Install(string root, Action<string> log, string logPath)
+        public static int Install(string root, Action<string> log, string logPath, bool shortcuts = true)
         {
             string temp = Path.Combine(Path.GetTempPath(), "operon-setup-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temp);
@@ -149,10 +155,6 @@ namespace OperonSetup
                 log("release : " + Path.GetFileName(archive) + " (" + new FileInfo(archive).Length + " bytes)");
                 log("release : extracting ...");
                 string python = Path.Combine(bundled, "python.exe");
-                // Older packages may ship without the runtime; keep the PATH
-                // fallback only for those, never as the primary path.
-                if (!File.Exists(python)) python = FindPython();
-                if (python == null) { log("缺少 Python 运行时，无法继续安装"); return 11; }
                 string extract = string.Format("-c \"import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])\" \"{0}\" \"{1}\"", archive, release);
                 if (Run(python, extract, log, null) != 0) { log("release extraction failed"); return 14; }
                 log("release : extracted " + CountFiles(release) + " files");
@@ -182,8 +184,12 @@ namespace OperonSetup
                     log("desktop: uninstaller ready");
                 }
                 RemoveLegacyLaunchers(root, log);
-                log("launchers: writing shortcuts");
-                WriteLaunchers(root, log);
+                if (shortcuts)
+                {
+                    log("launchers: writing shortcuts");
+                    CreateShortcuts(root, log);
+                }
+                else log("launchers: shortcuts disabled");
                 log("done : " + watch.Elapsed.TotalSeconds.ToString("0.0") + " s");
                 return 0;
             }
@@ -191,11 +197,6 @@ namespace OperonSetup
             {
                 try { Directory.Delete(temp, true); } catch { }
             }
-        }
-
-        static void WriteLaunchers(string root, Action<string> log)
-        {
-            CreateShortcuts(root, log);
         }
 
         static void RemoveLegacyLaunchers(string root, Action<string> log)
@@ -269,35 +270,14 @@ namespace OperonSetup
                 CopyTree(folder, Path.Combine(target, Path.GetFileName(folder)));
         }
 
-        static string FindPython()
-        {
-            string[] candidates = new string[] { "python.exe", "python3.exe", "py.exe" };
-            foreach (string candidate in candidates)
-            {
-                try
-                {
-                    ProcessStartInfo info = new ProcessStartInfo(candidate, "--version");
-                    info.UseShellExecute = false;
-                    info.RedirectStandardOutput = true;
-                    info.RedirectStandardError = true;
-                    info.CreateNoWindow = true;
-                    using (Process probe = Process.Start(info))
-                    {
-                        probe.WaitForExit(15000);
-                        if (probe.ExitCode == 0) return candidate;
-                    }
-                }
-                catch { }
-            }
-            return null;
-        }
-
         public static int Run(string file, string arguments, Action<string> log, string stdin)
         {
             ProcessStartInfo info = new ProcessStartInfo(file, arguments);
             info.UseShellExecute = false;
             info.RedirectStandardOutput = true;
             info.RedirectStandardError = true;
+            info.StandardOutputEncoding = Encoding.UTF8;
+            info.StandardErrorEncoding = Encoding.UTF8;
             info.CreateNoWindow = true;
             if (stdin != null) info.RedirectStandardInput = true;
             using (Process process = new Process())
@@ -323,13 +303,28 @@ namespace OperonSetup
 
     static class AccountSetup
     {
+        static Dictionary<string, object> ReadRecord(string path)
+        {
+            var reader = new JavaScriptSerializer();
+            return reader.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
+        }
+
         public static bool HasOwner(string root)
         {
             string file = Path.Combine(root, "data", "accounts", "accounts.json");
             if (!File.Exists(file)) return false;
             try
             {
-                return File.ReadAllText(file).IndexOf("\"role\"", StringComparison.OrdinalIgnoreCase) >= 0;
+                var rows = ReadRecord(file)["accounts"] as Dictionary<string, object>;
+                if (rows == null) return false;
+                foreach (object entry in rows.Values)
+                {
+                    var account = entry as Dictionary<string, object>;
+                    object role;
+                    if (account != null && account.TryGetValue("role", out role) &&
+                        Object.Equals(role, "owner")) return true;
+                }
+                return false;
             }
             catch { return false; }
         }
@@ -337,7 +332,8 @@ namespace OperonSetup
         public static int Create(string root, string username, string password, Action<string> log)
         {
             username = (username ?? "").Trim();
-            if (username.Length == 0) { log("admin account id is empty"); return 21; }
+            if (!System.Text.RegularExpressions.Regex.IsMatch(username, @"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z"))
+            { log("invalid admin account id"); return 21; }
             if (password == null || password.Length < 8) { log("admin password must be at least 8 characters"); return 22; }
             string python = Path.Combine(root, "python", "python.exe");
             if (!File.Exists(python)) { log("bundled Python runtime is missing under " + root); return 23; }
@@ -345,35 +341,28 @@ namespace OperonSetup
             if (release == null) { log("no installed release found under " + Path.Combine(root, "releases")); return 24; }
             string script = Path.Combine(release, "scripts", "install_server.py");
             string args = string.Format("-X utf8 \"{0}\" create-admin --install-root \"{1}\" --user \"{2}\" --password-stdin", script, root, username);
-            int code = InstallerProxy.Run(python, args, log, password + "\n");
+            int code = Installer.Run(python, args, log, password + "\n");
             if (code != 0) { log("admin account creation failed with code " + code); return code; }
             log("admin account '" + username + "' created; the bootstrap token was removed.");
             return 0;
         }
 
-        static string FindCurrentRelease(string root)
+        internal static string FindCurrentRelease(string root)
         {
-            string releases = Path.Combine(root, "releases");
-            if (!Directory.Exists(releases)) return null;
-            string best = null;
-            int bestBuild = -1;
-            foreach (string dir in Directory.GetDirectories(releases))
+            // An upgrade or rollback may leave higher, inactive builds on disk.
+            try
             {
-                int build;
-                if (!int.TryParse(Path.GetFileName(dir), out build)) continue;
-                if (!File.Exists(Path.Combine(dir, "scripts", "install_server.py"))) continue;
-                if (build > bestBuild) { best = dir; bestBuild = build; }
+                var current = ReadRecord(Path.Combine(root, "current.json"));
+                if (!Object.Equals(current["schema"], "installation/1") ||
+                    !Object.Equals(current["product"], "operon") ||
+                    !Object.Equals(current["version"], "1.0.0") ||
+                    !(current["build"] is int || current["build"] is long)) return null;
+                long build = Convert.ToInt64(current["build"]);
+                if (build < 0) return null;
+                string dir = Path.Combine(root, "releases", build.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                return File.Exists(Path.Combine(dir, "scripts", "install_server.py")) ? dir : null;
             }
-            return best;
-        }
-    }
-
-    // Small bridge so AccountSetup can reuse Installer.Run without exposing it.
-    static class InstallerProxy
-    {
-        public static int Run(string file, string arguments, Action<string> log, string stdin)
-        {
-            return Installer.Run(file, arguments, log, stdin);
+            catch { return null; }
         }
     }
 
