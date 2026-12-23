@@ -157,7 +157,11 @@ def test_failed_second_use_stops_all_downstream_steps(plan, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("response", [b'{}', b'{"svg":12}', b'{"svg":"ok","extra":1}', b'bad'])
+@pytest.mark.parametrize("response", [
+    b'{}', b'{"svg":12}', b'{"svg":"ok","extra":1}', b'bad',
+    b'{"svg":"discarded","svg":"kept"}',
+    b'{"svg":' + b'[' * 1500 + b']' * 1500 + b'}',
+], ids=["missing", "wrong_type", "extra", "malformed", "duplicate", "deep"])
 def test_invalid_worker_response_stops_graph(plan, tmp_path, monkeypatch, response):
     real_run = subprocess.run
 
@@ -179,3 +183,113 @@ def test_timeout_cleans_run_cache(plan, tmp_path, monkeypatch):
     assert result["status"] == "failed" and "result" not in result
     assert result["error"]["code"] == "step_timeout" and len(result["steps"]) == 1
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("completed", [0, 1, 2])
+@pytest.mark.parametrize("failure", ["io", "timeout"])
+def test_failed_cancellation_check_keeps_a_readable_prefix(plan, completed, failure, tmp_path):
+    from operon.analysis import AnalysisError, Workspace, _publish
+    from operon.capsules.frozen import freeze, verify
+
+    workspace = Workspace(tmp_path, {"username": "user", "created_at": "fixture"})
+    frozen = freeze(*plan)
+    capsule, run = frozen["capsule_id"], "run_" + "b" * 32
+    directory = workspace.capsules / capsule
+    _publish(directory / "plan.json", frozen)
+    before = (directory / "plan.json").read_bytes()
+    cache = workspace.base / "cache"
+    checks = iter(range(completed + 1))
+
+    def check():
+        if next(checks) == completed:
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired("check", 1)
+            raise OSError("cannot read cancellation state")
+        return False
+
+    envelope = workspace._execute(capsule, run, *verify(frozen), cache, cancelled=check)
+    record = envelope["record"]
+    assert record["status"] == "failed" and "result" not in record
+    assert len(record["steps"]) == completed and all(s["status"] == "succeeded" for s in record["steps"])
+    assert not list(cache.iterdir()) and (directory / "plan.json").read_bytes() == before
+    _publish(directory / "runs" / (run + ".json"), envelope)
+    with pytest.raises(AnalysisError) as caught:
+        workspace.result(capsule, run)
+    assert caught.value.code == "cancellation_check_failed"
+    assert caught.value.details["failed_step"] is None
+
+
+def test_recover_after_cache_error_without_the_operator_library(plan, tmp_path, monkeypatch):
+    from operon import analysis
+
+    graph, inputs, _ = plan
+    workspace = analysis.Workspace(tmp_path, {"username": "user", "created_at": "fixture"})
+    revision = workspace.save(json.dumps(graph))["revision"]
+    capsule = workspace.build(revision, json.dumps(inputs))["capsule_id"]
+    path = workspace.capsules / capsule / "plan.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(analysis, "TABLES", tmp_path / "uninstalled")
+    cache = workspace.base / "cache"
+    cache.touch()
+    with pytest.raises(analysis.AnalysisError) as caught:
+        workspace.run(capsule)
+    assert caught.value.code == "environment_failed"
+    failed = caught.value.details["run_id"]
+    cache.unlink()
+    replay = workspace.run(capsule)
+    assert replay["status"] == "succeeded" and replay["run_id"] != failed
+    assert workspace.result(capsule, replay["run_id"]) == replay
+    with pytest.raises(analysis.AnalysisError) as caught:
+        workspace.result(capsule, failed)
+    assert caught.value.code == "environment_failed"
+    assert path.read_bytes() == before and not list(cache.iterdir())
+    assert set(workspace.list()["capsules"][0]["runs"]) == {failed, replay["run_id"]}
+
+
+def test_retry_cleanup_if_run_directory_is_temporarily_locked(plan, tmp_path, monkeypatch):
+    original = interpreter.tempfile.TemporaryDirectory.cleanup
+    attempts = []
+
+    def locked(self):
+        attempts.append(self.name)
+        if len(attempts) == 1:
+            raise PermissionError("run directory is still in use")
+        original(self)
+
+    monkeypatch.setattr(interpreter.tempfile.TemporaryDirectory, "cleanup", locked)
+    record = interpreter.execute(*plan, tmp_path)
+    assert record["status"] == "succeeded"
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("cause", ["environment", "step", "timeout"])
+def test_cleanup_error_preserves_original_failure(plan, tmp_path, monkeypatch, cause):
+    graph, inputs, operators = plan
+    real_cleanup = interpreter.tempfile.TemporaryDirectory.cleanup
+
+    def cleanup_error(self):
+        real_cleanup(self)
+        raise OSError("cleanup could not finish")
+
+    monkeypatch.setattr(interpreter.tempfile.TemporaryDirectory, "cleanup", cleanup_error)
+    if cause == "environment":
+        def fail_prepare(directory, metadata):
+            directory.mkdir()
+            raise OSError("cannot prepare")
+
+        monkeypatch.setattr(interpreter, "_prepare", fail_prepare)
+        expected = "environment_failed", "cannot prepare"
+    elif cause == "step":
+        inputs["sales"] = "store,price\nA,invalid\n"
+        expected = "step_failed", "expected a number"
+    else:
+        monkeypatch.setattr(interpreter, "_TIMEOUT_SECONDS", 0)
+        expected = "step_timeout", "exceeded"
+    record = interpreter.execute(*plan, tmp_path)
+    assert record["status"] == "failed" and "result" not in record
+    assert record["error"]["code"] == expected[0] and expected[1] in record["error"]["message"]
+    assert "cleanup could not finish" in record["error"]["message"]
+    assert not list(tmp_path.iterdir())
+    record.update(capsule_id="cap_" + "0" * 64, revision=_digest(graph), run_id="run_" + "0" * 32)
+    interpreter.verify_record(record, graph, operators)

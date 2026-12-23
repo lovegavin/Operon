@@ -80,6 +80,13 @@ except ValueError as error:
 """
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate field in operator output")
+    return fields
+
+
 def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: dict) -> dict:
     _, source = operator
     process = subprocess.run(
@@ -90,7 +97,7 @@ def _run(env: dict[str, str], operator: tuple[dict, str], inputs: dict, params: 
     if process.returncode:
         detail = process.stderr[:4096].decode("utf-8", errors="replace").strip()
         raise ValueError(detail or f"operator exited with status {process.returncode}")
-    return json.loads(process.stdout)
+    return json.loads(process.stdout, object_pairs_hook=_unique_fields)
 
 
 def _bindings(graph: dict, operators: _Operators) -> tuple[dict, list[tuple[str, str]]]:
@@ -123,12 +130,25 @@ def _connected(ports: dict, values: dict) -> dict:
     return {name: values[ref] for name, ref in ports.items()}
 
 
+def _cleanup(cache: tempfile.TemporaryDirectory) -> None:
+    try:
+        cache.cleanup()
+    except PermissionError:
+        # A process can briefly keep a file locked on Windows. Only retry this run's directory.
+        if not Path(cache.name).is_dir():
+            raise
+        cache.cleanup()
+
+
 def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_parent: Path,
             *, cancelled=None) -> dict:
     """Execute an already verified plan. The caller owns admission and persistence."""
     steps = []
     code = "invalid_plan"
+    cache = error = None
     try:
+        if not isinstance(operators, dict) or not isinstance(inputs, dict):
+            raise ValueError("expected frozen operators and raw inputs")
         operators = operators.copy()
         graph, keys = _bindings(graph, operators)
         if inputs.keys() != graph["inputs"].keys() or not all(type(v) is str for v in inputs.values()):
@@ -137,31 +157,47 @@ def execute(graph: dict, inputs: dict[str, str], operators: _Operators, cache_pa
 
         code = "environment_failed"
         cache_parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=cache_parent, prefix="run-") as tmp:
-            environments = {
-                key: _prepare(Path(tmp).absolute() / str(index), metadata)
-                for index, (key, (metadata, _)) in enumerate(operators.items())
-            }
+        cache = tempfile.TemporaryDirectory(dir=cache_parent, prefix="run-")
+        environments = {
+            key: _prepare(Path(cache.name).absolute() / str(index), metadata)
+            for index, (key, (metadata, _)) in enumerate(operators.items())
+        }
+        for node, key in zip(graph["nodes"], keys):
+            code = "cancellation_check_failed"
+            if cancelled is not None and cancelled():
+                error = {"code": "cancelled", "message": "Cancelled before next step"}
+                break
             code = "step_failed"
-            for node, key in zip(graph["nodes"], keys):
-                if cancelled is not None and cancelled():
-                    code = "cancellation_cleanup_failed"
-                    return {"status": "failed", "steps": steps,
-                            "error": {"code": "cancelled", "message": "Cancelled before next step"}}
-                step = _step(node, key)
-                steps.append(step)
-                connected = _connected(node["inputs"], values)
-                outputs = _run(environments[key], operators[key], connected, node["params"])
-                _complete(step, outputs, operators[key][0], values)
+            step = _step(node, key)
+            steps.append(step)
+            connected = _connected(node["inputs"], values)
+            outputs = _run(environments[key], operators[key], connected, node["params"])
+            _complete(step, outputs, operators[key][0], values)
+        else:
             result = _connected(graph["outputs"], values)
             result_hash = _digest(result)
-            code = "cleanup_failed"
-        return {"status": "succeeded", "steps": steps, "result": result, "result_sha256": result_hash}
-    except subprocess.TimeoutExpired:
-        error = {"code": "step_timeout", "message": f"operator exceeded {_TIMEOUT_SECONDS} seconds"}
-    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+    except subprocess.TimeoutExpired as exc:
+        if code == "step_failed":
+            error = {"code": "step_timeout", "message": f"operator exceeded {_TIMEOUT_SECONDS} seconds"}
+        else:
+            error = {"code": code, "message": f"operation exceeded {exc.timeout} seconds"}
+    except (ValueError, OSError, RecursionError, subprocess.SubprocessError) as exc:
         error = {"code": code, "message": str(exc)}
-    return {"status": "failed", "steps": steps, "error": error}
+    finally:
+        if cache is not None:
+            try:
+                _cleanup(cache)
+            except OSError as exc:
+                # Keep the original failure and its step prefix verifiable even if cleanup also fails.
+                if error is None:
+                    error = {"code": "cleanup_failed", "message": str(exc)}
+                else:
+                    if error["code"] == "cancelled":
+                        error["code"] = "cancellation_cleanup_failed"
+                    error["message"] += f". Cache cleanup failed: {exc}"
+    if error is not None:
+        return {"status": "failed", "steps": steps, "error": error}
+    return {"status": "succeeded", "steps": steps, "result": result, "result_sha256": result_hash}
 
 
 def _completed_count(record: dict, count: int) -> int:
@@ -182,7 +218,7 @@ def _completed_count(record: dict, count: int) -> int:
     code = error["code"]
     if code in ("invalid_plan", "environment_failed", "worker_interrupted") and length == 0:
         return 0
-    if code in ("cancelled", "cancellation_cleanup_failed") and length < count:
+    if code in ("cancelled", "cancellation_check_failed", "cancellation_cleanup_failed") and length < count:
         return length
     if code in ("step_failed", "step_timeout") and 0 < length <= count:
         return length - 1

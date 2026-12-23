@@ -118,6 +118,20 @@ class FrozenTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 verify({**self.plan, "files": {**self.files, path: text + " "}})
 
+    def test_entry_must_accept_connected_inputs_and_parameters_without_executing(self):
+        for args in ("", "inputs", "inputs, *, params", "inputs, params, third", "inputs, params, *, other"):
+            source = f"def run({args}): raise AssertionError('must not execute')"
+            with self.subTest(args=args):
+                with self.assertRaises(ValueError):
+                    freeze(self.graph, self.inputs, {KEY: (self.metadata, source)})
+                with self.assertRaises(ValueError):
+                    verify(repack({**self.files, self.source: source}))
+        for args in ("inputs, params, /", "inputs, params, optional=None", "inputs, *rest", "*args"):
+            source = f"def run({args}): raise AssertionError('must not execute')"
+            with self.subTest(args=args):
+                plan = freeze(self.graph, self.inputs, {KEY: (self.metadata, source)})
+                self.assertEqual(verify(plan)[2][KEY][1], source)
+
     def test_reject_missing_extra_or_aliased_paths_even_with_new_digests(self):
         for path in self.files:
             with self.subTest(missing=path), self.assertRaises(ValueError):

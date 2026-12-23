@@ -54,8 +54,16 @@ def _check_source(source: str) -> None:
         compile(tree, "operator.py", "exec", dont_inherit=True)
     except (SyntaxError, RecursionError, OverflowError) as error:
         raise ValueError("invalid Python operator source") from error
-    if not any(isinstance(stmt, ast.FunctionDef) and stmt.name == "run" for stmt in tree.body):
+    entry = next((stmt for stmt in reversed(tree.body)
+                  if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "run"), None)
+    if not isinstance(entry, ast.FunctionDef):
         raise ValueError("missing operator run function")
+    # Check the fixed interpreter's two positional arguments without importing the source.
+    args = entry.args
+    positional = len(args.posonlyargs) + len(args.args)
+    if (positional - len(args.defaults) > 2 or (positional < 2 and not args.vararg)
+            or any(default is None for default in args.kw_defaults)):
+        raise ValueError("operator run must accept inputs and parameters")
 
 
 def _build(graph: dict, inputs: dict[str, str], operators: _Operators) -> tuple[dict, dict[str, str]]:
