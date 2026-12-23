@@ -633,9 +633,8 @@ operon account bootstrap</pre>
     <section id="page-remotes" class="card" hidden>
       <h2>Compute locations</h2>
       <p id="remote-workspace" data-no-i18n></p>
-      <p>Starting Operon on another machine after signing in over SSH means working locally there. It does not delegate a run.</p>
-      <p>A saved SSH connection does not switch workspaces or grant compute access. Check the remote Operon account before use.</p>
-      <p class="muted">CSV analysis runs in the current workspace. An HTTPS link opens a separate workspace in a new tab. It does not transfer your sign-in or data.</p>
+      <p>Sign in to an SSH account and open its workspace to analyze CSV files on that server. Compute delegation is separate.</p>
+      <p class="muted">An HTTPS link opens a separate workspace in a new tab. It does not transfer your sign-in or data.</p>
       <div id="remote-management" hidden>
         <h3>Add a shared location</h3>
         <div class="row">
@@ -664,6 +663,81 @@ operon account bootstrap</pre>
       </div>
       <p id="remote-status" class="muted small" role="status" hidden></p>
       <div id="remote-rows" class="remote-tree" data-no-i18n aria-label="Compute locations"></div>
+      <section id="workspace-panel" hidden>
+        <div class="section-heading">
+          <h2 id="workspace-heading" tabindex="-1">SSH workspace</h2>
+          <button id="workspace-close" type="button" class="ghost">Close workspace</button>
+        </div>
+        <p id="workspace-destination" data-no-i18n></p>
+        <p class="small muted">Files, graphs and runs stay on this server. Only the grouped results can be retrieved here.</p>
+        <p id="workspace-status" role="status" data-no-i18n></p>
+        <fieldset id="workspace-controls" class="analysis-grid">
+          <section class="card">
+            <div class="section-heading">
+              <h3>1 · Choose a server CSV</h3>
+              <button id="workspace-refresh" type="button" class="ghost">Refresh files</button>
+            </div>
+            <p class="small"><span>Folder</span> · <code id="workspace-path"></code></p>
+            <label>Folders and CSV files<select id="workspace-file" data-no-i18n></select></label>
+            <div class="row">
+              <button type="button" id="workspace-up" class="ghost">Up one folder</button>
+              <button type="button" id="workspace-inspect" data-no-i18n>Check CSV</button>
+            </div>
+            <p id="workspace-metadata" class="small" data-no-i18n></p>
+            <div class="analysis-columns">
+              <label>Group column<input id="workspace-group" autocomplete="off" spellcheck="false"></label>
+              <label>Value column<input id="workspace-value" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <p class="small muted">Enter two different column names exactly as they appear in the server file. Headers stay on the server.</p>
+            <details><summary>Graph preview</summary><pre id="workspace-graph"></pre></details>
+            <h3 class="analysis-run-heading">2 · Save and build</h3>
+            <p class="small"><span>Current revision</span> · <code id="workspace-revision"></code></p>
+            <div class="row">
+              <button type="button" id="workspace-save">Save revision</button>
+              <button type="button" id="workspace-build" class="ghost">Build with this CSV</button>
+            </div>
+          </section>
+          <section class="card">
+            <div class="section-heading">
+              <h3>3 · Run on this server</h3>
+              <button type="button" class="ghost" id="workspace-list">Refresh history</button>
+            </div>
+            <label>Capsule ID<select id="workspace-capsule" data-no-i18n></select></label>
+            <p class="small" id="workspace-capsule-info" data-no-i18n></p>
+            <button type="button" id="workspace-submit" data-no-i18n>Queue on this server</button>
+            <div id="workspace-recovery" hidden>
+              <p class="small">Submission unconfirmed. Check history or retry with the same ID.</p>
+              <p class="small"><span>Capsule ID</span> · <code id="workspace-pending-capsule"></code></p>
+              <p class="small"><span>Request ID</span> · <code id="workspace-request-id"></code></p>
+              <div class="row">
+                <button type="button" id="workspace-retry">Retry with the same ID</button>
+                <button type="button" class="ghost" id="workspace-dismiss">Dismiss retry</button>
+              </div>
+            </div>
+            <h3 class="analysis-run-heading">4 · Retrieve a run</h3>
+            <label>Run history<select id="workspace-run" data-no-i18n></select></label>
+            <label>Run ID<input id="workspace-run-id" autocomplete="off" spellcheck="false"></label>
+            <p class="small" id="workspace-job" role="status" data-no-i18n></p>
+            <div class="row">
+              <button type="button" id="workspace-check" class="ghost">Check run status</button>
+              <button type="button" id="workspace-cancel" class="ghost danger">Cancel selected run</button>
+            </div>
+            <p class="small muted">Retrieve the grouped table, chart and report only when you need them.</p>
+            <button type="button" id="workspace-export">Retrieve results</button>
+          </section>
+        </fieldset>
+        <section id="workspace-result" class="card" hidden>
+          <div class="section-heading"><h2>Group statistics</h2><a id="workspace-download-groups" class="text-link" download="groups.json">Download table (JSON)</a></div>
+          <div class="analysis-scroll"><table>
+            <thead><tr><th>Group label</th><th>Count</th><th>Sum</th><th>Mean</th></tr></thead>
+            <tbody id="workspace-rows" data-no-i18n></tbody>
+          </table></div>
+          <div class="section-heading"><h3>Group means</h3><a id="workspace-download-chart" class="text-link" download="chart.svg">Download SVG</a></div>
+          <div class="analysis-scroll"><img id="workspace-chart" alt="Group means"></div>
+          <div class="section-heading"><h3>Summary report</h3><a id="workspace-download-report" class="text-link" download="report.txt">Download report</a></div>
+          <pre id="workspace-report"></pre>
+        </section>
+      </section>
     </section>
 
     <section id="page-assets" class="card assets-page" hidden>

@@ -175,6 +175,7 @@ function resetSessionView() {
   // clear its DOM and every capability flag before another principal signs in.
   state.sessionEpoch += 1;
   analysisPage.reset();
+  sshWorkspace.reset();
   resetAccountAuthorityView();
   state.tokenOpSeq += 1;
   state.tokenGeneration += 1;
@@ -1008,6 +1009,7 @@ function workspaceLink(value) {
 }
 
 function renderLocations() {
+  sshWorkspace.sync();
   const local = localRootRow();
   const admin = local?.admin === true;
   $("#remote-management").hidden = !admin;
@@ -1060,6 +1062,7 @@ function renderLocations() {
         ${active ? `<span>${esc(L("当前账户", "Current account"))}</span>` : ""}
         <span class="remote-expiry">${esc(L("到期时间", "Expires"))} ${esc(expires || "—")}</span>
         <span class="remote-account-actions">
+          ${active && sshWorkspace.available(row) ? `<button type="button" data-remote-workspace="${name}" data-remote-account="${esc(user)}">${esc(L("打开 SSH 工作空间", "Open SSH workspace"))}</button>` : ""}
           ${canSwitch ? `<button class="ghost" type="button" data-remote-use="${name}" data-remote-account="${esc(user)}">${esc(L("切换到此账户", "Switch account"))}</button>` : ""}
           <button class="ghost" type="button" data-remote-login="${name}" data-remote-account="${esc(user)}">${esc(L("重新登录", "Sign in again"))}</button>
         </span>
@@ -1099,6 +1102,7 @@ async function loadRemotes() {
 }
 
 async function changeLocation(command, args, stdin) {
+  sshWorkspace.reset(args.name);
   const epoch = state.sessionEpoch;
   setRemoteNotice({key: "remote.updating"});
   try {
@@ -1144,7 +1148,7 @@ function accessSummary(account, result) {
   const grant = result.compute_granted ? L("已获计算授权。", "Compute access granted.")
     : L("尚无计算授权，请联系对端所有者。", "No compute grant. Contact the remote owner.");
   return [L(`${account} 登录有效。`, `Signed in as ${account}.`), grant,
-    L("暂不支持远程提交分析。额度和费用未知，未发送计划。", "Remote analysis submission unavailable. Quota and cost unknown. No plan sent.")].join(" ");
+    L("暂不支持委托本地分析。额度和费用未知，未发送计划。", "Delegated analysis submission unavailable. Quota and cost unknown. No plan sent.")].join(" ");
 }
 
 async function checkLocation(row, button) {
@@ -1157,6 +1161,7 @@ async function checkLocation(row, button) {
     const result = await runQuery("remote.check", { name: row.name });
     if (!current()) return;
     if (result.name !== row.name || result.root_id !== row.root_id || result.account !== row.account) {
+      sshWorkspace.reset(row.name);
       status.textContent = L("位置或账户已变更，请刷新后重新检查。", "Location or account changed. Refresh and check again.");
       return;
     }
@@ -1165,6 +1170,7 @@ async function checkLocation(row, button) {
     status.textContent = accessSummary(row.account, result);
   } catch (error) {
     if (!current()) return;
+    sshWorkspace.reset(row.name);
     status.textContent = ["remote_session_invalid", "remote_session_expired", "remote_session_revoked", "remote_login_required"].includes(error.code)
       ? L("登录失效，请重新登录。", "Sign-in no longer valid. Sign in again.")
       : L("无法核实授权，请检查地址、对端身份和服务支持后重试。", "Access not verified. Check the address, peer identity and service support, then retry.");
@@ -1644,6 +1650,7 @@ function noticeText(spec) {
   switch (spec.key) {
     case "error": return `${b80ErrorBrief(spec.error || {})}`;
     case "remote.httpsRequired": return L("请填写名称和 HTTPS 服务地址，只含主机和可选端口，如 https://lab.example:8443。", "Enter a name and HTTPS host with optional port only, e.g. https://lab.example:8443.");
+    case "remote.reopen": return L("无法核验 SSH 位置或账户。请刷新位置，重新登录并打开工作空间。", "Cannot verify the SSH location or account. Refresh locations, sign in and reopen the workspace.");
     case "remote.sshRequired": return L("请填写位置名称和 SSH 主机。", "Enter a location name and SSH host.");
     case "remote.updating": return L("正在更新位置…", "Updating location…");
     case "remote.updated": return L(`已更新位置 ${p.name}。`, `Updated location ${p.name}.`);
@@ -4069,9 +4076,18 @@ Object.assign(I18N_ZH, {
   "Check access before delegating a run": "委托计算前检查权限与登录状态",
   "Choose compute location": "选择计算位置",
   "The capsule comes from this workspace. Changing the compute location never changes your workspace.": "胶囊来自当前工作空间。选择计算位置不会切换工作空间。",
-  "Starting Operon on another machine after signing in over SSH means working locally there. It does not delegate a run.": "通过 SSH 登录另一台机器后在那里启动 Operon，是在那台机器上本地工作，不是委托计算。",
-  "A saved SSH connection does not switch workspaces or grant compute access. Check the remote Operon account before use.": "保存 SSH 连接不会切换工作空间，也不会授予计算权限。使用前请核对远端 Operon 账户。",
-  "CSV analysis runs in the current workspace. An HTTPS link opens a separate workspace in a new tab. It does not transfer your sign-in or data.": "CSV 分组分析在当前工作空间运行。HTTPS 链接会在新标签页中打开独立工作空间，不会转交你的登录信息或数据。",
+  "Sign in to an SSH account and open its workspace to analyze CSV files on that server. Compute delegation is separate.": "登录 SSH 位置的 Operon 账户，打开工作空间，就能在该服务器上分析 CSV。计算委托需另行授权。",
+  "An HTTPS link opens a separate workspace in a new tab. It does not transfer your sign-in or data.": "HTTPS 链接会在新标签页打开独立工作空间。需要单独登录，不会传送你的数据。",
+  "SSH workspace": "SSH 工作空间", "Close workspace": "关闭工作空间",
+  "Files, graphs and runs stay on this server. Only the grouped results can be retrieved here.": "文件、图和运行记录都保留在这台服务器上。这里仅可取回分组结果。",
+  "1 · Choose a server CSV": "1 · 选择服务器上的 CSV", "Refresh files": "刷新文件", "Folder": "文件夹",
+  "Folders and CSV files": "文件夹与 CSV 文件", "Up one folder": "上一级", "Check CSV": "核验 CSV",
+  "Enter two different column names exactly as they appear in the server file. Headers stay on the server.": "请按服务器文件中的原文输入两个不同的列名。表头不会传回本机。",
+  "3 · Run on this server": "3 · 在此服务器运行", "Queue on this server": "加入服务器队列",
+  "Submission unconfirmed. Check history or retry with the same ID.": "提交结果尚未确认。请查看历史，或用原请求号重试。",
+  "4 · Retrieve a run": "4 · 查回运行记录", "Run history": "运行历史", "Check run status": "查询运行状态",
+  "Retrieve the grouped table, chart and report only when you need them.": "需要查看时再取回分组表格、图表和报告。",
+  "Retrieve results": "取回分组结果",
   "Add a shared location": "添加共享位置",
   "To create the first administrator, run these commands in order on the machine hosting this workspace.": "请在运行此工作空间服务的机器上依次执行以下命令，创建首个管理员账号。",
   "If the service uses a custom root, add --root and the same path after operon in both commands.": "如果服务使用自定义根目录，请在两条命令的 operon 后都加上 --root 和与服务相同的路径。",
@@ -4438,6 +4454,461 @@ async function uninstallLibrary(name, version) {
   await refreshInstalledLibraries().catch(() => {});
 }
 
+const jobLabels = {
+  queued: ["排队中", "Queued"], started: ["运行中", "Running"],
+  cancel_requested: ["已请求取消", "Cancellation requested"], cancelled: ["已取消", "Cancelled"],
+  succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"],
+};
+
+function validJob(item) {
+  return typeof item?.capsule_id === "string" && /^cap_[0-9a-f]{64}$/.test(item.capsule_id) &&
+    typeof item.run_id === "string" && /^run_[0-9a-f]{32}$/.test(item.run_id) &&
+    typeof item.state === "string" && Object.hasOwn(jobLabels, item.state);
+}
+
+// Validate the standalone file too: a downloaded SVG may be opened outside
+// the image sandbox. Accept only the static geometry emitted by chart.bar.
+function staticChart(text) {
+  const invalid = () => new Error(L("图表格式无效。", "Invalid chart format."));
+  if (text.includes("<?") || text.includes("<!")) throw invalid();
+  const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+  const tags = ["svg", "title", "g", "rect", "text", "line"];
+  const attrs = ["xmlns", "width", "height", "viewBox", "role", "fill", "font-family", "font-size",
+    "x", "y", "rx", "x1", "x2", "y1", "y2", "stroke", "text-anchor"];
+  if (doc.documentElement.tagName !== "svg" || doc.doctype ||
+      [...doc.querySelectorAll("*")].some(el => el.namespaceURI !== "http://www.w3.org/2000/svg" || !tags.includes(el.tagName) ||
+        [...el.attributes].some(a => !attrs.includes(a.name) ||
+          (["fill", "stroke"].includes(a.name) && !/^(white|#[\da-f]{6})$/i.test(a.value))))) {
+    throw invalid();
+  }
+  return text;
+}
+
+async function verifiedContent(file, type) {
+  const invalid = () => new Error(L("下载文件核验失败。", "Download verification failed."));
+  if (file?.media_type !== type || typeof file.content !== "string") throw invalid();
+  const bytes = new TextEncoder().encode(file.content);
+  if (bytes.length !== file.bytes || !crypto.subtle) throw invalid();
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  if (Array.from(digest, n => n.toString(16).padStart(2, "0")).join("") !== file.sha256) throw invalid();
+  return file.content;
+}
+
+function newRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function clearGroupedFiles(field) {
+  field("result").hidden = true;
+  field("rows").replaceChildren();
+  field("report").textContent = "";
+  field("chart").removeAttribute("src");
+  for (const link of field("result").querySelectorAll("a[href]")) {
+    URL.revokeObjectURL(link.href);
+    link.removeAttribute("href");
+  }
+}
+
+async function showGroupedFiles(record, field, current) {
+  const [table, chart, report] = await Promise.all([
+    verifiedContent(record.files?.["groups.json"], "application/json"),
+    verifiedContent(record.files?.["chart.svg"], "image/svg+xml"),
+    verifiedContent(record.files?.["report.txt"], "text/plain"),
+  ]);
+  if (!current()) return;
+  const groups = JSON.parse(table);
+  if (!Array.isArray(groups) || !groups.length) {
+    throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
+  }
+  const svg = staticChart(chart);
+  for (const row of groups) {
+    const tr = field("rows").insertRow();
+    for (const key of ["group", "count", "sum", "mean"]) tr.insertCell().textContent = row[key];
+  }
+  field("report").textContent = report;
+  for (const [name, content, type] of [["groups", table, "application/json"],
+    ["report", report, "text/plain"], ["chart", svg, "image/svg+xml"]]) {
+    field(`download-${name}`).href = URL.createObjectURL(new Blob([content], {type: `${type};charset=utf-8`}));
+  }
+  field("chart").src = field("download-chart").href;
+  field("result").hidden = false;
+}
+
+
+// This panel owns only the selected SSH account. Local analysis controls and
+// local CSV contents never participate in a workspace request.
+const sshWorkspace = (() => {
+  const field = name => $(`#workspace-${name}`);
+  const value = name => field(name).value.trim();
+  const digest = text => typeof text === "string" && /^[a-f0-9]{64}$/.test(text);
+  const capsuleId = text => typeof text === "string" && /^cap_[a-f0-9]{64}$/.test(text);
+  const runId = text => typeof text === "string" && /^run_[a-f0-9]{32}$/.test(text);
+  let active;
+
+  function available(row) {
+    return row?.channel === "ssh" && canReviewAt(row) && row.root_id && row.account &&
+      Date.parse(row.session_expires_at) > Date.now();
+  }
+
+  function identity(row) {
+    const local = localRootRow();
+    return available(row) && local && !local.profile_error && JSON.stringify([
+      state.sessionEpoch, local.root_id, local.account, row.name, row.channel,
+      row.root_id, row.display_target, row.account, row.session_expires_at,
+    ]);
+  }
+
+  function reset(name) {
+    if (!active || (name && active.target !== name)) return;
+    clearTimeout(active.expiry);
+    active = null;
+    field("panel").hidden = true;
+    field("controls").disabled = true;
+    field("recovery").hidden = true;
+    for (const key of ["file", "capsule", "run"]) field(key).replaceChildren();
+    for (const key of ["group", "value", "run-id"]) field(key).value = "";
+    for (const key of ["destination", "path", "status", "metadata", "revision", "graph",
+                       "capsule-info", "job", "pending-capsule", "request-id"]) field(key).textContent = "";
+    clearGroupedFiles(field);
+  }
+
+  function disallow() {
+    reset();
+    setRemoteNotice({key: "remote.reopen"});
+  }
+
+  function current(view) {
+    if (!view || active !== view) return false;
+    const row = state.rootTargets.find(item => !item.local && item.name === view.target);
+    if (!state.token || view.identity !== identity(row)) {
+      disallow();
+      return false;
+    }
+    return true;
+  }
+
+  function sync() {
+    if (current(active)) render(active);
+  }
+
+  function open(button) {
+    const row = state.rootTargets.find(item => !item.local && item.name === button.dataset.remoteWorkspace);
+    if (!identity(row) || row.account !== button.dataset.remoteAccount || $("#page-remotes").hidden) {
+      disallow();
+      return;
+    }
+    if (active?.identity === identity(row)) {
+      field("heading").focus();
+      return;
+    }
+    reset();
+    setRemoteNotice(null);
+    const view = active = {
+      identity: identity(row), target: row.name, expected_root_id: row.root_id, expected_account: row.account,
+      path: "", directories: [], files: [], capsules: [], jobs: [], records: [], base: "", revision: "", run: "", capsule: "",
+    };
+    function checkExpiry() {
+      if (current(view)) view.expiry = setTimeout(checkExpiry, Math.min(2147483647,
+        Math.max(1, Date.parse(row.session_expires_at) - Date.now())));
+    }
+    checkExpiry();
+    field("destination").textContent = [row.name, row.display_target, row.account, row.root_id].join(" · ");
+    field("panel").hidden = false;
+    field("heading").focus();
+    perform("open");
+  }
+
+  function graph() {
+    const group = value("group"), measure = value("value");
+    if (!group || !measure || group === measure) return null;
+    const node = (id, name, inputs, params = {}) => ({id, operator: {name, version: "1.0.0"}, params, inputs});
+    return {
+      graph_id: "grouped_csv", name: "Grouped CSV", inputs: {csv: {file: "data.csv", type: "text"}},
+      nodes: [
+        node("grouped", "table.group", {csv: "input.csv"}, {group, value: measure}),
+        node("chart", "chart.bar", {groups: "grouped.groups"}),
+        node("summary", "report.summary", {groups: "grouped.groups"}),
+      ],
+      outputs: {groups: "grouped.groups", chart: "chart.svg", report: "summary.report"},
+    };
+  }
+
+  function selectRun(view, run, capsule) {
+    clearGroupedFiles(field);
+    view.capsule = capsule;
+    view.run = field("run-id").value = run;
+  }
+
+  function clearDraft(view, clearFile) {
+    if (clearFile) view.checked = null;
+    view.revision = "";
+    view.saved = null;
+    selectRun(view, "", "");
+  }
+
+  function options(name, hint, items, selected) {
+    const control = field(name);
+    control.replaceChildren(new Option(hint, ""), ...items.map(([label, key]) => new Option(label, key)));
+    control.value = selected || "";
+    control.disabled = !items.length;
+  }
+
+  function render(view) {
+    field("controls").disabled = Boolean(view.busy);
+    field("status").classList.toggle("error", Boolean(view.error));
+    field("status").textContent = view.busy ? L("正在联系服务器…", "Contacting server…") :
+      view.message ? L(...view.message) : "";
+    field("path").textContent = "inputs/" + view.path;
+    const choices = [
+      ...view.directories.map(path => [path.split("/").pop() + "/", path]),
+      ...view.files.map(item => [item.path.split("/").pop() + " · " + item.bytes + " B", item.path]),
+    ];
+    options("file", choices.length ? L("选择文件夹或 CSV", "Choose a folder or CSV")
+      : L("此处没有文件夹或 CSV", "No folders or CSV files here"), choices, view.file);
+    field("up").disabled = !view.path;
+    field("inspect").disabled = !view.file;
+    field("inspect").textContent = view.directories.includes(view.file)
+      ? L("打开文件夹", "Open folder") : L("核验 CSV", "Check CSV");
+    const file = view.checked;
+    field("metadata").textContent = file ? [file.path + " · " + file.bytes + " B", "SHA-256 " + file.sha256].join("\n") : "";
+    const draft = graph();
+    field("graph").textContent = draft ? pretty(draft) : "";
+    field("revision").textContent = view.revision || view.base || "—";
+    field("save").disabled = !view.loaded || !file || !draft || view.conflict === true;
+    field("build").disabled = !view.revision || !file || view.saved !== JSON.stringify(draft);
+    options("capsule", L("选择胶囊", "Select a capsule"), view.capsules.map(c => [c.capsule_id, c.capsule_id]), view.capsule);
+    const selected = view.capsules.find(c => c.capsule_id === view.capsule);
+    field("capsule-info").textContent = !selected ? "" : selected.capsule_id + "\n" +
+      L("冻结修订 ", "Frozen revision ") + selected.revision;
+    field("submit").disabled = !selected || Boolean(view.pending);
+    field("submit").textContent = selected && view.jobs.some(job => job.capsule_id === view.capsule)
+      ? L("提交新运行", "Queue another run") : L("加入服务器队列", "Queue on this server");
+    field("recovery").hidden = !view.pending;
+    field("pending-capsule").textContent = view.pending?.capsule || "";
+    field("request-id").textContent = view.pending?.request_id || "";
+    field("retry").disabled = !view.pending || view.pending.capsule !== view.capsule;
+    const rows = [...view.jobs, ...view.records].filter(job => !view.capsule || job.capsule_id === view.capsule);
+    const label = item => (item.state ? L(...jobLabels[item.state]) : L("已存记录", "Saved record")) + " · " + item.run_id;
+    options("run", L("选择运行记录", "Choose a run"), rows.map(item => [label(item), item.run_id]), view.run);
+    const job = rows.find(item => item.run_id === view.run);
+    const status = job ? [label(job), job.capsule_id] : [];
+    const count = view.unavailable;
+    if (count) status.push(L(`另有 ${count} 项无法核验。`, `${count} other runs could not be verified.`));
+    field("job").textContent = status.join("\n");
+    field("check").disabled = !runId(value("run-id")) || Boolean(job && !job.state);
+    field("cancel").disabled = !["queued", "started"].includes(job?.state);
+    field("export").disabled = !job || Boolean(job.state && job.state !== "succeeded");
+    field("chart").alt = L("各组均值", "Group means");
+  }
+
+  function requireReply(valid) {
+    if (!valid) throw Object.assign(new Error(), {code: "integrity_error"});
+  }
+
+  function setHistory(view, data) {
+    requireReply(Array.isArray(data?.graphs) && Array.isArray(data?.capsules) &&
+      data.capsules.every(c => capsuleId(c?.capsule_id) && digest(c?.revision) && Array.isArray(c.runs) && c.runs.every(runId)) &&
+      Array.isArray(data.jobs) && data.jobs.every(validJob));
+    const base = data.graphs.find(row => row.graph_id === "grouped_csv" && row.current);
+    requireReply(!base || digest(base.revision));
+    view.base = base?.revision || "";
+    if (view.revision !== view.base) view.revision = "";
+    view.conflict = false;
+    view.loaded = true;
+    view.capsules = data.capsules;
+    view.jobs = [...data.jobs].reverse();
+    // The peer may have run this capsule directly, without a queue ticket.
+    const queued = new Set(view.jobs.map(job => job.run_id));
+    view.records = data.capsules.flatMap(({capsule_id, runs}) =>
+      runs.filter(id => !queued.has(id)).map(run_id => ({run_id, capsule_id})));
+    view.unavailable = data.unavailable_count || 0;
+    if (view.capsule && !view.capsules.some(row => row.capsule_id === view.capsule)) selectRun(view, "", "");
+    if (view.run && ![...view.jobs, ...view.records].some(job => job.run_id === view.run &&
+        job.capsule_id === view.capsule && (field("result").hidden || !job.state || job.state === "succeeded"))) selectRun(view, "", view.capsule);
+  }
+
+  async function request(view, action, args = {}) {
+    const {target, expected_root_id, expected_account} = view;
+    const outcome = await executeCommand(`workspace.${action}`, {target, expected_root_id, expected_account, ...args});
+    if (!current(view)) return;
+    if (outcome?.ok === false && outcome.error) throw outcome.error;
+    requireReply(outcome?.ok === true && outcome.result);
+    return outcome.result;
+  }
+
+  async function loadFolder(view, path) {
+    const listing = await request(view, "files", path ? {path} : {});
+    if (!current(view)) return;
+    requireReply(Array.isArray(listing.directories) && listing.directories.every(item => typeof item === "string") &&
+      Array.isArray(listing.files) && listing.files.every(item => typeof item?.path === "string" && Number.isSafeInteger(item.bytes)));
+    view.path = path;
+    view.directories = listing.directories;
+    view.files = listing.files;
+    view.file = "";
+    clearDraft(view, true);
+    if (!view.files.length && !view.directories.length) {
+      view.message = ["目录为空。请在服务器此账户的 inputs 目录准备 UTF-8 CSV，然后刷新。",
+        "Empty folder. Place a UTF-8 CSV in this account’s inputs folder on the server and refresh."];
+    }
+  }
+
+  async function run(view, action) {
+    if (action === "open" || action === "list") {
+      const data = await request(view, "list");
+      if (!current(view)) return;
+      setHistory(view, data);
+      if (action === "open") await loadFolder(view, "");
+      else view.message = ["已刷新此账户的历史。", "Account history refreshed."];
+    } else if (action === "refresh" || action === "up") {
+      await loadFolder(view, action === "up" ? view.path.split("/").slice(0, -1).join("/") : view.path);
+    } else if (action === "inspect") {
+      const path = view.file;
+      if (view.directories.includes(path)) return loadFolder(view, path);
+      view.checked = null;
+      const file = await request(view, "inspect", {path});
+      if (!current(view)) return;
+      requireReply(file.path === path && digest(file.sha256) && Number.isSafeInteger(file.bytes) && file.bytes > 0);
+      view.checked = {path, bytes: file.bytes, sha256: file.sha256};
+      view.message = ["已核验文件。请核对列名。", "File verified. Check both column names."];
+    } else if (action === "save") {
+      const text = JSON.stringify(graph());
+      const base = view.base ? {base_revision: view.base} : {create_only: true};
+      const saved = await request(view, "save", {graph: text, ...base});
+      if (!current(view)) return;
+      requireReply(saved.graph_id === "grouped_csv" && digest(saved.revision));
+      view.saved = text;
+      view.revision = view.base = saved.revision;
+      view.message = ["分组图已保存在服务器上。", "Grouping graph saved on the server."];
+    } else if (action === "build") {
+      const reply = await request(view, "build", {revision: view.revision, files: {csv: view.checked}});
+      if (!current(view)) return;
+      requireReply(capsuleId(reply.capsule_id) && reply.revision === view.revision);
+      view.capsules = [reply, ...view.capsules.filter(item => item.capsule_id !== reply.capsule_id)];
+      selectRun(view, "", reply.capsule_id);
+      view.message = ["已在服务器打包，尚未提交运行。", "Capsule built on the server. No run submitted."];
+    } else if (action === "export") {
+      clearGroupedFiles(field);
+      const {run, capsule} = view;
+      const result = await request(view, "export", {capsule, run});
+      if (!current(view)) return;
+      const selected = view.capsules.find(item => item.capsule_id === capsule);
+      requireReply(result.status === "succeeded" && result.capsule_id === capsule && result.run_id === run &&
+        digest(result.revision) && digest(result.result_sha256) && (!selected || selected.revision === result.revision));
+      await showGroupedFiles(result, field, () => current(view));
+      view.message = ["已核验分组结果。请在下方选择要下载的文件。", "Results verified. Choose files to download below."];
+    } else {
+      const submit = action === "submit" || action === "retry";
+      const run = value("run-id");
+      const prior = view.jobs.find(item => item.run_id === run);
+      clearGroupedFiles(field);
+      let job;
+      if (submit) {
+        if (action === "submit") view.pending = {capsule: view.capsule, request_id: newRequestId()};
+        job = await request(view, "submit", view.pending);
+      } else {
+        job = await request(view, action === "check" ? "status" : "cancel", {run});
+      }
+      if (!current(view)) return;
+      requireReply(validJob(job) && (submit ? job.capsule_id === view.pending.capsule :
+        job.run_id === run && (!prior || prior.capsule_id === job.capsule_id)));
+      if (submit) view.pending = null;
+      view.jobs = [job, ...view.jobs.filter(item => item.run_id !== job.run_id)];
+      selectRun(view, job.run_id, job.capsule_id);
+      if (job.state === "queued") view.message = ["已加入服务器队列。可稍后按运行号查询。", "Queued on the server. Check back with the run ID."];
+      if (job.state === "failed") view.message = ["运行失败，请检查服务器上的文件和列名。", "Run failed. Check the server file and column names."];
+    }
+  }
+
+  function failed(view, action, error) {
+    const code = error?.code;
+    if (error?.status === 401 || ["not_logged_in", "unauthorized", "invalid_token"].includes(code)) return signOutLocal();
+    if (["remote_target_changed", "remote_unverified", "root_identity_mismatch", "remote_login_required",
+         "remote_session_invalid", "remote_session_expired", "remote_session_revoked", "permission_denied",
+         "remote_unknown", "account_disabled", "remote_unsupported_channel"].includes(code)) return disallow();
+    view.error = true;
+    clearGroupedFiles(field);
+    if (["input_changed", "input_unavailable", "invalid_inputs"].includes(code) ||
+        (code === "not_found" && ["inspect", "build"].includes(action))) {
+      view.checked = null;
+      view.message = ["文件已改变或无法读取。请刷新文件并重新核验 UTF-8 CSV。", "File changed or unreadable. Refresh and check the UTF-8 CSV again."];
+    } else if (code === "revision_conflict") {
+      view.revision = "";
+      view.conflict = true;
+      view.message = ["分组图已更新。请刷新历史并核对修订号，再保存草稿。", "Graph changed. Refresh history and review the revision before saving your draft."];
+    } else if (["library_invalid", "invalid_graph", "build_failed"].includes(code)) {
+      view.message = ["请核对列名，并检查服务器上的表格算子库。", "Check the column names and the table operator library on the server."];
+    } else if (code === "not_found") {
+      view.message = ["在此账户下找不到记录，请刷新历史。", "No matching record in this account. Refresh history."];
+    } else if (["remote_unreachable", "remote_timeout"].includes(code)) {
+      view.message = ["无法连接服务器。请确认 SSH 连接后重试。", "Server unavailable. Check your SSH connection and retry."];
+    } else if (["step_failed", "environment_failed", "cancelled", "worker_interrupted"].includes(code)) {
+      view.message = ["这次运行未成功，无法取回结果。", "No results are available for this unsuccessful run."];
+    } else if (code === "unsupported_export") {
+      view.message = ["只能取回分组表格、图表和报告。", "Only grouped tables, charts and reports can be retrieved."];
+    } else {
+      view.message = ["无法核验服务器应答。请检查连接并刷新历史。", "Could not verify the server reply. Check the connection and refresh history."];
+    }
+    if (["submit", "retry"].includes(action) &&
+        ["invalid_argument", "not_found", "invalid_plan", "request_conflict"].includes(code)) view.pending = null;
+  }
+
+  async function perform(action) {
+    const view = active;
+    if (!current(view) || view.busy || (action !== "open" && field(action).disabled)) return;
+    if (["submit", "retry", "build"].includes(action)) selectRun(view, "", action === "build" ? "" : view.capsule);
+    view.busy = true;
+    view.error = false;
+    view.message = null;
+    render(view);
+    try {
+      await run(view, action);
+    } catch (error) {
+      if (current(view)) failed(view, action, error);
+    } finally {
+      if (current(view)) {
+        view.busy = false;
+        render(view);
+      }
+    }
+  }
+
+  function bind() {
+    field("close").onclick = () => reset();
+    for (const key of ["refresh", "up", "inspect", "save", "build", "list", "submit", "retry", "check", "cancel", "export"]) {
+      field(key).onclick = () => perform(key);
+    }
+    for (const key of ["group", "value", "file", "capsule", "run", "run-id", "dismiss"]) {
+      const event = key === "dismiss" ? "click" : ["group", "value", "run-id"].includes(key) ? "input" : "change";
+      field(key).addEventListener(event, () => {
+        const view = active;
+        if (!current(view) || view.busy) return;
+        view.message = null;
+        view.error = false;
+        if (key === "dismiss") {
+          view.pending = null;
+        } else if (key === "file") {
+          view.file = field(key).value;
+          clearDraft(view, true);
+        } else if (key === "capsule") {
+          selectRun(view, "", value(key));
+        } else if (key === "run") {
+          const job = [...view.jobs, ...view.records].find(item => item.run_id === value(key));
+          selectRun(view, job?.run_id || "", job?.capsule_id || view.capsule);
+        } else if (key === "run-id") {
+          clearGroupedFiles(field);
+          const record = view.records.find(item => item.run_id === value("run-id"));
+          view.run = record?.run_id || "";
+          view.capsule = record?.capsule_id || "";
+        } else {
+          clearDraft(view, false);
+        }
+        render(view);
+      });
+    }
+  }
+
+  return {available, open, reset, sync, bind};
+})();
 // CSV text belongs to the build. Keep the M49 input column aligned with the
 // grouping column without replacing the CSV when switching or opening graphs.
 const analysisPage = (() => {
@@ -4476,18 +4947,6 @@ const analysisPage = (() => {
           "This request is still processing. Refresh history later or retry with the same ID.")
       : L("运行结果尚未确认。请刷新历史记录，或用原请求号重试。",
           "Run outcome unconfirmed. Refresh history or retry with the same ID.");
-  }
-
-  const jobLabels = {
-    queued: ["排队中", "Queued"], started: ["运行中", "Running"],
-    cancel_requested: ["已请求取消", "Cancellation requested"], cancelled: ["已取消", "Cancelled"],
-    succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"],
-  };
-
-  function validJob(item) {
-    return typeof item?.capsule_id === "string" && /^cap_[0-9a-f]{64}$/.test(item.capsule_id) &&
-      typeof item.run_id === "string" && /^run_[0-9a-f]{32}$/.test(item.run_id) &&
-      typeof item.state === "string" && Object.hasOwn(jobLabels, item.state);
   }
 
   function renderJobs() {
@@ -4720,19 +5179,14 @@ const analysisPage = (() => {
   }
 
   function clearResult() {
-    field("result").hidden = true;
+    clearGroupedFiles(field);
     namedOutputs = null;
     field("named").hidden = true;
     field("output-names").replaceChildren();
     field("output-value").textContent = "";
-    field("rows").replaceChildren();
-    field("report").textContent = "";
-    field("chart").removeAttribute("src");
-    for (const section of ["result", "named"]) {
-      for (const link of field(section).querySelectorAll("a[href]")) {
-        URL.revokeObjectURL(link.href);
-        link.removeAttribute("href");
-      }
+    for (const link of field("named").querySelectorAll("a[href]")) {
+      URL.revokeObjectURL(link.href);
+      link.removeAttribute("href");
     }
   }
 
@@ -4885,38 +5339,10 @@ const analysisPage = (() => {
     field("run-id").value = record.run_id;
   }
 
-  // Validate the standalone file too: a downloaded SVG may be opened outside
-  // the image sandbox. Accept only the static geometry emitted by chart.bar.
-  function staticChart(text) {
-    const invalid = () => new Error(L("图表格式无效。", "Invalid chart format."));
-    if (text.includes("<?") || text.includes("<!")) throw invalid();
-    const doc = new DOMParser().parseFromString(text, "image/svg+xml");
-    const tags = ["svg", "title", "g", "rect", "text", "line"];
-    const attrs = ["xmlns", "width", "height", "viewBox", "role", "fill", "font-family", "font-size",
-      "x", "y", "rx", "x1", "x2", "y1", "y2", "stroke", "text-anchor"];
-    if (doc.documentElement.tagName !== "svg" || doc.doctype ||
-        [...doc.querySelectorAll("*")].some(el => el.namespaceURI !== "http://www.w3.org/2000/svg" || !tags.includes(el.tagName) ||
-          [...el.attributes].some(a => !attrs.includes(a.name) ||
-            (["fill", "stroke"].includes(a.name) && !/^(white|#[\da-f]{6})$/i.test(a.value))))) {
-      throw invalid();
-    }
-    return text;
-  }
-
   function renderOutput() {
     const name = value("output-names");
     const selected = namedOutputs && Object.hasOwn(namedOutputs, name) ? namedOutputs[name] : "";
     field("output-value").textContent = typeof selected === "string" ? selected : pretty(selected);
-  }
-
-  async function verifiedContent(file, type) {
-    const invalid = () => new Error(L("下载文件核验失败。", "Download verification failed."));
-    if (file?.media_type !== type || typeof file.content !== "string") throw invalid();
-    const bytes = new TextEncoder().encode(file.content);
-    if (bytes.length !== file.bytes || !crypto.subtle) throw invalid();
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    if (Array.from(digest, n => n.toString(16).padStart(2, "0")).join("") !== file.sha256) throw invalid();
-    return file.content;
   }
 
   async function showResult(capsule, run, epoch, executed = null) {
@@ -4960,29 +5386,9 @@ const analysisPage = (() => {
       notice = ["已读取图的全部最终输出。", "Loaded all final graph outputs."];
       return;
     }
-    const [table, chart, report] = await Promise.all([
-      verifiedContent(record.files?.["groups.json"], "application/json"),
-      verifiedContent(record.files?.["chart.svg"], "image/svg+xml"),
-      verifiedContent(record.files?.["report.txt"], "text/plain"),
-    ]);
+    await showGroupedFiles(record, field, () => epoch === state.sessionEpoch);
     if (epoch !== state.sessionEpoch) return;
-    const groups = JSON.parse(table);
-    if (!Array.isArray(groups) || !groups.length) {
-      throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
-    }
-    const svg = staticChart(chart);
-    for (const row of groups) {
-      const tr = field("rows").insertRow();
-      for (const key of ["group", "count", "sum", "mean"]) tr.insertCell().textContent = row[key];
-    }
-    field("report").textContent = report;
-    for (const [name, content, type] of [["groups", table, "application/json"],
-      ["report", report, "text/plain"], ["chart", svg, "image/svg+xml"]]) {
-      field(`download-${name}`).href = URL.createObjectURL(new Blob([content], {type: `${type};charset=utf-8`}));
-    }
-    field("chart").src = field("download-chart").href;
     field("run-id").value = record.run_id;
-    field("result").hidden = false;
     notice = ["已读取成功运行的结果。", "Loaded the successful run result."];
   }
 
@@ -5176,8 +5582,7 @@ const analysisPage = (() => {
           submission = pending;
         } else {
           const args = action === "group" ? {csv: csvText(), group: value("group"), value: value("value")} : {capsule};
-          args.request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-            byte => byte.toString(16).padStart(2, "0")).join("");
+          args.request_id = newRequestId();
           submission = {action, args, template: action === "group" ? example.graph : null};
         }
         const record = await request(action, submission.args);
@@ -5441,6 +5846,7 @@ function route(onAnalysis) {
   for (const link of document.querySelectorAll("#nav a")) {
     link.classList.toggle("active", link.getAttribute("href") === `#/${name}`);
   }
+  if (name !== "remotes") sshWorkspace.reset();
   if (name !== "receipts" && b80ReceiptId) b80ClearReceiptDetail();
   if (name === "overview") { refreshStatus(); loadRootTargets(); }
   if (name === "analysis" && state.token) {
@@ -5549,6 +5955,7 @@ function renderLocalizedSnapshots() {
 
 function bind() {
   analysisPage.bind();
+  sshWorkspace.bind();
   $("#login-form").addEventListener("submit", login);
   $("#login-lang").addEventListener("change", (event) => {
     try { localStorage.setItem(LANGUAGE_KEY, event.target.value); } catch (_) { /* ignore */ }
@@ -5645,6 +6052,10 @@ function bind() {
   $("#remote-rows").addEventListener("click", (event) => {
     const target = event.target.closest ? event.target.closest("button") : null;
     if (!target) return;
+    if (target.dataset.remoteWorkspace) {
+      sshWorkspace.open(target);
+      return;
+    }
     if (target.dataset.remoteCheck) {
       const row = state.rootTargets.find(item => !item.local && item.name === target.dataset.remoteCheck);
       if (row?.identity_verified && row.state === "saved" && row.account && !target.disabled) checkLocation(row, target);
