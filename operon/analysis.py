@@ -523,6 +523,8 @@ class Workspace:
         with _worker_lease(job) as acquired:
             if not acquired:
                 raise AnalysisError('request_in_progress', 'Request is active. Retry with the same request_id')
+            if any((job / name).exists() or (job / name).is_symlink() for name in ('queue.json', 'action.json')):
+                raise AnalysisError('request_conflict', 'Request ID already used for queued analysis')
             if path.exists() or path.is_symlink():
                 claim = _read(path)
                 capsule, run, original = claim.get('capsule_id'), claim.get('run_id'), claim.get('signature')
