@@ -498,9 +498,9 @@ COMMAND_TREE = """Operon root commands:
   analysis assets [--capsule ID]
   analysis link --sources JSON [--capsule ID]
   analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN [--request-id ID]
-  analysis save --graph JSON [--base-revision REVISION]
+  analysis save (--graph JSON | --graph-stdin) [--base-revision REVISION]
   analysis show --revision REVISION
-  analysis build --revision REVISION (--inputs JSON | --csv-stdin)
+  analysis build --revision REVISION (--inputs JSON | --inputs-stdin | --csv-stdin)
   analysis preview --capsule ID
   analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis run --capsule ID [--request-id ID]
@@ -653,11 +653,16 @@ def _build_parser():
     for verb, fields in _ANALYSIS_ARGS.items():
         action = actions.add_parser(verb)
         for field in fields:
-            if field in ("csv", "inputs"):
+            if field in ("csv", "inputs", "graph"):
                 source = action.add_mutually_exclusive_group(required=True)
                 source.add_argument("--" + field)
-                source.add_argument("--csv-stdin", action="store_true",
-                                    help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
+                if field in ("graph", "inputs"):
+                    size = "65536 bytes" if field == "graph" else "1 MiB"
+                    source.add_argument(f"--{field}-stdin", action="store_true",
+                                        help=f"read UTF-8 {field} JSON from stdin (up to {size} including BOM)")
+                if field in ("csv", "inputs"):
+                    source.add_argument("--csv-stdin", action="store_true",
+                                        help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
             elif field == "format":
                 action.add_argument("--format", help="use json for all named outputs in outputs.json")
             elif field == "request_id":
@@ -3963,7 +3968,20 @@ class RootApp:
         try:
             workspace = Workspace(self.data, account)
             fields = {field: getattr(args, field) for field in _ANALYSIS_ARGS[verb]}
-            if getattr(args, "csv_stdin", False):
+            if getattr(args, "graph_stdin", False) or getattr(args, "inputs_stdin", False):
+                from .analysis import _MAX_GRAPH, _MAX_INPUT
+
+                field, limit = ("graph", _MAX_GRAPH) if verb == "save" else ("inputs", _MAX_INPUT)
+                try:
+                    raw = getattr(self.stdin, "buffer", self.stdin).read(limit + 1)
+                    data = raw.encode("utf-8") if isinstance(raw, str) else raw
+                    if len(data) > limit:
+                        raise AnalysisError("invalid_" + field, f"JSON exceeds {limit} bytes")
+                    # Strip only a leading JSON BOM, preserving BOMs and CRLF inside CSV values.
+                    fields[field] = data.decode("utf-8-sig")
+                except (OSError, ValueError) as error:
+                    raise AnalysisError("invalid_" + field, f"Cannot read UTF-8 {field} JSON from stdin") from error
+            elif getattr(args, "csv_stdin", False):
                 csv = read_csv_stream(self.stdin)
                 if verb == "group":
                     fields["csv"] = csv
