@@ -543,8 +543,6 @@ def parser():
     assets_status.add_argument("--store", type=Path, help="Asset store root; defaults to <data-dir>")
     from .capsule.cli import capsule_parser
     capsule_parser(commands)
-    from .remote_ops import remote_parser
-    remote_parser(commands)
 
     plugin = commands.add_parser("plugin")
     plugin.add_argument("action", choices=["init", "check", "test", "build", "export-library", "install", "list", "refresh", "declarations", "remove", "enable", "disable", "restore"])
@@ -666,9 +664,6 @@ def execute(args):
     if args.command == "capsule":
         from .capsule.cli import execute_capsule
         return execute_capsule(args)
-    if args.command == "remote":
-        from .remote_ops import execute_remote
-        return execute_remote(args)
     if args.command == "registry":
         if args.action == 'formats':
             from .format_migration import migrate

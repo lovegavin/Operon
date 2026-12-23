@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from legacy_gateway_fixture import LocalGatewayTransport
 from operon.capsule import service as capsule_service
 from operon.capsule.service import CapsuleService
 from operon.remote_ops import (
@@ -21,7 +22,6 @@ from operon.remote_ops import (
     REMOTE_NOT_CONNECTED,
     REMOTE_PERMISSION_DENIED,
     REMOTE_PLAN_INVALID,
-    LocalGatewayTransport,
     RemoteOps,
     RemoteOpsError,
 )

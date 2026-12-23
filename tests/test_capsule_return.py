@@ -7,7 +7,6 @@ submitted the capsule, never a callback from the executor.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import socket
@@ -16,14 +15,14 @@ from pathlib import Path
 
 import pytest
 
-from operon import remote_ops
 from operon.capsule import service as capsule_service
 from operon.capsule.errors import CAPSULE_RETURN_INVALID, CapsuleError
 from operon.capsule.service import CapsuleService
 from operon.documents import CommandError
 from operon.remote import plan_service
 from operon.remote.plan_service import RemotePlans
-from operon.remote_ops import LocalGatewayTransport, RemoteOps
+from operon.remote_ops import RemoteOps
+from legacy_gateway_fixture import LocalGatewayTransport
 
 LIBRARY_CHECK = lambda operators: {"ok": True, "detail": "test library", "missing": []}  # noqa: E731
 
@@ -216,30 +215,22 @@ def test_run_and_export_leave_the_plan_tree_untouched(tmp_path: Path) -> None:
     assert _tree_digest(service.plan_root(capsule_id)) == before
 
 
-def test_cli_capsule_fetch_asks_the_builder_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import operon.client as client_module
+@pytest.mark.parametrize("verb", ["test", "roots", "reconnect", "plan-upload", "plan-check", "plan-fetch",
+                                  "environment", "submit", "capsule-fetch", "receipt"])
+def test_historical_cli_never_contacts_the_retired_peer(tmp_path, monkeypatch, verb):
+    from operon import cli, client
 
-    calls: list[tuple[str, dict]] = []
+    def forbidden(*args, **kwargs):
+        pytest.fail("Historical remote CLI must not create a client")
 
-    class _StubClient:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-        def request(self, path, payload=None):
-            calls.append((path, dict(payload or {})))
-            return {"capsule_id": "sbx1_" + "a" * 64, "trust": "returned"}
-
-    monkeypatch.setattr(client_module, "Client", _StubClient)
-    monkeypatch.setattr(client_module, "data_directory", lambda *args, **kwargs: str(tmp_path / "data"))
-    capsule_id = "sbx1_" + "a" * 64
-    args = argparse.Namespace(remote_action="capsule-fetch", capsule_id=capsule_id, run_id="run-1",
-                              download_dir=str(tmp_path / "returns"), connection="peer",
-                              profile_dir=None, workspace=None, data_dir=None)
-    answer = remote_ops.execute_remote(args)
-    assert answer["trust"] == "returned"
-    path, payload = calls[-1]
-    assert path == f"/v1/remote/capsules/{capsule_id}/fetch"
-    assert payload["connection"] == "peer" and payload["run_id"] == "run-1"
+    monkeypatch.setattr(client, "Client", forbidden)
+    with pytest.raises(SystemExit) as rejected:
+        tail = [] if verb in ("test", "roots", "reconnect") else ["object"]
+        if verb == "plan-upload":
+            tail.insert(0, "--plan")
+        cli.parser().parse_args(["remote", verb, *tail])
+    assert rejected.value.code == 2
+    assert not list(tmp_path.iterdir())
 
 
 def test_executor_receipt_falls_back_to_the_capsule_copy(tmp_path: Path) -> None:
