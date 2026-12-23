@@ -18,8 +18,8 @@ import re
 STUDIO = Path(__file__).resolve().parents[1] / "src" / "web" / "v0" / "studio"
 CJK = re.compile(r"[\u3400-\u9fff]")
 
-NAV_ZH = ["总览", "CSV 分组分析", "根", "命令", "模块", "算子", "槽位", "算子库", "资产", "画布", "胶囊", "回执", "计算位置"]
-NAV_EN = ["Overview", "CSV analysis", "Root", "Commands", "Modules", "Operators", "Slots", "Operator libraries", "Assets", "Canvas", "Capsules", "Receipts", "Compute locations"]
+NAV_ZH = ["总览", "CSV 分组分析", "根", "命令", "模块", "算子", "算子库", "资产", "画布", "胶囊", "回执", "计算位置"]
+NAV_EN = ["Overview", "CSV analysis", "Root", "Commands", "Modules", "Operators", "Operator libraries", "Assets", "Canvas", "Capsules", "Receipts", "Compute locations"]
 PROFILE_ZH = ["个人资料", "偏好设置", "修改密码", "MCP 令牌", "MCP 服务"]
 PROFILE_EN = ["Personal data", "Preferences", "Change password", "MCP tokens", "MCP service"]
 

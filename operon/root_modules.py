@@ -8,8 +8,8 @@ module, an unknown kind, or a kind 6.0.0 does not cover returns a ``failed``
 result with a stable ``code``.
 
 Every path a handler writes stays under the fixed root carried in ``ctx``:
-graphs under ``$DATA/graphs``, capsules under ``$DATA/capsules``, trees under
-the root that already owns ``trees.json``.  Payload files are only read.
+graphs under ``$DATA/graphs``, capsules under ``$DATA/capsules``.  Payload files
+are only read.
 
 Result contract::
 
@@ -26,16 +26,14 @@ import hashlib
 import json
 import os
 import re
-import shutil
-import tempfile
 import uuid
-import zipfile
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .assets import blob_store
 from .assets.errors import AssetError
 from .assets.index import AssetIndex
+from .authorization import retired_slot_request
 from .capsule import CapsuleError
 from .capsule.service import CapsuleService
 from .capsules import build as capsule_build
@@ -44,7 +42,6 @@ from .library_install import install_library, uninstall_library
 from .paths import data_dir
 from .planning.graph_protocol import canonical_bytes
 from .plugins import PluginManager
-from .tree_registry import TreeRegistry, TreeRegistryError
 
 MODULE_VERSION = "1"
 SUCCEEDED = "succeeded"
@@ -57,19 +54,13 @@ ROOT_LIFECYCLE = frozenset({"root-upgrade", "root-uninstall", "root-lifecycle"})
 
 #: Modules that are declared for protocol completeness but have no 6.0.0
 #: implementation.  Every plan for them is refused, never accepted quietly.
-NOT_IMPLEMENTED = frozenset({"library-build", "slot-run"})
+NOT_IMPLEMENTED = frozenset({"library-build"})
 
 #: The advertised catalog is derived from the module manifests, not from
 #: this file: adding a module or a version is a manifest edit, never a root
 #: code change.  The literal table below is only a safety net for a build
 #: that shipped without its manifest data files.
 _MODULE_FALLBACK = (
-    {
-        "name": 'slot-installer',
-        "version": MODULE_VERSION,
-        "description": 'Install or forget an application tree under the fixed root; the tree itself carries the slot a capsule runs against.',
-        "kinds": ['install', 'uninstall'],
-    },
     {
         "name": 'library-installer',
         "version": MODULE_VERSION,
@@ -97,26 +88,14 @@ _MODULE_FALLBACK = (
     {
         "name": 'run',
         "version": MODULE_VERSION,
-        "description": 'Prepare a capsule run through its slot, optionally execute it on this host, and return the run receipt path.',
+        "description": 'Prepare a capsule run and return the run receipt path.',
         "kinds": ['run'],
     },
     {
         "name": 'env',
         "version": MODULE_VERSION,
-        "description": 'Report host readiness: platform, root/data writability, installed slot versions and tree count.',
+        "description": 'Report host platform and root/data writability.',
         "kinds": ['status'],
-    },
-    {
-        "name": 'slot-pack',
-        "version": MODULE_VERSION,
-        "description": 'Pack one application tree directory into a payload archive under the data area.',
-        "kinds": ['pack'],
-    },
-    {
-        "name": 'slot-run',
-        "version": MODULE_VERSION,
-        "description": 'Slot process supervision; 6.0.0 keeps slot processes behind the run module.',
-        "kinds": ['start', 'stop', 'status'],
     },
 )
 
@@ -156,8 +135,6 @@ _NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 #: keeps a hand-written plan (``operon mailbox put``) usable without repeating
 #: the kind.  An explicit ``kind`` or ``action`` always wins.
 _KIND_BY_PLAN_TYPE = {
-    "slot-install": "install",
-    "slot-uninstall": "uninstall",
     "library-install": "install",
     "library-uninstall": "uninstall",
     "asset-query": "status",
@@ -181,8 +158,6 @@ _KIND_BY_PLAN_TYPE = {
     "run-resume": "resume",
     "run-cancel": "cancel",
     "library-build": "build",
-    "slot-build": "build",
-    "slot-pack": "build",
     "env-status": "status",
     "env-resolve": "resolve",
     "asset-plan": "status",
@@ -1291,116 +1266,6 @@ def _run_resume(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     )
 
 
-# -- slot-installer -------------------------------------------------------
-
-
-def _zip_tree(source: Path, destination: Path) -> Path:
-    """Pack a payload directory so ``TreeRegistry.install`` can hash one file.
-
-    ``install`` accepts a staged directory only when it already has a tree
-    receipt; a plain payload directory has none, so it is zipped here. Symlinks
-    are skipped to keep every archived entry inside the payload directory.
-    """
-
-    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as bundle:
-        for item in sorted(source.rglob("*")):
-            if item.is_symlink() or not item.is_file():
-                continue
-            bundle.write(item, item.relative_to(source).as_posix())
-    return destination
-
-
-def _slot_install(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
-    version = _text(payload.get("version"), "plan.version")
-    install_uuid = str(payload.get("install_uuid") or uuid.uuid4().hex).strip()
-    target = payload.get("payload") or payload.get("path")
-    if not target:
-        return failure(
-            "slot-installer", "install", "payload_missing",
-            "plan.payload must name an installation directory or a zip archive",
-        )
-    source = Path(str(target)).expanduser()
-    if not source.exists():
-        return failure(
-            "slot-installer", "install", "payload_missing",
-            "payload does not exist: " + str(source),
-        )
-    root = Path(ctx["root"]).expanduser()
-    registry = TreeRegistry(root)
-    archive: Path | None = None
-    try:
-        if source.is_dir():
-            archive = root / "staging" / "trees" / (uuid.uuid4().hex + ".zip")
-            archive.parent.mkdir(parents=True, exist_ok=True)
-            _zip_tree(source, archive)
-            result = registry.install(
-                version, install_uuid, payload=archive, app_root=root
-            )
-        else:
-            result = registry.install(
-                version, install_uuid, payload=source, app_root=root
-            )
-    except TreeRegistryError as error:
-        return failure(
-            "slot-installer", "install", error.code, str(error), version=version,
-        )
-    except OSError as error:
-        return failure(
-            "slot-installer", "install", "io_error", str(error), version=version,
-        )
-    finally:
-        if archive is not None and archive.exists():
-            try:
-                archive.unlink()
-            except OSError:
-                pass
-    print("tree installed: " + str(result.get("tree_fp")), file=ctx.get("console"))
-    return success(
-        "slot-installer", "install",
-        tree_fp=result.get("tree_fp"), version=result.get("version"),
-        path=result.get("path"), payload_sha256=result.get("payload_sha256"),
-        installed_at=result.get("installed_at"),
-    )
-
-
-def _slot_uninstall(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
-    registry = TreeRegistry(Path(ctx["root"]))
-    tree_fp = str(payload.get("tree_fp") or payload.get("tree") or "").strip()
-    if not tree_fp:
-        version = payload.get("version")
-        if not version:
-            raise _Invalid(
-                "invalid_plan", "plan.tree_fp or plan.version is required"
-            )
-        matches = [
-            record for record in registry.trees()
-            if str(record.get("version") or "") == str(version)
-        ]
-        if len(matches) != 1:
-            return failure(
-                "slot-installer", "uninstall", "tree_unknown",
-                "version " + str(version) + " matches "
-                + str(len(matches)) + " installed trees; pass plan.tree_fp",
-                version=str(version),
-            )
-        tree_fp = str(matches[0].get("tree_fp") or "")
-    try:
-        entry = registry.forget(tree_fp, delete=True)
-    except TreeRegistryError as error:
-        return failure(
-            "slot-installer", "uninstall", error.code, str(error), tree_fp=tree_fp,
-        )
-    except OSError as error:
-        return failure(
-            "slot-installer", "uninstall", "io_error", str(error), tree_fp=tree_fp,
-        )
-    print("tree forgotten: " + tree_fp, file=ctx.get("console"))
-    return success(
-        "slot-installer", "uninstall", tree_fp=tree_fp, deleted=True,
-        version=entry.get("version"),
-    )
-
-
 # -- library-installer ----------------------------------------------------
 
 
@@ -1577,7 +1442,6 @@ def _env_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
                     "path": record.get("path"),
                 }
             )
-    versions = sorted({str(item["version"]) for item in trees if item.get("version")})
     return success(
         "env",
         "status",
@@ -1590,7 +1454,6 @@ def _env_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         data_writable=os.access(str(data), os.W_OK),
         tree_count=len(trees),
         trees=trees,
-        slot_versions=versions,
     )
 
 
@@ -1653,49 +1516,7 @@ def _env_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     return result
 
 
-# -- slot-pack ------------------------------------------------------------
-
-
-def _slot_pack(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
-    """Pack one tree directory into a payload zip under the data area."""
-
-    version = _text(payload.get("version"), "plan.version")
-    target = payload.get("path") or payload.get("directory")
-    if not target:
-        return failure(
-            "slot-pack", "pack", "payload_missing",
-            "plan.path must name the tree directory to pack",
-        )
-    source = Path(str(target)).expanduser()
-    if not source.is_dir():
-        return failure(
-            "slot-pack", "pack", "payload_missing",
-            "payload directory does not exist: " + str(source),
-        )
-    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", version) or "slot"
-    directory = Path(ctx["data"]) / "payloads"
-    directory.mkdir(parents=True, exist_ok=True)
-    destination = directory / (safe + "-" + uuid.uuid4().hex[:8] + ".zip")
-    try:
-        _zip_tree(source, destination)
-        digest = hashlib.sha256(destination.read_bytes()).hexdigest()
-    except OSError as error:
-        return failure(
-            "slot-pack", "pack", "io_error", str(error), version=version
-        )
-    return success(
-        "slot-pack",
-        "pack",
-        version=version,
-        path=str(destination),
-        sha256=digest,
-        bytes=destination.stat().st_size,
-    )
-
-
 _HANDLERS: dict[tuple[str, str], Callable[[Mapping[str, Any], Mapping[str, Any]], dict]] = {
-    ("slot-installer", "install"): _slot_install,
-    ("slot-installer", "uninstall"): _slot_uninstall,
     ("library-installer", "install"): _library_install,
     ("library-installer", "uninstall"): _library_uninstall,
     ("asset", "status"): _asset_status,
@@ -1717,7 +1538,6 @@ _HANDLERS: dict[tuple[str, str], Callable[[Mapping[str, Any], Mapping[str, Any]]
     ("run", "resume"): _run_resume,
     ("env", "status"): _env_status,
     ("env", "resolve"): _env_resolve,
-    ("slot-build", "build"): _slot_pack,
 }
 
 
@@ -1743,6 +1563,11 @@ def handle(plan: Any, ctx: Mapping[str, Any]) -> dict:
     try:
         payload, envelope = _payload_of(plan)
         module, kind = _target(payload, ctx, envelope)
+        # Never pass retired actions to an extension when the built-in is absent.
+        if retired_slot_request(module, ctx.get("plan_type"), payload) or (
+            envelope and retired_slot_request(envelope.get("module"), envelope.get("plan_type"))
+        ):
+            return failure(module, kind, "slot_retired", "Slot operations are not supported on this root.")
         if module in NOT_IMPLEMENTED:
             return failure(
                 module, kind, "not_implemented",

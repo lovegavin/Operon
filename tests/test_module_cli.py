@@ -120,29 +120,27 @@ def subprocess_env():
 def test_discover_finds_every_builtin_module(tmp_path):
     catalog = module_cli.discover(tmp_path)
     assert set(catalog) == {entry["name"] for entry in root_modules.MODULES}
-    assert len(catalog) == 9
-    manifest = catalog["slot-installer"]["1"]
+    assert set(catalog) == {"library-installer", "library-build", "asset", "graph", "capsule", "run", "env"}
+    manifest = catalog["library-installer"]["1"]
     assert manifest["schema"] == "operon.module/1"
     assert manifest["protocol"] == 1
     assert [command["name"] for command in manifest["commands"]] == [
-        "install",
-        "list",
-        "uninstall",
+        "install", "deploy-assets", "list", "uninstall", "fetch-assets", "verify-assets", "fetch-status", "search",
     ]
 
 
 def test_runtime_manifest_overrides_and_adds_versions(tmp_path):
-    write_manifest(tmp_path, "slot-installer", "1", summary="Root override.")
+    write_manifest(tmp_path, "library-installer", "1", summary="Root override.")
     write_manifest(
         tmp_path,
-        "slot-installer",
+        "library-installer",
         "2",
         summary="Version two.",
         commands=[
             {
                 "name": "install",
                 "summary": "Install.",
-                "kind": "slot-install",
+                "kind": "library-install",
                 "file_flag": "--file",
                 "file_required": True,
                 "args": [],
@@ -150,12 +148,12 @@ def test_runtime_manifest_overrides_and_adds_versions(tmp_path):
         ],
     )
     catalog = module_cli.discover(tmp_path)
-    assert set(catalog["slot-installer"]) == {"1", "2"}
-    assert catalog["slot-installer"]["1"]["summary"] == "Root override."
-    assert module_cli.select_version(catalog["slot-installer"]) == "2"
-    assert module_cli.select_version(catalog["slot-installer"], "1") == "1"
+    assert set(catalog["library-installer"]) == {"1", "2"}
+    assert catalog["library-installer"]["1"]["summary"] == "Root override."
+    assert module_cli.select_version(catalog["library-installer"]) == "2"
+    assert module_cli.select_version(catalog["library-installer"], "1") == "1"
     with pytest.raises(module_cli.ModuleError) as error:
-        module_cli.select_version(catalog["slot-installer"], "9")
+        module_cli.select_version(catalog["library-installer"], "9")
     assert error.value.code == "module_version_not_found"
     assert error.value.exit_code == 3
 
@@ -189,22 +187,22 @@ def test_manifests_cover_handled_plan_kinds(tmp_path):
 # -- dispatch --------------------------------------------------------------
 
 
-def test_dispatch_submits_slot_install(tmp_path):
+def test_dispatch_submits_library_install(tmp_path):
     root = tmp_path / "root"
-    payload = {"install_uuid": "abc", "payload": "tree.tar.gz"}
+    payload = {"file": "tables.whl"}
     plan = plan_file(tmp_path, payload)
-    code, out, err = invoke(root, ["slot-installer", "install", "--file", str(plan)])
+    code, out, err = invoke(root, ["library-installer", "install", "--file", str(plan)])
     assert code == 0, err
     summary = json.loads(out)
-    assert summary["module"] == "slot-installer"
+    assert summary["module"] == "library-installer"
     assert summary["version"] == "1"
-    assert summary["kind"] == "slot-install"
+    assert summary["kind"] == "library-install"
     assert summary["command"] == "install"
-    files = inbox_files(root, "slot-installer", "1")
+    files = inbox_files(root, "library-installer", "1")
     assert len(files) == 1
     envelope = json.loads(files[0].read_text(encoding="utf-8"))
     assert envelope["plan_id"] == summary["plan_id"]
-    assert envelope["plan_type"] == "slot-install"
+    assert envelope["plan_type"] == "library-install"
     assert envelope["payload"] == payload
     assert envelope["actor"] == {"account": "admin", "role": "admin"}
     assert envelope["origin"]["client"] == "module_cli"
@@ -261,29 +259,29 @@ def test_dispatch_inline_args_merge_into_plan(tmp_path):
 def test_dispatch_uses_highest_version_and_override_flag(tmp_path):
     write_manifest(
         tmp_path,
-        "slot-installer",
+        "library-installer",
         "2",
         summary="Version two.",
         commands=[
             {
                 "name": "install",
                 "summary": "Install.",
-                "kind": "slot-install",
+                "kind": "library-install",
                 "file_flag": "--file",
                 "file_required": True,
                 "args": [],
             }
         ],
     )
-    plan = plan_file(tmp_path, {"install_uuid": "u"})
+    plan = plan_file(tmp_path, {"file": "demo.whl"})
     code, out, err = invoke(
-        tmp_path, ["slot-installer", "install", "--file", str(plan)]
+        tmp_path, ["library-installer", "install", "--file", str(plan)]
     )
     assert code == 0, err
     assert json.loads(out)["version"] == "2"
     code, out, err = invoke(
         tmp_path,
-        ["--module-version", "1", "slot-installer", "install", "--file", str(plan)],
+        ["--module-version", "1", "library-installer", "install", "--file", str(plan)],
     )
     assert code == 0, err
     assert json.loads(out)["version"] == "1"
@@ -294,18 +292,18 @@ def test_unknown_module_and_command_exit_three(tmp_path):
     assert code == 3
     assert out == ""
     assert json.loads(err)["error"]["code"] == "module_not_found"
-    code, _out, err = invoke(tmp_path, ["slot-installer", "explode"], session=None)
+    code, _out, err = invoke(tmp_path, ["library-installer", "explode"], session=None)
     assert code == 3
     assert json.loads(err)["error"]["code"] == "tool_not_found"
 
 
 def test_missing_plan_exits_four_and_missing_session_exits_five(tmp_path):
-    code, _out, err = invoke(tmp_path, ["slot-installer", "install"])
+    code, _out, err = invoke(tmp_path, ["library-installer", "install"])
     assert code == 4
     assert json.loads(err)["error"]["code"] == "invalid_plan"
     plan = plan_file(tmp_path, {})
     code, _out, err = invoke(
-        tmp_path, ["slot-installer", "install", "--file", str(plan)], session=None
+        tmp_path, ["library-installer", "install", "--file", str(plan)], session=None
     )
     assert code == 5
     assert json.loads(err)["error"]["code"] == "not_logged_in"
@@ -315,13 +313,13 @@ def test_bad_or_missing_plan_file_exits_four(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text("[1, 2]", encoding="utf-8")
     code, _out, err = invoke(
-        tmp_path, ["slot-installer", "install", "--file", str(bad)]
+        tmp_path, ["library-installer", "install", "--file", str(bad)]
     )
     assert code == 4
     assert json.loads(err)["error"]["code"] == "invalid_plan"
     missing = tmp_path / "missing.json"
     code, _out, _err = invoke(
-        tmp_path, ["slot-installer", "install", "--file", str(missing)]
+        tmp_path, ["library-installer", "install", "--file", str(missing)]
     )
     assert code == 4
 
@@ -335,8 +333,9 @@ def test_help_manifest_lists_modules_and_runtime_commands(tmp_path):
         assert module_cli.help_manifest(tmp_path) == 0
     text = out.getvalue()
     assert "Operon modules:" in text
-    assert "slot-installer" in text
-    assert "slot-build" in text
+    assert "library-installer" in text
+    assert "library-build" in text
+    assert "slot-installer" not in text and "slot-build" not in text
     write_manifest(
         tmp_path,
         "demo",
@@ -380,17 +379,17 @@ def test_root_module_help_reads_manifests(tmp_path):
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         code = root_cli.main(["--root", str(tmp_path), "module", "help"])
     assert code == 0
-    assert "slot-installer" in out.getvalue()
+    assert "library-installer" in out.getvalue()
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         code = root_cli.main(
-            ["--root", str(tmp_path), "module", "help", "slot-installer"]
+            ["--root", str(tmp_path), "module", "help", "library-installer"]
         )
     assert code == 0
     text = out.getvalue()
     assert "install" in text
     assert "--file PLAN.json" in text
-    assert "slot-install" in text
+    assert "library-install" in text
     write_manifest(
         tmp_path,
         "demo",
@@ -414,7 +413,7 @@ def test_root_module_help_reads_manifests(tmp_path):
     assert "warp" in out.getvalue()
 
 
-def test_root_help_has_no_business_commands(tmp_path):
+def test_root_help_has_no_retired_commands(tmp_path):
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         code = root_cli.main(["--root", str(tmp_path), "help"])
@@ -424,18 +423,21 @@ def test_root_help_has_no_business_commands(tmp_path):
         "mailbox put",
         "module list",
         "receipt ls",
-        "slot-installer install",
-        "slot-build build",
+        "library-installer install",
+        "library-build build",
     ):
         assert shell in text
+    assert "slot-installer" not in text and "slot-build" not in text
 
 
 # -- entry routing ---------------------------------------------------------
 
 
-def test_entry_routes_slot_installer_to_root_cli(tmp_path):
-    """The slot-installer family is a root family now: the subprocess entry must
-    route it into the catalog gate, not into the legacy module mailbox."""
+@pytest.mark.parametrize("module,code,error", [
+    ("library-installer", 3, "ticket_required"),
+    ("slot-installer", root_cli.EXIT_TARGET, "unknown_command"),
+])
+def test_entry_rejects_retired_and_keeps_library_ticket(module, code, error, tmp_path):
     root = tmp_path / "root"
     bootstrap_and_login(root)
     plan = plan_file(
@@ -448,7 +450,7 @@ def test_entry_routes_slot_installer_to_root_cli(tmp_path):
             "operon",
             "--root",
             str(root),
-            "slot-installer",
+            module,
             "install",
             "--file",
             str(plan),
@@ -459,8 +461,9 @@ def test_entry_routes_slot_installer_to_root_cli(tmp_path):
         encoding="utf-8",
         errors="replace",
     )
-    assert result.returncode == 3, result.stderr
-    assert "ticket_required" in result.stderr
+    assert result.returncode == code, result.stderr
+    assert error in result.stderr
+    assert not inbox_files(root, module, "1")
 
 
 def test_entry_keeps_legacy_for_unknown_command(tmp_path):

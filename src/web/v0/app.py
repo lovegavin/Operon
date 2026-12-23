@@ -131,15 +131,6 @@ def _remote_target_admin(root_path: Path, target: str, actor: str = "") -> bool:
     return bool(info and info.get("admin"))
 
 
-def _has_remote_admin_target(root_path: Path, actor: str = "") -> bool:
-    try:
-        adapter = _remote_adapter(root_path, actor)
-        names = [str(item.get("name") or "") for item in adapter.list()]
-    except Exception:
-        return False
-    return any(name and _remote_target_admin(root_path, name, actor) for name in names)
-
-
 def _can_manage_root(principal: Principal, target: str, root_path: Path) -> bool:
     """Operators manage their own root; remote work is checked at that root."""
     if target in ("", "local"):
@@ -827,17 +818,14 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     @app.post("/api/packages/stage")
     async def packages_stage_route(request: Request) -> dict[str, Any]:
         principal = _principal(request)
-        if not (
-            principal.role in ("owner", "admin")
-            or (principal.role == "agent" and _has_remote_admin_target(root_path, principal.username))
-        ):
+        if principal.role not in ("owner", "admin"):
             raise ApiError("permission_denied", "role %r may not stage packages" % (principal.role,))
         name = str(request.query_params.get("name") or "").strip()
         if not name or Path(name).name != name or "\\" in name:
             raise ApiError("invalid_argument", "package name must be a plain file name")
         suffix = Path(name).suffix.lower()
-        if suffix not in (".opslot", ".whl"):
-            raise ApiError("invalid_argument", "package must be .opslot or .whl")
+        if suffix != ".whl":
+            raise ApiError("invalid_argument", "package must be .whl")
         data = await request.body()
         if not data:
             raise ApiError("invalid_argument", "package file is empty")

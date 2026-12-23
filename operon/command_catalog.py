@@ -44,10 +44,6 @@ MODULE_ORDER = (
     "library-build",
     "library-installer",
     "run",
-    "slot-build",
-    "slot-installer",
-    "slot-pack",
-    "slot-run",
 )
 
 

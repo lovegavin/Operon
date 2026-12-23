@@ -9,7 +9,6 @@ const state = {
   graphs: [],
   capsules: [],
   plans: [],
-  slots: [],
   accounts: [],
   keys: [],
   graphSelected: null,
@@ -134,9 +133,6 @@ function canManageAccounts() {
 }
 
 function canAccessAdminPages() {
-  // The three installable surfaces (slots, libraries and assets) are visible
-  // to every signed-in account.  Whether an individual action is allowed is
-  // decided when its command runs, against the identity on the target root.
   return Boolean(state.account);
 }
 
@@ -156,7 +152,7 @@ function syncAccountNav() {
   const adminPages = canAccessAdminPages();
   for (const link of document.querySelectorAll("#nav a")) {
     const href = link.getAttribute("href");
-    if (href === "#/slots" || href === "#/libraries" || href === "#/root") {
+    if (href === "#/libraries" || href === "#/root") {
       link.hidden = !adminPages;
     }
   }
@@ -195,7 +191,6 @@ function resetSessionView() {
   state.capsules = [];
   state.invalidCapsules = [];
   state.plans = [];
-  state.slots = [];
   state.accounts = [];
   state.keys = [];
   state.profile = null;
@@ -268,7 +263,7 @@ function resetSessionView() {
   b80RenderedReceipt = "";
   for (const selector of [
     "#task-detail", "#receipt-detail", "#account-detail", "#capsule-detail",
-    "#operator-detail", "#library-detail", "#library-tables", "#slot-detail", "#plan-detail",
+    "#operator-detail", "#library-detail", "#library-tables", "#plan-detail",
     "#remote-workspace", "#workspace-identity", "#root-audit-detail", "#token-detail",
   ]) {
     const node = $(selector);
@@ -280,7 +275,7 @@ function resetSessionView() {
   }
   for (const selector of [
     "#task-rows", "#receipt-rows", "#overview-task-rows", "#account-rows",
-    "#capsule-rows", "#slot-rows", "#library-rows", "#plan-rows", "#token-rows",
+    "#capsule-rows", "#library-rows", "#plan-rows", "#token-rows",
     "#profile-rows", "#remote-rows", "#root-audit-rows", "#operator-rows",
     "#asset-saved-rows", "#asset-operators", "#asset-deps-list",
     "#asset-resources-list", "#asset-file-rows", "#canvas-saved-rows",
@@ -291,7 +286,7 @@ function resetSessionView() {
   for (const selector of [
     "#account-status", "#profile-message", "#asset-status", "#asset-result",
     "#capsule-result", "#run-result", "#run-status", "#command-result", "#remote-status",
-    "#slot-status", "#library-status", "#asset-saved-status",
+    "#library-status", "#asset-saved-status",
     "#asset-upload-status", "#asset-file-status", "#asset-dep-editor-status",
     "#asset-saved-count", "#asset-operator-count", "#asset-deps-count",
     "#asset-deps-meta", "#asset-deps-foot", "#asset-deps-empty",
@@ -1555,30 +1550,6 @@ async function runCapsule() {
   }
 }
 
-async function loadSlots() {
-  const root = localRootRow();
-  const rows = (root && Array.isArray(root.slots)) ? root.slots : [];
-  state.slots = rows;
-  const status = $("#slot-status");
-  if (!status) return;
-  status.hidden = rows.length !== 0;
-  status.textContent = rows.length ? "" : L("本根尚未安装槽位。请在上方安装槽位包。", "No slots installed on this root. Install a slot package above.");
-  const canAdmin = targetRootCanAdmin("local");
-  $("#slot-rows").innerHTML = rows.map((row) => {
-    const label = `${row.name || ""} ${row.version || ""}`.trim();
-    const disabled = canAdmin ? "" : ` disabled title="${esc(L("仅本根所有者/管理员可以卸载槽位。", "Only a root owner/admin may uninstall slots."))}"`;
-    return `
-    <tr>
-      <td>${esc(row.name || "")}</td>
-      <td>${esc(row.version || "")}</td>
-      <td>${esc(String(row.protocol ?? ""))}</td>
-      <td>${esc(row.sdk || "")}</td>
-      <td>${esc((row.capabilities || []).join(", "))}</td>
-      <td><button class="ghost" type="button" data-uninstall="${esc(row.name || "")}" data-version="${esc(row.version || "")}"${disabled}>卸载</button></td>
-    </tr>`;
-  }).join("");
-}
-
 async function executeCommand(command, args, ticket, stdin) {
   const body = { command, args };
   if (ticket) body.ticket = ticket;
@@ -1644,36 +1615,9 @@ async function requestTicket(purpose, detail, target, username) {
   return issued.ticket;
 }
 
-async function loadSlotsPage() {
-  await loadRootTargets();
-  await loadSlots();
-}
-
 async function loadLibrariesPage() {
   await loadRootTargets();
   await refreshInstalledLibraries();
-}
-
-async function uninstallSlot(name, version) {
-  const detail = $("#slot-detail");
-  if (!targetRootCanAdmin("local")) {
-    detail.hidden = false;
-    detail.textContent = L("仅本根所有者/管理员可以卸载槽位；当前账户没有该权限。", "Only a root owner/admin may uninstall slots; this account lacks permission.");
-    return;
-  }
-  const label = version ? `${name} ${version}` : name;
-  if (!window.confirm(L(`确认卸载本根槽位 ${label}？`, `Uninstall the local slot ${label}?`))) return;
-  detail.hidden = false;
-  detail.textContent = L("正在卸载本根槽位…", "Uninstalling local slot…");
-  const args = { name };
-  if (version) args.version = version;
-  try {
-    const outcome = await commandWithTicket("slot-installer.uninstall", args);
-    detail.textContent = outcome.ok ? pretty(outcome) : b80FailureText(outcome.error || { code: "command_failed", message: "uninstall failed" });
-    if (outcome.ok) await loadSlots();
-  } catch (error) {
-    detail.textContent = b80FailureText(error);
-  }
 }
 
 function noticeError(error) {
@@ -4099,14 +4043,15 @@ function canvasClear() {
 
 
 // -- bilingual shell -------------------------------------------------
-const I18N_ZH = {"Profile": "个人", "Personal data": "个人数据", "Manage your own account information and password.": "管理个人账户信息和密码。", "Change password": "修改密码", "Username": "用户名", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "Password changed. Please sign in again with the new password.": "密码已修改，请使用新密码重新登录。", "Sign out": "退出", "Sign in": "登录", "Account": "账号", "Password": "密码", "Overview": "总览", "Commands": "命令", "Modules": "模块", "Plans": "计划", "Operators": "算子", "Slots": "槽位", "Libraries": "库", "Accounts": "账户", "Tokens": "令牌", "Root": "根", "Canvas": "画布", "Graphs": "图", "Capsules": "胶囊", "Assets": "资产", "Receipts": "回执", "Run command": "运行命令", "Declarative": "声明式", "ui/1 pages installed with modules. Actions that need a ticket stay in the CLI until a ticket field is provisioned.": "随模块安装的 ui/1 页面。需要票据的动作目前只在 CLI 中使用，直到票据字段可用。", "Refresh": "刷新", "plan": "计划", "bytes": "字节", "actions": "动作", "size": "大小", "file": "文件", "kind": "类型", "digest": "摘要", "Library": "库", "No library": "无库", "Build": "构建", "name": "名称", "version": "版本", "protocol": "协议", "path": "路径", "capabilities": "能力", "Uninstall": "卸载", "account": "账号", "role": "角色", "status": "状态", "created": "创建时间", "agent": "代理", "admin": "管理员", "Create": "创建", "MCP tokens": "MCP 令牌", "show revoked": "显示已撤销", "key": "密钥", "expires": "过期时间", "state": "状态", "Issue": "签发", "Refresh status": "刷新状态", "verify chain": "校验链", "Audit": "审计", "seq": "序号", "action": "操作", "actor": "执行者", "Graph": "图", "Save revision": "保存版本", "Open saved": "打开已保存", "Undo": "撤销", "Redo": "重做", "Auto layout": "自动布局", "Clear": "清空", "Drag an operator from the palette, or click it.": "从左侧拖入算子，或单击添加。", "Select a node to edit its parameters.": "选中节点后可编辑参数。", "No graph": "无图", "Build capsule": "构建胶囊", "capsule": "胶囊", "graph": "图", "steps": "步骤", "Library assets": "库资产", "Deploy an installed library's asset plan into this root's store.": "把已安装库的资产计划部署到本根的资产仓库。", "Version": "版本", "Mode": "模式", "auto": "自动", "link": "链接", "copy": "复制", "Store": "仓库", "Budget bytes": "预算字节", "Max bytes/asset": "单项最大字节", "dry run": "试运行", "Deploy assets": "部署资产", "Fetched files": "已获取文件", "Read a fetch loop's durable state and check downloaded files offline.": "读取抓取循环的持久状态，并离线校验已下载文件。", "Fetch dir": "抓取目录", "Fetch status": "抓取状态", "Verify files": "校验文件", "id": "ID", "command": "命令", "Installed libraries": "已安装的库", "Install": "安装", "Choose file": "选择文件", "No operator library installed.": "尚未安装算子库。", "Language": "语言", "Installed slots": "已安装的槽位", "Slot binding": "槽位绑定", "connected": "已连接", "disconnected": "未连接", "unreachable": "无法连接", "no rows": "暂无数据", "no data": "暂无数据", "this module ships no declarative page": "该模块没有声明式页面", "No declarative module pages are installed.": "尚未安装声明式模块页面。", "No operator matches.": "没有匹配的算子。", "This command takes no arguments.": "该命令没有参数。", "No plans yet. Upload one from Graphs (Save revision) or POST /api/plans.": "暂无计划。请在“图”页保存版本，或调用 POST /api/plans。", "No accounts.": "暂无账户。", "No MCP tokens issued.": "尚未签发 MCP 令牌。", "No library installed": "未安装算子库", "no library installed": "未安装算子库", "install a library first": "请先安装算子库", "This library has no operators.": "该库没有算子。", "no saved graph yet — save one first": "尚未保存图，请先保存。", "Revision": "修订", "Updated": "更新时间", "Capsule": "胶囊", "Steps": "步骤", "Slot": "槽位", "Protocol": "协议", "Digest": "摘要", "Verify": "校验", "Delete": "删除", "Delete this graph?": "确定删除该图吗？", "Delete this capsule?": "确定删除该胶囊吗？", "List": "列表", "list": "列表", "Declarative ui/1 pages installed with modules. Actions that need a ticket prompt for an administrator password.": "随模块安装的声明式 ui/1 页面；需要票据的动作会在执行时提示输入管理员密码。", "Install a slot package (.opslot) from a file path, or uninstall an installed version.": "从文件路径安装槽位包（.opslot），或卸载已安装的版本。", "Install slot package": "安装槽位包", "Install an operator library package (.whl) from a file path, or uninstall an installed version.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。", "Install operator library package": "安装算子库包", "No slots installed. Install a slot package above.": "尚未安装槽位。请在上方安装槽位包。", "Drag or click": "拖拽或单击", "Fit": "适配", "Add operator": "添加算子", "Advanced: edit all parameters as JSON": "高级模式：以 JSON 编辑全部参数", "Copy config": "复制配置", "Copied": "已复制", "Copy failed; select the configuration text manually": "复制失败，请手动选择并复制配置文本", "MCP client configuration": "MCP 客户端配置", "Copy this configuration into your MCP client. The configuration contains the new token and is shown only this time.": "把下方配置复制到 MCP 客户端即可。配置包含新令牌，只显示这一次。", "Zoom in": "放大", "Zoom out": "缩小", "Fit view": "适配画布", "System": "跟随系统", "Light": "浅色", "Dark": "深色", "Theme": "主题", "Readers": "读取器", "No reader matches.": "没有匹配的读取器。", "No slot installed. Install a slot package on Slots page.": "尚未安装槽位，请先在槽位页安装槽位包。", "Remotes": "远端", "Add remote": "添加远端", "SSH host": "SSH 主机", "SSH user": "SSH 用户", "Identity": "身份文件", "Target": "目标地址", "Exec (loopback)": "执行命令（loopback）", "Capsule asset plan": "胶囊提取资产计划", "Extract an asset plan from an installed capsule's declared requirements.": "从已安装胶囊声明的需求中提取资产计划。", "Extract asset plan": "提取资产计划", "Operator library asset plan": "算子库合并资产计划", "Choose an installed library and merge asset plans for selected operators.": "选择已安装的算子库并合并所选算子的资产计划。", "Operator filter": "算子筛选", "Select visible": "全选可见", "Clear selection": "清空选择", "Merge asset plan": "合并资产计划", "Deploy library asset plan": "部署算子库资产计划", "Operon 1.0.0": "Operon 1.0.0", "connecting…": "正在连接…", "Bundled slot packages": "随安装包附带的槽位包", "package": "包", "This root": "本根", "Install a slot package from file": "从文件安装槽位包", "Installed slots on this root": "本根已安装的槽位", "sdk": "SDK", "Bundled operator library packages": "随安装包附带的算子库包", "Install an operator library package from file": "从文件安装算子库包", "Installed libraries on this root": "本根已安装的库", "Saved graph": "已保存的图", "Match roots": "匹配根", "Build capsules": "打包胶囊", "Build on": "打包目标", "Local capsules": "本地胶囊", "Run a capsule": "运行胶囊", "Pick capsule": "选择胶囊", "Choose root / node": "选择根 / 节点", "Run": "运行", "No capsule available": "没有可用胶囊", "Run on": "运行目标", "Best available root": "最佳可用根", "Compute node": "计算节点", "Auto — best node": "自动 — 最佳节点", "Run capsule": "运行胶囊", "Name": "名称", "Channel": "通道", "channel": "通道", "target": "目标", "root id": "根 ID", "last connected": "上次连接", "Pick operators": "选择算子", "Generate asset plan": "生成资产计划", "Deploy to root": "部署到根", "Choose a library and the operators you need, generate an asset plan, then deploy that plan to a root. No dry runs and no extra modes.": "选择算子库和需要的算子，生成资产计划，再将计划部署到根。不需要干运行或额外模式。", "Deploy the plan to a root": "将计划部署到根", "Deploy to": "部署目标", "Deploy plan": "部署计划"};
+const I18N_ZH = {"Profile": "个人", "Personal data": "个人数据", "Manage your own account information and password.": "管理个人账户信息和密码。", "Change password": "修改密码", "Username": "用户名", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "Password changed. Please sign in again with the new password.": "密码已修改，请使用新密码重新登录。", "Sign out": "退出", "Sign in": "登录", "Account": "账号", "Password": "密码", "Overview": "总览", "Commands": "命令", "Modules": "模块", "Plans": "计划", "Operators": "算子", "Libraries": "库", "Accounts": "账户", "Tokens": "令牌", "Root": "根", "Canvas": "画布", "Graphs": "图", "Capsules": "胶囊", "Assets": "资产", "Receipts": "回执", "Run command": "运行命令", "Declarative": "声明式", "ui/1 pages installed with modules. Actions that need a ticket stay in the CLI until a ticket field is provisioned.": "随模块安装的 ui/1 页面。需要票据的动作目前只在 CLI 中使用，直到票据字段可用。", "Refresh": "刷新", "plan": "计划", "bytes": "字节", "actions": "动作", "size": "大小", "file": "文件", "kind": "类型", "digest": "摘要", "Library": "库", "No library": "无库", "Build": "构建", "name": "名称", "version": "版本", "protocol": "协议", "path": "路径", "capabilities": "能力", "Uninstall": "卸载", "account": "账号", "role": "角色", "status": "状态", "created": "创建时间", "agent": "代理", "admin": "管理员", "Create": "创建", "MCP tokens": "MCP 令牌", "show revoked": "显示已撤销", "key": "密钥", "expires": "过期时间", "state": "状态", "Issue": "签发", "Refresh status": "刷新状态", "verify chain": "校验链", "Audit": "审计", "seq": "序号", "action": "操作", "actor": "执行者", "Graph": "图", "Save revision": "保存版本", "Open saved": "打开已保存", "Undo": "撤销", "Redo": "重做", "Auto layout": "自动布局", "Clear": "清空", "Drag an operator from the palette, or click it.": "从左侧拖入算子，或单击添加。", "Select a node to edit its parameters.": "选中节点后可编辑参数。", "No graph": "无图", "Build capsule": "构建胶囊", "capsule": "胶囊", "graph": "图", "steps": "步骤", "Library assets": "库资产", "Deploy an installed library's asset plan into this root's store.": "把已安装库的资产计划部署到本根的资产仓库。", "Version": "版本", "Mode": "模式", "auto": "自动", "link": "链接", "copy": "复制", "Store": "仓库", "Budget bytes": "预算字节", "Max bytes/asset": "单项最大字节", "dry run": "试运行", "Deploy assets": "部署资产", "Fetched files": "已获取文件", "Read a fetch loop's durable state and check downloaded files offline.": "读取抓取循环的持久状态，并离线校验已下载文件。", "Fetch dir": "抓取目录", "Fetch status": "抓取状态", "Verify files": "校验文件", "id": "ID", "command": "命令", "Installed libraries": "已安装的库", "Install": "安装", "Choose file": "选择文件", "No operator library installed.": "尚未安装算子库。", "Language": "语言", "connected": "已连接", "disconnected": "未连接", "unreachable": "无法连接", "no rows": "暂无数据", "no data": "暂无数据", "this module ships no declarative page": "该模块没有声明式页面", "No declarative module pages are installed.": "尚未安装声明式模块页面。", "No operator matches.": "没有匹配的算子。", "This command takes no arguments.": "该命令没有参数。", "No plans yet. Upload one from Graphs (Save revision) or POST /api/plans.": "暂无计划。请在“图”页保存版本，或调用 POST /api/plans。", "No accounts.": "暂无账户。", "No MCP tokens issued.": "尚未签发 MCP 令牌。", "No library installed": "未安装算子库", "no library installed": "未安装算子库", "install a library first": "请先安装算子库", "This library has no operators.": "该库没有算子。", "no saved graph yet — save one first": "尚未保存图，请先保存。", "Revision": "修订", "Updated": "更新时间", "Capsule": "胶囊", "Steps": "步骤", "Protocol": "协议", "Digest": "摘要", "Verify": "校验", "Delete": "删除", "Delete this graph?": "确定删除该图吗？", "Delete this capsule?": "确定删除该胶囊吗？", "List": "列表", "list": "列表", "Declarative ui/1 pages installed with modules. Actions that need a ticket prompt for an administrator password.": "随模块安装的声明式 ui/1 页面；需要票据的动作会在执行时提示输入管理员密码。", "Install an operator library package (.whl) from a file path, or uninstall an installed version.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。", "Install operator library package": "安装算子库包", "Drag or click": "拖拽或单击", "Fit": "适配", "Add operator": "添加算子", "Advanced: edit all parameters as JSON": "高级模式：以 JSON 编辑全部参数", "Copy config": "复制配置", "Copied": "已复制", "Copy failed; select the configuration text manually": "复制失败，请手动选择并复制配置文本", "MCP client configuration": "MCP 客户端配置", "Copy this configuration into your MCP client. The configuration contains the new token and is shown only this time.": "把下方配置复制到 MCP 客户端即可。配置包含新令牌，只显示这一次。", "Zoom in": "放大", "Zoom out": "缩小", "Fit view": "适配画布", "System": "跟随系统", "Light": "浅色", "Dark": "深色", "Theme": "主题", "Readers": "读取器", "No reader matches.": "没有匹配的读取器。", "Remotes": "远端", "Add remote": "添加远端", "SSH host": "SSH 主机", "SSH user": "SSH 用户", "Identity": "身份文件", "Target": "目标地址", "Exec (loopback)": "执行命令（loopback）", "Capsule asset plan": "胶囊提取资产计划", "Extract an asset plan from an installed capsule's declared requirements.": "从已安装胶囊声明的需求中提取资产计划。", "Extract asset plan": "提取资产计划", "Operator library asset plan": "算子库合并资产计划", "Choose an installed library and merge asset plans for selected operators.": "选择已安装的算子库并合并所选算子的资产计划。", "Operator filter": "算子筛选", "Select visible": "全选可见", "Clear selection": "清空选择", "Merge asset plan": "合并资产计划", "Deploy library asset plan": "部署算子库资产计划", "Operon 1.0.0": "Operon 1.0.0", "connecting…": "正在连接…", "package": "包", "This root": "本根", "sdk": "SDK", "Bundled operator library packages": "随安装包附带的算子库包", "Install an operator library package from file": "从文件安装算子库包", "Installed libraries on this root": "本根已安装的库", "Saved graph": "已保存的图", "Match roots": "匹配根", "Build capsules": "打包胶囊", "Build on": "打包目标", "Local capsules": "本地胶囊", "Run a capsule": "运行胶囊", "Pick capsule": "选择胶囊", "Choose root / node": "选择根 / 节点", "Run": "运行", "No capsule available": "没有可用胶囊", "Run on": "运行目标", "Best available root": "最佳可用根", "Compute node": "计算节点", "Auto — best node": "自动 — 最佳节点", "Run capsule": "运行胶囊", "Name": "名称", "Channel": "通道", "channel": "通道", "target": "目标", "root id": "根 ID", "last connected": "上次连接", "Pick operators": "选择算子", "Generate asset plan": "生成资产计划", "Deploy to root": "部署到根", "Choose a library and the operators you need, generate an asset plan, then deploy that plan to a root. No dry runs and no extra modes.": "选择算子库和需要的算子，生成资产计划，再将计划部署到根。不需要干运行或额外模式。", "Deploy the plan to a root": "将计划部署到根", "Deploy to": "部署目标", "Deploy plan": "部署计划"};
 Object.assign(I18N_ZH, {"Follow asset plans, capsule builds and capsule runs submitted from this root. Administrators see every account; other accounts see their own submissions.": "跟踪本根提交的资产计划、胶囊打包和胶囊运行。管理员可查看全部账户，其他账户只看到自己的提交。", "All accounts": "全部账户", "submitted": "提交时间", "task": "任务", "finished": "完成时间", "Receipts ledger": "回执记录", "Command receipts": "命令回执", "No background tasks yet.": "暂无后台任务。"});
 Object.assign(I18N_ZH, {"Manage accounts": "管理账户", "Endpoint: ·": "端点：·", "Undo (Ctrl+Z)": "撤销（Ctrl+Z）", "Redo (Ctrl+Shift+Z)": "重做（Ctrl+Shift+Z）", "Lay out nodes by dependency": "按依赖关系自动布局节点", "saved graph pool": "已保存的图库", "Build flow": "构建流程", "Run flow": "运行流程", "Remote connections and signed-in accounts": "远端连接与已登录账户", "Current identity": "当前身份", "Manage your account, preferences, and MCP access in one place.": "集中管理你的账户、偏好设置与 MCP 访问。", "Preferences": "偏好设置", "Saved in this browser only.": "仅保存在此浏览器中。", "Issue a scoped token for an MCP client. Choose permanent access only when the client should keep working without re-issuing a key.": "为 MCP 客户端签发限定范围的令牌。仅当客户端需要在不重新签发密钥的情况下持续工作时，才选择永久有效。", "Expiry": "有效期", "7 days": "7 天", "30 days": "30 天", "90 days": "90 天", "1 year": "1 年", "Permanent (never)": "永久（不过期）", "MCP service": "MCP 服务", "Select an active token in the list with": "在列表中选择一个有效令牌，点击", "Use for MCP": "用于 MCP", ". The built-in MCP endpoint then accepts that token (Bearer).": "。内置 MCP 端点随后即可接受该令牌（Bearer）。", "Endpoint:": "端点：", "Disable MCP service": "停用 MCP 服务", "0 nodes": "0 个节点", "0 edges": "0 条连接"});
-const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\slot.opslot": "槽位包完整路径（.opslot）", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Slot bindings: python=1,align=1": "槽位绑定：python=1,align=1", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};
+const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};
 /* build80 v3 — English translations for the Chinese-primary Studio chrome. */
 const I18N_EN = {
+  "读取获取记录并离线检查已下载的文件。": "Read the fetch history and check downloaded files offline.",
   "运行次数": "Runs", "步骤": "Steps",
-  "CSV 分组分析": "CSV analysis","计算位置": "Compute locations", "Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "槽位": "Slots", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "读取获取循环的持久状态并离线检查已下载资源文件。算子库在“算子库”页安装，槽位在“槽位”页安装。": "Read the fetch loop's durable state and check downloaded resource files offline. Install operator libraries on the Libraries page and slots on the Slots page.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
+  "CSV 分组分析": "CSV analysis","计算位置": "Compute locations", "Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
 Object.assign(I18N_ZH, {
   "Access": "权限",
   "Scope": "权限范围",
@@ -4227,7 +4172,7 @@ Object.assign(I18N_ZH, {
 const PAGE_TITLES = {
   analysis: ["CSV 分组分析", "CSV analysis"],
   overview: ["总览", "Overview"], commands: ["命令", "Commands"], modules: ["模块", "Modules"],
-  plans: ["计划", "Plans"], operators: ["算子", "Operators"], slots: ["槽位", "Slots"],
+  plans: ["计划", "Plans"], operators: ["算子", "Operators"],
   libraries: ["算子库", "Libraries"], profile: ["我的", "Profile"], accounts: ["账户", "Accounts"],
   tokens: ["令牌", "Tokens"], root: ["根", "Root"], canvas: ["画布", "Canvas"],
   capsules: ["胶囊", "Capsules"], assets: ["资产", "Assets"], receipts: ["回执", "Receipts"],
@@ -4383,20 +4328,15 @@ async function elevate(password, purpose) {
   return issued.ticket;
 }
 
-function packageTarget(kind) {
-  const isSlot = kind === "slot";
+function packageTarget() {
   return {
-    isSlot,
-    input: $(isSlot ? "#slot-file" : "#library-file"),
-    picker: $(isSlot ? "#slot-picker" : "#library-picker"),
-    status: $(isSlot ? "#slot-status" : "#library-status"),
-    detail: $(isSlot ? "#slot-detail" : "#library-detail"),
-    accept: isSlot ? ".opslot" : ".whl",
+    input: $("#library-file"), picker: $("#library-picker"),
+    status: $("#library-status"), detail: $("#library-detail"), accept: ".whl",
   };
 }
 
 function browsePackage(kind) {
-  const target = packageTarget(kind);
+  const target = packageTarget();
   if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
     window.chrome.webview.postMessage({ action: "pick-package", kind, accept: target.accept });
     return;
@@ -4405,7 +4345,7 @@ function browsePackage(kind) {
 }
 
 function applyPickedPackage(kind, path) {
-  const target = packageTarget(kind);
+  const target = packageTarget();
   if (!path) return;
   if (standaloneWheel(kind, path)) return;
   target.input.value = path;
@@ -4416,7 +4356,7 @@ function applyPickedPackage(kind, path) {
 
 function standaloneWheel(kind, path) {
   if (kind !== "library" || !/(?:^|[\\/])operon_table_library-[^\\/]+\.whl$/i.test(path)) return false;
-  const target = packageTarget(kind);
+  const target = packageTarget();
   target.input.value = "";
   target.detail.hidden = true;
   target.status.hidden = false;
@@ -4426,7 +4366,7 @@ function standaloneWheel(kind, path) {
 }
 
 async function handlePickedPackage(kind, file) {
-  const target = packageTarget(kind);
+  const target = packageTarget();
   if (!file || standaloneWheel(kind, file.name)) return;
   target.status.hidden = false;
   target.status.textContent = L(`正在读取 ${file.name} …`, `reading ${file.name} ...`);
@@ -4443,15 +4383,12 @@ async function handlePickedPackage(kind, file) {
 }
 
 async function installExternalPackage(kind) {
-  const isSlot = kind === "slot";
-  const input = $(isSlot ? "#slot-file" : "#library-file");
-  const status = $(isSlot ? "#slot-status" : "#library-status");
-  const detail = $(isSlot ? "#slot-detail" : "#library-detail");
+  const {input, status, detail} = packageTarget();
   const file = input.value.trim();
   if (standaloneWheel(kind, file)) return;
   status.hidden = false;
   if (!targetRootCanAdmin("local")) {
-    status.textContent = L("仅本根所有者/管理员可以安装槽位/算子库；当前账户没有该权限。", "Only a root owner/admin may install slots or operator libraries; this account lacks permission.");
+    status.textContent = L("只有本根所有者或管理员可以安装算子库。", "Only a root owner or administrator may install operator libraries.");
     return;
   }
   if (!file) {
@@ -4460,14 +4397,13 @@ async function installExternalPackage(kind) {
   }
   status.textContent = L(`正在安装 ${file} 到本根…`, `installing ${file} on this root…`);
   try {
-    const outcome = await commandWithTicket(isSlot ? "slot-installer.install" : "library-installer.install", { file });
+    const outcome = await commandWithTicket("library-installer.install", { file });
     detail.hidden = false;
     detail.textContent = pretty(outcome);
     if (outcome.ok) {
       status.textContent = L(`已安装到本根：${file}`, `installed on this root: ${file}`);
       await loadRootTargets();
-      if (isSlot) await loadSlots(); else await refreshInstalledLibraries();
-      if (isSlot) await refreshRunCapsules(); else await refreshRunComputeNodes();
+      await refreshInstalledLibraries();
     } else {
       const error = outcome.error || { code: "command_failed", message: "install failed" };
       status.textContent = `${b80ErrorBrief(error)}`;
@@ -5476,7 +5412,7 @@ const analysisPage = (() => {
 
 function route(onAnalysis) {
   const page = (location.hash || "#/overview").slice(2);
-  const names = ["overview", "analysis", "canvas", "commands", "modules", "plans", "operators", "slots", "libraries", "profile", "accounts", "root", "capsules", "remotes", "assets", "receipts"];
+  const names = ["overview", "analysis", "canvas", "commands", "modules", "plans", "operators", "libraries", "profile", "accounts", "root", "capsules", "remotes", "assets", "receipts"];
   let name = names.includes(page) ? page : "overview";
   if (page === "tokens") {
     // The old standalone token page is gone; keep old bookmarks working by
@@ -5494,7 +5430,7 @@ function route(onAnalysis) {
     name = "overview";
     if ((location.hash || "") === "#/accounts") location.hash = "#/overview";
   }
-  if (["slots", "libraries", "root"].includes(name) && !canAccessAdminPages()) {
+  if (["libraries", "root"].includes(name) && !canAccessAdminPages()) {
     name = "overview";
     location.hash = "#/overview";
   }
@@ -5516,10 +5452,6 @@ function route(onAnalysis) {
   if (name === "modules") loadModules().catch((error) => {
     $("#modules-status").hidden = false;
     $("#modules-status").textContent = `${b80ErrorBrief(error)}`;
-  });
-  if (name === "slots") loadSlotsPage().catch((error) => {
-    $("#slot-status").hidden = false;
-    $("#slot-status").textContent = `${b80ErrorBrief(error)}`;
   });
   if (name === "libraries") {
     loadLibrariesPage().catch((error) => {
@@ -5874,37 +5806,15 @@ function bind() {
     });
   });
   $("#root-audit").addEventListener("click", loadRootAudit);
-  $("#refresh-slots").addEventListener("click", () => {
-    loadSlotsPage().catch((error) => {
-      $("#slot-status").hidden = false;
-      $("#slot-status").textContent = `${b80ErrorBrief(error)}`;
-    });
-  });
-  $("#slot-browse").addEventListener("click", () => browsePackage("slot"));
-  $("#slot-picker").addEventListener("change", () => {
-    const picker = $("#slot-picker");
-    const file = picker.files && picker.files[0];
-    picker.value = "";
-    handlePickedPackage("slot", file);
-  });
-  $("#slot-install").addEventListener("click", () => installExternalPackage("slot"));
-  $("#slot-file").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") installExternalPackage("slot");
-  });
   if (window.chrome && window.chrome.webview && typeof window.chrome.webview.addEventListener === "function") {
     window.chrome.webview.addEventListener("message", (event) => {
       let data = event.data;
       if (typeof data === "string") {
         try { data = JSON.parse(data); } catch (_) { return; }
       }
-      if (data && data.action === "picked-package") applyPickedPackage(data.kind, data.path);
+      if (data?.action === "picked-package" && data.kind === "library") applyPickedPackage(data.kind, data.path);
     });
   }
-  $("#slot-rows").addEventListener("click", (event) => {
-    const button = event.target && event.target.closest && event.target.closest("button[data-uninstall]");
-    if (!button) return;
-    uninstallSlot(button.getAttribute("data-uninstall"), button.getAttribute("data-version"), button.getAttribute("data-target") || "local");
-  });
   $("#refresh-plans").addEventListener("click", () => {
     loadPlans().catch((error) => {
       $("#plan-status").hidden = false;
@@ -7584,7 +7494,7 @@ const b80ReceiptFamilyZh = {
   "account.reset": "重置账户", "account.unlock": "解锁账户",
   "library-installer.install": "安装算子库", "library-installer.uninstall": "卸载算子库",
   "library-installer.deploy-assets": "部署算子库资产", "library-build.build": "构建算子库",
-  "slot-installer.install": "安装槽位", "slot-installer.uninstall": "卸载槽位",
+
   "mcp-token.issue": "签发 MCP 令牌", "mcp-token.revoke": "撤销 MCP 令牌"
 };
 
@@ -7603,7 +7513,7 @@ const b80ReceiptFamilyEn = {
   "account.reset": "Reset account", "account.unlock": "Unlock account",
   "library-installer.install": "Install operator library", "library-installer.uninstall": "Uninstall operator library",
   "library-installer.deploy-assets": "Deploy operator-library assets", "library-build.build": "Build operator library",
-  "slot-installer.install": "Install slot", "slot-installer.uninstall": "Uninstall slot",
+
   "mcp-token.issue": "Issue MCP token", "mcp-token.revoke": "Revoke MCP token"
 };
 
@@ -7783,8 +7693,8 @@ function b80CommandLabel(name, fallback) {
       "library-installer.list": "List operator libraries", "library-installer.search": "Search operator libraries",
       "library-installer.deploy-assets": "Deploy operator-library assets", "library-installer.fetch-assets": "Fetch operator-library assets",
       "library-installer.fetch-status": "View operator-library download progress", "library-installer.verify-assets": "Verify operator-library assets",
-      "library-build.build": "Build operator library", "slot-installer.install": "Install slot",
-      "slot-installer.uninstall": "Uninstall slot", "slot-installer.list": "List slots", "slot-build.build": "Build slot",
+      "library-build.build": "Build operator library",
+
       "remote.add": "Add remote", "remote.connect": "Connect remote", "remote.check": "Check connection", "remote.list": "List remotes",
       "remote.login": "Sign in to remote", "remote.remove": "Remove remote", "remote.run": "Run on remote", "remote.use": "Select remote"
     };
@@ -7814,8 +7724,8 @@ function b80CommandLabel(name, fallback) {
     "library-installer.deploy-assets": "部署算子库资产", "library-installer.fetch-assets": "下载算子库资产",
     "library-installer.fetch-status": "查看算子库下载进度", "library-installer.verify-assets": "校验算子库资产",
     "library-build.build": "构建算子库",
-    "slot-installer.install": "安装槽位", "slot-installer.uninstall": "卸载槽位",
-    "slot-installer.list": "查看槽位", "slot-build.build": "构建槽位",
+
+
     "remote.add": "添加远端", "remote.connect": "连接远端", "remote.check": "检查连接", "remote.list": "查看远端",
     "remote.login": "远端登录", "remote.remove": "移除远端", "remote.run": "在远端运行", "remote.use": "选用远端"
   };
@@ -7980,7 +7890,6 @@ function paintStatus(outcome) {
     }
     const cards = [
       ["accounts", "账户", "可在本根登录的账户", "Accounts", "Accounts that can sign in to this root"],
-      ["slots", "槽位", "已安装的执行槽位", "Slots", "Installed execution slots"],
       ["libraries", "算子库", "已安装的算子库", "Operator libraries", "Installed operator libraries"],
       ["receipts", "回执", "已签存的操作凭据", "Receipts", "Signed operation receipts"],
       ["runs", "运行记录", "已登记的执行记录", "Runs", "Recorded executions"]
@@ -8322,7 +8231,7 @@ function b80BindEvents() {
 b80BindEvents();
 
 /* build80 — visible operator-facing copy.  Keep identifiers in <code>, never in sentences. */
-Object.assign(I18N_ZH, {"1. Extract from this root's operator libraries and deploy here": "1. 从本根已安装的算子库提取资产计划", "Only operator libraries installed in this root are listed. Extracting saves the plan and deploys it to this root immediately.": "这里只列出本根已安装的算子库。任何已登录账户都可以提取并保存资产计划；提取不会自动部署。", "Operator library": "算子库", "Extract and deploy to this root": "从算子库提取资产计划", "2. Extract from this root's capsules and deploy here": "2. 从本根的胶囊提取资产计划", "Capsule": "胶囊", "3. Saved asset plans by root": "3. 按根查看已保存的资产计划", "Plan": "计划", "No saved plan": "没有已保存的计划", "No capsule available": "没有可用的胶囊", "No graph": "没有可用的图", "No library": "没有可用的算子库", "Load / edit": "载入 / 编辑", "Delete plan": "删除计划", "Fetched files and resource status": "已获取文件与资源状态", "No operator library installed.": "尚未安装算子库。", "No saved graphs yet.": "还没有保存的图。", "No capsules installed yet.": "还没有胶囊。", "No active tokens yet.": "还没有有效的令牌。", "No MCP tokens yet.": "还没有 MCP 令牌。", "No matching operators.": "没有匹配的算子。", "Select an operator to inspect its inputs, outputs and parameters.": "选择一个算子查看其输入、输出与参数。", "No audit records yet.": "还没有审计记录。", "No pending module actions.": "没有待处理的模块操作。", "No modules discovered.": "未发现模块。", "No remote profiles.": "还没有远端配置。", "No runnable slots installed.": "还没有可运行的槽位。", "No installed operator libraries.": "还没有已安装的算子库。", "No installed slots.": "还没有已安装的槽位。", "No saved graph.": "没有已保存的图。", "No revision available.": "没有可用的修订。", "No tasks yet.": "还没有任务。", "No receipts yet.": "还没有回执。", "No records.": "没有记录。", "Refresh": "刷新", "Refresh status": "刷新状态", "Refresh catalog": "刷新目录", "Refresh records": "刷新记录", "Refresh plans": "刷新计划", "Refresh tokens": "刷新令牌", "Refresh libraries": "刷新算子库", "Refresh slots": "刷新槽位", "Refresh remotes": "刷新远端", "Refresh capsules": "刷新胶囊", "Refresh accounts": "刷新账户", "Graph": "图", "None": "无", "Uninstall": "卸载", "Install": "安装", "Loading…": "加载中…", "Loading...": "加载中…", "Save plan": "保存计划", "Search": "搜索", "Search…": "搜索…", "Actions": "操作", "Arguments": "参数", "Parameters": "参数", "Inputs": "输入", "Outputs": "输出", "Details": "详情", "Description": "说明", "Name": "名称", "Version": "版本", "Protocol": "协议", "State": "状态", "Status": "状态", "Type": "类型", "Owner": "账户", "Account": "账户", "Role": "角色", "Created": "创建时间", "Updated": "更新时间", "Expires": "到期时间", "Operations": "操作", "Resource": "资源", "Resources": "资源", "Dependencies": "依赖", "Source": "来源", "Target": "目标", "Path": "路径", "Link": "链接", "Download": "下载", "Edit": "编辑", "Save": "保存", "Close": "关闭", "Cancel": "取消", "Submit": "提交", "Confirm": "确认", "Delete": "删除", "Revoke": "撤销", "Enabled": "已启用", "Disabled": "已禁用", "Active": "有效", "Revoked": "已撤销", "Expired": "已过期", "Permanent": "永久有效", "Unknown": "未知", "Admin": "管理员", "Administrator": "管理员", "Agent": "操作员", "Owner admin": "根所有者（管理员）", "Member": "普通账户", "Graphs": "图", "Assets": "资产", "Receipts": "回执", "Remotes": "远端", "Slots": "槽位", "Libraries": "算子库", "Operators": "算子", "Modules": "模块", "Commands": "命令", "Root": "根", "Overview": "总览", "Canvas": "画布", "Capsules": "胶囊", "MCP tokens": "MCP 令牌", "MCP Token": "MCP 令牌", "Personal data": "个人资料", "Preferences": "偏好设置", "Theme": "主题", "Language": "语言", "Light": "浅色", "Dark": "深色", "System": "跟随系统", "Sign out": "退出登录", "Profile": "我的", "GRAPH": "图", "CAPSULE": "胶囊", "SLOT-INSTALLER": "槽位安装器", "LIBRARY-INSTALLER": "算子库安装器", "READER": "读取器", "ui": "界面", "installer": "安装器"});
+Object.assign(I18N_ZH, {"1. Extract from this root's operator libraries and deploy here": "1. 从本根已安装的算子库提取资产计划", "Only operator libraries installed in this root are listed. Extracting saves the plan and deploys it to this root immediately.": "这里只列出本根已安装的算子库。任何已登录账户都可以提取并保存资产计划；提取不会自动部署。", "Operator library": "算子库", "Extract and deploy to this root": "从算子库提取资产计划", "2. Extract from this root's capsules and deploy here": "2. 从本根的胶囊提取资产计划", "Capsule": "胶囊", "3. Saved asset plans by root": "3. 按根查看已保存的资产计划", "Plan": "计划", "No saved plan": "没有已保存的计划", "No capsule available": "没有可用的胶囊", "No graph": "没有可用的图", "No library": "没有可用的算子库", "Load / edit": "载入 / 编辑", "Delete plan": "删除计划", "Fetched files and resource status": "已获取文件与资源状态", "No operator library installed.": "尚未安装算子库。", "No saved graphs yet.": "还没有保存的图。", "No capsules installed yet.": "还没有胶囊。", "No active tokens yet.": "还没有有效的令牌。", "No MCP tokens yet.": "还没有 MCP 令牌。", "No matching operators.": "没有匹配的算子。", "Select an operator to inspect its inputs, outputs and parameters.": "选择一个算子查看其输入、输出与参数。", "No audit records yet.": "还没有审计记录。", "No pending module actions.": "没有待处理的模块操作。", "No modules discovered.": "未发现模块。", "No remote profiles.": "还没有远端配置。", "No installed operator libraries.": "还没有已安装的算子库。", "No saved graph.": "没有已保存的图。", "No revision available.": "没有可用的修订。", "No tasks yet.": "还没有任务。", "No receipts yet.": "还没有回执。", "No records.": "没有记录。", "Refresh": "刷新", "Refresh status": "刷新状态", "Refresh catalog": "刷新目录", "Refresh records": "刷新记录", "Refresh plans": "刷新计划", "Refresh tokens": "刷新令牌", "Refresh libraries": "刷新算子库", "Refresh remotes": "刷新远端", "Refresh capsules": "刷新胶囊", "Refresh accounts": "刷新账户", "Graph": "图", "None": "无", "Uninstall": "卸载", "Install": "安装", "Loading…": "加载中…", "Loading...": "加载中…", "Save plan": "保存计划", "Search": "搜索", "Search…": "搜索…", "Actions": "操作", "Arguments": "参数", "Parameters": "参数", "Inputs": "输入", "Outputs": "输出", "Details": "详情", "Description": "说明", "Name": "名称", "Version": "版本", "Protocol": "协议", "State": "状态", "Status": "状态", "Type": "类型", "Owner": "账户", "Account": "账户", "Role": "角色", "Created": "创建时间", "Updated": "更新时间", "Expires": "到期时间", "Operations": "操作", "Resource": "资源", "Resources": "资源", "Dependencies": "依赖", "Source": "来源", "Target": "目标", "Path": "路径", "Link": "链接", "Download": "下载", "Edit": "编辑", "Save": "保存", "Close": "关闭", "Cancel": "取消", "Submit": "提交", "Confirm": "确认", "Delete": "删除", "Revoke": "撤销", "Enabled": "已启用", "Disabled": "已禁用", "Active": "有效", "Revoked": "已撤销", "Expired": "已过期", "Permanent": "永久有效", "Unknown": "未知", "Admin": "管理员", "Administrator": "管理员", "Agent": "操作员", "Owner admin": "根所有者（管理员）", "Member": "普通账户", "Graphs": "图", "Assets": "资产", "Receipts": "回执", "Remotes": "远端", "Libraries": "算子库", "Operators": "算子", "Modules": "模块", "Commands": "命令", "Root": "根", "Overview": "总览", "Canvas": "画布", "Capsules": "胶囊", "MCP tokens": "MCP 令牌", "MCP Token": "MCP 令牌", "Personal data": "个人资料", "Preferences": "偏好设置", "Theme": "主题", "Language": "语言", "Light": "浅色", "Dark": "深色", "System": "跟随系统", "Sign out": "退出登录", "Profile": "我的", "GRAPH": "图", "CAPSULE": "胶囊", "LIBRARY-INSTALLER": "算子库安装器", "READER": "读取器", "ui": "界面", "installer": "安装器"});
 Object.assign(COMMAND_VERB_ZH, {
   login: "登录", logout: "退出登录", profile: "查看个人资料",
   audit: "查看审计", gc: "回收空间", mode: "查看运行模式",
@@ -8406,7 +8315,7 @@ Object.assign(I18N_ZH, {"Saved graphs visible to this account on this root": "�
 })();
 Object.assign(I18N_ZH, {"Manage accounts": "账户管理", "Current identity": "当前身份", "Manage your account, preferences, and MCP access in one place.": "在一个页面管理个人资料、偏好设置和 MCP 访问。", "Saved in this browser only.": "仅保存在此浏览器中。", "Issue a scoped token for an MCP client. Choose permanent access only when the client should keep working without re-issuing a key.": "为 MCP 客户端签发限定范围的令牌。仅在客户端需要长期免重签时选择永久有效。", "Expiry": "有效期", "7 days": "7 天", "30 days": "30 天", "90 days": "90 天", "1 year": "1 年", "Permanent (never)": "永久有效（永不过期）", "MCP service": "MCP 服务", "Use for MCP": "设为 MCP 服务令牌", "Select an active token in the list with": "在列表中选择有效令牌并点击", ". The built-in MCP endpoint then accepts that token (Bearer).": "。内置 MCP 端点随后接受该令牌（Bearer 认证）。", "Endpoint:": "端点：", "Disable MCP service": "停用 MCP 服务", "0 nodes": "0 个节点", "0 edges": "0 条连接"});
 /* build91 local-only Studio — Chinese labels for the rewritten English-source copy. */
-Object.assign(I18N_ZH, {"Install a slot package (.opslot) from a file path, or uninstall an installed version. Slots are managed on this root only.": "从文件路径安装槽位包（.opslot），或卸载已安装的版本。槽位只在本根管理。", "Install an operator library package (.whl) from a file path, or uninstall an installed version. Operator libraries are managed on this root only.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。算子库只在本根管理。", "Pick a visible graph": "选择可见的图", "Build capsule on this root": "在本根构建胶囊", "Build a capsule on this root from a saved graph visible to your account. Operators declare their own slots; this root must have the operator library and a slot that supports it.": "在本根从当前账户可见的已保存图构建胶囊。算子声明自己需要的槽位；本根必须具备相应算子库和支持该槽位的槽位。", "Local capsules": "本根胶囊", "Run a capsule using the execution root and compute node you choose. The capsule is read from this root; the execution target is used only to run it.": "从本根读取胶囊，并运行在所选执行根与计算节点上；执行目标仅用于运行。", "Add and connect to another Operon root over a remote profile.": "通过远端配置添加并连接另一个 Operon 根。", "Add remote profile": "添加远端配置", "Add remote": "添加远端", "Remote root": "远端根路径", "Owner / executor": "所有者 / 执行端", "Owner / Executor": "所有者 / 执行端", "Steps": "步骤"});
+Object.assign(I18N_ZH, {"Install an operator library package (.whl) from a file path, or uninstall an installed version. Operator libraries are managed on this root only.": "从文件路径安装算子库包（.whl），或卸载已安装的版本。算子库只在本根管理。", "Pick a visible graph": "选择可见的图", "Build capsule on this root": "在本根构建胶囊", "Local capsules": "本根胶囊", "Run a capsule using the execution root and compute node you choose. The capsule is read from this root; the execution target is used only to run it.": "从本根读取胶囊，并运行在所选执行根与计算节点上；执行目标仅用于运行。", "Add and connect to another Operon root over a remote profile.": "通过远端配置添加并连接另一个 Operon 根。", "Add remote profile": "添加远端配置", "Add remote": "添加远端", "Remote root": "远端根路径", "Owner / executor": "所有者 / 执行端", "Owner / Executor": "所有者 / 执行端", "Steps": "步骤"});
 /* build80 v3 — reuse existing English keys for service-provided labels. Curated
  * entries in I18N_EN win; filling only gaps keeps technical names stable. */
 for (const [en, zh] of Object.entries(I18N_ZH)) {

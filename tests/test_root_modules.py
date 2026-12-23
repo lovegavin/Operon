@@ -10,9 +10,7 @@ from operon.capsules import build as capsule_build
 
 
 REQUIRED = (
-    "slot-installer",
     "library-installer",
-    "slot-build",
     "library-build",
     "asset",
     "graph",
@@ -74,8 +72,10 @@ def test_catalog_advertises_the_required_modules():
         assert entry["version"] == "1"
         assert entry["kinds"]
         assert entry["description"]
-    assert {"slot-build", "library-build"} <= set(entries)
-    assert {"slot-pack", "slot-run"}.isdisjoint(entries)
+    assert set(REQUIRED) == set(entries)
+    retired = {"slot-build", "slot-installer", "slot-pack", "slot-run"}
+    assert retired.isdisjoint(row["name"] for row in root_modules._MODULE_FALLBACK)
+    assert retired.isdisjoint(module for module, _ in root_modules._HANDLERS)
 
 
 def test_unknown_module_is_a_failed_receipt(tmp_path):
@@ -93,33 +93,21 @@ def test_unknown_kind_is_a_failed_receipt(tmp_path):
 
 
 def test_unimplemented_modules_refuse_every_plan(tmp_path):
-    result = root_modules.handle({"module": "slot-run", "kind": "start"}, context(tmp_path))
+    result = root_modules.handle({"module": "library-build", "kind": "build"}, context(tmp_path))
     assert result["status"] == "failed"
     assert result["code"] == "not_implemented"
-    assert "slot-run" in result["message"]
+    assert "library-build" in result["message"]
 
 
 def test_env_status_reports_the_fixed_root(tmp_path):
     ctx = context(tmp_path)
-    payload = tmp_path / "payload"
-    (payload / "bin").mkdir(parents=True)
-    (payload / "bin" / "operon.cmd").write_text("@echo off\n", encoding="utf-8")
-    installed = root_modules.handle(
-        {
-            "module": "slot-installer",
-            "kind": "install",
-            "version": "6.0.0",
-            "install_uuid": "env-1",
-            "payload": str(payload),
-        },
-        ctx,
-    )
-    assert installed["status"] == "succeeded", installed
+    registry = {"trees": {"old": {"version": "6.0.0", "path": str(tmp_path / "old")}}}
+    (tmp_path / "trees.json").write_text(json.dumps(registry), encoding="utf-8")
     result = root_modules.handle({"module": "env", "kind": "status"}, ctx)
     assert result["status"] == "succeeded"
     assert result["platform"]
     assert result["root"] == str(tmp_path)
-    assert "6.0.0" in result["slot_versions"]
+    assert "slot_versions" not in result
     assert result["tree_count"] == 1
 
 
@@ -133,7 +121,7 @@ def test_retired_slot_pack_module_is_not_dispatched(tmp_path):
         ctx,
     )
     assert result["status"] == "failed"
-    assert result["code"] == "unknown_plan"
+    assert result["code"] == "slot_retired"
     assert not (tmp_path / "data" / "payloads").exists()
 
 
@@ -236,66 +224,17 @@ def test_capsule_build_freezes_a_stored_graph(tmp_path, monkeypatch):
     assert blocked["code"] == "slot_not_installed"
 
 
-def test_slot_installer_installs_and_forgets_a_payload_directory(tmp_path):
-    ctx = context(tmp_path)
-    payload = tmp_path / "payload"
-    (payload / "bin").mkdir(parents=True)
-    (payload / "bin" / "operon.cmd").write_text("@echo off\n", encoding="utf-8")
-    installed = root_modules.handle(
-        {
-            "module": "slot-installer",
-            "kind": "install",
-            "version": "6.0.0",
-            "install_uuid": "install-1",
-            "payload": str(payload),
-        },
-        ctx,
-    )
-    assert installed["status"] == "succeeded", installed
-    assert installed["tree_fp"].startswith("tf-")
-    assert Path(installed["path"]).is_dir()
-
-    forgotten = root_modules.handle(
-        {"module": "slot-installer", "kind": "uninstall", "tree_fp": installed["tree_fp"]},
-        ctx,
-    )
-    assert forgotten["status"] == "succeeded"
-    assert not Path(installed["path"]).exists()
-
-
-def test_slot_versions_are_kept_until_explicitly_deleted(tmp_path):
-    ctx = context(tmp_path)
-    installed = {}
-    for version, uuid in (("6.0.0", "keep-1"), ("6.0.1", "keep-2")):
-        payload = tmp_path / ("payload-" + version)
-        (payload / "bin").mkdir(parents=True)
-        (payload / "bin" / "operon.cmd").write_text("@echo off\n", encoding="utf-8")
-        result = root_modules.handle(
-            {
-                "module": "slot-installer",
-                "kind": "install",
-                "version": version,
-                "install_uuid": uuid,
-                "payload": str(payload),
-            },
-            ctx,
-        )
-        assert result["status"] == "succeeded", result
-        installed[version] = Path(result["path"])
-
-    # Installing a newer version never garbage-collects the old one.
-    assert all(path.is_dir() for path in installed.values())
-    status = root_modules.handle({"module": "env", "kind": "status"}, ctx)
-    assert sorted(status["slot_versions"]) == ["6.0.0", "6.0.1"]
-    assert status["tree_count"] == 2
-
-    # Only an explicit uninstall removes a version.
-    removed = root_modules.handle(
-        {"module": "slot-installer", "kind": "uninstall", "version": "6.0.0"}, ctx
-    )
-    assert removed["status"] == "succeeded", removed
-    assert not installed["6.0.0"].exists()
-    assert installed["6.0.1"].is_dir()
+def test_direct_install_uninstall_and_pack_leave_files_untouched(tmp_path):
+    source = tmp_path / "tree"
+    source.mkdir()
+    entry = source / "entry"
+    entry.write_bytes(b"example")
+    for module, kind in (("slot-installer", "install"), ("slot-installer", "uninstall"), ("slot-build", "build")):
+        plan = {"module": module, "kind": kind, "version": "6.0.0", "payload": str(source)}
+        result = root_modules.handle(plan, context(tmp_path))
+        assert result["status"] == "failed" and result["code"] == "slot_retired"
+        assert entry.read_bytes() == b"example"
+        assert list(tmp_path.iterdir()) == [source]
 
 
 def test_library_installer_refuses_a_missing_wheel(tmp_path):

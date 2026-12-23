@@ -51,7 +51,7 @@ def test_ticket_protected_account_actions_use_the_shared_ticket_challenge() -> N
 def test_with_ticket_retries_same_command_and_args_once_with_fresh_ticket() -> None:
     js = APP.read_text(encoding="utf-8")
     with_ticket = _between(js, "async function withTicket(", "async function commandWithTicket(")
-    request = _between(js, "async function requestTicket(", "async function loadSlotsPage(")
+    request = _between(js, "async function requestTicket(", "async function loadLibrariesPage(")
 
     assert "let outcome = await run(command, args);" in with_ticket
     assert 'outcome.error.code === "ticket_required"' in with_ticket
@@ -77,7 +77,7 @@ def test_generic_command_form_uses_ticket_challenge_instead_of_direct_post() -> 
 
 def test_request_ticket_posts_password_only_in_the_elevated_request_body() -> None:
     js = APP.read_text(encoding="utf-8")
-    request = _between(js, "async function requestTicket(", "async function loadSlotsPage(")
+    request = _between(js, "async function requestTicket(", "async function loadLibrariesPage(")
 
     assert "const password = await askCredential(detail ||" in request
     assert "if (!password) return null;" in request

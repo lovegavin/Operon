@@ -29,7 +29,6 @@ GRAPH = {
     "graph_id": "g1",
     "nodes": [],
     "edges": [],
-    "slot_version": "1.0",
     "asset_plan": {},
 }
 
@@ -196,7 +195,9 @@ def test_admin_only_vocabulary_is_consistent():
     assert cli_capability("root", "audit") is None
     assert plan_capability("root-upgrade") == "root.upgrade"
     assert cli_capability("root", "update") == "root.upgrade"
-    assert plan_capability(None, "slot-installer", "install") == "slot.install"
+    assert plan_capability(None, "library-installer", "install") == "library.install"
+    assert not any(action.startswith("slot.") for action in ADMIN_ONLY)
+    assert plan_capability(None, "slot-installer", "install") is None
     assert plan_capability("graph", "graph", "save") is None
     assert action_capability("library.install") == "library.install"
     assert action_capability("library.list") is None

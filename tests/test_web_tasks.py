@@ -447,17 +447,22 @@ def test_agent_cannot_invoke_removed_remote_management_but_local_capsule_build_w
     assert denied.json()["error"]["code"] == "permission_denied"
 
 
-def test_agent_stages_packages_only_with_a_remote_admin_login(tmp_path, monkeypatch):
+def test_remote_admin_login_does_not_permit_local_package_staging(tmp_path, monkeypatch):
     _fake_remote(monkeypatch, admin=False)
     client, _ = _client_and_accounts(tmp_path)
     viewer = _headers(client, "viewer", "viewer-pass-1")
     refused = client.post(
-        "/api/packages/stage?name=ref.opslot", headers=viewer, content=b"slot-bytes"
+        "/api/packages/stage?name=ref.whl", headers=viewer, content=b"test-wheel"
     )
     assert refused.status_code == 403
     _fake_remote(monkeypatch, admin=True)
+    refused = client.post(
+        "/api/packages/stage?name=ref.whl", headers=viewer, content=b"test-wheel"
+    )
+    assert refused.status_code == 403
+    owner = _headers(client, "owner", "owner-pass-1")
     allowed = client.post(
-        "/api/packages/stage?name=ref.opslot", headers=viewer, content=b"slot-bytes"
+        "/api/packages/stage?name=ref.whl", headers=owner, content=b"test-wheel"
     )
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["bytes"] == 10

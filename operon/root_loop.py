@@ -29,7 +29,7 @@ from typing import Any, Callable, Mapping
 from .accounts import Accounts, AccountsError
 from .mailbox import Mailbox, MailboxError
 from .paths import data_dir, secrets_dir
-from .authorization import AuthorizationError, plan_capability, require_admin
+from .authorization import AuthorizationError, plan_capability, require_admin, retired_slot_request
 from .root_modules import SUCCEEDED, failure, handle
 
 #: Seconds to sleep when a full scan found no envelope.
@@ -155,6 +155,12 @@ class RootLoop:
                     module, kind, "account_inactive",
                     "account " + account_id + " is " + (status or "not active"),
                 ),
+                account_id,
+                record,
+            )
+        if retired_slot_request(module, envelope.get("plan_type"), envelope.get("payload")):
+            return (
+                failure(module, kind, "slot_retired", "Slot operations are not supported on this root."),
                 account_id,
                 record,
             )

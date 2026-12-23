@@ -4,7 +4,7 @@
 commands: local accounts, module catalog discovery, mailbox submission,
 receipts, root status/mode/audit, remote profiles and help.
 
-Business operators, slots and libraries are always reached through the
+Business operators and libraries are always reached through the
 mailbox.  This module never imports or executes them directly.
 """
 
@@ -227,9 +227,6 @@ def _json_text(value):
 
 
 _KIND_ALIASES = {
-    ("slot-installer", "install"): "slot-install",
-    ("slot-installer", "uninstall"): "slot-uninstall",
-    ("slot-build", "build"): "slot-build",
     ("library-installer", "install"): "library-install",
     ("library-installer", "uninstall"): "library-uninstall",
     ("graph", "save"): "graph",
@@ -553,10 +550,6 @@ COMMAND_TREE = """Operon root commands:
   host serve [--host HOST] [--port PORT] [--tls-cert FILE --tls-key FILE] [--public-url HTTPS_ORIGIN]
              [--mcp-token TOKEN] [--releases DIR] [--open]
   host service install|uninstall|start|stop
-  slot-build build --source DIR [--out FILE]
-  slot-installer install --file FILE [--replace]
-  slot-installer uninstall NAME VERSION
-  slot-installer list
   library-build build --source DIR [--out FILE]
   library-installer install --file FILE [--replace]
   library-installer deploy-assets [--library L] [--version V] [--plan F] [--max-bytes N] [--budget-bytes N] [--dry-run]
@@ -973,36 +966,6 @@ def _build_parser(stdout=None, stderr=None):
     )
     host_service.add_argument("action", choices=("install", "uninstall", "start", "stop"))
 
-    slot_build = subparsers.add_parser("slot-build", help="build a slot package")
-    slot_build_sub = slot_build.add_subparsers(
-        dest="slot_build_command", metavar="<action>"
-    )
-    slot_build_sub.required = True
-    slot_build_build = slot_build_sub.add_parser(
-        "build", help="build a deterministic .opslot package"
-    )
-    slot_build_build.add_argument("--source", required=True)
-    slot_build_build.add_argument("--out")
-
-    slot_installer = subparsers.add_parser(
-        "slot-installer", help="install and inspect slot packages"
-    )
-    slot_installer_sub = slot_installer.add_subparsers(
-        dest="slot_installer_command", metavar="<action>"
-    )
-    slot_installer_sub.required = True
-    slot_installer_install = slot_installer_sub.add_parser(
-        "install", help="install a slot package (admin ticket)"
-    )
-    slot_installer_install.add_argument("--file", required=True)
-    slot_installer_install.add_argument("--replace", action="store_true")
-    slot_installer_uninstall = slot_installer_sub.add_parser(
-        "uninstall", help="remove one installed slot version (admin ticket)"
-    )
-    slot_installer_uninstall.add_argument("name")
-    slot_installer_uninstall.add_argument("version")
-    slot_installer_sub.add_parser("list", help="list installed slots")
-
     library_build = subparsers.add_parser(
         "library-build", help="build a deterministic library wheel"
     )
@@ -1233,10 +1196,6 @@ _HANDLERS = {
     ("host", "status"): "cmd_host_status",
     ("host", "run"): "cmd_host_run",
     ("host", "service"): "cmd_host_service",
-    ("slot-build", "build"): "cmd_slot_build_build",
-    ("slot-installer", "install"): "cmd_slot_installer_install",
-    ("slot-installer", "uninstall"): "cmd_slot_installer_uninstall",
-    ("slot-installer", "list"): "cmd_slot_installer_list",
     ("library-build", "build"): "cmd_library_build_build",
     ("library-installer", "install"): "cmd_library_installer_install",
     ("library-installer", "deploy-assets"): "cmd_library_installer_deploy_assets",
@@ -3003,79 +2962,7 @@ class RootApp:
         )
         return EXIT_OK
 
-    # -- remote profiles ---------------------------------------------
-    def cmd_slot_build_build(self, args):
-        from .slots import SlotError, build_slot_package
-
-        out = Path(args.out) if args.out else None
-        if out is not None and not out.suffix and not (out.exists() and out.is_file()):
-            out.mkdir(parents=True, exist_ok=True)
-        try:
-            package = build_slot_package(Path(args.source), out=out)
-        except SlotError as error:
-            raise CLIError(error.code, str(error), EXIT_TARGET) from error
-        except OSError as error:
-            raise CLIError("slot_io_error", str(error), EXIT_TARGET) from error
-        self.emit({"action": "slot_build", "package": str(package)})
-        return EXIT_OK
-
-    def cmd_slot_installer_install(self, args):
-        from .slots import SlotError, install_slot
-
-        try:
-            result = install_slot(
-                Path(self.data), Path(args.file), replace=bool(args.replace)
-            )
-        except SlotError as error:
-            raise CLIError(error.code, str(error), EXIT_TARGET) from error
-        except OSError as error:
-            raise CLIError("slot_io_error", str(error), EXIT_TARGET) from error
-        payload = {"action": "slot_install"}
-        payload.update({key: result[key] for key in result})
-        text = "slot installed: %s %s" % (result.get("name"), result.get("version"))
-        self.emit(payload, text)
-        return EXIT_OK
-
-    def cmd_slot_installer_uninstall(self, args):
-        from .slots import SlotError, uninstall_slot
-
-        try:
-            uninstall_slot(Path(self.data), args.name, args.version)
-        except SlotError as error:
-            raise CLIError(error.code, str(error), EXIT_TARGET) from error
-        except OSError as error:
-            raise CLIError("slot_io_error", str(error), EXIT_TARGET) from error
-        self.emit(
-            {"action": "slot_uninstall", "name": args.name, "version": args.version},
-            "slot uninstalled: %s %s" % (args.name, args.version),
-        )
-        return EXIT_OK
-
-    def cmd_slot_installer_list(self, args):
-        from .slots import SlotError, list_slots
-
-        try:
-            rows = list_slots(Path(self.data))
-        except SlotError as error:
-            raise CLIError(error.code, str(error), EXIT_TARGET) from error
-        except OSError as error:
-            raise CLIError("slot_io_error", str(error), EXIT_TARGET) from error
-        table = _table(
-            ["NAME", "VERSION", "PROTOCOL", "SDK", "DIGEST"],
-            [
-                [
-                    str(item.get("name") or ""),
-                    str(item.get("version") or ""),
-                    str(item.get("protocol") or ""),
-                    str(item.get("sdk") or ""),
-                    str(item.get("digest") or "")[:16],
-                ]
-                for item in rows
-            ],
-        )
-        self.emit({"action": "slot_list", "slots": rows}, table)
-        return EXIT_OK
-
+    # -- operator libraries ------------------------------------------
     def cmd_library_build_build(self, args):
         from .libraries import LibraryError, build_library_wheel
 
@@ -3504,54 +3391,6 @@ class RootApp:
 
 
 
-    def cmd_remote_inventory(self, args):
-        name = _remote_name(args)
-        try:
-            result = self.remote_adapter.execute_named(
-                name, "root.inventory", {}, timeout=120
-            )
-        except RemoteError as error:
-            raise _map_remote_error(error)
-        payload = {"action": "remote_inventory", "remote": name}
-        payload.update(result)
-        self.emit(
-            payload,
-            "remote '%s': %d libraries, %d slots, %d capsules"
-            % (
-                name,
-                len(result.get("libraries") or []),
-                len(result.get("slots") or []),
-                len(result.get("capsules") or []),
-            ),
-        )
-        return EXIT_OK
-
-    def cmd_remote_install(self, args):
-        name = _remote_name(args)
-        source = Path(args.file_path).expanduser()
-        try:
-            content = source.read_bytes()
-        except OSError as error:
-            raise CLIError("file_unreadable", str(error), EXIT_USAGE) from None
-        method = "library.install" if args.kind == "library" else "slot.install"
-        params = {
-            "filename": source.name,
-            "content_base64": base64.b64encode(content).decode("ascii"),
-            "replace": bool(args.replace),
-        }
-        try:
-            result = self.remote_adapter.execute_named(name, method, params, timeout=600)
-        except RemoteError as error:
-            raise _map_remote_error(error)
-        payload = {"action": "remote_package_install", "remote": name, "kind": args.kind}
-        payload.update(result)
-        self.emit(
-            payload,
-            "remote '%s': installed %s %s"
-            % (name, result.get("name") or "", result.get("version") or ""),
-        )
-        return EXIT_OK
-
     def _local_delegation_identity(self):
         account = self.session_username() or "owner"
         try:
@@ -3734,26 +3573,6 @@ class RootApp:
             payload,
             "remote '%s': removed capsule %s"
             % (name, result.get("capsule_id") or args.capsule),
-        )
-        return EXIT_OK
-
-    def cmd_remote_uninstall_slot(self, args):
-        name = _remote_name(args)
-        try:
-            result = self.remote_adapter.execute_named(
-                name,
-                "slot.uninstall",
-                {"slot": args.slot, "version": args.version},
-                timeout=120,
-            )
-        except RemoteError as error:
-            raise _map_remote_error(error)
-        payload = {"action": "remote_slot_uninstall", "remote": name, "kind": "slot"}
-        payload.update(result)
-        self.emit(
-            payload,
-            "remote '%s': uninstalled slot %s %s"
-            % (name, result.get("name") or args.slot, result.get("version") or args.version),
         )
         return EXIT_OK
 
@@ -4528,71 +4347,6 @@ class RootApp:
             raise CLIError("library_install_failed", str(error), EXIT_TARGET) from error
         finally:
             shutil.rmtree(folder, ignore_errors=True)
-
-    def _remote_slot_install(self, params):
-        username, record = self._remote_session_account(params, admin=True)
-        from .slots.manifest import SlotError
-        from .slots.installer import install_slot
-        import shutil
-
-        folder = Path(self.data) / "package-uploads" / ("remote-" + uuid.uuid4().hex)
-        try:
-            blob = params.get("content_base64")
-            if not isinstance(blob, str) or not blob:
-                raise CLIError("invalid_request", "slot.install needs content_base64", EXIT_USAGE)
-            raw = base64.b64decode(blob, validate=True)
-            filename = Path(str(params.get("filename") or "package.opslot")).name or "package.opslot"
-            folder.mkdir(parents=True, exist_ok=True)
-            target = folder / filename
-            target.write_bytes(raw)
-            return install_slot(
-                Path(self.data), target, replace=bool(params.get("replace"))
-            )
-        except SlotError as error:
-            raise CLIError(error.code, str(error), EXIT_TARGET) from error
-        except (ValueError, OSError) as error:
-            raise CLIError("slot_install_failed", str(error), EXIT_TARGET) from error
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
-
-    def _remote_slot_uninstall(self, params):
-        _username, _record = self._remote_session_account(params, admin=True)
-        from .slots.manifest import SlotError
-        from .slots.installer import list_slots, uninstall_slot
-
-        slot = params.get("slot")
-        version = params.get("version")
-        if not isinstance(slot, str) or not slot.strip():
-            raise CLIError(
-                "invalid_request", "slot.uninstall needs a slot name", EXIT_USAGE
-            )
-        if not isinstance(version, str) or not version.strip():
-            raise CLIError(
-                "invalid_request", "slot.uninstall needs a version", EXIT_USAGE
-            )
-        slot = slot.strip()
-        version = version.strip()
-        root = Path(self.data)
-        try:
-            result = uninstall_slot(root, slot, version)
-        except SlotError as error:
-            raise CLIError(error.code, str(error), EXIT_TARGET) from error
-        except OSError as error:
-            raise CLIError("slot_uninstall_failed", str(error), EXIT_TARGET) from error
-        still_present = any(
-            row.get("name") == slot and row.get("version") == version
-            for row in list_slots(root)
-        )
-        if still_present:
-            raise CLIError(
-                "slot_uninstall_unverified",
-                "slot %s %s is still installed after removal" % (slot, version),
-                EXIT_TARGET,
-            )
-        result.update(
-            {"ok": True, "kind": "slot", "deleted": True, "verified_absent": True}
-        )
-        return result
 
     def _remote_library_uninstall(self, params):
         _username, _record = self._remote_session_account(params, admin=True)
@@ -5408,7 +5162,6 @@ _READ_ONLY_COMMANDS = frozenset(
         "root.audit",
         "root.status",
         "run.status",
-        "slot-installer.list",
     }
 )
 _MUTATING_TABLE = {}
@@ -5495,7 +5248,7 @@ def _command_roles(command_id):
 
 #: Command families owned by a module interpreter rather than by the shell.
 #: ``*`` routes every verb of the family to one module; a verb table routes the
-#: verbs that are spread over two modules (slot build vs slot install).
+#: verbs that are spread over two modules (build and install).
 FAMILY_MODULES = {
     "asset": {"*": "asset"},
     "graph": {"*": "graph"},
@@ -5514,7 +5267,7 @@ def _family_module(family, verb):
 
 
 def _run_family(root, token, rest, ticket=None, json_output=False, *, stdout=None, stderr=None):
-    # Run one module-owned family command (``slot install`` and friends).
+    # Run one module-owned family command (e.g. ``asset list``).
     from . import module_cli
 
     app = RootApp(

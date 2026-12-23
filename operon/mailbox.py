@@ -25,6 +25,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .authorization import retired_slot_request
 from .receipts import ReceiptError, ReceiptStore, iso_utc as _receipt_iso_utc
 
 ENVELOPE_VERSION = "envelope/1"
@@ -326,6 +327,8 @@ class Mailbox:
     ):
         module = _check_name(module, "module")
         version = _check_name(version, "version")
+        if retired_slot_request(module, plan_type, payload):
+            raise MailboxError("slot_retired", "Slot operations are not supported on this root.")
         if plan_type not in PLAN_TYPES:
             raise MailboxError("invalid_plan_type", f"unknown plan type: {plan_type!r}")
         if not isinstance(payload, dict):

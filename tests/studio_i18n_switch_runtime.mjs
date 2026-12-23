@@ -718,7 +718,7 @@ assertNoPending();
     schema: "status/1",
     product: { version: "0.0.0", build: 113 },
     host: { state: "running", pid: 4242, since: "2026-12-20T04:34:56Z" },
-    counts: { accounts: 3, slots: 4, libraries: 5, receipts: 6, runs: 7 },
+    counts: { accounts: 3, libraries: 5, receipts: 6, runs: 7 },
     warnings: ["build_unknown"],
   };
   const STATUS_FOLLOWUP = {

@@ -59,15 +59,13 @@ _TICKET_ERRORS = {
 }
 
 #: Module owner -> CLI family.  The root shell spells the family shorter than
-#: the module id (``slot install`` runs ``slot-installer.install``).
+#: the module id (``library install`` runs ``library-installer.install``).
 MODULE_FAMILIES = {
     "asset": "asset",
     "capsule": "capsule",
     "env": "env",
     "graph": "graph",
     "run": "run",
-    "slot-build": "slot",
-    "slot-installer": "slot",
     "library-build": "library",
     "library-installer": "library",
 }
@@ -136,7 +134,7 @@ def tool_name(command_id: str) -> str:
     """Return one stable MCP tool name for a catalog command id.
 
     Dots become double underscores because most MCP clients reject or rewrite
-    dotted tool names: ``slot-installer.install`` -> ``slot_installer__install``.
+    dotted tool names: ``library-installer.install`` -> ``library_installer__install``.
     """
     family, _, verb = command_id.partition(".")
     raw = f"{family}__{verb}".lower()
@@ -626,7 +624,7 @@ def _cli_target(command: CommandSpec) -> tuple[str, str]:
     """Return the CLI ``(family, verb)`` that implements a catalog command.
 
     Module-owned commands are reached through the flat family named after the
-    module (``slot-installer install``), which is also the command prefix.
+    module (``library-installer install``), which is also the command prefix.
     """
 
     family, _, verb = command.id.partition(".")

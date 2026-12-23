@@ -130,7 +130,7 @@ def test_catalog_admin_full_and_agent_role_visibility(env):
     spec = command_catalog.load_catalog()
     expected = {c.id for c in spec.commands if role_allows({"role": "agent", "status": "active"}, c.roles)}
     assert {command["id"] for command in limited.json()["commands"]} == expected
-    assert len(expected) == 66
+    assert len(expected) == 65
     assert {"analysis.submit", "analysis.status", "analysis.jobs", "analysis.cancel"} <= expected
     assert "analysis.assets" in expected and "analysis.link" in ids and "analysis.link" not in expected
     grants = {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
@@ -430,7 +430,7 @@ def test_status_counts_only_valid_installed_libraries(env, tmp_path):
     response = client.get("/api/status", headers=_owner_headers(client))
     assert response.status_code == 200
     assert response.json()["counts"]["libraries"] == 1
-    assert response.json()["counts"]["slots"] == 0
+    assert "slots" not in response.json()["counts"]
 
 
 def test_status_ignores_stale_library_index(tmp_path):
@@ -453,7 +453,7 @@ def test_status_projection(env):
     body = client.get("/api/status", headers=_owner_headers(client)).json()
     assert body["schema"] == "status/1"
     assert body["product"]["version"] == "1.0.0"
-    assert set(body["counts"]) == {"accounts", "slots", "libraries", "receipts", "runs"}
+    assert set(body["counts"]) == {"accounts", "libraries", "receipts", "runs"}
     assert body["counts"]["accounts"] >= 2
 
 
@@ -472,7 +472,9 @@ def test_shell_is_served_and_uses_the_v0_api(env):
                    "loadAccounts", "loadTokens", "loadRootAudit", "token-show-revoked"):
         assert marker in script.text
     assert 'href="#/analysis"' in page.text and 'href="#/remotes"' in page.text
-    for label in ("总览", "根", "命令", "模块", "算子", "槽位", "算子库", "资产", "画布", "胶囊", "回执", "计算位置"):
+    assert 'href="#/slots"' not in page.text and "槽位" not in page.text
+    assert "slot-installer.install" not in script.text and "slot-installer.uninstall" not in script.text
+    for label in ("总览", "根", "命令", "模块", "算子", "算子库", "资产", "画布", "胶囊", "回执", "计算位置"):
         assert label in page.text
 
 
@@ -698,44 +700,19 @@ def test_plan_upload_list_show_delete(env):
     assert client.get("/api/plans", headers=headers).json()["plans"] == []
 
 
-def test_slot_list_through_execute(env):
-    import json as _json
-
-    from operon.slots import build_slot_package, install_slot
-
+def test_operator_interpreter_cannot_be_installed_replaced_or_selected(env):
     root, _, client = env
-    source = root / "slot-src"
-    payload = source / "payload"
-    payload.mkdir(parents=True)
-    (payload / "align_slot.py").write_text("print('ok')\n", encoding="utf-8")
-    manifest = {
-        "schema": "slot-manifest/1",
-        "name": "align",
-        "version": "1.0.0",
-        "protocol": 1,
-        "sdk": {"required": "operator-sdk/1"},
-        "entry": {"command": ["python", "-m", "align_slot"], "mode": "stdio"},
-        "capabilities": ["align"],
-        "stateful": False,
-        "limits": {"max_seconds": 60, "max_memory_mb": 256, "max_output_mb": 8},
-        "built_by": "tests",
-    }
-    (source / "slot-manifest.json").write_text(_json.dumps(manifest), encoding="utf-8")
-    built = build_slot_package(source, out=root / "align-1.0.0.opslot")
-    install_slot(root / "data", built["path"])
-
     headers = _owner_headers(client)
-    response = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "slot-installer.list", "args": {}},
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["ok"] is True, body
-    slots = body["result"]["slots"]
-    assert [(row["name"], row["version"]) for row in slots] == [("align", "1.0.0")]
-    assert body["receipt_id"] is None  # queries carry no receipt
+    ids = {item["id"] for item in client.get("/api/catalog", headers=headers).json()["commands"]}
+    assert not any(item.startswith("slot") for item in ids)
+    for command in ("slot-build.build", "slot-installer.install", "slot-installer.uninstall", "slot-installer.list"):
+        for url, status, code in (("/api/execute", 404, "unknown_command"), ("/api/tasks", 400, "invalid_argument")):
+            response = client.post(url, headers=headers, json={"command": command, "args": {}})
+            assert response.status_code == status and response.json()["error"]["code"] == code
+    for suffix in ("opslot", "OPSLOT"):
+        response = client.post("/api/packages/stage?name=test." + suffix, headers=headers, content=b"test")
+        assert response.status_code == 400 and response.json()["error"]["code"] == "invalid_argument"
+    assert not (root / "data/package-uploads").exists()
 
 
 def test_account_list_and_mcp_token_lifecycle(env):
@@ -827,7 +804,8 @@ def test_module_pages_endpoint(env):
         for item in pages
         if item.get("page")
     }
-    assert {"Graphs", "Capsules", "Slots", "Libraries"} <= titles
+    assert {"Graphs", "Capsules", "Libraries"} <= titles
+    assert "Slots" not in titles
     graph = next(item for item in pages if item["module"] == "graph")
     assert graph["page"]["schema"] == "ui/1"
     assert "graph.list" in graph["commands"]

@@ -165,7 +165,7 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
             arg.flag is None and owner in ("root", "operon")
         ):
             # Positional arguments are passed bare (``account disable NAME``,
-            # ``slot-installer uninstall NAME VERSION``).
+            # ``library-installer uninstall NAME VERSION``).
             argv.append(_scalar(arg, value))
             continue
         flag = arg.flag or "--" + str(arg.name).replace("_", "-")

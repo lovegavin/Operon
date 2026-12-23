@@ -40,6 +40,7 @@ __all__ = [
     "plan_capability",
     "record_denial",
     "require_admin",
+    "retired_slot_request",
 ]
 
 #: Capabilities reserved for ``role == "admin"``.
@@ -63,10 +64,6 @@ ADMIN_ONLY = frozenset(
         "library.install",
         "library.remove",
         "library.import",
-        # application slots
-        "slot.install",
-        "slot.upgrade",
-        "slot.remove",
         # root modules
         "module.install",
         "module.remove",
@@ -187,14 +184,29 @@ def require_admin(
 
 # -- root-loop plans ---------------------------------------------------------
 
+# Retired names are never grantable, even through a runtime manifest.
+_RETIRED_SLOT_NAMES = frozenset({
+    "slot", "slots", "slot-installer", "slot-build", "slot-pack", "slot-run",
+    "slot-install", "slot-uninstall", "slot-query", "slot-upgrade",
+})
+
+
+def retired_slot_request(module: Any, plan_type: Any = None, payload: Any = None) -> bool:
+    """Check routing fields only. See docs/protocol/README.md."""
+    fields = [module, plan_type]
+    if isinstance(payload, Mapping):
+        fields.extend(payload.get(key) for key in ("module", "plan_type", "kind", "action", "command"))
+    return any(
+        isinstance(value, str) and value.strip().lower().partition(".")[0] in _RETIRED_SLOT_NAMES
+        for value in fields
+    )
+
+
 #: Plan types that name an administrator-only capability directly.
 _PLAN_TYPE_CAPABILITIES = {
     "root-upgrade": "root.upgrade",
     "root-uninstall": "root.uninstall",
     "root-lifecycle": "root.lifecycle",
-    "slot-install": "slot.install",
-    "slot-uninstall": "slot.remove",
-    "slot-upgrade": "slot.upgrade",
     "library-install": "library.install",
     "library-uninstall": "library.remove",
     "library-import": "library.import",
@@ -210,11 +222,6 @@ _PLAN_TYPE_CAPABILITIES = {
 
 #: ``(module, kind)`` pairs from the mailbox dispatch table.
 _PLAN_MODULE_CAPABILITIES = {
-    "slot-installer": {
-        "install": "slot.install",
-        "uninstall": "slot.remove",
-        "upgrade": "slot.upgrade",
-    },
     "library-installer": {
         "install": "library.install",
         "uninstall": "library.remove",

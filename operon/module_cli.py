@@ -12,34 +12,6 @@ new versions are merged and the highest version wins unless
 ``--module-version`` asks for another one.  Adding a module or a version is
 therefore a manifest edit: no root code changes.
 
-Manifest schema (``schema`` is ``operon.module/1``)::
-
-    {
-      "schema": "operon.module/1",
-      "id": "slot-installer",              # module name, matches its directory
-      "version": "1",                      # matches its directory
-      "protocol": 1,
-      "summary": "one sentence shown by 'operon module help'",
-      "commands": [
-        {
-          "name": "install",               # 'operon slot-installer install'
-          "summary": "one sentence",
-          "kind": "slot-install",          # mailbox plan type (mailbox.PLAN_TYPES)
-          "file_flag": "--file",           # or "--plan"
-          "file_required": true,
-          "args": [
-            {
-              "name": "install_uuid",      # payload key
-              "flag": "--install-uuid",
-              "required": false,
-              "type": "string",            # string|integer|number|boolean|json|path
-              "help": "one sentence"
-            }
-          ]
-        }
-      ]
-    }
-
 The plan object is either the JSON document given with ``file_flag`` or a
 payload built from the inline arguments; inline arguments override keys of the
 file.  :func:`dispatch` submits one envelope through
@@ -65,6 +37,7 @@ import sys
 from pathlib import Path
 from typing import Mapping
 
+from .authorization import retired_slot_request
 from .mailbox import Mailbox, MailboxError
 
 MANIFEST_SCHEMA = "operon.module/1"
@@ -114,6 +87,8 @@ def _iter_manifest_files(base):
     if not base.is_dir():
         return
     for module_dir in sorted(base.iterdir()):
+        if retired_slot_request(module_dir.name):
+            continue
         if not module_dir.is_dir() or not _NAME_PATTERN.fullmatch(module_dir.name):
             continue
         for version_dir in sorted(module_dir.iterdir()):
@@ -141,6 +116,7 @@ def validate_manifest(document, *, module=None, version=None, source="<manifest>
         isinstance(identifier, str) and bool(_NAME_PATTERN.fullmatch(identifier)),
         "%s: id must be a module name" % source,
     )
+    _require(not retired_slot_request(identifier), "%s: retired module" % source)
     declared = document.get("version")
     _require(
         isinstance(declared, str) and bool(_NAME_PATTERN.fullmatch(declared)),
@@ -204,6 +180,7 @@ def _validate_command(raw, where):
         isinstance(kind, str) and bool(_KIND_PATTERN.fullmatch(kind)),
         "%s: kind %r is not a valid plan type token" % (where, kind),
     )
+    _require(not retired_slot_request(name, kind), "%s: retired command" % where)
     file_flag = raw.get("file_flag")
     if file_flag is not None:
         _require(
@@ -352,7 +329,7 @@ def resolve_module(root, module, version=None):
     catalog = discover(root)
     versions = catalog.get(module)
     if not versions:
-        if _module_directory(root, module):
+        if not retired_slot_request(module) and _module_directory(root, module):
             raise ModuleError(
                 "manifest_invalid",
                 "module %r has no valid manifest in its directory" % module,

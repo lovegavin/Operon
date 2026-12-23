@@ -482,13 +482,11 @@ internal sealed class StudioWindow : Form
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return;
             if (!root.TryGetProperty("action", out var action) || action.GetString() != "pick-package") return;
-            var kind = root.TryGetProperty("kind", out var kindValue) && kindValue.GetString() == "library" ? "library" : "slot";
+            if (!root.TryGetProperty("kind", out var kindValue) || kindValue.GetString() != "library") return;
             using var dialog = new OpenFileDialog
             {
-                Title = kind == "library" ? "选择算子库包" : "选择槽位包",
-                Filter = kind == "library"
-                    ? "Operator library package (*.whl)|*.whl|All files (*.*)|*.*"
-                    : "Slot package (*.opslot)|*.opslot|All files (*.*)|*.*",
+                Title = "选择算子库包",
+                Filter = "Operator library package (*.whl)|*.whl",
                 CheckFileExists = true,
                 Multiselect = false,
             };
@@ -496,7 +494,7 @@ internal sealed class StudioWindow : Form
             var payload = JsonSerializer.Serialize(new
             {
                 action = "picked-package",
-                kind,
+                kind = "library",
                 path = dialog.FileName,
             });
             view.CoreWebView2.PostWebMessageAsJson(payload);

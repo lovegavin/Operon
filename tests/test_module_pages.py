@@ -25,7 +25,7 @@ def _graph_page():
 
 def test_shipped_pages_validate():
     catalog = load_catalog()
-    for name in ("graph", "capsule", "slot-installer", "library-installer"):
+    for name in ("graph", "capsule", "library-installer"):
         raw = json.loads((MANIFESTS / name / "1" / "ui.json").read_text(encoding="utf-8"))
         page = validate_page(raw, catalog)
         assert page["schema"] == "ui/1"
@@ -150,7 +150,8 @@ def test_discovery_and_role_filtering(tmp_path):
     # Every shipped core page is discovered and valid alongside the runtime one.
     shipped = [item for item in document["pages"] if item["page"] and not item.get("error")]
     titles = {(item["page"]["page"]["title"]) for item in shipped}
-    assert {"Graphs", "Capsules", "Slots", "Libraries"} <= titles
+    assert {"Graphs", "Capsules", "Libraries"} <= titles
+    assert "Slots" not in titles
 
 
 def test_invalid_runtime_page_reports_first_error_without_hiding_module(tmp_path):
@@ -218,7 +219,7 @@ def test_builtin_ui_action_args_pass_command_argument_validator(tmp_path):
                 argv = argv_for(spec, args)
                 assert argv, action
                 checked.append(action["command"])
-    assert {"graph.delete", "capsule.verify", "slot-installer.uninstall", "library-installer.uninstall"} <= set(checked)
+    assert {"graph.delete", "capsule.verify", "library-installer.uninstall"} <= set(checked)
     capsule = next(action for action in _iter_actions(document) if action["command"] == "capsule.verify")
     assert set(capsule["args"]) == {"id"}, capsule["args"]
 

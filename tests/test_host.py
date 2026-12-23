@@ -57,9 +57,9 @@ def test_submit_and_run_executes_and_writes_receipt(tmp_path, monkeypatch):
     host = Host(root)
 
     envelope, status, receipt = host.submit_and_run(
-        "slot-installer",
+        "library-installer",
         "1",
-        "slot-install",
+        "library-install",
         {"tree": "demo"},
         actor=actor(),
     )
@@ -68,7 +68,7 @@ def test_submit_and_run_executes_and_writes_receipt(tmp_path, monkeypatch):
     assert receipt is not None
     assert receipt["plan_id"] == envelope["plan_id"]
     assert receipt["status"] == "ok"
-    assert calls == [(envelope["plan_id"], "slot-installer", "slot-install")]
+    assert calls == [(envelope["plan_id"], "library-installer", "library-install")]
     assert host.mailbox.receipt(receipt["id"]) is not None
 
 
@@ -78,9 +78,9 @@ def test_submit_and_run_reports_a_failed_handler(tmp_path, monkeypatch):
     host = Host(root)
 
     envelope, status, receipt = host.submit_and_run(
-        "slot-installer",
+        "library-installer",
         "1",
-        "slot-install",
+        "library-install",
         {"tree": "demo"},
         actor=actor(),
     )
@@ -96,20 +96,20 @@ def test_claim_can_select_one_exact_plan(tmp_path, monkeypatch):
     host = Host(root)
 
     first = host.submit(
-        "slot-installer", "1", "slot-install", {"tree": "one"}, actor=actor()
+        "library-installer", "1", "library-install", {"tree": "one"}, actor=actor()
     )
     second = host.submit(
-        "slot-installer", "1", "slot-install", {"tree": "two"}, actor=actor()
+        "library-installer", "1", "library-install", {"tree": "two"}, actor=actor()
     )
 
     claimed = host.mailbox.claim(
-        "slot-installer", "1", plan_id=second["plan_id"]
+        "library-installer", "1", plan_id=second["plan_id"]
     )
     assert claimed is not None
     assert claimed["plan_id"] == second["plan_id"]
     assert claimed["payload"] == {"tree": "two"}
 
-    leftover = host.mailbox.claim("slot-installer", "1")
+    leftover = host.mailbox.claim("library-installer", "1")
     assert leftover is not None
     assert leftover["plan_id"] == first["plan_id"]
 
@@ -124,9 +124,9 @@ def test_host_raises_when_another_executor_won_the_plan(tmp_path, monkeypatch):
 
     with pytest.raises(HostError) as error:
         host.submit_and_run(
-            "slot-installer",
+            "library-installer",
             "1",
-            "slot-install",
+            "library-install",
             {"tree": "demo"},
             actor=actor(),
         )
