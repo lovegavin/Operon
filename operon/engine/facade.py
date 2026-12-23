@@ -224,11 +224,12 @@ class EngineJournal:
             METRICS.increment('journal.event_errors')
 
     def page(self, cursor=0, **filters):
-        filters.setdefault('principal', self.principal)
+        filters['principal'] = self.principal
+        filters['workspace_id'] = self.workspace
         return self.events.page(cursor, **filters)
 
     def snapshot(self, limit=200):
-        return self.events.snapshot(principal=self.principal, limit=limit)
+        return self.events.snapshot(principal=self.principal, workspace_id=self.workspace, limit=limit)
 
 
 class EngineFacade:
@@ -255,7 +256,7 @@ class EngineFacade:
                operation: str = 'run', run_id: str | None = None) -> dict:
         if self.coordinator is None:
             raise UnsupportedOperationError(
-                'Coordinator mode is not active for this pool; the legacy executor remains authoritative')
+                'Coordinator mode is not active for this pool')
         return self.coordinator.submit(
             key=key, digest=digest, graph=graph, parameters=parameters, execution=execution,
             units=units, workspace_id=self.runtime.workspace_id, principal=principal,
@@ -268,14 +269,15 @@ class EngineFacade:
         return self.coordinator.cancel(run_id, expected_revision=expected_revision, reason=reason)
 
     def status(self, run_id: str) -> dict:
-        self._authorized(run_id)
-        return self.coordinator.details(run_id) if self.coordinator else self.store.run(run_id)
+        run = self._authorized(run_id)
+        return self.coordinator.details(run_id) if self.coordinator else run
 
     def _authorized(self, run_id):
         run = self.store.run(run_id)
-        if run['principal'] != self.runtime.principal:
+        if (run['principal'] != self.runtime.principal
+                or run['workspace_id'] != self.runtime.workspace_id):
             from .contracts import UnauthorizedError
-            raise UnauthorizedError('This run belongs to a different authenticated principal',
+            raise UnauthorizedError('This run belongs to another workspace or principal',
                                     details={'run_id': run_id})
         return run
 
@@ -288,7 +290,8 @@ class EngineFacade:
                                 workspace_id=self.runtime.workspace_id, **filters)
 
     def snapshot(self, *, limit=200) -> dict:
-        return self.events.snapshot(workspace_id=self.runtime.workspace_id, limit=limit)
+        return self.events.snapshot(principal=self.runtime.principal,
+                                    workspace_id=self.runtime.workspace_id, limit=limit)
 
     def diagnostics(self) -> dict:
         snapshot = self.coordinator.status() if self.coordinator else {

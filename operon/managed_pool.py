@@ -268,12 +268,11 @@ class ManagedControlServer(PoolControlServer):
                 'closing': self.closing, 'managed': True, 'capabilities': self.capabilities()}
 
     def _work_active(self):
-        for service in list(self.pool.services.values()):
-            if any(job.get('status') in ('queued', 'preparing', 'running', 'recovery_required')
-                   or job.get('logs_complete') is False for job in list(service.jobs.values())):
-                return True
-        status = self.pool.coordinator.status()
-        return bool(status.get('active_attempts') or any((status.get('pool', {}).get('used') or {}).values()))
+        # Archived rows are not activity. Only current subscriptions, active
+        # transfers and verified outstanding leases can keep a viewer open.
+        engine = self.pool.engine
+        engine.store.reconcile_transport_leases(engine.spec.pool_id)
+        return bool(engine.resources.snapshot().active)
 
     def try_idle_close(self, *, grace=2):
         with self.lifecycle:
@@ -376,7 +375,7 @@ class ManagedControlServer(PoolControlServer):
 def serve(root, admission, code_root):
     root, admission, code_root = Path(root), Path(admission), Path(code_root)
     service = server = None
-    # A lifetime lock plus HostAdmission ownership prevents duplicate daemons,
+    # A lifetime lock prevents duplicate history daemons,
     # including a caller that timed out while the first daemon was still starting.
     with FileLock(root / 'owner.lock', timeout=1):
         try:

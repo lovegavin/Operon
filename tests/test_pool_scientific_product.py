@@ -1,16 +1,13 @@
-"""Installed v3 declarations and real workers through ordinary pooled workflows."""
+"""Test the boundary between historical transfers and docs/protocol/capsule-run.md."""
 import ast
 import json
 from pathlib import Path
-import time
 
-import numpy as np
 import pytest
 
 from operon.application import Application
 from operon.developer import scaffold, build
 from operon.pool_service import PoolService, PoolControlServer
-from src.web.models import Graph
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,96 +29,116 @@ def cached_package(root, name, reader=False):
     return build(project)['wheels'][0]
 
 
-def finish(app, key, timeout=90):
-    until = time.monotonic() + timeout
-    while time.monotonic() < until:
-        result = app.jobs.details(key)
-        if result['status'] in ('complete', 'failed', 'cancelled'):
-            assert result['status'] == 'complete', result.get('error') or result
-            return result
-        time.sleep(.1)
-    pytest.fail(f'Workflow did not finish: {key}')
+def test_installed_cache_declarations_survive_a_registry_reload(tmp_path):
+    from operon.plugins import PluginManager
+
+    registry = tmp_path / 'workspace' / '.studio'
+    for name, reader in [('cache_reader', True), ('cache_scale', False)]:
+        PluginManager(registry).install(cached_package(tmp_path, name, reader))
+    entries = {entry['id']: entry for entry in PluginManager(registry).state()['descriptors']}
+    for name in ('example.cache_reader', 'example.cache_scale'):
+        assert entries[name]['resources']['cache'] == CACHE
 
 
-@pytest.mark.parametrize('publication_failure,custom_output', [(False, False), (False, True), (True, False)])
-def test_installed_contract_real_pool_workflow_and_cache(tmp_path, monkeypatch, publication_failure, custom_output):
-    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
-    workspace = tmp_path / 'workspace'; workspace.mkdir()
-    data = np.array([[1., 2.], [3., 4.]])
-    np.save(workspace / 'input.npy', data)
+@pytest.mark.parametrize('mode', ['grouped', 'named', 'publish_error'])
+def test_pooled_workspace_runs_only_the_frozen_capsule(tmp_path, monkeypatch, mode):
+    from operon import analysis, analysis_queue
+    from operon.accounts import Accounts
+    from operon.analysis_queue import LocalQueue, work_once
+    from operon.capsules import interpreter
+    from operon.documents import CommandError
+
+    workspace = tmp_path / 'workspace'
+    accounts = Accounts(workspace / 'data', workspace / 'secrets')
+    queue = LocalQueue(accounts, accounts.create('test')['account'])
+    ws = queue.workspace
     pool = PoolService(root=tmp_path / 'pool', admission_dir=tmp_path / 'admission',
                        workspaces=[{'root': workspace, 'principal': 'test'}], code_root=ROOT,
                        capacity_bytes=2 * 1024**3, cpu_threads=4)
     server = PoolControlServer(pool, token='test-only', port=0).start()
     app = None
     try:
-        service = pool.resolve(workspace)
-        for name, reader in [('cache_reader', True), ('cache_scale', False)]:
-            service.plugins.install(cached_package(tmp_path, name, reader))
-        service.refresh_catalog()
-        if publication_failure:
-            from operon.engine.artifacts import ArtifactError
-            def fail_publish(*args):
-                raise ArtifactError('injected publication failure')
-            monkeypatch.setattr(service, '_commit_job_artifacts', fail_publish)
-        # Reload through the normal registry, never inject into the catalog.
-        from operon.plugins import PluginManager
-        state = PluginManager(workspace / '.studio').state()
-        for entry in state['descriptors']:
-            if entry['id'] in ('example.cache_reader', 'example.cache_scale'):
-                assert entry['resources']['cache'] == CACHE
         app = Application(Settings(workspace, workspace / '.studio', ROOT / 'frontend/dist',
                                    code_root=ROOT, testing=True,
                                    pool_address=f'127.0.0.1:{server.address[1]}',
                                    pool_token='test-only', pool_principal='test'))
-        graph = Graph.model_validate({
-            'schema_version': 2, 'name': 'actual pooled scale',
-            'memory': {'enabled': True, 'budget_mb': 32, 'process_limit_mb': 512},
-            'runtime': {'execution': {'mode': 'manual', 'cache': 'verified'}},
-            'nodes': [
-                {'id': 'input', 'kind': 'source', 'position': {'x': 0, 'y': 0},
-                 'source': {'path': str(workspace / 'input.npy'), 'reader': 'example.cache_reader',
-                            'dims': ['sample', 'feature'], 'labels': {}}},
-                {'id': 'scale', 'kind': 'operator', 'operator': 'example.cache_scale',
-                 'position': {'x': 1, 'y': 1}, 'params': {'factor': 3, 'output': 'scaled'}}],
-            'edges': [{'id': 'e', 'source': 'input', 'target': 'scale'}]})
-        if custom_output:
-            graph.base_dir = str(workspace / 'selected task')
-        first = app.jobs.submit({'graph': graph.model_dump(mode='json'), 'request_id': 'science-1'})
-        assert first['id'].startswith('exec-')  # orchestration was not bypassed
-        if publication_failure:
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                failed = app.jobs.details(first['id'])
-                if failed['status'] not in ('queued', 'preparing', 'running'):
-                    break
-                time.sleep(.1)
-            assert failed['status'] == 'failed', failed
-            assert 'publication failure' in failed['error']
-            assert not failed.get('completed_units')
-            return
-        done = finish(app, first['id'])
         assert app.service.admission is None
         assert app.service.resources()['capacity_bytes'] == pool.engine.resources.snapshot().capacity
-        assert len(service.jobs) == 1
-        child = done['children'][0]['id']
-        report = service.details(child)
-        assert report['summary']['steps']
-        # Exported exchange is a safe array packet produced by the actual worker.
-        from operon.bytecode import io_path
-        output = io_path(Path(report['output_dir']))
-        if custom_output:
-            assert Path(report['output_dir']).parent == workspace / 'selected task' / 'results'
-        arrays = list(output.rglob('*.npy'))
-        assert arrays, list(output.rglob('*'))
-        assert any(np.array_equal(np.load(p, allow_pickle=False), data * 3) for p in arrays)
-        reused = finish(app, app.jobs.submit({'graph': graph.model_dump(mode='json'), 'request_id': 'science-2'})['id'])
-        assert reused.get('cache_hits') == 1, reused.get('cache_decisions')
-        assert len(service.jobs) == 1
-        np.save(workspace / 'input.npy', data + 1)
-        changed = finish(app, app.jobs.submit({'graph': graph.model_dump(mode='json'), 'request_id': 'science-3'})['id'])
-        assert not changed.get('cache_hits')
-        assert len(service.jobs) == 2
+        graph = analysis.discover()['example']['graph']
+        if mode == 'named':
+            graph['outputs'] = {'by_region': 'grouped.groups', 'plot': 'chart.svg', 'text': 'summary.report'}
+        with pytest.raises(CommandError) as exc:
+            app.jobs.submit({'graph': graph, 'request_id': 'science-1'})
+        assert exc.value.code == 'capsule_required'
+        revision = ws.save(json.dumps(graph))['revision']
+        csv = 'group,value\nA,1\nB,4\nA,3\n'
+        capsule = ws.build(revision, json.dumps({'csv': csv}))['capsule_id']
+        changed = ws.build(revision, json.dumps({'csv': csv.replace('A,1', 'A,9')}))['capsule_id']
+        assert changed != capsule
+        plan = ws.capsules / capsule / 'plan.json'
+        frozen = plan.read_bytes()
+        monkeypatch.setattr(analysis, 'TABLES', tmp_path / 'removed')
+        caches = []
+        execute = interpreter.execute
+
+        def observe(graph, raw, operators, cache_parent, **options):
+            assert not cache_parent.exists() and cache_parent not in caches
+            caches.append(cache_parent)
+            return execute(graph, raw, operators, cache_parent, **options)
+
+        monkeypatch.setattr(interpreter, 'execute', observe)
+        first = queue.submit(capsule, 'science-1')
+        run = first['run_id']
+        assert queue.submit(capsule, 'science-1') == first
+        if mode == 'publish_error':
+            publish = analysis_queue._publish
+
+            def fail_once(path, obj):
+                if path == ws.capsules / capsule / 'runs' / (run + '.json'):
+                    raise OSError('injected result publication failure')
+                return publish(path, obj)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(analysis_queue, '_publish', fail_once)
+                with pytest.raises(analysis.AnalysisError) as error:
+                    work_once(accounts)
+                assert error.value.code == 'storage_error'
+                assert queue.status(run)['state'] == 'started'
+            assert work_once(accounts)
+            assert queue.submit(capsule, 'science-1') == {**first, 'state': 'failed'}
+            with pytest.raises(analysis.AnalysisError) as error:
+                ws.export(capsule, run)
+            assert error.value.code == 'worker_interrupted'
+        else:
+            assert work_once(accounts)
+            assert queue.submit(capsule, 'science-1') == {**first, 'state': 'succeeded'}
+        assert not work_once(accounts) and caches == [ws.base / 'cache' / run]
+        second = queue.submit(capsule, 'science-2')['run_id']
+        third = queue.submit(changed, 'science-3')['run_id']
+        assert len({run, second, third}) == 3
+        assert work_once(accounts) and work_once(accounts) and not work_once(accounts)
+        assert caches == [ws.base / 'cache' / key for key in (run, second, third)]
+        assert not any(path.exists() for path in caches)
+        assert plan.read_bytes() == frozen
+        row = ws.result(capsule, second)
+        assert len(row['steps']) == 3 and row['status'] == 'succeeded'
+        name = 'by_region' if mode == 'named' else 'groups'
+        assert row['result'][name] == [{'group': 'A', 'count': 2, 'sum': 4, 'mean': 2},
+                                      {'group': 'B', 'count': 1, 'sum': 4, 'mean': 4}]
+        assert ws.result(changed, third)['result'][name][0]['mean'] == 6
+        fmt = 'json' if mode == 'named' else None
+        files = ws.export(capsule, second, fmt)['files']
+        if mode == 'named':
+            assert json.loads(files['outputs.json']['content']) == row['result']
+        else:
+            assert set(files) == {'groups.json', 'chart.svg', 'report.txt'}
+            assert json.loads(files['groups.json']['content']) == row['result'][name]
+            assert files['chart.svg']['content'] == row['result']['chart']
+            assert files['report.txt']['content'] == row['result']['report']
+        if mode != 'publish_error':
+            assert ws.export(capsule, run, fmt)['files'] == files
+        assert not pool.engine.store.list_runs() and not pool.resolve(workspace).jobs
+        assert not pool.engine.resources.snapshot().active
     finally:
         if app:
             app.shutdown()
@@ -178,16 +195,16 @@ def test_transfer_bytes_share_the_worker_pool(tmp_path):
     try:
         service = pool.resolve(tmp_path / 'workspace')
         transport = transport_admission(service)
-        before = pool.coordinator.resources.snapshot()
+        before = pool.engine.resources.snapshot()
         amount = 6 * 1024**2
         allocation = {'kind': 'transport', 'cpu_threads': 0, 'reserved_bytes': amount}
         assert transport.reserve('upload-a', allocation)
         assert transport.reserve('upload-a', allocation)  # same request is not charged twice
-        held = pool.coordinator.resources.snapshot()
+        held = pool.engine.resources.snapshot()
         assert held.used.ram - before.used.ram == amount
         assert held.transport - before.transport == amount
         transport.release('upload-a')
         transport.release('upload-a')
-        assert pool.coordinator.resources.snapshot().used.ram == before.used.ram
+        assert pool.engine.resources.snapshot().used.ram == before.used.ram
     finally:
         pool.shutdown()

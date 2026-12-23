@@ -85,13 +85,16 @@ def test_pool_serve_cli_and_status_client(tmp_path):
         client = PoolClient(('127.0.0.1', port), 'cli-pool-token', timeout=5)
         status = client.status()
         assert status['workspaces'][0]['root'] == str(workspace)
-        assert status['pool']['mode'] == 'coordinator'
+        assert not status['coordinator']['running']
+        assert not status['coordinator']['pool']['active_leases']
         cli = subprocess.run(
             [*POOL_CLI, 'status',
              '--address', f'127.0.0.1:{port}', '--token', 'cli-pool-token'],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
         assert cli.returncode == 0, cli.stderr
-        assert json.loads(cli.stdout)['pool']['mode'] == 'coordinator'
+        observed = json.loads(cli.stdout)
+        assert observed['coordinator'] == status['coordinator']
+        assert observed['owner'] == status['owner']
     finally:
         process.terminate()
         try:

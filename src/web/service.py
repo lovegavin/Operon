@@ -176,7 +176,6 @@ class JobService:
         if settings.builtin_routes:
             self.routes.install_builtins()
         self.shadow_decisions = 0
-        self.artifact_committer = None
         if self.pool_remote:
             self.engine_mode = 'pool'
             self.environment_error = None
@@ -201,8 +200,6 @@ class JobService:
             self.environment_error = None
             self.environment_guard = pool.environment_guard
             self._wrap_environment_mutations()
-            from operon.engine.artifacts import ArtifactCommitter
-            self.artifact_committer = ArtifactCommitter(self.jobs_dir, self.engine.store)
         else:
             self.engine = self._open_engine(settings)
             self._engine_journal = getattr(self.engine, 'journal', None)
@@ -408,7 +405,8 @@ class JobService:
             self.engine_error = f'job journal: {type(exc).__name__}: {exc}'
             return None
         if (run.get('workspace_id') != engine.workspace_id or run.get('principal') != engine.principal
-                or (job.get('principal') and job['principal'] != engine.principal)):
+                or (job.get('principal') and job['principal'] != engine.principal)
+                or (run.get('plan') or {}).get('execution', {}).get('invocation_binding')):
             return None
         return run
 
@@ -499,41 +497,6 @@ class JobService:
     def launch(self, graph: Graph, *, request_id=None, principal=None):
         from operon.documents import capsule_required
         raise capsule_required()
-
-    def _commit_job_artifacts(self, payload, result):
-        """Publish the final JobService output as an immutable artifact receipt."""
-        if self.artifact_committer is None:
-            return {}
-        run, unit = payload['run'], payload['unit']
-        attempt = payload.get('attempt') or payload
-        job_id = run['id']
-        job = self.jobs.get(job_id) or {}
-        output = Path(job.get('output_dir') or (self.jobs_dir / job_id / 'output'))
-        if not output.is_dir():
-            return {}
-        files = []
-        for base, directories, names in os.walk(io_path(output)):
-            directories[:] = [name for name in directories
-                              if not (Path(base) / name).is_symlink()]
-            for name in names:
-                path = Path(base) / name
-                if path.is_symlink():
-                    continue
-                files.append(path.relative_to(io_path(output)).as_posix())
-        if not files:
-            return {}
-        receipt = self.artifact_committer.commit_existing(
-            attempt=attempt, unit=unit, fence=int(attempt['fence']),
-            source_root=output, files=files, run_id=job_id,
-            metadata={'job_id': job_id, 'status': result.state,
-                      'plugin_generation': (payload.get('run', {}).get('plan', {})
-                                            .get('execution', {}) or {}).get('plugin_generation')})
-        with self.lock:
-            current = self.jobs.get(job_id) or self.require(job_id)
-            current['artifact_committed'] = bool(receipt)
-            current['artifact_id'] = receipt.get('artifact_id') if receipt else None
-            write_json(self.jobs_dir / job_id / 'job.json', current)
-        return receipt
 
     def _shadow_decision(self, job):
         """Record what the pool policy would decide without taking authority.
@@ -818,22 +781,28 @@ class JobService:
         if self.pool_remote:
             self._ensure_pool_session()
             return self.pool_client.details(self.root, key, principal=self.pool_principal)
+        return self._local_details(self.require(key))
+
+    def _local_details(self, snapshot):
+        # The pool has authorized this particular record. A later file with the
+        # same name must not supply the owner, outputs or progress for this read.
+        key = snapshot['id']
+        job = dict(snapshot)
         with self.lock:
-            job = dict(self.require(key))
             queued = sorted((value for value in self.jobs.values() if value['status'] == 'queued'),
                             key=lambda value: value['created_at'])
             job['queue_position'] = next((index + 1 for index, value in enumerate(queued) if value['id'] == key), None)
-            job['lifecycle'] = self._lifecycle(job)
+        job['lifecycle'] = self._lifecycle(job)
         # File reads and progress parsing happen on a snapshot, outside the
         # state lock: a large report must not block another client's status.
-        directory = Path(job.get("output_dir") or (self.jobs_dir / key / "output"))
+        directory = self._snapshot_output(job)
         summary = read_json(directory / "run_summary.json")
         job["summary"] = summary
         job['progress'] = self._progress(job)
         report = None
         if summary and summary.get("memory_report"):
             try:
-                report = read_json(self._record_path(key, summary["memory_report"], summary))
+                report = read_json(self._record_path(key, summary["memory_report"], summary, directory=directory))
             except KeyError:
                 report = None
         if report:
@@ -841,7 +810,7 @@ class JobService:
             for artifact in report.get("artifacts", []):
                 if artifact.get("disk_uri"):
                     try:
-                        path = self._record_path(key, artifact["disk_uri"], summary)
+                        path = self._record_path(key, artifact["disk_uri"], summary, directory=directory)
                     except KeyError:
                         # Released spill files are audit entries, not durable results.
                         # Preserve their recorded location without exposing it as a link.
@@ -849,7 +818,7 @@ class JobService:
                     else:
                         artifact["disk_uri"] = str(path)
                         artifact["disk_available"] = path.exists()
-            job["spill_counts"] = self.spill_counts(key)
+            job["spill_counts"] = self.spill_counts(key, directory=directory)
         job["report"] = report
         return safe_json(job)
 
@@ -878,6 +847,9 @@ class JobService:
             'resource_authority': 'coordinator' if attempt_id else 'legacy-admission',
         }
 
+    def _snapshot_output(self, job):
+        return Path(job.get('output_dir') or self.jobs_dir / job['id'] / 'output')
+
     def _progress(self, job):
         total = len(job.get('order', []))
         progress = dict(job.get('progress') or {'completed': 0, 'total': total, 'percent': 0})
@@ -885,7 +857,7 @@ class JobService:
         progress['total'] = total
         # Read a bounded journal tail, using real step indices instead of a
         # timer-derived percentage. Long-running tools remain at their step.
-        paths = sorted(_glob_paths(self._output_dir(job['id']) / 'runs', '*/events.jsonl'))
+        paths = sorted(_glob_paths(self._snapshot_output(job) / 'runs', '*/events.jsonl'))
         current = None
         if paths:
             with io_path(paths[-1]).open('rb') as stream:
@@ -910,9 +882,10 @@ class JobService:
         progress['percent'] = round(100 * progress['completed'] / total, 1) if total else 0
         return progress
 
-    def _record_path(self, key, value, summary):
+    def _record_path(self, key, value, summary, *, directory=None):
         """Resolve current or historical paths without depending on the original machine."""
-        directory = self._output_dir(key)
+        if directory is None:
+            directory = self._output_dir(key)
         # Read Windows-authored records on POSIX as well as POSIX records on Windows.
         path_type = PureWindowsPath if PureWindowsPath(value).drive or "\\" in value else PurePosixPath
         stored = path_type(value)
@@ -940,9 +913,10 @@ class JobService:
             raise KeyError("记录中的路径超出当前工作目录。")
         return candidate
 
-    def spill_counts(self, key):
+    def spill_counts(self, key, *, directory=None):
         counts = {"planned": 0, "emergency": 0, "final": 0, "correction": 0}
-        path = self.events_path(key)
+        path = (self.events_path(key) if directory is None else
+                next(iter(_glob_paths(directory / 'runs', '*/events.jsonl')), None))
         if path:
             with open(io_path(path), encoding="utf-8") as lines:
                 for line in lines:
@@ -961,7 +935,7 @@ class JobService:
         if self.pool_remote:
             self._ensure_pool_session()
             page = self.pool_client.request('events.page', {
-                'workspace': str(self.root), 'after': int(after), 'limit': int(limit),
+                'workspace': str(self.root), 'after': int(after), 'limit': int(limit), 'run_id': run_id,
                 'session_id': self.pool_session_id, 'principal': self.pool_principal})
             return {**page, 'available': True}
         journal = getattr(self, '_engine_journal', None)
@@ -995,10 +969,12 @@ class JobService:
             return self.pool.cancel(self.root, key, principal=self._pool_principal)
         return self._cancel_local(key)
 
-    def _cancel_local(self, key, *, coordinated=False, timeout=10):
+    def _cancel_local(self, key, *, coordinated=False, timeout=10, expected_job=None):
         """Request a stop without taking over a worker, lease or remote child."""
         with self.lock:
             job = self.require(key)
+            if expected_job is not None and job != expected_job:
+                raise GraphError("任务状态已变化，请刷新后重试。")
             state = job['status']
             if state in ('complete', 'failed', 'cancelled', 'interrupted') or (
                     job.get('cancel_requested') and not coordinated):

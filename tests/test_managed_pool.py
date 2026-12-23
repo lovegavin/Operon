@@ -10,7 +10,13 @@ import time
 import psutil
 import pytest
 
+from operon import analysis
+from operon.accounts import Accounts
+from operon.analysis_queue import LocalQueue, work_once
 from operon.application import Application
+from operon.documents import CommandError
+from operon.engine.state import StateStore
+from operon.engine.transport import transport_admission
 from operon.managed_pool import inspect_pool, locations
 from operon.pool_service import PoolClientError
 from src.web.admission import HostAdmission, process_alive
@@ -35,16 +41,13 @@ def managed(tmp_path, monkeypatch):
     for key in ('OPERON_POOL_ADDRESS', 'OPERON_POOL_TOKEN', 'OPERON_ENGINE_MODE',
                 'OPERON_ENGINE_PRINCIPAL', 'OPERON_POOL_PRINCIPAL'):
         monkeypatch.delenv(key, raising=False)
-    code = tmp_path / 'code'; (code / 'scripts').mkdir(parents=True)
-    (code / 'scripts/run.py').write_text('''import json, os, sys, time
-from pathlib import Path
-task=Path(sys.argv[1]);output=task/'output';output.mkdir(exist_ok=True)
-(output/'started.json').write_text(json.dumps({'pid':os.getpid(),'python':sys.executable}))
-while not (task/'finish').exists():
-    if (task/'cancel.requested').exists():sys.exit(2)
-    time.sleep(.03)
-(output/'run_summary.json').write_text(json.dumps({'status':'complete'}))
-''', encoding='utf-8')
+    monkeypatch.delenv('OPERON_ENGINE_DIR', raising=False)
+    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
+    assert locations()[0] == (tmp_path / 'admission').resolve()
+    code = tmp_path / 'code'
+    (code / 'scripts').mkdir(parents=True)
+    (code / 'scripts/run.py').write_text(
+        "from pathlib import Path\nPath(__file__).with_suffix('.started').touch()\n", encoding='utf-8')
     apps = []
     def create(name='alpha', **options):
         root = tmp_path / name; root.mkdir(exist_ok=True)
@@ -57,25 +60,14 @@ while not (task/'finish').exists():
         return app
     yield create
     for app in apps:
-        try:
-            for job in app.service.history():
-                if job.get('status') in ('queued', 'preparing', 'running'):
-                    app.service.cancel(job['id'])
-        except Exception:
-            pass
         app.shutdown()
     _, directory = locations()
-    # Preserve the actual launcher failure in CI instead of only a path to a
-    # temporary runner file. This contains startup diagnostics, not pool tokens.
-    log = directory / 'pool.log'
-    if log.is_file():
-        output = log.read_text(encoding='utf-8', errors='replace')
-        if 'Traceback' in output:
-            print('Managed pool startup log:\n' + output[-6000:])
     path = directory / 'instance.json'
     if path.exists():
-        record = json.loads(path.read_text(encoding='utf-8'))
+        record = json.loads(path.read_bytes())
         wait(lambda: not process_alive(record['owner']), timeout=35)
+    assert not (code / 'scripts/run.started').exists()
+    assert not (directory / 'startup-error.json').exists()
 
 
 def graph(app):
@@ -90,85 +82,114 @@ def graph(app):
         'edges': [{'id': 'e1', 'source': 'input', 'target': 'summary'}]})
 
 
-def start(app, request='stable'):
-    job = app.service.launch(graph(app), request_id=request)
-    def started():
-        current = app.service.details(job['id'])
-        assert current['status'] not in ('failed', 'cancelled'), current.get('error')
-        return (app.service.jobs_dir / job['id'] / 'output/started.json').exists()
-    wait(started)
-    return job
+def archive(app, key, *, coordinated=False):
+    folder = app.service.jobs_dir / key
+    folder.mkdir()
+    job = {'id': key, 'principal': app.service.pool_principal, 'status': 'queued',
+           'created_at': '2026-01-01T00:00:00+00:00', 'name': key, 'logs_complete': False}
+    if coordinated:
+        from operon.engine.facade import workspace_id
+
+        assert app.engine_status()['available']
+        job['scheduling'] = 'coordinator'
+        with StateStore(locations()[0] / 'engine' / 'state.sqlite3', create=False) as store:
+            store.claim_submission(
+                principal=job['principal'], key=key, digest='a' * 64, operation='job',
+                run={'id': key, 'workspace_id': workspace_id(app.service.root), 'project': 'default',
+                     'plan_key': key, 'plan_digest': 'a' * 64, 'plan': {}},
+                units=[{'unit_id': 'main', 'node_ids': [], 'depends_on': [], 'requirement': {}}])
+    path = folder / 'job.json'
+    path.write_text(json.dumps(job), encoding='utf-8')
+    return path
 
 
-def finish(app, job):
-    (app.service.jobs_dir / job['id'] / 'finish').touch()
-    return wait(lambda: (value if (value := app.service.details(job['id'])).get(
-        'lifecycle', {}).get('resources_released') else None))
+def frozen(app):
+    root = app.service.root
+    accounts = Accounts(root / 'data', root / 'secrets')
+    queue = LocalQueue(accounts, accounts.create('alice')['account'])
+    example = analysis.discover()['example']
+    workspace = queue.workspace
+    revision = workspace.save(json.dumps(example['graph']))['revision']
+    capsule = workspace.build(revision, json.dumps(example['inputs']))['capsule_id']
+    return accounts, queue, capsule
 
 
 def test_default_two_workspaces_start_one_pool_and_close_independently(managed):
     alpha, beta = managed('alpha'), managed('beta')
     with ThreadPoolExecutor(max_workers=2) as threads:
         states = list(threads.map(lambda app: app.engine_status(), (alpha, beta)))
-    assert all(state['available'] and state['mode'] == 'pool' for state in states)
+    assert all(state['available'] and state['mode'] == 'pool' for state in states), states
     assert states[0]['pool']['owner'] == states[1]['pool']['owner']
-    assert len(inspect_pool()['workspaces']) == 2
+    status = inspect_pool()
+    assert len(status['workspaces']) == 2 and status['sessions'] == 2
+    assert not status['coordinator']['running']
     assert alpha.service.admission is beta.service.admission is None
     assert alpha.service.scheduler is beta.service.scheduler is None
     assert alpha.service.execution_environment_guard().path == beta.service.execution_environment_guard().path
-    job_a, job_b = start(alpha, 'alpha-1'), start(beta, 'beta-1')
-    repeated = alpha.service.launch(graph(alpha), request_id='alpha-1')
-    assert repeated['id'] == job_a['id'] and repeated['reused'] is True
-    changed = graph(alpha); changed.name = 'different request content'
-    with pytest.raises(ValueError) as conflict:
-        alpha.service.launch(changed, request_id='alpha-1')
-    assert conflict.value.code == 'idempotency_conflict'
+    a = archive(alpha, 'alpha-1', coordinated=True)
+    b = archive(beta, 'beta-1', coordinated=True)
+    before = (a.read_bytes(), b.read_bytes())
+    assert alpha.jobs.details('alpha-1')['status'] == beta.jobs.details('beta-1')['status'] == 'queued'
     alpha.shutdown()
-    assert beta.service.details(job_b['id'])['status'] == 'running'
-    # Closing a client leaves its accepted worker running too.
+    assert inspect_pool()['sessions'] == 1
+    assert not beta.jobs.details('beta-1').get('cancel_requested')
     reopened = managed('alpha')
-    assert reopened.service.details(job_a['id'])['status'] == 'running'
-    reopened.service.cancel(job_a['id'])
-    wait(lambda: reopened.service.details(job_a['id'])['status'] == 'cancelled')
-    assert finish(beta, job_b)['status'] == 'complete'
+    assert not reopened.jobs.details('alpha-1').get('cancel_requested')
+    assert reopened.jobs.cancel('alpha-1')['cancel_requested']
+    assert reopened.jobs.cancel('alpha-1')['cancel_requested']
+    assert reopened.jobs.details('alpha-1')['status'] == 'queued'
+    assert not beta.jobs.details('beta-1').get('cancel_requested')
+    assert (a.read_bytes(), b.read_bytes()) == before
     assert inspect_pool()['owner'] == states[0]['pool']['owner']
+    assert inspect_pool()['sessions'] == 2
 
 
-def test_default_pool_restarts_and_adopts_worker_without_launching_again(managed):
+def test_default_pool_reopens_durable_history_after_an_abrupt_daemon_exit(managed):
     app = managed()
-    job = start(app)
-    before = app.service.details(job['id'])
-    ceiling = inspect_pool()['pool']['ceiling_bytes']
-    owner = app.service.pool_client.record['owner']
+    path = archive(app, 'retained', coordinated=True)
+    original = path.read_bytes()
+    before = app.jobs.details('retained')
+    old = app.service.pool_client.session_id
+    record = app.service.pool_client.record
+    owner = record['owner']
     daemon = psutil.Process(owner['pid'])
+    directory = locations()[1]
     assert daemon.create_time() == owner['created']
-    daemon.kill(); daemon.wait(timeout=10)
-    # The default client detects the dead owner, restores durable workspace
-    # bindings and automatically subscribes to the replacement daemon.
-    recovered = app.service.details(job['id'])
-    assert recovered['worker'] == before['worker']
-    assert recovered['pool']['attempt']['id'] == before['pool']['attempt']['id']
-    assert app.service.pool_client.record['owner']['pid'] != owner['pid']
-    assert inspect_pool()['pool']['ceiling_bytes'] == ceiling
-    assert app.service.launch(graph(app), request_id='stable')['id'] == job['id']
-    assert finish(app, job)['status'] == 'complete'
+    argv = daemon.cmdline()
+    assert 'operon.managed_pool' in argv and Path(argv[argv.index('--root') + 1]).resolve() == directory
+    assert json.loads((directory / 'instance.json').read_bytes())['owner'] == owner
+    daemon.kill()
+    wait(lambda: not process_alive(owner))
+    recovered = app.jobs.details('retained')
+    assert recovered['pool'] == before['pool']
+    assert recovered['pool']['attempt'] is None
+    assert app.service.pool_client.record['owner'] != owner and app.service.pool_client.session_id != old
+    assert app.events(run_id='retained')['events']
+    assert inspect_pool()['sessions'] == 1
+    assert path.read_bytes() == original
 
 
-def test_automatic_pool_refuses_live_legacy_authority_without_fallback(managed, monkeypatch):
-    # A separate account-local launcher is a real upgrade/drain conflict.
-    app = managed()
+def test_opening_history_preserves_a_live_admission_owner_and_refuses_submission(managed):
+    from operon.engine.facade import owner_identity
+
     admission = HostAdmission()
+    owner = owner_identity()
     try:
+        claimed = admission.claim_coordinator(owner)
+        app = managed()
         state = app.engine_status()
-        assert not state['available']
+        assert state['available'] and not state['pool']['coordinator']['running']
         assert app.service.scheduler is None and app.service.admission is None
-        with pytest.raises(ValueError, match='shared pool|Shared pool'):
+        with pytest.raises(CommandError) as rejected:
             app.service.launch(graph(app), request_id='must-not-launch')
+        assert rejected.value.code == 'capsule_required'
         assert not list(app.service.jobs_dir.glob('*/job.json'))
+        assert admission.coordinator_owner() == claimed
+        app.shutdown()
+        assert admission.coordinator_owner() == claimed
     finally:
+        admission.release_coordinator(owner)
         admission.close()
-    # No configuration edits: retry once the old authority has drained.
-    assert app.engine_status()['available']
 
 
 def test_shared_workspace_rejects_conflicting_data_directory(managed):
@@ -191,71 +212,97 @@ def test_pool_status_does_not_start_an_unused_daemon(tmp_path):
     assert not locations()[1].exists()
 
 
-def test_default_worker_uses_its_workspace_interpreter(managed, tmp_path):
+def test_workspace_python_setting_cannot_select_a_capsule_interpreter(managed, tmp_path):
     target = tmp_path / 'target'
     subprocess.run([sys.executable, '-m', 'venv', '--without-pip', '--system-site-packages', str(target)],
                    check=True, timeout=60)
     python = target / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     alpha, beta = managed(), managed('beta', worker_python=str(python))
-    assert alpha.engine_status()['available']  # first client starts the control service
-    job = start(beta)
-    observed = json.loads((beta.service.jobs_dir / job['id'] / 'output/started.json').read_text())
-    assert Path(observed['python']).absolute() == python.absolute()
-    assert finish(beta, job)['status'] == 'complete'
+    assert alpha.engine_status()['available'] and beta.engine_status()['available']
+    assert alpha.service.pool_client.record['owner'] == beta.service.pool_client.record['owner']
+    with pytest.raises(CommandError) as exc:
+        beta.jobs.launch(graph(beta))
+    assert exc.value.code == 'capsule_required'
+    accounts, queue, capsule = frozen(beta)
+    row = queue.submit(capsule, 'one')
+    assert work_once(accounts)
+    assert queue.status(row['run_id'])['state'] == 'succeeded'
+    assert str(python) not in (queue.workspace.capsules / capsule / 'plan.json').read_text(encoding='utf-8')
+    assert not list(beta.service.jobs_dir.glob('*/job.json'))
 
 
-def test_default_scientific_workflow_reaches_committed_results(managed):
+def test_capsules_survive_pool_shutdown_without_duplicating_a_request(managed):
     app = managed(code_root=ROOT)
-    workflow = graph(app)
-    workflow.memory['process_limit_mb'] = 512
-    job = app.jobs.submit({'graph': workflow.model_dump(mode='json'), 'request_id': 'science'})
-    job_id = job['id']
-    value = wait(lambda: (v if (v := app.service.details(job_id))['status'] in ('failed', 'complete')
-                          and v.get('lifecycle', {}).get('resources_released') else None), timeout=90)
-    assert value['status'] == 'complete', value.get('error')
-    assert value['lifecycle']['artifact_committed']
-    output = Path(value['output_dir'])
-    assert output.is_dir() and any(output.iterdir())
+    assert app.engine_status()['available']
+    accounts, queue, capsule = frozen(app)
+    first = queue.submit(capsule, 'science')
+    assert queue.submit(capsule, 'science') == first
+    stop = inspect_pool(stop=True)
+    assert stop['stopping'] and not stop['active_tasks_cancelled']
+    wait(lambda: not process_alive(app.service.pool_client.record['owner']))
+    assert work_once(accounts)
+    assert not work_once(accounts)
+    assert queue.submit(capsule, 'science') == {**first, 'state': 'succeeded'}
+    files = queue.workspace.export(capsule, first['run_id'])['files']
+    assert set(files) == {'groups.json', 'report.txt', 'chart.svg'}
+    assert not inspect_pool()['running']
+    assert not list(app.service.jobs_dir.glob('*/job.json'))
 
 
-def test_dead_client_does_not_stop_pool_worker(managed, tmp_path):
+def test_abrupt_client_exit_releases_its_buffers_and_keeps_queued_work(managed, tmp_path):
     app = managed()
-    request = tmp_path / 'graph.json'; request.write_text(graph(app).model_dump_json(), encoding='utf-8')
+    accounts, queue, capsule = frozen(app)
     reply = tmp_path / 'child.json'
     script = '''import json, os, sys
 from pathlib import Path
+from operon.accounts import Accounts
+from operon.analysis_queue import LocalQueue
 from operon.application import Application
-from src.web.models import Graph
+from operon.engine.transport import transport_admission
 from src.web.service import Settings
-root=Path(sys.argv[1])
-app=Application(Settings(root,root/'.studio',root/'ui',code_root=Path(sys.argv[2])))
-job=app.service.launch(Graph.model_validate_json(Path(sys.argv[3]).read_text(encoding='utf-8')),request_id='child')
-Path(sys.argv[4]).write_text(json.dumps({'id':job['id']}))
+root = Path(sys.argv[1])
+app = Application(Settings(root, root/'.studio', root/'ui', code_root=Path(sys.argv[2])))
+accounts = Accounts(root/'data', root/'secrets')
+queue = LocalQueue(accounts, accounts._peer_account(sys.argv[3]))
+transfer = transport_admission(app.service)
+assert transfer.reserve('held', {'kind': 'transport', 'reserved_bytes': transfer.capacity})
+job = queue.submit(sys.argv[4], 'disconnected')
+Path(sys.argv[5]).write_text(json.dumps({'job': job, 'owner': app.service.pool_client.record['owner']}))
 os._exit(0)
 '''
-    subprocess.run([sys.executable, '-c', script, str(app.service.root), str(app.service.settings.code_root),
-                    str(request), str(reply)], check=True, timeout=90)
-    job = json.loads(reply.read_text())
-    wait(lambda: app.service.details(job['id'])['status'] == 'running')
-    assert finish(app, job)['status'] == 'complete'
+    subprocess.run([sys.executable, '-B', '-c', script, str(app.service.root),
+                    str(app.service.settings.code_root), queue.workspace.username, capsule, str(reply)],
+                   cwd=ROOT, check=True, timeout=90)
+    result = json.loads(reply.read_bytes())
+    assert queue.submit(capsule, 'disconnected') == result['job']
+    wait(lambda: not process_alive(result['owner']), timeout=35)
+    assert work_once(accounts) and not work_once(accounts)
+    assert queue.status(result['job']['run_id'])['state'] == 'succeeded'
+    assert app.engine_status()['pool']['coordinator']['pool']['transport_bytes'] == 0
 
 
-def test_live_different_pool_version_is_replaced_when_idle(managed):
+def test_live_different_pool_version_waits_for_transfers_and_retires_when_idle(managed):
     app = managed()
     assert app.engine_status()['available']
     _, root = locations()
     path = root / 'instance.json'
-    record = json.loads(path.read_text())
+    record = json.loads(path.read_bytes())
+    transport = transport_admission(app.service)
+    assert transport.reserve('live', {'kind': 'transport', 'reserved_bytes': 1024})
     try:
         path.write_text(json.dumps({**record, 'implementation': 'another-release'}), encoding='utf-8')
         other = managed('other')
         state = other.engine_status()
-        assert state['available']
-        new_record = json.loads(path.read_text())
-        assert new_record['implementation'] != 'another-release'
-        assert new_record['owner'] != record['owner']
+        assert not state['available'] and 'active tasks' in state['error']
+        assert process_alive(record['owner'])
+        assert inspect_pool()['coordinator']['pool']['transport_bytes'] == 1024
     finally:
-        path.write_text(json.dumps(record), encoding='utf-8')
+        transport.release('live')
+    assert other.engine_status()['available']
+    new_record = json.loads(path.read_bytes())
+    assert new_record['implementation'] == record['implementation']
+    assert new_record['owner'] != record['owner']
+    assert not process_alive(record['owner'])
 
 
 def test_legacy_is_explicit_only(managed, monkeypatch):
@@ -274,17 +321,20 @@ def test_remote_entry_automatically_shares_pool_and_durable_events(managed):
     try:
         owners = [remote.service.pool_client.record['owner'] for remote in remotes]
         assert owners[0] == owners[1]
-        workflow = graph(beta); workflow.memory['process_limit_mb'] = 512
+        for app, key in ((alpha, 'alpha-archived'), (beta, 'beta-archived'), (beta, 'another')):
+            archive(app, key, coordinated=True)
+        workflow = graph(beta)
         payload = {'graph': workflow.model_dump(mode='json'), 'request_id': 'e' * 32}
-        first = remotes[1].dispatch('run', payload)
-        repeated = remotes[1].dispatch('run', payload)
-        assert first['id'] == repeated['id']
+        for _ in range(2):
+            with pytest.raises(CommandError) as blocked:
+                remotes[1].dispatch('run', payload)
+            assert blocked.value.code == 'capsule_required'
         remotes[0].close()
-        value = wait(lambda: (v if (v := remotes[1].service.details(first['id']))['status'] in ('complete', 'failed')
-                              and v.get('lifecycle', {}).get('resources_released') else None), timeout=90)
-        assert value['status'] == 'complete', value.get('error')
-        page = remotes[1].dispatch('events', {'after': 0, 'run_id': first['id']})
-        assert page['available'] and any(e.get('run_id') == first['id'] for e in page['events'])
+        assert beta.jobs.cancel('beta-archived')['cancel_requested']
+        page = remotes[1].dispatch('events', {'after': 0, 'run_id': 'beta-archived'})
+        assert page['available'] and {e['run_id'] for e in page['events']} == {'beta-archived'}
+        assert sum(e['kind'] == 'run_cancel_requested' for e in page['events']) == 1
+        assert not remotes[1].dispatch('events', {'run_id': 'alpha-archived'})['events']
         assert inspect_pool()['owner'] == owners[0]
     finally:
         for remote in remotes:
@@ -324,31 +374,34 @@ def test_pool_and_other_client_work_survive_desktop_job_object_close(managed, tm
     limits = Limits(); limits.basic.flags = job_flags
     assert kernel.SetInformationJobObject(handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)), ctypes.get_last_error()
     app = managed()
-    request = tmp_path / 'request.json'; request.write_text(graph(app).model_dump_json(), encoding='utf-8')
+    accounts, queue, capsule = frozen(app)
     reply = tmp_path / 'host-ready.json'
     script = '''import json, sys, time
 from pathlib import Path
+from operon.accounts import Accounts
+from operon.analysis_queue import LocalQueue
 from operon.application import Application
-from src.web.models import Graph
 from src.web.service import Settings
 sys.stdin.readline()
-root=Path(sys.argv[1])
-app=Application(Settings(root,root/'.studio',root/'ui',code_root=Path(sys.argv[2])))
-job=app.jobs.launch(Graph.model_validate_json(Path(sys.argv[3]).read_text(encoding='utf-8')))
-Path(sys.argv[4]).write_text(json.dumps({'id':job['id'],'owner':app.service.pool_client.record['owner']}))
+root = Path(sys.argv[1])
+app = Application(Settings(root, root/'.studio', root/'ui', code_root=Path(sys.argv[2])))
+assert app.engine_status()['available']
+accounts = Accounts(root/'data', root/'secrets')
+queue = LocalQueue(accounts, accounts._peer_account(sys.argv[3]))
+job = queue.submit(sys.argv[4], 'survive-desktop')
+Path(sys.argv[5]).write_text(json.dumps({'job': job, 'owner': app.service.pool_client.record['owner']}))
 time.sleep(120)
 '''
-    host = subprocess.Popen([sys.executable, '-c', script, str(app.service.root),
-                             str(app.service.settings.code_root), str(request), str(reply)],
+    host = subprocess.Popen([sys.executable, '-B', '-c', script, str(app.service.root),
+                             str(app.service.settings.code_root), queue.workspace.username, capsule, str(reply)],
                             stdin=subprocess.PIPE, cwd=ROOT)
     try:
         assert kernel.AssignProcessToJobObject(handle, int(host._handle)), ctypes.get_last_error()
         host.stdin.write(b'start\n'); host.stdin.flush()
         wait(reply.exists)
         value = json.loads(reply.read_text())
-        wait(lambda: (app.service.jobs_dir / value['id'] / 'output/started.json').exists())
-        # A second real client observes the SAME pool before the owning host dies.
-        before = app.service.details(value['id'])
+        assert app.engine_status()['available']
+        assert queue.submit(capsule, 'survive-desktop') == value['job']
         assert app.service.pool_client.record['owner'] == value['owner']
         if job_flags & (0x800 | 0x1000):
             kernel.CloseHandle(handle); handle = None
@@ -360,10 +413,10 @@ time.sleep(120)
         host.wait(timeout=10)
         time.sleep(.3)
         assert process_alive(value['owner']), 'Desktop Job Object killed the shared pool'
-        after = app.service.details(value['id'])
-        assert after['worker'] == before['worker']
-        assert app.service.pool_client.record['owner'] == value['owner'], 'Pool was restarted instead of surviving'
-        assert finish(app, value)['status'] == 'complete'
+        assert app.engine_status()['pool']['owner'] == value['owner']
+        assert queue.status(value['job']['run_id']) == value['job']
+        assert work_once(accounts) and not work_once(accounts)
+        assert queue.submit(capsule, 'survive-desktop') == {**value['job'], 'state': 'succeeded'}
     finally:
         if handle: kernel.CloseHandle(handle)
         if host.poll() is None: host.kill()

@@ -131,7 +131,7 @@ class HostControllerEndpoint:
         record = store.cluster_request(**identity)
         machine = platform.machine().lower()
         response = {**envelope, 'host_identity': self.pool.engine.spec.pool_id,
-                    'host_pool_epoch': self.pool.coordinator.epoch,
+                    'host_pool_epoch': self.pool.engine.epoch,
                     'capacity_domain': self.pool.engine.spec.capacity_domain,
                     'target': {'os': platform.system().lower(),
                                'arch': {'amd64': 'x86_64', 'arm64': 'aarch64'}.get(machine, machine),

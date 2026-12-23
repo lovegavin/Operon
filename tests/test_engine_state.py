@@ -78,9 +78,16 @@ def test_cancel_uses_revision_and_completion_race_never_rewrites_success(tmp_pat
     assert run['cancel_requested'] and run['revision'] == 2
     with pytest.raises(StaleRevisionError):
         store.request_cancel('run-1', expected_revision=1)
-    store.mark_cancel_stopped('run-1')
-    assert store.run('run-1')['status'] == RunState.CANCELLED.value
-    assert store.run('run-1')['cancel_state'] == 'stopped'
+    stopped = store.mark_cancel_stopped('run-1')
+    assert stopped == store.run('run-1') == store.mark_cancel_stopped('run-1')
+    assert stopped['status'] == RunState.CANCELLED.value
+    assert stopped['cancel_state'] == 'stopped'
+    submission(store, key='other', run_id='already-done', unit='other')
+    done = store.transition_run('already-done', RunState.COMPLETE)
+    late = store.mark_cancel_stopped('already-done')
+    assert late == store.run('already-done') == store.mark_cancel_stopped('already-done')
+    assert late['status'] == done['status'] and late['revision'] == done['revision']
+    assert late['finished_at'] == done['finished_at'] and late['cancel_state'] == 'late'
 
 
 def test_lease_admission_is_atomic_and_all_or_nothing(tmp_path):

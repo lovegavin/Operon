@@ -4,7 +4,7 @@ New runs require capsule admission as described in docs/protocol/capsule-run.md.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, asdict
 import hmac
 import json
 import os
@@ -16,13 +16,12 @@ import time
 import uuid
 
 from .documents import capsule_required
-from .engine.contracts import EngineError, UnauthorizedError, StaleRevisionError
+from .engine.contracts import EngineError, UnauthorizedError, StaleRevisionError, TERMINAL_RUN_STATES
 from .engine.control import ControlLoop, ControlLimits, ControlError, limits_from_environment
 from .engine.admission_limits import PrincipalLimiter
-from .engine.environment import EnvironmentBusy, EnvironmentGuard
-from .engine.executor import ExecutionContext, ExecutionResult
+from .engine.environment import EnvironmentGuard
 from .engine.facade import EngineRuntime, owner_identity, pool_owner
-from .engine.supervisor import SupervisorError, identity_alive
+from .engine.supervisor import identity_alive
 
 
 RETIRED_SUBMISSIONS = frozenset({'run.submit', 'plan.submit', 'cluster.submit', 'cluster.plan.submit'})
@@ -68,125 +67,6 @@ def bundled_catalog():
 
 def _resolve(root):
     return Path(root).expanduser().resolve()
-
-
-class MultiWorkspaceExecutor:
-    """Executor protocol adapter resolving each run by its workspace id."""
-
-    capability = 'multi-workspace-job-service'
-    resizable = False
-
-    def __init__(self, pool):
-        self.pool = pool
-
-    def _service(self, context: ExecutionContext):
-        run = context.run
-        workspace = run.get('workspace_id')
-        service = self.pool.services.get(workspace)
-        if service is None:
-            raise SupervisorError(
-                f'The run workspace is not registered: {workspace}',
-                code='capability_unavailable')
-        return service
-
-    def launch(self, context: ExecutionContext) -> ExecutionResult:
-        invocation = self.pool.invocation_executor(context.run)
-        if invocation is not None:
-            return invocation.launch(context)
-        service = self._service(context)
-        job_id = str(context.run['id'])
-        committed = (context.lease or {}).get('committed')
-        if not committed:
-            raise SupervisorError('The coordinator did not attach a lease', code='capability_unavailable')
-        service._start_coordinated(job_id, context.attempt_id, committed)
-        value = service.details(job_id)
-        from .engine.executor import identity_for_job
-        identity = identity_for_job(service, job_id)
-        if value.get('status') == 'failed':
-            return ExecutionResult(state='failed', identity=identity, error=value.get('error'))
-        if value.get('status') == 'cancelled':
-            return ExecutionResult(state='cancelled', identity=identity)
-        return ExecutionResult(state='running', identity=identity, tree_alive=True)
-
-    def poll(self, context: ExecutionContext) -> ExecutionResult:
-        invocation = self.pool.invocation_executor(context.run)
-        if invocation is not None:
-            return invocation.poll(context)
-        service = self._service(context)
-        from .engine.executor import identity_for_job
-        job_id = str(context.run['id'])
-        value = service.details(job_id)
-        status = value.get('status')
-        identity = identity_for_job(service, job_id)
-        if value.get('tree_exited') is False and status in ('failed', 'cancelled', 'complete',
-                                                            'recovery_required'):
-            return ExecutionResult(state='running', identity=identity, tree_alive=True,
-                                   detail='worker tree not confirmed exited')
-        if status == 'complete':
-            return ExecutionResult(state='succeeded' if value.get('logs_complete') else 'running',
-                                   identity=identity, tree_alive=not value.get('logs_complete'))
-        if status == 'failed':
-            return ExecutionResult(state='failed' if value.get('logs_complete') else 'running',
-                                   error=value.get('error'), identity=identity,
-                                   tree_alive=not value.get('logs_complete'))
-        if status == 'cancelled':
-            return ExecutionResult(state='cancelled' if value.get('logs_complete') else 'running',
-                                   identity=identity, tree_alive=not value.get('logs_complete'))
-        return ExecutionResult(state='running', identity=identity, tree_alive=True)
-
-    def cancel(self, context: ExecutionContext, *, timeout: float = 10.0) -> ExecutionResult:
-        invocation = self.pool.invocation_executor(context.run)
-        if invocation is not None:
-            return invocation.cancel(context, timeout=timeout)
-        service = self._service(context)
-        from .engine.executor import identity_for_job
-        job_id = str(context.run['id'])
-        try:
-            service._cancel_local(job_id, coordinated=True, timeout=timeout)
-        except Exception as exc:  # noqa: BLE001 - coordinator keeps lease
-            return ExecutionResult(state='cancelled', tree_alive=True,
-                                   error=f'{type(exc).__name__}: {exc}')
-        value = service.details(job_id)
-        return ExecutionResult(state='cancelled' if value.get('logs_complete') else 'running',
-                               identity=identity_for_job(service, job_id),
-                               tree_alive=not value.get('logs_complete'))
-
-    def cancel_run(self, run_id: str) -> None:
-        for service in self.pool.services.values():
-            try:
-                service._cancel_local(str(run_id), coordinated=True, timeout=5)
-                return
-            except (KeyError, ValueError):
-                continue
-
-    def reconcile(self, context: ExecutionContext) -> ExecutionResult:
-        invocation = self.pool.invocation_executor(context.run)
-        if invocation is not None:
-            return invocation.reconcile(context)
-        service = self._service(context)
-        from .engine.executor import identity_for_job
-        job_id = str(context.run['id'])
-        value = service.details(job_id)
-        status = value.get('status')
-        identity = identity_for_job(service, job_id)
-        if value.get('tree_exited') is False and status in ('failed', 'cancelled', 'complete',
-                                                            'recovery_required'):
-            return ExecutionResult(state='running', identity=identity, tree_alive=True,
-                                   detail='recovery required: worker tree still alive')
-        if status in ('queued', 'preparing'):
-            return ExecutionResult(state='missing', identity=identity, detail='not-started')
-        if status == 'running':
-            if identity is not None and identity_alive(identity):
-                return ExecutionResult(state='running', identity=identity, tree_alive=True)
-            return ExecutionResult(state='unknown', identity=identity,
-                                   error='The JobService worker identity is not verifiable')
-        if status == 'complete':
-            return ExecutionResult(state='succeeded', identity=identity)
-        if status == 'failed':
-            return ExecutionResult(state='failed', error=value.get('error'), identity=identity)
-        if status == 'cancelled':
-            return ExecutionResult(state='cancelled', identity=identity)
-        return ExecutionResult(state='unknown', detail=f'job-status:{status}')
 
 
 def _registration_binding(*, explicit_library, library_root, previous_library, requested_manifest):
@@ -236,7 +116,7 @@ def _active_jobs(service):
     return active
 
 class PoolService:
-    """One authoritative allocator for registered workspaces in one pool."""
+    """Read workspace history and account for transfers without dispatching old runs."""
 
     def __init__(self, *, root, admission_dir, workspaces=(), catalog=None,
                  code_root=None, capacity_bytes=None, cpu_threads=None,
@@ -245,7 +125,6 @@ class PoolService:
         self.root.mkdir(parents=True, exist_ok=True)
         self.code_root = _resolve(code_root) if code_root else None
         self.owner = owner_identity()
-        self._plan_executors = {}
         from src.web.admission import HostAdmission
         # A crashed daemon may leave live workers whose leases only exist in
         # the durable engine store. Do not rescan free RAM and redefine their
@@ -290,8 +169,8 @@ class PoolService:
         self.coordinator = None
         self.executor = None
         try:
-            self.admission.claim_coordinator(self.owner)
-            self._claimed = True
+            # Even a stopped coordinator claims an epoch and recovers attempts on creation.
+            # This control service must never take ownership of an archived queue.
             for item in workspaces:
                 if isinstance(item, WorkspaceSpec):
                     self.add_workspace(item.root, principal=item.principal,
@@ -306,21 +185,8 @@ class PoolService:
                                        worker_python=item.get('worker_python'),
                                        manifest_only_registry=item.get('manifest_only_registry', False),
                                        library_root=item.get('library_root'))
-            self.executor = MultiWorkspaceExecutor(self)
-            self.coordinator = self.engine.coordinator(
-                self.executor, project='default', artifact_committer=self._commit_artifacts).coordinator
-            self.coordinator.trusted_principals.update(self._principals())
-            if start:
-                self.coordinator.start()
         except Exception:
-            try:
-                if self.coordinator is not None:
-                    self.coordinator.stop(cancel_attempts=False)
-            finally:
-                if self._claimed:
-                    self.admission.release_coordinator(self.owner)
-                self.engine.close()
-                self.admission.close()
+            self.shutdown()
             raise
 
     def _principals(self):
@@ -442,8 +308,6 @@ class PoolService:
             self.services[wid] = service
             self.workspaces[str(root)] = service
             self._by_id[wid] = service
-        if self.coordinator is not None:
-            self.coordinator.trusted_principals.add(principal)
         service.admission.baseline_bytes = min(service.admission.capacity // 8,
                                                 max(1 * 1024 ** 2,
                                                     service.admission.baseline_bytes))
@@ -505,7 +369,7 @@ class PoolService:
         running = 0
         if service is not None:
             running = sum(job.get('status') in ('running', 'preparing', 'queued')
-                          for job in service.jobs.values())
+                          for job in list(service.jobs.values()))
         return {'session_id': session_id, 'closed': True, 'pool_closed': False,
                 'running_jobs': running}
 
@@ -515,39 +379,12 @@ class PoolService:
         self._authorize(service, principal)
         service.shutdown(cancel_jobs=False)
         running = sum(job.get('status') in ('running', 'preparing', 'queued')
-                      for job in service.jobs.values())
+                      for job in list(service.jobs.values()))
         return {'workspace': str(service.root), 'accepting': False,
                 'pool_closed': False, 'running_jobs': running}
 
     def launch(self, workspace, graph, *, request_id=None, principal=None, session_id=None):
         raise capsule_required()
-
-    def invocation_executor(self, run):
-        execution = run.get('plan', {}).get('execution', {})
-        binding = execution.get('invocation_binding')
-        if binding is None:
-            return None
-        key = run['id']
-        with self._state_lock:
-            cached = self._plan_executors.get(key)
-            if cached is not None:
-                return cached
-            from .environment_store import EnvironmentStore
-            from .environment_store.verification import confined
-            from .execution.unit_executor import RunPlanExecutor
-            from .contracts.plan_operations import PlanExecutionBinding
-            service = self.services[run['workspace_id']]
-            binding = PlanExecutionBinding.model_validate(binding).model_dump(mode='json')
-            package = confined(service.root, binding['package_root'])
-            environment = confined(service.root, binding['environment_store'])
-            binding['storage'] = {key: str(confined(service.root, value))
-                                  for key, value in binding['storage'].items()}
-            binding['inputs'] = {key: {**value, 'path': str(confined(service.root, value['path']))}
-                                 for key, value in binding['inputs'].items()}
-            executor = RunPlanExecutor(service.directory / 'invocations',
-                environment_store=EnvironmentStore(environment), package_root=package, bindings=binding)
-            self._plan_executors[key] = executor
-            return executor
 
     def submit_plan(self, workspace, plan, binding, *, request_id, principal=None, session_id=None, run_id=None):
         raise capsule_required()
@@ -572,6 +409,7 @@ class PoolService:
     def plan_details(self, workspace, run_id, *, principal=None, session_id=None):
         service, run = self._plan_authorize(workspace, run_id, principal=principal, session_id=session_id)
         return {'run_id': run_id, 'state': run['status'], 'revision': run['revision'],
+                'cancel_requested': run['cancel_requested'],
                 'units': self.engine.store.units(run_id), 'attempts': self.engine.store.attempts(run_id),
                 'results': str(service.directory / 'invocations' / 'runs' / run_id / 'published')}
 
@@ -601,43 +439,50 @@ class PoolService:
     def plan_artifact_file(self, workspace, run_id, **options):
         return self._plan_read('artifact_file', workspace, run_id, **options)
 
-    def plan_cancel(self, workspace, run_id, *, principal=None, session_id=None):
-        """Authorize against the existing plan owner before publishing cancel intent."""
-        self.plan_details(workspace, run_id, principal=principal, session_id=session_id)
-        service = self.resolve(workspace)
-        if session_id is not None:
-            principal = self._session(session_id, workspace=workspace, principal=principal)['principal']
-        principal = self._authorize(service, principal)
+    def _request_cancel(self, run, reason):
+        if run['status'] in TERMINAL_RUN_STATES or run.get('cancel_requested'):
+            return
         try:
-            self.coordinator.cancel(run_id, principal=principal, reason='invocation plan cancellation')
+            self.engine.store.request_cancel(run['id'], expected_revision=run['revision'], reason=reason)
         except StaleRevisionError:
-            if self.engine.store.run(run_id)['status'] not in ('complete', 'failed', 'cancelled'):
+            current = self.engine.store.run(run['id'])
+            if current['status'] not in TERMINAL_RUN_STATES and not current['cancel_requested']:
                 raise
+
+    def plan_cancel(self, workspace, run_id, *, principal=None, session_id=None):
+        _, run = self._plan_authorize(workspace, run_id, principal=principal, session_id=session_id)
+        self._request_cancel(run, 'invocation plan cancellation')
         return self.plan_details(workspace, run_id, principal=principal, session_id=session_id)
 
     def submit_run(self, service, job, *, principal=None):
         raise capsule_required()
 
-    def details(self, workspace, run_id, *, principal=None, session_id=None):
+    def _owned_job(self, workspace, run_id, principal, session_id):
         service = self.resolve(workspace)
         if session_id is not None:
-            session = self._session(session_id, workspace=workspace, principal=principal)
-            principal = session['principal']
+            principal = self._session(session_id, workspace=workspace, principal=principal)['principal']
         principal = self._authorize(service, principal)
-        job = service.details(run_id)
+        job = service.require(run_id)
         if job.get('principal') and job['principal'] != principal:
             raise PoolAuthError('This run belongs to another scheduling principal')
-        run = None
-        attempt = None
-        lease = None
         try:
             run = self.engine.store.run(run_id)
-            attempts = self.engine.store.attempts(run_id)
-            attempt = attempts[-1] if attempts else None
-            if attempt:
-                lease = self.engine.store.lease(attempt['id'])
-        except Exception:  # noqa: BLE001 - adopt a legacy/uncoordinated job record too
-            pass
+        except KeyError:
+            run = None
+        if run is not None and (run['workspace_id'] != service.engine.workspace_id
+                                or run['principal'] != principal):
+            raise PoolAuthError('This run belongs to another workspace or scheduling principal')
+        if run is not None and (job.get('scheduling') != 'coordinator'
+                                or run['plan'].get('execution', {}).get('invocation_binding')):
+            raise PoolError('The stored identifier belongs to a different type of task')
+        return service, principal, job, run
+
+    def details(self, workspace, run_id, *, principal=None, session_id=None):
+        service, principal, snapshot, run = self._owned_job(workspace, run_id, principal, session_id)
+        job = service._local_details(snapshot)
+        attempts = self.engine.store.attempts(run_id) if run else []
+        attempt = attempts[-1] if attempts else None
+        lease = self.engine.store.lease(attempt['id']) if attempt else None
         if lease is not None:
             lease = dict(lease)
             for field in ('committed', 'request', 'target'):
@@ -660,64 +505,40 @@ class PoolService:
         return job
 
     def cancel(self, workspace, run_id, *, principal=None, session_id=None, reason='client cancel', compact=False):
-        service = self.resolve(workspace)
-        if session_id is not None:
-            session = self._session(session_id, workspace=workspace, principal=principal)
-            principal = session['principal']
-        principal = self._authorize(service, principal)
-        job = service.require(run_id)
-        if job.get('principal') and job['principal'] != principal:
-            raise PoolAuthError('This run belongs to another scheduling principal')
-        try:
-            self.coordinator.cancel(run_id, principal=principal, reason=reason)
-        except StaleRevisionError:
-            # The scientific worker can finish between polling and cleanup.
-            # Late cancellation acknowledges the durable terminal decision;
-            # it must not overwrite it or strand the parent workflow.
-            from .engine.contracts import RunState, TERMINAL_RUN_STATES
-            if RunState(self.engine.store.run(run_id)['status']) not in TERMINAL_RUN_STATES:
-                raise
-            return self.run_status(workspace, run_id, principal=principal) if compact else self.details(workspace, run_id, principal=principal)
-        with service.lock:
-            current = service.jobs.get(run_id)
-            if current is not None and current.get('status') in ('queued', 'running', 'preparing'):
-                current['cancel_requested'] = True
-                current['cancel_state'] = 'requesting'
-                from src.web.service import write_json
-                write_json(service.jobs_dir / run_id / 'job.json', current)
-        return self.run_status(workspace, run_id, principal=principal) if compact else self.details(workspace, run_id, principal=principal)
+        service, principal, job, run = self._owned_job(workspace, run_id, principal, session_id)
+        if run is None:
+            if job.get('scheduling') == 'coordinator':
+                raise PoolError('The original scheduling record is unavailable')
+            service._cancel_local(run_id, expected_job=job)
+        else:
+            self._request_cancel(run, reason)
+        read = self.run_status if compact else self.details
+        return read(workspace, run_id, principal=principal, session_id=session_id)
 
     def run_status(self, workspace, run_id, *, principal=None, session_id=None):
-        """Bounded lifecycle observation: no graph, file reads or historical logs."""
-        service = self.resolve(workspace)
-        if session_id is not None:
-            principal = self._session(session_id, workspace=workspace, principal=principal)['principal']
-        principal = self._authorize(service, principal)
-        with service.lock:
-            job = service.require(run_id)
-            if job.get('principal') and job['principal'] != principal:
-                raise PoolAuthError('This run belongs to another scheduling principal')
-            return {key: job.get(key) for key in ('id', 'status', 'logs_complete', 'exit_code',
-                'cancel_requested', 'compute_complete', 'tree_exited', 'resources_released', 'artifact_committed')}
+        """Observe the stored lifecycle without reading outputs or historical logs."""
+        _, _, job, _ = self._owned_job(workspace, run_id, principal, session_id)
+        return {key: job.get(key) for key in ('id', 'status', 'logs_complete', 'exit_code',
+            'cancel_requested', 'compute_complete', 'tree_exited', 'resources_released', 'artifact_committed')}
 
-    def events(self, workspace, *, after=0, limit=200, principal=None, session_id=None):
+    def events(self, workspace, *, after=0, limit=200, run_id=None, principal=None, session_id=None):
         service = self.resolve(workspace)
         if session_id is not None:
             session = self._session(session_id, workspace=workspace, principal=principal)
             principal = session['principal']
-        principal = self._authorize(service, principal)
+        self._authorize(service, principal)
         if service._engine_journal is None:
             return {'events': [], 'cursor': after, 'next_cursor': after}
-        page = service._engine_journal.page(after, limit=limit)
+        page = service._engine_journal.page(after, limit=limit, run_id=run_id)
         return page.to_json()
 
     def status(self):
-        coordinator = self.coordinator
         return {
             'schema_version': 1,
             'pool': self.engine.spec.to_json(),
             'owner': self.owner,
-            'coordinator': coordinator.status() if coordinator else {'running': False},
+            'coordinator': {'running': False, 'epoch': self.engine.epoch,
+                            'pool': self.engine.resources.snapshot().to_json()},
             'admission': self.admission.resources(),
             'environment_gate': self.environment_guard.status(),
             'workspaces': [
@@ -725,7 +546,7 @@ class PoolService:
                  'principal': service._pool_principal or service.engine.principal,
                  'jobs': len(service.jobs),
                  'running': sum(job.get('status') in ('running', 'preparing')
-                                for job in service.jobs.values())}
+                                for job in list(service.jobs.values()))}
                     for wid, service in list(self.services.items())],
             'trusted_principals': sorted(self._principals()),
             'sessions': len(self.sessions),
@@ -752,28 +573,9 @@ class PoolService:
         service.shutdown(cancel_jobs=False)
         return {'removed': str(service.root)}
 
-    def _commit_artifacts(self, payload, result):
-        run = payload.get('run') or {}
-        invocation = self.invocation_executor(run)
-        if invocation is not None:
-            from .engine.artifacts import ArtifactCommitter
-            return invocation.publish(payload, result, ArtifactCommitter(invocation.root, self.engine.store))
-        workspace = run.get('workspace_id')
-        service = self.services.get(workspace)
-        if service is None:
-            raise PoolError(f'Cannot commit artifacts for unregistered workspace: {workspace}')
-        return service._commit_job_artifacts(payload, result)
-
     def restart(self, *, stop=True):
-        """Stop coordinator authority but leave workers for adoption (test/recovery)."""
-        if stop and self.coordinator is not None:
-            self.coordinator.stop(cancel_attempts=False)
-        if self._claimed:
-            self.admission.release_coordinator(self.owner)
-            self._claimed = False
-        if self.engine is not None:
-            self.engine.close()
-        self._closed = True
+        """Close only this service's sessions and storage handles."""
+        self.shutdown()
 
     def shutdown(self):
         if self._closed:
@@ -783,7 +585,7 @@ class PoolService:
             self.sessions.clear()
         if self.coordinator is not None:
             try:
-                self.coordinator.stop(cancel_attempts=True)
+                self.coordinator.stop(cancel_attempts=False)
             except Exception:
                 # A live stopping thread still owns state and admission. Preserve
                 # every handle so shutdown can be retried without a second owner.
@@ -792,7 +594,7 @@ class PoolService:
             self.coordinator = None
         for service in list(self.services.values()):
             try:
-                service.shutdown(cancel_jobs=True)
+                service.shutdown(cancel_jobs=False)
             except Exception:  # noqa: BLE001 - close remaining workspaces
                 pass
         if self._claimed:
@@ -931,7 +733,8 @@ class PoolControlServer:
             value = action(request.workspace, request.run_id, principal=request.principal, session_id=request.session_id)
             if params.get('_compact'):
                 # Reserved lane never serializes every unit/attempt or full plan.
-                return {**{key: value[key] for key in ('run_id', 'state', 'results')}, 'revision': str(value['revision']),
+                return {**{key: value[key] for key in ('run_id', 'state', 'results', 'cancel_requested')},
+                        'revision': str(value['revision']),
                         'unit_count': len(value.get('units', ())), 'attempt_count': len(value.get('attempts', ()))}
             return value
         if method.startswith('cluster.'):
@@ -994,7 +797,7 @@ class PoolControlServer:
                                     reason=params.get('reason') or 'client cancel', compact=params.get('_compact') is True)
         if method == 'events.page':
             return self.pool.events(params.get('workspace'), after=int(params.get('after', 0)),
-                                    limit=int(params.get('limit', 200)),
+                                    limit=int(params.get('limit', 200)), run_id=params.get('run_id'),
                                     principal=params.get('principal'),
                                     session_id=params.get('session_id'))
         if method == 'workspace.close_session':

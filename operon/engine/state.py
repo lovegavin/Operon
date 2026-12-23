@@ -11,7 +11,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
+import socket
 import shutil
 from pathlib import Path
 import sqlite3
@@ -967,16 +969,19 @@ class StateStore:
             return self.run(run_id)
 
     def mark_cancel_stopped(self, run_id: str, *, actor='supervisor', error: str | None = None) -> dict:
-        current = self.run(run_id)
-        if RunState(current['status']) in TERMINAL_RUN_STATES:
-            # A committed success must never be rewritten by a late cancel.
-            self.update_run_cancel_state(run_id, 'late' if current['status'] != RunState.CANCELLED.value else 'stopped')
-            return self.run(run_id)
-        result = self.transition_run(run_id, RunState.CANCELLED, actor=actor,
-                                     reason='process tree stopped', error=error)
+        # Keep the final status, stop evidence and receipt in the same write.
         with self.transaction():
-            self.connection.execute("UPDATE runs SET cancel_state='stopped' WHERE id=?", (run_id,))
-        return result
+            current = self.run(run_id)
+            if RunState(current['status']) in TERMINAL_RUN_STATES:
+                # A committed success must never be rewritten by a late cancel.
+                state = 'stopped' if current['status'] == RunState.CANCELLED.value else 'late'
+                if current['cancel_state'] != state:
+                    self.update_run_cancel_state(run_id, state)
+            else:
+                self.transition_run(run_id, RunState.CANCELLED, actor=actor,
+                                    reason='process tree stopped', error=error)
+                self.connection.execute("UPDATE runs SET cancel_state='stopped' WHERE id=?", (run_id,))
+            return self.run(run_id)
 
     def update_run_cancel_state(self, run_id: str, state: str) -> None:
         with self.transaction():
@@ -1374,6 +1379,16 @@ class StateStore:
         Explicit release means the caller has relinquished its buffers. A lost
         client never returns credits merely because a timeout elapsed.
         """
+        params = dict(pool_id=pool_id, lease_id=lease_id, owner=owner, size=size, release=release)
+        if self._transport_lease(**params):
+            return True
+        # A passive pool has no coordinator loop. Check for abandoned buffers
+        # outside the write transaction and retry only a denied reservation.
+        if self.reconcile_transport_leases(pool_id):
+            return self._transport_lease(**params)
+        return False
+
+    def _transport_lease(self, *, pool_id, lease_id, owner, size, release):
         with self.transaction():
             spec, _ = self.pool(pool_id)
             old = self.lease_by_id(lease_id)
@@ -1406,13 +1421,24 @@ class StateStore:
 
     def reconcile_transport_leases(self, pool_id):
         from .supervisor import identity_alive
+        reclaimed = 0
         for raw in self.active_leases(pool_id):
             if not raw['attempt_id'].startswith('transport:'):
                 continue
             owner = _load(raw['owner_json'], {})
             # An incomplete identity is uncertainty, not evidence of death.
-            if owner.get('pid') and owner.get('created') and owner.get('boot_id') and not identity_alive(owner):
-                self.transport_lease(pool_id=pool_id, lease_id=raw['id'], owner=owner, release=True)
+            pid, created, boot = owner.get('pid'), owner.get('created'), owner.get('boot_id')
+            if (type(pid) is not int or not 0 < pid <= 2**31 - 1
+                    or type(created) not in (float, int) or not 0 < created < math.inf
+                    or not isinstance(boot, str) or not boot or boot == 'boot:unknown'
+                    or owner.get('host') != socket.gethostname()):
+                continue
+            # The boot time can be rounded differently by separate processes.
+            # Keep a matching live PID and creation time even in that case.
+            if not identity_alive({'pid': pid, 'created': created}):
+                self._transport_lease(pool_id=pool_id, lease_id=raw['id'], owner=owner, size=None, release=True)
+                reclaimed += 1
+        return reclaimed
 
     def acquire_lease(self, *, attempt_id: str, pool_id: str, owner: dict,
                       request: ResourceRequest, lease_id: str | None = None,

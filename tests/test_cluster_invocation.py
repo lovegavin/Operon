@@ -107,7 +107,8 @@ def test_host_rejects_old_projected_plan_without_consuming_a_request_key(pool, m
             pytest.fail('Attempted preparation or submission of a historical plan')
 
         monkeypatch.setattr('operon.environment_store.EnvironmentStore', unexpected)
-        monkeypatch.setattr(service.coordinator, 'submit', unexpected)
+        assert service.coordinator is None
+        monkeypatch.setattr(service.engine.store, 'claim_submission', unexpected)
         with pytest.raises(CommandError) as rejected:
             service.submit_plan(workspace, payload['plan'], payload['binding'], request_id='plan', principal='alice')
         assert rejected.value.code == 'capsule_required'

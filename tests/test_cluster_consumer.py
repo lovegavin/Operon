@@ -218,8 +218,8 @@ def consumer_host(producer):
                                 engine=SimpleNamespace(workspace_id='workspace'))
 
     pool = SimpleNamespace(resolve=lambda _: workspace, _authorize=lambda _, principal: principal,
-        engine=SimpleNamespace(store=p['store'], spec=SimpleNamespace(pool_id='host-pool', capacity_domain='fixture')),
-        coordinator=SimpleNamespace(epoch=2),
+        engine=SimpleNamespace(store=p['store'], epoch=2,
+                               spec=SimpleNamespace(pool_id='host-pool', capacity_domain='fixture')),
         plan_details=lambda _, run_id, **kwargs: p['store'].run(run_id))
     endpoint = HostControllerEndpoint(pool, authenticated_controller_id='controller')
     consumer = ConsumerTemplate(workspace=str(p['workspace']), source_plan=source, source_unit_id='unit',
