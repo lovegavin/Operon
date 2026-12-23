@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import JSONResponse
 
 from operon.assets.manifest import strict_loads
 from operon.assets.plan import (
@@ -34,6 +34,9 @@ from operon.assets.plan import (
     validate_plan,
 )
 from operon.assets.store import AssetStore
+from operon.authorization import is_admin
+from operon.capsule.cli import history as capsule_history
+from operon.capsule.errors import CapsuleError
 
 UPLOAD_LIMIT = 1024 * 1024 * 1024
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
@@ -510,136 +513,59 @@ def mount_studio(app, service):
         return {"path": str(target), "name": filename, "size": total,
                 "sha256": digest.hexdigest(), "url": None}
 
-    # -- capsules (shared CapsuleService, no second implementation) --------
-    def _capsule_service():
-        from operon.capsule.service import CapsuleService
-        return CapsuleService(Path(service.directory) / "capsules")
+    # Historical metadata only. Current computation follows docs/protocol/capsule.md.
+    def _can_read_history(request: Request) -> bool:
+        # These shared records predate account ownership. The middleware gives
+        # every signed-in account an internal Studio token, including agents.
+        account = getattr(request.state, "account", None)
+        bearer = request.headers.getlist("authorization")
+        if (not is_admin(account) or account.get("status") != "active" or account.get("locked") is not False
+                or "x-pool-token" in request.headers or len(bearer) != 1):
+            return False
+        scheme, _, value = bearer[0].partition(" ")
+        return scheme.lower() == "bearer" and bool(value) and value == getattr(request.state, "session_token", None)
 
-    def _capsule_error(error: Exception):
-        from operon.capsule.errors import CAPSULE_NOT_FOUND, CapsuleError
-        if isinstance(error, CapsuleError):
-            status = 404 if error.code == CAPSULE_NOT_FOUND else 422
-            raise HTTPException(status, error.message) from error
-        raise error
+    def _require_history(request: Request, *, retired=False):
+        if not _can_read_history(request):
+            raise HTTPException(403, "History access denied")
+        if not retired and (request.query_params or "transfer-encoding" in request.headers
+                            or request.headers.getlist("content-length") not in ([], ["0"])):
+            raise HTTPException(400, "Invalid history query")
+
+    def _capsule_metadata(action, capsule_id=None):
+        try:
+            return capsule_history(Path(service.directory) / "capsules", action, capsule_id)
+        except CapsuleError as exc:
+            status = 422 if exc.code == "capsule_id_invalid" else 404
+            raise HTTPException(status, {"code": exc.code, "message": exc.message}) from None
 
     @app.get("/api/studio/capsules")
-    async def studio_capsules():
-        return {"capsules": await asyncio.to_thread(_capsule_service().list)}
+    def studio_capsules(request: Request):
+        _require_history(request)
+        return {"capsules": _capsule_metadata("list")}
 
     @app.get("/api/studio/capsules/{capsule_id}")
-    async def studio_capsule_show(capsule_id: str):
-        try:
-            return await asyncio.to_thread(_capsule_service().inspect, capsule_id)
-        except Exception as error:  # noqa: BLE001 - mapped to a stable HTTP code
-            _capsule_error(error)
+    def studio_capsule_show(capsule_id: str, request: Request):
+        _require_history(request)
+        return _capsule_metadata("show", capsule_id)
 
     @app.get("/api/studio/capsules/{capsule_id}/asset-plan")
-    async def studio_capsule_asset_plan(capsule_id: str):
-        try:
-            service_value = _capsule_service()
-            summary = await asyncio.to_thread(service_value.inspect, capsule_id)
-            plan = await asyncio.to_thread(service_value.asset_plan, capsule_id)
-        except Exception as error:  # noqa: BLE001 - mapped to a stable HTTP code
-            _capsule_error(error)
-        return {"capsule_id": capsule_id, "asset_plan": plan, "checks": summary.get("checks") or [],
-                "bindings": summary.get("bindings") or [], "manifest": summary.get("manifest") or {}}
+    def studio_capsule_asset_plan(capsule_id: str, request: Request):
+        _require_history(request)
+        return _capsule_metadata("asset-plan", capsule_id)
 
-    @app.post("/api/studio/capsules/{capsule_id}/accept")
-    async def studio_capsule_accept(request: Request, capsule_id: str, payload: dict):
-        actor = await asyncio.to_thread(_actor, request)
-        try:
-            return await asyncio.to_thread(_capsule_service().accept, capsule_id,
-                                           accepted_by=actor, note=payload.get("note"))
-        except Exception as error:  # noqa: BLE001
-            _capsule_error(error)
-
-    @app.post("/api/studio/capsules/{capsule_id}/reject")
-    async def studio_capsule_reject(request: Request, capsule_id: str, payload: dict):
-        actor = await asyncio.to_thread(_actor, request)
-        try:
-            return await asyncio.to_thread(_capsule_service().reject, capsule_id,
-                                           rejected_by=actor, reason=str(payload.get("reason") or ""))
-        except Exception as error:  # noqa: BLE001
-            _capsule_error(error)
-
-    @app.get("/api/studio/capsules/{capsule_id}/export")
-    async def studio_capsule_export(capsule_id: str):
-        try:
-            result = await asyncio.to_thread(_capsule_service().export, capsule_id)
-        except Exception as error:  # noqa: BLE001
-            _capsule_error(error)
-        return FileResponse(result["archive"], filename=f"{capsule_id}.zip",
-                            media_type="application/zip")
-
-    @app.post("/api/studio/capsules/compose")
-    async def studio_capsule_compose(request: Request, payload: dict):
-        """Freeze the current canvas graph (+ parameters + asset plan) into a capsule.
-
-        The shared CapsuleService only accepts a source directory; this adapter writes
-        the documents into a managed staging directory and lets the service do identity,
-        staging and publication. No second capsule engine.
-        """
-        actor = await asyncio.to_thread(_actor, request)
-        graph = payload.get("graph")
-        if not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list):
-            raise HTTPException(422, "需要当前图（graph.nodes）才能封装胶囊。")
-        if not graph["nodes"]:
-            raise HTTPException(422, "当前图还没有节点，无法封装胶囊。")
-        parameters = payload.get("parameters") or {}
-        if not isinstance(parameters, dict):
-            raise HTTPException(422, "参数集必须是 JSON 对象。")
-        asset_plan = payload.get("asset_plan")
-        if asset_plan is not None and not isinstance(asset_plan, dict):
-            raise HTTPException(422, "资产计划必须是 JSON 对象。")
-        folder = _uploads_root(service) / ("capsule-" + uuid.uuid4().hex[:12])
-        folder.mkdir(parents=True, exist_ok=True)
-        document = graph if graph.get("format") == "operon.graph/1" else {
-            "format": "operon.graph/1", "graph": graph,
-        }
-        (folder / "graph.json").write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
-        (folder / "parameters.json").write_text(json.dumps(parameters, ensure_ascii=False, indent=2), encoding="utf-8")
-        if asset_plan is not None:
-            (folder / "asset-plan.json").write_text(json.dumps(asset_plan, ensure_ascii=False, indent=2), encoding="utf-8")
-        try:
-            result = await asyncio.to_thread(_capsule_service().build, folder,
-                                             created_by=actor, trust="built-local")
-        except Exception as error:  # noqa: BLE001 - mapped to a stable HTTP code
-            _capsule_error(error)
-        return {**result, "source": str(folder)}
-
-    @app.post("/api/studio/capsules/{capsule_id}/run")
-    async def studio_capsule_run(request: Request, capsule_id: str, payload: dict):
-        actor = await asyncio.to_thread(_actor, request)
-        try:
-            return await asyncio.to_thread(_capsule_service().run, capsule_id,
-                                           mode="local", execute=bool(payload.get("execute")),
-                                           requested_by=actor)
-        except Exception as error:  # noqa: BLE001
-            _capsule_error(error)
-
-    @app.post("/api/studio/capsules/import")
-    async def studio_capsule_import(request: Request):
-        await asyncio.to_thread(_actor, request)
-        data = await request.body()
-        if not data:
-            raise HTTPException(422, "胶囊归档为空。")
-        try:
-            return await asyncio.to_thread(_capsule_service().import_archive, data,
-                                           created_by="studio")
-        except Exception as error:  # noqa: BLE001
-            _capsule_error(error)
-
-    @app.post("/api/studio/capsules/build")
-    async def studio_capsule_build(request: Request, payload: dict):
-        actor = await asyncio.to_thread(_actor, request)
-        source = Path(str(payload.get("source") or "")).expanduser()
-        if not source.is_dir():
-            raise HTTPException(422, "请选择包含 graph.json 的胶囊源码目录。")
-        try:
-            return await asyncio.to_thread(_capsule_service().build, source,
-                                           created_by=actor)
-        except Exception as error:  # noqa: BLE001
-            _capsule_error(error)
+    @app.post("/api/studio/capsules/{capsule_id}/accept", include_in_schema=False)
+    @app.post("/api/studio/capsules/{capsule_id}/reject", include_in_schema=False)
+    @app.get("/api/studio/capsules/{capsule_id}/export", include_in_schema=False)
+    @app.post("/api/studio/capsules/{capsule_id}/run", include_in_schema=False)
+    @app.post("/api/studio/capsules/compose", include_in_schema=False)
+    @app.post("/api/studio/capsules/import", include_in_schema=False)
+    @app.post("/api/studio/capsules/build", include_in_schema=False)
+    @app.get("/api/studio/remote/{name}/inventory", include_in_schema=False)
+    def retired_capsule_route(request: Request):
+        _require_history(request, retired=True)
+        return JSONResponse({"error": {"code": "capsule_read_only",
+                                       "message": "Historical capsules are read-only"}}, status_code=410)
 
     # -- library build jobs (cancel queued, resume failed/cancelled) --------
     def _library_jobs(request: Request) -> dict:
@@ -765,32 +691,33 @@ def mount_studio(app, service):
         return {"synced": len(state.get("packages") or []), "packages": state.get("packages") or [],
                 "remote": False, "message": "已刷新本地算子库索引；远端池同步接口待接入。"}
 
-        # -- object navigation read models -------------------------------------
+    # -- object navigation read models -------------------------------------
     @app.get("/api/studio/identity")
     async def studio_identity(request: Request):
         actor = await asyncio.to_thread(_actor_or_none, request)
+        account = getattr(request.state, "account", None) or {}
         return {"actor": actor, "authenticated": actor is not None,
-                "role": "owner" if actor else "anonymous",
+                "role": account.get("role", "anonymous"),
                 "capabilities": {"write": actor is not None, "publish": actor is not None,
-                                 "accept_capsule": actor is not None}}
+                                 "accept_capsule": False}}
 
     @app.get("/api/studio/objects")
     async def studio_objects(request: Request):
-        """One cheap read model for the object navigator.
-
-        No hashing and no network here; detail pages re-read the authoritative
-        endpoint for their object.
-        """
-        from operon.capsule.service import CapsuleService
+        """Local summaries for the object navigator."""
         from operon.tree_registry import TreeRegistry, TreeRegistryError
 
         actor = await asyncio.to_thread(_actor_or_none, request)
-        drafts = [_summary(_read_draft(path)) for path in sorted(_drafts_root(service).glob("*.json"))]
+        drafts_dir = Path(service.directory) / "asset-plan-drafts"
+        drafts = [_summary(_read_draft(path)) for path in sorted(drafts_dir.glob("*.json"))]
         published = [_published_summary(plan, path) for plan, path in _published_plans(service)]
-        try:
-            capsules = await asyncio.to_thread(_capsule_service().list)
-        except Exception:  # noqa: BLE001 - capsule store may be absent
-            capsules = []
+        capsules = []
+        if _can_read_history(request):
+            _require_history(request)
+            try:
+                capsules = await asyncio.to_thread(_capsule_metadata, "list")
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
         try:
             libraries = service.plugins.state()
         except Exception:  # noqa: BLE001
@@ -882,45 +809,26 @@ def mount_studio(app, service):
         return {"fingerprint": fingerprint, "tree": record, "path": path,
                 "text": text, "size": target.stat().st_size}
 
-    def _remote_runtime(request: Request):
-        runtime = getattr(request.app.state, "remote_runtime", None)
-        if runtime is None:
-            raise HTTPException(503, "远端运行时尚未启动。")
-        return runtime
-
     @app.get("/api/studio/remote/jobs")
-    async def studio_remote_jobs(request: Request):
-        # Read-only ledger view: no peer call, so a dead network still answers.
-        _actor(request, "context")
-        runtime = _remote_runtime(request)
-        return await asyncio.to_thread(runtime.state)
+    def studio_remote_jobs(request: Request):
+        from .remote_capsule_api import job_history
 
-    @app.get("/api/studio/remote/{name}/inventory")
-    async def studio_remote_inventory(name: str, request: Request):
-        _actor(request, "context")
-        runtime = _remote_runtime(request)
-        try:
-            return await asyncio.to_thread(runtime.inventory, name)
-        except Exception as error:  # noqa: BLE001 - mapped to a stable HTTP code
-            from operon.remote_ops import RemoteOpsError
-
-            if isinstance(error, RemoteOpsError):
-                raise HTTPException(502, error.to_dict()) from error
-            raise
+        _require_history(request)
+        return {"jobs": job_history(request.app.state.remote_job_history)}
 
     @app.get("/api/studio/diagnostics")
-    async def studio_diagnostics():
+    async def studio_diagnostics(request: Request):
         from operon import __version__
         assets = AssetStore(AssetStore.default_root(service.root))
         return {
             "version": __version__,
             "root": str(service.root),
             "plugins": str(service.plugins.directory),
-            "capsules": str(Path(service.directory) / "capsules"),
+            "capsules": str(Path(service.directory) / "capsules") if _can_read_history(request) else None,
             "assets": str(assets.root),
             "asset_index": str(assets.index_file),
             "asset_index_exists": assets.index_file.is_file(),
-            "drafts": len(list(_drafts_root(service).glob("*.json"))),
+            "drafts": len(list((Path(service.directory) / "asset-plan-drafts").glob("*.json"))),
             "published": len(list(_published_plans(service))),
         }
 

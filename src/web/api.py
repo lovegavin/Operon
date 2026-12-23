@@ -55,22 +55,17 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
     policy = AccessPolicy.from_settings(settings)
     # Admission owns the one host snapshot. UI and workers use that same value.
     automatic_memory_budget = service.resources().get('capacity_bytes') or None
-    remote_runtime = None
     @asynccontextmanager
     async def lifespan(app):
         bridge.publish(getattr(app.state, "instance_url", None) or settings.instance_url)
         if not settings.testing:
             from operon.runtime import remember_runtime
             remember_runtime()
-            if remote_runtime is not None:
-                remote_runtime.start()
         from operon import processes as managed
         tree_root, tree_fp = managed.resolve_tree_identity()
         if tree_root is not None and tree_fp:
             managed.sweep(tree_fp, root=tree_root)
         yield
-        if remote_runtime is not None:
-            remote_runtime.stop()
         bridge.close()
         application.shutdown()
         if tree_root is not None and tree_fp:
@@ -113,16 +108,8 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
     mount_capsules(app, application, bridge)
     from .remote_capsule_api import mount_remote_capsules
     mount_remote_capsules(app, application, bridge)
-    from operon.remote.runtime import RemoteJobLedger, RemoteRuntime, ledger_path, poll_seconds
-    from .capsule_api import _capsule_service as _local_capsules
-    from .remote_capsule_api import _manager as _remote_manager
-    remote_runtime = RemoteRuntime(
-        _remote_manager(application),
-        ledger=RemoteJobLedger(ledger_path(settings)),
-        capsule_service=lambda: _local_capsules(application),
-        interval=poll_seconds(settings),
-    )
-    app.state.remote_runtime = remote_runtime
+    from operon.remote.runtime import ledger_path
+    app.state.remote_job_history = ledger_path(settings)
     from .nodes_api import mount_nodes
     mount_nodes(app, service)
     executions = application.executions

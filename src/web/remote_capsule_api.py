@@ -1,47 +1,41 @@
 """Authorized local snapshots of historical connections and jobs."""
 
-import json
 import re
-import stat
 
 from fastapi import HTTPException, Request
 
-from operon.remote.runtime import STATUSES
+from operon import history_files
+from operon.plan_store import strict_object
+from operon.remote.runtime import LEDGER_SCHEMA, STATUSES
 
 
-def _manager(application):
-    from .remote_service import RemoteManager
-
-    service = application.service
-    manager = getattr(service, "remotes", None)
-    if manager is None:
-        manager = RemoteManager(service)
-        service.remotes = manager
-    return manager
-
-
-def _job(path, connection, job_id):
-    # RemoteJobLedger.get quarantines corrupt files. History reads must leave them alone.
+def job_history(path):
+    """Read local summaries without starting a poller or quarantining the ledger."""
+    if path is None:
+        return []
     try:
-        info = path.lstat()
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-            return None
-        document = json.loads(path.read_bytes())
+        with history_files.directory(path.parent) as (folder, fd):
+            record = strict_object(history_files.read_text(folder, fd, path.name))
+        if record.get("schema") != LEDGER_SCHEMA or not isinstance(record.get("jobs"), list):
+            raise ValueError
+    except FileNotFoundError:
+        return []
     except (OSError, ValueError, RecursionError):
-        return None
-    if not isinstance(document, dict) or not isinstance(document.get("jobs"), list):
-        return None
-    for item in document["jobs"]:
-        if (isinstance(item, dict) and item.get("job_id") == job_id
-                and item.get("connection") == connection and item.get("status") in STATUSES):
-            view = {"job_id": job_id, "connection": connection, "status": item["status"]}
-            for field in ("run_id", "capsule_id"):
-                value = item.get(field)
-                if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value):
-                    view[field] = value
-            return view
-    return None
+        raise HTTPException(404, "Local job history unavailable") from None
+    jobs = []
+    seen = set()
+    for job in record["jobs"]:
+        if not isinstance(job, dict) or job.get("status") not in STATUSES:
+            continue
+        row = {key: job[key] for key in ("connection", "job_id", "run_id", "capsule_id")
+               if isinstance(job.get(key), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", job[key])}
+        if "connection" in row and "job_id" in row:
+            key = (row["connection"], row["job_id"])
+            if key in seen:
+                raise HTTPException(404, "Local job history unavailable")
+            seen.add(key)
+            jobs.append({**row, "status": job["status"]})
+    return jobs
 
 
 def mount_remote_capsules(app, application, bridge):
@@ -58,9 +52,10 @@ def mount_remote_capsules(app, application, bridge):
     @app.get("/api/v1/remote/capsules/{job_id}/receipt")
     def capsule_status(job_id: str, request: Request, connection: str = ""):
         bridge.actor(request, "context")
-        runtime = getattr(app.state, "remote_runtime", None)
-        ledger = getattr(runtime, "ledger", None)
-        record = _job(ledger.path, connection, job_id) if connection and ledger is not None else None
-        if record is None:
-            raise HTTPException(404, {"code": "not_found", "message": "No local job record"})
-        return record
+        if request.query_params.multi_items() != [("connection", connection)] and request.query_params:
+            raise HTTPException(400, "Invalid history query")
+        if connection:
+            for record in job_history(getattr(app.state, "remote_job_history", None)):
+                if record["connection"] == connection and record["job_id"] == job_id:
+                    return record
+        raise HTTPException(404, {"code": "not_found", "message": "No local job record"})

@@ -1,21 +1,9 @@
-"""Registry-driven MCP tools: one tool per catalogued action.
-
-Every tool is generated from :mod:`operon.action_registry`.  The parameter
-schema, the tool name and the transport call all come from the same record the
-CLI uses, so the MCP surface cannot drift from ``operon actions <id>`` or from
-the HTTP route the studio calls.
-
-Tool names are the action id with ``.`` replaced by ``_`` (``library.install``
-becomes ``library_install``).  A read-only MCP client (``context`` scope only)
-receives only read tools; write, run and plugin tools appear when the client
-holds the matching scope, mirroring the existing CLI/MCP permission model.
-"""
+"""Historical action tools. The active root server lives in operon.mcp_server."""
 
 from __future__ import annotations
 
-import json
 import os
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Literal
 
 from .action_cli import perform, scopes_for
 from .action_registry import ACTIONS, GROUPS, Action, ActionError
@@ -83,6 +71,8 @@ def _tool_source(action: Action) -> str:
     ordered += [item for item in action.params if not item.required]
     for param in ordered:
         annotation = _PY_TYPE[param.type]
+        if param.choices:
+            annotation = "Literal[" + ", ".join(map(repr, param.choices)) + "]"
         if param.required:
             parts.append(f"{param.name}: {annotation}")
         else:
@@ -94,7 +84,7 @@ def _tool_source(action: Action) -> str:
 
 def build_tool(action: Action, invoke: Callable[[str, dict[str, Any]], Any]) -> Callable[..., dict]:
     """Create a typed callable whose signature mirrors the action schema."""
-    namespace: dict[str, Any] = {"__invoke": invoke, "__name__": tool_name(action)}
+    namespace: dict[str, Any] = {"__invoke": invoke, "__name__": tool_name(action), "Literal": Literal}
     exec(compile(_tool_source(action), f"<action {action.id}>", "exec"), namespace)  # noqa: S102
     function = namespace["__action_tool"]
     function.__doc__ = action.description or action.title
@@ -106,57 +96,87 @@ def _clean(values: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in values.items() if value is not None}
 
 
-#: The installation owner when nothing identifies the MCP caller.  The stdio
-#: transport has no login of its own, so a client that presents no account
-#: behaves exactly as before (local operator).  ``account``/``role`` on the
-#: client or ``OPERON_MCP_KEY`` bind a real account and enable the role gate.
-OWNER_PRINCIPAL = {"username": "local-owner", "role": "admin", "status": "active"}
-
-
 def principal_for(client: Any, account: Any = None) -> dict[str, Any]:
-    """Resolve the account behind one MCP client call.
-
-    Precedence: an explicit account argument, then the client attributes
-    account/role (embedders and tests), then OPERON_MCP_KEY.  A present but
-    invalid key denies instead of falling back to the owner.
-    """
-
-    if isinstance(account, dict) and account.get("username"):
-        return dict(account)
-    bound = getattr(client, "account", None)
-    if isinstance(bound, dict) and bound.get("username"):
-        return dict(bound)
-    role = getattr(client, "role", None)
-    if isinstance(role, str) and role:
-        return {"username": str(getattr(client, "name", "mcp") or "mcp"),
-                "role": role, "status": "active"}
+    """A supplied MCP key must remain valid even when account details are cached."""
     key = getattr(client, "mcp_key", None) or os.environ.get("OPERON_MCP_KEY", "")
-    key = str(key or "").strip()
-    if not key:
-        return dict(OWNER_PRINCIPAL)
-    try:
-        return _account_store(client).verify_mcp_key(key)
-    except Exception:  # invalid, expired or revoked key: deny, never escalate
-        return {"username": "mcp-key-invalid", "role": "user", "status": "inactive"}
+    if key:
+        try:
+            return _account_store(client).verify_mcp_key(str(key).strip())
+        except Exception:
+            return {"username": "mcp-key-invalid", "role": "user", "status": "inactive"}
+    for bound in (account, getattr(client, "account", None)):
+        if isinstance(bound, dict) and bound.get("username"):
+            return dict(bound)
+    return {}
+
+
+# Generated routes must use the same capability as their curated equivalents.
+_ADMIN_ALIASES = {
+    "library.install_library": "library.install",
+    "library.remove_library": "library.remove",
+    "library.manage_library": "library.manage",
+    "routes.import_collection": "library.import_collection",
+    "routes.import_route_archive": "library.import_archive",
+    "routes.remove_route_collection": "library.collection_delete",
+    "remote.save_post": "remote.save",
+    "assets.delete_asset_plan": "assets.plan_publish",
+    "assets.update_asset_plan": "assets.plan_publish",
+    "studio.plan_publish": "assets.plan_publish",
+}
+
+
+def _capability(action: Action) -> str | None:
+    if action.permission == "pool:read":
+        return "pool.history"
+    if action.permission == "history:read":
+        return "studio.history"
+    if action.id in ("gateway.drain", "pool.stop", "remote.pool_stop", "diagnostic.updates_apply"):
+        return action.id
+    if action.id == "assets.install_asset_plan":
+        return "asset.install"
+    if action.id in ("remote.remove", "remote.remove_remote"):
+        return "remote.remove"
+    return action_capability(_ADMIN_ALIASES.get(action.id, action.id))
+
+
+def _allowed(action: Action, principal: dict[str, Any], client: Any) -> bool:
+    scopes = set(getattr(client, "scopes", ()) or ())
+    if not set(scopes_for(action)).issubset(scopes):
+        return False
+    if principal.get("status") != "active" or principal.get("locked"):
+        return False
+    # A grant for the root command catalog is not a wildcard for old actions.
+    if "scope" in principal and not {"*", action.id}.intersection(
+            item.strip() for item in str(principal["scope"]).split(",")):
+        return False
+    if action.permission in {"history:read", "pool:read"}:
+        if not (getattr(client, "mcp_key", None) or os.environ.get("OPERON_MCP_KEY")):
+            return False
+        if principal.get("locked") is not False or "scope" not in principal:
+            return False
+    return not _capability(action) or is_admin(principal)
 
 
 def _account_store(client: Any):
-    """Accounts store for this client: an explicit binding, else the root."""
+    """Use a bound store or an explicitly configured root only."""
 
     bound = getattr(client, "accounts", None)
     if bound is not None and hasattr(bound, "verify_mcp_key"):
         return bound
-    from .module_mcp import default_root
-    from .root_cli import RootApp
-    return RootApp(root=default_root()).accounts
+    from .accounts import Accounts
+    from .paths import data_dir, default_root, secrets_dir
+
+    root = getattr(client, "root", None)
+    if not root and os.environ.get("OPERON_ROOT"):
+        root = default_root()
+    if not root:
+        raise ValueError("No account store is bound to this action client")
+    return Accounts(data_dir(root), secrets_dir(root))
 
 
 def _deny(action: Action, principal: dict[str, Any], capability: str,
           client: Any) -> dict[str, Any]:
-    try:
-        accounts = _account_store(client)
-    except Exception:  # pragma: no cover - audit must never break the call
-        accounts = None
+    accounts = getattr(client, "accounts", None)
     if accounts is not None:
         record_denial(accounts, principal, capability, surface="mcp",
                       detail={"action": action.id})
@@ -166,10 +186,9 @@ def _deny(action: Action, principal: dict[str, Any], capability: str,
         "error": {
             "code": CODE_PERMISSION_DENIED,
             "message": (
-                "administrator required for {0}; account {1} (role {2}) "
-                "is not allowed".format(capability,
-                                        principal.get("username") or "?",
-                                        principal.get("role") or "user")
+                f"administrator required for {capability}"
+                if _capability(action) and not is_admin(principal)
+                else f"Permission denied for {action.id}"
             ),
         },
     }
@@ -181,11 +200,9 @@ def handle_call(action_id: str, arguments: dict[str, Any], client: Any,
     action = ACTIONS.get(action_id)
     if action is None:
         raise ActionError(f"unknown action {action_id!r}", "action_unknown")
-    capability = action_capability(action.id)
-    if capability:
-        principal = principal_for(client, account)
-        if not is_admin(principal):
-            return _deny(action, principal, capability, client)
+    principal = principal_for(client, account)
+    if not _allowed(action, principal, client):
+        return _deny(action, principal, _capability(action) or action.id, client)
     result = perform(action, dict(arguments or {}), client)
     return {"action": action.id, "result": result}
 
@@ -203,7 +220,7 @@ def build_tools(invoke: Callable[[str, dict[str, Any]], Any],
     return tools
 
 
-def catalog_tool(invoke: Callable[[str, dict[str, Any]], Any] | None = None) -> Callable[..., dict]:
+def catalog_tool(*, visible: Callable[[], dict[str, Action]] | None = None) -> Callable[..., dict]:
     """Discovery tool: list or describe actions without calling them."""
 
     def operon_actions(query: str | None = None, group: str | None = None,
@@ -215,14 +232,15 @@ def catalog_tool(invoke: Callable[[str, dict[str, Any]], Any] | None = None) -> 
             group: Restrict the listing to one group.
             limit: Maximum rows returned.
         """
-        if query and query in ACTIONS:
-            action = ACTIONS[query]
+        actions = visible() if visible is not None else ACTIONS
+        if query and query in actions:
+            action = actions[query]
             payload = action.to_dict()
             payload["schema"] = input_schema(action)
             return payload
         needle = (query or "").lower()
         rows = []
-        for action in ACTIONS.values():
+        for action in actions.values():
             if group and action.group != group:
                 continue
             if needle and not (needle in action.id.lower() or needle in action.title.lower()
@@ -232,7 +250,8 @@ def catalog_tool(invoke: Callable[[str, dict[str, Any]], Any] | None = None) -> 
                          "title": action.title, "http": action.http,
                          "blocked": action.blocked or None})
         rows = rows[:max(1, int(limit))]
-        return {"count": len(rows), "actions": rows, "groups": GROUPS,
+        groups = {action.group: GROUPS[action.group] for action in actions.values()}
+        return {"count": len(rows), "actions": rows, "groups": groups,
                 "usage": "Call the tool named after the id with dots replaced by underscores."}
 
     return operon_actions
@@ -240,7 +259,11 @@ def catalog_tool(invoke: Callable[[str, dict[str, Any]], Any] | None = None) -> 
 
 def _transport_invoke(client: Any) -> Callable[[str, dict[str, Any]], dict]:
     def invoke(action_id: str, values: dict[str, Any]) -> dict:
-        return handle_call(action_id, _clean(values), client)
+        response = handle_call(action_id, _clean(values), client)
+        if response.get("status") == "error":
+            error = response["error"]
+            raise ActionError(error["message"], error["code"])
+        return response
     return invoke
 
 
@@ -256,21 +279,18 @@ def register_action_tools(server: Any, client: Any, *,
     if mode in ("0", "off", "none", "false"):
         return []
     wanted = set(groups) if groups else None
-    allowed = set(getattr(client, "scopes", ["context", "edit"]) or [])
-    privileged = is_admin(principal_for(client))
+    principal = principal_for(client)
     invoke = _transport_invoke(client)
     registered: list[str] = []
+    selected: dict[str, Action] = {}
     for action in ACTIONS.values():
         if wanted and action.group not in wanted:
             continue
-        if action.generated and not include_generated:
+        if action.generated and (not include_generated or mode == "curated"):
             continue
-        if mode == "curated" and action.generated:
+        if not _allowed(action, principal, client):
             continue
-        if not privileged and action_capability(action.id):
-            continue
-        if not set(scopes_for(action)).issubset(allowed):
-            continue
+        selected[action.id] = action
         function = build_tool(action, invoke)
         description = action.description or action.title
         if action.blocked:
@@ -281,7 +301,11 @@ def register_action_tools(server: Any, client: Any, *,
             server.add_tool(function, name=tool_name(action))
         registered.append(tool_name(action))
     if wanted is None or "diagnostic" in wanted:
-        discovery = catalog_tool(invoke)
+        def visible():
+            current = principal_for(client)
+            return {key: action for key, action in selected.items() if _allowed(action, current, client)}
+
+        discovery = catalog_tool(visible=visible)
         try:
             server.add_tool(discovery, name="operon_actions",
                             description="List or describe registry-driven Operon actions")

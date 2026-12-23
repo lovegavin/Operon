@@ -325,10 +325,14 @@ def test_library_build_has_one_route_and_returns_job(client):
     assert client.post('/api/studio/library/sync', json={}).status_code == 403
 
 
-def test_objects_and_capsule_error_codes(client):
+def test_objects_and_capsules_require_verified_account_for_history(client):
     objects = client.get('/api/studio/objects')
     assert objects.status_code == 200
     body = objects.json()
     assert {'plans', 'capsules', 'libraries', 'trees', 'counts'} <= set(body)
-    missing = client.get('/api/studio/capsules/sbx1_' + 'a' * 64)
-    assert missing.status_code == 404
+    assert body['capsules'] == [] and body['counts']['capsules'] == 0
+    for headers in ({}, {'x-studio-token': 'secret'}, {'x-pool-token': 'secret'}):
+        assert client.get('/api/studio/capsules/sbx1_' + 'a' * 64, headers=headers).status_code == 403
+        assert client.get('/api/studio/remote/jobs', headers=headers).status_code == 403
+        assert client.post('/api/studio/capsules/import', headers=headers).status_code == 403
+    assert not (client.service.directory / 'capsules').exists()

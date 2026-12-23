@@ -1,28 +1,8 @@
-"""One declarative catalog for every Operon action.
+"""Catalog for the historical Python action adapters.
 
-The studio UI is the feature baseline.  Each action is declared once here and
-the CLI (``operon actions <id>``), the MCP server (one tool per action) and the
-parity test all read the same record.  Nothing downstream may hand-write a
-second command or tool: a new action is a new ``ACTIONS`` entry, and
-``python -m operon.action_registry --check`` fails when the HTTP surface and
-the catalog drift apart.
-
-Two layers make up the catalog:
-
-``ACTIONS``
-    Curated records: stable ids (``library.install``), typed parameters,
-    permissions, error codes, blocked markers and CLI aliases.
-
-``ROUTE_ACTIONS`` (``operon/action_routes_generated.py``)
-    The completeness layer, regenerated from the FastAPI route decorators with
-    ``python -m operon.action_registry --sync-routes``.  It guarantees that
-    every HTTP route is reachable from the CLI and MCP even before someone
-    curates a nicer record for it.  The file is generated; editing it by hand
-    is what ``--check`` rejects.
-
-The agent bridge (``/api/agent/*``) is the MCP transport itself, not a UI
-action surface, so it is registered as a deferred transport route rather than
-an action.
+The active root uses operon.command_catalog. Its HTTP handlers must never be
+turned into generic actions by --sync-routes. See docs/protocol/capsule.md and
+docs/protocol/asset-plan.md for the scope of current plans.
 """
 
 from __future__ import annotations
@@ -31,10 +11,9 @@ import argparse
 import ast
 import hashlib
 import json
-import keyword
 import re
 import sys
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -49,9 +28,9 @@ __all__ = [
     "derive_route_actions",
     "group_of",
     "main",
-    "param_schema",
     "resolve",
     "scanned_routes",
+    "route_owner",
 ]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -65,7 +44,7 @@ HTTP_METHODS = ("get", "post", "put", "patch", "delete")
 
 GROUPS: dict[str, str] = {
     "assets": "Asset plans and the published plan store",
-    "capsule": "Capsule identity, verification and consumption",
+    "capsule": "Historical local capsule metadata",
     "library": "Operator library branches, catalogue and route collections",
     "examples": "Read-only whole-graph examples",
     "graph": "Canvas graph documents, edits and transactions",
@@ -80,7 +59,7 @@ GROUPS: dict[str, str] = {
     "operator": "Operator search, description and source",
     "resource": "Large resources: download, link, cancel and logs",
     "plugin": "Installed plugins and their operations",
-    "pool": "Multi-workspace resource pool status and control",
+    "pool": "Resource pool status and authenticated local history",
     "storage": "Host storage browsing, statistics and previews",
     "viewer": "Result viewers and their per-artifact configuration",
     "update": "Application update check, download and apply",
@@ -263,7 +242,7 @@ SESSION = P("session", description="Canvas session id; omit for the active sessi
 BODY = P("body", "object", description="JSON request body")
 KEY = P("key", description="Remote profile key")
 NAME = P("name", description="Resource or environment name")
-TREE_FP = P("tree_fp", description="Tree fingerprint from operon tree list")
+TREE_FP = P("tree_fp", required=True, description="Stored tree fingerprint")
 
 
 # -------------------------------------------------------- curated actions ----
@@ -281,70 +260,36 @@ _CURATED: list[Action] = [
       errors=("plan_not_found",)),
     A("assets.plan_publish", "assets", "POST", "/api/v1/assets/plans",
       "Publish an asset plan over HTTP",
-      description=("The studio write surface is deliberately closed: publishing requires the "
-                   "CLI `operon assets plan publish` with the assets:write scope."),
-      params=(BODY,), permission="assets:write", errors=("assets_write_scope_required",)),
+      description="Publish a validated plan to the local legacy asset store with administrative access.",
+      params=(BODY,), permission="assets:write", errors=("asset_schema_invalid", "asset_plan_incomplete")),
 
     # -- capsules ------------------------------------------------------
-    A("capsule.build", "capsule", "POST", "/api/v1/capsules", "Stage a capsule from a local plan",
-      description="Copy a graph, parameters and inputs into an immutable capsule with a sha256 identity chain.",
-      params=(P("source", description="Local plan directory containing graph.json", required=True),
-              P("overlay", description="Optional overlay directory"), P("created_by"),
-              P("results", "boolean", default=False)), permission="edit",
-      errors=("capsule_build_request_invalid", "capsule_stage_invalid", "capsule_stage_exists")),
-    A("capsule.list", "capsule", "GET", "/api/v1/capsules", "List staged capsules"),
-    A("capsule.inspect", "capsule", "GET", "/api/v1/capsules/{capsule_id}", "Inspect a staged capsule",
-      description="Read identity, digests, graph digest, node bindings and run plan.",
-      params=(P("capsule_id", description="Capsule id", required=True, location="path"),),
-      errors=("capsule_not_found", "capsule_manifest_invalid")),
+    A("capsule.list", "capsule", "GET", "/api/v1/capsules", "List local historical capsule metadata"),
+    A("capsule.inspect", "capsule", "GET", "/api/v1/capsules/{capsule_id}",
+      "Inspect a historical capsule",
+      description="Read its stored local identity, plan digest and size. Historical capsules cannot run.",
+      params=(P("capsule_id", required=True),), errors=("capsule_id_invalid", "capsule_not_found")),
     A("capsule.identity", "capsule", "GET", "/api/v1/capsules/{capsule_id}/identity",
-      "Read the capsule identity chain",
-      params=(P("capsule_id", required=True, location="path"),), errors=("capsule_not_found",),
-      ),
+      "Read a local historical capsule identity",
+      params=(P("capsule_id", required=True),), errors=("capsule_id_invalid", "capsule_not_found")),
     A("capsule.asset_plan", "capsule", "GET", "/api/v1/capsules/{capsule_id}/asset-plan",
-      "Read or derive the capsule asset plan",
-      params=(P("capsule_id", required=True, location="path"),), errors=("capsule_not_found",)),
+      "Read the byte count and digest of an existing archived asset plan",
+      params=(P("capsule_id", required=True),), errors=("capsule_id_invalid", "capsule_not_found")),
     A("capsule.library_check", "capsule", "GET", "/api/v1/capsules/{capsule_id}/library",
-      "Check capsule operators against the local library",
-      params=(P("capsule_id", required=True, location="path"),),
-      errors=("capsule_not_found", "capsule_library_drift"),
-      ),
-    A("capsule.repack", "capsule", "POST", "/api/v1/capsules/{capsule_id}/repack",
-      "Rebuild a capsule with an overlay",
-      params=(P("capsule_id", required=True, location="path"), P("overlay"),
-              P("results", "boolean", default=False)), permission="edit",
-      errors=("capsule_not_found", "capsule_conflict")),
-    A("capsule.export", "capsule", "POST", "/api/v1/capsules/{capsule_id}/export",
-      "Export a capsule archive deterministically",
-      params=(P("capsule_id", required=True, location="path"),), permission="edit",
-      errors=("capsule_not_found", "capsule_export_failed")),
-    A("capsule.import", "capsule", "POST", "/api/v1/capsules/import", "Import a capsule archive",
-      params=(P("archive", description="Archive path", required=True),
-              P("expected_plan_sha256"), P("expected_manifest_sha256")), permission="edit",
-      errors=("capsule_import_invalid", "capsule_identity_invalid", "capsule_stage_exists")),
-    A("capsule.accept", "capsule", "POST", "/api/v1/capsules/{capsule_id}/accept",
-      "Accept a capsule and record its provenance",
-      params=(P("capsule_id", required=True, location="path"), P("source"),
-              P("note")), permission="edit",
-      errors=("capsule_not_found", "capsule_identity_invalid")),
-    A("capsule.reject", "capsule", "POST", "/api/v1/capsules/{capsule_id}/reject",
-      "Reject a capsule and keep a control note",
-      params=(P("capsule_id", required=True, location="path"), P("reason"), P("note")),
-      permission="edit", errors=("capsule_not_found",)),
-    A("capsule.remove", "capsule", "DELETE", "/api/v1/capsules/{capsule_id}", "Remove a capsule",
-      params=(P("capsule_id", required=True, location="path"), P("purge", "boolean", default=False)),
-      permission="edit", errors=("capsule_not_found",)),
-    A("capsule.run", "capsule", "POST", "/api/v1/capsules/{capsule_id}/run",
-      "Run a capsule through the pool: resolve the target, then execute on the selected tree",
-      description=("Every capsule run enters the pool through dispatch_capsule: target=self selects the "
-                   "best tree of this root by slot ABI/version and executes there with egress=false; a "
-                   "remote profile is forwarded. mode=remote uploads the capsule and reads a receipt."),
-      params=(P("capsule_id", required=True, location="path"), P("mode", choices=("local", "remote")),
-              P("execute", "boolean", default=False), P("connection"), P("run_id"),
-              P("top_n", "integer")), permission="run",
-      errors=("capsule_not_found", "capsule_run_failed", "capsule_runner_blockers",
-              "pool_unavailable", "slot_abi_unavailable", "tree_required",
-              "remote_not_connected", "remote_conflict")),
+      "Compare historical operator names with local inventory",
+      params=(P("capsule_id", required=True),), errors=("capsule_id_invalid", "capsule_not_found", "library_missing")),
+
+    A("studio.open_capsule", "studio", "GET", "/api/v1/capsules/{capsule_id}/open",
+      "Read historical local identity and size", params=(P("capsule_id", required=True),)),
+    A("studio.capsules", "studio", "GET", "/api/studio/capsules",
+      "List historical local capsule metadata", permission="history:read"),
+    A("studio.capsule_show", "studio", "GET", "/api/studio/capsules/{capsule_id}",
+      "Read historical local capsule metadata", params=(P("capsule_id", required=True),), permission="history:read"),
+    A("studio.capsule_asset_plan", "studio", "GET", "/api/studio/capsules/{capsule_id}/asset-plan",
+      "Read the existing archived plan size and digest",
+      params=(P("capsule_id", required=True),), permission="history:read"),
+    A("studio.remote_jobs", "studio", "GET", "/api/studio/remote/jobs",
+      "Read historical local job status and identifiers without contacting a peer", permission="history:read"),
 
     # -- examples ------------------------------------------------------
     A("examples.list", "examples", "GET", "/api/examples", "List example graphs",
@@ -365,11 +310,11 @@ _CURATED: list[Action] = [
     A("library.list", "library", "GET", "/api/v1/libraries", "List library branches",
       errors=("library_corrupt",)),
     A("library.install", "library", "POST", "/api/v1/libraries/install", "Install a library bundle",
-      description="Install or update a signed operator-library bundle by path.",
-      params=(P("path", required=True, description="Library bundle zip or directory"),
+      description="Install an operator library from a local wheel.",
+      params=(P("path", required=True, description="Path to the .whl file"),
               P("name", description="Branch name; defaults to the bundle id"),
               P("version", description="Expected version")),
-      permission="plugins", errors=("library_zip_removed", "library_invalid")),
+      permission="plugins", errors=("library_install_failed",)),
     A("library.restore", "library", "POST", "/api/v1/libraries/restore", "Restore a library branch",
       params=(P("library_id", required=True), P("version")),
       permission="plugins", errors=("library_unknown",)),
@@ -499,9 +444,6 @@ _CURATED: list[Action] = [
     A("tree.forget", "tree", "POST", "/api/v1/trees/{tree_fp}/forget", "Forget a tree record",
       params=(TREE_FP, P("force", "boolean", default=False, location="body")),
       permission="plugins", errors=("tree_unknown", "tree_in_use")),
-    A("tree.install", "tree", None, "", "Install a tree",
-      params=(P("manifest", required=True, location="body"),),
-      blocked="HTTP tree install is missing (gap R03); `operon tree install` is the local CLI path"),
     A("tree.remove", "tree", "DELETE", "/api/v1/trees/{tree_fp}", "Remove an installed tree",
       params=(TREE_FP, P("confirm", required=True, location="query"),
               P("force", "boolean", default=False, location="query")),
@@ -533,8 +475,6 @@ _CURATED: list[Action] = [
               P("user", location="body")), permission="plugins"),
     A("remote.connect", "remote", "POST", "/api/v1/remotes/{key}/connect", "Connect to a peer",
       params=(KEY,), permission="run"),
-    A("remote.install", "remote", "POST", "/api/v1/remotes/{key}/install", "Install Operon on a peer",
-      params=(KEY, BODY), permission="plugins"),
     A("remote.library_check", "remote", "POST", "/api/v1/remotes/{key}/library/check",
       "Check the remote library", params=(KEY,), permission="plugins"),
     A("remote.library_install", "remote", "POST", "/api/v1/remotes/{key}/library/install",
@@ -556,69 +496,15 @@ _CURATED: list[Action] = [
     A("remote.pool_stop", "remote", "POST", "/api/v1/remotes/{key}/pool/stop",
       "Stop the remote pool", params=(KEY,), permission="run"),
     A("remote.connection_list", "remote", "GET", "/api/v1/connections",
-      "List local connection profiles"),
-    A("remote.connection_connect", "remote", "POST", "/api/v1/connections/{key}/connect",
-      "Connect to a peer", params=(KEY, BODY), permission="edit"),
-    A("remote.connection_test", "remote", "POST", "/api/v1/connections/{key}/test",
-      "Test a peer connection", params=(KEY,), permission="context"),
-    A("remote.connection_roots", "remote", "GET", "/api/v1/connections/{key}/roots",
-      "List install roots on a peer", params=(KEY,), errors=("remote_not_connected",)),
-    A("remote.connection_reconnect", "remote", "POST", "/api/v1/connections/{key}/reconnect",
-      "Reconnect after a dropped link", params=(KEY,), permission="run",
-      errors=("remote_not_connected", "remote_timeout")),
-    A("remote.plan_upload", "remote", "POST", "/api/v1/remote/plans",
-      "Upload an asset plan to a peer",
-      description="Sends the plan document and hashes only; asset files are downloaded by the peer.",
-      params=(P("connection", required=True, location="body"), P("plan", "object", required=True, location="body"),
-              P("capsule_id", location="body")), permission="edit",
-      errors=("remote_not_connected", "remote_permission_denied", "remote_plan_invalid")),
-    A("remote.plan_status", "remote", "GET", "/api/v1/remote/plans/{plan_id}",
-      "Read remote plan and asset status",
-      params=(P("plan_id", required=True, location="path"), P("connection", location="query")),
-      errors=("remote_plan_invalid",)),
-    A("remote.plan_check", "remote", "POST", "/api/v1/remote/plans/{plan_id}/check",
-      "Ask a peer whether planned assets are in place",
-      params=(P("plan_id", required=True, location="path"), BODY), permission="context",
-      errors=("remote_plan_invalid", "remote_assets_not_ready")),
-    A("remote.plan_download", "remote", "POST", "/api/v1/remote/plans/{plan_id}/download",
-      "Ask a peer to download and verify planned assets",
-      params=(P("plan_id", required=True, location="path"), BODY), permission="run",
-      errors=("remote_assets_not_ready", "remote_conflict", "remote_timeout")),
-    A("remote.plan_environment", "remote", "GET", "/api/v1/remote/plans/{plan_id}/environment",
-      "Read peer environment readiness for a plan",
-      params=(P("plan_id", required=True, location="path"), P("connection", location="query")),
-      errors=("remote_plan_invalid", "remote_assets_not_ready")),
-    A("remote.capsule_submit", "remote", "POST", "/api/v1/remote/capsules",
-      "Submit a capsule to a peer and read the receipt",
-      params=(P("connection", required=True, location="body"), P("source", required=True, location="body"),
-              P("plan", "object", location="body"), P("plan_id", location="body"),
-              P("wait", "boolean", default=True, location="body"),
-              P("fetch", "boolean", default=True, location="body"),
-              P("download_dir", location="body")), permission="run",
-      errors=("remote_not_connected", "remote_permission_denied", "remote_conflict",
-              "remote_capsule_refused", "remote_step_failed", "archive_too_large",
-              "capsule_return_invalid")),
+      "Read local connection IDs and cached connection flags"),
     A("remote.capsule_status", "remote", "GET", "/api/v1/remote/capsules/{job_id}",
-      "Read a submitted capsule job",
-      params=(P("job_id", required=True, location="path"), P("connection", location="query")),
-      errors=("remote_conflict",)),
+      "Read a local historical job snapshot without contacting a peer",
+      params=(P("job_id", required=True), P("connection", required=True)), errors=("not_found",)),
     A("remote.capsule_receipt", "remote", "GET", "/api/v1/remote/capsules/{job_id}/receipt",
-      "Read a submitted capsule receipt",
-      params=(P("job_id", required=True, location="path"), P("connection", location="query")),
-      errors=("remote_conflict",)),
-    A("remote.capsule_fetch", "remote", "POST", "/api/v1/remote/capsules/{capsule_id}/fetch",
-      "Fetch and import the result capsule a peer already ran",
-      params=(P("capsule_id", required=True, location="path"),
-              P("connection", required=True, location="body"),
-              P("run_id", location="body"), P("download_dir", location="body")),
-      permission="run",
-      errors=("remote_not_connected", "remote_conflict", "capsule_return_invalid",
-              "archive_too_large", "remote_step_failed")),
+      "Read the local historical job status and identifiers only",
+      params=(P("job_id", required=True), P("connection", required=True)), errors=("not_found",)),
     A("remote.browse", "remote", "POST", "/api/v1/remotes/{key}/browse",
       "Browse a peer directory", params=(KEY, P("path", location="body"))),
-    A("remote.install_tree", "remote", None, "", "Install a tree on a peer",
-      params=(KEY, P("manifest", required=True, location="body")),
-      surfaces=("ui", "cli", "mcp"), blocked="remote install-tree does not exist (gap R26)"),
 
     # -- diagnostics ----------------------------------------------------
     A("diagnostic.capabilities", "diagnostic", "GET", "/api/v1/capabilities",
@@ -642,38 +528,24 @@ _CURATED: list[Action] = [
       params=(BODY,)),
     A("pool.admit", "pool", "POST", "/api/v1/pool/admit", "Admit a run into the pool",
       params=(BODY,), permission="run"),
-    A("pool.plan_list", "pool", "GET", "/api/pool/plans", "List published plans",
-      description="Plans are public to the gateway they were published on; reads need no session.",
-      params=(P("tree", description="Tree fingerprint; omit for every tree"),
+    A("pool.plan_list", "pool", "GET", "/api/pool/plans", "List local historical plan metadata",
+      description="Requires an active Studio owner or admin session, or the standalone gateway's pool token.",
+      params=(P("tree", description="Filter by stored tree fingerprint"),
               P("scope", choices=("asset", "capsule-init", "capsule-run")),
-              P("include_stale", "boolean", default=False))),
+              P("include_stale", "boolean", default=False)), permission="pool:read"),
     A("pool.plan_get", "pool", "GET", "/api/pool/plans/{tree_fp}/{scope}/{sha}",
-      "Read one published plan",
-      params=(TREE_FP, P("scope", choices=("asset", "capsule-init", "capsule-run"),
-                          required=True),
+      "Read authenticated local plan metadata without the original payload",
+      params=(TREE_FP, P("scope", choices=("asset", "capsule-init", "capsule-run"), required=True),
               P("sha", description="Plan digest or its 16-hex prefix", required=True),
-              P("include_stale", "boolean", default=False))),
-    A("pool.plan_publish", "pool", "POST", "/api/pool/plans", "Publish a plan on this gateway",
-      description="Publishing is the tree's right; the gateway records the version and moves latest.",
-      params=(P("tree_fp", required=True), P("scope", required=True,
-                                            choices=("asset", "capsule-init", "capsule-run")),
-              P("payload", "object", required=True), P("ttl_seconds", "integer"),
-              P("notes"), P("created_by")), permission="write"),
-    A("pool.plan_revoke", "pool", "POST", "/api/pool/plans/{tree_fp}/{scope}/{sha}/revoke",
-      "Revoke a published plan",
-      params=(TREE_FP, P("scope", choices=("asset", "capsule-init", "capsule-run"),
-                          required=True),
-              P("sha", required=True)), permission="write"),
+              P("include_stale", "boolean", default=False)), permission="pool:read"),
     A("pool.instruction_issue", "pool", "POST", "/api/pool/instructions",
-      "Issue a one-shot instruction",
-      description="The response is the answer, never a receipt; receipts stay on the executing tree.",
-      params=(P("op", required=True,
-                choices=("asset.install", "asset.query", "capsule.pack", "capsule.run")),
-              P("plan_id", required=True,
-                description="<tree_fp>/<scope> for latest or <tree_fp>/<scope>/<sha16>"),
-              P("plan_sha256"), P("gateway", default="current"),
-              P("idempotency_key"), P("payload", "object"), P("requested_by")),
-      permission="write"),
+      "Query the local asset index for one archived plan",
+      description="Authenticated read only. Returns local asset IDs and digests without issuing work.",
+      params=(P("op", required=True, choices=("asset.query",)),
+              P("plan_id", required=True, description="<tree_fp>/asset/<16-hex digest prefix>"),
+              P("plan_sha256", description="Optional full plan digest"),
+              P("payload", "object", description="Optional single selector by id, asset, asset_id or sha256")),
+      permission="pool:read"),
 
     # -- gateway --------------------------------------------------------
     A("gateway.handshake", "gateway", "GET", "/api/gateway/handshake",
@@ -684,7 +556,7 @@ _CURATED: list[Action] = [
       description="The handshake fields plus the lifecycle state."),
     A("gateway.drain", "gateway", "POST", "/api/gateway/drain",
       "Drain this gateway after in-flight work",
-      description="Retirement does not end the root's gateway role; the next ensure restarts it.",
+      description="Requires the token for this standalone gateway.",
       permission="write"),
 ]
 
@@ -696,12 +568,32 @@ for _action in _CURATED:
     _ACTIONS_BY_ID[_action.id] = _action
 
 
+# These endpoints belong to the historical applications. Only the named
+# metadata reads above have adapters. A route that only returns 410 or
+# accepts a former write is not a capability. See docs/protocol/capsule.md.
+_HISTORY_PATHS = (
+    "/api/v1/capsules", "/api/studio/capsules", "/api/studio/remote/jobs", "/api/v1/connections",
+    "/api/v1/remote/capsules", "/api/v1/remote/plans", "/api/pool/plans", "/api/pool/instructions",
+)
+_RETIRED_PATHS = {
+    "/api/v1/remotes/{key}/install", "/api/remote/{key}/install", "/api/studio/remote/{name}/inventory",
+}
+
+
+def _history_path(path: str) -> bool:
+    return any(path == prefix or path.startswith(prefix + "/") for prefix in _HISTORY_PATHS)
+
+
 try:  # generated completeness layer; created by --sync-routes
     from .action_routes_generated import ROUTE_ACTIONS as _ROUTE_ACTIONS
 except Exception:  # pragma: no cover - first bootstrap run
     _ROUTE_ACTIONS = ()
 
-ROUTE_ACTIONS: tuple[Action, ...] = tuple(_ROUTE_ACTIONS)
+# Stale generated files must not restore an old write or override a curated read.
+ROUTE_ACTIONS: tuple[Action, ...] = tuple(
+    action for action in _ROUTE_ACTIONS
+    if not any(_history_path(path) or path in _RETIRED_PATHS for path in action.http_paths)
+)
 
 
 #: Registry-declared shortcuts: action id -> ``((group, verb), ...)``.
@@ -819,8 +711,21 @@ def scanned_routes(root: Path | None = None) -> list[dict[str, Any]]:
     return rows
 
 
-def _is_bridge(path: str) -> bool:
-    return path.startswith(BRIDGE_PREFIX)
+def route_owner(row: dict[str, Any]) -> str:
+    """Account for scanned handlers even when they cannot generate an action."""
+    if row["file"].startswith("src/web/v0/"):
+        return "root"
+    path = row["path"]
+    if path.startswith(BRIDGE_PREFIX):
+        return "bridge"
+    if path in _RETIRED_PATHS:
+        return "retired"
+    if _history_path(path):
+        if row["method"] == "POST" and path == "/api/pool/instructions":
+            return "action"
+        if row["method"] != "GET" or not any(path == action.path for action in _CURATED):
+            return "retired"
+    return "action"
 
 
 _DOMAIN_BY_SEGMENT = {
@@ -877,7 +782,7 @@ def derive_route_actions(root: Path | None = None) -> tuple[Action, ...]:
             covered_by_curated.add((action.method, path))
     grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for row in rows:
-        if row.get("error") or _is_bridge(row["path"]):
+        if row.get("error") or route_owner(row) != "action":
             continue
         if (row["method"], row["path"]) in covered_by_curated:
             continue
@@ -962,38 +867,37 @@ def _generated_is_stale(root: Path | None = None) -> bool:
 
 # ----------------------------------------------------------------- checks ----
 
-def _deferred_routes(routes: list[dict[str, Any]], catalog: dict[str, Action]) -> list[dict[str, Any]]:
-    known = {path for action in catalog.values() for path in action.http_paths}
-    return [row for row in routes if row.get("path") and row["path"] not in known]
+def ui_route_diff(root: Path | None = None, *, routes=None) -> dict[str, Any]:
+    """Use the scanned HTTP surface of the historical app, including its aliases."""
+    routes = scanned_routes(root) if routes is None else routes
+    ui = {(row["method"], row["path"]) for row in routes if row.get("path")
+          and row["file"].startswith("src/web/") and route_owner(row) == "action"}
+    covered = {(action.method, path) for action in ACTIONS.values() for path in action.http_paths}
+    return {"source": "routes", "ui_routes": len(ui),
+            "missing": [f"{method} {path}" for method, path in sorted(ui - covered)]}
 
 
-def parity_report(root: Path | None = None) -> dict[str, Any]:
-    """Surface gaps in all four directions: UI, CLI, MCP, backend.
-
-    ``no_ui`` lists UI actions the catalog does not know (only possible when
-    the UI manifest exists).  ``no_cli``/``no_mcp`` list catalog entries that
-    would generate no entry point; the design keeps both empty because both
-    surfaces are generated from the same record.  ``blocked`` lists actions
-    with no backend route, which is a product gap, never a fake endpoint.
-    """
+def parity_report(root: Path | None = None, *, routes=None) -> dict[str, Any]:
+    """Report parity for the legacy Python adapters only."""
     catalog = _all_actions()
-    manifest = _cli_manifest(root)
-    no_ui = [item for item in manifest["actions"] if item not in catalog]
+    no_ui = ui_route_diff(root, routes=routes)["missing"]
     no_cli = [action.id for action in catalog.values() if "cli" not in action.surfaces]
     no_mcp = [action.id for action in catalog.values() if "mcp" not in action.surfaces]
     blocked = [{"id": action.id, "group": action.group, "reason": action.blocked}
                for action in catalog.values() if action.blocked]
-    return {"source": "manifest" if manifest.get("present") else "routes",
-            "manifest": manifest.get("path"),
+    return {"source": "routes",
             "no_ui": no_ui, "no_cli": no_cli, "no_mcp": no_mcp, "blocked": blocked}
 
 
 def check(root: Path | None = None) -> dict[str, Any]:
     """Compare the catalog with the HTTP surface declared in the source."""
     catalog = _all_actions()
-    routes = [row for row in scanned_routes(root) if row.get("path")]
-    route_keys = {(row["method"], row["path"]) for row in routes}
-    errors: list[dict[str, Any]] = []
+    scanned = scanned_routes(root)
+    errors = [{"code": "route_scan_failed", "file": row["file"], "error": row["error"]}
+              for row in scanned if row.get("error")]
+    routes = [row for row in scanned if row.get("path")]
+    route_keys = {(row["method"], row["path"]) for row in routes
+                  if route_owner(row) in ("action", "bridge")}
 
     covered: set[tuple[str, str]] = set()
     blocked: list[dict[str, Any]] = []
@@ -1003,13 +907,13 @@ def check(root: Path | None = None) -> dict[str, Any]:
         if action.blocked:
             blocked.append({"id": action.id, "group": action.group, "reason": action.blocked})
             continue
-        if (action.method, action.path) not in route_keys:
+        if any((action.method, path) not in route_keys for path in action.http_paths):
             errors.append({"code": "action_http_path_missing", "action": action.id,
                            "http": action.http})
 
-    bridge = [row for row in routes if _is_bridge(row["path"])]
+    bridge = [row for row in routes if route_owner(row) == "bridge"]
     unresolved = [row for row in routes
-                  if (row["method"], row["path"]) not in covered and not _is_bridge(row["path"])]
+                  if (row["method"], row["path"]) not in covered and route_owner(row) == "action"]
     for row in unresolved:
         errors.append({"code": "route_not_in_catalog", "method": row["method"],
                        "path": row["path"], "file": row["file"], "line": row.get("line")})
@@ -1043,44 +947,15 @@ def check(root: Path | None = None) -> dict[str, Any]:
         "route_handlers": len(handlers),
         "legacy_paths": len(routes) - len(handlers),
         "bridge_routes": len(bridge),
+        "root_routes": sum(route_owner(row) == "root" for row in routes),
+        "retired_routes": sum(route_owner(row) == "retired" for row in routes),
         "unresolved_routes": len(unresolved),
         "blocked": blocked,
         "unblock_candidates": unblock,
         "groups": dict(sorted(groups.items())),
-        "parity": parity_report(root),
+        "parity": parity_report(root, routes=routes),
         "errors": errors,
     }
-
-
-def _cli_manifest(root: Path | None = None) -> dict[str, Any]:
-    """Read the UI action manifest when the UI team generated one."""
-    base = Path(root or REPO_ROOT)
-    path = base / "docs/design/UI-ACTION-MANIFEST.json"
-    if not path.exists():
-        return {"path": str(path), "present": False, "actions": []}
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-        return {"path": str(path), "present": True, "error": str(error), "actions": []}
-    items = value.get("actions") if isinstance(value, dict) else value
-    return {"path": str(path), "present": True,
-            "actions": [item.get("id") or item.get("action") or item for item in items or []]}
-
-
-def ui_manifest_diff(root: Path | None = None) -> dict[str, Any]:
-    manifest = _cli_manifest(root)
-    if not manifest.get("present"):
-        # Derive the UI surface from the modules the studio imports.
-        ui_routes = [row for row in scanned_routes(root)
-                     if row.get("path", "").startswith("/api/") and row.get("file", "").startswith("src/web/")]
-        return {"source": "routes", "present": False, "missing": [],
-                "ui_routes": len(ui_routes),
-                "note": "docs/design/UI-ACTION-MANIFEST.json is absent; parity derived from src/web routes"}
-    catalog = _all_actions()
-    ids = set(catalog)
-    missing = [item for item in manifest["actions"] if item not in ids]
-    return {"source": "manifest", "present": True, "missing": missing,
-            "ui_actions": len(manifest["actions"])}
 
 
 # --------------------------------------------------------------------- cli ----
@@ -1098,7 +973,7 @@ def _list_rows(actions: Iterable[Action]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m operon.action_registry",
-                                     description="Declarative Operon action catalog")
+                                     description="Historical action adapters. The current root uses operon.command_catalog.")
     parser.add_argument("--check", action="store_true", help="Verify catalog/HTTP parity")
     parser.add_argument("--list", action="store_true", help="Print the action table")
     parser.add_argument("--json", action="store_true", help="Machine-readable output")
@@ -1113,8 +988,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=None if args.json else 2, ensure_ascii=False))
         return 0
     if args.show:
-        print(json.dumps(resolve(args.show).to_dict(), indent=None if args.json else 2,
-                         ensure_ascii=False))
+        try:
+            action = resolve(args.show)
+        except ActionError as error:
+            print(json.dumps({"error": {"code": error.code, "message": str(error)}}), file=sys.stderr)
+            return 2
+        print(json.dumps(action.to_dict(), indent=None if args.json else 2, ensure_ascii=False))
         return 0
     if args.list:
         actions = [item for item in _all_actions().values()

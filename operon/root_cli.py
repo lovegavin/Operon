@@ -4505,12 +4505,9 @@ def main(argv=None, stdin=None, *, stdout=None, stderr=None):
             _report_bootstrap_error(error, json_output, stderr)
             return error.exit_code
     if rest[0] not in _root_command_names(parser):
-        _write_stream(
-            stderr,
-            "error: unknown_command: %s is not in the command catalog"
-            % rest[0],
-        )
-        return EXIT_TARGET
+        error = CLIError("unknown_command", "%s is not in the command catalog" % rest[0], EXIT_TARGET)
+        _report_bootstrap_error(error, json_output, stderr)
+        return error.exit_code
     try:
         args = parser.parse_args(rest)
     except SystemExit as error:

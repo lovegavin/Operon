@@ -1,4 +1,4 @@
-"""The dedicated pool has a real CLI service entry and control client."""
+"""The standalone pool adapter is separate from the active root catalog."""
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,16 @@ import pytest
 from operon.pool_service import PoolClient
 
 ROOT = Path(__file__).resolve().parents[1]
+POOL_CLI = [sys.executable, "-B", "-c", "from operon.cli import main; main()", "pool"]
+
+
+@pytest.mark.parametrize("action", ["serve", "status", "submit", "stop"])
+def test_pool_is_not_exposed_as_a_root_command(tmp_path, action):
+    root = tmp_path / "root"
+    result = subprocess.run([sys.executable, "-B", "-m", "operon.entry", "--root", str(root), "--json", "pool", action],
+                            cwd=ROOT, capture_output=True, encoding="utf-8", timeout=15)
+    assert result.returncode != 0 and json.loads(result.stderr)["error"]["code"] == "unknown_command"
+    assert not (root / "data" / "pool").exists()
 
 
 def free_port():
@@ -36,12 +46,13 @@ def test_pool_serve_cli_and_status_client(tmp_path):
     }
     config_path = tmp_path / 'pool.json'
     config_path.write_text(json.dumps(config), encoding='utf-8')
-    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING='utf-8',
+    env = dict({k: v for k, v in os.environ.items() if not k.startswith("OPERON_")},
+               OPERON_ROOT=str(tmp_path / "root"), PYTHONPATH=str(ROOT), PYTHONIOENCODING='utf-8',
                PYTHONUNBUFFERED='1')
     log = tmp_path / 'pool.log'
     with log.open('wb') as output:
         process = subprocess.Popen(
-            [sys.executable, '-m', 'operon', 'pool', 'serve', '--config', str(config_path),
+            [*POOL_CLI, 'serve', '--config', str(config_path),
              '--port', '0'],
             cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
             stdout=output, stderr=subprocess.STDOUT)
@@ -65,7 +76,7 @@ def test_pool_serve_cli_and_status_client(tmp_path):
         assert status['workspaces'][0]['root'] == str(workspace)
         assert status['pool']['mode'] == 'coordinator'
         cli = subprocess.run(
-            [sys.executable, '-m', 'operon', 'pool', 'status',
+            [*POOL_CLI, 'status',
              '--address', f'127.0.0.1:{port}', '--token', 'cli-pool-token'],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
         assert cli.returncode == 0, cli.stderr

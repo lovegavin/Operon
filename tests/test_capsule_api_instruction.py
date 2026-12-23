@@ -62,7 +62,7 @@ def http(tmp_path):
     service = SimpleNamespace(root=tmp_path, directory=tmp_path, remotes=manager, plugins=plugins)
     application = SimpleNamespace(service=service, instructions=SimpleNamespace(issue=no_contact))
     app = FastAPI()
-    app.state.remote_runtime = SimpleNamespace(ledger=RemoteJobLedger(tmp_path / "jobs.json"))
+    app.state.remote_job_history = tmp_path / "jobs.json"
     bridge = SimpleNamespace(actor=actor)
     mount_capsules(app, application, bridge)
     mount_remote_capsules(app, application, bridge)
@@ -137,6 +137,7 @@ def test_authorized_history_never_exports_imports_deletes_or_discloses_files(tmp
         path = REMOTE + "/job-1" + suffix
         assert read(path + "?connection=one")["capsule_id"] == CAP
         assert read(path + "?connection=two")["status"] == "failed"
+        assert http.get(path + "?connection=one&connection=two", headers=HEADERS).status_code == 400
         for query in ("", "?connection=missing"):
             assert http.get(path + query, headers=HEADERS).status_code == 404
     assert _snapshot(tmp_path) == before

@@ -9,35 +9,6 @@ from operon.capsule.errors import CapsuleError
 from operon.capsule.service import CapsuleService, library_check_for
 
 
-def _capsule_service(application) -> CapsuleService:
-    existing = getattr(application, "capsules", None)
-    if isinstance(existing, CapsuleService):
-        return existing
-    directory = Path(getattr(application.service, "directory", application.service.root))
-    service = CapsuleService(directory / "capsules", library_check=_library_check(application))
-    application.capsules = service
-    return service
-
-
-def _library_check(application):
-    """Version-aware local library inventory; the service caches nothing."""
-
-    def check(operators) -> dict:
-        try:
-            state = application.service.plugins.state()
-            names = {str(item.get("id")) for item in state.get("descriptors") or []
-                     if isinstance(item, dict) and item.get("kind") == "operator"}
-            names.update(str(item.get("name")) for item in state.get("packages") or []
-                         if isinstance(item, dict) and item.get("name"))
-        except Exception:  # noqa: BLE001 - absent inventory is reported, not faked
-            return {"ok": True, "detail": "library inventory unavailable; capsule checked without library binding verification"}
-        missing = sorted(name for name in operators if name not in names)
-        return {"ok": not missing, "missing": missing,
-                "detail": "all bound operators are installed" if not missing else "missing operators: " + ", ".join(missing)}
-
-    return check
-
-
 def mount_capsules(app, application, bridge):
     def read(request, action, capsule_id=None):
         bridge.actor(request, "context")

@@ -1,33 +1,23 @@
-"""UI is the functional baseline; CLI and MCP are generated from one catalog.
-
-The test checks all four parity directions:
-
-* every UI/HTTP route is registered in :mod:`operon.action_registry`;
-* every catalogued action has a CLI entry and an MCP tool;
-* every scanned route maps to a catalogued action (reverse of the first);
-* every catalogued path exists in the real FastAPI route table.
-
-Set ``OPERON_PARITY_SKIP_APP=1`` to skip the (slow) FastAPI app construction;
-the static route assertions still run.
-"""
+"""Audit historical HTTP adapters separately from the active command catalog."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from operon import action_cli, action_mcp
+from test_studio_capsule_history import _snapshot, archive, studio
 from operon.action_registry import (
     ACTIONS,
     ActionError,
-    BRIDGE_PREFIX,
     GENERATED_PATH,
     GROUPS,
     ROUTE_ACTIONS,
@@ -37,11 +27,11 @@ from operon.action_registry import (
     parity_report,
     resolve,
     scanned_routes,
-    ui_manifest_diff,
+    route_owner,
+    ui_route_diff,
 )
 
 REPO = Path(__file__).resolve().parents[1]
-MANIFEST = REPO / "docs/design/UI-ACTION-MANIFEST.json"
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*\.[a-z0-9_]+$")
 
 
@@ -77,7 +67,7 @@ def _tokens(action) -> list[str]:
 
 
 @pytest.fixture(scope="session")
-def app_route_paths() -> set[str]:
+def app_route_paths(tmp_path_factory) -> set[tuple[str, str]]:
     """Paths registered on the real studio app (the UI's own route table)."""
     if os.environ.get("OPERON_PARITY_SKIP_APP") == "1":
         pytest.skip("OPERON_PARITY_SKIP_APP=1")
@@ -85,25 +75,24 @@ def app_route_paths() -> set[str]:
     from src.web.api import create_app
     from src.web.service import Settings
 
-    tmp = Path(tempfile.mkdtemp(prefix="operon-parity-"))
+    tmp = tmp_path_factory.mktemp("operon-parity")
     app = create_app(Settings(tmp, tmp / "studio", REPO / "frontend" / "dist",
                               testing=True, code_root=REPO, desktop=True))
-    return {route.path for route in app.routes if hasattr(route, "path")}
+    return {(method, route.path) for route in app.routes for method in getattr(route, "methods", ())}
 
 
 @pytest.fixture(scope="session")
-def gateway_route_paths(app_route_paths) -> set[str]:
+def gateway_route_paths(app_route_paths, tmp_path_factory) -> set[tuple[str, str]]:
     """Paths registered on the loopback gateway app (a second, smaller app)."""
     from operon.gateway_app import create_gateway_app
 
-    root = Path(tempfile.mkdtemp(prefix="operon-gateway-parity-"))
+    root = tmp_path_factory.mktemp("operon-gateway-parity")
     app = create_gateway_app(root=root / "pool")
-    return {route.path for route in app.routes if hasattr(route, "path")}
+    return {(method, route.path) for route in app.routes for method in getattr(route, "methods", ())}
 
 
 def _scanned() -> list[dict]:
-    return [row for row in scanned_routes()
-            if row.get("path") and not row["path"].startswith(BRIDGE_PREFIX)]
+    return [row for row in scanned_routes() if row.get("path") and route_owner(row) == "action"]
 
 
 def test_check_reports_clean_parity():
@@ -116,7 +105,7 @@ def test_check_reports_clean_parity():
 
 
 def test_every_http_route_is_catalogued():
-    """(c) No route may exist without an action that names it."""
+    """Account for every eligible historical route, including aliases."""
     covered = {(action.method, path)
                for action in ACTIONS.values() if not action.blocked
                for path in action.http_paths}
@@ -128,24 +117,38 @@ def test_every_http_route_is_catalogued():
 
 def test_every_action_path_exists_on_the_app(app_route_paths, gateway_route_paths):
     """(d) Reverse direction: the catalog must not invent transport."""
-    missing = [action.id for action in ACTIONS.values()
-               if not action.blocked
-               and action.path not in (gateway_route_paths
-                                       if action.path.startswith("/api/gateway/")
-                                       else app_route_paths)]
-    assert not missing, f"catalogued paths absent from the FastAPI app: {missing}"
+    for action in ACTIONS.values():
+        for path in action.http_paths:
+            key = (action.method, path)
+            if path.startswith("/api/gateway/"):
+                assert key in gateway_route_paths, action.id
+            else:
+                assert key in app_route_paths, action.id
+                if action.permission == "pool:read":
+                    assert key in gateway_route_paths, action.id
 
 
-def test_ui_manifest_is_covered_when_present():
-    """(a) Every UI action is in the registry, or derived parity is reported."""
-    diff = ui_manifest_diff()
-    if diff["present"]:
-        assert diff["missing"] == [], (
-            "UI actions missing from the action catalog: " + ", ".join(diff["missing"]))
-    else:
-        assert diff["source"] == "routes"
-        assert diff["ui_routes"] > 0, "no src/web routes were scanned"
-        assert MANIFEST.exists() is False
+def test_current_root_and_retired_paths_never_become_generic_tools(tmp_path):
+    from src.web.v0 import create_app
+
+    routes = scanned_routes()
+    current = {(row["method"], row["path"]) for row in routes if route_owner(row) == "root"}
+    app = create_app(tmp_path)
+    assert current == {(method, route.path) for route in app.routes
+                       for method in getattr(route, "methods", ()) if route.path not in
+                       {app.openapi_url, app.docs_url, app.swagger_ui_oauth2_redirect_url, app.redoc_url}}
+    assert ("POST", "/api/execute") in current
+    historical = {(row["method"], row["path"]) for row in routes if route_owner(row) == "action"}
+    retired = {(row["method"], row["path"]) for row in routes if route_owner(row) == "retired"}
+    assert {("POST", "/api/pool/plans"), ("POST", "/api/pool/plans/{tree_fp}/{scope}/{sha}/revoke"),
+            ("POST", "/api/remote/{key}/install"), ("POST", "/api/v1/remotes/{key}/install")} <= retired
+    for action in [*ACTIONS.values(), *derive_route_actions()]:
+        for path in action.http_paths:
+            key = (action.method, path)
+            assert key not in retired
+            assert key not in current - historical
+    assert ui_route_diff()["ui_routes"] > 0
+    assert ui_route_diff()["missing"] == []
 
 
 def test_every_action_has_cli_and_mcp_entry():
@@ -255,10 +258,7 @@ def test_parity_report_matches_catalog():
     blocked = {item["id"] for item in report["blocked"]}
     assert blocked == {action.id for action in ACTIONS.values() if action.blocked}
     assert report["no_cli"] == [] and report["no_mcp"] == []
-    if MANIFEST.exists():
-        assert report["source"] == "manifest"
-    else:
-        assert report["source"] == "routes"
+    assert report["source"] == "routes"
 
 
 def test_registry_check_command_is_green():
@@ -270,8 +270,6 @@ def test_registry_check_command_is_green():
 
 
 def test_actions_list_outputs_the_catalog():
-    from types import SimpleNamespace
-
     payload = action_cli.prepare_actions(SimpleNamespace(list=True, group=None, json=True))
     assert payload["count"] == len(ACTIONS)
     assert {row["id"] for row in payload["actions"]} == set(ACTIONS)
@@ -375,3 +373,98 @@ def test_route_accounting_reconciles_with_the_scanner(tmp_path):
     assert report["route_handlers"] <= report["routes"]
     assert report["legacy_paths"] == report["routes"] - report["route_handlers"]
     assert report["generated"] >= 1
+    assert report["root_routes"] >= 32
+    assert report["retired_routes"] >= 4
+
+
+def test_history_tools_use_real_studio_and_recheck_revoked_key(studio, archive, tmp_path, monkeypatch):
+    from mcp.server.fastmcp import FastMCP
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from pool_history import history, snapshot
+    from test_studio_capsule_history import CAP, _login
+
+    monkeypatch.delenv("OPERON_MCP_ACTIONS", raising=False)
+    accounts = studio.app.state.accounts
+    studio.headers.update(_login(studio, "admin"))
+    admission = tmp_path / "admission"
+    saved = history(admission, "tree-a", "asset", {"id": "sensitive"})
+    before = _snapshot(archive), snapshot(admission / "pool")
+    expected = {"studio.capsules", "studio.capsule_show", "studio.capsule_asset_plan", "studio.remote_jobs",
+                "pool.plan_list", "pool.plan_get", "pool.instruction_issue"}
+    issued = accounts.issue_mcp_key("admin", scope=",".join(sorted(expected)))
+    client = SimpleNamespace(scopes=["context", "edit"], http=studio, mcp_key=issued["key"],
+                             account={"username": "admin", "role": "admin", "status": "active"})
+    server = FastMCP("operon-history")
+    names = action_mcp.register_action_tools(server, client)
+    assert set(names) == {name.replace(".", "_") for name in expected}
+
+    async def journey():
+        async with create_connected_server_and_client_session(server) as session:
+            tools = {tool.name: tool.inputSchema for tool in (await session.list_tools()).tools}
+            assert set(tools) == set(names) | {"operon_actions"}
+            assert tools["pool_instruction_issue"]["properties"]["op"]["const"] == "asset.query"
+
+            async def call(name, **args):
+                reply = await session.call_tool(name, args)
+                assert not reply.isError, reply.content
+                assert "sensitive" not in str(reply.content)
+                return json.loads(reply.content[0].text)
+
+            assert {row["id"] for row in (await call("operon_actions"))["actions"]} == expected
+            listing = (await call("studio_capsules"))["result"]
+            assert listing["capsules"][0]["capsule_id"] == CAP
+            assert not (await call("studio_capsule_show", capsule_id=CAP))["result"]["runnable"]
+            assert (await call("studio_capsule_asset_plan", capsule_id=CAP))["result"]["bytes"] > 0
+            assert (await call("studio_remote_jobs"))["result"]["jobs"][0]["job_id"] == "job-1"
+            query = (await call("pool_plan_list", scope="asset", tree="tree-a"))["result"]
+            assert query == action_cli.run_action("pool.plan_list", ["--scope", "asset", "--tree", "tree-a"], client)
+            assert query["plans"][0]["plan_id"] == saved["plan_id"]
+            document = (await call("pool_plan_get", tree_fp="tree-a", scope="asset", sha=saved["plan_sha256"]))["result"]
+            assert document["plan_id"] == saved["plan_id"]
+            answer = await call("pool_instruction_issue", op="asset.query", plan_id=saved["plan_id"])
+            assert answer["result"]["result"]["count"] == 0
+            for op in ("asset.install", "capsule.run", "run"):
+                rejected = await session.call_tool("pool_instruction_issue", {"op": op, "plan_id": saved["plan_id"]})
+                assert rejected.isError
+            client.scopes = ["context"]
+            assert (await call("operon_actions"))["count"] == len(expected) - 1
+            assert (await session.call_tool("pool_instruction_issue", {
+                "op": "asset.query", "plan_id": saved["plan_id"]})).isError
+            accounts.revoke_mcp_key(issued["key_id"])
+            assert (await call("operon_actions"))["actions"] == []
+            for name in ("studio_capsules", "pool_plan_list"):
+                rejected = await session.call_tool(name, {})
+                assert rejected.isError and CAP not in str(rejected.content)
+
+    asyncio.run(journey())
+    assert before == (_snapshot(archive), snapshot(admission / "pool"))
+
+
+def test_history_without_bound_admin_and_generated_aliases_deny_before_http(tmp_path, monkeypatch):
+    from operon.accounts import Accounts
+
+    monkeypatch.delenv("OPERON_ROOT", raising=False)
+    monkeypatch.delenv("OPERON_MCP_KEY", raising=False)
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    accounts.create("viewer", "agent")
+    accounts.create("owner", "owner")
+    agent = accounts.issue_mcp_key("viewer")["key"]
+    limited = accounts.issue_mcp_key("owner", scope="analysis.*")["key"]
+    for key in (agent, limited, ""):
+        client = SimpleNamespace(scopes=["context", "edit", "run", "plugins"], mcp_key=key, role="owner", root=tmp_path)
+        for name in ("studio.capsules", "pool.plan_list", "pool.stop", "library.install_library", "remote.save_post"):
+            assert action_mcp.handle_call(name, {}, client)["status"] == "error"
+    client = SimpleNamespace(scopes=["context"], mcp_key=accounts.issue_mcp_key("owner")["key"])
+    assert action_mcp.handle_call("studio.capsules", {}, client)["status"] == "error"
+
+
+@pytest.mark.parametrize("name,values", [
+    ("pool.plan_list", ["--scope", "asset", "--scope=capsule-run"]),
+    ("pool.plan_list", ["--include-stale", "--no-include-stale"]),
+    ("pool.instruction_issue", ["--op", "asset.install", "--plan-id", "old"]),
+    ("pool.instruction_issue", ["--op", "asset.query", "--plan-id", "old", "--payload", '{"id":"a","id":"b"}']),
+])
+def test_history_cli_rejects_ambiguous_or_retired_actions(name, values):
+    with pytest.raises(ActionError) as caught:
+        action_cli.run_action(name, values, None)
+    assert caught.value.code == "invalid_parameter"
