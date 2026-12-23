@@ -1,35 +1,34 @@
-from __future__ import annotations
+"""docs/protocol/README.md is fixed. Application packages have no registry to select."""
 
-import json
+import importlib.util
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
+
+from operon import command_catalog, version
+from scripts import check_protocol_status
+
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = ROOT / "docs" / "design" / "protocols" / "registry.json"
 
 
-def test_registry_check_passes() -> None:
-    proc = subprocess.run(
-        [sys.executable, "scripts/protocol_registry.py", "check"],
-        cwd=ROOT, capture_output=True, text=True, check=False,
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+def test_no_runtime_registry_or_separate_freeze_command():
+    assert importlib.util.find_spec("operon.protocols") is None
+    assert not (ROOT / "scripts/protocol_registry.py").exists()
+    assert set(version.identity()) == {"product", "version", "build", "data_schema"}
 
 
-def test_registry_lists_seven_families_once() -> None:
-    data = json.loads(REGISTRY.read_text(encoding="utf-8"))
-    ids = [f["id"] for f in data["families"]]
-    assert len(ids) == 7 == len(set(ids))
-    assert {"operon.graph", "operon.capsule", "operon.remote-root", "operon.operator-sdk"} <= set(ids)
-    sdk = next(f for f in data["families"] if f["id"] == "operon.operator-sdk")
-    assert sdk["version"] == "1.0"
+def test_no_version_negotiation_controls_in_command_catalog():
+    forbidden = {"protocol", "protocols", "protocol_version", "slot", "slot_version",
+                 "slot_abi", "interpreter", "interpreter_version"}
+    for command in command_catalog.load_catalog().commands:
+        assert not forbidden.intersection(arg.name for arg in command.args), command.id
+        assert command.id.split(".")[0] not in {"protocol", "interpreter", "slot"}
 
 
-def test_registry_retires_with_replacement() -> None:
-    data = json.loads(REGISTRY.read_text(encoding="utf-8"))
-    retired = {r["id"]: r for r in data["retired"]}
-    assert {"operon.instruction", "operon.plan-publish", "operon.provision"} <= set(retired)
-    for item in retired.values():
-        assert item["replaced_by"]
-        assert item["documents"]
+def test_read_only_checker_is_independent_of_the_invoking_directory(tmp_path):
+    assert len(check_protocol_status.PROTOCOL_FILES) == 7
+    result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/check_protocol_status.py")],
+                            cwd=tmp_path, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0 and "7 fixed protocols" in result.stdout
+    assert list(tmp_path.iterdir()) == []

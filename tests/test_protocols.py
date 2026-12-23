@@ -1,41 +1,6 @@
-"""Unit tests for the 0.0.0 protocol registry and error codes (C1.1)."""
+"""Public error codes are independent of docs/protocol/README.md."""
 
-from __future__ import annotations
-
-import pytest
-
-from operon import error_codes, protocols
-
-
-def test_registry_has_eighteen_namespaces() -> None:
-    assert len(protocols.PROTOCOLS) == 18
-    assert len(protocols.PROTOCOL_IDS) == 18
-
-
-def test_every_identifier_is_namespaced_and_starts_at_one() -> None:
-    for name in protocols.PROTOCOL_IDS:
-        identifier = protocols.protocol_id(name)
-        assert identifier == f"{name}/1"
-        assert protocols.is_current(identifier)
-        assert protocols.protocol_major(identifier) == (name, 1)
-
-
-def test_registry_is_frozen_against_global_numbers() -> None:
-    # 2.5 / 3 / 4.x are the historical global protocol numbers and must not
-    # come back in any form.
-    assert "2.5" not in protocols.PROTOCOLS
-    for identifier in (protocols.protocol_id(n) for n in protocols.PROTOCOL_IDS):
-        assert "/" in identifier
-        assert identifier.split("/")[1] == "1"
-
-
-def test_unknown_protocol_is_rejected() -> None:
-    with pytest.raises(KeyError):
-        protocols.protocol_id("slot")
-    assert not protocols.is_current("slot/1")
-    assert not protocols.is_current("capsule/2")
-    with pytest.raises(ValueError):
-        protocols.protocol_major("capsule/1/1")
+from operon import error_codes
 
 
 def test_error_codes_are_unique_and_documented() -> None:

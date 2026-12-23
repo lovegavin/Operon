@@ -69,6 +69,7 @@ def test_manifest_describes_the_payload(built):
     assert set(document) == {"product", "version", "schema", "build", "data_schema", "built_at", "entry", "files"}
     assert "operon/capsules/interpreter.py" in names
     assert "operon/capsules/frozen.py" in names
+    assert "operon/protocols.py" not in names
     assert not any(name.startswith("operon/slots/") or name.endswith(".opslot") for name in names)
     assert [entry["path"] for entry in document["files"]] == sorted(
         entry["path"] for entry in document["files"]

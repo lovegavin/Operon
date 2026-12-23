@@ -1,31 +1,28 @@
-"""Read-only installation self-check (design D43).
-
-The check never repairs, never writes and never starts a service.  It reports
-one finding per check and returns exit code 2 when any required check is
-broken, so an installer or an agent can tell "healthy" from "needs repair"
-without guessing from log output.
-"""
+"""Read-only installation checks for docs/protocol/{operator-library,capsule-run}.md."""
 
 from __future__ import annotations
 
+import ast
+from base64 import urlsafe_b64encode
+import csv
+import hashlib
+from importlib import metadata
 import json
 import os
 import re
-import sys
 import zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
-from packaging.version import InvalidVersion, Version
 
-from . import __version__, installation
-from .assets.plan import ASSET_PLAN_DIR, PLAN_DIR, load_plan
-from .assets.store import AssetStore
-from .version import APP_VERSION
-from operon_sdk.protocol import PROTOCOL_VERSION
+from . import __version__, installation, paths, read_declared_version
+from .assets import AssetError, blob_store
+from .assets.manifest import strict_loads
+from .assets.plan import ASSET_PLAN_DIR, PLAN_DIR, load_any_plan
+from .assets.index import INDEX_SCHEMA
+from .version import APP_VERSION, DATA_SCHEMA
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 _AUTO = object()
-_INDEX_SCHEMA = "asset-index/1"
 
 
 def _finding(check: str, status: str, *, path: Any = None, expected: Any = None,
@@ -44,41 +41,88 @@ def _finding(check: str, status: str, *, path: Any = None, expected: Any = None,
 
 def _load_json(path: Path) -> tuple[Any | None, str | None]:
     try:
-        return json.loads(path.read_text(encoding="utf-8")), None
+        return strict_loads(path.read_bytes()), None
     except OSError as error:
         return None, f"cannot read {path}: {error}"
-    except ValueError as error:
+    except (AssetError, ValueError, RecursionError) as error:
         return None, f"invalid JSON in {path}: {error}"
 
 
-def _installation_check(root: Path, stable: Path | None) -> list[dict[str, Any]]:
-    if stable is None:
-        return [_finding("installation", "skipped",
-                         detail="source checkout has no installation record to check")]
-    path = stable / "installation.json"
-    if not path.is_file():
-        return [_finding("installation", "broken", path=path, expected="installation.json",
-                         actual="missing", repairable=True)]
+def _record(path: Path) -> dict:
     value, error = _load_json(path)
-    if error:
-        return [_finding("installation", "broken", path=path, actual=error, repairable=True)]
-    if not isinstance(value, dict):
-        return [_finding("installation", "broken", path=path, actual="not a JSON object",
-                         repairable=True)]
-    if "schema_version" not in value:
-        return [_finding("installation", "broken", path=path, expected="schema_version",
-                         actual="missing", repairable=True)]
-    if value.get("isolated") is True:
-        try:
-            installation.profile_id(root)
-        except ValueError as error:
-            return [_finding("installation", "broken", path=path, actual=str(error), repairable=True)]
-    return [_finding("installation", "ok", path=path,
-                     detail=f"schema_version={value.get('schema_version')}")]
+    if error or not isinstance(value, dict):
+        raise ValueError(error or f"{path} is not a JSON object")
+    return value
+
+
+def _server(root: Path, owner: Path):
+    """Resolve an active scripts/install_server.py release without invoking its launcher."""
+    path = owner / "installation.json"
+    stable = None
+    try:
+        installed = _record(path)
+        current = _record(owner / "current.json")
+        for record in (installed, current):
+            if (record.get("schema") != "installation/1" or record.get("product") != "operon"
+                    or record.get("version") != APP_VERSION or type(record.get("build")) is not int
+                    or record["build"] < 0):
+                raise ValueError("unexpected server installation identity")
+        # installation.json retains the initial build across upgrades and rollback.
+        build = current["build"]
+        selected = owner / "releases" / str(build)
+        if root not in (owner, selected) or selected.resolve() != selected:
+            raise ValueError("not the active server release")
+        root = selected
+        if (root / "operon/__build__.py").read_text(encoding="utf-8").strip() != f"BUILD = {build}":
+            raise ValueError("application build disagrees with current.json")
+        data = Path(installed["data_root"])
+        home = data.parent if data.name == "data" else data
+        if (not data.is_absolute() or Path(installed["install_root"]) != owner
+                or Path(installed["root_dir"]) != home or Path(installed["secrets_root"]) != home / "secrets"):
+            raise ValueError("inconsistent installation paths")
+        if (_record(data / "root/root.json").get("schema") != DATA_SCHEMA
+                or not re.fullmatch("[0-9a-f]{64}", (data / "root_id").read_text(encoding="utf-8").strip())):
+            raise ValueError("invalid root identity")
+        stable = data
+    except (KeyError, TypeError, OSError, ValueError, RuntimeError) as error:
+        return root, stable, _finding("installation", "broken", path=path, actual=str(error), repairable=True)
+    return root, stable, _finding("installation", "ok", path=path, detail=f"active build {build}")
+
+
+def _installation_check(root: Path, stable: Path | None) -> dict:
+    locator = installation.isolated_root(root)
+    if stable is None and locator is None:
+        return _finding("installation", "skipped", detail="no managed installation record")
+    path = stable / "installation.json" if stable is not None else locator / "operon-install.json"
+    try:
+        value = _record(path)
+        if locator is not None or value.get("isolated") is True:
+            installation.profile_namespace(root)
+            installation.home_root(root)
+            installation.workspace_root(root)
+            if "current" in value and (locator is None or (locator / value["current"]).resolve() != root):
+                raise ValueError("not the selected application directory")
+        elif type(value.get("schema_version")) is not int or value["schema_version"] != 1:
+            raise ValueError("invalid installation schema")
+    except (OSError, TypeError, ValueError, RuntimeError) as error:
+        return _finding("installation", "broken", path=path, actual=str(error), repairable=True)
+    return _finding("installation", "ok", path=path)
 
 
 def _assets_check(root: Path, stable: Path | None, assets_root: Path | None) -> list[dict[str, Any]]:
-    path = assets_root or (stable / "assets" if stable is not None else AssetStore.default_root(root))
+    if assets_root is not None:
+        path = assets_root
+    elif stable is not None:
+        path = stable / "assets"
+    elif root == DEFAULT_ROOT:
+        path = paths.assets_dir(paths.default_root())
+    else:
+        return [_finding("assets", "skipped", detail="no workspace selected for this installation")]
+    try:
+        if path.is_symlink() or path.resolve() != path.absolute():
+            return [_finding("assets", "broken", path=path, actual="unexpected asset path link")]
+    except (OSError, RuntimeError) as error:
+        return [_finding("assets", "broken", path=path, actual=str(error))]
     if not path.exists():
         return [_finding("assets", "skipped", path=path, detail="asset store is not installed")]
     if not path.is_dir():
@@ -89,30 +133,45 @@ def _assets_check(root: Path, stable: Path | None, assets_root: Path | None) -> 
         return [_finding("assets", "broken", path=path, actual=str(error), repairable=True)]
 
     findings: list[dict[str, Any]] = []
+    if path.name == "assets":
+        store = path / "store.json"
+        try:
+            records = blob_store._load_store(path.parent)["assets"]
+            for row in records:
+                blob_store.supply(path.parent, {"sha256": row["sha256"]}, None)
+        except blob_store.BlobStoreError as error:
+            findings.append(_finding("assets.store", "broken", path=store, actual=error.code, detail=error.message))
+        else:
+            findings.append(_finding("assets.store", "ok", path=store,
+                                     detail=f"{len(records)} verified local assets"))
     index_path = path / "index.json"
     if index_path.exists():
         value, error = _load_json(index_path)
         if error:
             findings.append(_finding("assets.index", "broken", path=index_path, actual=error))
-        elif (not isinstance(value, dict) or value.get("schema") != _INDEX_SCHEMA
+        elif (not isinstance(value, dict) or value.get("schema") != INDEX_SCHEMA
               or not isinstance(value.get("entries"), dict)):
             findings.append(_finding("assets.index", "broken", path=index_path,
-                                     expected=_INDEX_SCHEMA, actual="invalid asset index"))
+                                     expected=INDEX_SCHEMA, actual="invalid asset index"))
         else:
             findings.append(_finding("assets.index", "ok", path=index_path,
                                      detail=f"{len(value['entries'])} entries"))
     if not findings:
         findings.append(_finding("assets.index", "ok", path=index_path, detail="absent; empty store"))
 
-    plan_dirs = [directory for directory in (path / ASSET_PLAN_DIR, path / PLAN_DIR)
-                 if directory.is_dir()]
+    plan_dirs = [path / ASSET_PLAN_DIR, path / PLAN_DIR]
+    if path.name == "assets":
+        plan_dirs.extend((path.parent / ASSET_PLAN_DIR, path.parent / PLAN_DIR))
+    plan_dirs = [directory for directory in plan_dirs if directory.is_dir()]
     if plan_dirs:
         plan_paths = [plan_path for directory in plan_dirs
                       for plan_path in sorted(directory.glob("*.json"))]
         broken = []
         for plan_path in plan_paths:
             try:
-                load_plan(plan_path)
+                if plan_path.resolve() != plan_path.absolute():
+                    raise ValueError("unexpected asset plan link")
+                load_any_plan(plan_path)
             except Exception as error:  # plan validation raises AssetError
                 broken.append(f"{plan_path.name}: {error}")
         if broken:
@@ -126,100 +185,82 @@ def _assets_check(root: Path, stable: Path | None, assets_root: Path | None) -> 
     return findings
 
 
-def _bundle_finding(path: Path) -> dict[str, Any]:
+def _interpreter_check(root: Path) -> dict:
+    # Do not import code from a caller-supplied tree, start workers or run a sample.
+    required = {
+        "capsules/interpreter.py": {"check_trusted", "execute", "verify_record"},
+        "capsules/frozen.py": {"freeze", "verify"},
+        "graphs/bindings.py": {"validate_declaration", "normalize"},
+    }
+    path = root / "operon/capsules/interpreter.py"
     try:
-        with zipfile.ZipFile(path) as archive:
-            names = archive.namelist()
-            if len({name.casefold() for name in names}) != len(names):
-                raise ValueError("duplicate archive entries")
-            for name in names:
-                parts = PurePosixPath(name).parts
-                if (not parts or name.startswith("/") or "\\" in name or ":" in name
-                        or any(part in {".", ".."} or part.endswith((".", " ")) for part in parts)):
-                    raise ValueError(f"unsafe archive path: {name}")
-            document = json.loads(archive.read("library.json"))
-        if not isinstance(document, dict) or document.get("format") != "operon.library":
-            raise ValueError("library.json does not declare an operon.library bundle")
-        if document.get("protocol_version") != PROTOCOL_VERSION:
-            raise ValueError(f"bundle protocol_version must be {PROTOCOL_VERSION}")
-        version = str(document.get("version"))
-        minimum = str(document.get("minimum_application"))
-        Version(version)
-        Version(minimum)
-        files, packages = document.get("files"), document.get("packages")
-        if not isinstance(files, dict) or not isinstance(packages, list) or not packages:
-            raise ValueError("library manifest has no packages")
-        if set(names) != {"library.json", *files}:
-            raise ValueError("archive contents differ from the manifest")
-        if Version(minimum) > Version(APP_VERSION):
-            raise ValueError(f"bundle needs Operon {minimum}, this is {APP_VERSION}")
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+        # An installed wheel also has file digests. Source checkouts and
+        # server releases have no distribution record at the application root.
+        info = next(root.glob("operon_studio-*.dist-info"), None)
+        wheel = metadata.Distribution.at(info) if info else None
+        recorded = {item.as_posix(): item.hash for item in wheel.files or ()} if wheel else {}
+        for name, functions in required.items():
+            path = root / "operon" / name
+            if not path.is_file() or path.resolve() != path:
+                raise ValueError("expected an embedded application file")
+            data = path.read_bytes()
+            if wheel is not None:
+                entry = recorded.get(f"operon/{name}")
+                digest = urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+                if not entry or entry.mode != "sha256" or entry.value != digest:
+                    raise ValueError("file differs from the installed application wheel")
+            source = ast.parse(data, str(path))
+            compile(source, str(path), "exec", dont_inherit=True)
+            missing = functions - {node.name for node in source.body if isinstance(node, ast.FunctionDef)}
+            if missing:
+                raise ValueError(f"missing functions: {', '.join(sorted(missing))}")
+    except (OSError, SyntaxError, TypeError, ValueError, RuntimeError, OverflowError, csv.Error) as error:
+        return _finding("interpreter", "broken", path=path, actual=str(error), repairable=True)
+    return _finding("interpreter", "ok", path=root / "operon/capsules/interpreter.py",
+                    detail="Embedded interpreter and frozen plan verification entry points present")
+
+
+def _library_check(root: Path) -> dict:
+    tables = root / "library/tables"
+    try:
+        from .analysis import table_library
+
+        catalog = table_library(tables)
+    except (ImportError, SyntaxError, OSError, ValueError, RuntimeError) as error:
+        return _finding("table_library", "broken", path=tables, actual=str(error), repairable=True)
+    state = catalog["state"]
+    # pip may leave an empty directory after uninstall. Keep the exact
+    # catalog state while reporting the same capabilities as an absent library.
+    try:
+        empty = state == "incomplete" and not catalog["operators"] and not any(tables.iterdir())
+    except OSError:
+        empty = False
+    if state == "absent" or empty:
+        status = "degraded"
+        detail = "No table operators installed. Existing frozen capsules do not require the library."
+    elif state == "ready":
+        status = "ok"
+        detail = f"{len(catalog['operators'])} installed table operators verified"
+    else:
+        status = "broken"
+        detail = f"Missing: {catalog['missing']}. Invalid: {catalog['invalid']}."
+    return _finding("table_library", status, path=tables, actual=catalog,
+                    detail=detail, repairable=state != "ready")
+
+
+def _bundle_finding(path: Path) -> dict:
+    try:
+        from .table_wheel import verified
+
+        files = verified(path)
+    except (OSError, ImportError, SyntaxError, TypeError, KeyError, ValueError, RuntimeError,
+            zipfile.BadZipFile) as error:
         return _finding("library.bundle", "broken", path=path, actual=str(error), repairable=True)
     return _finding("library.bundle", "ok", path=path,
-                    detail=f"Operon library {version}, {len(packages)} packages")
+                    detail=f"Candidate table wheel contains {len(files) // 2} verified operators")
 
 
-def _find_bundles(*directories: Path | None) -> list[Path]:
-    found: list[Path] = []
-    seen: set[Path] = set()
-    for directory in directories:
-        if directory is None or not directory.is_dir():
-            continue
-        for path in sorted(directory.glob("*.operon-library.zip")):
-            resolved = path.resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                found.append(path)
-    return found
-
-
-def _seed_check(root: Path, stable: Path | None) -> dict[str, Any] | None:
-    for seed in (root / "library" / "seed", stable / "library" / "seed" if stable else None):
-        if seed is None or not (seed / "operator_index.json").is_file():
-            continue
-        operators, error = _load_json(seed / "operator_index.json")
-        if error or not isinstance(operators, list) or not operators:
-            return _finding("library.seed", "broken", path=seed / "operator_index.json",
-                            actual=error or "not a non-empty list")
-        readers, error = _load_json(seed / "reader_index.json")
-        if error or not isinstance(readers, list):
-            return _finding("library.seed", "broken", path=seed / "reader_index.json",
-                            actual=error or "not a list")
-        packages, error = _load_json(seed / "operon" / "builtin_packages.json")
-        if error or not isinstance(packages, dict) or not isinstance(packages.get("packages"), list):
-            return _finding("library.seed", "broken", path=seed / "operon" / "builtin_packages.json",
-                            actual=error or "invalid package manifest")
-        return _finding("library.seed", "ok", path=seed,
-                        detail=f"{len(operators)} operators, {len(readers)} readers")
-    return None
-
-
-def _library_check(root: Path, stable: Path | None, bundle: Path | None) -> list[dict[str, Any]]:
-    candidates = [bundle] if bundle is not None else _find_bundles(
-        root / "build" / "packages",
-        stable / "library" if stable else None,
-        root / "library" / "base",
-        root / "library",
-    )
-    findings = [_bundle_finding(path) for path in candidates]
-    if any(item["status"] == "broken" for item in findings):
-        return findings
-    if findings:
-        return findings
-    seed = _seed_check(root, stable)
-    if seed is not None:
-        return [seed]
-    registry = (stable / "library" / "registry.json") if stable else None
-    if registry is not None and registry.is_file():
-        value, error = _load_json(registry)
-        if error or not isinstance(value, dict):
-            return [_finding("library.registry", "broken", path=registry, actual=error or "not an object")]
-        return [_finding("library.registry", "ok", path=registry)]
-    return [_finding("library", "broken", expected="library bundle or seed",
-                     actual="none found", repairable=True)]
-
-
-def _version_check(root: Path, stable: Path | None) -> list[dict[str, Any]]:
+def _version_check(root: Path) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     if not isinstance(__version__, str) or not __version__ or __version__.endswith("+unknown"):
         findings.append(_finding("version", "degraded", expected=APP_VERSION, actual=__version__,
@@ -229,47 +270,21 @@ def _version_check(root: Path, stable: Path | None) -> list[dict[str, Any]]:
                                  detail="operon.__version__ disagrees with operon/version.py"))
     else:
         findings.append(_finding("version", "ok", expected=APP_VERSION, actual=__version__))
-    release = (stable / "library" / "release.json") if stable else root / "library" / "release.json"
-    if release.is_file():
-        value, error = _load_json(release)
-        if error or not isinstance(value, dict):
-            findings.append(_finding("version.library", "broken", path=release,
-                                     actual=error or "not an object"))
+    try:
+        marker = root / "operon/_version.txt"
+        if (root / "pyproject.toml").is_file():
+            version = read_declared_version(root / "pyproject.toml")
+        elif marker.is_file():
+            version = marker.read_text(encoding="utf-8").strip()
         else:
-            try:
-                minimum = Version(str(value.get("minimum_application")))
-                built = str(value.get("build_application"))
-                Version(built)
-                Version(str(value.get("version")))
-            except (InvalidVersion, TypeError) as error:
-                findings.append(_finding("version.library", "broken", path=release, actual=str(error)))
-            else:
-                if minimum > Version(APP_VERSION):
-                    findings.append(_finding("version.library", "broken", path=release,
-                                             expected=f"<= {APP_VERSION}", actual=str(minimum)))
-                elif built != APP_VERSION:
-                    findings.append(_finding("version.library", "degraded", path=release,
-                                             expected=APP_VERSION, actual=built,
-                                             detail="bundled library was built for another application version"))
-                else:
-                    findings.append(_finding("version.library", "ok", path=release,
-                                             detail=f"library {value.get('version')} built for {built}"))
+            records = root.glob("operon_studio-*.dist-info")
+            versions = [metadata.Distribution.at(item).version for item in records]
+            version = versions[0] if len(versions) == 1 else None
+    except (OSError, ValueError, KeyError) as error:
+        version = str(error)
+    findings.append(_finding("version.installation", "ok" if version == APP_VERSION else "broken",
+                             path=root, expected=APP_VERSION, actual=version or "missing or ambiguous"))
     return findings
-
-
-def _protocol_check() -> list[dict[str, Any]]:
-    from .protocols import PROTOCOLS, protocol_id
-
-    invalid = sorted(
-        name for name, major in PROTOCOLS.items()
-        if not isinstance(major, int) or isinstance(major, bool) or major < 1
-        or protocol_id(name) != f"{name}/{major}"
-    )
-    if not PROTOCOLS or invalid:
-        return [_finding("protocol", "broken", expected="namespaced protocol identifiers",
-                         actual={"invalid": invalid} if invalid else "empty registry")]
-    return [_finding("protocol", "ok", expected="name/1",
-                     actual=f"{len(PROTOCOLS)} namespaced protocols")]
 
 
 def run(code_root: str | os.PathLike[str] | None = None, *, stable_root: Any = _AUTO,
@@ -278,20 +293,20 @@ def run(code_root: str | os.PathLike[str] | None = None, *, stable_root: Any = _
         docs_root: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Collect read-only findings; never writes to the installation."""
     root = Path(code_root or DEFAULT_ROOT).resolve()
-    if stable_root is _AUTO:
-        stable = installation.stable_root(root)
+    if root.parent.name == "releases" and root.name.isdecimal():
+        root, stable, identity = _server(root, root.parent.parent)
+    elif (root / "current.json").is_file() or (root / "releases").is_dir():
+        root, stable, identity = _server(root, root)
     else:
-        stable = Path(stable_root).resolve() if stable_root else None
-    assets = Path(assets_root).resolve() if assets_root else None
-    library_bundle = Path(bundle).resolve() if bundle else None
-    docs = Path(docs_root).resolve() if docs_root else None
-
-    findings: list[dict[str, Any]] = []
-    findings += _installation_check(root, stable)
+        stable = installation.stable_root(root) if stable_root is _AUTO else (
+            Path(stable_root).resolve() if stable_root else None)
+        identity = _installation_check(root, stable)
+    assets = Path(assets_root).absolute() if assets_root else None
+    findings = [identity, _interpreter_check(root), _library_check(root)]
+    if bundle is not None:
+        findings.append(_bundle_finding(Path(bundle).absolute()))
     findings += _assets_check(root, stable, assets)
-    findings += _library_check(root, stable, library_bundle)
-    findings += _version_check(root, stable)
-    findings += _protocol_check()
+    findings += _version_check(root)
 
     broken = any(item["status"] == "broken" for item in findings)
     degraded = any(item["status"] == "degraded" for item in findings)

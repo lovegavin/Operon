@@ -238,13 +238,15 @@ def _portable():
 class _Catalog(dict):
     """A single observation of the installed tables for docs/protocol/operator-library.md."""
 
-    def __init__(self):
+    def __init__(self, tables: Path | None = None):
         super().__init__()
+        tables = TABLES if tables is None else tables
+        self.local = tables == TABLES
         self.missing = []
         self.invalid = []
         try:
-            _library_entry(TABLES.parent, directory=True)
-            _library_entry(TABLES, directory=True)
+            _library_entry(tables.parent, directory=True)
+            _library_entry(tables, directory=True)
         except FileNotFoundError:
             self.state = 'absent'
             self.missing = [name for name in _DESCRIPTIONS if name != _REGION]
@@ -254,7 +256,7 @@ class _Catalog(dict):
             self.invalid = list(_DESCRIPTIONS)
             return
         for name in _DESCRIPTIONS:
-            directory = TABLES / name
+            directory = tables / name
             try:
                 # The standalone three-operator library has no M49 directory.
                 if not _library_entry(directory, directory=True, optional=name == _REGION):
@@ -277,15 +279,16 @@ class _Catalog(dict):
 
     def public(self):
         return {'state': self.state, 'operators': [key for key, _ in self],
-                'missing': self.missing, 'invalid': self.invalid, 'portable': _portable()}
+                'missing': self.missing, 'invalid': self.invalid, 'portable': _portable() if self.local else None}
 
 
 def _catalog():
     return _Catalog()
 
 
-def table_library():
-    return _catalog().public()
+def table_library(tables: Path | None = None):
+    """Inspect an installation without changing where graphs find operators."""
+    return (_catalog() if tables is None else _Catalog(tables)).public()
 
 
 def _graph_catalog(graph):
