@@ -193,3 +193,72 @@ def test_parallel_first_installs_have_distinct_verified_platforms(tmp_path):
             plans = list(pool.map(publish, ["win-x64", "linux-x64", "darwin-arm64", "any"]))
         assert len(store.load_index()["entries"]) == 4
         assert all(prepare_store_plan(p, store.root)["status"] == "plan_ready" for p in plans)
+
+
+@pytest.mark.parametrize("alias", ["unrelated-key", "shared-path", "same-identity"])
+def test_collection_skips_inconsistent_ownership(tmp_path, alias):
+    store = AssetStore(tmp_path / "library")
+    archive = tmp_path / "data.csv"
+    archive.write_bytes(b"rows")
+    entry = _entry("data-file", b"rows")
+    path = materialize(entry, archive, store, index=store.index)
+    document = store.load_index()
+    rows = document["entries"]
+    key, = rows
+    record = rows[key]
+    if alias == "unrelated-key":
+        rows["resource:other:1:any"] = rows.pop(key)
+    elif alias == "shared-path":
+        rows["resource:data:file-1:any"] = dict(record, id="data", version="file-1", references=["held"])
+    else:
+        rows["resource:alias:1:any"] = dict(record, references=[])
+        record["references"] = ["held"]
+    store.save_index(document)
+    before = store.index.path.read_bytes()
+    result = store.gc(keep_recent=0)
+    assert not result["removed"] and len(result["skipped"]) == 1
+    assert (path / "data-file-1.bin").read_bytes() == b"rows"
+    assert store.index.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("platform", ["win-x64", "darwin-arm64", "linux-x64"])
+def test_platform_directory_is_never_a_replacement_target(tmp_path, platform):
+    store = AssetStore(tmp_path / "store")
+    doc = _plan(tmp_path / "original", "table", b"ok")
+    doc["entries"][0]["platform"] = platform
+    doc = finalize_plan(doc)
+    install_plan(doc, store.root, mode="copy")
+    name, version = platform.split("-")
+    shadow = _plan(tmp_path / "conflict", name, b"other")
+    shadow["entries"][0]["version"] = version
+    shadow = finalize_plan(shadow)
+    install_plan(shadow, store.root, mode="copy", force=True)
+    assert prepare_store_plan(doc, store.root)["status"] == "plan_ready"
+    assert prepare_store_plan(shadow, store.root)["status"] == "plan_ready"
+    assert len(store.load_index()["entries"]) == 2
+    assert len(store.gc(keep_recent=0, protected_keys=[f"resource:table:1:{platform}"])["removed"]) == 1
+    assert prepare_store_plan(doc, store.root)["status"] == "plan_ready"
+
+
+@pytest.mark.parametrize("mode", ["copy", "hardlink"])
+def test_collect_installed_regular_file_keeps_original(tmp_path, monkeypatch, mode):
+    store = AssetStore(tmp_path / "store")
+    doc = _plan(tmp_path / "source", "table", b"rows")
+    source = Path(doc["entries"][0]["sources"][0]["path"])
+    initial = source.stat().st_mode
+    if mode == "hardlink":
+        def no_symlinks(*args, **kwargs):
+            raise OSError("use hardlinks")
+
+        monkeypatch.setattr(os, "symlink", no_symlinks)
+    placed, = install_plan(doc, store.root, mode="copy" if mode == "copy" else "link")["installed"]
+    assert placed["mode"] == mode
+    target = Path(placed["path"])
+    with monkeypatch.context() as patch:
+        _interrupt_index(patch, store)
+        with pytest.raises(OSError):
+            store.gc(keep_recent=0)
+    assert target.read_bytes() == b"rows"
+    assert len(store.gc(keep_recent=0)["removed"]) == 1
+    assert not target.exists() and not store.load_index()["entries"]
+    assert source.read_bytes() == b"rows" and source.stat().st_mode == initial

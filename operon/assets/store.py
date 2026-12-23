@@ -6,17 +6,16 @@ downloads or executes anything.
 
 from __future__ import annotations
 
-import json
+from collections import Counter
 import os
 import shutil
 import stat
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .errors import AssetError
-from .manifest import PLATFORMS, check_artifact_fields, strict_loads
+from .manifest import PLATFORMS, check_artifact_fields
 
 INDEX_SCHEMA = "asset-index/1"
 _SUBDIRS = {"dependency-set": "dependencies", "resource": "resources"}
@@ -70,10 +69,12 @@ class AssetStore:
         platform = entry.get("platform", "any")
         if not isinstance(platform, str) or platform not in PLATFORMS:
             raise _fail("unknown asset platform", "asset_schema_invalid")
-        if platform != "any":
+        name = f"{entry['id']}-{entry['version']}"
+        # An unqualified id/version pair can itself spell a platform name.
+        if platform != "any" or name.rstrip(" .").casefold() in PLATFORMS:
             directory = directory / platform
             self._check_directory(directory)
-        return directory / f"{entry['id']}-{entry['version']}"
+        return directory / name
 
     # -- quota ----------------------------------------------------------
     def precheck(self, entries: Iterable[Mapping[str, Any]], reserve: int = 0, inodes: int = 0) -> None:
@@ -134,8 +135,8 @@ class AssetStore:
         passes their index keys as ``protected_keys`` and workspaces keep a
         reference through ``AssetIndex.touch``.
 
-        A record is deleted only when its resolved path is exactly the entry
-        directory the index registered below the store root.  Anything else
+        Only collect uniquely owned directories and installed local files.
+        The key and path must match the registered entry. Anything else
         (path traversal, a symlink that escapes, the store root itself, a
         store-root ancestor, a path outside the store, a file where a directory
         is expected) is kept and reported in ``skipped`` with a reason; a
@@ -154,6 +155,8 @@ class AssetStore:
         keep: set[str] = {key for key, _ in records[-keep_recent:]} if keep_recent > 0 else set()
         keep |= {key for key, record in records if record.get("references")}
         keep |= set(protected_keys) & set(document["entries"])
+        owners = Counter(os.path.normcase(os.path.abspath(r["path"])) for _, r in records
+                         if isinstance(r.get("path"), str) and r["path"] and "\0" not in r["path"])
         removed: list[str] = []
         skipped: list[dict[str, str]] = []
         pending = []
@@ -161,7 +164,7 @@ class AssetStore:
             for key, record in records:
                 if key in keep:
                     continue
-                reason = self._unsafe_gc_reason(root, record)
+                reason = self._unsafe_gc_reason(root, key, record, owners)
                 if reason:
                     skipped.append({"key": key, "path": str(record.get("path", "")), "skipped_reason": reason})
                     continue
@@ -179,20 +182,23 @@ class AssetStore:
                 os.replace(retired, path)
             raise
         for _, retired in pending:
-            self.unlock_directories(retired)
-            shutil.rmtree(retired)
+            if retired.is_dir():
+                self.unlock_directories(retired)
+                shutil.rmtree(retired)
+            else:
+                retired.unlink()
         result: dict[str, Any] = {"removed": removed, "kept": sorted(keep)}
         if skipped:
             result["skipped"] = skipped
         return result
 
-    def _unsafe_gc_reason(self, root: Path, record: Mapping[str, Any]) -> str | None:
+    def _unsafe_gc_reason(self, root: Path, key: str, record: Mapping[str, Any], owners: Counter) -> str | None:
         """Return why ``record`` is not a safe GC target, or ``None``."""
         raw = record.get("path")
         if not isinstance(raw, str) or not raw:
             return "path_missing"
         kind = record.get("kind")
-        if kind not in _SUBDIRS:
+        if not isinstance(kind, str) or kind not in _SUBDIRS:
             return "kind_unregistered"
         asset_id = record.get("id")
         version = record.get("version")
@@ -200,8 +206,9 @@ class AssetStore:
             return "entry_identity_missing"
         try:
             resolved = Path(raw).resolve()
-            expected = self.entry_path(record).resolve()
-        except (OSError, RuntimeError, AssetError, KeyError):
+            location = self.entry_path(record)
+            expected = location.resolve()
+        except (OSError, RuntimeError, ValueError, AssetError, KeyError):
             return "path_unresolvable"
         if resolved == root:
             return "store_root"
@@ -211,12 +218,15 @@ class AssetStore:
             resolved.relative_to(root)
         except ValueError:
             return "outside_store"
-        if resolved != expected:
+        if key != f"{kind}:{asset_id}:{version}:{record.get('platform')}":
+            return "entry_key_mismatch"
+        canonical = os.path.normcase(os.path.abspath(location))
+        if resolved != expected or canonical != os.path.normcase(os.path.abspath(raw)):
             return "not_registered_entry"
         # A symlinked entry could resolve to a different registered tree; only
         # a real directory directly below the store root is collectable.
         probe = self.root
-        for part in self.entry_path(record).relative_to(self.root).parts:
+        for part in location.relative_to(self.root).parts:
             probe = probe / part
             try:
                 info = probe.lstat()
@@ -227,18 +237,28 @@ class AssetStore:
             if (stat.S_ISLNK(info.st_mode)
                     or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 return "symlink"
+        if owners[canonical] != 1:
+            return "shared_path"
         if not resolved.is_dir():
-            return "not_directory"
+            if (record.get("source_type") != "local" or record.get("actual_mode") not in ("copy", "hardlink")
+                    or not resolved.is_file()):
+                return "not_directory"
         return None
 
     # -- read-only materialisation -------------------------------------
     @staticmethod
     def unlock_directories(path: Path) -> None:
         """Make a discarded tree removable without chmod on linked source files."""
-        if path.is_symlink() or not path.is_dir():
+        def plain_directory(item: Path) -> bool:
+            info = item.lstat()
+            return (stat.S_ISDIR(info.st_mode)
+                    and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+        if not plain_directory(path):
             return
-        for root, _, _ in os.walk(path, followlinks=False):
+        for root, names, _ in os.walk(path, followlinks=False):
             directory = Path(root)
+            names[:] = [name for name in names if plain_directory(directory / name)]
             directory.chmod(directory.stat().st_mode | stat.S_IWUSR)
 
     @staticmethod
