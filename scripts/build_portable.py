@@ -1,0 +1,124 @@
+"""Build an unpack-and-run application from a Studio wheel and a verified CPython archive."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def launcher(directory: Path, name: str, command: str) -> None:
+    if os.name == "nt":
+        path = directory / (name + ".cmd")
+        text = (
+            '@echo off\nsetlocal DisableDelayedExpansion\n'
+            'set "OPERON_ROOT=%~dp0workspace"\nset "OPERON_DATA="\nset "OPERON_SECRETS="\n'
+            '"%~dp0python\\python.exe" -I -B -X utf8 ' + command + ' %*\n'
+        )
+    else:
+        path = directory / name
+        text = (
+            '#!/bin/sh\nset -eu\n'
+            'here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\n'
+            'export OPERON_ROOT="$here/workspace"\nunset OPERON_DATA OPERON_SECRETS\n'
+            'exec "$here/python/bin/python3" -I -B -X utf8 ' + command + ' "$@"\n'
+        )
+    path.write_text(text, encoding="ascii")
+    path.chmod(0o755)
+
+
+def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path | None = None) -> dict:
+    if sys.platform not in ("linux", "win32") or platform.machine().lower() not in ("x86_64", "amd64"):
+        raise ValueError("build on the target x86_64 Linux or Windows system")
+    if digest(runtime) != sha256:
+        raise ValueError("standalone CPython archive SHA256 mismatch")
+    if not wheel.match("operon_studio-*-py3-none-any.whl") or not wheel.is_file():
+        raise ValueError("expected the Operon Studio application wheel")
+    out.mkdir(parents=True, exist_ok=True)
+    windows = os.name == "nt"
+    target = "windows-x86_64.zip" if windows else "linux-x86_64.tar.gz"
+    version = wheel.name.split("-")[1]
+    archive = out / f"operon-{version}-portable-{target}"
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        directory = Path(tmp).resolve() / "Operon"
+        directory.mkdir()
+        with tarfile.open(runtime, "r:gz") as bundle:
+            bundle.extractall(directory, filter="data")
+        python = directory / ("python/python.exe" if windows else "python/bin/python3")
+        if set(directory.iterdir()) != {directory / "python"} or not python.is_file():
+            raise ValueError("expected python-build-standalone install_only for the target system")
+        command = [python, "-I", "-B", "-X", "utf8"]
+        pip = [*command, "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir"]
+        options = ["--no-index", "--find-links", str(wheelhouse.resolve())] if wheelhouse else []
+        # Resolve once, then install by distribution name. Direct wheel URLs and
+        # pip-generated command shims otherwise embed the build machine's paths.
+        downloads = Path(tmp).resolve() / "wheels"
+        subprocess.run([*pip, "download", "--quiet", "--only-binary=:all:", "--dest", downloads,
+                        *options, wheel.resolve()], cwd=directory, check=True, timeout=600)
+        scripts = directory / ("python/Scripts" if windows else "python/bin")
+        original = set(scripts.glob("*"))
+        subprocess.run([*pip, "install", "--quiet", "--no-compile", "--no-warn-script-location",
+                        "--no-index", "--find-links", downloads, f"operon-studio=={version}"],
+                       cwd=directory, check=True, timeout=120)
+        for path in set(scripts.glob("*")) - original:
+            if path.is_file():
+                path.unlink()
+        subprocess.run([*pip, "check"], cwd=directory, check=True, timeout=60)
+        # Verify the installed package from outside the source checkout, before publishing it.
+        probe = """
+import sys
+from pathlib import Path
+from operon import analysis, serve
+from mcp.server import Server
+assert Path(analysis.__file__).resolve().is_relative_to(Path.cwd())
+assert not analysis.TABLES.exists()
+assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
+"""
+        subprocess.run([*command, "-c", probe], cwd=directory, check=True, timeout=60)
+        for name in ("LICENSE", "NOTICE"):
+            shutil.copyfile(ROOT / name, directory / name)
+        shutil.copytree(ROOT / "THIRD_PARTY_NOTICES", directory / "THIRD_PARTY_NOTICES")
+        shutil.copyfile(ROOT / "scripts/portable_tables.py", directory / "tables.py")
+        launcher(directory, "operon", "-m operon.entry")
+        launcher(directory, "studio", "-m operon.entry host serve --open")
+        launcher(directory, "tables", '"%~dp0tables.py"' if windows else '"$here/tables.py"')
+        temp_archive = Path(tmp) / archive.name
+        if windows:
+            with zipfile.ZipFile(temp_archive, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
+                for path in sorted(directory.rglob("*")):
+                    if path.is_file() and "__pycache__" not in path.parts:
+                        bundle.write(path, path.relative_to(directory.parent))
+        else:
+            with tarfile.open(temp_archive, "w:gz", compresslevel=3) as bundle:
+                bundle.add(directory, arcname="Operon",
+                           filter=lambda info: None if Path(info.name).name == "__pycache__" else info)
+        temp_archive.replace(archive)
+    return {"archive": str(archive), "sha256": digest(archive), "bytes": archive.stat().st_size,
+            "runtime_sha256": sha256, "app_sha256": digest(wheel)}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime", type=Path, required=True, help="python-build-standalone install_only tar.gz")
+    parser.add_argument("--sha256", required=True, help="published digest of the standalone runtime archive")
+    parser.add_argument("--wheel", type=Path, required=True)
+    parser.add_argument("--wheelhouse", type=Path, help="resolve dependencies offline from this directory")
+    parser.add_argument("--out", type=Path, required=True)
+    print(json.dumps(build(**vars(parser.parse_args()))))
