@@ -542,23 +542,26 @@
       <p id="remote-workspace" data-no-i18n></p>
       <p>Starting Operon on another machine after signing in over SSH means working locally there. It does not delegate a run.</p>
       <p>A saved SSH connection does not switch workspaces or grant compute access. Check the remote Operon account before use.</p>
-      <p class="muted">CSV analysis runs only in this workspace. You can check remote access without sending your data. HTTPS connections are unavailable.</p>
+      <p class="muted">CSV analysis runs in the current workspace. An HTTPS link opens a separate workspace in a new tab. It does not transfer your sign-in or data.</p>
       <div id="remote-management" hidden>
-        <h3>Add a compute location</h3>
+        <h3>Add a shared location</h3>
         <div class="row">
           <label>Name <input id="remote-name" placeholder="peer"></label>
           <label>Channel
             <select id="remote-channel">
               <option value="ssh">SSH</option>
-              <option value="https" disabled>HTTPS (unavailable)</option>
+              <option value="https">HTTPS workspace</option>
             </select>
           </label>
+          <label id="remote-service" hidden>Service address <input id="remote-url" type="url" placeholder="https://lab.example:8443" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <div class="row" id="remote-ssh">
           <label>SSH host <input id="remote-ssh-host" placeholder="host"></label>
           <label>SSH user <input id="remote-ssh-user" placeholder="user"></label>
-        </div>
-        <div class="row">
           <label>SSH identity file path <input id="remote-identity" placeholder="~/.ssh/id_ed25519" autocomplete="off"></label>
           <label>Operon root on SSH host <input id="remote-root" placeholder="~/.operon"></label>
+        </div>
+        <div class="row">
           <button id="remote-add" type="button">Save location</button>
         </div>
       </div>

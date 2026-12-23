@@ -557,7 +557,8 @@ COMMAND_TREE = """Operon root commands:
   library-installer search [--name N] [--query TEXT] [--id ID] [--registries P] [--limit N]
   library-installer uninstall NAME VERSION
   library-installer list
-  remote add --name NAME --channel ssh|loopback|https|vpn ...
+  remote add --name NAME --channel https --target HTTPS_ORIGIN  (browser only)
+  remote add --name NAME --channel ssh|loopback|vpn ...
   remote list
   remote show [NAME]
   remote remove NAME
@@ -834,7 +835,7 @@ def _build_parser():
     root_sub = root.add_subparsers(dest="root_command", metavar="<action>")
     root_sub.required = True
     root_sub.add_parser("status", help="show root status")
-    root_sub.add_parser("targets", help="list this workspace and saved compute targets without connecting")
+    root_sub.add_parser("targets", help="list this workspace, HTTPS links and compute targets without connecting")
     mode = root_sub.add_parser("mode", help="show or set the exposure mode")
     mode.add_argument("target", nargs="?", choices=("loopback", "public"), default=None)
     mode.add_argument(
@@ -1063,7 +1064,7 @@ def _build_parser():
     remote_add.add_argument("--ssh-host", dest="ssh_host", default=None)
     remote_add.add_argument("--ssh-user", dest="ssh_user", default=None)
     remote_add.add_argument("--identity", default=None)
-    remote_add.add_argument("--target", default="127.0.0.1:8443")
+    remote_add.add_argument("--target", help="HTTPS workspace origin, e.g. https://lab.example:8443 (browser only)")
     remote_add.add_argument("--account", default=None)
     remote_add.add_argument(
         "--remote-root",
@@ -1078,7 +1079,7 @@ def _build_parser():
         help="test-only local command that runs 'operon __remote-exec' "
         "(loopback channel)",
     )
-    remote_login = remote_sub.add_parser("login", help="sign in to a remote root")
+    remote_login = remote_sub.add_parser("login", help="sign in to an RPC peer. Open HTTPS workspaces in a browser")
     remote_login.add_argument("name")
     remote_login.add_argument("--username", default=None, help="peer account to sign in")
     remote_login.add_argument(
@@ -2445,7 +2446,7 @@ class RootApp:
         remote_name = getattr(args, "remote", None)
         if remote_name:
             try:
-                profile = self.remote_adapter.get(remote_name)
+                profile = self.remote_adapter.require_transport(remote_name)
             except RemoteError as error:
                 raise _map_remote_error(error)
             if not profile.get("account"):
@@ -3214,7 +3215,7 @@ class RootApp:
         return public_profile(profile, can_connect=is_admin(self.load_session() or {}))
 
     def cmd_remote_add(self, args):
-        account = (args.account or self.session_username() or "").strip()
+        account = args.account or (self.session_username() if args.channel != "https" else "")
         try:
             profile = self.remote_adapter.add(
                 args.name,
@@ -3239,7 +3240,10 @@ class RootApp:
                 profile["display_target"],
             )
         ]
-        if profile.get("root_id"):
+        if profile.get("workspace_url"):
+            lines.append("  Verify %s before opening it in your browser. Sign in there separately. "
+                         "No delegation." % profile["workspace_url"])
+        elif profile.get("root_id"):
             lines.append("  root_id: %s" % profile["root_id"])
         else:
             lines.append(
@@ -3250,10 +3254,11 @@ class RootApp:
         return EXIT_OK
 
     def cmd_remote_login(self, args):
-        password = self._read_password_line(
-            "Password: ", explicit_stdin=args.password_stdin
-        )
         try:
+            self.remote_adapter.require_transport(args.name)
+            password = self._read_password_line(
+                "Password: ", explicit_stdin=args.password_stdin
+            )
             result = self.remote_adapter.login(
                 args.name, password, username=getattr(args, "username", None)
             )
@@ -3285,7 +3290,7 @@ class RootApp:
             [
                 profile["name"],
                 profile["channel"],
-                profile["display_target"],
+                profile.get("workspace_url") or profile["display_target"],
                 profile.get("account") or "",
                 profile.get("root_id") or "-",
                 profile.get("last_connected") or "-",
@@ -3311,7 +3316,7 @@ class RootApp:
         lines = [
             "name: %s" % profile["name"],
             "channel: %s" % profile["channel"],
-            "target: %s" % profile["display_target"],
+            "target: %s" % (profile.get("workspace_url") or profile["display_target"]),
             "account: %s" % (profile.get("account") or "-"),
             "state: %s" % profile["state"],
             "next: %s" % (profile["next_action"] or "-"),
@@ -3959,7 +3964,10 @@ class RootApp:
         payload = {"schema": "root-targets/1", "targets": rows}
         lines = []
         for row in rows:
-            if not row.get("local"):
+            if row.get("workspace_url"):
+                lines.append("%s: open %s in your browser (separate sign-in, no delegation)"
+                             % (row["target"], row["workspace_url"]))
+            elif not row.get("local"):
                 lines.append(
                     "%s (%s): %s; account: %s; next: %s"
                     % (row["target"], row["channel"], row["state"],

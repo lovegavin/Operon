@@ -235,7 +235,7 @@ def test_root_mode_default_loopback_and_public_needs_confirmation(tmp_path):
     assert back.code == 0
 
 
-def test_remote_add_list_show_remove_and_connect(tmp_path):
+def test_remote_add_list_show_remove_and_connect(tmp_path, monkeypatch):
     root = tmp_path / "root"
     added = invoke(
         root,
@@ -247,8 +247,8 @@ def test_remote_add_list_show_remove_and_connect(tmp_path):
             "prod",
             "--channel",
             "https",
-            "--account",
-            "admin",
+            "--target",
+            "https://Lab.Example:8443",
         ],
     )
     assert added.code == 0, added.err
@@ -256,17 +256,17 @@ def test_remote_add_list_show_remove_and_connect(tmp_path):
     assert profile["name"] == "prod"
     assert profile["channel"] == "https"
     assert profile["root_id"] == ""
-    # --account is the saved default login name, not an authenticated session.
-    # The anonymous CLI view therefore exposes no active account, while the
-    # stored profile retains the requested default for a later login.
+    assert profile["workspace_url"] == "https://lab.example:8443/"
+    assert profile["next_action"] == "open_in_browser"
+    assert not profile["identity_verified"] and not profile["logged_in"]
     assert profile["account"] == ""
     assert profile["accounts"] == {}
     assert "session_token" not in profile
-    assert profile["state"] == "unsupported" and not profile["selectable"]
+    assert profile["state"] == "workspace_link" and not profile["selectable"]
 
     profiles_path = root / "data" / "root" / "remotes" / "prod.json"
     document = json.loads(profiles_path.read_text(encoding="utf-8"))
-    assert document["account"] == "admin"
+    assert document["account"] == ""
     if os.name == "posix":
         assert stat.S_IMODE(os.stat(profiles_path).st_mode) == 0o600
 
@@ -276,11 +276,19 @@ def test_remote_add_list_show_remove_and_connect(tmp_path):
 
     shown = invoke(root, ["--json", "remote", "show", "--name", "prod"])
     assert shown.code == 0, shown.err
-    assert json.loads(shown.out)["channel"] == "https"
+    assert json.loads(shown.out) == profile
+    for command in (["remote", "show", "prod"], ["remote", "list"]):
+        assert profile["workspace_url"] in invoke(root, command).out
 
     connect = invoke(root, ["remote", "connect", "--name", "prod"])
     assert connect.code == 5
     assert "remote_unsupported_channel" in connect.err
+
+    assert login(root, bootstrap(root)).code == 0
+    monkeypatch.setattr(root_cli.RootApp, "_read_password_line", lambda *a, **kw: pytest.fail("browser only"))
+    for action in (["login", "prod"], ["check", "prod"], ["use", "prod", "--account", "alice"]):
+        refused = invoke(root, ["remote", *action])
+        assert refused.code == 5 and "browser only" in refused.err, refused.err
 
     removed = invoke(root, ["remote", "remove", "--name", "prod"])
     assert removed.code == 0, removed.err

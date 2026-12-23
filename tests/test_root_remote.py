@@ -210,20 +210,27 @@ def test_failed_probe_does_not_persist_a_profile(tmp_path):
     assert not (client / "data" / "root" / "remotes" / "bad.json").exists()
 
 
-def test_offline_channels_are_stored_but_unsupported(tmp_path):
+def test_workspace_links_and_vpn_have_no_rpc_transport(tmp_path):
     client = make_client(tmp_path)
     adapter = adapter_for(client)
 
-    https = adapter.add("h", "https", account="admin", created_by="test")
+    https = adapter.add("h", "https", target="https://[::1]:8443/", created_by="test")
     assert https["channel"] == "https"
     assert https["root_id"] == ""
     vpn = adapter.add("v", "vpn", account="admin", created_by="test")
     assert vpn["channel"] == "vpn"
 
-    with pytest.raises(RemoteError) as caught:
-        adapter.probe("h")
-    assert caught.value.code == "remote_unsupported_channel"
-    assert caught.value.exit_code == 5
+    for call in (lambda: adapter.probe("h"), lambda: adapter.login("h", None),
+                 lambda: adapter.execute("h", "root.info"),
+                 lambda: adapter.execute_named("h", "run.start")):
+        with pytest.raises(RemoteError) as caught:
+            call()
+        assert caught.value.code == "remote_unsupported_channel"
+        assert caught.value.exit_code == 5
+
+    denied = invoke(client, ["mailbox", "put", "--module", "graph", "--version", "1",
+                             "--file", str(write_plan(tmp_path)), "--remote", "h"])
+    assert denied.code == 5 and "browser only" in denied.err
 
     got = invoke(client, ["remote", "connect", "--name", "v"])
     assert got.code == 5
@@ -1070,6 +1077,33 @@ def test_changed_peer_gets_no_credentials_or_capsule(tmp_path, monkeypatch):
             attempt()
         assert exc.value.code == "root_identity_mismatch"
     assert requests == [{"method": "root.info", "params": {}}] * 3
+
+
+def test_workspace_requires_an_explicit_https_origin_and_separate_sign_in(tmp_path):
+    from operon.root_remote import public_profile
+
+    adapter = adapter_for(tmp_path)
+    for endpoint in (None, "", "127.0.0.1:8443", "http://localhost", "https://lab:0", "https://lab:99999",
+                     "https://lab/dir", "https://lab//", "https://lab/?", "https://lab/#x", "https://lab\n",
+                     "https://0x7f000001", "https://127.1", "https://lab:080", "https://user:private@lab",
+                     "https://lab\\other", "https://lab%2eexample", "https://0.0.0.0", "https://[::]"):
+        with pytest.raises(RemoteError) as caught:
+            adapter.add("lab", "https", target=endpoint)
+        assert caught.value.code == "invalid_target" and "private" not in str(caught.value)
+        legacy = public_profile(dict(channel="https", target=endpoint), can_connect=True)
+        assert legacy["state"] == "unsupported" and "workspace_url" not in legacy
+    for field in ("account", "ssh_host", "ssh_user", "identity", "exec", "remote_root", "password"):
+        with pytest.raises(RemoteError) as caught:
+            adapter.add("lab", "https", target="https://lab", **{field: "private"})
+        assert caught.value.code == "invalid_target" and "private" not in str(caught.value)
+    assert not adapter.list()
+    stale = dict(channel="https", target="https://lab", account="private", session_token="private",
+                 accounts={"private": {}}, root_id="private", last_connected="private")
+    view = public_profile(stale, can_connect=True)
+    assert "private" not in str(view) and not view["selectable"] and not view["identity_verified"]
+    stale["target"] = "https://private/path"
+    view = public_profile(stale, can_connect=True)
+    assert "private" not in str(view) and view["state"] == "unsupported"
 
 
 def test_no_ambiguous_target_or_url_credentials(tmp_path):

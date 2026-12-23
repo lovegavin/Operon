@@ -1822,7 +1822,7 @@
     {
       "name": "remote.add",
       "kind": "invoke",
-      "description": "Register a run-only compute target. SSH verifies the host and root, not delegation rights. HTTPS and VPN are storage-only; loopback is for tests.",
+      "description": "Save a shared location. HTTPS saves a browser link for separate sign-in. Never forward credentials or submit work through it. SSH checks the host and root without granting compute access. A VPN alone provides no RPC transport. Loopback is for tests.",
       "args": [
         {
           "name": "name",
@@ -1870,14 +1870,14 @@
           "flag": "--target",
           "type": "string",
           "required": false,
-          "description": "Target endpoint (default 127.0.0.1:8443)."
+          "description": "HTTPS requires an origin such as https://lab.example:8443 without credentials, path, query or fragment."
         },
         {
           "name": "account",
           "flag": "--account",
           "type": "string",
           "required": false,
-          "description": "Account name on the remote root."
+          "description": "Default RPC account. Omit for HTTPS workspaces."
         },
         {
           "name": "remote_root",
@@ -1948,7 +1948,7 @@
     {
       "name": "remote.list",
       "kind": "query",
-      "description": "List saved compute targets and sign-in states for this account without contacting them.",
+      "description": "List workspace links and compute targets without contacting them. HTTPS links require separate browser sign-in and cannot receive delegated runs.",
       "args": [
         {
           "name": "json",
@@ -1970,7 +1970,7 @@
     {
       "name": "remote.login",
       "kind": "invoke",
-      "description": "Sign in to a remote root and store its session token.",
+      "description": "Sign in to a verified RPC peer and store its session. For HTTPS links, open the workspace in a browser and sign in there. Never request its password here.",
       "args": [
         {
           "name": "name",
@@ -2056,7 +2056,7 @@
     {
       "name": "remote.show",
       "kind": "query",
-      "description": "Show a saved compute target, its pinned identity and next action without connecting.",
+      "description": "Show a saved location and next action without connecting. A workspace_url is an unverified browser link for separate sign-in only.",
       "args": [
         {
           "name": "name",
@@ -2945,7 +2945,7 @@
     {
       "name": "root.targets",
       "kind": "query",
-      "description": "Discover this local workspace and run-only compute targets. Check selectable and next_action. Saved sign-ins do not prove connectivity; no remote inventory is queried.",
+      "description": "Discover this workspace, HTTPS links and compute targets without querying remote inventory. Offer workspace_url for separate browser sign-in only. Never forward credentials. Check selectable and next_action. Saved sign-ins do not prove connectivity.",
       "args": [],
       "roles": [
         "owner",

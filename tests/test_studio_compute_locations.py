@@ -36,7 +36,9 @@ const local = {local:true, target:"local", account:"Alice", admin:false,
 const peer = {local:false, target:"cluster", name:"cluster", channel:"ssh", display_target:"compute.test",
   root_id:"executor", account:"Bob", selectable:true, identity_verified:true, logged_in:true, state:"saved",
   session_expires_at:"2099-01-01T00:00:00Z", accounts:{Bob:{expires_at:"2099-01-01T00:00:00Z"}}};
-const targets = [local, peer, ...["expired", "unverified", "unsupported", "sign_in_required"].map(state =>
+const workspace = {name:"studio", target:"studio", channel:"https", state:"workspace_link", next_action:"open_in_browser",
+  workspace_url:"https://lab.example:8443/", selectable:false, identity_verified:false};
+const targets = [local, peer, workspace, {...workspace, name:"invalid", workspace_url:"javascript:alert(1)"}, ...["expired", "unverified", "unsupported", "sign_in_required"].map(state =>
   ({target:state, name:state, state, local:false, selectable:false, identity_verified:["expired", "sign_in_required"].includes(state)}))];
 const tasks = [], queries = [], confirmations = [];
 let allow = false;
@@ -76,6 +78,16 @@ async function verify() {
   choose("#lang", "en");
   check($("#remote-rows").innerText.includes("Connectivity not checked"), "saved state");
   check($("#remote-rows").innerText.includes("Sign-in expired"), "expired state");
+  const links = document.querySelectorAll("#remote-rows a");
+  check(links.length === 1 && links[0].href === workspace.workspace_url && links[0].target === "_blank" &&
+    links[0].relList.contains("noopener") && links[0].relList.contains("noreferrer") &&
+    links[0].innerText.includes(workspace.workspace_url) && !links[0].closest(".remote-root-row").querySelector("button"), "browser only");
+  const branch = links[0].closest(".remote-branch");
+  branch.style.width = "180px";
+  check(links[0].getBoundingClientRect().right <= branch.getBoundingClientRect().right &&
+    links[0].scrollWidth <= links[0].clientWidth, "full address visible");
+  branch.style.width = "";
+  check(Array.from($("#analysis-target").options, o => o.value).join() === ",cluster", "review targets");
   const probe = $("[data-remote-check=cluster]");
   check(probe && document.querySelectorAll("[data-remote-check]").length === 1, "check only saved account");
   const checked = async text => {
@@ -114,7 +126,7 @@ async function verify() {
   targets.find(row => row.name === "unverified").next_action = "remote.connect";
   $("#refresh-remotes").click();
   await until(() => !$("#remote-management").hidden, "admin controls");
-  check($("#remote-channel option[value=https]").disabled && $("[data-remote-remove=cluster]"), "admin profile");
+  check(!$("#remote-channel option[value=https]").disabled && $("[data-remote-remove=cluster]"), "admin profile");
   $("[data-remote-use=cluster]").click();
   await until(() => queries.some(q => q.command === "remote.use" && q.args.account === "Charlie"), "account switch");
   $("[data-remote-connect=unverified]").click();
@@ -124,6 +136,29 @@ async function verify() {
   $("#remote-add").click();
   await until(() => queries.some(q => q.command === "remote.add" && q.args.name === "new-cluster" &&
     q.args.channel === "ssh" && q.args.ssh_host === "new.test"), "save SSH profile");
+  await until(() => !$("#remote-name").value, "SSH saved");
+  $("#remote-name").value = "site";
+  $("#remote-identity").value = "ssh-only";
+  choose("#remote-channel", "https");
+  check($("#remote-ssh").hidden && !$("#remote-service").hidden, "HTTPS fields");
+  for (const bad of ["http://lab", "https://user:secret@lab", "https://lab?secret", "https://lab/mcp", "https://lab/#secret",
+    "https://127.1", "https://0x7f000001", "https://lab:080", "https://0.0.0.0", "https://[::]", "https://lab..example"]) {
+    $("#remote-url").value = bad;
+    $("#remote-add").click();
+    check(!queries.some(q => q.args?.name === "site") && !$("#remote-status").hidden, "reject before submission");
+  }
+  choose("#lang", "zh");
+  check($("#remote-status").innerText.includes("HTTPS 服务地址") && $("#remote-service").innerText.includes("服务地址"), "address hint in Chinese");
+  $("#remote-url").value = workspace.workspace_url;
+  $("#remote-add").click();
+  await until(() => !$("#remote-url").value, "HTTPS saved");
+  const site = queries.filter(q => q.args?.name === "site");
+  check(site.length === 1 && site[0].command === "remote.add" && !site[0].stdin &&
+    JSON.stringify(site[0].args) === JSON.stringify({name:"site", channel:"https", target:workspace.workspace_url}), "no SSH fields");
+  choose("#lang", "en");
+  check($("#remote-status").innerText.includes("Updated location site"), "localized save");
+  choose("#remote-channel", "ssh");
+  check(!$("#remote-ssh").hidden && $("#remote-service").hidden && $("#remote-status").hidden, "return to SSH");
   location.hash = "#/capsules";
   await until(() => !$("#page-capsules").hidden && $("#run-capsule option[value=frozen]"), "capsules page");
   const target = $("#run-target"), start = $("#run-capsule-start");

@@ -196,6 +196,49 @@ def test_tls_studio_api_and_scoped_mcp_share_one_origin(gateway, tmp_path):
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
 
 
+@pytest.mark.parametrize("gateway", [("@analysis", True)], indirect=True)
+def test_workspace_link_requires_separate_login_and_keeps_runs_at_destination(gateway, tmp_path, tmp_path_factory):
+    from fastapi.testclient import TestClient
+    from operon.accounts import Accounts
+    from src.web.v0 import create_app
+
+    config, _, _, _ = gateway
+    source = tmp_path_factory.mktemp("source")
+    accounts = Accounts(source / "data", source / "secrets")
+    accounts.create("alice", "owner", password="Local-Test-12345")
+    history = {"command": "analysis.list", "args": {}}
+    with TestClient(create_app(source)) as local:
+        login = local.post("/api/auth/login", json={"account": "alice", "password": "Local-Test-12345"})
+        local.headers["Authorization"] = "Bearer " + login.json()["token"]
+        origin = config["url"].removesuffix("/mcp")
+        added = local.post("/api/execute", json={"command": "remote.add", "args": {
+            "name": "lab", "channel": "https", "target": origin}}).json()["result"]
+        assert added["workspace_url"] == origin + "/" and not added["selectable"]
+        verify = ssl.create_default_context(cafile=str(tmp_path / "data/tls/ca.pem"))
+        with httpx.Client(base_url=added["workspace_url"], verify=verify, trust_env=False) as peer:
+            page = peer.get("/")
+            assert page.status_code == 200 and "login-form" in page.text
+            assert not {"authorization", "cookie", "referer"}.intersection(page.request.headers)
+            assert peer.post("/api/execute", json=history).status_code == 401
+            signed = peer.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
+            peer.headers["Authorization"] = "Bearer " + signed.json()["token"]
+            assert peer.post("/api/execute", json=history).json()["result"]["capsules"] == []
+            result = peer.post("/api/execute", json={"command": "analysis.group", "args": {
+                "csv": "门店,收入\n西,4\n西,8", "group": "门店", "value": "收入"}}).json()["result"]
+            assert result["result"]["groups"] == [{"group": "西", "count": 2, "sum": 12, "mean": 6}]
+            capsule, = peer.post("/api/execute", json=history).json()["result"]["capsules"]
+            assert capsule["runs"] == [result["run_id"]]
+            assert peer.post("/api/auth/logout").is_success
+            assert peer.post("/api/execute", json=history).status_code == 401
+        assert local.post("/api/execute", json=history).json()["result"] == {"graphs": [], "capsules": []}
+
+    async def recover():
+        async with connect(config, verify) as (_, call):
+            assert await call("result", capsule=result["capsule_id"], run=result["run_id"]) == result
+
+    asyncio.run(asyncio.wait_for(recover(), timeout=30))
+
+
 READ_SCOPE = "analysis.list,analysis.result,analysis.export"
 
 

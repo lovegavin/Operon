@@ -35,10 +35,8 @@ Channels:
   stored or used (there is no password transport in this release).
 * ``loopback`` - test/embedded transport that runs ``exec`` as a local
   command; the command must run ``operon __remote-exec``.
-* ``https`` and ``vpn`` - profiles are accepted and listed but have no client
-  transport in this release: every attempt raises
-  ``remote_unsupported_channel`` instead of pretending to connect.  A future
-  release replaces that with a real TLS/HTTPS client.
+* ``https`` - a browser link to a separate workspace, not a transport for
+  remote RPC. VPN alone does not define a transport.
 
 The module is stdlib-only; it imports :mod:`operon.root_state` and
 :mod:`operon.tree_registry` only to name this root's own identity.
@@ -58,6 +56,7 @@ from pathlib import Path
 
 from . import root_state, tree_registry
 from .accounts import Accounts, AccountsError
+from .mcp_service import validate_endpoint
 from .paths import data_dir, secrets_dir
 
 SCHEMA = "operon-root-remotes/1"
@@ -199,6 +198,21 @@ def _session_current(expires_at):
         return False
 
 
+def _workspace_url(target):
+    """Studio and its root-relative API require an HTTPS origin."""
+    if not isinstance(target, str) or not re.fullmatch(r"https://[^/]+/?", target, re.I):
+        return None
+    origin = target.removesuffix("/")
+    try:
+        validate_endpoint(origin + "/mcp")
+    except ValueError:
+        return None
+    # Browsers interpret a final hexadecimal label as an IPv4 number.
+    if re.search(r"(?:/|\.)0x[0-9a-f]*(?::[0-9]+)?$", origin, re.I):
+        return None
+    return origin.lower() + "/"
+
+
 def _display_target(profile):
     channel = profile.get("channel")
     if channel == "loopback":
@@ -229,6 +243,19 @@ def public_profile(profile, *, can_connect):
         "name", "channel", "account", "root_id", "version", "last_connected",
         "created_by", "created_at", "session_expires_at",
     )}
+    if row["channel"] == "https":
+        # Legacy profiles can contain unrelated RPC metadata. Only a validated
+        # browser origin may supply the displayed address or an action.
+        row.update(account="", accounts={}, root_id="", version="", last_connected="",
+                   session_expires_at="", transport_supported=False, identity_verified=False,
+                   logged_in=False, selectable=False, display_target="-", state="unsupported",
+                   next_action=None)
+        workspace = _workspace_url(profile.get("target"))
+        if workspace:
+            row.update(workspace_url=workspace, display_target=_display_target(profile),
+                       state="workspace_link", next_action="open_in_browser")
+        return row
+
     supported = row["channel"] in TRANSPORTS
     verified = bool(supported and row["root_id"].strip() and row["last_connected"])
     if not supported:
@@ -538,18 +565,16 @@ class RemoteAdapter:
         ssh_host=None,
         ssh_user=None,
         identity=None,
-        target=DEFAULT_TARGET,
+        target=None,
         account=None,
         exec=None,
         remote_root=None,
         password=None,
         created_by="",
     ):
-        """Create one profile, probe it, and only then persist it.
+        """Create a profile, probing only supported RPC transports before saving.
 
-        ``password`` is accepted for API compatibility and never stored.  A
-        profile whose probe fails is not written, so there is never a
-        half-created remote.
+        ``password`` is never stored. Failed probes leave no profile behind.
         """
 
         name = _check_name(name)
@@ -568,7 +593,16 @@ class RemoteAdapter:
         ssh_host = (ssh_host or "").strip()
         ssh_user = (ssh_user or "").strip()
         identity = (identity or "").strip()
-        target = (target or DEFAULT_TARGET).strip() or DEFAULT_TARGET
+        if channel == "https":
+            target = _workspace_url(target)
+            if not target:
+                raise RemoteError("invalid_target", "provide an HTTPS origin, e.g. https://lab.example:8443, "
+                                  "without credentials, path, query or fragment", exit_code=EXIT_USAGE)
+            if ssh_host or ssh_user or identity or remote_root or exec or account or password:
+                raise RemoteError("invalid_target", "sign in separately in the browser. Omit account, SSH "
+                                  "and command options", exit_code=EXIT_USAGE)
+        else:
+            target = (target or DEFAULT_TARGET).strip() or DEFAULT_TARGET
         account = (account or "").strip()
         command = (exec or "").strip()
         remote_root = (remote_root or "").strip()
@@ -607,10 +641,21 @@ class RemoteAdapter:
         self._write(profile)
         return self._view(profile)
 
+    def require_transport(self, profile):
+        """Resolve an RPC profile locally before requesting credentials or work."""
+        profile = self._profile(profile)
+        if profile.get("channel") in TRANSPORTS:
+            return profile
+        if profile.get("channel") == "https":
+            raise RemoteError("remote_unsupported_channel",
+                              "HTTPS workspaces are browser only. Check remote.show and sign in separately. "
+                              "No delegation or credentials sent.")
+        raise RemoteError("remote_unsupported_channel", "This channel has no RPC transport. Profile not contacted.")
+
     def login(self, name, password, username=None):
         """Sign one peer account in and remember its session for later use."""
 
-        profile = self._require(name)
+        profile = self.require_transport(self._require(name))
         if not isinstance(password, str) or not password:
             raise RemoteError("password_required", "remote login needs a password", exit_code=EXIT_USAGE)
         account = str(username or "").strip() or str(profile.get("account") or "")
@@ -664,7 +709,7 @@ class RemoteAdapter:
     def use_account(self, name, account):
         """Make a previously signed-in account the active account of a profile."""
 
-        profile = self._require(name)
+        profile = self.require_transport(self._require(name))
         actor = getattr(self, "actor", None)
         if actor is None:
             accounts = profile.get("accounts") or {}
@@ -780,7 +825,7 @@ class RemoteAdapter:
     def execute(self, profile, method, params=None, *, timeout=None):
         """Call one method on the remote root and return its result object."""
 
-        profile = self._profile(profile)
+        profile = self.require_transport(profile)
         wait = EXEC_TIMEOUT if timeout is None else int(timeout)
         if not isinstance(method, str) or not method.strip():
             raise RemoteError(
@@ -928,14 +973,7 @@ class RemoteAdapter:
     def probe(self, profile):
         """Ask the remote for ``root.info`` and pin its identity."""
 
-        profile = self._profile(profile)
-        if profile.get("channel") not in TRANSPORTS:
-            raise RemoteError(
-                "remote_unsupported_channel",
-                "the %s channel has no client transport in this release; "
-                "profile %r was not contacted"
-                % (profile.get("channel"), profile.get("name")),
-            )
+        profile = self.require_transport(profile)
         info = self.execute(profile, "root.info", {})
         root_id = info.get("root_id")
         if not isinstance(root_id, str) or not root_id.strip():
@@ -954,9 +992,8 @@ class RemoteAdapter:
         return {"root_id": root_id, "version": str(info.get("version") or "")}
 
     def _verify_destination(self, profile, *, for_run=False):
+        self.require_transport(profile)
         row = public_profile(profile, can_connect=False)
-        if row["state"] == "unsupported":
-            raise RemoteError("remote_unsupported_channel", "this channel is not supported")
         if not row["identity_verified"]:
             raise RemoteError("remote_unverified", "ask an administrator to verify this target", exit_code=EXIT_STATE)
         if for_run and not row["selectable"]:
@@ -977,7 +1014,7 @@ class RemoteAdapter:
 
     def check(self, name, *, expected_root_id=None, expected_account=None):
         """Check this actor's saved sign-in without submitting a plan or caching permission."""
-        profile = self.get(name)
+        profile = self.require_transport(name)
         if expected_root_id is not None or expected_account is not None:
             self._confirm_destination(profile, expected_root_id, expected_account)
         try:

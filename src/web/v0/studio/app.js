@@ -40,6 +40,7 @@ const state = {
   // Structured, non-secret transient notices. They are rendered from the
   // current language instead of caching a translated string that goes stale.
   profileNotice: null,
+  remoteNotice: null,
   accountDetail: null,
   accountListError: null,
   tokenDetail: null,
@@ -195,6 +196,7 @@ function resetSessionView() {
   state.keys = [];
   state.profile = null;
   state.profileNotice = null;
+  state.remoteNotice = null;
   state.accountDetail = null;
   state.accountListError = null;
   state.tokenDetail = null;
@@ -301,7 +303,7 @@ function resetSessionView() {
   for (const selector of [
     "#profile-current-password", "#profile-new-password",
     "#profile-new-password-repeat", "#login-password",
-    "#remote-name", "#remote-ssh-host", "#remote-ssh-user", "#remote-identity", "#remote-root",
+    "#remote-name", "#remote-url", "#remote-ssh-host", "#remote-ssh-user", "#remote-identity", "#remote-root",
     "#asset-saved-id", "#asset-operator-filter", "#asset-dep-filter",
     "#asset-dep-editor-requirements", "#asset-file-path",
     "#canvas-saved-search", "#capsule-graph-search", "#asset-upload-file",
@@ -869,7 +871,7 @@ function localRootRow() {
 }
 
 function canRunAt(row) {
-  if (row.selectable !== true) return false;
+  if (row.selectable !== true || row.channel === "https") return false;
   if (row.local) return row.state === "local";
   return row.identity_verified === true && row.state === "saved" && row.logged_in === true;
 }
@@ -1018,6 +1020,21 @@ function locationStateText(row) {
   }
 }
 
+function workspaceLink(value) {
+  if (typeof value !== "string") return null;
+  const match = /^https:\/\/([a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[1-9][0-9]{0,4})?\/?$/i.exec(value);
+  if (!match) return null;
+  try {
+    const url = new URL(value);
+    const host = match[1].toLowerCase();
+    if (url.hostname === "0.0.0.0" || url.hostname === "[::]") return null;
+    // A browser can silently turn a short or hexadecimal IPv4 literal into a different address.
+    if (!host.startsWith("[") && (host !== url.hostname || host.length > 253 ||
+        !host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))) return null;
+    return url.href;
+  } catch (_) { return null; }
+}
+
 function renderLocations() {
   const local = localRootRow();
   const admin = local?.admin === true;
@@ -1031,7 +1048,7 @@ function renderLocations() {
   const tree = $("#remote-rows");
   if (!local) {
     tree.textContent = state.targetsError
-      ? L("无法读取计算位置，请刷新重试。", "Could not load compute locations. Refresh to retry.") : "";
+      ? L("无法读取位置，请刷新重试。", "Could not load locations. Refresh to retry.") : "";
     return;
   }
   const peers = state.rootTargets.filter((row) => !row.local);
@@ -1039,17 +1056,27 @@ function renderLocations() {
     <span>${esc(canRunAt(local) ? L("本地运行，不委托。", "Run here without delegation.")
       : L("当前工作空间不可用，请检查登录和本地配置。", "Workspace unavailable. Check sign-in and local configuration."))}</span></div></div>`;
   if (local.profile_error) {
-    tree.insertAdjacentHTML("beforeend", `<p>${esc(L("无法读取委托位置，请刷新重试。", "Could not load delegates. Refresh to retry."))}</p>`);
+    tree.insertAdjacentHTML("beforeend", `<p>${esc(L("无法读取共享位置，请刷新重试。", "Could not load shared locations. Refresh to retry."))}</p>`);
     return;
   }
   if (!peers.length) {
-    const hint = admin ? L("尚未添加委托位置。请填写 SSH 主机并保存。", "No delegates yet. Enter an SSH host and save it.")
-      : L("尚无委托位置，请联系本地管理员添加。", "No delegates yet. Ask a local administrator to add one.");
+    const hint = admin ? L("尚未添加位置。请选择 HTTPS 工作空间或 SSH 主机。", "No locations yet. Choose an HTTPS workspace or SSH host.")
+      : L("尚无其他位置，请联系本地管理员添加。", "No other locations yet. Ask a local administrator to add one.");
     tree.insertAdjacentHTML("beforeend", `<p class="muted">${esc(hint)}</p>`);
     return;
   }
   tree.insertAdjacentHTML("beforeend", peers.map((row) => {
     const name = esc(row.name);
+    const remove = admin ? `<button class="ghost" type="button" data-remote-remove="${name}">${esc(L("移除配置", "Remove profile"))}</button>` : "";
+    if (row.channel === "https") {
+      const url = row.state === "workspace_link" && row.next_action === "open_in_browser" && workspaceLink(row.workspace_url);
+      return `<div class="remote-branch"><div class="remote-root-row">
+        <span class="remote-root-name">${name}</span><span class="remote-channel">HTTPS</span>
+        ${url ? `<a class="text-link remote-target" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(L("打开工作空间", "Open workspace"))} · ${esc(url)}</a>
+          <span>${esc(L("地址未经核实，请确认后在新页面单独登录。不能委托计算。", "Address not verified. Check it before signing in separately. No delegation."))}</span>`
+          : `<span>${esc(L("服务地址无效，请联系管理员重新添加。", "Invalid service address. Ask an administrator to add it again."))}</span>`}
+        ${remove}</div></div>`;
+    }
     const verified = row.identity_verified === true;
     const accounts = verified ? Object.entries(row.accounts || {}) : [];
     const accountRows = accounts.map(([user, session]) => {
@@ -1077,7 +1104,7 @@ function renderLocations() {
           ${admin && row.next_action === "remote.connect" ? `<button type="button" data-remote-connect="${name}">${esc(L("验证身份", "Verify identity"))}</button>` : ""}
           ${verified && row.state === "saved" && row.account ? `<button type="button" data-remote-check="${name}">${esc(L("检查连接", "Check connection"))}</button>` : ""}
           ${verified ? `<button type="button" data-remote-login="${name}">${esc(accounts.length ? L("登录其他账户", "Sign in to another account") : L("登录", "Sign in"))}</button>` : ""}
-          ${admin ? `<button class="ghost" type="button" data-remote-remove="${name}">${esc(L("移除配置", "Remove profile"))}</button>` : ""}
+          ${remove}
         </span>
       </div>
       ${accountRows ? `<ul class="remote-accounts">${accountRows}</ul>` : ""}
@@ -1085,18 +1112,23 @@ function renderLocations() {
   }).join(""));
 }
 
+function setRemoteNotice(spec) {
+  state.remoteNotice = spec;
+  const status = $("#remote-status");
+  status.textContent = noticeText(spec);
+  status.hidden = !status.textContent;
+}
+
 async function loadRemotes() {
-  $("#remote-status").hidden = true;
+  setRemoteNotice(null);
   // Don't offer actions on the overview snapshot while reloading this page.
-  $("#remote-rows").textContent = L("正在读取计算位置…", "Loading compute locations…");
+  $("#remote-rows").textContent = L("正在读取位置…", "Loading locations…");
   await loadRootTargets();
 }
 
 async function changeLocation(command, args, stdin) {
-  const status = $("#remote-status");
   const epoch = state.sessionEpoch;
-  status.hidden = false;
-  status.textContent = L("正在更新计算位置…", "Updating compute location…");
+  setRemoteNotice({key: "remote.updating"});
   try {
     const outcome = await executeCommand(command, args, undefined, stdin);
     if (epoch !== state.sessionEpoch) return;
@@ -1104,16 +1136,24 @@ async function changeLocation(command, args, stdin) {
     if (command === "remote.add") {
       for (const input of document.querySelectorAll("#remote-management input")) input.value = "";
     }
-    status.textContent = L(`已更新计算位置 ${args.name}。`, `Updated compute location ${args.name}.`);
+    setRemoteNotice({key: "remote.updated", params: {name: args.name}});
     await loadRootTargets();
   } catch (error) {
-    if (epoch === state.sessionEpoch) status.textContent = b80ErrorBrief(error);
+    if (epoch !== state.sessionEpoch) return;
+    setRemoteNotice(args.channel === "https" && error.code === "invalid_target"
+      ? {key: "remote.httpsRequired"} : errorNotice(error));
   }
 }
 
 async function addRemote() {
   if (!localRootRow()?.admin) return;
   const args = { name: $("#remote-name").value.trim(), channel: $("#remote-channel").value };
+  if (args.channel === "https") {
+    args.target = $("#remote-url").value.trim();
+    if (args.name && workspaceLink(args.target)) return changeLocation("remote.add", args);
+    setRemoteNotice({key: "remote.httpsRequired"});
+    return;
+  }
   for (const [field, selector] of [
     ["ssh_host", "#remote-ssh-host"], ["ssh_user", "#remote-ssh-user"],
     ["identity", "#remote-identity"], ["remote_root", "#remote-root"],
@@ -1122,8 +1162,7 @@ async function addRemote() {
     if (value) args[field] = value;
   }
   if (!args.name || !args.ssh_host || args.channel !== "ssh") {
-    $("#remote-status").hidden = false;
-    $("#remote-status").textContent = L("请填写位置名称和 SSH 主机。", "Enter a location name and SSH host.");
+    setRemoteNotice({key: "remote.sshRequired"});
     return;
   }
   await changeLocation("remote.add", args);
@@ -1168,7 +1207,7 @@ async function remoteAction(action, name, account) {
   if (["remove", "connect"].includes(action) && !localRootRow()?.admin) return;
   if (action === "connect" && row.next_action !== "remote.connect") return;
   if (["login", "use"].includes(action) && !row.identity_verified) return;
-  if (action === "remove" && !window.confirm(L(`确定移除计算位置 ${name} 的配置吗？`, `Remove the compute location profile ${name}?`))) return;
+  if (action === "remove" && !window.confirm(L(`确定移除共享位置 ${name} 的配置吗？`, `Remove the shared location profile ${name}?`))) return;
   let stdin;
   const args = { name };
   if (action === "login") {
@@ -1775,6 +1814,10 @@ function noticeText(spec) {
   const p = spec.params || {};
   switch (spec.key) {
     case "error": return `${b80ErrorBrief(spec.error || {})}`;
+    case "remote.httpsRequired": return L("请填写名称和 HTTPS 服务地址，只含主机和可选端口，如 https://lab.example:8443。", "Enter a name and HTTPS host with optional port only, e.g. https://lab.example:8443.");
+    case "remote.sshRequired": return L("请填写位置名称和 SSH 主机。", "Enter a location name and SSH host.");
+    case "remote.updating": return L("正在更新位置…", "Updating location…");
+    case "remote.updated": return L(`已更新位置 ${p.name}。`, `Updated location ${p.name}.`);
     case "profile.currentRequired": return L("请输入当前密码（初始密码）。", "Enter the current password.");
     case "profile.newRequired": return L("请输入新密码。", "Enter a new password.");
     case "profile.mismatch": return L("两次输入的新密码不一致。", "The new passwords do not match.");
@@ -3987,9 +4030,10 @@ Object.assign(I18N_ZH, {
   "The capsule comes from this workspace. Changing the compute location never changes your workspace.": "胶囊来自当前工作空间。选择计算位置不会切换工作空间。",
   "Starting Operon on another machine after signing in over SSH means working locally there. It does not delegate a run.": "通过 SSH 登录另一台机器后在那里启动 Operon，是在那台机器上本地工作，不是委托计算。",
   "A saved SSH connection does not switch workspaces or grant compute access. Check the remote Operon account before use.": "保存 SSH 连接不会切换工作空间，也不会授予计算权限。使用前请核对远端 Operon 账户。",
-  "CSV analysis runs only in this workspace. You can check remote access without sending your data. HTTPS connections are unavailable.": "CSV 分组分析仅在当前工作空间运行。核对远端授权不会发送分析数据。暂不支持 HTTPS 连接。",
-  "Add a compute location": "添加计算位置",
-  "HTTPS (unavailable)": "HTTPS（不可用）",
+  "CSV analysis runs in the current workspace. An HTTPS link opens a separate workspace in a new tab. It does not transfer your sign-in or data.": "CSV 分组分析在当前工作空间运行。HTTPS 链接会在新标签页中打开独立工作空间，不会转交你的登录信息或数据。",
+  "Add a shared location": "添加共享位置",
+  "HTTPS workspace": "HTTPS 工作空间",
+  "Service address": "服务地址",
   "SSH identity file path": "SSH 身份文件路径",
   "Operon root on SSH host": "SSH 主机上的 Operon 根目录",
   "Save location": "保存位置",
@@ -4786,10 +4830,7 @@ function route() {
     });
   }
   if (name === "remotes") {
-    loadRemotes().catch((error) => {
-      $("#remote-status").hidden = false;
-      $("#remote-status").textContent = `${b80ErrorBrief(error)}`;
-    });
+    loadRemotes().catch((error) => setRemoteNotice(errorNotice(error)));
   }
   if (name === "assets") {
     loadAssets().catch((error) => {
@@ -4822,6 +4863,7 @@ async function logout() {
 // that are already valid. Async callers refresh the snapshots afterwards.
 function renderLocalizedSnapshots() {
   analysisPage.renderStatus();
+  setRemoteNotice(state.remoteNotice);
   // A language refresh invalidates any in-flight issue whose post-load work
   // would otherwise re-show the one-time secret/client config after the
   // language handler hid and cleared it. Text already on screen is localized
@@ -4925,11 +4967,14 @@ function bind() {
       renderAssetOperatorCount();
     }
   });
+  $("#remote-channel").addEventListener("change", (event) => {
+    const https = event.target.value === "https";
+    $("#remote-service").hidden = !https;
+    $("#remote-ssh").hidden = https;
+    setRemoteNotice(null);
+  });
   $("#remote-add").addEventListener("click", () => addRemote());
-  $("#refresh-remotes").addEventListener("click", () => loadRemotes().catch((error) => {
-    $("#remote-status").hidden = false;
-    $("#remote-status").textContent = `${b80ErrorBrief(error)}`;
-  }));
+  $("#refresh-remotes").addEventListener("click", () => loadRemotes().catch((error) => setRemoteNotice(errorNotice(error))));
   $("#remote-rows").addEventListener("click", (event) => {
     const target = event.target.closest ? event.target.closest("button") : null;
     if (!target) return;

@@ -1,6 +1,7 @@
 """Exercise docs/protocol/graph.md and capsule-run.md across live Studio and CLI."""
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -8,17 +9,19 @@ import queue
 import shlex
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from xml.etree import ElementTree
 
 import httpx
 import pytest
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -27,6 +30,64 @@ from mcp.client.streamable_http import streamable_http_client
 from operon.accounts import Accounts
 from operon.serve import create_gateway
 from src.web.v0 import create_app
+
+
+@contextmanager
+def _serve_studio(app, sock, **options):
+    server = uvicorn.Server(uvicorn.Config(app, log_level='error', **options))
+    worker = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
+    worker.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert server.started
+        yield
+    finally:
+        server.should_exit = True
+        worker.join(10)
+
+
+@pytest.fixture
+def workspace_destination(tmp_path):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from operon.root_maintenance import tls_rotate
+
+    peer = tmp_path / 'peer workspace'
+    accounts = Accounts(peer / 'data', peer / 'secrets')
+    accounts.create('supervisor', 'owner', password='Supervisor-Test-12345')
+    accounts.create('worker', 'agent', password='Worker-Test-12345')
+    tls_rotate(peer / 'data')
+    tls = peer / 'data' / 'tls'
+    cert = x509.load_pem_x509_certificate((tls / 'server.pem').read_bytes())
+    public = cert.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    pin = base64.b64encode(hashlib.sha256(public).digest()).decode('ascii')
+    observations = queue.Queue()
+    studio = create_app(peer)
+    app = FastAPI(lifespan=studio.router.lifespan_context)
+
+    @app.get('/', response_class=HTMLResponse)
+    def landing(request: Request):
+        observations.put({'headers': {'authorization', 'cookie', 'referer'}.intersection(request.headers)})
+        # Drive the actual destination page in its own tab, without a wrapper or an opener.
+        index = Path(__file__).resolve().parents[1] / 'src/web/v0/studio/index.html'
+        script = DRIVER.replace('/* scenario */', 'await signInAtWorkspace()')
+        return index.read_text(encoding='utf-8').replace('</body>', script + '</body>')
+
+    @app.post('/_observe')
+    def observe(data: dict):
+        observations.put(data)
+
+    app.mount('/', studio)
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        origin = f'https://localhost:{sock.getsockname()[1]}'
+        with _serve_studio(app, sock, ssl_certfile=str(tls / 'server.pem'), ssl_keyfile=str(tls / 'server.key')):
+            # Verify the chain and hostname here. Only the temporary leaf key is allowed in Chrome.
+            verify = ssl.create_default_context(cafile=str(tls / 'ca.pem'))
+            httpx.get(origin + '/index.html', verify=verify, trust_env=False).raise_for_status()
+            yield origin, pin, observations
 
 
 @pytest.fixture
@@ -70,23 +131,31 @@ def live_studio(tmp_path, monkeypatch, request):
     }), encoding='utf-8')
 
     # The parent frame only exchanges observations and a wake-up signal with pytest.
-    # All Studio assets, login and commands come from the unmodified application.
+    # The destination tab uses the same driver directly on its Studio page.
     assistant = request.param == 'await assistant()'
     observations = queue.Queue()
     resume = threading.Event()
 
+    scenario = request.param
+    browser_args = []
+
     def driver():
-        return DRIVER.replace('/* scenario */', request.param)
+        return '<!doctype html><meta charset="utf-8"><iframe src="/"></iframe>' + DRIVER.replace('/* scenario */', scenario)
 
     def observe(data: dict):
         observations.put(data)
-        if {'revision', 'downloading', 'granted', 'probe', 'review', 'config'} & data.keys():
+        if {'revision', 'downloading', 'granted', 'probe', 'review', 'config', 'link'} & data.keys():
             resume.wait(60)
             resume.clear()
 
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         url = f'http://127.0.0.1:{sock.getsockname()[1]}/_driver'
+        if request.param == 'await addWorkspace()':
+            url += '?owner'
+            origin, pin, _ = request.getfixturevalue('workspace_destination')
+            browser_args = ['--disable-popup-blocking', f'--ignore-certificate-errors-spki-list={pin}']
+            scenario = f'await addWorkspace({json.dumps(origin.upper())})'
         if assistant:
             endpoint = url.removesuffix('_driver') + 'mcp'
             monkeypatch.setenv('OPERON_MCP_URL', endpoint)
@@ -97,25 +166,15 @@ def live_studio(tmp_path, monkeypatch, request):
         app.get('/_driver', response_class=HTMLResponse)(driver)
         app.post('/_observe')(observe)
         app.mount('/', gateway)
-        server = uvicorn.Server(uvicorn.Config(app, log_level='error'))
-        worker = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
-        worker.start()
-        try:
-            deadline = time.monotonic() + 10
-            while not server.started and time.monotonic() < deadline:
-                time.sleep(.05)
-            assert server.started
+        with _serve_studio(app, sock):
             with subprocess.Popen([chrome, '--headless', '--no-first-run', '--disable-background-networking',
-                                   f'--user-data-dir={tmp_path / "chrome"}', url],
+                                   *browser_args, f'--user-data-dir={tmp_path / "chrome"}', url],
                                   env={**os.environ, 'HOME': str(tmp_path)}) as browser:
                 try:
-                    yield observations, resume, accounts, url.removesuffix("/_driver")
+                    yield observations, resume, accounts, url.split("/_driver")[0]
                 finally:
+                    resume.set()
                     browser.terminate()
-        finally:
-            resume.set()
-            server.should_exit = True
-            worker.join(10)
 
 
 @pytest.mark.parametrize('live_studio', ['await handoff()'], indirect=True, ids=['cli'])
@@ -419,11 +478,38 @@ def test_review_plan_across_studio_and_scoped_stdio(live_studio, tmp_path):
     assert not (peer / 'data' / 'incoming').exists()
 
 
-DRIVER = r"""<!doctype html><meta charset="utf-8"><iframe src="/"></iframe><script>
+@pytest.mark.parametrize('live_studio', ['await addWorkspace()'], indirect=True, ids=['https'])
+def test_studio_workspace_link_is_shared_but_never_a_run_target(live_studio, workspace_destination, tmp_path):
+    from operon import mcp_server
+
+    observations, resume, accounts, url = live_studio
+    origin, _, peer = workspace_destination
+    endpoint = origin + '/'
+    assert (seen := observations.get(timeout=30)) == {'link': endpoint}, seen
+    assert peer.get(timeout=20) == {'headers': set()}
+    assert peer.get(timeout=30) == {'account': 'worker', 'origin': origin}
+    resume.set()
+    assert observations.get(timeout=20) == {'account': 'alice', 'origin': url}
+    with httpx.Client(base_url=url, trust_env=False) as web:
+        login = web.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
+        web.headers['Authorization'] = 'Bearer ' + login.json()['token']
+        rows = web.post('/api/execute', json={'command': 'root.targets', 'args': {}}).json()['result']['targets']
+        row, = [r for r in rows if not r['local']]
+        assert row['workspace_url'] == endpoint and row['state'] == 'workspace_link'
+        assert not row['account'] and not row['accounts'] and row['next_action'] == 'open_in_browser'
+        assert not any(row[k] for k in ('selectable', 'logged_in', 'identity_verified', 'transport_supported'))
+        key = accounts.issue_mcp_key('alice', scope='root.targets')['key']
+        assert row in mcp_server.dispatch_tool(tmp_path, key, 'root.targets', {})['targets']
+        denied = web.post('/api/execute', json={'command': 'remote.remove', 'args': {'name': 'lab'}})
+        assert denied.status_code == 403 or denied.json()['ok'] is False
+        assert row in mcp_server.dispatch_tool(tmp_path, key, 'root.targets', {})['targets']
+
+
+DRIVER = r"""<script>
 const observe = data => fetch('/_observe', {method:'POST', headers:{'Content-Type':'application/json'},
                                          body:JSON.stringify(data)});
 async function exercise() {
-  const doc = document.querySelector('iframe').contentDocument;
+  const doc = document.querySelector('iframe')?.contentDocument || document;
   const field = name => doc.getElementById('analysis-' + name);
   const input = (name, value) => {
     field(name).value = value;
@@ -478,6 +564,41 @@ async function exercise() {
     return {capsule:field('capsule').value, run:field('run-id').value,
       rows:Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent)),
       report:field('report').textContent, chart:await (await fetch(field('chart').src)).text()};
+  }
+  async function signInAtWorkspace() {
+    check(window.top === window && !window.opener && !document.referrer, 'isolated workspace');
+    check(!sessionStorage.getItem('operon.token') && !doc.querySelector('#login-view').hidden &&
+          doc.querySelector('#app-view').hidden, 'independent sign-in');
+    await login('Worker', true);
+    await observe({account:doc.querySelector('#whoami').textContent, origin:location.origin});
+  }
+  async function addWorkspace(origin) {
+    doc.querySelector('a[href="#/remotes"]').click();
+    const remote = id => doc.getElementById('remote-' + id);
+    await wait('owner management', () => !doc.querySelector('#page-remotes').hidden && !remote('management').hidden);
+    remote('name').value = 'lab';
+    remote('channel').value = 'https';
+    remote('channel').dispatchEvent(new Event('change', {bubbles:true}));
+    remote('url').value = origin;
+    remote('add').click();
+    await wait('workspace link', () => remote('rows').querySelector('a'));
+    const link = remote('rows').querySelector('a');
+    check(link.textContent.includes('打开工作空间') && link.target === '_blank' && link.rel === 'noopener noreferrer', 'isolated tab');
+    check(!doc.querySelector('#run-target option[value=lab]') && !doc.querySelector('[data-remote-login=lab]'), 'no RPC');
+    doc.querySelector('a[href="#/analysis"]').click();
+    await wait('analysis', () => !doc.querySelector('#page-analysis').hidden && !field('save').disabled);
+    await logout();
+    await login('Alice');
+    doc.querySelector('a[href="#/remotes"]').click();
+    await wait('shared link', () => !doc.querySelector('#page-remotes').hidden && remote('rows').querySelector('a'));
+    const shared = remote('rows').querySelector('a');
+    check(remote('management').hidden && !doc.querySelector('[data-remote-remove=lab]'), 'agent controls');
+    check(shared.href === link.href && !doc.querySelector('#run-target option[value=lab]') &&
+          !options('target').includes('lab'), 'shared link only');
+    shared.click();
+    await observe({link:shared.href});
+    check(!doc.querySelector('#app-view').hidden && remote('rows').querySelector('a')?.href === shared.href, 'source session');
+    await observe({account:doc.querySelector('#whoami').textContent, origin:doc.location.origin});
   }
   async function checkPeer() {
     const lang = doc.querySelector('#lang');
@@ -759,7 +880,7 @@ async function exercise() {
     check(JSON.stringify({...again,run:original.run}) === JSON.stringify(original), 'repeatability');
     await observe(original);
   }
-  await login('Alice', true);
+  if (location.pathname === '/_driver') await login(new URLSearchParams(location.search).has('owner') ? 'Owner' : 'Alice', true);
   /* scenario */
 }
 window.onload = () => exercise().catch(error => observe({error:String(error), stack:error.stack}));

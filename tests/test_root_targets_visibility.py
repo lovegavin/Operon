@@ -218,12 +218,17 @@ def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
         {
             "name": "lima81",
             "channel": "https",
-            "target": "https://user:private@example.invalid:2/?key=private",
+            "target": "https://user:private@legacy.invalid:2/?key=private",
             "account": "",
             "root_id": "",
             "version": "",
             "last_connected": "",
             "session_token": "",
+        },
+        {
+            "name": "lima82",
+            "channel": "https",
+            "target": "https://example.invalid:2/",
         },
     ]
 
@@ -253,8 +258,17 @@ def test_root_targets_remote_rows_are_run_only_and_signed_in_metadata(tmp_path):
     assert unsigned["logged_in"] is False
     assert unsigned["account"] == ""
     assert unsigned["admin"] is False
-    assert unsigned["display_target"] == "example.invalid:2"
+    assert unsigned["display_target"] == "-" and "legacy.invalid" not in app.stdout.getvalue()
+    assert "workspace_url" not in unsigned
     assert unsigned["state"] == "unsupported" and unsigned["next_action"] is None
+
+    link = rows["lima82"]
+    assert link["display_target"] == "example.invalid:2"
+    assert link["workspace_url"] == "https://example.invalid:2/"
+    assert link["state"] == "workspace_link" and link["next_action"] == "open_in_browser"
+    for row in (unsigned, link):
+        for key in ("ok", "selectable", "logged_in", "identity_verified", "transport_supported"):
+            assert row[key] is False
 
 
 def test_inventory_legacy_and_mapped_capsule_ownership(tmp_path):
@@ -363,6 +377,21 @@ def test_cannot_delegate_another_accounts_capsule(tmp_path, monkeypatch):
     code, out, err = _invoke(root, ["--json", "remote", "run", "peer", "--capsule", ids["owner"]])
     assert code == root_cli.EXIT_AUTH, (out, err)
     assert json.loads(err)["error"]["code"] == "permission_denied"
+
+
+def test_workspace_link_cannot_receive_a_capsule(tmp_path, monkeypatch):
+    root, _, ids = _seed(tmp_path)
+    root_cli.RemoteAdapter(root, root / "data").add("lab", "https", target="https://lab.example")
+    _login(root, "analyst80", "analyst-pass-1")
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a workspace link must never be probed or receive a capsule")
+
+    monkeypatch.setattr(root_cli.RemoteAdapter, "execute", refuse)
+    for owner, expected in (("owner", "permission_denied"), ("analyst80", "remote_unsupported_channel")):
+        code, out, err = _invoke(root, ["--json", "remote", "run", "lab", "--capsule", ids[owner]])
+        assert code != 0, (out, err)
+        assert json.loads(err)["error"]["code"] == expected
 
 
 def test_queued_delegation_rechecks_reviewed_actor_before_contact(tmp_path, monkeypatch):
