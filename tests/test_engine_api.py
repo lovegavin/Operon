@@ -17,7 +17,7 @@ def auth(client, app):
     return {'Authorization': 'Bearer ' + response.json()['token']}
 
 
-def test_headless_service_exposes_coordinator_mode(tmp_path, monkeypatch):
+def test_headless_coordinator_history_does_not_claim_execution_authority(tmp_path, monkeypatch):
     monkeypatch.setenv('OPERON_ADMISSION_DIR', str(tmp_path / 'admission'))
     monkeypatch.setenv('OPERON_ENGINE_DIR', str(tmp_path / 'engine'))
     app = create_headless_app(Settings(tmp_path, tmp_path / '.studio', tmp_path / 'none',
@@ -31,7 +31,9 @@ def test_headless_service_exposes_coordinator_mode(tmp_path, monkeypatch):
         assert body['mode'] == 'coordinator'
         assert body['available'] is True
         assert body['journal']['schema_version'] == 1
-        assert app.state.service.coordinator is not None
+        assert 'engine_resource_authority' not in body['facade']['capabilities']
+        assert app.state.service.coordinator is None
+        assert not app.state.service.admission.coordinator_owner()
         assert app.state.service.scheduler is None
 
 

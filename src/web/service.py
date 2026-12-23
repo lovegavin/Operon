@@ -1,27 +1,24 @@
-"""Local assets and isolated worker processes; no execution in HTTP handlers."""
+"""Studio assets and job history. Execution requires docs/protocol/capsule-run.md."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import getpass
 import json
 import math
 import os
-import shutil
+import socket
 from pathlib import Path, PurePosixPath, PureWindowsPath
-import subprocess
 import sys
 import threading
 import time
-import traceback
 import uuid
 
-from operon.nodes import execution_node, srun_command
 from operon.run_log import append_event
 
 from .graph import GraphError, compile_graph
 from .models import Graph
 from .routes import RouteLibrary
 from .storage import FileLock, atomic_json, io_path
-from .admission import HostAdmission, process_alive, process_identity
+from .admission import HostAdmission
 
 
 def safe_json(value):
@@ -76,24 +73,6 @@ class PoolSubmissionError(GraphError):
     status = 503
 
 
-class _AdoptedWorker:
-    """Popen-compatible wait surface for a worker adopted after a launcher restart."""
-
-    def __init__(self, identity):
-        self.pid = int(identity['pid'])
-        self.identity = dict(identity)
-
-    def wait(self, timeout=None):
-        import psutil
-        deadline = None if timeout is None else time.monotonic() + float(timeout)
-        while True:
-            if not process_alive(self.identity):
-                return 0
-            if deadline is not None and time.monotonic() >= deadline:
-                raise subprocess.TimeoutExpired(str(self.pid), timeout)
-            time.sleep(.1)
-
-
 @dataclass
 class Settings:
     root: Path
@@ -123,9 +102,6 @@ class Settings:
     # explicit ``operon serve --allow-remote`` opt-in, never a default.
     allowed_origins: tuple = ()
     allow_remote: bool = False
-
-
-QUEUED_MAX_AGE_SECONDS = 6 * 3600
 
 
 class JobService:
@@ -184,18 +160,13 @@ class JobService:
         self.lock = FileLock(self.directory / ".jobs.lock")
         self.processes, self.threads, self.jobs = {}, {}, {}
         self._closed = threading.Event()
-        self._wake = threading.Event()
-        self._dispatch_lock = threading.RLock()
-        self._starting = set()
-        self._skeleton_threads = set()
-        self.run_skeleton_error = None
         self.engine_error = None
-        self.pool = pool
-        self._pool_principal = principal
         import psutil
         self.owner = {"pid": os.getpid(), "created": psutil.Process().create_time(), "service_id": uuid.uuid4().hex}
         admission_dir = settings.admission_dir or (self.root / '.admission' if settings.testing else None)
         self.admission = None if self.pool_remote else HostAdmission(admission_dir)
+        self.engine = self.scheduler = self.coordinator = None
+        self._engine_journal = None
         with self.lock:
             self._refresh_jobs()
             self.demo = self._demo()
@@ -205,12 +176,8 @@ class JobService:
         if settings.builtin_routes:
             self.routes.install_builtins()
         self.shadow_decisions = 0
-        self.coordinator = None
         self.artifact_committer = None
-        self._coordinator_claimed = False
         if self.pool_remote:
-            self.engine = None
-            self._engine_journal = None
             self.engine_mode = 'pool'
             self.environment_error = None
             self.environment_guard = self._open_environment_guard()
@@ -226,11 +193,8 @@ class JobService:
                                                   timeout=60)
             except (ValueError, TypeError) as exc:
                 self.pool_error = f'invalid pool address: {exc}'
-            self.scheduler = None
         elif pool is not None:
-            # Pool client: the dedicated pool service owns the coordinator and
-            # the only resource ledger.  This workspace owns its job records,
-            # frozen parameters and worker processes.
+            # The pool owns the shared journal and any outstanding leases.
             self.engine = pool.workspace_engine(self.root, self._pool_principal)
             self._engine_journal = self.engine.journal
             self.engine_mode = 'coordinator'
@@ -239,8 +203,6 @@ class JobService:
             self._wrap_environment_mutations()
             from operon.engine.artifacts import ArtifactCommitter
             self.artifact_committer = ArtifactCommitter(self.jobs_dir, self.engine.store)
-            self.scheduler = None
-            self._adopt_running_jobs()
         else:
             self.engine = self._open_engine(settings)
             self._engine_journal = getattr(self.engine, 'journal', None)
@@ -248,21 +210,6 @@ class JobService:
             self.environment_error = None
             self.environment_guard = self._open_environment_guard()
             self._wrap_environment_mutations()
-            if self.engine is not None and self._configured_engine_mode == 'coordinator':
-                self._enable_coordinator()
-            if self.coordinator is None:
-                active_coordinated = [job for job in self.jobs.values()
-                                      if job.get('scheduling') == 'coordinator'
-                                      and job.get('status') in ('queued', 'preparing', 'uploading',
-                                                                'running', 'waiting_connection')]
-                if active_coordinated:
-                    raise RuntimeError(
-                        'Active coordinator-owned jobs exist; restart in coordinator mode or '
-                        'finish them before reverting to legacy scheduling')
-                self.scheduler = threading.Thread(target=self._schedule, name='operon-admission', daemon=True)
-                self.scheduler.start()
-            else:
-                self.scheduler = None
 
     def _open_environment_guard(self):
         try:
@@ -278,25 +225,6 @@ class JobService:
         except Exception as exc:  # noqa: BLE001 - reported and fails closed at launch
             self.environment_error = f'{type(exc).__name__}: {exc}'
             return None
-
-    def _adopt_running_jobs(self):
-        """Resume observation of live workers after a pool/launcher restart."""
-        for key, job in list(self.jobs.items()):
-            worker = job.get('worker') or {}
-            if job.get('status') != 'running' or not worker or not process_alive(worker):
-                continue
-            if key in self.processes or key in self.threads:
-                continue
-            adopted = _AdoptedWorker(worker)
-            try:
-                console = open(io_path(self.jobs_dir / key / 'console.log'), 'a', encoding='utf-8')
-            except OSError:
-                console = None
-            self.processes[key] = adopted
-            thread = threading.Thread(target=self._watch, args=(key, adopted, console),
-                                      daemon=True, name='adopt-' + key)
-            self.threads[key] = thread
-            thread.start()
 
     def environment_identity(self, *, directory=None, plugins_lock=None):
         """Resolve the real interpreter/dependency generation, not a workspace.
@@ -365,74 +293,8 @@ class JobService:
             raise PoolSubmissionError('The execution environment gate is unavailable')
         return self.environment_guard
 
-    def _enable_coordinator(self):
-        """Drain/inventory, then hand all local execution to one coordinator.
-
-        There is no silent fallback to the legacy allocator: if a legacy
-        reservation or legacy active job exists, coordinator mode refuses to
-        start.  Engine-owned attempts from a previous coordinator are left for
-        the coordinator recovery path.
-        """
-        from dataclasses import replace
-        from operon.engine.executor import JobServiceExecutor
-        with self.lock:
-            self._refresh_jobs()
-            active = [job for job in self.jobs.values()
-                      if job.get('status') in ('queued', 'preparing', 'uploading', 'running',
-                                               'waiting_connection')]
-        legacy_active = [job for job in active if job.get('scheduling') != 'coordinator']
-        if legacy_active:
-            raise RuntimeError(
-                'Coordinator mode requires a drained legacy queue; active legacy jobs: ' +
-                ', '.join(str(job.get('id')) for job in legacy_active[:10]))
-        reservations = self.admission.resources().get('reservations') or {}
-        if reservations:
-            raise RuntimeError(
-                'Coordinator mode requires a drained admission ledger; legacy reservations exist: ' +
-                ', '.join(sorted(reservations)[:10]))
-        if self.processes:
-            raise RuntimeError('Coordinator mode requires no legacy worker processes')
-        guard = getattr(self, 'environment_guard', None)
-        if guard is not None:
-            gate = guard.status()
-            if gate.get('maintenance'):
-                raise RuntimeError(
-                    'Coordinator mode cannot start while an environment repair/install holds the gate')
-        workspaces = self.engine.store.connection.execute(
-            'SELECT workspace_id FROM workspaces WHERE pool_id=?',
-            (self.engine.spec.pool_id,)).fetchall()
-        if len({row['workspace_id'] for row in workspaces}) > 1:
-            raise RuntimeError(
-                'The JobService coordinator executor is workspace-scoped; drain the other '
-                'workspaces in this pool or run the engine coordinator as a dedicated pool service')
-        # Atomic inventory + ownership claim.  Legacy reserve() checks this
-        # record under the same ledger lock, closing the scan-then-launch race.
-        self.admission.claim_coordinator(self.owner)
-        self._coordinator_claimed = True
-        try:
-            executor = JobServiceExecutor(self)
-            from operon.engine.artifacts import ArtifactCommitter
-            self.artifact_committer = ArtifactCommitter(self.jobs_dir, self.engine.store)
-            facade = self.engine.coordinator(executor, project='default',
-                                             artifact_committer=self._commit_job_artifacts)
-            coordinator = facade.coordinator
-            coordinator.start()
-        except Exception:
-            self.admission.release_coordinator(self.owner)
-            self._coordinator_claimed = False
-            raise
-        coordinator.spec = replace(coordinator.spec, mode='coordinator')
-        self.engine.mode = 'coordinator'
-        self.engine.spec = replace(self.engine.spec, mode='coordinator')
-        self.engine_mode = 'coordinator'
-        self.coordinator = coordinator
-
     def _open_engine(self, settings):
-        """Open the durable journal without making it a second executor.
-
-        A corrupt or newer state database is reported and legacy execution
-        continues; it is never silently recreated.
-        """
+        """Open the historical journal without claiming or scheduling work."""
         if os.environ.get('OPERON_ENGINE_DISABLE', '').strip().lower() in ('1', 'true', 'yes'):
             return None
         try:
@@ -444,7 +306,7 @@ class JobService:
             if runtime.error:
                 self.engine_error = runtime.error
             return runtime
-        except Exception as exc:  # noqa: BLE001 - legacy execution must stay diagnosable
+        except Exception as exc:  # noqa: BLE001 - keep history available without the journal
             self.engine_error = f'{type(exc).__name__}: {exc}'
             return None
 
@@ -534,239 +396,55 @@ class JobService:
         threading.Thread(target=work, name="operon-catalog-refresh", daemon=True).start()
         return True
 
-    def _reconcile_coordinated_job(self, value, record):
-        """Project a terminal coordinator run onto its JobService record."""
-        if value.get('scheduling') != 'coordinator' or value.get('status') not in ('queued', 'preparing'):
-            return False
+    def _journal_run(self, job):
         engine = getattr(self, 'engine', None)
-        store = getattr(engine, 'store', None)
-        if store is None:
-            return False
-        try:
-            run = store.run(value['id'])
-        except Exception:  # noqa: BLE001 - absence means the coordinator has no opinion yet
-            return False
-        status = str(run.get('status') or '')
-        if status not in ('failed', 'cancelled'):
-            return False
-        error = run.get('error') or ('The run was cancelled' if status == 'cancelled' else 'The run failed during admission')
-        reason = run.get('reason')
-        value['status'] = status
-        value['error'] = error
-        value['finished_at'] = run.get('finished_at') or datetime.now(timezone.utc).isoformat()
-        value['logs_complete'] = True
-        value['queued_reason'] = None
-        value['admission'] = {'status': status, 'reason': reason, 'error': error}
-        value['progress'] = self._progress(value)
-        write_json(record, value)
-        return True
-
-    def _remote_child_job(self, child):
-        """Read one remote child's authoritative record, if reachable."""
-        target = child.get('target') or {}
-        if target.get('kind') != 'ssh' or getattr(self, 'remotes', None) is None:
+        if job.get('scheduling') != 'coordinator' or getattr(engine, 'store', None) is None:
             return None
         try:
-            from src.web.execution_plan import target_key
-            detail = self.remotes.call(target_key(target), 'job', {'job_id': child.get('id')})
-        except Exception:  # noqa: BLE001 - unreachable is "unknown", not "dead"
+            run = engine.store.run(job['id'])
+        except KeyError:
             return None
-        return detail if isinstance(detail, dict) else None
+        except Exception as exc:  # noqa: BLE001 - historical files remain readable
+            self.engine_error = f'job journal: {type(exc).__name__}: {exc}'
+            return None
+        if (run.get('workspace_id') != engine.workspace_id or run.get('principal') != engine.principal
+                or (job.get('principal') and job['principal'] != engine.principal)):
+            return None
+        return run
 
-    def _reattach_remote(self, value, record):
-        """Keep an ssh child tracked across local restarts instead of orphaning it."""
-        children = [c for c in (value.get('children') or [])
-                    if (c.get('target') or {}).get('kind') == 'ssh' and c.get('id')]
-        if not children:
-            return False
-        statuses = []
-        changed = False
-        for child in children:
-            detail = self._remote_child_job(child)
-            if detail is None:
-                continue
-            status = str(detail.get('status') or '')
-            if not status:
-                continue
-            if status != child.get('status'):
-                child['status'] = status
-                changed = True
-            progress = detail.get('progress') or child.get('progress')
-            if progress:
-                child['progress'] = progress
-            statuses.append(status)
-        if not statuses:
-            return False
-        value['children'] = children
-        live = [s for s in statuses if s not in ('complete', 'failed', 'cancelled', 'interrupted')]
-        if live:
-            value['status'] = 'running'
-            value['owner'] = self.owner
-            value['logs_complete'] = False
-            value['finished_at'] = None
-            value['error'] = None
-            if changed:
-                write_json(record, value)
-            return True
-        bad = [s for s in statuses if s != 'complete']
-        value['status'] = 'failed' if bad else 'complete'
-        value['finished_at'] = value.get('finished_at') or datetime.now(timezone.utc).isoformat()
-        value['logs_complete'] = True
-        if bad:
-            value['error'] = value.get('error') or '远端子作业未成功完成：' + ', '.join(bad)
-        self._launcher_event(value, 'remote_finished', status=value['status'])
-        self._release(value)
-        write_json(record, value)
-        return True
+    def _job_snapshot(self, record):
+        """Apply verified admission outcomes in memory only."""
+        if any(io_path(p).is_symlink() or (hasattr(p, 'is_junction') and io_path(p).is_junction())
+               for p in (record, record.parent, self.jobs_dir)):
+            return None
+        job = read_json(record)
+        if (not isinstance(job, dict) or job.get('id') != record.parent.name
+                or not isinstance(job.get('status'), str)):
+            return None
+        if job.get('status') in ('queued', 'preparing', 'running', 'recovery_required'):
+            run = self._journal_run(job)
+            if (run and job['status'] in ('queued', 'preparing')
+                    and run.get('status') in ('failed', 'cancelled')):
+                status = run['status']
+                error = run.get('error') or ('The run was cancelled' if status == 'cancelled'
+                                             else 'The run failed during admission')
+                job.update(status=status, error=error, finished_at=run.get('finished_at'),
+                           logs_complete=True, queued_reason=None,
+                           admission={'status': status, 'reason': run.get('reason'), 'error': error})
+                if status == 'cancelled':
+                    job.update(cancel_requested=True, cancel_state='stopped')
+            elif run and run.get('cancel_requested'):
+                job.update(cancel_requested=True, cancel_state='requesting')
+        return job
 
-    def _refresh_jobs(self, *, active_only=False):
-        if getattr(self, 'pool_remote', False):
-            # A pool client is a viewer; never kill/adopt workers or write a
-            # second resource authority. The pool service owns those transitions.
-            records = _glob_paths(self.jobs_dir, '*/job.json')
-            for record in records:
-                value = read_json(record)
-                if value:
-                    self.jobs[value['id']] = value
-            return
-        import psutil
-        records = ((self.jobs_dir / key / 'job.json' for key, value in list(self.jobs.items())
-                    if value['status'] in ('queued', 'preparing', 'running')
-                    or value.get('logs_complete') is False)
-                   if active_only else _glob_paths(self.jobs_dir, '*/job.json'))
-        for record in records:
-            value = read_json(record)
-            if value:
-                self._reconcile_coordinated_job(value, record)
-                if (value.get('children')
-                        and value['status'] in ('queued', 'preparing', 'running', 'failed',
-                                                'interrupted', 'recovery_required')
-                        and self._reattach_remote(value, record)):
-                    self.jobs[value['id']] = value
-                    continue
-                if value["status"] == "queued":
-                    stamp = value.get('queued_since') or value.get('created_at') or ''
-                    try:
-                        age = (datetime.now(timezone.utc) - datetime.fromisoformat(stamp)).total_seconds()
-                    except (TypeError, ValueError):
-                        age = 0.0
-                    if age > QUEUED_MAX_AGE_SECONDS:
-                        # A queued record whose launcher died hours ago (typically a
-                        # job restored across several service restarts) must not
-                        # reserve admission forever: each restore re-adopts it and
-                        # its stale budget can exceed the whole host.
-                        value['status'] = 'interrupted'
-                        value['error'] = '排队超过 %d 小时仍未被调度（服务已重启），请重新提交。' % (QUEUED_MAX_AGE_SECONDS // 3600)
-                        value['finished_at'] = datetime.now(timezone.utc).isoformat()
-                        value['logs_complete'] = True
-                        self._launcher_event(value, 'queued_expired', status=value['status'], error=value['error'])
-                        self._release(value)
-                        write_json(record, value)
-                    elif not process_alive(value.get('owner', {})):
-                        value['owner'] = self.owner
-                        write_json(record, value)
-                elif value["status"] == "preparing" and not process_alive(value.get('owner', {})):
-                    # Planning died with its launcher: nothing was started, so the
-                    # record is finished as interrupted instead of reserving a slot
-                    # until an unrelated timeout fires.
-                    value['status'] = 'interrupted'
-                    value['error'] = '本地服务重启，之前的任务未完成。'
-                    value['finished_at'] = datetime.now(timezone.utc).isoformat()
-                    value['logs_complete'] = True
-                    self._launcher_event(value, 'preparing_interrupted', status=value['status'],
-                                         error=value['error'])
-                    self._release(value)
-                    write_json(record, value)
-                elif value["status"] == "running" or value.get("logs_complete") is False:
-                    if self._reattach_remote(value, record):
-                        self.jobs[value['id']] = value
-                        continue
-                    if any((c.get('target') or {}).get('kind') == 'ssh'
-                           for c in (value.get('children') or [])):
-                        # Remote children are authoritative: an unreachable
-                        # provider means "unknown", never "dead".
-                        continue
-                    owner = value.get("owner", {})
-                    try:
-                        alive = psutil.Process(owner["pid"]).create_time() == owner["created"]
-                    except (KeyError, psutil.NoSuchProcess):
-                        alive = False
-                    except psutil.AccessDenied:
-                        alive = True  # Insufficient permission is not proof of a dead worker.
-                    if not alive:
-                        # Do not replay a half-finished analysis after a launcher
-                        # crash.  A worker that is still alive is a *live* run:
-                        # adopt it so a service restart never turns a running
-                        # analysis into an orphan.  Only an unverifiable or dead
-                        # worker is torn down.
-                        worker = value.get('worker', {})
-                        coordinated_live = (value.get('scheduling') == 'coordinator'
-                                            and worker and process_alive(worker)
-                                            and (getattr(self, '_configured_engine_mode', None) == 'coordinator'
-                                                 or getattr(self, 'pool', None) is not None))
-                        if not coordinated_live:
-                            worker_stopped = True
-                            if worker and process_alive(worker):
-                                process = psutil.Process(worker['pid'])
-                                try:
-                                    process.suspend()
-                                    children = process.children(recursive=True)
-                                    for child in children:
-                                        try: child.suspend(); child.kill()
-                                        except psutil.NoSuchProcess: pass
-                                    process.kill()
-                                    psutil.wait_procs([process, *children], timeout=5)
-                                except psutil.NoSuchProcess:
-                                    pass
-                                except psutil.AccessDenied:
-                                    worker_stopped = False
-                                worker_stopped = worker_stopped and not process_alive(worker)
-                            if not worker_stopped:
-                                # The launcher is gone but the worker still owns
-                                # the environment and (for legacy jobs) the host
-                                # reservation.  Never release either on an
-                                # unverified stop; a human/supervisor must
-                                # reconcile it.
-                                value['status'] = 'recovery_required'
-                                value['error'] = ('The launcher died while its worker is still alive; '
-                                                  'the worker tree could not be confirmed stopped')
-                                value['logs_complete'] = False
-                                write_json(record, value)
-                                self.jobs[value['id']] = value
-                                continue
-                            if value["status"] == "running":
-                                value["status"] = "interrupted"
-                                value["error"] = "本地服务重启，之前的任务未完成。"
-                            self._launcher_event(value, "worker_interrupted", status=value["status"], error=value.get("error"))
-                            value["finished_at"] = datetime.now(timezone.utc).isoformat()
-                            value["logs_complete"] = True
-                            self._release(value)
-                            write_json(record, value)
-                elif (value["status"] in ("failed", "interrupted", "recovery_required")
-                      and value.get("worker") and process_alive(value.get("worker"))):
-                    value['owner'] = self.owner
-                    value['status'] = 'running'
-                    value['error'] = None
-                    value['finished_at'] = None
-                    value['logs_complete'] = False
-                    self._launcher_event(value, 'worker_revived', status='running',
-                                         message='The worker outlived its launcher; the record was revived.')
-                    write_json(record, value)
-                guard = getattr(self, 'environment_guard', None)
-                if guard is not None:
-                    try:
-                        worker = value.get('worker') or {}
-                        environment = (value.get('environment') or
-                                       self.environment_identity(directory=record.parent))
-                        terminal = value.get('status') in ('complete', 'failed', 'cancelled', 'interrupted')
-                        if value.get('status') == 'running' and worker and process_alive(worker):
-                            guard.ensure_job(value['id'], service=self.owner, worker=worker,
-                                             workspace=str(self.root), environment=environment)
-                        elif terminal and value.get('tree_exited', True):
-                            guard.release_job(value['id'])
-                    except Exception as exc:  # noqa: BLE001 - reported, not hidden
-                        self.environment_error = f'{type(exc).__name__}: {exc}'
-                self.jobs[value["id"]] = value
+    def _refresh_jobs(self):
+        # Reading an archive cannot confer authority over an old launcher or its children.
+        jobs = {}
+        for record in _glob_paths(self.jobs_dir, '*/job.json'):
+            job = self._job_snapshot(record)
+            if job:
+                jobs[job['id']] = job
+        self.jobs = jobs
 
     def _demo(self):
         path = self.assets_dir / "expression-demo.csv"
@@ -856,6 +534,7 @@ class JobService:
             current['artifact_id'] = receipt.get('artifact_id') if receipt else None
             write_json(self.jobs_dir / job_id / 'job.json', current)
         return receipt
+
     def _shadow_decision(self, job):
         """Record what the pool policy would decide without taking authority.
 
@@ -896,85 +575,6 @@ class JobService:
         except Exception as exc:  # noqa: BLE001 - diagnostics never change execution
             self._engine_journal.record_event('shadow_error', job_id=job['id'],
                                               error=f'{type(exc).__name__}: {exc}')
-
-    def _schedule(self):
-        while not self._closed.is_set():
-            self._wake.wait(.25)
-            self._wake.clear()
-            try:
-                with self.lock:
-                    self._refresh_jobs(active_only=True)
-                # Process launch and admission occur outside the job-state
-                # lock so status/cancel can proceed while a worker spawns.
-                self._dispatch()
-                with self.lock:
-                    self.scheduler_error = None
-            except Exception as exc:
-                # Exposed in resources; do not silently abandon a durable queue.
-                self.scheduler_error = f'{type(exc).__name__}: {exc}'
-
-    def _dispatch(self):
-        if self._closed.is_set():
-            return
-        with self._dispatch_lock:
-            starts = []
-            with self.lock:
-                pending = [job for job in self.jobs.values()
-                           if job['status'] == 'queued' and job.get('owner') == self.owner
-                           and job.get('scheduling') != 'coordinator']
-                owner = self.admission.coordinator_owner()
-                if owner and pending and getattr(self, 'pool', None) is None:
-                    for job in pending:
-                        job.update(status='failed',
-                                   error='The host pool is owned by a coordinator; this legacy '
-                                         'launcher cannot start queued work',
-                                   finished_at=datetime.now(timezone.utc).isoformat(),
-                                   logs_complete=True, queued_reason=None)
-                        job['allocation']['state'] = 'released'
-                        job['progress']['phase'] = 'failed'
-                        self._launcher_event(job, 'admission_failed', error=job['error'])
-                        write_json(self.jobs_dir / job['id'] / 'job.json', job)
-                        self._sync_run_skeleton(job)
-                    return
-                for job in sorted(pending, key=lambda value: value['created_at']):
-                    if (job['allocation']['reserved_bytes'] > self.admission.capacity or
-                            job['allocation']['cpu_threads'] > self.admission.cpus):
-                        job.update(status='failed',
-                                   error='The queued reservation exceeds this host session capacity; resubmit with a smaller budget',
-                                   finished_at=datetime.now(timezone.utc).isoformat(),
-                                   logs_complete=True, queued_reason=None)
-                        job['allocation']['state'] = 'released'
-                        job['progress']['phase'] = 'failed'
-                        self._launcher_event(job, 'admission_failed', error=job['error'])
-                        write_json(self.jobs_dir / job['id'] / 'job.json', job)
-                        self._sync_run_skeleton(job)
-                        continue
-                    if not self.admission.reserve(job['reservation_key'], job['allocation']):
-                        # FIFO within a launcher avoids starvation of a larger job.
-                        break
-                    job['allocation']['state'] = 'reserved'
-                    job['progress']['phase'] = 'preparing'
-                    starts.append(job)
-            for job in starts:
-                # Worker spawn/announcement happens after the state lock is
-                # released; the reservation is already committed.
-                self._start(job)
-
-    def _task_base_root(self, graph):
-        """The task folder that owns ``results/`` and ``runs/``."""
-        if isinstance(graph, dict):
-            base = graph.get("base_dir")
-            runtime = graph.get("runtime") or {}
-        else:
-            base = getattr(graph, "base_dir", None)
-            runtime = getattr(graph, "runtime", None) or {}
-        explicit = runtime.get("results_root") if isinstance(runtime, dict) else None
-        if explicit:
-            # ``results_root`` already names the results directory; the task
-            # folder that owns ``runs/`` is its parent.
-            return Path(explicit).resolve().parent
-        from operon.job_paths import task_base_path
-        return task_base_path(base, self.root)
 
     def _start_base_library_bootstrap(self):
         """Install the bundled base library without blocking the first start.
@@ -1034,398 +634,9 @@ class JobService:
         base.write_text(json.dumps({'bundle': bundles[-1].name,
                                     'library': result.get('library')}), encoding='utf-8')
 
-    def _job_output_dir(self, graph, key):
-        """Results live with the task folder, never inside ``.studio``."""
-        code_root = self.settings.code_root or self.root
-        if not io_path(Path(code_root) / "operon/worker.py").is_file():
-            # Legacy/custom worker roots write task/output/run_summary.json and
-            # do not understand --output; keep their original contract.
-            return str(self.jobs_dir / key / "output")
-        runtime = (graph.get("runtime") if isinstance(graph, dict)
-                   else getattr(graph, "runtime", None)) or {}
-        explicit = runtime.get("results_root") if isinstance(runtime, dict) else None
-        if explicit:
-            return str((Path(explicit) / key).resolve())
-        return str((self._task_base_root(graph) / "results" / key).resolve())
-
-    def _run_skeleton_dir(self, graph, key):
-        """Portable run metadata folder: <task_base>/runs/req-<key>."""
-        return (self._task_base_root(graph) / "runs" / key).resolve()
-
-    def _run_job_dir(self, graph, key):
-        """The single directory one job owns: <task_base>/results/req-<key>."""
-        return (self._task_base_root(graph) / "results" / key).resolve()
-
-    def _operator_provenance(self, graph, state):
-        """Only the operators and Readers this submitted graph actually uses."""
-        from operon.pins import graphs
-        descriptors = {item["id"]: item for item in state.get("descriptors", ())
-                       if isinstance(item, dict) and item.get("id")}
-        used = set()
-        for part in graphs(graph):
-            for node in part.nodes:
-                if node.kind == "operator" and node.operator:
-                    used.add(node.operator)
-                elif node.source and node.source.reader:
-                    used.add(node.source.reader)
-        operators = {}
-        for name in sorted(used):
-            descriptor = descriptors.get(name)
-            if descriptor is None:
-                continue
-            implementation = descriptor.get("implementation") or {}
-            raw_packages = state.get("packages") if isinstance(state, dict) else None
-            if isinstance(raw_packages, dict):
-                packages = raw_packages
-            elif isinstance(raw_packages, list):
-                packages = {item.get("name"): item for item in raw_packages
-                            if isinstance(item, dict) and item.get("name")}
-            else:
-                packages = {}
-            package = packages.get(descriptor.get("distribution") or "") or {}
-            operators[name] = {
-                "library": descriptor.get("library"),
-                "package": descriptor.get("distribution"),
-                "version": descriptor.get("version") or descriptor.get("package_version"),
-                "package_version": descriptor.get("package_version"),
-                "code_sha": descriptor.get("code_sha"),
-                "declaration_sha": descriptor.get("declaration_sha"),
-                "execution_sha": (descriptor.get("execution_sha")
-                                  or (implementation.get("execution_sha")
-                                      if isinstance(implementation, dict) else None)
-                                  or package.get("execution_sha")),
-                "sha256": implementation.get("sha256") if isinstance(implementation, dict) else None,
-            }
-        libraries = sorted({entry["library"] for entry in operators.values() if entry.get("library")})
-        return libraries, operators
-
-    @staticmethod
-    def _relative_path(path, root):
-        try:
-            value = os.path.relpath(Path(path).resolve(), Path(root).resolve())
-        except ValueError:
-            return str(path)
-        return value.replace("\\", "/")
-
-    @staticmethod
-    def _atomic_text(path, text):
-        path = io_path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
-        try:
-            with open(temporary, "w", encoding="utf-8", newline="\n") as stream:
-                stream.write(text)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
-
-    @staticmethod
-    def _atomic_copy(source, destination):
-        """Copy a sidecar file atomically; big lock files stay cheap to mirror."""
-        source = io_path(source)
-        destination = io_path(destination)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        temporary = destination.with_name(destination.name + "." + uuid.uuid4().hex + ".tmp")
-        try:
-            shutil.copyfile(source, temporary)
-            os.replace(temporary, destination)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
-
-    def _run_payload(self, job):
-        key = job["id"]
-        graph = job.get("graph") or {}
-        directory = self.jobs_dir / key
-        output = Path(job.get("output_dir") or (directory / "output"))
-        run_dir = self._run_skeleton_dir(graph, key)
-        plugins = job.get("plugins") or {}
-        return {
-            "job_id": key,
-            "task": job.get("name"),
-            "status": job.get("status"),
-            "created_at": job.get("created_at"),
-            "started_at": job.get("started_at"),
-            "finished_at": job.get("finished_at"),
-            "library": list(plugins.get("libraries") or []),
-            "operators": dict(plugins.get("operators") or {}),
-            "results": self._relative_path(output, self.root),
-            "metadata": self._relative_path(directory, self.root),
-        }
-
-    def _write_logs_readme(self, run_dir, key):
-        directory = self.jobs_dir / key
-        log_dir = directory / "logs"
-        listed = [self._relative_path(directory / "console.log", run_dir),
-                  self._relative_path(directory / "launcher.events.jsonl", run_dir)]
-        if io_path(log_dir).is_dir():
-            for path in sorted(_glob_paths(log_dir, "**/*")):
-                if io_path(path).is_file():
-                    listed.append(self._relative_path(path, run_dir))
-        lines = [
-            "Full logs remain under the job metadata directory; they are not duplicated here.",
-            "",
-            "Logs directory: " + self._relative_path(log_dir, run_dir),
-            "",
-            "Known log files (paths relative to this run directory):",
-            *(f"- {path}" for path in dict.fromkeys(listed)),
-            "",
-        ]
-        self._atomic_text(run_dir / "logs" / "README.txt", "\n".join(lines))
-
-    def _schedule_run_skeleton(self, job):
-        """Build the run folder off the launch path; workers can be very short."""
-        thread = threading.Thread(target=self._run_skeleton_thread, args=(job,),
-                                  name="run-skeleton-" + str(job.get("id")), daemon=True)
-        self._skeleton_threads.add(thread)
-        thread.start()
-
-    def _run_skeleton_thread(self, job):
-        try:
-            self._write_run_skeleton(job)
-        finally:
-            self._skeleton_threads.discard(threading.current_thread())
-
-    def _write_run_skeleton(self, job):
-        """Write a portable run folder; a failure must never fail the job."""
-        key = job.get("id")
-        if not key:
-            return
-        try:
-            run_dir = self._run_skeleton_dir(job.get("graph") or {}, key)
-            from operon.job_paths import ensure_run_skeleton
-            ensure_run_skeleton(run_dir)
-            missing = []
-            for name in ("job.json", "parameters.json", "plugins.lock.json"):
-                try:
-                    source = self.jobs_dir / key / name
-                    if io_path(source).is_file():
-                        self._atomic_copy(source, run_dir / name)
-                    else:
-                        missing.append(name)
-                except (OSError, ValueError, TypeError):
-                    missing.append(name)
-            graph = job.get("graph")
-            if graph:
-                write_json(run_dir / "graphs" / "graph.json", graph)
-                write_json(run_dir / "graph.json", graph)
-            else:
-                missing.extend(("graphs/graph.json", "graph.json"))
-            self._write_logs_readme(run_dir, key)
-            payload = self._run_payload(job)
-            if missing:
-                payload["missing"] = missing
-            write_json(run_dir / "run.json", payload)
-            self.run_skeleton_error = None
-        except Exception as exc:  # noqa: BLE001 - read-only task folders are allowed
-            self.run_skeleton_error = f"{type(exc).__name__}: {exc}"
-            print(f"Operon: run skeleton for {key} was not written: {self.run_skeleton_error}",
-                  file=sys.stderr)
-
-    def _sync_run_skeleton(self, job):
-        """Refresh the small run index after a status change; best effort."""
-        key = job.get("id")
-        if not key:
-            return
-        try:
-            run_dir = self._run_skeleton_dir(job.get("graph") or {}, key)
-            if not io_path(run_dir / "run.json").is_file():
-                return
-            for name in ("parameters.json", "plugins.lock.json"):
-                source = self.jobs_dir / key / name
-                if io_path(source).is_file() and not io_path(run_dir / name).is_file():
-                    self._atomic_copy(source, run_dir / name)
-            write_json(run_dir / "job.json", job)
-            write_json(run_dir / "run.json", self._run_payload(job))
-            self.run_skeleton_error = None
-        except Exception as exc:  # noqa: BLE001 - never fail a status update
-            self.run_skeleton_error = f"{type(exc).__name__}: {exc}"
-            print(f"Operon: run skeleton for {key} was not refreshed: {self.run_skeleton_error}",
-                  file=sys.stderr)
-
-    def _start(self, job, *, allocation=None, coordinated=False):
-        key = job['id']; directory = self.jobs_dir / key
-        console = None
-        process = None
-        environment_lease = False
-        allocation = allocation or job['allocation']
-        job['allocation'] = allocation
-        try:
-            with self.lock:
-                if job['status'] == 'cancelled':
-                    self._release(job)
-                    return
-                job['status'] = 'running'
-                job['started_at'] = datetime.now(timezone.utc).isoformat()
-                job['queued_reason'] = None
-                job['progress']['phase'] = 'preparing'
-                self._starting.add(key)
-                write_json(directory / 'job.json', job)
-                self._sync_run_skeleton(job)
-            # Preserve failures during interpreter/gate validation too, before
-            # a scientific process exists or a maintenance lease is acquired.
-            console = open(io_path(directory / 'console.log'), 'a', encoding='utf-8')
-            guard = getattr(self, 'environment_guard', None)
-            if guard is None:
-                raise RuntimeError(
-                    self.environment_error or
-                    'The environment maintenance gate is unavailable; refusing to start work without exclusion')
-            environment = self.environment_identity(directory=directory)
-            job['environment'] = environment
-            # Dependency mutation is blocked for the lifetime of the worker.
-            guard.acquire_job(key, service=self.owner, workspace=str(self.root),
-                              environment=environment)
-            environment_lease = True
-            temporary = directory / 'tmp'; io_path(temporary).mkdir(exist_ok=True)
-            run_dir = self._run_job_dir(job.get('graph') or {}, key)
-            from operon.job_paths import ensure_run_skeleton, run_environment
-            run_paths = ensure_run_skeleton(run_dir)
-            env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8', PYTHONFAULTHANDLER='1',
-                       TEMP=str(io_path(temporary)), TMP=str(io_path(temporary)), MPLCONFIGDIR=str(io_path(self.directory / 'matplotlib')))
-            env.update(run_environment(run_dir))
-            threads = str(allocation['cpu_threads'])
-            for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
-                         'NUMEXPR_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'BLIS_NUM_THREADS', 'OPERON_CPU_LIMIT'):
-                env[name] = threads
-            env['OPERON_AVAILABLE_AT_START_BYTES'] = str(allocation['available_at_start_bytes'])
-            gpu_count = max(0, int(allocation.get('gpu_count', 0) or 0))
-            gpu_devices = allocation.get('gpu_devices') or []
-            if not gpu_devices and gpu_count:
-                gpu_devices = list(getattr(self.admission, 'gpus', []) or [])[:gpu_count] or list(range(gpu_count))
-            if gpu_devices:
-                visible = ','.join(str(device) for device in gpu_devices)
-                env['CUDA_VISIBLE_DEVICES'] = visible
-                env['NVIDIA_VISIBLE_DEVICES'] = visible
-            elif allocation.get('gpu_count'):
-                raise RuntimeError('The job was granted GPU capacity but no device IDs were reserved')
-            code_root = self.settings.code_root or self.root
-            python = self.plugins.python_for(read_json(directory / 'plugins.lock.json'))
-            if io_path(code_root / 'operon/worker.py').is_file():
-                # Wheels have no scripts/ tree. Preserve code selection when
-                # dependency resolution chooses a different Python runtime.
-                env['PYTHONPATH'] = os.pathsep.join(part for part in (str(code_root), env.get('PYTHONPATH')) if part)
-                command = [python, '-P', '-m', 'operon.worker', str(directory),
-                           '--output', job['output_dir'], '--run-dir', str(run_dir)]
-                if job['graph'].get('runtime', {}).get('native_invocation'):
-                    from operon.execution.invocation import write_managed_invocation
-                    invocation_path = write_managed_invocation(directory, job, allocation)
-                    command = [python, '-P', '-m', 'operon.execution.worker_main',
-                               '--invocation', str(invocation_path)]
-            else:
-                # Older server distributions and explicit custom worker roots.
-                command = [python, str(code_root / 'scripts/run.py'), str(directory)]
-            node = execution_node(job.get('graph') or {})
-            if node:
-                command = srun_command(command, node, allocation['cpu_threads'])
-                job['execution_node'] = node
-            console.write(f'[Operon launcher] Job {key}\nPython: {python}\nTask: {directory}\n')
-            console.flush()
-            self._launcher_event(job, 'worker_launching', python=python, allocation=allocation, message='Starting analysis worker')
-            from operon.installation_maintenance import start_guard
-            with start_guard(code_root):
-                from operon.processes import spawn_managed
-                process = spawn_managed(command, kind='job',
-                                        # Windows refuses a CreateProcess cwd beyond MAX_PATH
-                                        # unless it carries the extended-length prefix.
-                                        cwd=(io_path(self.root) if len(str(self.root)) >= 240 else str(self.root)), env=env, stdin=subprocess.DEVNULL,
-                                        stdout=console, stderr=subprocess.STDOUT,
-                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-            with self.lock:
-                self.processes[key] = process
-                self._starting.discard(key)
-                try:
-                    job['worker'] = process_identity(process.pid)
-                except Exception:
-                    pass  # Already-exited workers are finalized by _watch.
-                cancelled = job['status'] == 'cancelled' or job.get('cancel_requested')
-                worker_identity = job.get('worker')
-            if worker_identity and guard is not None:
-                # If this fails the worker must not keep using dependencies
-                # outside the exclusion protocol.
-                guard.bind_worker(key, worker_identity)
-            if not coordinated:
-                self.admission.started(job['reservation_key'], process.pid)
-            self._launcher_event(job, 'worker_spawned', pid=process.pid)
-            with self.lock:
-                write_json(directory / 'job.json', job)
-            if cancelled:
-                # Cancellation arrived between admission and spawn. Stop the
-                # owned tree; the watcher finalizes release.
-                try:
-                    process.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    from operon.processes import stop_tree
-                    stop_tree(process)
-            watcher = threading.Thread(target=self._watch, args=(key, process, console), daemon=True)
-            with self.lock:
-                self.threads[key] = watcher
-            watcher.start()
-        except Exception as exc:
-            with self.lock:
-                self._starting.discard(key)
-                self.threads.pop(key, None)
-            if environment_lease:
-                try:
-                    guard.release_job(key)
-                except Exception as release_error:  # noqa: BLE001 - retain the launch failure
-                    self.environment_error = f'{type(release_error).__name__}: {release_error}'
-            if process is not None:
-                from operon.processes import stop_tree
-                try:
-                    stop_tree(process)
-                except Exception:  # noqa: BLE001 - retain the original failure
-                    pass
-            with self.lock:
-                job['status'], job['error'] = 'failed', f'{type(exc).__name__}: {exc}'
-                if console is not None:
-                    try:
-                        console.write(traceback.format_exc()); console.close()
-                    except OSError:
-                        pass
-                self._launcher_event(job, 'worker_start_failed', error=job['error'])
-                job['finished_at'] = datetime.now(timezone.utc).isoformat()
-                job['logs_complete'] = True
-                job['progress']['phase'] = 'failed'
-                self._release(job)
-                write_json(directory / 'job.json', job)
-                self._sync_run_skeleton(job)
-
     def _start_coordinated(self, job_id, attempt_id, committed):
-        """Start a JobService worker under a coordinator lease.
-
-        Called only by :class:`JobServiceExecutor` from the coordinator launch
-        outbox.  No legacy admission reservation is taken; the lease is the
-        only resource authority.
-        """
-        attempt_fence = int(self.engine.store.attempt(attempt_id)['fence'])
-        with self.lock:
-            job = self.require(job_id)
-            if job.get('status') in ('complete', 'failed', 'cancelled'):
-                return
-            if job.get('status') == 'running' or job_id in self.processes or job_id in self._starting:
-                return
-            allocation = dict(job.get('allocation') or {})
-            allocation.update({
-                'budget_bytes': int(committed.managed_budget_bytes),
-                'reserved_bytes': int(committed.process_reservation_bytes),
-                'process_limit_bytes': int(committed.process_reservation_bytes),
-                'cpu_threads': max(1, int(committed.cpu_threads)),
-                'state': 'coordinated',
-            })
-            job['scheduling'] = 'coordinator'
-            job['coordinator_attempt'] = attempt_id
-            job['coordinator_fence'] = attempt_fence
-            write_json(self.jobs_dir / job_id / 'job.json', job)
-        self._start(job, allocation=allocation, coordinated=True)
-
-    def _release(self, job):
-        allocation = job.get('allocation', {})
-        if allocation.get('state') == 'reserved':
-            self.admission.release(job['reservation_key'])
-            allocation['state'] = 'released'
-            allocation['released_at'] = datetime.now(timezone.utc).isoformat()
-            job['resources_released'] = True
+        from operon.documents import capsule_required
+        raise capsule_required()
 
     def resources(self):
         if self.pool_remote:
@@ -1495,125 +706,6 @@ class JobService:
         status['shadow_decisions'] = getattr(self, 'shadow_decisions', 0)
         return status
 
-    def _watch(self, key, process, console):
-        # The runtime first attempts emergency spilling. If a plugin/native
-        # process remains above its reservation, contain that job after a grace
-        # period rather than allowing it to consume another admitted job's RAM.
-        import psutil
-        over_since = None
-        pressure_error = None
-        tracked_children = {}
-        while True:
-            try:
-                code = process.wait(timeout=.25)
-                break
-            except subprocess.TimeoutExpired:
-                children = []
-                try:
-                    parent = psutil.Process(process.pid)
-                    rss = parent.memory_info().rss
-                    children = parent.children(recursive=True)
-                    for child in children:
-                        try:
-                            rss += child.memory_info().rss
-                            tracked_children[child.pid] = child.create_time()
-                        except psutil.Error:
-                            pass
-                except psutil.Error:
-                    continue
-                limit = int(self.jobs[key]['allocation'].get('process_limit_bytes') or 0)
-                # A zero reservation means the manifest disabled managed memory;
-                # it is not a zero-byte budget, so there is nothing to enforce.
-                if limit > 0 and rss > limit:
-                    over_since = over_since or time.monotonic()
-                    if time.monotonic() - over_since >= 2:
-                        pressure_error = f'Worker tree RSS {rss} exceeds its host reservation {limit}; emergency spill could not recover enough memory'
-                        from operon.processes import stop_tree
-                        stop_tree(process)
-                else:
-                    over_since = None
-        # The root has exited.  A native grandchild can outlive it, so verify
-        # every descendant observed while the root was alive before publishing
-        # completion or releasing the reservation/lease.
-        remaining = []
-        for pid, created in tracked_children.items():
-            try:
-                child = psutil.Process(pid)
-                if child.create_time() == created and child.is_running() and \
-                        child.status() != psutil.STATUS_ZOMBIE:
-                    remaining.append(child)
-            except psutil.Error:
-                continue
-        tree_error = None
-        if remaining:
-            for child in remaining:
-                try: child.kill()
-                except psutil.Error: pass
-            try:
-                gone, alive = psutil.wait_procs(remaining, timeout=2)
-            except psutil.Error:
-                alive = remaining
-            remaining = [child for child in alive if child.is_running()]
-            if remaining:
-                tree_error = 'Worker descendants are still alive after the root exited: ' + \
-                             ', '.join(str(child.pid) for child in remaining[:10])
-        tree_exited = not remaining
-        with self.lock:
-            job = self.jobs[key]
-            summary = read_json(Path(job.get("output_dir") or (self.jobs_dir / key / "output")) / "run_summary.json", {})
-            compute_complete = bool(code == 0 and summary.get("status") == "complete" and
-                                    not pressure_error and not tree_error)
-            job['compute_complete'] = compute_complete
-            job['tree_exited'] = tree_exited
-            if job["status"] != "cancelled":
-                if not tree_exited:
-                    job["status"] = "recovery_required"
-                    job["error"] = tree_error
-                else:
-                    job["status"] = "complete" if compute_complete else "failed"
-                    job["error"] = pressure_error or tree_error or summary.get("error") or (None if job["status"] == "complete" else
-                        f"Worker exited with code {code} (0x{code & 0xffffffff:08X}) "
-                        + ("without producing a run summary." if not summary else "without completing the run."))
-            elif not tree_exited:
-                job['status'] = 'recovery_required'
-                job['error'] = tree_error
-            job["exit_code"] = code
-            try:
-                if console is not None:
-                    console.write(f"\n[Operon launcher] Worker exit code {code} (0x{code & 0xffffffff:08X}); status={job['status']} tree_exited={tree_exited}\n")
-                    if job.get("error"):
-                        console.write(job["error"] + "\n")
-            except OSError as exc:
-                job["log_error"] = str(exc)
-            finally:
-                try:
-                    if console is not None:
-                        console.close()
-                except OSError as exc:
-                    job["log_error"] = str(exc)
-            self._launcher_event(job, "worker_finished", exit_code=code, status=job["status"],
-                                 error=job.get("error"), tree_exited=tree_exited)
-            job["finished_at"] = datetime.now(timezone.utc).isoformat()
-            # Publish terminal completion only after both writers have flushed.
-            job["logs_complete"] = True
-            if job["status"] == "cancelled":
-                job["cancel_state"] = "stopped"
-                job["cancel_requested"] = True
-            if tree_exited:
-                self._release(job)
-            guard = getattr(self, 'environment_guard', None)
-            if guard is not None and tree_exited:
-                try:
-                    guard.release_job(key)
-                except Exception as exc:  # noqa: BLE001 - stale lease pruning will retry
-                    self.environment_error = f'{type(exc).__name__}: {exc}'
-            job['progress'] = self._progress(job)
-            write_json(self.jobs_dir / key / "job.json", job)
-            self._sync_run_skeleton(job)
-            self.processes.pop(key, None)
-            self.threads.pop(key, None)
-            self._wake.set()
-
     def _launcher_event(self, job, event, **details):
         # Separate journal: the parent never competes with the worker's JSONL writer.
         try:
@@ -1677,12 +769,14 @@ class JobService:
     def require(self, key):
         # Jobs created by the other launcher become visible without restarting.
         with self.lock:
-            value = read_json(self.jobs_dir / key / "job.json") if key.replace("-", "").isalnum() else None
-            if value:
-                self.jobs[key] = value
-            if key not in self.jobs:
+            if not isinstance(key, str) or not key.replace("-", "").replace("_", "").isalnum():
                 raise KeyError("找不到这次运行。")
-            return self.jobs[key]
+            value = self._job_snapshot(self.jobs_dir / key / "job.json")
+            if value is None:
+                self.jobs.pop(key, None)
+                raise KeyError("找不到这次运行。")
+            self.jobs[key] = value
+            return value
 
     def events_path(self, key):
         self.require(key)
@@ -1761,16 +855,17 @@ class JobService:
 
     def _lifecycle(self, job):
         """Distinguish computation, publication, process exit and release."""
-        lease = None
         lease_state = None
         attempt_id = job.get('coordinator_attempt')
         engine = getattr(self, 'engine', None)
         if attempt_id and engine is not None and getattr(engine, 'store', None) is not None:
             try:
-                lease = engine.store.lease(attempt_id)
-                lease_state = lease.get('state')
+                if self._journal_run(job) and any(
+                        attempt['id'] == attempt_id for attempt in engine.store.attempts(job['id'])):
+                    lease = engine.store.lease(attempt_id)
+                    lease_state = (lease or {}).get('state')
             except Exception:  # noqa: BLE001 - diagnostics only
-                lease = None
+                lease_state = None
         resources_released = bool(job.get('resources_released'))
         if lease_state is not None:
             resources_released = lease_state == 'released'
@@ -1897,163 +992,101 @@ class JobService:
                                            principal=self.pool_principal)
         job = self.require(key)
         if self.pool is not None and job.get('scheduling') == 'coordinator':
-            self.pool.cancel(self, key, principal=job.get('principal') or self._pool_principal)
-            with self.lock:
-                current = self.jobs.get(key)
-                if current is not None and current.get('status') in ('queued', 'running', 'preparing'):
-                    current['cancel_requested'] = True
-                    current['cancel_state'] = 'requesting'
-                    write_json(self.jobs_dir / key / 'job.json', current)
-            return self.details(key)
-        if self.coordinator is not None and job.get('scheduling') == 'coordinator':
-            # The coordinator owns cancellation and lease release.  Persist a
-            # visible request flag; the actual stop follows the attempt tree.
-            self.coordinator.cancel(key, reason='public cancel request')
-            with self.lock:
-                current = self.jobs.get(key)
-                if current is not None and current.get('status') in ('queued', 'running', 'preparing'):
-                    current['cancel_requested'] = True
-                    current['cancel_state'] = 'requesting'
-                    write_json(self.jobs_dir / key / 'job.json', current)
-            return self.details(key)
+            return self.pool.cancel(self.root, key, principal=self._pool_principal)
         return self._cancel_local(key)
 
     def _cancel_local(self, key, *, coordinated=False, timeout=10):
-        process = None
-        starting = False
+        """Request a stop without taking over a worker, lease or remote child."""
         with self.lock:
             job = self.require(key)
-            if job['status'] == 'queued':
-                job['status'] = 'cancelled'
-                job['finished_at'] = datetime.now(timezone.utc).isoformat()
-                job['logs_complete'] = True
-                job['queued_reason'] = None
-                job['cancel_state'] = 'stopped'
-                job['allocation']['state'] = 'released'
-                job['progress']['phase'] = 'cancelled'
-                self._launcher_event(job, 'job_cancelled', message='Cancelled before worker launch')
-                write_json(self.jobs_dir / key / 'job.json', job)
-                self._sync_run_skeleton(job)
-                self._wake.set()
+            state = job['status']
+            if state in ('complete', 'failed', 'cancelled', 'interrupted') or (
+                    job.get('cancel_requested') and not coordinated):
                 return self.details(key)
-            if job["status"] in ("running", "preparing") or job.get('cancel_state') == 'stopping':
-                if job.get('logs_complete'):
+            if job.get('children'):
+                raise GraphError("请通过原任务的协调服务取消子任务。")
+            if job.get('scheduling') == 'coordinator':
+                if not coordinated:
+                    self._request_journal_cancel(job)
                     return self.details(key)
-                if key not in self.processes:
-                    if key in self._starting:
-                        # The worker is between admission and spawn. It will
-                        # observe the durable flag and stop its own tree.
-                        job['status'] = 'cancelled'
-                        job['cancel_requested'] = True
-                        job['cancel_state'] = 'stopping'
-                        job['progress']['phase'] = 'cancelled'
-                        (self.jobs_dir / key / 'cancel.requested').touch()
-                        write_json(self.jobs_dir / key / 'job.json', job)
-                        self._sync_run_skeleton(job)
-                        starting = True
-                    else:
-                        raise GraphError("任务由另一个 Operon 窗口运行，请在启动它的窗口停止。")
-                else:
-                    job["status"] = "cancelled"
-                    job['cancel_requested'] = True
-                    job['cancel_state'] = 'stopping'
-                    job['progress']['phase'] = 'cancelled'
-                    # Isolated calls poll this request and can flush their failure
-                    # log and clean exchange files before the fallback tree kill.
-                    (self.jobs_dir / key / 'cancel.requested').touch()
-                    process = self.processes[key]
-                    write_json(self.jobs_dir / key / "job.json", job)
-                    self._sync_run_skeleton(job)
-        # Process-tree termination is deliberately outside the state lock: a
-        # slow native child must not block another client's status query.
-        if process is not None:
-            try:
-                process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                from operon.processes import stop_tree
-                stop_tree(process)
-            watcher = self.threads.get(key)
-            if watcher and watcher is not threading.current_thread():
-                watcher.join(timeout=timeout)
-        elif starting:
-            watcher = self.threads.get(key)
-            if watcher and watcher is not threading.current_thread():
-                watcher.join(timeout=timeout)
-        return self.details(key)
+                run = self._journal_run(job)
+                if not run or not run.get('cancel_requested'):
+                    raise GraphError("无法确认原调度服务的取消请求。")
+            elif coordinated:
+                raise GraphError("此任务不属于调度服务。")
+            if state == 'queued' and not job.get('worker'):
+                reserved = (job.get('allocation') or {}).get('state') == 'reserved'
+                if reserved or (not coordinated and self._identified_process_alive(job.get('owner'))):
+                    raise GraphError("任务仍由原启动器管理，请在原窗口停止。")
+                job.update(status='cancelled', finished_at=datetime.now(timezone.utc).isoformat(),
+                           logs_complete=True, queued_reason=None, cancel_requested=True, cancel_state='stopped')
+                job['progress'] = {**(job.get('progress') or {}), 'phase': 'cancelled'}
+                if (job.get('allocation') or {}).get('state') == 'queued':
+                    job['allocation']['state'] = 'released'
+            else:
+                self._request_worker_cancel(job)
+            write_json(self.jobs_dir / key / 'job.json', job)
+            if job['cancel_state'] == 'stopped':
+                self._launcher_event(job, 'job_cancelled', message='Cancelled before worker launch')
+            return self.details(key)
+
+    def _request_journal_cancel(self, job):
+        run = self._journal_run(job)
+        if not run or run.get('revision') is None:
+            raise GraphError("无法确认原调度记录，请在原服务停止。")
+        from operon.engine.contracts import StaleRevisionError
+        try:
+            self.engine.store.request_cancel(job['id'], expected_revision=run['revision'],
+                                             reason='public cancel request')
+        except StaleRevisionError as exc:
+            raise GraphError("任务状态已变化，请刷新后重试。") from exc
+
+    @staticmethod
+    def _identified_process_alive(identity):
+        import psutil
+        try:
+            pid, created = identity['pid'], identity['created']
+            if (type(pid) is not int or pid <= 0 or type(created) not in (int, float)
+                    or not math.isfinite(created) or created <= 0):
+                raise ValueError
+            process = psutil.Process(pid)
+            return (process.create_time() == created
+                    and process.status() not in (psutil.STATUS_DEAD, psutil.STATUS_ZOMBIE))
+        except psutil.NoSuchProcess:
+            return False
+        except (KeyError, TypeError, ValueError, OverflowError, psutil.Error) as exc:
+            raise GraphError("无法核实进程身份，请在原服务停止。") from exc
+
+    def _request_worker_cancel(self, job):
+        if not self._identified_process_alive(job.get('worker')):
+            raise GraphError("无法确认工作进程，请在原服务停止。")
+        marker = io_path(self.jobs_dir / job['id'] / 'cancel.requested')
+        try:
+            marker.touch(exist_ok=False)
+        except FileExistsError:
+            if marker.is_symlink() or not marker.is_file():
+                raise GraphError("取消请求文件无效。") from None
+        job.update(cancel_requested=True, cancel_state='requesting')
 
     def shutdown(self, *, cancel_jobs=True):
-        if self.pool_remote:
-            # Closing an application/workspace session is not pool shutdown and
-            # must not cancel work owned by the pool.
-            self._closed.set()
-            self._wake.set()
-            self.dependencies.cancel.set()
-            if self.remotes:
-                self.remotes.close()
-            if self.pool_client is not None and self.pool_session_id:
-                try:
-                    self.pool_client.close_session(workspace=self.root,
-                                                   principal=self.pool_principal)
-                except Exception as exc:  # noqa: BLE001 - session cleanup is best effort
-                    self.pool_error = f'{type(exc).__name__}: {exc}'
-                self.pool_session_id = None
-            return
-        if self.pool is not None and not cancel_jobs:
-            # Closing a workspace client/session must not stop the shared pool
-            # or cancel its own running work.  The pool service remains the
-            # owner of the worker and environment lease.
-            self._closed.set()
-            self._wake.set()
-            return
+        # Closing a viewer releases only its own connections and subscriptions.
         self._closed.set()
-        self._wake.set()
+        self.dependencies.cancel.set()
         if self.remotes:
             self.remotes.close()
-        self.dependencies.cancel.set()
-        if self.coordinator is not None:
+        if self.pool_client is not None and self.pool_session_id:
             try:
-                self.coordinator.stop(cancel_attempts=True)
-            except Exception as exc:  # noqa: BLE001 - continue draining local workers
-                self.engine_error = f'coordinator shutdown: {type(exc).__name__}: {exc}'
-            self.coordinator = None
-        # Cancel processes and queued jobs without holding the state lock while
-        # a worker tree is stopped.
-        for key in list(self.processes):
+                self.pool_client.close_session(workspace=self.root, principal=self.pool_principal)
+            except Exception as exc:  # noqa: BLE001 - session cleanup is best effort
+                self.pool_error = f'{type(exc).__name__}: {exc}'
+            self.pool_session_id = None
+        if self.admission is not None:
+            self.admission.close()
+        if self.engine is not None and self.pool is None:
             try:
-                self._cancel_local(key)
-            except (GraphError, KeyError):
-                pass
-        with self.lock:
-            queued = [job['id'] for job in self.jobs.values()
-                      if job['status'] == 'queued' and job.get('owner') == self.owner]
-        for key in queued:
-            try:
-                self._cancel_local(key)
-            except (GraphError, KeyError):
-                pass
-        for watcher in list(self.threads.values()):
-            watcher.join(timeout=10)
-        if self.scheduler is not None and self.scheduler is not threading.current_thread():
-            self.scheduler.join(timeout=5)
-        guard = getattr(self, 'environment_guard', None)
-        if guard is not None:
-            try:
-                guard.release_all(self.owner)
-            except Exception as exc:  # noqa: BLE001 - shutdown diagnostics remain visible
-                self.environment_error = f'{type(exc).__name__}: {exc}'
-        self.admission.close()
-        engine = getattr(self, 'engine', None)
-        if engine is not None and self.pool is None:
-            try:
-                engine.close()
+                self.engine.close()
             except Exception as exc:  # noqa: BLE001 - shutdown diagnostics remain visible
                 self.engine_error = f'{type(exc).__name__}: {exc}'
-        if getattr(self, '_coordinator_claimed', False):
-            try:
-                self.admission.release_coordinator(self.owner)
-            except Exception as exc:  # noqa: BLE001 - best effort; process identity reconciles
-                self.engine_error = f'coordinator release: {type(exc).__name__}: {exc}'
-            self._coordinator_claimed = False
 
     def artifact(self, key, artifact_id):
         report = self.details(key).get("report")

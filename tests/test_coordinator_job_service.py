@@ -1,219 +1,304 @@
-"""Product-level coordinator takeover of the real JobService worker path."""
-import json
-from pathlib import Path
-import time
+"""Job history must not start work outside docs/protocol/capsule-run.md."""
+import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
 
-from src.web.admission import HostAdmission, MIB
-from src.web.models import Graph
+from operon.documents import CommandError
+from src.web.admission import HostAdmission, MIB, process_identity
+from src.web.graph import GraphError
 from src.web.operator_catalog import catalog_from_descriptors
-from src.web.service import JobService, Settings
-
-ROOT = Path(__file__).resolve().parents[1]
+from src.web.service import JobService, Settings, write_json
 
 
-def wait_until(check, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = check()
-        if value:
-            return value
-        time.sleep(.05)
-    pytest.fail('Timed out waiting for coordinator/worker')
+DEAD = {'pid': 99999999, 'created': 1.0}
 
 
 @pytest.fixture
-def service(tmp_path, monkeypatch):
+def settings(tmp_path, monkeypatch):
     import src.web.service as module
+
+    for key in ('OPERON_ENGINE_MODE', 'OPERON_ENGINE_DISABLE', 'OPERON_POOL_ADDRESS'):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv('OPERON_ENGINE_DIR', str(tmp_path / 'journal'))
+    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
     monkeypatch.setattr(module, 'HostAdmission',
                         lambda path: HostAdmission(path, available_bytes=2048 * MIB, cpu_threads=2))
-    monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(tmp_path / 'gate.json'))
     code = tmp_path / 'code'
-    (code / 'scripts').mkdir(parents=True)
-    (code / 'scripts/run.py').write_text('''import json,os,sys,time
-from pathlib import Path
-task=Path(sys.argv[1]); output=task/'output'; output.mkdir()
-(output/'started.json').write_text(json.dumps({'pid':os.getpid()}))
-events=output/'runs'/'r'; events.mkdir(parents=True)
-(events/'events.jsonl').write_text(json.dumps({'event':'step_started','index':1,'name':'synthetic'})+'\\n')
-while not (task/'finish').exists():
-    if (task/'cancel.requested').exists(): sys.exit(1)
-    time.sleep(.03)
-(output/'run_summary.json').write_text(json.dumps({'status':'complete'}))
-''', encoding='utf-8')
-    settings = Settings(tmp_path, tmp_path / 's', tmp_path / 'ui', testing=True,
-                        code_root=code, engine_mode='coordinator')
-    result = JobService(settings, catalog_from_descriptors())
-    yield result
-    result.shutdown()
+    code.mkdir()
+    return Settings(tmp_path, tmp_path / 'data', tmp_path / 'ui', testing=True, code_root=code)
 
 
-def finish(service, job):
-    (service.jobs_dir / job['id'] / 'finish').touch()
-    wait_until(lambda: service.details(job['id'])['logs_complete'])
-    return service.details(job['id'])
+def saved(settings, state, key='archive', **extra):
+    path = settings.data_dir / 'jobs' / key / 'job.json'
+    job = {'id': key, 'name': key, 'status': state, 'owner': DEAD, 'graph': {}, 'order': [],
+           'created_at': '2026-01-01T00:00:00+00:00', 'logs_complete': False,
+           'allocation': {'state': 'queued'}, 'progress': {'phase': state, 'completed': 0}, **extra}
+    write_json(path, job)
+    return path
 
 
-def test_launch_dispatches_through_coordinator_and_releases_after_exit(service):
-    assert service.coordinator is not None and service.scheduler is None
-    job = service.launch(Graph.model_validate(service.demo))
-    wait_until(lambda: (service.jobs_dir / job['id'] / 'output/started.json').exists())
-    assert service.details(job['id'])['scheduling'] == 'coordinator'
-    attempts = service.engine.store.attempts(job['id'])
-    assert len(attempts) == 1
-    lease = service.engine.store.lease(attempts[0]['id'])
-    assert lease['state'] != 'released'
-    assert service.details(job['id'])['allocation']['state'] == 'coordinated'
-    # The legacy admission ledger is not an independent allocator in this mode.
-    assert service.admission.resources()['reservations'] == {}
-    result = finish(service, job)
-    assert result['status'] == 'complete'
-    wait_until(lambda: service.engine.store.run(job['id'])['status'] == 'complete')
-    run = service.engine.store.run(job['id'])
-    assert run['status'] == 'complete'
-    attempt = service.engine.store.attempt(attempts[0]['id'])
-    assert attempt['state'] == 'succeeded'
-    wait_until(lambda: service.engine.store.lease(attempts[0]['id'])['state'] == 'released')
-    assert service.environment_guard.status()['leases'] == []
-    assert service.coordinator.status()['active_attempts'] == 0
-    artifacts = service.engine.store.connection.execute(
-        "SELECT id FROM artifacts WHERE attempt_id=? AND state='committed'",
-        (attempts[0]['id'],)).fetchall()
-    assert artifacts
-    artifact = service.engine.store.artifact(artifacts[0]['id'])
-    assert artifact['location'] == str(service.jobs_dir / job['id'] / 'output')
-    assert artifact['manifest']['files']
-    assert service.engine.store.references(artifact['id'])
-
-
-def test_public_cancel_flows_through_coordinator_and_leaves_no_worker(service):
-    job = service.launch(Graph.model_validate(service.demo))
-    wait_until(lambda: (service.jobs_dir / job['id'] / 'output/started.json').exists())
-    attempts = service.engine.store.attempts(job['id'])
-    pid = service.details(job['id'])['worker']['pid']
-    requested = service.cancel(job['id'])
-    assert requested['id'] == job['id']
-    wait_until(lambda: service.details(job['id'])['logs_complete'])
-    result = service.details(job['id'])
-    assert result['status'] == 'cancelled'
-    wait_until(lambda: service.engine.store.run(job['id'])['status'] == 'cancelled')
-    assert service.engine.store.attempt(attempts[0]['id'])['state'] == 'cancelled'
-    wait_until(lambda: service.engine.store.lease(attempts[0]['id'])['state'] == 'released')
-    assert service.environment_guard.status()['leases'] == []
-    import psutil
-    assert not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
-
-
-def test_coordinator_restart_adopts_a_live_jobservice_worker(service, tmp_path):
-    job = service.launch(Graph.model_validate(service.demo))
-    wait_until(lambda: (service.jobs_dir / job['id'] / 'output/started.json').exists())
-    attempts = service.engine.store.attempts(job['id'])
-    assert len(attempts) == 1
-    # Simulate a coordinator crash without cancelling the scientific worker.
-    service.coordinator.stop(cancel_attempts=False)
-    service.coordinator = None
-    # Same-process restart simulation: a real crashed process is reconciled by
-    # the admission ledger; release the test owner's claim explicitly.
-    service.admission.release_coordinator(service.owner)
-    service._coordinator_claimed = False
-    second = JobService(Settings(tmp_path, tmp_path / 's', tmp_path / 'ui', testing=True,
-                                 code_root=service.settings.code_root, engine_mode='coordinator'),
-                        catalog_from_descriptors())
-    try:
-        wait_until(lambda: second.coordinator is not None)
-        wait_until(lambda: (second.engine.store.attempts(job['id'])[0]['state'] == 'running'))
-        assert len(second.engine.store.attempts(job['id'])) == 1
-        (second.jobs_dir / job['id'] / 'finish').touch()
-        wait_until(lambda: second.details(job['id'])['logs_complete'])
-        wait_until(lambda: second.engine.store.run(job['id'])['status'] == 'complete')
-        assert len(second.engine.store.attempts(job['id'])) == 1
-        # Terminal compute state and resource release are separate durable
-        # lifecycle phases; require both rather than racing their commit gap.
-        wait_until(lambda: second.engine.store.lease(attempts[0]['id'])['state'] == 'released')
-    finally:
-        second.shutdown()
-
-
-def test_real_describe_workflow_runs_through_coordinator(tmp_path):
-    table = tmp_path / 'input.csv'
-    table.write_text('a,b,c\n1,2,4\n2,5,7\n3,8,1\n7,2,9\n4,6,3\n', encoding='utf-8')
-    settings = Settings(tmp_path, tmp_path / 'studio', ROOT / 'frontend/dist', testing=True,
-                        code_root=ROOT, engine_mode='coordinator')
+@pytest.mark.parametrize('mode', ['legacy', 'shadow', 'coordinator'])
+def test_reopen_has_no_scheduler_or_coordinator_claim(settings, mode):
+    settings.engine_mode = mode
     service = JobService(settings, catalog_from_descriptors())
     try:
-        graph = Graph.model_validate({
-            'schema_version': 2, 'name': 'coordinated describe', 'base_dir': str(tmp_path),
-            'memory': {'enabled': True, 'auto_spill': True, 'budget_mb': 32,
-                       'process_limit_mb': 256, 'chunk_mb': .01, 'io_buffer_kb': 4},
-            'nodes': [
-                {'id': 'input', 'kind': 'source', 'position': {'x': 0, 'y': 0},
-                 'source': {'path': str(table), 'dims': ['sample', 'feature'],
-                            'labels': {'sample': 'auto', 'feature': 'builtin'}}},
-                {'id': 'summary', 'kind': 'operator', 'operator': 'describe', 'params': {},
-                 'position': {'x': 1, 'y': 0}}],
-            'edges': [{'id': 'e1', 'source': 'input', 'target': 'summary'}]})
-        job = service.launch(graph)
-        result = wait_until(lambda: (service.details(job['id']) if
-                                     service.details(job['id'])['status'] in
-                                     ('complete', 'failed', 'cancelled') else None))
-        assert result['status'] == 'complete', result.get('error') or result.get('console')
-        assert result['summary']['steps']
-        wait_until(lambda: service.engine.store.run(job['id'])['status'] == 'complete')
-        artifacts = service.engine.store.connection.execute(
-            "SELECT id FROM artifacts WHERE attempt_id=(SELECT id FROM attempts WHERE unit_id "
-            "IN (SELECT id FROM units WHERE run_id=?) LIMIT 1) AND state='committed'",
-            (job['id'],)).fetchall()
-        assert artifacts
-        assert service.environment_guard.status()['leases'] == []
+        assert service.scheduler is service.coordinator is None
+        assert not service.admission.coordinator_owner()
+        assert service.engine.facade.coordinator is None
+        assert service.events()['available']
+        with pytest.raises(CommandError) as error:
+            service.launch(None)
+        assert error.value.code == 'capsule_required'
+        with pytest.raises(CommandError) as error:
+            service._start_coordinated('no-record', 'no-attempt', {})
+        assert error.value.code == 'capsule_required'
+        assert not list(service.jobs_dir.iterdir())
     finally:
         service.shutdown()
 
 
-def test_coordinator_mode_refuses_a_dirty_legacy_queue(tmp_path, monkeypatch):
-    import src.web.service as module
-    monkeypatch.setattr(module, 'HostAdmission',
-                        lambda path: HostAdmission(path, available_bytes=2048 * MIB, cpu_threads=2))
-    settings = Settings(tmp_path, tmp_path / 's', tmp_path / 'ui', testing=True, code_root=ROOT)
-    legacy = JobService(settings, catalog_from_descriptors())
+@pytest.mark.parametrize('state', [
+    'queued', 'preparing', 'running', 'uploading', 'waiting_connection',
+    'recovery_required', 'failed', 'interrupted', 'cancelled', 'complete',
+])
+def test_open_history_and_close_do_not_change_records(settings, state):
+    old = saved(settings, state, logs_complete=state in ('failed', 'interrupted', 'cancelled', 'complete'))
+    recent = saved(settings, state, key='recent', created_at='2099-01-01T00:00:00+00:00')
+    original = [path.read_bytes() for path in (old, recent)]
+    service = JobService(settings, catalog_from_descriptors())
     try:
-        job = legacy.launch(Graph.model_validate(legacy.demo))
-        with pytest.raises(RuntimeError, match='drained legacy queue'):
-            JobService(Settings(tmp_path, tmp_path / 's', tmp_path / 'ui', testing=True,
-                                code_root=ROOT, engine_mode='coordinator'),
-                       catalog_from_descriptors())
+        assert [row['status'] for row in service.history()] == [state, state]
+        assert service.details('recent')['status'] == state
     finally:
-        legacy.shutdown()
+        service.shutdown()
+    for path, content in zip((old, recent), original):
+        assert path.read_bytes() == content
+        assert list(path.parent.iterdir()) == [path]
 
 
-def test_refresh_projects_a_terminal_coordinator_admission_failure(service, monkeypatch, tmp_path):
-    job = {'id': 'admission-failed', 'status': 'queued', 'scheduling': 'coordinator',
-           'created': '2026-11-11T00:00:00+00:00', 'order': [], 'name': 'admission'}
-    record = tmp_path / 'jobs' / 'admission-failed' / 'job.json'
-    record.parent.mkdir(parents=True)
-    record.write_text(json.dumps(job), encoding='utf-8')
-    service.jobs[job['id']] = job
-    monkeypatch.setattr(service.engine.store, 'run', lambda _: {
-        'status': 'failed', 'reason': 'infeasible_resources',
-        'error': 'The unit minimum exceeds the frozen pool ceiling',
-        'finished_at': '2026-11-11T00:01:00+00:00'})
-    service.jobs_dir = tmp_path / 'jobs'
-    service._refresh_jobs()
-    saved = json.loads(record.read_text(encoding='utf-8'))
-    assert saved['status'] == 'failed'
-    assert saved['logs_complete'] is True
-    assert saved['queued_reason'] is None
-    assert saved['admission']['reason'] == 'infeasible_resources'
+def test_history_never_calls_a_remote_or_rewrites_child_status(settings):
+    path = saved(settings, 'running', children=[
+        {'target': {'kind': 'ssh', 'profile_id': 'offline'}, 'id': 'remote', 'status': 'running'},
+        {'target': {'kind': 'local'}, 'id': 'local', 'status': 'complete'},
+    ])
+    original = path.read_bytes()
+    calls = []
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        service.remotes = SimpleNamespace(
+            history=lambda: [], owns=lambda _: False, close=lambda: None,
+            call=lambda *args: calls.append(args) or {'status': 'complete'})
+        assert service.history()[0]['status'] == 'running'
+        assert len(service.details('archive')['children']) == 2
+        assert not calls
+    finally:
+        service.shutdown()
+    assert path.read_bytes() == original
 
 
-def test_refresh_does_not_override_a_live_coordinator_run(service, monkeypatch, tmp_path):
-    job = {'id': 'admission-live', 'status': 'queued', 'scheduling': 'coordinator',
-           'created': '2026-11-11T00:00:00+00:00', 'order': [], 'name': 'admission'}
-    record = tmp_path / 'jobs' / 'admission-live' / 'job.json'
-    record.parent.mkdir(parents=True)
-    record.write_text(json.dumps(job), encoding='utf-8')
-    service.jobs[job['id']] = job
-    monkeypatch.setattr(service.engine.store, 'run', lambda _: {'status': 'running'})
-    service.jobs_dir = tmp_path / 'jobs'
-    service._refresh_jobs()
-    assert json.loads(record.read_text(encoding='utf-8'))['status'] == 'queued'
+def test_archived_admission_failure_is_visible_without_writing_over_job(settings, monkeypatch):
+    path = saved(settings, 'queued', scheduling='coordinator')
+    original = path.read_bytes()
+    settings.engine_mode = 'coordinator'
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        monkeypatch.setattr(service.engine.store, 'run', lambda key: {
+            'status': 'failed', 'reason': 'infeasible_resources', 'error': 'over capacity',
+            'workspace_id': service.engine.workspace_id, 'principal': service.engine.principal,
+            'finished_at': '2026-01-01T00:01:00+00:00'})
+        assert service.history()[0]['status'] == 'failed'
+        job = service.details('archive')
+        assert job['status'] == 'failed' and job['logs_complete']
+        assert job['admission']['reason'] == 'infeasible_resources'
+        assert service.cancel('archive')['status'] == 'failed'
+    finally:
+        service.shutdown()
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize('field,value', [('workspace_id', 'other'), ('principal', 'other'),
+                                           ('status', 'running')])
+def test_unrelated_or_incomplete_journal_result_does_not_replace_job(settings, monkeypatch, field, value):
+    path = saved(settings, 'queued', scheduling='coordinator')
+    original = path.read_bytes()
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        monkeypatch.setattr(service.engine.store, 'run', lambda key: {
+            'status': 'failed', 'workspace_id': service.engine.workspace_id,
+            'principal': service.engine.principal, field: value})
+        assert service.history()[0]['status'] == 'queued'
+        assert service.details('archive')['status'] == 'queued'
+    finally:
+        service.shutdown()
+    assert path.read_bytes() == original
+
+
+def test_explicit_queued_cancel_is_durable_and_idempotent(settings):
+    path = saved(settings, 'queued')
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        assert service.cancel('archive')['status'] == 'cancelled'
+        content = path.read_bytes()
+        assert service.cancel('archive')['cancel_state'] == 'stopped'
+        assert not service.processes and not service.threads
+    finally:
+        service.shutdown()
+    assert path.read_bytes() == content
+    assert not (path.parent / 'cancel.requested').exists()
+
+
+def test_explicit_cancel_does_not_take_another_live_launchers_queue(settings):
+    path = saved(settings, 'queued', owner=process_identity())
+    original = path.read_bytes()
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        with pytest.raises(GraphError):
+            service.cancel('archive')
+    finally:
+        service.shutdown()
+    assert path.read_bytes() == original
+
+
+def test_only_explicit_cancel_can_notify_a_surviving_worker(settings, monkeypatch):
+    import psutil
+
+    path = saved(settings, 'running')
+    marker = path.parent / 'cancel.requested'
+    # The dedicated child observes the same file as src/task/runner.py.
+    with subprocess.Popen([sys.executable, '-I', '-c', """
+import sys, time
+from pathlib import Path
+request, finish = map(Path, sys.argv[1:])
+deadline = time.monotonic() + 20
+while time.monotonic() < deadline and not finish.exists():
+    if request.exists():
+        sys.exit(0)
+    time.sleep(.02)
+sys.exit(1)
+""", str(marker), str(path.parent / 'finish')]) as child:
+        attempted = []
+
+        def refuse(process):
+            attempted.append(process.pid)
+            raise psutil.AccessDenied(process.pid)
+
+        monkeypatch.setattr(psutil.Process, 'suspend', refuse)
+        try:
+            identity = process_identity(child.pid)
+            saved(settings, 'running', worker=identity)
+            original = path.read_bytes()
+            service = JobService(settings, catalog_from_descriptors())
+            try:
+                assert service.history()[0]['status'] == 'running'
+                assert not attempted and not marker.exists() and path.read_bytes() == original
+                assert not service.processes and not service.threads and child.poll() is None
+                pending = service.cancel('archive')
+                assert pending['cancel_requested'] and pending['cancel_state'] == 'requesting'
+                assert not pending['logs_complete'] and pending['status'] == 'running'
+                assert child.wait(timeout=5) == 0
+                assert not attempted and marker.is_file()
+                assert service.cancel('archive')['cancel_requested']
+                assert not service.details('archive')['lifecycle']['resources_released']
+            finally:
+                service.shutdown()
+        finally:
+            (path.parent / 'finish').touch()
+
+
+def test_pid_reuse_cannot_authorize_a_worker_request(settings):
+    worker = process_identity()
+    worker['created'] -= 1
+    path = saved(settings, 'running', worker=worker)
+    original = path.read_bytes()
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        with pytest.raises(GraphError):
+            service.cancel('archive')
+    finally:
+        service.shutdown()
+    assert path.read_bytes() == original and not (path.parent / 'cancel.requested').exists()
+
+
+def _queued_run(service, key, *, workspace_id=None, principal=None):
+    store = service.engine.store
+    store.claim_submission(
+        principal=principal or service.engine.principal, key=key, digest='a' * 64, operation='job',
+        run={'id': key, 'workspace_id': workspace_id or service.engine.workspace_id,
+             'project': 'default', 'plan_key': key, 'plan_digest': 'a' * 64, 'plan': {}},
+        units=[{'unit_id': 'main', 'node_ids': [], 'depends_on': [],
+                'requirement': {'process_reservation_bytes': 1024, 'cpu_threads': 1}}])
+    return store.run(key)
+
+
+def test_explicit_cancel_keeps_coordinator_authority_and_never_starts_work(settings):
+    path = saved(settings, 'queued', scheduling='coordinator')
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        store = service.engine.store
+        pending = _queued_run(service, 'archive')
+        assert not pending['cancel_requested']
+        content = path.read_bytes()
+        requested = service.cancel('archive')
+        assert requested['status'] == 'queued' and requested['cancel_state'] == 'requesting'
+        assert not requested['logs_complete'] and not requested['lifecycle']['resources_released']
+        assert path.read_bytes() == content
+        assert store.run('archive')['cancel_requested']
+        assert service.cancel('archive') == requested
+        assert store.run('archive')['revision'] == pending['revision'] + 1
+        assert not store.attempts('archive')
+        store.mark_cancel_stopped('archive')
+        assert service.history()[0]['status'] == service.cancel('archive')['status'] == 'cancelled'
+        assert service.details('archive')['cancel_state'] == 'stopped'
+        assert path.read_bytes() == content
+    finally:
+        service.shutdown()
+
+
+@pytest.mark.parametrize('mismatch', ['principal', 'workspace', 'unavailable'])
+def test_cancel_cannot_claim_an_unverified_coordinator_run(settings, mismatch):
+    path = saved(settings, 'queued', scheduling='coordinator')
+    original = path.read_bytes()
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        if mismatch != 'unavailable':
+            _queued_run(service, 'archive', principal='other' if mismatch == 'principal' else None,
+                        workspace_id='another-workspace' if mismatch == 'workspace' else None)
+        with pytest.raises(GraphError):
+            service.cancel('archive')
+        if mismatch != 'unavailable':
+            assert not service.engine.store.run('archive')['cancel_requested']
+        assert path.read_bytes() == original
+    finally:
+        service.shutdown()
+
+
+def test_removed_or_mismatched_archive_cannot_be_cancelled_from_memory(settings):
+    path = saved(settings, 'queued')
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        assert service.details('archive')['id'] == 'archive'
+        path.unlink()
+        with pytest.raises(KeyError):
+            service.cancel('archive')
+        assert not path.exists()
+        write_json(path, {'id': 'another', 'status': 'queued'})
+        with pytest.raises(KeyError):
+            service.cancel('archive')
+        assert service.history() == []
+    finally:
+        service.shutdown()
+
+
+@pytest.mark.parametrize('owner', [{'pid': 0, 'created': 0}, {'pid': 9}, {'pid': 'bad', 'created': 1}])
+def test_incomplete_launcher_identity_cannot_authorize_cancellation(settings, owner):
+    path = saved(settings, 'queued', owner=owner)
+    original = path.read_bytes()
+    service = JobService(settings, catalog_from_descriptors())
+    try:
+        with pytest.raises(GraphError):
+            service.cancel('archive')
+    finally:
+        service.shutdown()
+    assert path.read_bytes() == original

@@ -1,4 +1,4 @@
-"""A job left in 'preparing' by a restart must not reserve its slot forever."""
+"""Archived preparation state is evidence, even after launcher exit."""
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,16 +47,20 @@ def _record(service, key, status, owner):
     return record
 
 
-def test_a_preparing_job_of_a_dead_launcher_is_finished_as_interrupted(service):
+def test_a_preparing_job_of_a_dead_launcher_is_never_finalized_by_the_reader(service):
     record = _record(service, 'exec-abc', 'preparing', {'pid': 99999999, 'created': 1.0})
 
+    before = record.read_bytes()
     service._refresh_jobs()
 
-    refreshed = json.loads(record.read_text(encoding='utf-8'))
-    assert refreshed['status'] == 'interrupted'
-    assert refreshed['finished_at'] is not None
-    assert refreshed['logs_complete'] is True
-    assert '未完成' in refreshed['error']
+    refreshed = service.details('exec-abc')
+    assert refreshed['status'] == 'preparing'
+    assert refreshed['finished_at'] is None
+    assert not refreshed['logs_complete'] and not refreshed['lifecycle']['resources_released']
+    assert record.read_bytes() == before
+    with pytest.raises(ValueError):
+        service.cancel('exec-abc')
+    assert record.read_bytes() == before
 
 
 def test_a_preparing_job_of_a_live_launcher_is_left_alone(service):

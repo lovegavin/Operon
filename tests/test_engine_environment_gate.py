@@ -1,11 +1,9 @@
 """Environment isolation fallback: exclusive maintenance vs running workers."""
-import json
 import os
-from pathlib import Path
-import time
 
 import pytest
 
+from operon.documents import CommandError
 from operon.engine.environment import EnvironmentBusy, EnvironmentGuard, EnvironmentGuardError
 from operon.engine.facade import owner_identity
 from operon.engine.supervisor import identity_for_pid
@@ -72,16 +70,6 @@ def test_corrupt_gate_fails_closed(tmp_path):
         guard.begin(owner=owner_identity())
 
 
-def wait_until(check, timeout=20):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = check()
-        if value:
-            return value
-        time.sleep(.05)
-    pytest.fail('Timed out waiting for worker')
-
-
 @pytest.fixture
 def service(tmp_path, monkeypatch):
     from src.web.admission import HostAdmission, MIB
@@ -94,42 +82,37 @@ def service(tmp_path, monkeypatch):
     gate = tmp_path / 'environment-gate.json'
     monkeypatch.setenv('OPERON_ENVIRONMENT_GATE', str(gate))
     code = tmp_path / 'code'
-    (code / 'scripts').mkdir(parents=True)
-    (code / 'scripts/run.py').write_text('''import json,os,sys,time
-from pathlib import Path
-task=Path(sys.argv[1]); output=task/'output'; output.mkdir()
-(output/'started.json').write_text(json.dumps({'pid':os.getpid()}))
-events=output/'runs'/'r'; events.mkdir(parents=True)
-(events/'events.jsonl').write_text(json.dumps({'event':'step_started','index':1,'name':'synthetic'})+'\\n')
-while not (task/'finish').exists():
-    if (task/'cancel.requested').exists(): sys.exit(1)
-    time.sleep(.03)
-(output/'run_summary.json').write_text(json.dumps({'status':'complete'}))
-''', encoding='utf-8')
+    code.mkdir()
     settings = Settings(tmp_path, tmp_path / 's', tmp_path / 'ui', testing=True, code_root=code)
     result = JobService(settings, catalog_from_descriptors())
     yield result, gate
     result.shutdown()
 
 
-def test_job_lifecycle_holds_and_releases_environment_lease(service):
-    result, gate = service
-    job = result.launch(Graph.model_validate(result.demo))
-    started = result.jobs_dir / job['id'] / 'output/started.json'
-    wait_until(started.exists)
-    status = result.environment_guard.status()
-    assert job['id'] in status['leases']
-    with pytest.raises(EnvironmentBusy):
-        result.environment_guard.begin(owner=result.owner)
-    (result.jobs_dir / job['id'] / 'finish').touch()
-    wait_until(lambda: result.details(job['id'])['logs_complete'])
-    assert result.environment_guard.status()['leases'] == []
+def test_archived_status_does_not_release_a_verified_live_lease(service):
+    from src.web.service import write_json
+
+    result, _ = service
+    guard = result.environment_guard
+    guard.acquire_job('active', service=owner_identity(), worker=identity_for_pid(os.getpid()).to_json())
+    try:
+        record = result.jobs_dir / 'active' / 'job.json'
+        write_json(record, {'id': 'active', 'status': 'failed', 'logs_complete': True,
+                            'created_at': '2026-01-01', 'tree_exited': True})
+        before = record.read_bytes()
+        assert result.history()[0]['status'] == 'failed'
+        assert guard.status()['leases'] == ['active']
+        with pytest.raises(EnvironmentBusy):
+            guard.begin(owner=result.owner)
+        assert record.read_bytes() == before
+    finally:
+        guard.release_job('active')
+    assert guard.status()['leases'] == []
 
 
 def test_readiness_repair_is_blocked_while_a_job_holds_the_gate(service):
     result, gate = service
     from types import SimpleNamespace
-    from operon.documents import CommandError
     from operon.readiness import ReadinessService
     token = result.environment_guard.begin(owner=result.owner, kind='test')
     try:
@@ -141,20 +124,19 @@ def test_readiness_repair_is_blocked_while_a_job_holds_the_gate(service):
         result.environment_guard.end(token)
 
 
-def test_new_work_is_rejected_while_repair_holds_the_gate(service):
-    result, gate = service
-    token = result.environment_guard.begin(owner=result.owner, kind='test-repair')
-    try:
-        job = result.launch(Graph.model_validate(result.demo))
-        assert job['status'] == 'failed'
-        assert 'environment' in (job.get('error') or '').lower()
-        assert job['id'] not in result.processes
-    finally:
-        assert result.environment_guard.end(token)
-    job = result.launch(Graph.model_validate(result.demo))
-    assert job['status'] == 'running'
-    (result.jobs_dir / job['id'] / 'finish').touch()
-    wait_until(lambda: result.details(job['id'])['logs_complete'])
+def test_legacy_work_cannot_take_the_gate_even_after_maintenance(service):
+    result, _ = service
+    with result.environment_guard.maintenance(owner=result.owner, kind='test-repair'):
+        with pytest.raises(CommandError) as error:
+            result.launch(Graph.model_validate(result.demo))
+        assert error.value.code == 'capsule_required'
+        assert result.environment_guard.status()['maintenance']
+    with pytest.raises(CommandError) as error:
+        result.launch(Graph.model_validate(result.demo))
+    assert error.value.code == 'capsule_required'
+    assert not result.processes and not list(result.jobs_dir.iterdir())
+    assert not result.environment_guard.status()['leases']
+
 
 def test_different_environment_identities_do_not_block_each_other(tmp_path):
     from operon.engine.environment import EnvironmentGuard, EnvironmentBusy
@@ -169,25 +151,27 @@ def test_different_environment_identities_do_not_block_each_other(tmp_path):
                           environment='env-a')
     assert guard.end(first) and guard.end(second)
 
-def test_unconfirmed_worker_stop_keeps_lease_and_reports_recovery(service, monkeypatch):
+
+def test_unconfirmed_worker_stop_keeps_lease_and_does_not_rewrite_status(service, monkeypatch):
     import psutil
     from src.web.service import write_json
-    result, gate = service
-    job = result.launch(Graph.model_validate(result.demo))
-    started = result.jobs_dir / job['id'] / 'output/started.json'
-    wait_until(started.exists)
-    worker = result.require(job['id'])['worker']
-    record = result.require(job['id'])
-    record['owner'] = {'pid': 99999999, 'created': 0.0}
-    write_json(result.jobs_dir / job['id'] / 'job.json', record)
-    def denied(self):
-        raise psutil.AccessDenied(pid=self.pid)
-    monkeypatch.setattr(psutil.Process, 'suspend', denied)
-    result._refresh_jobs()
-    recovered = result.require(job['id'])
-    assert recovered['status'] == 'recovery_required'
-    assert recovered.get('tree_exited') is False
-    assert job['id'] in result.environment_guard.status()['leases']
-    assert recovered['allocation']['state'] != 'released'
-    (result.jobs_dir / job['id'] / 'finish').touch()
-    wait_until(lambda: result.details(job['id'])['logs_complete'])
+    result, _ = service
+    worker = identity_for_pid(os.getpid()).to_json()
+    dead = {'pid': 99999999, 'created': 1.0}
+    path = result.jobs_dir / 'live' / 'job.json'
+    write_json(path, {'id': 'live', 'status': 'running', 'created_at': '2026-01-01',
+                      'tree_exited': False, 'allocation': {'state': 'reserved'},
+                      'owner': dead, 'worker': worker})
+    before = path.read_bytes()
+    guard = result.environment_guard
+    guard.acquire_job('live', service=dead, worker=worker)
+    try:
+        monkeypatch.setattr(psutil.Process, 'suspend', lambda *_: pytest.fail('viewer tried to stop worker'))
+        result._refresh_jobs()
+        job = result.details('live')
+        assert job['status'] == 'running' and not job['lifecycle']['tree_exited']
+        assert not job['lifecycle']['resources_released']
+        assert job['allocation']['state'] == 'reserved' and path.read_bytes() == before
+        assert guard.status()['leases'] == ['live']
+    finally:
+        guard.release_job('live')

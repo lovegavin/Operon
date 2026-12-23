@@ -1,11 +1,12 @@
-"""Result inventory and download paths for 5.1.13."""
+"""Stored file inventories and explicit capsule export through stdio MCP."""
 import asyncio
 import threading
 from pathlib import Path
 
 import pytest
 
-from src.web.service import JobService
+from src.web.service import JobService, write_json
+from test_analysis_stdio_live import CSV, live_root, stdio
 
 
 def _service(tmp_path):
@@ -18,7 +19,9 @@ def _service(tmp_path):
     (output / "runs").mkdir(parents=True)
     (output / "a.csv").write_text("x,y\\n1,2\\n", encoding="utf-8")
     (output / "runs" / "events.jsonl").write_text("{}\\n", encoding="utf-8")
-    service.jobs = {"job1": {"id": "job1", "output_dir": str(output)}}
+    service.jobs = {}
+    write_json(service.jobs_dir / "job1" / "job.json",
+               {"id": "job1", "status": "complete", "output_dir": str(output)})
     service.lock = threading.RLock()
     return service, output
 
@@ -51,8 +54,22 @@ def test_result_path_rejects_traversal_and_absolute(tmp_path):
         service.result_path("job1", "missing.csv")
 
 
-def test_mcp_exposes_download_tools():
-    from operon.mcp_server import create_server
-    names = {tool.name for tool in asyncio.run(create_server(object()).list_tools())}
-    assert {"operon_result_files", "operon_download_result", "operon_download_results",
-            "operon_download_artifact", "operon_download_report"} <= names
+def test_std_io_export_matches_cli_history_and_http_bytes(live_root):
+    accounts, base, cli, api = live_root
+    key = accounts.issue_mcp_key("agent1", scope="analysis.*")
+    result = cli("group", csv=CSV, group="门店", value="收入")
+    target = {"capsule": result["capsule_id"], "run": result["run_id"]}
+
+    async def fetch():
+        async with stdio(base, key["key"]) as (session, call):
+            names = {tool.name for tool in (await session.list_tools()).tools}
+            assert "analysis__export" in names and "operon_download_results" not in names
+            assert await call("result", **target) == result
+            return await call("export", **target)
+
+    try:
+        bundle = asyncio.run(asyncio.wait_for(fetch(), 45))
+        assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+        assert bundle == cli("export", **target) == api("export", **target)
+    finally:
+        accounts.revoke_mcp_key(key["key_id"])

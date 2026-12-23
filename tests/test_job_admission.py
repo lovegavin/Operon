@@ -1,29 +1,23 @@
-"""Frozen host capacity, durable admission and isolated real worker processes."""
-from copy import deepcopy
+"""Legacy host accounting and live admission under docs/protocol/capsule-run.md."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-import time
+import subprocess
+from threading import Barrier, Event
 
 import pytest
-import yaml
 
+from operon import analysis
+from operon.analysis_queue import LocalQueue, work_once
+from operon.accounts import Accounts
+from operon.capsules import interpreter
+from operon.documents import CommandError
 from src.web.admission import HostAdmission, MIB
-from src.web.graph import GraphError
 from src.web.models import Graph
+from src.web.operator_catalog import catalog_from_descriptors
 from src.web.service import JobService, Settings, write_json
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def wait_until(check, timeout=20):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = check()
-        if result:
-            return result
-        time.sleep(.05)
-    pytest.fail('Timed out waiting for scheduler/worker')
+from test_analysis_queue import build, stored
 
 
 def test_pool_is_shared_and_capacity_is_scanned_once(tmp_path, monkeypatch):
@@ -78,116 +72,156 @@ def test_dead_owner_reservations_are_reconciled(tmp_path):
 
 @pytest.fixture
 def service(tmp_path, monkeypatch):
-    from src.task import STEPS
-    from src.task.operator_catalog import build_catalog
     import src.web.service as module
-    monkeypatch.setattr(module, 'HostAdmission', lambda path: HostAdmission(path, available_bytes=2048 * MIB, cpu_threads=2))
+
+    monkeypatch.setattr(module, 'HostAdmission', lambda path: HostAdmission(
+        path, available_bytes=2048 * MIB, cpu_threads=2))
     code = tmp_path / 'code'
-    (code / 'scripts').mkdir(parents=True)
-    (code / 'scripts/run.py').write_text('''import json,os,sys,time
-from pathlib import Path
-task=Path(sys.argv[1]); output=task/'output'; output.mkdir()
-(output/'started.json').write_text(json.dumps({'pid':os.getpid(),'cpu':os.environ.get('OPERON_CPU_LIMIT'), 'blas':os.environ.get('OPENBLAS_NUM_THREADS')}))
-events=output/'runs'/'r'; events.mkdir(parents=True)
-(events/'events.jsonl').write_text(json.dumps({'event':'step_started','index':1,'name':'synthetic'})+'\\n')
-while not (task/'finish').exists():
-    if (task/'cancel.requested').exists(): sys.exit(1)
-    time.sleep(.03)
-(output/'run_summary.json').write_text(json.dumps({'status':'complete'}))
-''', encoding='utf-8')
-    settings = Settings(tmp_path, tmp_path / 's', ROOT / 'frontend/dist', testing=True, code_root=code)
-    result = JobService(settings, build_catalog(STEPS))
-    yield result
-    result.shutdown()
+    code.mkdir()
+    service = JobService(Settings(tmp_path, tmp_path / 's', tmp_path / 'ui', testing=True,
+                                  code_root=code), catalog_from_descriptors())
+    try:
+        yield service
+    finally:
+        service.shutdown()
 
 
-def graph_for(service):
-    return Graph.model_validate(deepcopy(service.demo))
+@pytest.fixture
+def request_queue(tmp_path):
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    queue = LocalQueue(accounts, accounts.create('reader')['account'])
+    return accounts, queue, queue.workspace, build(queue.workspace)
 
 
-def test_two_real_workers_run_concurrently_third_queues_and_advances(service):
-    graph = graph_for(service)
-    first, second, third = [service.launch(graph) for _ in range(3)]
-    assert first['status'] == second['status'] == 'running'
-    assert third['status'] == 'queued' and third['queue_position'] == 1
-    resource = service.resources()
-    assert resource['active_jobs'] == 2 and resource['queued_jobs'] == 1
-    assert resource['reserved_bytes'] <= resource['capacity_bytes']
-    assert resource['cpu_reserved'] <= resource['cpu_capacity']
-    for job in (first, second):
-        started = service.jobs_dir / job['id'] / 'output/started.json'
-        wait_until(started.exists)
-        evidence = json.loads(started.read_text())
-        assert evidence['cpu'] == evidence['blas'] == '1'
-        task = yaml.safe_load((service.jobs_dir / job['id'] / 'task.yaml').read_text(encoding='utf-8'))
-        assert task['runtime']['memory']['budget_mb'] * MIB == job['allocation']['budget_bytes']
-        assert 'budget_mb' not in job['graph']['memory']
-    assert service.processes[first['id']].pid != service.processes[second['id']].pid
-    (service.jobs_dir / first['id'] / 'finish').touch()
-    wait_until(lambda: service.details(third['id'])['status'] == 'running')
-    assert service.details(first['id'])['progress']['percent'] == 100
-    for job in (second, third):
-        (service.jobs_dir / job['id'] / 'finish').touch()
-    wait_until(lambda: all(service.details(job['id'])['logs_complete'] for job in (first, second, third)))
-    assert service.resources()['reserved_bytes'] == 0
-    assert all(service.details(job['id'])['allocation']['state'] == 'released' for job in (first, second, third))
+def test_two_runs_of_one_capsule_have_exclusive_caches_and_independent_records(request_queue, monkeypatch):
+    _, _, ws, capsule = request_queue
+    ready = Barrier(2, timeout=15)
+    directories = []
+    execute = interpreter._run
+
+    def inspect(env, pair, inputs, params):
+        folder = Path(env['HOME'])
+        assert env['TMPDIR'] == str(folder)
+        if pair[0]['name'] == 'table.group':
+            directories.append(folder.parent)
+            ready.wait()
+            assert all(len(list(directory.iterdir())) == 3 for directory in directories)
+        return execute(env, pair, inputs, params)
+
+    monkeypatch.setattr(interpreter, '_run', inspect)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda key: ws.run(capsule, key), ['first', 'second']))
+    first, second = results
+    assert len(set(directories)) == 2
+    assert first['run_id'] != second['run_id']
+    assert first['result'] == second['result'] and first['steps'] == second['steps']
+    for run in results:
+        assert stored(ws, capsule, run['run_id']) == run
+    assert not list((ws.base / 'cache').iterdir())
 
 
-def test_cancel_queue_and_running_releases_once(service):
-    graph = graph_for(service)
-    graph.memory['enabled'] = False  # Explicitly unmanaged runs are exclusive.
-    first = service.launch(graph); queued = service.launch(graph)
-    assert queued['status'] == 'queued'
-    cancelled = service.cancel(queued['id'])
-    assert cancelled['status'] == 'cancelled' and cancelled['logs_complete']
-    assert not (service.jobs_dir / queued['id'] / 'output').exists()
-    service.cancel(first['id'])
-    wait_until(lambda: service.details(first['id'])['logs_complete'])
-    service.cancel(first['id']); service.cancel(queued['id'])
-    assert service.resources()['reserved_bytes'] == 0
-    assert service.details(first['id'])['status'] == 'cancelled'
+def test_queued_and_started_cancellations_do_not_release_another_run(request_queue, monkeypatch):
+    accounts, queue, ws, capsule = request_queue
+    active, pending, third = [queue.submit(capsule, k)['run_id'] for k in ('one', 'two', 'three')]
+    reached, finish = Event(), Event()
+    execute = interpreter._run
+
+    def pause(*args):
+        output = execute(*args)
+        reached.set()
+        assert finish.wait(15)
+        return output
+
+    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as patch:
+        patch.setattr(interpreter, '_run', pause)
+        future = pool.submit(work_once, accounts)
+        try:
+            assert reached.wait(15)
+            assert queue.cancel(pending)['state'] == 'cancelled'
+            assert queue.cancel(active)['state'] == 'cancel_requested'
+            assert queue.status(third)['state'] == 'queued'
+            assert not work_once(accounts)
+            assert (ws.base / 'cache' / active).is_dir()
+        finally:
+            finish.set()
+        assert future.result()
+    for run, count in ((active, 1), (pending, 0)):
+        assert queue.cancel(run)['state'] == 'cancelled'
+        record = stored(ws, capsule, run)
+        assert record['error']['code'] == 'cancelled' and len(record['steps']) == count
+        assert 'result' not in record
+    assert work_once(accounts) and queue.status(third)['state'] == 'succeeded'
+    assert not work_once(accounts) and not list((ws.base / 'cache').iterdir())
 
 
-def test_spawn_failure_keeps_log_and_releases_capacity(service, monkeypatch):
-    monkeypatch.setattr(service.plugins, 'python_for', lambda _: str(service.root / 'missing.exe'))
-    job = service.launch(graph_for(service))
-    assert job['status'] == 'failed' and job['logs_complete']
-    assert 'FileNotFoundError' in (service.jobs_dir / job['id'] / 'console.log').read_text(encoding='utf-8')
-    assert job['allocation']['state'] == 'released'
-    assert service.resources()['reserved_bytes'] == 0
+@pytest.mark.parametrize('failure,expected', [('spawn', 'step_failed'), ('timeout', 'step_timeout')])
+def test_failed_worker_retains_actual_prefix_and_releases_only_its_cache(
+        request_queue, monkeypatch, failure, expected):
+    accounts, queue, ws, capsule = request_queue
+    first, next_run = [queue.submit(capsule, k)['run_id'] for k in ('first', 'second')]
+    runs = []
+    execute = interpreter._run
+
+    def stop_second(env, pair, inputs, params):
+        runs.append(pair[0]['name'])
+        if len(runs) == 2:
+            if failure == 'spawn':
+                raise FileNotFoundError('operator process unavailable')
+            raise subprocess.TimeoutExpired('operator', 10)
+        return execute(env, pair, inputs, params)
+
+    sibling = ws.base / 'cache' / 'still-owned' / 'marker'
+    sibling.parent.mkdir(parents=True)
+    sibling.write_bytes(b'keep')
+    with monkeypatch.context() as patch:
+        patch.setattr(interpreter, '_run', stop_second)
+        assert work_once(accounts)
+    assert len(runs) == 2 and queue.status(first)['state'] == 'failed'
+    record = stored(ws, capsule, first)
+    assert record['error']['code'] == expected and 'result' not in record
+    assert [step['status'] for step in record['steps']] == ['succeeded', 'failed']
+    assert not (ws.base / 'cache' / first).exists()
+    assert queue.submit(capsule, 'first')['state'] == 'failed'
+    assert work_once(accounts) and queue.status(next_run)['state'] == 'succeeded'
+    assert sibling.read_bytes() == b'keep'
 
 
 def test_explicit_budget_is_preserved_and_oversized_request_rejected(service):
-    graph = graph_for(service)
-    graph.memory['budget_mb'] = 1800
-    first = service.launch(graph)
-    second = service.launch(graph)
-    assert first['allocation']['budget_bytes'] == 1800 * MIB
-    assert second['status'] == 'queued'
-    graph.memory['budget_mb'] = 2048
-    with pytest.raises(GraphError, match='capacity'):
-        service.launch(graph)
-
-
-def test_restart_resumes_durable_queue_without_replaying_running_job(service):
-    graph = graph_for(service); graph.memory['enabled'] = False
-    first = service.launch(graph); pending = service.launch(graph)
-    queued_record = deepcopy(service.require(pending['id']))
-    running_record = deepcopy(service.require(first['id']))
-    service.shutdown()
-    queued_record['owner'] = running_record['owner'] = {'pid': 99999999, 'created': 0}
-    write_json(service.jobs_dir / pending['id'] / 'job.json', queued_record)
-    write_json(service.jobs_dir / first['id'] / 'job.json', running_record)
-    restarted = JobService(service.settings, service.base_catalog)
+    allocation = service.admission.request({'runtime': {'memory': {'budget_mb': 1800}}})
+    assert allocation['budget_bytes'] == 1800 * MIB
+    assert service.admission.reserve('first', allocation)
     try:
-        assert restarted.details(first['id'])['status'] == 'interrupted'
-        wait_until(lambda: restarted.details(pending['id'])['status'] == 'running')
-        (restarted.jobs_dir / pending['id'] / 'finish').touch()
-        wait_until(lambda: restarted.details(pending['id'])['logs_complete'])
-        assert restarted.details(pending['id'])['status'] == 'complete'
-        assert restarted.resources()['reserved_bytes'] == 0
+        assert not service.admission.reserve('second', allocation)
+        with pytest.raises(ValueError, match='capacity'):
+            service.admission.request({'runtime': {'memory': {'budget_mb': 2048}}})
     finally:
-        restarted.shutdown()
+        assert service.admission.release('first')
+    assert service.resources()['reserved_bytes'] == 0
+
+
+def test_only_capsule_queue_can_resume_alongside_records_from_a_dead_service(service, request_queue):
+    accounts, queue, ws, capsule = request_queue
+    saved = {}
+    for state in ('queued', 'running'):
+        path = service.jobs_dir / state / 'job.json'
+        record = {'id': state, 'name': 'archive', 'status': state, 'created_at': '2026-01-01',
+                  'owner': {'pid': 99999999, 'created': 1.0}, 'logs_complete': False}
+        write_json(path, record)
+        saved[path] = path.read_bytes()
+    pending = queue.submit(capsule, 'resume')
+    reader = JobService(service.settings, service.base_catalog)
+    try:
+        assert {row['status'] for row in reader.history()} == {'queued', 'running'}
+        reopened = Accounts(accounts.data_root, accounts.secrets_root)
+        assert work_once(reopened)
+        assert not work_once(accounts)
+        run = pending['run_id']
+        assert queue.status(run)['state'] == 'succeeded'
+        assert len(ws.result(capsule, run)['steps']) == 3
+        assert not reader.processes and not reader.threads
+    finally:
+        reader.shutdown()
+    assert all(p.read_bytes() == raw for p, raw in saved.items())
 
 
 def test_worker_handoff_retains_startup_snapshot_without_scanning(monkeypatch):
@@ -201,18 +235,19 @@ def test_worker_handoff_retains_startup_snapshot_without_scanning(monkeypatch):
     assert config.available_at_start_bytes == 4096 * MIB
 
 
-def test_installer_maintenance_blocks_worker_spawn_and_releases_reservation(service, monkeypatch):
-    from contextlib import contextmanager
-    from operon.installation_maintenance import InstallationBusy
-    @contextmanager
-    def busy(root):
-        raise InstallationBusy('Installation maintenance is active')
-        yield
-    monkeypatch.setattr('operon.installation_maintenance.start_guard', busy)
-    job = service.launch(graph_for(service))
-    wait_until(lambda: service.require(job['id'])['logs_complete'])
-    assert service.require(job['id'])['status'] == 'failed'
-    assert job['id'] not in service.processes
+@pytest.mark.parametrize('memory', [{'enabled': False}, {'budget_mb': 1, 'process_limit_mb': 16}])
+def test_old_launch_is_refused_before_maintenance_or_reservation(service, monkeypatch, memory):
+    def unexpected(*args, **kwargs):
+        pytest.fail('legacy launch reached maintenance or admission')
+
+    monkeypatch.setattr('operon.installation_maintenance.start_guard', unexpected)
+    monkeypatch.setattr(service.admission, 'reserve', unexpected)
+    graph = Graph.model_validate(service.demo)
+    graph.memory.update(memory)
+    with pytest.raises(CommandError) as error:
+        service.launch(graph)
+    assert error.value.code == 'capsule_required'
+    assert not service.processes and not list(service.jobs_dir.iterdir())
     assert service.resources()['reserved_bytes'] == 0
 
 
@@ -227,38 +262,6 @@ def test_native_tool_thread_count_honors_admission(tmp_path, monkeypatch):
     finally:
         ctx.finalize()
 
-
-def test_actual_scientific_workers_keep_independent_memory_and_logs(service):
-    service.settings.code_root = ROOT
-    graph = graph_for(service)
-    graph.memory['budget_mb'] = 64
-    jobs = [service.launch(graph) for _ in range(2)]
-    assert all(job['status'] == 'running' for job in jobs)
-    assert len({service.processes[job['id']].pid for job in jobs}) == 2
-    wait_until(lambda: all(service.details(job['id'])['logs_complete'] for job in jobs), timeout=30)
-    for job in jobs:
-        result = service.details(job['id'])
-        assert result['status'] == 'complete', result.get('error')
-        assert result['report']['budget_bytes'] == 64 * MIB
-        assert result['report']['available_at_start_bytes'] == 2048 * MIB
-        assert result['progress']['percent'] == 100
-        assert len(result['report']['artifacts']) > 0
-        assert 'status=complete' in (service.jobs_dir / job['id'] / 'console.log').read_text(encoding='utf-8')
-    assert service.resources()['reserved_bytes'] == 0
-
-
-def test_persistent_unmanaged_pressure_is_contained_and_logged(service):
-    (service.settings.code_root / 'scripts/run.py').write_text(
-        'import time\ndata=bytearray(96*1024**2)\ntime.sleep(20)\n', encoding='utf-8')
-    graph = graph_for(service)
-    graph.memory.update(budget_mb=1, process_limit_mb=16)
-    job = service.launch(graph)
-    wait_until(lambda: service.details(job['id'])['logs_complete'], timeout=15)
-    result = service.details(job['id'])
-    assert result['status'] == 'failed'
-    assert 'RSS' in result['error'] and 'reservation' in result['error']
-    assert service.resources()['reserved_bytes'] == 0
-    assert result['allocation']['state'] == 'released'
 
 def test_coordinator_ownership_blocks_foreign_reservations(tmp_path):
     from src.web.admission import HostAdmission
