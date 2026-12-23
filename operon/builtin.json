@@ -425,7 +425,7 @@
     {
       "name": "analysis.export",
       "kind": "query",
-      "description": "Retrieve groups.json, chart.svg and report.txt from a verified successful grouped run. Returns UTF-8 content, byte length and SHA-256 per file, not paths. No writes or reruns.",
+      "description": "Export a verified successful run. Omit format for groups.json, chart.svg and report.txt from one grouping. Set format to json for outputs.json with all named outputs of any graph. Returns UTF-8 content, byte length and SHA-256 per file. No writes or reruns.",
       "args": [
         {
           "name": "capsule",
@@ -440,6 +440,13 @@
           "type": "string",
           "required": true,
           "description": "Exact run_id from analysis.run or analysis.list."
+        },
+        {
+          "name": "format",
+          "flag": "--format",
+          "type": "string",
+          "required": false,
+          "description": "Use json for one file containing all named outputs. Omit for the standard grouping files."
         }
       ],
       "roles": [

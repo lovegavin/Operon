@@ -691,20 +691,27 @@ class Workspace:
             raise AnalysisError('integrity_error', 'Run record does not match the verified plan') from exc
         return record
 
-    def export(self, capsule, run):
+    def export(self, capsule, run, format=None):
         """Return exact UTF-8 artifacts, never client-selected server paths."""
+        if format is not None and format != 'json':
+            raise AnalysisError('invalid_argument', 'Use json for named outputs or omit format for grouped files')
         graph, record = self._record(capsule, run)
         result = record['result']
-        if not _group_outputs(graph):
-            raise AnalysisError('unsupported_export', 'Expected table, chart and report from the same grouping')
-        if not _valid_groups(result['groups']) or not _static_chart(result['chart']) or not result['report'].strip():
-            raise AnalysisError('integrity_error', 'Invalid grouped table, static chart or report')
+        if format == 'json':
+            # Graph output names are JSON keys, never filenames or hints to render active content.
+            artifacts = [('outputs.json', 'application/json', _encode(result).decode('utf-8'))]
+        else:
+            if not _group_outputs(graph):
+                raise AnalysisError('unsupported_export', 'Expected table, chart and report from the same grouping')
+            if not _valid_groups(result['groups']) or not _static_chart(result['chart']) or not result['report'].strip():
+                raise AnalysisError('integrity_error', 'Invalid grouped table, static chart or report')
+            artifacts = [
+                ('groups.json', 'application/json', _encode(result['groups']).decode('utf-8')),
+                ('chart.svg', 'image/svg+xml', result['chart']),
+                ('report.txt', 'text/plain', result['report']),
+            ]
         files = {}
-        for name, media, content in (
-            ('groups.json', 'application/json', _encode(result['groups']).decode('utf-8')),
-            ('chart.svg', 'image/svg+xml', result['chart']),
-            ('report.txt', 'text/plain', result['report']),
-        ):
+        for name, media, content in artifacts:
             data = content.encode('utf-8')
             files[name] = {'media_type': media, 'content': content, 'bytes': len(data),
                            'sha256': hashlib.sha256(data).hexdigest()}

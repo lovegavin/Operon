@@ -509,7 +509,7 @@ COMMAND_TREE = """Operon root commands:
   analysis status --run ID
   analysis cancel --run ID
   analysis result --capsule ID --run ID
-  analysis export --capsule ID --run ID
+  analysis export --capsule ID --run ID [--format json]
   analysis list [--group COLUMN --value COLUMN]
   account bootstrap [--user USER] [--token-file FILE]
   account bootstrap-token [--token-file FILE]
@@ -658,6 +658,8 @@ def _build_parser():
                 source.add_argument("--" + field)
                 source.add_argument("--csv-stdin", action="store_true",
                                     help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
+            elif field == "format":
+                action.add_argument("--format", help="use json for all named outputs in outputs.json")
             elif field == "request_id":
                 action.add_argument("--request-id", required=verb == "submit",
                                     help="reuse on retry only, choose a new ID to rerun")
@@ -1154,7 +1156,7 @@ _ANALYSIS_ARGS = {
     "status": ("run",),
     "cancel": ("run",),
     "result": ("capsule", "run"),
-    "export": ("capsule", "run"),
+    "export": ("capsule", "run", "format"),
     "list": ("group", "value"),
 }
 
