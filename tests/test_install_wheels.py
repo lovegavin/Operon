@@ -90,6 +90,110 @@ def test_clean_install_first_login_live_mcp_and_offline_replay(wheels, tmp_path,
                             lambda: pip("uninstall", "-y", "operon-table-library"))
 
 
+def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install, remove, record_property):
+    """Keep one installed gateway and Codex connection live through every library change."""
+    from test_codex_mcp_live import _codex, _payload
+
+    started = time.monotonic()
+    base = ["table.group", "chart.bar", "report.summary"]
+    region = "table.m49_region"
+    exact = {"name": region, "version": "1.0.0"}
+    launcher = Path(command[0])
+    portable = ("windows" if os.name == "nt" else "linux") if len(command) == 1 else None
+    prefix = launcher.parent / "python" if portable else launcher.parent.parent
+    calls, states = [], []
+
+    def call(verb, **args):
+        reply = invoke(verb, **args)
+        calls.append(verb)
+        return reply
+
+    def check(state, operators, *, missing=(), invalid=()):
+        expected = {"state": state, "operators": operators, "missing": list(missing),
+                    "invalid": list(invalid), "portable": portable}
+        catalog = _payload(call("discover"))
+        assert [item["name"] for item in catalog["operators"]] == operators
+        assert catalog["table_library"] == expected
+        filtered = _payload(call("discover", version="nonexistent"))
+        assert filtered["operators"] == [] and filtered["table_library"] == expected
+        assert cli("analysis", "discover") == catalog
+        assert cli("library-installer", "list")["table_library"] == expected
+        assert web.get("/api/libraries").raise_for_status().json()["result"]["table_library"] == expected
+        response = web.post("/api/execute", json={"command": "root.targets", "args": {}})
+        for targets in (cli("root", "targets"), response.raise_for_status().json()["result"]):
+            local, = [row for row in targets["targets"] if row["local"]]
+            assert local["table_library"] == expected
+        states.append(state)
+
+    verbs = ["discover", "group", "run", "result"]
+    scope = ",".join("analysis." + verb for verb in verbs)
+    issued = cli("mcp-token", "issue", "--account", "alice", "--scope", scope)
+    config = issued["mcp_config"]["mcpServers"]["operon"]
+    try:
+        web.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
+        with _codex(config, tmp_path / "表格库 Codex") as (tools, invoke):
+            assert set(tools) == {"analysis__" + verb for verb in verbs}
+            check("absent", [], missing=base)
+            install()
+            check("ready", [*base, region])
+            catalog = _payload(call("discover", **exact))
+            operator, = catalog["operators"]
+            assert operator["name"] == region and operator["version"] == exact["version"]
+            assert catalog["example"]["graph"]["nodes"][0]["operator"] == exact
+
+            source, = prefix.glob(f"**/site-packages/library/tables/{region}/operator.py")
+            metadata = source.with_suffix(".json")
+            for path in (source, metadata):
+                assert path.resolve().is_relative_to(tmp_path.resolve())
+            original = source.read_bytes()
+            moved = tmp_path / "operator.json"
+            metadata.rename(moved)
+            check("incomplete", base, missing=[region])
+            missing = _payload(call("discover", **exact))
+            assert missing["operators"] == [] and missing["example"] is None
+            moved.rename(metadata)
+            source.write_bytes(original + b"\n")
+            check("invalid", base, invalid=[region])
+            failure = call("discover", **exact)
+            assert failure["isError"]
+            assert json.loads(failure["content"][0]["text"])["error"]["code"] == "library_invalid"
+            grouped = _payload(call("group", csv="分区,金额\n南,4\n南,8\n", group="分区", value="金额"))
+            assert grouped["result"]["groups"] == [{"group": "南", "count": 2, "sum": 12, "mean": 6}]
+
+            wheel, = (stage / "dist").glob("operon_table_library-*.whl")
+            if portable:
+                repair = [launcher.with_name("tables.cmd" if os.name == "nt" else "tables"), "repair", wheel]
+            else:
+                python = launcher.with_name("python.exe" if os.name == "nt" else "python")
+                repair = [python, "-m", "pip", "install", "--no-index", "--force-reinstall", "--no-deps", wheel]
+            subprocess.run(repair, cwd=tmp_path, env=env, check=True, timeout=90)
+            assert source.read_bytes() == original
+            check("ready", [*base, region])
+            assert _payload(call("discover", **exact)) == catalog
+            remove()
+            # pip may retain an empty tables directory after uninstalling all members.
+            tables = source.parents[1]
+            if portable or not tables.exists():
+                check("absent", [], missing=base)
+            else:
+                assert not list(tables.iterdir())
+                check("incomplete", [], missing=base)
+            capsule = grouped["capsule_id"]
+            replay = _payload(call("run", capsule=capsule))
+            assert replay["capsule_id"] == capsule and replay["run_id"] != grouped["run_id"]
+            assert replay["result"] == grouped["result"] and replay["result_sha256"] == grouped["result_sha256"]
+            for record in (grouped, replay):
+                assert _payload(call("result", capsule=capsule, run=record["run_id"])) == record
+    finally:
+        cli("mcp-token", "revoke", issued["key_id"])
+    assert web.post("/mcp", headers=config["headers"], json={}).status_code == 401
+    record_property("codex_library_platform", sys.platform)
+    record_property("codex_library_states", ",".join(states))
+    record_property("codex_library_calls", len(calls))
+    record_property("codex_library_replay_sha256", replay["result_sha256"])
+    record_property("codex_library_seconds", round(time.monotonic() - started, 2))
+
+
 def check_installed_gateway(command, env, tmp_path, stage, root, record_property, install, remove):
     from test_analysis_http_mcp import connect
 
@@ -128,6 +232,8 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
                 login = web.post("/api/auth/login", json={"account": "alice", "password": password})
                 web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
                 assert web.get("/api/bootstrap").json()["bootstrap_required"] is False
+                if os.getenv("OPERON_TEST_CODEX"):
+                    _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install, remove, record_property)
                 install()
                 assert len(cli("analysis", "discover")["operators"]) == 4
                 started = time.monotonic()
