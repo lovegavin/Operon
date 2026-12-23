@@ -938,6 +938,7 @@ function refreshRunComputeNodes() {
 
 function refreshRootSelectors() {
   refreshRunTargets();
+  analysisPage.refreshTargets();
   renderLocations();
   if (typeof renderCapsuleGraphPicker === "function") renderCapsuleGraphPicker();
   refreshRunCapsules();
@@ -1125,6 +1126,13 @@ async function addRemote() {
   await changeLocation("remote.add", args);
 }
 
+function accessSummary(account, result) {
+  const grant = result.compute_granted ? L("已获计算授权。", "Compute access granted.")
+    : L("尚无计算授权，请联系对端所有者。", "No compute grant. Contact the remote owner.");
+  return [L(`${account} 登录有效。`, `Signed in as ${account}.`), grant,
+    L("暂不支持远程提交分析。额度和费用未知，未发送计划。", "Remote analysis submission unavailable. Quota and cost unknown. No plan sent.")].join(" ");
+}
+
 async function checkLocation(row, button) {
   const status = button.closest(".remote-root-row").querySelector("[data-remote-status]");
   const epoch = state.sessionEpoch;
@@ -1140,10 +1148,7 @@ async function checkLocation(row, button) {
     }
     if (result.signed_in !== true || typeof result.compute_granted !== "boolean" ||
         result.analysis_submission !== false || result.plan_sent !== false) throw new Error("remote_protocol_error");
-    const grant = result.compute_granted ? L("已获计算授权。", "Compute access granted.")
-      : L("尚无计算授权，请联系对端所有者。", "No compute grant. Contact the remote owner.");
-    status.textContent = [L(`${row.account} 登录有效。`, `Signed in as ${row.account}.`), grant,
-      L("暂不支持远程提交分析。额度和费用未知，未发送计划。", "Remote analysis submission unavailable. Quota and cost unknown. No plan sent.")].join(" ");
+    status.textContent = accessSummary(row.account, result);
   } catch (error) {
     if (!current()) return;
     status.textContent = ["remote_session_invalid", "remote_session_expired", "remote_session_revoked", "remote_login_required"].includes(error.code)
@@ -3921,8 +3926,8 @@ Object.assign(I18N_ZH, {
   "Choose compute location": "选择计算位置",
   "The capsule comes from this workspace. Changing the compute location never changes your workspace.": "胶囊来自当前工作空间。选择计算位置不会切换工作空间。",
   "Starting Operon on another machine after signing in over SSH means working locally there. It does not delegate a run.": "通过 SSH 登录另一台机器后在那里启动 Operon，是在那台机器上本地工作，不是委托计算。",
-  "SSH and HTTPS are two ways to delegate computation from here. Neither gives access to the other workspace. SSH access alone does not authorize delegation.": "SSH 和 HTTPS 都是从这里委托计算的通道，不会开放对方的工作空间。能登录 SSH 不代表有权委托计算。",
-  "HTTPS delegation is not implemented. Saved sign-ins do not prove current connectivity.": "HTTPS 委托尚未实现。已保存登录不代表此刻可以连接执行方。",
+  "A saved SSH connection does not switch workspaces or grant compute access. Check the remote Operon account before use.": "保存 SSH 连接不会切换工作空间，也不会授予计算权限。使用前请核对远端 Operon 账户。",
+  "CSV analysis runs only in this workspace. You can check remote access without sending your data. HTTPS connections are unavailable.": "CSV 分组分析仅在当前工作空间运行。核对远端授权不会发送分析数据。暂不支持 HTTPS 连接。",
   "Add a compute location": "添加计算位置",
   "HTTPS (unavailable)": "HTTPS（不可用）",
   "SSH identity file path": "SSH 身份文件路径",
@@ -3971,6 +3976,8 @@ Object.assign(I18N_ZH, {
   "Graph preview": "预览图内容", "2 · Save and build": "2 · 保存与打包", "Saved revisions": "已保存的图修订",
   "Open graph": "打开图", "Current revision": "当前修订", "Build with this CSV": "用当前 CSV 打包",
   "3 · Run or look up results": "3 · 运行或查询结果", "Capsule ID": "胶囊号", "Run ID": "运行号",
+  "Remote access check": "远端授权核对", "Check plan and access": "核对计划和授权",
+  "Contacts the selected location to check access. No plan is sent or run.": "仅联系所选位置核验权限，不发送计划，也不启动运行。",
   "Preview transfer": "预览外发内容", "Run locally": "在本根运行", "Look up result": "查询结果", "Group statistics": "分组统计",
   "Download table (JSON)": "下载表格（JSON）", "Group label": "组名", "Count": "有效值个数", "Sum": "合计",
   "Mean": "均值", "Group means": "各组均值", "Download SVG": "下载 SVG",
@@ -4211,6 +4218,26 @@ const analysisPage = (() => {
   const value = name => field(name).value.trim();
   let example, graph, revision, capsules, notice, busy, preview;
 
+  function refreshTargets() {
+    const select = field("target");
+    const previous = select.selectedOptions[0]?.dataset.identity;
+    const rows = state.rootTargets.filter(row => !row.local && row.root_id && row.account && canRunAt(row));
+    const hint = state.targetsError ? L("位置加载失败，请刷新", "Locations unavailable. Refresh to retry.")
+      : rows.length ? L("选择已登录的远端账户", "Choose a signed-in remote account")
+      : L("请先到计算位置登录", "Sign in at Compute locations first");
+    select.replaceChildren(new Option(hint, ""));
+    for (const row of rows) {
+      const option = new Option(`${runTargetLabel(row)} · ${row.root_id}`, row.name);
+      option.dataset.identity = JSON.stringify([row.name, row.root_id, row.account, row.channel,
+        row.display_target, row.session_expires_at]);
+      select.add(option);
+      if (previous === option.dataset.identity) option.selected = true;
+    }
+    select.disabled = !rows.length;
+    if (previous && !select.value) preview = null;
+    update();
+  }
+
   function renderPreview() {
     const scope = field("scope");
     scope.hidden = !preview;
@@ -4219,8 +4246,8 @@ const analysisPage = (() => {
     const inputs = preview.inputs.map(item => `${item.id}: ${item.bytes} B`).join(", ");
     const operators = preview.operators.map(op => `${op.name} @ ${op.version}`).join(", ");
     scope.textContent = [
-      L("仅在本根核验，未发送。未选择目标，费用未知。",
-        "Verified here only. Nothing sent. No destination selected; cost unknown."),
+      preview.target ? `${preview.target.name} · ${preview.target.root_id}\n${accessSummary(preview.target.account, preview)}`
+        : L("仅在本根核验，未联系远端，费用未知。", "Verified here only. No peer contacted; cost unknown."),
       L(`冻结计划：${preview.plan_bytes} 字节（不含传输开销）`,
         `Frozen plan: ${preview.plan_bytes} bytes before transport overhead`),
       L(`全部原始输入：${preview.input_bytes} 字节`, `All raw inputs: ${preview.input_bytes} bytes`), inputs,
@@ -4247,6 +4274,7 @@ const analysisPage = (() => {
     field("quick").disabled = !example || field("save").disabled || !value("csv");
     field("build").disabled = !revision || !value("csv");
     field("preview").disabled = field("run").disabled = !value("capsule");
+    field("review").disabled = !value("capsule") || !value("target");
     field("lookup").disabled = !value("capsule") || !value("run-id");
     field("revision").textContent = revision || "—";
     field("graph").textContent = graph ? pretty(graph) : "";
@@ -4270,7 +4298,8 @@ const analysisPage = (() => {
     capsules = [];
     busy = false;
     for (const el of field("controls").querySelectorAll("input,textarea")) el.value = "";
-    for (const name of ["saved", "capsules", "runs"]) field(name).replaceChildren();
+    field("target").disabled = true;
+    for (const name of ["saved", "capsules", "runs", "target"]) field(name).replaceChildren();
     clearResult();
     update();
   }
@@ -4387,12 +4416,16 @@ const analysisPage = (() => {
     if (busy || !state.token) return;
     const epoch = state.sessionEpoch;
     busy = true;
-    if (action === "preview") preview = null;
+    if (["preview", "review", "load"].includes(action)) preview = null;
     notice = ["处理中…", "Working…"];
     update();
     const capsule = value("capsule"), run = value("run-id");
     let refreshing = false;
     try {
+      if (action === "load") {
+        await loadRootTargets();
+        if (epoch !== state.sessionEpoch) return;
+      }
       if (action === "load" && !example) {
         const data = await request("discover");
         if (epoch !== state.sessionEpoch) return;
@@ -4419,10 +4452,24 @@ const analysisPage = (() => {
         if (data.revision !== revision || !data.capsule_id) throw new Error("Invalid capsule revision");
         selectCapsule(data.capsule_id);
         notice = ["已打包，尚未运行。", "Capsule built. No run started."];
-      } else if (action === "preview") {
-        const data = await request("preview", {capsule});
+      } else if (action === "preview" || action === "review") {
+        const args = {capsule};
+        const identity = field("target").selectedOptions[0]?.dataset.identity;
+        if (action === "review") {
+          if (!identity) throw new Error("Select a remote account");
+          [args.target, args.expected_root_id, args.expected_account] = JSON.parse(identity);
+        }
+        const data = await request(action, args);
         if (epoch !== state.sessionEpoch || capsule !== value("capsule")) return;
-        if (data.capsule_id !== capsule || data.sent !== false || data.target !== null || data.cost !== null ||
+        if (action === "review" && identity !== field("target").selectedOptions[0]?.dataset.identity) {
+          notice = ["位置已变更，请重新选择。", "Location changed. Select again."];
+          return;
+        }
+        const matches = action === "preview" ? data.target === null :
+          data.target?.name === args.target && data.target.root_id === args.expected_root_id &&
+          data.target.account === args.expected_account && data.signed_in === true &&
+          typeof data.compute_granted === "boolean" && data.analysis_submission === false && data.quota === null;
+        if (!matches || data.capsule_id !== capsule || data.sent !== false || data.cost !== null ||
             !Array.isArray(data.inputs) || !Array.isArray(data.operators)) {
           throw new Error(L("预览与所选计划不匹配。", "Preview does not match the selected plan."));
         }
@@ -4458,6 +4505,11 @@ const analysisPage = (() => {
         notice = [`${notice?.[0] || ""} 历史记录刷新失败。`, `${notice?.[1] || ""} History refresh failed.`];
         return;
       }
+      if (action === "review" && error.code?.startsWith("remote_")) {
+        notice = error.code === "remote_target_changed" ? ["位置或账户已变更，请刷新后重新选择。", "Location or account changed. Refresh and select again."]
+          : ["无法核实授权，请到计算位置检查登录及连接。", "Access not verified. Check sign-in and connection at Compute locations."];
+        return;
+      }
       if (action === "run" && error.detail?.capsule_id === capsule && error.detail.run_id) {
         field("run-id").value = error.detail.run_id;
       }
@@ -4474,8 +4526,9 @@ const analysisPage = (() => {
     reset();
     field("example").onclick = useExample;
     field("saved").onchange = update;
+    field("target").onchange = () => { preview = notice = null; update(); };
     for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
-      quick: "group", build: "build", preview: "preview", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
+      quick: "group", build: "build", preview: "preview", review: "review", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
     for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
       field(name).oninput = () => {
         notice = null;
@@ -4489,7 +4542,7 @@ const analysisPage = (() => {
       };
     }
   }
-  return {bind, reset, renderStatus, load: () => perform("load")};
+  return {bind, reset, renderStatus, refreshTargets, load: () => perform("load")};
 })();
 
 function route() {

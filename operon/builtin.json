@@ -149,6 +149,49 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.review",
+      "kind": "query",
+      "description": "Only for a user-selected remote destination: verify the frozen plan locally, then contact the pinned peer to check sign-in and compute access. Requires both analysis.review and remote.check scopes. No plan, inputs or plan identifiers sent to the peer. Submission unavailable; unknown quota and price are not zero. Never substitute a local run. Use analysis.preview for offline review.",
+      "args": [
+        {
+          "name": "capsule",
+          "flag": "--capsule",
+          "type": "string",
+          "required": true,
+          "description": "Exact capsule_id from analysis.build or analysis.list."
+        },
+        {
+          "name": "target",
+          "flag": "--target",
+          "type": "string",
+          "required": true,
+          "description": "Saved remote name selected from root.targets, not a URL."
+        },
+        {
+          "name": "expected_root_id",
+          "flag": "--expected-root-id",
+          "type": "string",
+          "required": true,
+          "description": "Exact root_id of the selected remote in root.targets."
+        },
+        {
+          "name": "expected_account",
+          "flag": "--expected-account",
+          "type": "string",
+          "required": true,
+          "description": "Exact remote account from that same root.targets entry."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.run",
       "kind": "invoke",
       "description": "Run one frozen analysis locally. Each call appends a new run; use result to retrieve an existing one. Returns steps, outputs, digests and run_id.",

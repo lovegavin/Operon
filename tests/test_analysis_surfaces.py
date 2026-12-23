@@ -4,6 +4,8 @@ import asyncio
 import io
 import json
 import re
+import shlex
+import sys
 from contextlib import redirect_stderr, redirect_stdout
 from xml.etree import ElementTree
 
@@ -30,7 +32,7 @@ class Analyst:
     def cli(self, verb, *, error=None, **args):
         argv = ["--root", str(self.root), "--json", "--token", self.token, "analysis", verb]
         for key, value in args.items():
-            argv.extend(["--" + key, value])
+            argv.extend(["--" + key.replace("_", "-"), value])
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             code = entry.main(argv)
@@ -183,3 +185,75 @@ def test_group_uses_only_explicit_inputs_and_keeps_real_failures(analysts):
     args = dict(csv="--group,--value\nA,-4\nA,8", group="--group", value="--value")
     for surface in (alice.http, alice.mcp):
         assert surface("group", **args)["result"]["groups"] == [{"group": "A", "count": 2, "sum": 4, "mean": 2}]
+
+
+def test_review_checks_only_the_selected_peer_after_local_verification(analysts, tmp_path, monkeypatch):
+    from operon.root_remote import RemoteAdapter
+    from operon.root_state import root_fingerprint
+
+    alice, bob = analysts
+    peer = tmp_path / "peer root"
+    remote = Accounts(peer / "data", peer / "secrets")
+    remote.create("chief", "owner", password="Chief-Test-12345")
+    remote.create("worker", "agent", password="Worker-Test-12345")
+    command = shlex.join([sys.executable, "-B", "-m", "operon.root_cli", "--root", str(peer), "__remote-exec"])
+    RemoteAdapter(tmp_path, tmp_path / "data", actor="owner").add("lab", "loopback", exec=command)
+    adapter = RemoteAdapter(tmp_path, tmp_path / "data", actor="alice")
+    adapter.login("lab", "Worker-Test-12345", username="worker")
+    profile = adapter.profile_path("lab")
+    before = profile.read_bytes()
+    root_id = root_fingerprint(peer)
+    example = alice.cli("discover")["example"]
+    revision = alice.http("save", graph=json.dumps(example["graph"]))["revision"]
+    raw = "group,value\nlocal-only,5\n"
+    capsule = alice.mcp("build", revision=revision, inputs=json.dumps({"csv": raw}))["capsule_id"]
+    args = dict(capsule=capsule, target="lab", expected_root_id=root_id, expected_account="worker")
+    calls = []
+    execute = RemoteAdapter.execute
+
+    def capture(self, profile, method, params=None, **kwargs):
+        calls.append((method, params))
+        return execute(self, profile, method, params, **kwargs)
+
+    monkeypatch.setattr(RemoteAdapter, "execute", capture)
+    preview = alice.http("preview", capsule=capsule)
+    accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
+    for scope in ("analysis.*", "remote.check", "analysis.review", "remote.check,analysis.preview"):
+        key = accounts.issue_mcp_key("alice", scope=scope)["key"]
+        assert "analysis__review" not in {t.name for t in mcp_server.tool_definitions(account=accounts.verify_mcp_key(key))}
+        denied = mcp_server.dispatch_tool(tmp_path, key, "analysis.review", args)
+        assert denied["error"]["code"] == "scope_denied"
+    for read in (bob.cli, bob.http, bob.mcp):
+        read("review", **args, error="not_found")
+    for read in (alice.cli, alice.http, alice.mcp):
+        for field in ("expected_root_id", "expected_account"):
+            read("review", **{**args, field: "changed"}, error="remote_target_changed")
+    assert not calls
+    for granted, read in ((False, alice.cli), (True, alice.http), (False, alice.mcp)):
+        remote.set_compute_grant("worker", root_id, granted=granted, actor="chief")
+        reply = read("review", **args)
+        assert reply == {**preview, "target": {"name": "lab", "root_id": root_id, "account": "worker"},
+                         "signed_in": True, "compute_granted": granted, "analysis_submission": False, "quota": None}
+        assert reply["cost"] is None and not reply["sent"] and "local-only" not in str(reply)
+        assert [method for method, _ in calls] == ["root.info", "compute.access"]
+        assert all(not params for _, params in calls)
+        calls.clear()
+    remote.revoke_remote_session(adapter.get("lab")["session_token"])
+    for read in (alice.cli, alice.http, alice.mcp):
+        denied = read("review", **args, error="remote_session_revoked")
+        assert "rses1_" not in str(denied) and "local-only" not in str(denied)
+    calls.clear()
+    assert alice.cli("list")["capsules"][0]["runs"] == []
+    plan_path, = (tmp_path / "data" / "analysis").glob(f"*/capsules/{capsule}/plan.json")
+    plan = json.loads(plan_path.read_bytes())
+    plan["files"]["graph.json"] += "private-material"
+    # Storage encoding is checked before the frozen file digests.
+    canonical = json.dumps(plan, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    for text, code in ((json.dumps(plan), "integrity_error"), (canonical, "invalid_plan")):
+        plan_path.write_bytes(text.encode("utf-8"))
+        for read in (alice.cli, alice.http, alice.mcp):
+            denied = read("review", **args, error=code)
+            assert "private-material" not in str(denied) and "local-only" not in str(denied)
+        assert not calls
+    assert profile.read_bytes() == before
+    assert not (peer / "data" / "incoming").exists()

@@ -149,6 +149,12 @@
             <button id="analysis-run" type="button">Run locally</button>
             <button id="analysis-lookup" type="button" class="ghost">Look up result</button>
           </div>
+          <label>Remote access check<select id="analysis-target" data-no-i18n disabled></select></label>
+          <p class="small muted">Contacts the selected location to check access. No plan is sent or run.</p>
+          <div class="row">
+            <button id="analysis-review" type="button" class="ghost" disabled>Check plan and access</button>
+            <a class="text-link" href="#/remotes">Compute locations</a>
+          </div>
           <pre id="analysis-scope" role="status" data-no-i18n hidden></pre>
         </section>
       </fieldset>
@@ -519,8 +525,8 @@
       <h2>Compute locations</h2>
       <p id="remote-workspace" data-no-i18n></p>
       <p>Starting Operon on another machine after signing in over SSH means working locally there. It does not delegate a run.</p>
-      <p>SSH and HTTPS are two ways to delegate computation from here. Neither gives access to the other workspace. SSH access alone does not authorize delegation.</p>
-      <p class="muted">HTTPS delegation is not implemented. Saved sign-ins do not prove current connectivity.</p>
+      <p>A saved SSH connection does not switch workspaces or grant compute access. Check the remote Operon account before use.</p>
+      <p class="muted">CSV analysis runs only in this workspace. You can check remote access without sending your data. HTTPS connections are unavailable.</p>
       <div id="remote-management" hidden>
         <h3>Add a compute location</h3>
         <div class="row">

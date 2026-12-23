@@ -427,6 +427,9 @@ def _scope_allows(scope, command_id):
 
     import fnmatch
 
+    # Existing analysis.* keys must not gain network access via a combined query.
+    if command_id == "analysis.review" and not _scope_allows(scope, "remote.check"):
+        return False
     for part in str(scope or "*").split(","):
         pattern = part.strip()
         if pattern and (pattern == "*" or fnmatch.fnmatchcase(command_id, pattern)):

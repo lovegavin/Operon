@@ -499,6 +499,7 @@ COMMAND_TREE = """Operon root commands:
   analysis show --revision REVISION
   analysis build --revision REVISION --inputs JSON
   analysis preview --capsule ID
+  analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis run --capsule ID
   analysis result --capsule ID --run ID
   analysis export --capsule ID --run ID
@@ -630,7 +631,7 @@ def _build_parser():
     for verb, fields in _ANALYSIS_ARGS.items():
         action = actions.add_parser(verb)
         for field in fields:
-            action.add_argument("--" + field, required=True)
+            action.add_argument("--" + field.replace("_", "-"), required=True)
 
     account = subparsers.add_parser("account", help="manage local accounts")
     account_sub = account.add_subparsers(dest="account_command", metavar="<action>")
@@ -1107,6 +1108,7 @@ _ANALYSIS_ARGS = {
     "show": ("revision",),
     "build": ("revision", "inputs"),
     "preview": ("capsule",),
+    "review": ("capsule", "target", "expected_root_id", "expected_account"),
     "run": ("capsule",),
     "result": ("capsule", "run"),
     "export": ("capsule", "run"),
@@ -3853,7 +3855,19 @@ class RootApp:
         try:
             workspace = Workspace(self.data, account)
             fields = {field: getattr(args, field) for field in _ANALYSIS_ARGS[verb]}
-            payload = discover() if verb == "discover" else getattr(workspace, verb)(**fields)
+            if verb == "review":
+                # Verify ownership and frozen bytes locally before contacting the selected peer.
+                payload = workspace.preview(args.capsule)
+                access = self.remote_adapter.check(args.target, expected_root_id=args.expected_root_id,
+                                                   expected_account=args.expected_account)
+                payload.update(target={key: access[key] for key in ("name", "root_id", "account")},
+                               signed_in=access["signed_in"], compute_granted=access["compute_granted"],
+                               analysis_submission=access["analysis_submission"], quota=access["quota"],
+                               cost=access["cost"], sent=access["plan_sent"])
+            else:
+                payload = discover() if verb == "discover" else getattr(workspace, verb)(**fields)
+        except RemoteError as error:
+            raise _map_remote_error(error) from error
         except AnalysisError as error:
             raise CLIError(error.code, str(error), details=error.details) from error
         except OSError as error:

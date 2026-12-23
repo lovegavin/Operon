@@ -58,6 +58,9 @@ class FakeElement {
   querySelectorAll() { return []; }
   closest() { return null; }
   appendChild(child) { this.children.push(child); return child; }
+  replaceChildren(...children) { this.children = children; }
+  get selectedOptions() { return this.children.filter(child => child.selected); }
+  add(option) { this.appendChild(option); }
   insertAdjacentHTML() {}
   focus() {}
   blur() {}
@@ -106,6 +109,7 @@ const location = {
   reload() {},
 };
 const sandbox = {
+  Option: class extends FakeElement { constructor(text, value) { super("option"); this.textContent = text; this.value = value; } },
   console,
   setTimeout,
   clearTimeout,

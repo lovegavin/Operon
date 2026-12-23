@@ -38,7 +38,7 @@ def live_studio(tmp_path, monkeypatch, request):
     accounts.create('owner', 'owner', password='Owner-Test-12345')
     accounts.create('alice', 'agent', password='Alice-Test-12345')
     accounts.create('bob', 'agent', password='Bob-Test-12345')
-    if request.param == 'await checkPeer()':
+    if request.param in ('await checkPeer()', 'await reviewPeer()'):
         from operon.root_remote import RemoteAdapter
 
         peer = tmp_path / 'peer workspace'
@@ -70,7 +70,7 @@ def live_studio(tmp_path, monkeypatch, request):
     @app.post('/_observe')
     def observe(data: dict):
         observations.put(data)
-        if 'revision' in data or 'downloading' in data or 'granted' in data or 'probe' in data:
+        if {'revision', 'downloading', 'granted', 'probe', 'review'} & data.keys():
             resume.wait(60)
             resume.clear()
 
@@ -277,6 +277,50 @@ def test_check_access_across_studio_and_scoped_stdio(live_studio, tmp_path):
     assert not (peer / 'data' / 'incoming').exists()
 
 
+@pytest.mark.parametrize('live_studio', ['await reviewPeer()'], indirect=True, ids=['review'])
+def test_review_plan_across_studio_and_scoped_stdio(live_studio, tmp_path):
+    from operon.root_remote import RemoteAdapter
+    from operon.root_state import root_fingerprint
+
+    observations, resume, accounts, _ = live_studio
+    peer = tmp_path / 'peer workspace'
+    remote = Accounts(peer / 'data', peer / 'secrets')
+    peer_id = root_fingerprint(peer)
+    adapter = RemoteAdapter(tmp_path, tmp_path / 'data', actor='alice')
+    key = accounts.issue_mcp_key('alice', scope='analysis.review,remote.check')['key']
+    config = StdioServerParameters(
+        command=sys.executable, args=['-B', '-m', 'operon.entry', '--root', str(tmp_path), 'mcp', 'serve'],
+        env={'OPERON_MCP_TOKEN': key},
+    )
+
+    async def review():
+        async with stdio_client(config) as streams:
+            async with ClientSession(*streams) as session:
+                await session.initialize()
+                assert {t.name for t in (await session.list_tools()).tools} == {'analysis__review', 'remote__check'}
+                for granted in (False, True):
+                    seen = await asyncio.to_thread(observations.get, timeout=30)
+                    assert seen.get('review') is granted, seen
+                    args = dict(capsule=seen['capsule'], target='lab', expected_root_id=peer_id, expected_account='worker')
+                    reply = await session.call_tool('analysis__review', args)
+                    assert not reply.isError, reply
+                    data = json.loads(reply.content[0].text)
+                    assert data['compute_granted'] is granted and data['sent'] is False
+                    assert data['analysis_submission'] is False and data['quota'] is data['cost'] is None
+                    assert data['target'] == {'name': 'lab', 'account': 'worker', 'root_id': peer_id}
+                    assert all(s in seen['summary'] for s in (peer_id, data['revision'], str(data['plan_bytes'])))
+                    if not granted:
+                        remote.set_compute_grant('worker', peer_id, granted=True, actor='supervisor')
+                    else:
+                        remote.create('other', 'agent', password='Other-Test-12345')
+                        adapter.login('lab', 'Other-Test-12345', username='other')
+                    resume.set()
+
+    asyncio.run(asyncio.wait_for(review(), timeout=90))
+    assert observations.get(timeout=30) == {'changed': True}
+    assert not (peer / 'data' / 'incoming').exists()
+
+
 DRIVER = r"""<!doctype html><meta charset="utf-8"><iframe src="/"></iframe><script>
 const observe = data => fetch('/_observe', {method:'POST', headers:{'Content-Type':'application/json'},
                                          body:JSON.stringify(data)});
@@ -356,6 +400,31 @@ async function exercise() {
     }
     await probe('Sign-in no longer valid');
     await observe({expired:true});
+  }
+  async function reviewPeer() {
+    const lang = doc.querySelector('#lang');
+    lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
+    input('csv', 'group,value\nlocal-only,42\n');
+    await save(); await click('build');
+    const capsule = field('capsule').value, select = field('target');
+    check(capsule && !select.value && field('review').disabled, 'explicit selection');
+    select.value = 'lab'; select.dispatchEvent(new Event('change', {bubbles:true}));
+    for (const granted of [false, true]) {
+      await click('review');
+      const summary = field('scope').textContent;
+      check(!field('scope').hidden && !summary.includes('local-only') &&
+        ['Signed in as worker', 'submission unavailable', 'Quota and cost unknown', 'No plan sent',
+         granted ? 'Compute access granted' : 'No compute grant'].every(t => summary.includes(t)), 'review: ' + summary);
+      await observe({review:granted, capsule, summary});
+    }
+    await click('review');
+    check(field('scope').hidden && !field('scope').textContent && field('status').textContent.includes('account changed'), 'changed peer');
+    await click('refresh');
+    check(!select.value && select.textContent.includes('other') && field('review').disabled, 'require new selection');
+    check(!field('run-id').value && !options('runs').length && field('capsule').value === capsule, 'no local fallback');
+    await logout();
+    check(!options('target').length, 'clear peer identity');
+    await observe({changed:true});
   }
   async function grants() {
     check(doc.querySelector('#topbar-accounts').hidden, 'agent cannot grant');

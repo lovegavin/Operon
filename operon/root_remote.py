@@ -965,9 +965,21 @@ class RemoteAdapter:
         # Validate the stored pin before sending a password or a local capsule.
         self.probe(profile)
 
-    def check(self, name):
+    @staticmethod
+    def _confirm_destination(profile, expected_root_id, expected_account):
+        # Match the same actor-scoped snapshot that supplies the session, before any probe.
+        if not expected_root_id or not expected_account:
+            raise RemoteError("invalid_target_confirmation", "supply both expected root id and account",
+                              exit_code=EXIT_USAGE)
+        if (expected_root_id, expected_account) != (profile.get("root_id"), profile.get("account")):
+            raise RemoteError("remote_target_changed", "target changed; review root.targets again",
+                              exit_code=EXIT_STATE)
+
+    def check(self, name, *, expected_root_id=None, expected_account=None):
         """Check this actor's saved sign-in without submitting a plan or caching permission."""
         profile = self.get(name)
+        if expected_root_id is not None or expected_account is not None:
+            self._confirm_destination(profile, expected_root_id, expected_account)
         try:
             self._verify_destination(profile, for_run=True)
             reply = self.execute(profile, "compute.access")
@@ -995,13 +1007,7 @@ class RemoteAdapter:
 
         profile = self.get(name)
         if method == "run.start":
-            # Compare against the same actor-scoped snapshot that supplies the session.
             if expected_root_id is not None or expected_account is not None:
-                if not expected_root_id or not expected_account:
-                    raise RemoteError("invalid_target_confirmation", "supply both expected root id and account",
-                                      exit_code=EXIT_USAGE)
-                if (expected_root_id, expected_account) != (profile.get("root_id"), profile.get("account")):
-                    raise RemoteError("remote_target_changed", "target changed; review root.targets before submitting",
-                                      exit_code=EXIT_STATE)
+                self._confirm_destination(profile, expected_root_id, expected_account)
             self._verify_destination(profile, for_run=True)
         return self.execute(profile, method, params, timeout=timeout)
