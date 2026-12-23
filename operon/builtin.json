@@ -6,7 +6,7 @@
     {
       "name": "analysis.discover",
       "kind": "query",
-      "description": "Search installed operators or inspect an exact implementation, ports, parameters and requirements. For custom graphs adapt the example to user inputs, save and build. Never substitute sample data for user data.",
+      "description": "Search installed operators or inspect an exact implementation, ports, parameters and requirements. table_library reports the whole installed CSV library even when filtering. If required operators are missing or invalid, ask the host administrator to install or repair them. Existing capsules can still run. Never substitute sample data for user data.",
       "args": [
         {
           "name": "query",
@@ -1623,7 +1623,7 @@
       "name": "library-installer.list",
       "owner": "library-installer",
       "kind": "query",
-      "description": "List installed libraries.",
+      "description": "List workspace libraries and the read-only status of the standalone CSV operator library.",
       "args": [
         {
           "name": "json",

@@ -3263,6 +3263,7 @@ class RootApp:
         return EXIT_OK
 
     def cmd_library_installer_list(self, args):
+        from .analysis import table_library
         from .libraries import LibraryError, list_libraries
 
         try:
@@ -3283,7 +3284,12 @@ class RootApp:
                 for item in rows
             ],
         )
-        self.emit({"action": "library_list", "libraries": rows}, table)
+        tables = table_library()
+        summary = "Standalone CSV library (read only): %s, %d verified operators" % (
+            tables["state"], len(tables["operators"])
+        )
+        self.emit({"action": "library_list", "libraries": rows, "table_library": tables},
+                  summary + "\nWorkspace libraries\n" + table)
         return EXIT_OK
 
     def _public_remote(self, profile):
@@ -3986,6 +3992,7 @@ class RootApp:
         return EXIT_OK
 
     def cmd_root_targets(self, args):
+        from .analysis import table_library
         from .root_inventory import inventory
 
         session = self.load_session()
@@ -4023,10 +4030,10 @@ class RootApp:
         if not account or not local["root_id"] or local.get("error"):
             local.update(ok=False, selectable=False, next_action=None,
                          state="sign_in_required" if not account else "unavailable")
-        elif not local.get("capsules"):
-            local["next_action"] = "graph.list" if local.get("libraries") else (
-                "capsule.import" if local["admin"] else None
-            )
+        else:
+            local["table_library"] = table_library()
+            if not local.get("capsules"):
+                local["next_action"] = "graph.list" if local.get("libraries") else "analysis.discover"
         rows = [local]
         try:
             profiles = self.remote_adapter.list()
@@ -4054,9 +4061,11 @@ class RootApp:
                 )
             else:
                 lines.append(
-                    "local: this workspace (%s); account: %s; %d libraries, %d capsules; next: %s"
+                    "local: this workspace (%s); account: %s; %d workspace libraries, %d capsules; "
+                    "CSV library: %s; next: %s"
                     % (row["state"], row["account"] or "-", len(row.get("libraries") or []),
-                       len(row.get("capsules") or []), row["next_action"] or "-")
+                       len(row.get("capsules") or []), row.get("table_library", {}).get("state", "-"),
+                       row["next_action"] or "-")
                 )
         self.emit(payload, "\n".join(lines))
         return EXIT_OK
