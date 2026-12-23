@@ -1,24 +1,6 @@
 """Remote root profiles and the transport that reaches them.
 
-A profile is how this root (the *client* root, A) remembers another root (the
-*server* root, B) that it may submit work to.  Profiles live one file per name
-at ``<data>/root/remotes/<name>.json``::
-
-    {
-      "name": "b",
-      "channel": "ssh",
-      "ssh_host": "b.example.test",
-      "ssh_user": "gavin",
-      "identity": "~/.ssh/id_ed25519",
-      "target": "127.0.0.1:8443",
-      "account": "admin",
-      "exec": "",
-      "root_id": "root:...",
-      "version": "1.0.0",
-      "created_at": "2026-12-12T00:00:00Z",
-      "created_by": "admin",
-      "last_connected": "2026-12-12T00:00:00Z"
-    }
+Profiles are stored in the local root and viewed in the current account.
 
 The transport is deliberately thin: every call sends one JSON request
 ``{"method": ..., "params": ...}`` on stdin to B's hidden
@@ -65,13 +47,6 @@ _SSH_PARAMS = {"root.info": set(), "auth.login": {"account", "password"}, "compu
 DEFAULT_TARGET = "127.0.0.1:8443"
 CONNECT_TIMEOUT = 15
 EXEC_TIMEOUT = 120
-# These methods persist tracked work on the target root. While their
-# transport call is running, the submitting root polls that task over
-# the same authenticated channel and mirrors its real steps locally.
-TRACKED_METHODS = frozenset({
-    "capsule.build", "run.start", "asset.deploy_plan",
-    "library.deploy_assets", "library.install", "slot.install",
-})
 REMOTE_EXEC_ARGV = ("bash", "-lc", "exec operon __remote-exec")
 
 
@@ -273,7 +248,7 @@ def public_profile(profile, *, can_connect):
                   for name, saved in (profile.get("accounts") or {}).items()},
         display_target=_display_target(profile), transport_supported=supported,
         identity_verified=verified, state=state, next_action=action,
-        logged_in=state == "saved", selectable=state == "saved" and row["channel"] == "loopback",
+        logged_in=state == "saved", selectable=False,
     )
     return row
 
@@ -652,17 +627,6 @@ class RemoteAdapter:
                               "No delegation or credentials sent.")
         raise RemoteError("remote_unsupported_channel", "This channel has no RPC transport. Profile not contacted.")
 
-    def require_run_transport(self, profile):
-        """Reject unsupported work transfers locally, before even probing the peer."""
-        profile = self.require_transport(profile)
-        if profile["channel"] != "loopback":
-            raise RemoteError(
-                "remote_method_forbidden",
-                "SSH supports workspace identity, sign-in and access checks only. No work sent.",
-                exit_code=EXIT_AUTH,
-            )
-        return profile
-
     def login(self, name, password, username=None):
         """Sign one peer account in and remember its session for later use."""
 
@@ -805,33 +769,13 @@ class RemoteAdapter:
             "profile %r was not contacted" % (channel, profile.get("name")),
         )
 
-    def _poll_remote_task(self, profile, command, token, correlation, timeout):
-        """Read one idempotent task snapshot from the target root."""
-        poll_params = {"_client_task_id": correlation}
-        if token:
-            poll_params["remote_session"] = token
-        request = json.dumps(
-            {"method": "task.progress", "params": poll_params},
-            ensure_ascii=False,
-            sort_keys=True,
-        ).encode("utf-8")
-        try:
-            completed = subprocess.run(
-                command, input=request, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, timeout=max(2, min(int(timeout), 15)),
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        try:
-            answer = json.loads((completed.stdout or b"").decode("utf-8", "replace"))
-        except (ValueError, AttributeError):
-            return None
-        if not isinstance(answer, dict) or answer.get("ok") is not True:
-            return None
-        result = answer.get("result")
-        if not isinstance(result, dict) or not isinstance(result.get("task"), dict):
-            return None
-        return result
+    @staticmethod
+    def _check_method(profile, method):
+        if method not in _SSH_PARAMS and not (
+            method == "task.progress" and profile["channel"] == "loopback"
+        ):
+            raise RemoteError("remote_method_forbidden", "Remote method is unavailable. No work sent.",
+                              details={"method": method}, exit_code=EXIT_AUTH)
 
     def execute(self, profile, method, params=None, *, timeout=None):
         """Call one method on the remote root and return its result object."""
@@ -842,89 +786,25 @@ class RemoteAdapter:
             raise RemoteError(
                 "invalid_method", "method must be a non-empty string", exit_code=EXIT_USAGE
             )
+        self._check_method(profile, method)
         params = dict(params or {})
-        if method not in _SSH_PARAMS:
-            self.require_run_transport(profile)
-        elif profile["channel"] == "ssh" and (
-            params.keys() != _SSH_PARAMS[method] or not all(isinstance(v, str) for v in params.values())
-        ):
-            raise RemoteError("invalid_request", "Unexpected SSH workspace parameters", exit_code=EXIT_USAGE)
-        token = str(profile.get("session_token") or "")
-        if token and method not in ("auth.login", "root.info"):
-            params.setdefault("remote_session", token)
-        from . import command_tasks
-
-        correlation = command_tasks.current_task_id()
-        if correlation and profile["channel"] == "loopback" and method not in ("root.info", "compute.access"):
-            params.setdefault("_client_task_id", correlation)
+        if method in _SSH_PARAMS:
+            if params.keys() != _SSH_PARAMS[method] or not all(isinstance(v, str) for v in params.values()):
+                raise RemoteError("invalid_request", "Unexpected workspace parameters", exit_code=EXIT_USAGE)
+        elif set(params) - {"kind", "_client_task_id"} or not all(isinstance(v, str) for v in params.values()):
+            raise RemoteError("invalid_request", "Unexpected history parameters", exit_code=EXIT_USAGE)
+        if method not in ("auth.login", "root.info") and profile.get("session_token"):
+            params["remote_session"] = profile["session_token"]
         request = json.dumps(
             {"method": method, "params": params},
             ensure_ascii=False,
             sort_keys=True,
         ).encode("utf-8")
         command = self._command(profile)
-        tracked = bool(correlation and method in TRACKED_METHODS)
         try:
-            if not tracked:
-                completed = subprocess.run(
-                    command,
-                    input=request,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    timeout=wait,
-                )
-            else:
-                process = subprocess.Popen(
-                    command,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
-                deadline = time.monotonic() + wait
-                try:
-                    assert process.stdin is not None
-                    process.stdin.write(request)
-                    process.stdin.flush()
-                    last_poll = 0.0
-                    while True:
-                        try:
-                            stdout_bytes, stderr_bytes = process.communicate(timeout=0.4)
-                            completed = subprocess.CompletedProcess(
-                                command, process.returncode, stdout_bytes, stderr_bytes
-                            )
-                            break
-                        except subprocess.TimeoutExpired:
-                            now = time.monotonic()
-                            if now >= deadline:
-                                raise subprocess.TimeoutExpired(command, wait)
-                            if now - last_poll >= 0.65:
-                                snapshot = self._poll_remote_task(
-                                    profile, command, token, str(correlation),
-                                    max(2, deadline - now),
-                                )
-                                if snapshot is not None:
-                                    try:
-                                        from . import operation_log
-                                        task_snapshot = snapshot.get("task") or {}
-                                        command_tasks.mirror_remote_steps(
-                                            self.data_root, str(correlation),
-                                            task_snapshot.get("steps") or [],
-                                        )
-                                        remote_log = snapshot.get("operation_log")
-                                        if isinstance(remote_log, dict):
-                                            operation_log.accept_extension(
-                                                self.data_root, remote_log, strict=True
-                                            )
-                                    except (OSError, ValueError):
-                                        # A mirroring failure must never cancel the
-                                        # real remote operation or replace its error.
-                                        pass
-                                last_poll = time.monotonic()
-                except BaseException:
-                    if process.poll() is None:
-                        process.kill()
-                        process.communicate()
-                    raise
+            completed = subprocess.run(
+                command, input=request, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=wait,
+            )
         except subprocess.TimeoutExpired as error:
             raise RemoteError(
                 "remote_unreachable",
@@ -1009,17 +889,15 @@ class RemoteAdapter:
             )
         return {"root_id": root_id, "version": str(info.get("version") or "")}
 
-    def _verify_destination(self, profile, *, require_login=False, for_run=False):
+    def _verify_destination(self, profile, *, require_login=False):
         self.require_transport(profile)
         row = public_profile(profile, can_connect=False)
         if not row["identity_verified"]:
             raise RemoteError("remote_unverified", "ask an administrator to verify this target", exit_code=EXIT_STATE)
-        if (require_login or for_run) and not row["logged_in"]:
+        if require_login and not row["logged_in"]:
             code = "remote_session_expired" if row["state"] == "expired" else "remote_login_required"
             raise RemoteError(code, "sign in to this target with remote.login", exit_code=EXIT_AUTH)
-        if for_run:
-            self.require_run_transport(profile)
-        # Validate the stored pin before sending a password or a local capsule.
+        # Validate the stored pin before sending credentials.
         self.probe(profile)
 
     @staticmethod
@@ -1062,9 +940,12 @@ class RemoteAdapter:
                       expected_root_id=None, expected_account=None):
         """``execute`` a stored profile by name."""
 
-        profile = self.get(name)
-        if method == "run.start":
-            if expected_root_id is not None or expected_account is not None:
-                self._confirm_destination(profile, expected_root_id, expected_account)
-            self._verify_destination(profile, for_run=True)
+        profile = self.require_transport(self.get(name))
+        if not isinstance(method, str) or not method.strip():
+            raise RemoteError("invalid_method", "method must be a non-empty string", exit_code=EXIT_USAGE)
+        self._check_method(profile, method)
+        if expected_root_id is not None or expected_account is not None:
+            self._confirm_destination(profile, expected_root_id, expected_account)
+        if method == "task.progress":
+            self._verify_destination(profile, require_login=True)
         return self.execute(profile, method, params, timeout=timeout)

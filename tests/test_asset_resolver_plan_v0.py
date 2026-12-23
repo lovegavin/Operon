@@ -13,10 +13,9 @@ from fastapi.testclient import TestClient
 from operon.accounts import Accounts
 from operon.assets import resolver
 from operon.assets.errors import AssetError
+from operon.assets.plan import load_any_plan
 from operon.libraries import deploy_assets
 from operon.root_cli import CLIError, RootApp
-from operon import run_service
-from operon.run_service import RunError
 from src.web.v0 import create_app
 
 
@@ -102,7 +101,7 @@ def _assert_saved_edit(tmp_path, plan, checked, second, old_path, new_path):
     assert [path.name for path in (tmp_path / "data" / "plans").glob("*.json")] == [new_path.name]
 
 
-def test_local_personal_resolver_plan_edit_list_run_and_deploy(tmp_path):
+def test_local_personal_resolver_plan_edit_list_read_and_deploy(tmp_path):
     _accounts(tmp_path)
     client = TestClient(create_app(tmp_path))
     alice = _headers(client, "alice", "alice-pass-1")
@@ -134,7 +133,7 @@ def test_local_personal_resolver_plan_edit_list_run_and_deploy(tmp_path):
     assert client.get("/api/asset-plans", headers=bob).json()["plans"] == []
 
     data = tmp_path / "data"
-    loaded = run_service._load_plan(data, checked["plan_id"])
+    loaded = load_any_plan(new_path)
     assert loaded["plan_id"] == checked["plan_id"]
     assert loaded["content_sha256"] == checked["content_sha256"]
 
@@ -159,7 +158,7 @@ def test_remote_admin_save_preserves_resolver_identity_and_accepts_for_deploy(tm
     _assert_saved_edit(tmp_path, plan, checked, second, old_path, new_path)
     listed = app._remote_asset_plan_list({"remote_session": owner_token})["plans"]
     assert [row["plan_id"] for row in listed] == [checked["plan_id"]]
-    assert run_service._load_plan(tmp_path / "data", checked["plan_id"])["plan_id"] == checked["plan_id"]
+    assert load_any_plan(new_path) == checked
 
     with pytest.raises(CLIError) as denied:
         app._remote_asset_deploy_plan({"remote_session": alice_token, "plan": checked})
@@ -240,11 +239,11 @@ def test_resolver_admin_edit_other_stable_identity_and_tamper_rejection(tmp_path
         resolver.validate_resolved(forged_digest)
     assert forged_error.value.code == "asset_plan_id_mismatch"
 
-    # Reading a resolver plan for execution uses the strict validator too.
+    # The shared plan reader also rejects a digest mismatch on disk.
     old_path.chmod(0o600)
     on_disk = json.loads(old_path.read_text(encoding="utf-8"))
     on_disk["entries"][0]["size"] += 1
     old_path.write_text(json.dumps(on_disk), encoding="utf-8")
-    with pytest.raises(RunError) as load_error:
-        run_service._load_plan(tmp_path / "data", checked["plan_id"])
+    with pytest.raises(AssetError) as load_error:
+        load_any_plan(old_path)
     assert load_error.value.code == "asset_plan_id_mismatch"

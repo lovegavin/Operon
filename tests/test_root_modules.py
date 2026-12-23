@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 from operon import root_modules
-from operon.capsules import build as capsule_build
 
 
 REQUIRED = (
@@ -22,23 +21,6 @@ REQUIRED = (
 
 def context(root):
     return {"root": str(root), "data": str(root / "data"), "account": "admin"}
-
-
-def _declaration():
-    return {
-        "title": "stub operator",
-        "entry": "demo.operators",
-        "params_schema": {"type": "object", "properties": {}},
-        "outputs": [{"name": "rows", "media_type": "application/json"}],
-        "artifacts": [],
-        "runtime": {"slot": {"name": "python", "protocol": 1}},
-    }
-
-
-def operator_resolver(name, version, operator):
-    if (name, version, operator) == ("demo", "1.0.0", "demo.load"):
-        return _declaration()
-    return None
 
 
 def graph_document(graph_id="g1", **overrides):
@@ -176,52 +158,23 @@ def test_asset_status_counts_plans_and_assets(tmp_path):
     assert result["assets"] == 1
 
 
-def test_run_with_execute_true_reports_a_missing_capsule(tmp_path):
-    result = root_modules.handle(
-        {"module": "run", "kind": "run", "capsule_id": "sbx1_" + "a" * 64, "execute": True},
-        context(tmp_path),
-    )
-    assert result["status"] == "failed"
-    assert result["code"] == "capsule_not_found"
-    assert result["capsule_id"].startswith("sbx1_")
-
-
-def test_capsule_build_requires_a_stored_graph(tmp_path):
-    result = root_modules.handle(
-        {"module": "capsule", "kind": "build", "graph": "missing"},
-        context(tmp_path),
-    )
-    assert result["status"] == "failed"
-    assert result["code"] == "graph_not_found"
-
-
-def test_capsule_build_freezes_a_stored_graph(tmp_path, monkeypatch):
+def test_history_cannot_create_a_capsule_or_start_a_run(tmp_path):
     ctx = context(tmp_path)
     saved = root_modules.handle(graph_plan("g7"), ctx)
     assert saved["status"] == "succeeded"
-    monkeypatch.setattr(capsule_build, "installed_operator_resolver", lambda _data: operator_resolver)
-
-    build = root_modules.handle(
+    graph = Path(saved["path"])
+    before = graph.read_bytes()
+    for plan in (
+        {"module": "capsule", "kind": "build", "graph": "missing"},
         {"module": "capsule", "kind": "build", "graph": "g7"},
-        ctx,
-    )
-    assert build["status"] == "succeeded", build
-    assert str(build["capsule_id"]).startswith("cap1_")
-    assert build["step_count"] == 1
-    assert Path(build["path"]).exists()
-    assert (tmp_path / "data" / "capsules").is_dir()
-
-    missing = root_modules.handle(
-        {"module": "run", "kind": "run", "capsule_id": "cap1_" + "0" * 64}, ctx
-    )
-    assert missing["status"] == "failed"
-    assert missing["code"] == "capsule_not_found"
-
-    blocked = root_modules.handle(
-        {"module": "run", "kind": "run", "capsule_id": build["capsule_id"]}, ctx
-    )
-    assert blocked["status"] == "failed"
-    assert blocked["code"] == "slot_not_installed"
+        {"module": "run", "kind": "run", "capsule_id": "sbx1_" + "a" * 64, "execute": True},
+        {"module": "run", "kind": "run", "capsule_id": "cap1_" + "b" * 64, "execute": False},
+    ):
+        result = root_modules.handle(plan, ctx)
+        assert result["status"] == "failed" and result["code"] == "history_read_only"
+    assert graph.read_bytes() == before
+    for directory in ("capsules", "runs", "journal"):
+        assert not (tmp_path / "data" / directory).exists()
 
 
 def test_direct_install_uninstall_and_pack_leave_files_untouched(tmp_path):

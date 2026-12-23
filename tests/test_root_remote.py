@@ -227,7 +227,7 @@ def test_workspace_links_and_vpn_have_no_rpc_transport(tmp_path):
 
     denied = invoke(client, ["mailbox", "put", "--module", "graph", "--version", "1",
                              "--file", str(write_plan(tmp_path)), "--remote", "h"])
-    assert denied.code == 5 and "browser only" in denied.err
+    assert denied.code == root_cli.EXIT_AUTH and "remote_method_forbidden" in denied.err
 
     got = invoke(client, ["remote", "connect", "--name", "v"])
     assert got.code == 5
@@ -392,7 +392,7 @@ def test_remote_exec_protocol_root_info(tmp_path):
     assert missing["error"]["code"] == "remote_method_forbidden"
 
 
-def test_remote_transport_is_run_only(tmp_path):
+def test_remote_transport_rejects_unregistered_work(tmp_path):
     """The cross-root transport never exposes management or reads.
 
     Dispatch rejects these methods before authentication or any handler can
@@ -407,14 +407,14 @@ def test_remote_transport_is_run_only(tmp_path):
         "capsule.list", "capsule.document", "graph.list", "graph.show",
         "asset.plan.list", "asset.plan.save", "asset.plan.delete",
         "asset.deploy_plan", "library.deploy_assets", "file.list",
-        "mailbox.put", "receipt.get",
+        "mailbox.put", "receipt.get", "run.start", "analysis.run",
     ]
     for method in forbidden:
         completed = __remote_exec__(server, {"method": method, "params": {}})
         answer = json.loads(completed.stdout)
         assert answer["ok"] is False, method
         assert answer["error"]["code"] == "remote_method_forbidden", method
-        assert "only accepts capsule run requests" in answer["error"]["message"]
+        assert "No work accepted" in answer["error"]["message"]
 
 
 # -- mailbox put -------------------------------------------------------
@@ -438,7 +438,7 @@ def test_mailbox_put_remote_is_forbidden_without_inbox_side_effects(tmp_path):
     error = json.loads(put.err)["error"]
     assert error["code"] == "remote_method_forbidden"
     assert error["details"] == {"method": "mailbox.put"}
-    assert "only accepts capsule run requests" in error["message"]
+    assert "disabled" in error["message"]
     assert Mailbox(server / "data").list("graph", "1", "inbox") == []
     assert not list((server / "data" / "graphs" / "g1").glob("*"))
 
@@ -456,7 +456,7 @@ def test_remote_receipt_and_module_queries_are_denied_at_the_transport(tmp_path)
             adapter.execute_named("b", method, params)
         assert caught.value.code == "remote_method_forbidden", method
         assert caught.value.details == {"method": method}
-        assert "only accepts capsule run requests" in caught.value.message
+        assert "No work sent" in caught.value.message
 
 
 def test_remote_mailbox_put_is_denied_before_remote_session_validation(tmp_path):
@@ -648,7 +648,7 @@ def test_agent_can_sign_in_and_use_remote_without_admin_privileges(tmp_path):
     assert view["account"] == "poolanalyst81"
     assert set(view["accounts"]) == {"poolanalyst81"}
     assert "session_token" not in shown.out and "rses1_" not in shown.out
-    assert view["state"] == "saved" and view["selectable"]
+    assert view["state"] == "saved" and not view["selectable"]
     assert set(view["accounts"]["poolanalyst81"]) == {"account", "expires_at"}
 
     raw = json.loads(profile_path.read_text(encoding="utf-8"))
@@ -828,7 +828,7 @@ def test_root_targets_and_remote_asset_plans_use_the_web_actor(tmp_path):
         owner_row = next(
             row for row in owner_body["result"]["targets"] if row.get("name") == "lima80"
         )
-        assert owner_row["ok"] is True, owner_row
+        assert owner_row["ok"] is owner_row["selectable"] is False, owner_row
         assert owner_row["admin"] is False
         assert owner_row["account"] == "admin"
         assert owner_row["logged_in"] is True
@@ -977,8 +977,7 @@ def test_remote_cli_remove_capsule_is_removed_and_keeps_server_capsule(tmp_path)
     assert capsule_file.exists()
 
 
-def test_remote_command_catalog_is_run_only():
-    """The shipped catalog, not just argparse, exposes only the run-only surface."""
+def test_remote_catalog_excludes_retired_work():
     from operon.command_catalog import load_commands
 
     commands = load_commands()
@@ -990,7 +989,6 @@ def test_remote_command_catalog_is_run_only():
         "remote.list",
         "remote.login",
         "remote.remove",
-        "remote.run",
         "remote.show",
         "remote.use",
     }
@@ -1005,14 +1003,13 @@ def test_remote_command_catalog_is_run_only():
         "remote.uninstall-slot",
     ):
         assert retired not in remote
-    run = next(command for command in commands if command.id == "remote.run")
-    assert "asset_plan" not in {argument.name for argument in run.args}
-    assert "asset-plan" not in run.usage.lower()
+    assert "remote.run" not in remote
 
 
 @pytest.mark.parametrize(
     "verb",
     [
+        "run",
         "build-capsule",
         "deploy-assets",
         "deploy-plan",
@@ -1023,7 +1020,7 @@ def test_remote_command_catalog_is_run_only():
         "uninstall-slot",
     ],
 )
-def test_retired_remote_cli_verb_fails_with_run_only_guidance(tmp_path, verb):
+def test_retired_remote_cli_verb_fails_with_access_check_guidance(tmp_path, verb):
     result = invoke(tmp_path, ["--json", "remote", verb])
     assert result.code == root_cli.EXIT_USAGE, (result.out, result.err)
     error = json.loads(result.err)["error"]
@@ -1033,7 +1030,7 @@ def test_retired_remote_cli_verb_fails_with_run_only_guidance(tmp_path, verb):
         "allowed": sorted(root_cli._ALLOWED_REMOTE_COMMANDS),
     }
     assert "removed" in error["message"]
-    assert "remote.run" in error["message"]
+    assert "remote.check" in error["message"] and "No work was sent" in error["message"]
     assert "remote." + verb not in root_cli._ALLOWED_REMOTE_COMMANDS
 
 
@@ -1050,7 +1047,7 @@ def test_unknown_or_stale_sign_in_does_not_send_a_capsule(tmp_path, monkeypatch,
     assert not row["selectable"] and row["next_action"] == "remote.login"
     with pytest.raises(RemoteError) as exc:
         adapter.execute_named("b", "run.start", {"capsule_document": {"private": True}})
-    assert exc.value.code == "remote_session_expired"
+    assert exc.value.code == "remote_method_forbidden"
     profile["root_id"] = ""
     assert public_profile(profile, can_connect=False)["next_action"] is None
     assert public_profile(profile, can_connect=True)["next_action"] == "remote.connect"
@@ -1069,9 +1066,6 @@ def test_ssh_saved_sign_in_never_starts_a_job_or_transfers_work(tmp_path, monkey
     row = public_profile(profile, can_connect=False)
     assert row["logged_in"] and row["identity_verified"] and row["state"] == "saved"
     assert not row["selectable"] and row["next_action"] == "remote.check"
-    with pytest.raises(RemoteError) as denied:
-        adapter.require_run_transport("lab")
-    assert denied.value.code == "remote_method_forbidden"
     params = {"capsule_document": {"private": True}}
     with pytest.raises(RemoteError) as denied:
         adapter.execute_named("lab", "run.start", params, expected_root_id="pinned", expected_account="alice")
@@ -1107,12 +1101,14 @@ def test_changed_peer_gets_no_credentials_or_capsule(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(command, 0, b'{"ok":true,"result":{"root_id":"changed"}}', b'')
 
     monkeypatch.setattr(subprocess, "run", changed)
-    for attempt in (lambda: adapter.login("b", password), lambda: adapter.check("b"),
-                    lambda: adapter.execute_named("b", "run.start", {"capsule_document": {"raw": 1}})):
+    for attempt in (lambda: adapter.login("b", password), lambda: adapter.check("b")):
         with pytest.raises(RemoteError) as exc:
             attempt()
         assert exc.value.code == "root_identity_mismatch"
-    assert requests == [{"method": "root.info", "params": {}}] * 3
+    with pytest.raises(RemoteError) as exc:
+        adapter.execute_named("b", "run.start", {"capsule_document": {"raw": 1}})
+    assert exc.value.code == "remote_method_forbidden"
+    assert requests == [{"method": "root.info", "params": {}}] * 2
 
 
 def test_workspace_requires_an_explicit_https_origin_and_separate_sign_in(tmp_path):

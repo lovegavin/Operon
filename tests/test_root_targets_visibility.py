@@ -134,7 +134,7 @@ def test_analyst_root_targets_exposes_only_owned_local_capsules(tmp_path):
     assert payload["schema"] == "root-targets/1"
     local = next(row for row in payload["targets"] if row.get("local"))
     assert local["ok"] is True
-    assert local["next_action"] == "run.run"
+    assert local["next_action"] == "analysis.list"
     assert "slots" not in local and "slot_protocols" not in local["capsules"][0]
     assert local["account"] == "analyst80"
     assert local["role"] == "agent"
@@ -147,7 +147,6 @@ def test_analyst_root_targets_exposes_only_owned_local_capsules(tmp_path):
         "step_count",
         "created_at",
         "created_by",
-        "asset_unresolved",
         "runs_succeeded",
         "last_run_status",
     } <= set(row)
@@ -169,6 +168,8 @@ def test_analyst_root_targets_exposes_only_owned_local_capsules(tmp_path):
     assert set(_ids(admin)) == set(capsule_ids.values())
     anonymous = root_inventory.inventory(root / "data", account="", role="anonymous")
     assert _ids(anonymous) == []
+    assert not _ids(root_inventory.inventory(root / "data", account="", role="admin"))
+    assert not _ids(root_inventory.inventory(root / "data", account="analyst80", role="anonymous"))
 
 
 def test_remote_management_methods_are_denied_at_the_transport(tmp_path):
@@ -297,7 +298,8 @@ def test_inventory_legacy_and_mapped_capsule_ownership(tmp_path):
 
     assert _ids(root_inventory.inventory(data)) == []
     assert _ids(root_inventory.inventory(data, account="alice", role="agent")) == []
-    bob = root_inventory.inventory(data, account="bob", role="agent")
+    assert not _ids(root_inventory.inventory(data, account="bob", role="agent"))
+    bob = root_inventory.inventory(data, account="bob", role="agent", root_id="root-7")
     assert _ids(bob) == [explicit["capsule_id"]]
     assert bob["capsules"][0]["created_by"] == "bob"
     assert _ids(root_inventory.inventory(data, account="bob", role="agent", root_id="root-8")) == []
@@ -339,7 +341,7 @@ def test_remote_capsule_remove_is_forbidden_at_the_transport(tmp_path):
         assert capsule_build.load_capsule(data, capsule_ids["owner"])["capsule_id"] == capsule_ids["owner"]
         assert capsule_build.index_path(data).read_bytes() == index_bytes
 
-    # Root-local management still has the full owner/admin capability.
+    # The fixture helper remains independent of the remote command surface.
     local_removed = capsule_build.remove_capsule(data, capsule_ids["owner"])
     assert local_removed["deleted"] is True
     assert local_removed["verified_gone"] is True
@@ -367,51 +369,53 @@ def test_remove_capsule_helper_updates_index_and_rejects_missing(tmp_path):
     assert caught.value.code == "capsule_invalid"
 
 
-def test_cannot_delegate_another_accounts_capsule(tmp_path, monkeypatch):
+def test_historical_delegation_commands_never_contact_a_peer(tmp_path, monkeypatch):
     root, _, ids = _seed(tmp_path)
     _login(root, "analyst80", "analyst-pass-1")
-
-    def refuse(*args, **kwargs):
-        raise AssertionError("not even a probe may be sent")
-
-    monkeypatch.setattr(root_cli.RemoteAdapter, "execute_named", refuse)
-    code, out, err = _invoke(root, ["--json", "remote", "run", "peer", "--capsule", ids["owner"]])
-    assert code == root_cli.EXIT_AUTH, (out, err)
-    assert json.loads(err)["error"]["code"] == "permission_denied"
-
-
-def test_workspace_link_cannot_receive_a_capsule(tmp_path, monkeypatch):
-    root, _, ids = _seed(tmp_path)
     root_cli.RemoteAdapter(root, root / "data").add("lab", "https", target="https://lab.example")
-    _login(root, "analyst80", "analyst-pass-1")
 
     def refuse(*args, **kwargs):
-        raise AssertionError("a workspace link must never be probed or receive a capsule")
+        raise AssertionError("historical commands must not contact or resolve a peer")
 
-    monkeypatch.setattr(root_cli.RemoteAdapter, "execute", refuse)
-    for owner, expected in (("owner", "permission_denied"), ("analyst80", "remote_unsupported_channel")):
-        code, out, err = _invoke(root, ["--json", "remote", "run", "lab", "--capsule", ids[owner]])
-        assert code != 0, (out, err)
-        assert json.loads(err)["error"]["code"] == expected
+    for method in ("get", "execute", "execute_named"):
+        monkeypatch.setattr(root_cli.RemoteAdapter, method, refuse)
+    before = {p: p.read_bytes() for p in (root / "data" / "capsules").glob("*.json")}
+    for name in ("peer", "lab"):
+        for owner in ("owner", "analyst80"):
+            for flags in ([], ["--expected-root-id", "pinned"],
+                          ["--expected-root-id", "pinned", "--expected-account", "reviewed"]):
+                args = ["--json", "remote", "run", name, "--capsule", ids[owner], *flags]
+                code, out, err = _invoke(root, args)
+                assert code == root_cli.EXIT_USAGE, (out, err)
+                assert json.loads(err)["error"]["code"] == "remote_management_removed"
+    assert {p: p.read_bytes() for p in (root / "data" / "capsules").glob("*.json")} == before
+    assert not (root / "data" / "runs").exists()
 
 
-def test_queued_delegation_rechecks_reviewed_actor_before_contact(tmp_path, monkeypatch):
+def test_inventory_run_summary_uses_the_viewers_identity(tmp_path, monkeypatch):
+    from operon.assets import resolver as assets
+
     root, _, ids = _seed(tmp_path)
-    _login(root, "analyst80", "analyst-pass-1")
-    monkeypatch.setattr(root_cli.RemoteAdapter, "get", lambda self, name: {
-        "name": name, "root_id": "pinned", "account": "reviewed",
-    })
+    data = root / "data"
 
     def refuse(*args, **kwargs):
-        raise AssertionError("changed delegation must not contact peer")
+        raise AssertionError("history must not re-resolve assets")
 
-    monkeypatch.setattr(root_cli.RemoteAdapter, "execute", refuse)
-    for target, account in [("pinned", "changed"), ("other", "reviewed"), ("pinned", None)]:
-        args = ["--json", "remote", "run", "peer", "--capsule", ids["analyst80"],
-                "--expected-root-id", target]
-        if account:
-            args.extend(["--expected-account", account])
-        code, out, err = _invoke(root, args)
-        assert code != 0, (out, err)
-        expected = "remote_target_changed" if account else "invalid_target_confirmation"
-        assert json.loads(err)["error"]["code"] == expected
+    monkeypatch.setattr(assets, "resolve", refuse)
+    for index, (actor, status) in enumerate([
+        ("analyst80", "succeeded"), ("lima80", "succeeded"),
+        ({"root_id": "other", "account": "analyst80"}, "failed"),
+    ]):
+        run_id = "run1_" + str(index) * 32
+        path = data / "runs" / run_id / "run.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({
+            "run_id": run_id, "capsule_id": ids["analyst80"], "status": status,
+            "created_at": f"2026-01-01T00:00:0{index}Z", "actor": actor,
+        }), encoding="utf-8")
+    mine, = root_inventory.inventory(data, account="analyst80", role="agent", root_id="local")["capsules"]
+    assert mine["runs_succeeded"] == 1 and mine["last_run_status"] == "succeeded"
+    assert "asset_unresolved" not in mine
+    rows = root_inventory.inventory(data, account="ada", role="admin")["capsules"]
+    all_runs = next(row for row in rows if row["capsule_id"] == ids["analyst80"])
+    assert all_runs["runs_succeeded"] == 2 and all_runs["last_run_status"] == "failed"

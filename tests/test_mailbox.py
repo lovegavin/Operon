@@ -45,7 +45,7 @@ def submit(mailbox, plan_id=None, **overrides):
     options = {
         "module": MODULE,
         "version": VERSION,
-        "plan_type": "run",
+        "plan_type": "instruction",
         "payload": {"goal": "smoke"},
         "actor": ACCOUNT,
         "channel": "cli",
@@ -81,9 +81,9 @@ def test_submit_builds_envelope_and_lists_inbox(tmp_path):
     }
 
     envelope = mailbox.submit(
-        "run",
+        "instruction",
         "1.2.3",
-        "run",
+        "instruction",
         payload,
         actor={"account": "alice", "role": "operator"},
         channel="http",
@@ -105,8 +105,8 @@ def test_submit_builds_envelope_and_lists_inbox(tmp_path):
     assert envelope["envelope_version"] == "envelope/1"
     assert len(envelope["plan_id"]) == 32
     assert int(envelope["plan_id"], 16) >= 0
-    assert envelope["plan_type"] == "run"
-    assert envelope["module"] == "run"
+    assert envelope["plan_type"] == "instruction"
+    assert envelope["module"] == "instruction"
     assert envelope["module_version"] == "1.2.3"
     assert envelope["actor"] == {"account": "alice", "role": "operator"}
     assert envelope["submitted_at"] == "2026-12-12T03:04:05.123456Z"
@@ -118,12 +118,12 @@ def test_submit_builds_envelope_and_lists_inbox(tmp_path):
     ).encode("utf-8")
     assert envelope["payload_sha256"] == hashlib.sha256(canonical).hexdigest()
 
-    assert mailbox.pending_modules() == [("run", "1.2.3")]
-    listed = mailbox.list("run", "1.2.3")
+    assert mailbox.pending_modules() == [("instruction", "1.2.3")]
+    listed = mailbox.list("instruction", "1.2.3")
     assert listed == [envelope]
-    assert mailbox.list("run", "1.2.3", "running") == []
-    assert mailbox.list("run", "1.2.3", "done") == []
-    assert len(list((tmp_path / "data" / "mailbox" / "run" / "1.2.3" / "inbox").iterdir())) == 1
+    assert mailbox.list("instruction", "1.2.3", "running") == []
+    assert mailbox.list("instruction", "1.2.3", "done") == []
+    assert len(list((tmp_path / "data" / "mailbox" / "instruction" / "1.2.3" / "inbox").iterdir())) == 1
 
 
 def test_claim_returns_oldest_and_skips_running_and_done(tmp_path):
@@ -211,7 +211,7 @@ def test_submit_rejects_path_traversal(tmp_path, field, value, code):
     options = {
         "module": MODULE,
         "version": VERSION,
-        "plan_type": "run",
+        "plan_type": "instruction",
         "payload": {},
         "actor": ACCOUNT,
     }
@@ -246,7 +246,7 @@ def test_finish_writes_receipt_and_is_idempotent(tmp_path):
     envelope = submit(
         mailbox,
         plan_id="plan-ok",
-        plan_type="run",
+        plan_type="instruction",
         payload={"job": "ok"},
         channel="http",
         remote="office-01",
@@ -284,7 +284,7 @@ def test_finish_writes_receipt_and_is_idempotent(tmp_path):
     assert receipt["seq"] == 1
     assert receipt["prev_sha256"] == "0" * 64
     assert len(receipt["sha256"]) == 64
-    assert receipt["kind"] == "run"
+    assert receipt["kind"] == "instruction"
     assert receipt["status"] == "ok"
     assert receipt["actor"] == ACCOUNT
     assert receipt["origin"] == {"channel": "http", "remote": "office-01"}
@@ -330,8 +330,8 @@ def test_finish_writes_receipt_and_is_idempotent(tmp_path):
 def test_receipts_list_read_and_index(tmp_path):
     mailbox = make_mailbox(tmp_path, clock=StepClock())
 
-    submit(mailbox, plan_id="plan-run", plan_type="run")
-    run_receipt = mailbox.finish(
+    submit(mailbox, plan_id="plan-instruction", plan_type="instruction")
+    instruction_receipt = mailbox.finish(
         MODULE, VERSION, mailbox.claim(MODULE, VERSION), detail="ok"
     )
 
@@ -345,8 +345,8 @@ def test_receipts_list_read_and_index(tmp_path):
     )
 
     receipts = mailbox.receipts()
-    assert [item["id"] for item in receipts] == [run_receipt["id"], graph_receipt["id"]]
-    assert [item["plan_id"] for item in mailbox.receipts("run")] == ["plan-run"]
+    assert [item["id"] for item in receipts] == [instruction_receipt["id"], graph_receipt["id"]]
+    assert [item["plan_id"] for item in mailbox.receipts("instruction")] == ["plan-instruction"]
     assert [item["plan_id"] for item in mailbox.receipts("graph")] == ["plan-graph"]
     assert mailbox.receipt(graph_receipt["id"]) == graph_receipt
     assert mailbox.receipt("0" * 32) is None
@@ -354,10 +354,10 @@ def test_receipts_list_read_and_index(tmp_path):
     index_path = tmp_path / "data" / "receipts" / "index.json"
     index = json.loads(index_path.read_text(encoding="utf-8"))
     assert [item["receipt_id"] for item in index] == [
-        run_receipt["receipt_id"],
+        instruction_receipt["receipt_id"],
         graph_receipt["receipt_id"],
     ]
-    assert (tmp_path / "data" / "receipts" / "run" / f"{run_receipt['id']}.json").is_file()
+    assert (tmp_path / "data" / "receipts" / "instruction" / f"{instruction_receipt['id']}.json").is_file()
 
     with pytest.raises(MailboxError) as info:
         mailbox.receipt("../escape")
@@ -480,7 +480,7 @@ def test_posix_directory_and_file_modes(tmp_path):
         state_dir(tmp_path, "running"),
         state_dir(tmp_path, "done"),
         data / "receipts",
-        data / "receipts" / "run",
+        data / "receipts" / "instruction",
         console.parent,
     ]
     for directory in directories:
@@ -488,7 +488,7 @@ def test_posix_directory_and_file_modes(tmp_path):
 
     files = [
         entry_for(state_dir(tmp_path, "done"), "plan-modes"),
-        data / "receipts" / "run" / f"{receipt['id']}.json",
+        data / "receipts" / "instruction" / f"{receipt['id']}.json",
         data / "receipts" / "index.json",
         console,
     ]

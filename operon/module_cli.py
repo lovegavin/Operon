@@ -37,7 +37,7 @@ import sys
 from pathlib import Path
 from typing import Mapping
 
-from .authorization import retired_slot_request
+from .authorization import HISTORY_MODULES, retired_history_request, retired_slot_request
 from .mailbox import Mailbox, MailboxError
 
 MANIFEST_SCHEMA = "operon.module/1"
@@ -87,6 +87,8 @@ def _iter_manifest_files(base):
     if not base.is_dir():
         return
     for module_dir in sorted(base.iterdir()):
+        if module_dir.name.lower() in HISTORY_MODULES and base != builtin_manifest_root():
+            continue
         if retired_slot_request(module_dir.name):
             continue
         if not module_dir.is_dir() or not _NAME_PATTERN.fullmatch(module_dir.name):
@@ -150,6 +152,10 @@ def validate_manifest(document, *, module=None, version=None, source="<manifest>
     names = set()
     for index, raw in enumerate(raw_commands):
         command = _validate_command(raw, "%s: commands[%d]" % (source, index))
+        _require(
+            not retired_history_request(identifier, command["kind"], {"command": command["name"]}),
+            "%s: historical capsules and runs are read-only" % source,
+        )
         _require(
             command["name"] not in names,
             "%s: duplicate command %r" % (source, command["name"]),

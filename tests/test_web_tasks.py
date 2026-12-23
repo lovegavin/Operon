@@ -28,6 +28,12 @@ def _headers(client, username, password):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
+def _build(revision="a" * 64):
+    return {"command": "analysis.build", "args": {
+        "revision": revision, "inputs": json.dumps({"csv": "group,value\nA,3\n"}),
+    }}
+
+
 def _wait(client, headers, task_id, timeout=5.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -74,7 +80,7 @@ def test_task_submit_returns_immediately_and_keeps_result(tmp_path, monkeypatch)
     response = client.post(
         "/api/tasks",
         headers=owner,
-        json={"command": "capsule.build", "args": {"graph": "g1"}},
+        json=_build(),
     )
     assert response.status_code == 200, response.text
     task = response.json()["task"]
@@ -84,8 +90,8 @@ def test_task_submit_returns_immediately_and_keeps_result(tmp_path, monkeypatch)
     assert task["account"] == "owner"
     assert entered.wait(5)
     assert seen and seen[0]["root"] == tmp_path
-    assert seen[0]["command"] == "capsule.build"
-    assert seen[0]["args"] == {"graph": "g1"}
+    assert seen[0]["command"] == "analysis.build"
+    assert seen[0]["args"] == _build()["args"]
     assert seen[0]["ticket"] is None
 
     listed = client.get("/api/tasks", headers=owner).json()["tasks"]
@@ -123,8 +129,7 @@ def test_command_progress_is_bound_to_the_task_worker(tmp_path, monkeypatch):
         return {"ok": True, "exit_code": 0, "result": {}, "console": {}}
 
     monkeypatch.setattr(bridge, "execute", execute)
-    task = first.post("/api/tasks", headers=owner, json={
-        "command": "capsule.build", "args": {"graph": "g1"}}).raise_for_status().json()["task"]
+    task = first.post("/api/tasks", headers=owner, json=_build()).raise_for_status().json()["task"]
     try:
         assert entered.wait(10)
         other = {"phase": "build_phase", "key": "unrelated", "label": "Unrelated step"}
@@ -160,53 +165,30 @@ def test_task_submission_agent_capsule_build_is_checked_by_graph_ownership(tmp_p
     accepted = client.post(
         "/api/tasks",
         headers=viewer,
-        json={"command": "capsule.build", "args": {"graph": "g1"}},
+        json=_build(),
     )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["ok"] is True
     missing = _wait(client, viewer, accepted.json()["task"]["task_id"], timeout=10)
     assert missing["state"] == "failed"
-    assert missing["error"]["code"] == "graph_not_found"
+    assert missing["error"]["code"] == "not_found"
 
-    graph_file = tmp_path / "owner_graph.json"
-    graph_file.write_text(
-        json.dumps(
-            {
-                "graph_id": "owner_graph",
-                "name": "Owner graph",
-                "nodes": [
-                    {
-                        "id": "only",
-                        "operator": {
-                            "library": {"name": "demo", "version": "1.0.0"},
-                            "operator": "demo.only",
-                        },
-                        "params": {},
-                    }
-                ],
-                "edges": [],
-                "requirements": [],
-            }
-        ),
-        encoding="utf-8",
-    )
-    saved = client.post(
-        "/api/execute",
-        headers=owner,
-        json={"command": "graph.save", "args": {"file": str(graph_file)}},
-    )
-    assert saved.status_code == 200 and saved.json()["ok"] is True, saved.text
+    from operon.analysis import discover
 
-    foreign = client.post(
-        "/api/tasks",
-        headers=viewer,
-        json={"command": "capsule.build", "args": {"graph": "owner_graph"}},
-    )
-    assert foreign.status_code == 200, foreign.text
-    denied = _wait(client, viewer, foreign.json()["task"]["task_id"], timeout=10)
-    assert denied["state"] == "failed"
-    assert denied["error"]["code"] == "forbidden"
-    assert "another account" in denied["error"]["message"]
+    saved = client.post("/api/execute", headers=owner, json={
+        "command": "analysis.save", "args": {"graph": json.dumps(discover()["example"]["graph"])},
+    }).raise_for_status().json()["result"]
+    revision = saved["revision"]
+    foreign = client.post("/api/tasks", headers=viewer, json=_build(revision))
+    denied = _wait(client, viewer, foreign.raise_for_status().json()["task"]["task_id"], timeout=10)
+    assert denied["state"] == "failed" and denied["error"] == missing["error"]
+    assert not list((tmp_path / "data/analysis").glob("*/capsules/*/plan.json"))
+
+    own = client.post("/api/tasks", headers=owner, json=_build(revision))
+    built = _wait(client, owner, own.raise_for_status().json()["task"]["task_id"], timeout=10)
+    assert built["state"] == "succeeded", built
+    assert built["result"]["revision"] == revision
+    assert "group,value" not in json.dumps(built)
 
 
 class _FakeRemoteAdapter:
@@ -412,6 +394,7 @@ def test_agent_cannot_invoke_removed_remote_management_but_local_capsule_build_w
 
     monkeypatch.setattr(bridge, "execute", fake_execute)
     for command in (
+        "remote.run", "capsule.build", "capsule.remove", "run.run", "run.resume", "run.cancel",
         "remote.build-capsule",
         "remote.deploy-assets",
         "remote.deploy-plan",
@@ -431,10 +414,10 @@ def test_agent_cannot_invoke_removed_remote_management_but_local_capsule_build_w
     local_allowed = client.post(
         "/api/execute",
         headers=viewer,
-        json={"command": "capsule.build", "args": {"graph": "g1"}},
+        json=_build(),
     )
     assert local_allowed.status_code == 200, local_allowed.text
-    assert local_allowed.json()["result"]["spec"] == "capsule.build"
+    assert local_allowed.json()["result"]["spec"] == "analysis.build"
     denied = client.post(
         "/api/execute",
         headers=viewer,
@@ -475,23 +458,23 @@ def test_module_task_has_one_detailed_linked_receipt(tmp_path):
     submitted = client.post(
         "/api/tasks",
         headers=owner,
-        json={"command": "capsule.build", "args": {"graph": "b80_missing"}},
+        json=_build(),
     )
     assert submitted.status_code == 200, submitted.text
     task = _wait(client, owner, submitted.json()["task"]["task_id"], timeout=10)
     assert task["state"] == "failed"
-    assert task["error"]["code"] == "graph_not_found"
+    assert task["error"]["code"] == "not_found"
     assert task["receipt_id"].startswith("rcp1_")
 
     rows = client.get("/api/receipts", headers=owner).json()["items"]
     assert [row["receipt_id"] for row in rows] == [task["receipt_id"]]
     assert rows[0]["account"] == "owner"
     assert rows[0]["started_at"]
-    assert rows[0]["error"]["code"] == "graph_not_found"
+    assert rows[0]["error"]["code"] == "not_found"
     assert rows[0]["task_id"] == task["task_id"]
 
     detail = client.get(f"/api/receipts/{task['receipt_id']}", headers=owner).json()
-    assert detail["error"]["message"] == "no such graph: b80_missing"
+    assert detail["error"]["message"] == "No such analysis record in this account"
     assert [step["status"] for step in detail["task"]["steps"]][-1] == "failed"
     assert any(step["status"] == "failed" for step in detail["task"]["steps"][1:-1])
     console = client.get(
@@ -841,7 +824,7 @@ def test_owner_and_second_admin_see_all_users_tasks_and_receipts(tmp_path):
         boss, ada, alice, bob = map(login, ("boss", "ada", "alice", "bob"))
         submitted = client.post(
             "/api/tasks", headers=alice,
-            json={"command": "capsule.build", "args": {"graph": "missing_for_pool_test"}},
+            json=_build(),
         )
         assert submitted.status_code == 200, submitted.text
         task = _wait(client, alice, submitted.json()["task"]["task_id"], timeout=10)

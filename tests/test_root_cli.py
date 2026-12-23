@@ -120,11 +120,11 @@ def test_mailbox_put_requires_login_and_ls_after_login(tmp_path):
     root = tmp_path / "root"
     password = bootstrap(root)
     plan = tmp_path / "plan.json"
-    plan.write_text(json.dumps({"goal": "smoke test"}), encoding="utf-8")
+    plan.write_text(json.dumps({"kind": "env-status"}), encoding="utf-8")
 
     denied = invoke(
         root,
-        ["mailbox", "put", "--module", "run", "--version", "1", "--file", str(plan)],
+        ["mailbox", "put", "--module", "env", "--version", "1", "--file", str(plan)],
     )
     assert denied.code == 3
     assert "not_logged_in" in denied.err
@@ -138,7 +138,7 @@ def test_mailbox_put_requires_login_and_ls_after_login(tmp_path):
             "mailbox",
             "put",
             "--module",
-            "run",
+            "env",
             "--version",
             "1",
             "--file",
@@ -149,9 +149,9 @@ def test_mailbox_put_requires_login_and_ls_after_login(tmp_path):
     payload = json.loads(submitted.out)
     plan_id = payload["plan_id"]
     assert plan_id
-    assert payload["kind"] == "run"
+    assert payload["kind"] == "env-status"
     assert payload["actor"]["account"] == "admin"
-    inbox = root / "data" / "mailbox" / "run" / "1" / "inbox"
+    inbox = root / "data" / "mailbox" / "env" / "1" / "inbox"
     envelopes = list(inbox.glob("*.json"))
     assert envelopes
     assert any(
@@ -161,7 +161,7 @@ def test_mailbox_put_requires_login_and_ls_after_login(tmp_path):
 
     listing = invoke(
         root,
-        ["--json", "mailbox", "ls", "--module", "run", "--version", "1"],
+        ["--json", "mailbox", "ls", "--module", "env", "--version", "1"],
     )
     assert listing.code == 0, listing.err
     listed = json.loads(listing.out)
@@ -169,7 +169,7 @@ def test_mailbox_put_requires_login_and_ls_after_login(tmp_path):
     assert listed["plans"][0]["actor"]["account"] == "admin"
     assert listed["state"] == "inbox"
 
-    human = invoke(root, ["mailbox", "ls", "--module", "run", "--version", "1"])
+    human = invoke(root, ["mailbox", "ls", "--module", "env", "--version", "1"])
     assert human.code == 0
     assert plan_id in human.out
 

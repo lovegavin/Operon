@@ -22,7 +22,7 @@ COMMANDS = {
     'root': 'audit backup gc mode restore shared-mount status targets tls uninstall update',
     'host': 'run serve service status',
     'elevated': 'issue list revoke',
-    'remote': 'add check connect list login remove run show use',
+    'remote': 'add check connect list login remove show use',
     'receipt': 'ls show wait',
     'mailbox': 'ls put',
     'operator': 'list readers show',
@@ -30,15 +30,15 @@ COMMANDS = {
     'mcp-token': 'issue list revoke',
     'version': 'version',
     'asset': 'add list remove resolve status',
-    'capsule': 'build export import list remove verify',
+    'capsule': 'list',
     'env': 'resolve status',
     'graph': 'delete list save show',
     'library-build': 'build',
     'library-installer': 'deploy-assets fetch-assets fetch-status install list search uninstall verify-assets',
-    'run': 'cancel journal resume run status',
+    'run': 'journal status',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 108, 'admin': 86, 'agent': 65}
+COUNTS = {'owner': 99, 'admin': 77, 'agent': 57}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -48,7 +48,7 @@ PARITY = {
     'POST /api/auth/logout': {'auth.logout'},
     'POST /api/elevated': {'elevated.issue'},
     'GET /api/status': {'root.status'},
-    'POST /api/tasks': {'library-installer.deploy-assets', 'capsule.build', 'run.run', 'remote.run'},
+    'POST /api/tasks': {'library-installer.deploy-assets', 'analysis.build'},
     'GET /api/libraries': {'library-installer.list'},
     'POST /api/libraries/uninstall': {'library-installer.uninstall'},
     'GET /api/receipts': {'receipt.ls'},
@@ -109,7 +109,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 108
+    assert len(IDS) == 99
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS
@@ -219,8 +219,8 @@ def test_every_mapped_tool_calls_its_route(surfaces, tmp_path):
         for tail in tails:
             _, _, _, _, tail = root_cli._split_globals(tail)
             if family == 'run':
-                assert verb in root_cli._RUN_V0_VERBS
-                assert root_cli._parse_run_flags(tail) == {arg.flag: args[arg.name] for arg in spec.args}
+                assert verb in ('status', 'journal')
+                assert root_cli._history_id(verb, tail) == args['run']
             elif family in root_cli.FAMILY_MODULES:
                 assert root_cli._family_module(family, verb) == family
                 _, manifest = module_cli.resolve_module(tmp_path, family)

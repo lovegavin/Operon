@@ -219,15 +219,10 @@ def test_builtin_ui_action_args_pass_command_argument_validator(tmp_path):
                 argv = argv_for(spec, args)
                 assert argv, action
                 checked.append(action["command"])
-    assert {"graph.delete", "capsule.verify", "library-installer.uninstall"} <= set(checked)
-    capsule = next(action for action in _iter_actions(document) if action["command"] == "capsule.verify")
-    assert set(capsule["args"]) == {"id"}, capsule["args"]
-
-
-def _iter_actions(document):
-    for item in document["pages"]:
-        page = (item.get("page") or {}).get("page")
-        if not page:
-            continue
-        for panel in page["panels"].values():
-            yield from panel.get("actions", [])
+    assert {"graph.delete", "library-installer.uninstall"} <= set(checked)
+    capsule = next(item["page"]["page"] for item in document["pages"] if item["module"] == "capsule")
+    table = capsule["panels"]["list"]
+    assert table["source"]["command"] == "capsule.list"
+    assert [column["field"] for column in table["columns"]] == ["capsule_id", "step_count", "created_at"]
+    assert not table.get("actions")
+    assert not any(command.startswith(("capsule.", "run.")) for command in checked)

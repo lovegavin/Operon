@@ -41,6 +41,8 @@ __all__ = [
     "record_denial",
     "require_admin",
     "retired_slot_request",
+    "retired_history_request",
+    "HISTORY_MODULES",
 ]
 
 #: Capabilities reserved for ``role == "admin"``.
@@ -200,6 +202,59 @@ def retired_slot_request(module: Any, plan_type: Any = None, payload: Any = None
         isinstance(value, str) and value.strip().lower().partition(".")[0] in _RETIRED_SLOT_NAMES
         for value in fields
     )
+
+
+# The mailbox must still be able to settle requests written by earlier roots.
+# Only these local history queries may reach the reserved module handlers.
+_HISTORY_QUERIES = {
+    "run-status": ("run", "status"),
+    "run-journal": ("run", "journal"),
+    "capsule-query": ("capsule", "list"),
+}
+HISTORY_MODULES = frozenset(module for module, _ in _HISTORY_QUERIES.values())
+_RETIRED_HISTORY_PLANS = frozenset({
+    "run-remote", "run-resume", "run-cancel", "run-start",
+    "capsule-build", "capsule-import", "capsule-export", "capsule-remove", "capsule-verify",
+})
+
+
+def retired_history_request(module: str, plan_type: Any, payload: Any) -> bool:
+    """Keep historical operations local and read-only. See docs/protocol/capsule-run.md."""
+    fields = payload if isinstance(payload, Mapping) else {}
+    routes = [str(fields.get(k) or "").strip() for k in ("kind", "action", "command")]
+    declared = str(fields.get("plan_type") or "").strip()
+    nested = str(fields.get("module") or "").strip()
+    plan = str(plan_type or "").strip()
+    if module in HISTORY_MODULES:
+        if nested and nested != module:
+            return True
+        if plan:
+            expected = _HISTORY_QUERIES.get(plan)
+        else:
+            # In-process callers may dispatch an explicit module and kind.
+            expected = (module, routes[0] or routes[1])
+        if expected not in _HISTORY_QUERIES.values() or expected[0] != module:
+            return True
+        kind = expected[1]
+        command = module + "." + kind
+        return (
+            any(v and v != kind for v in routes[:2])
+            or routes[2] not in ("", kind, command)
+            or (declared not in ("", command) and _HISTORY_QUERIES.get(declared) != expected)
+        )
+
+    if module.lower() in HISTORY_MODULES or nested.lower() in HISTORY_MODULES:
+        return True
+    if "remote" in (module.lower(), nested.lower()) and any(route.lower() == "run" for route in routes):
+        return True
+    # Extension commands may use an unqualified verb such as demo.run.
+    for value in (module, plan, declared, nested, *routes):
+        name = value.lower()
+        if name.startswith(("run.", "capsule.")) or name == "remote.run":
+            return True
+        if name in _HISTORY_QUERIES or name in _RETIRED_HISTORY_PLANS:
+            return True
+    return plan.lower() == "run" or declared.lower() == "run"
 
 
 #: Plan types that name an administrator-only capability directly.

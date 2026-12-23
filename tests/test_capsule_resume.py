@@ -122,8 +122,8 @@ def test_mark_runs_interrupted_scans_store(service, tmp_path):
     assert all(item["status"] == "interrupted" for item in marked)
 
 
-def test_root_run_module_offers_resume():
+def test_root_run_module_only_offers_history():
     from operon import root_modules
 
     entry = next(module for module in root_modules.MODULES if module["name"] == "run")
-    assert "resume" in entry["kinds"]
+    assert set(entry["kinds"]) == {"status", "journal"}

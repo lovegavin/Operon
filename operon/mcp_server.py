@@ -653,9 +653,7 @@ def _run_cli(
     family, verb = _cli_target(command)
     # Root-owned single-word catalog commands (``version.version``) are reached
     # through a verb-less CLI family: repeating the verb makes argparse reject
-    # it.  A module-owned command may legitimately be self-named too: for
-    # example ``run.run`` must be dispatched as ``run run`` so that the module
-    # CLI sees the verb followed by ``--capsule``.
+    # it. Module-owned commands still require a verb.
     words = (
         [family]
         if verb == family and command.owner == command_catalog.CATALOG_MODULE
@@ -715,11 +713,7 @@ def dispatch_tool(
     loaded = catalog if catalog is not None else command_catalog.load_catalog()
     command = loaded.by_id(command_id)
     if command is None or not is_exposed(command):
-        return _error(
-            "tool_unknown",
-            "no exposed command %r" % command_id,
-            {"commands": [spec.command.id for spec in tool_definitions(loaded)]},
-        )
+        return _error("tool_unknown", "no exposed command %r" % command_id)
     root_path = Path(root).expanduser()
     accounts = Accounts(data_dir(root_path), secrets_dir(root_path))
     try:

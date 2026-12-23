@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import copy
-import json
 
 import pytest
 
 from operon import operation_log
-from operon.root_remote import RemoteError
 
 
 def _empty(**overrides):
@@ -139,212 +137,57 @@ def test_store_accepts_extensions_and_first_sighting_without_silent_replacement(
     assert operation_log.load(data, fresh["receipt_id"]) == fresh
 
 
-def _pair_with_capsule(tmp_path, *, target_installed):
-    """Build real root A and B; install target library/slot only when requested."""
-
-    from tests.test_run_service import _capsule, _env
-    from tests.test_root_remote import (
-        adapter_for,
-        bootstrap,
-        invoke,
-        login,
-        loopback_exec,
-        remote_login,
-    )
-
-    client = tmp_path / "a"
-    server = tmp_path / "b"
-    client_password = bootstrap(client)
-    assert login(client, client_password).code == 0
-    server_password = bootstrap(server)
-    client_env = _env(client)
-    if target_installed:
-        _env(server)
-    capsule_id = _capsule(client, client_env)
-    added = invoke(
-        client,
-        [
-            "--json",
-            "remote",
-            "add",
-            "--name",
-            "b",
-            "--channel",
-            "loopback",
-            "--exec",
-            loopback_exec(server),
-            "--account",
-            "admin",
-        ],
-    )
-    assert added.code == 0, added.err
-    signed_in = remote_login(client, "b", server_password)
-    assert signed_in.code == 0, signed_in.err
-    return client, server, capsule_id, adapter_for(client), adapter_for(server)
+@pytest.mark.parametrize("succeeded", [True, False])
+def test_two_stored_histories_preserve_the_last_acknowledged_event(tmp_path, succeeded):
+    origin = tmp_path / "a" / "data"
+    target = tmp_path / "b" / "data"
+    original = _event(_empty())
+    receipt = original["receipt_id"]
+    delegation = original["delegation_id"]
+    operation_log.save_new(origin, original)
+    sent = operation_log.append_event(origin, receipt, root_id="root-origin", account="alice",
+                                      kind="initiator.preflight.succeeded")
+    operation_log.accept_extension(target, sent, receipt_id=receipt, delegation_id=delegation)
+    kinds = ["target.preflight.started"]
+    if succeeded:
+        kinds.extend(["target.preflight.succeeded", "target.progress", "target.result"])
+    else:
+        kinds.append("target.preflight.failed")
+    for kind in kinds:
+        operation_log.append_event(target, receipt, root_id="root-target", account="worker", kind=kind)
+    reply = operation_log.load(target, receipt)
+    assert [row["kind"] for row in reply["events"][2:]] == kinds
+    assert operation_log.load(origin, receipt) == sent
+    operation_log.accept_extension(origin, reply, receipt_id=receipt, delegation_id=delegation)
+    if succeeded:
+        final = operation_log.append_event(origin, receipt, root_id="root-origin", account="alice",
+                                           kind="initiator.result_received")
+        assert operation_log.require_extension(reply, final) == final
+    else:
+        final = reply
+    assert {event["root_id"] for event in final["events"]} == {"root-origin", "root-target"}
+    assert operation_log.load(origin, receipt) == final
+    assert operation_log.load(target, receipt) == reply
+    with pytest.raises(operation_log.OperationLogError) as replay:
+        operation_log.accept_extension(origin, sent)
+    assert replay.value.code == "operation_log_not_extension"
+    assert operation_log.load(origin, receipt) == final
 
 
-def _error_payload(result):
-    text = (result.err or result.out).strip()
-    assert text, f"no error output; code={result.code}"
-    return json.loads(text)["error"]
-
-
-def test_remote_run_success_shares_one_extended_log_and_persists_it(tmp_path):
-    from tests.test_root_remote import invoke
-
-    client, server, capsule_id, client_adapter, server_adapter = _pair_with_capsule(
-        tmp_path, target_installed=True
-    )
-    result = invoke(
-        client,
-        ["--json", "remote", "run", "b", "--capsule", capsule_id],
-    )
-    assert result.code == 0, (result.out, result.err)
-    completed = result.json()
-    log = completed["operation_log"]
-    assert operation_log.validate(log) is log
-    assert log["command"] == "run.start"
-    assert log["origin_root_id"] == client_adapter.local_root_id()
-    assert log["delegation_id"]
-    assert log["receipt_id"].startswith("rcp1_")
-
-    kinds = [event["kind"] for event in log["events"]]
-    assert kinds[0] == "initiator.preflight.started"
-    assert kinds.count("target.preflight.failed") == 0
-    assert "initiator.preflight.succeeded" in kinds
-    assert "target.preflight.started" in kinds
-    assert "target.preflight.succeeded" in kinds
-    assert "target.progress" in kinds
-    assert "target.result" in kinds
-    assert "initiator.result_received" in kinds
-    assert {event["root_id"] for event in log["events"]} == {
-        client_adapter.local_root_id(),
-        server_adapter.local_root_id(),
-    }
-    assert completed.get("receipt_id")
-    assert completed["receipt_id"] != log["receipt_id"]
-    assert completed["run_id"]
-    assert completed["local_sync"]["synced"] is False
-
-    persisted = operation_log.load(client_adapter.data_root, log["receipt_id"])
-    assert persisted == log
-    remote_log = operation_log.load(server_adapter.data_root, log["receipt_id"])
-    assert remote_log is not None
-    assert operation_log.require_extension(remote_log, log) is log
-    assert remote_log["events"][-1]["kind"] == "target.result"
-
-    from operon.root_remote import RemoteAdapter
-
-    status = RemoteAdapter(client, client / "data", actor="admin").execute_named(
-        "b", "task.progress", {"kind": "capsule-run"}
-    )
-    assert status["task"]["state"] == "succeeded"
-    assert status["operation_log"] == remote_log
-
-
-def test_remote_run_failure_returns_same_log_in_error_details(tmp_path):
-    from tests.test_root_remote import invoke
-
-    client, server, capsule_id, client_adapter, server_adapter = _pair_with_capsule(
-        tmp_path, target_installed=False
-    )
-    result = invoke(
-        client,
-        ["--json", "remote", "run", "b", "--capsule", capsule_id],
-    )
-    assert result.code != 0
-    error = _error_payload(result)
-    assert error["code"] == "slot_not_installed", error
-    details = error["details"]
-    log = details["operation_log"]
-    assert operation_log.validate(log) is log
-    kinds = [event["kind"] for event in log["events"]]
-    assert "initiator.preflight.started" in kinds
-    assert "target.preflight.started" in kinds
-    assert "target.preflight.failed" in kinds
-    assert "target.preflight.succeeded" not in kinds
-    assert "target.result" not in kinds
-    assert {event["root_id"] for event in log["events"]} == {
-        client_adapter.local_root_id(),
-        server_adapter.local_root_id(),
-    }
-    assert operation_log.load(client_adapter.data_root, log["receipt_id"]) == log
-    assert operation_log.load(server_adapter.data_root, log["receipt_id"]) == log
-
-
-
-def test_target_rejects_foreign_origin_before_saving_its_log(tmp_path):
-    """The target must verify the origin before accepting (and storing) a log."""
-
-    from operon.capsules.build import load_capsule
-
-    client, server, capsule_id, client_adapter, server_adapter = _pair_with_capsule(
-        tmp_path, target_installed=True
-    )
-    document = load_capsule(client / "data", capsule_id)["document"]
-    origin_root = client_adapter.local_root_id()
-    cases = [
-        {"origin_account": "somebody-else", "origin_root_id": origin_root},
-        {"origin_account": "admin", "origin_root_id": "root:" + "0" * 32},
-    ]
-    for index, fields in enumerate(cases):
-        foreign = operation_log.new_log(
-            delegation_id=f"deleg_foreign_origin_{index}",
-            command="run.start",
-            capsule_id=capsule_id,
-            **fields,
-        )
-        from operon.root_remote import RemoteAdapter
-
-        submitting = RemoteAdapter(client, client / "data", actor="admin")
-        with pytest.raises(RemoteError) as caught:
-            submitting.execute_named(
-                "b",
-                "run.start",
-                {
-                    "capsule": capsule_id,
-                    "capsule_document": document,
-                    "_initiator_root_id": origin_root,
-                    "_delegation_id": foreign["delegation_id"],
-                    "operation_log": foreign,
-                },
-            )
-        assert caught.value.code == "operation_log_identity_mismatch"
-        assert operation_log.load(
-            server_adapter.data_root, foreign["receipt_id"]
-        ) is None
-
-
-def test_target_rejects_log_for_different_capsule_before_saving(tmp_path):
-    """A caller-supplied log cannot name a different capsule than the run."""
-
-    from operon.capsules.build import load_capsule
-    from operon.root_remote import RemoteAdapter
-
-    client, server, capsule_id, client_adapter, server_adapter = _pair_with_capsule(
-        tmp_path, target_installed=True
-    )
-    document = load_capsule(client / "data", capsule_id)["document"]
-    origin_root = client_adapter.local_root_id()
-    mismatched = operation_log.new_log(
-        delegation_id="deleg_wrong_capsule",
-        command="run.start",
-        capsule_id="cap_this_is_not_the_running_capsule",
-        origin_account="admin",
-        origin_root_id=origin_root,
-    )
-    submitting = RemoteAdapter(client, client / "data", actor="admin")
-    with pytest.raises(RemoteError) as caught:
-        submitting.execute_named(
-            "b",
-            "run.start",
-            {
-                "capsule": capsule_id,
-                "capsule_document": document,
-                "_initiator_root_id": origin_root,
-                "_delegation_id": mismatched["delegation_id"],
-                "operation_log": mismatched,
-            },
-        )
-    assert caught.value.code == "operation_log_identity_mismatch"
-    assert operation_log.load(server_adapter.data_root, mismatched["receipt_id"]) is None
+@pytest.mark.parametrize("field", ["origin_account", "origin_root_id", "capsule_id", "command", "delegation_id"])
+def test_conflicting_history_never_replaces_persisted_log(tmp_path, field):
+    original = _event(_empty())
+    receipt = original["receipt_id"]
+    operation_log.save_new(tmp_path, original)
+    path = operation_log.path(tmp_path, receipt)
+    before = path.read_bytes()
+    # The second chain is internally valid but cannot belong to this history.
+    changed = {**original, field: "different", "events": []}
+    other = _event(_event(changed), "target.preflight.started", "root-target", "worker")
+    with pytest.raises(operation_log.OperationLogError) as caught:
+        operation_log.accept_extension(tmp_path, other, receipt_id=receipt,
+                                       delegation_id=original["delegation_id"])
+    expected = "operation_log_identity_mismatch" if field == "delegation_id" else "operation_log_metadata_mismatch"
+    assert caught.value.code == expected
+    assert path.read_bytes() == before
+    assert operation_log.load(tmp_path, receipt) == original

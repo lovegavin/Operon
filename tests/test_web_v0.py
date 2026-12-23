@@ -114,7 +114,7 @@ def test_catalog_admin_full_and_agent_role_visibility(env):
     commands = admin.json()["commands"]
     assert len(commands) >= 70
     ids = {command["id"] for command in commands}
-    for required in ("root.status", "account.create", "mailbox.put", "run.run"):
+    for required in ("root.status", "account.create", "mailbox.put", "analysis.run"):
         assert required in ids
     first = commands[0]
     for field in ("id", "family", "verb", "kind", "summary", "args", "roles", "mutates", "requires_receipt", "ticket", "to_ui"):
@@ -130,7 +130,7 @@ def test_catalog_admin_full_and_agent_role_visibility(env):
     spec = command_catalog.load_catalog()
     expected = {c.id for c in spec.commands if role_allows({"role": "agent", "status": "active"}, c.roles)}
     assert {command["id"] for command in limited.json()["commands"]} == expected
-    assert len(expected) == 65
+    assert len(expected) == 57
     assert {"analysis.submit", "analysis.status", "analysis.jobs", "analysis.cancel"} <= expected
     assert "analysis.assets" in expected and "analysis.link" in ids and "analysis.link" not in expected
     grants = {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
@@ -559,50 +559,20 @@ def test_graph_show_reports_unknown_graphs_without_writing(env):
         (root / "data" / "graphs").iterdir()
     )
 
-def test_capsule_list_and_verify_after_build(env):
+@pytest.mark.parametrize("command", [
+    "capsule.build", "capsule.remove", "capsule.verify", "capsule.import", "capsule.export",
+    "run.run", "run.resume", "run.cancel", "remote.run",
+])
+def test_retired_writes_leave_no_task_or_capsule(env, command):
     root, _, client = env
     headers = _owner_headers(client)
-    empty = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "capsule.list", "args": {}},
-    ).json()
-    assert empty["ok"] is True
-    assert empty["result"]["count"] == 0
-
-    document = {"schema": "graph/1", "graph_id": "demo", "nodes": [], "edges": []}
-    upload = client.post(
-        "/api/plans", headers=headers, json={"document": document, "name": "capsule-demo.json"}
-    )
-    assert upload.status_code == 201
-    saved = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "graph.save", "args": {"file": upload.json()["path"]}},
-    ).json()
-    assert saved["ok"] is True, saved
-    built = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "capsule.build", "args": {"graph": "demo"}},
-    ).json()
-    assert built["ok"] is True, built
-    capsule_id = built["result"]["capsule_id"]
-
-    listed = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "capsule.list", "args": {}},
-    ).json()
-    assert listed["ok"] is True
-    assert any(row.get("capsule_id") == capsule_id for row in listed["result"]["capsules"])
-
-    verified = client.post(
-        "/api/execute",
-        headers=headers,
-        json={"command": "capsule.verify", "args": {"id": capsule_id}},
-    ).json()
-    assert verified["ok"] is True, verified
+    for endpoint, status, code in (("execute", 404, "unknown_command"), ("tasks", 400, "invalid_argument")):
+        reply = client.post("/api/" + endpoint, headers=headers, json={"command": command, "args": {}})
+        assert reply.status_code == status and reply.json()["error"]["code"] == code
+    assert not client.get("/api/tasks", headers=headers).json()["tasks"]
+    empty = client.post("/api/execute", headers=headers, json={"command": "capsule.list", "args": {}}).json()
+    assert empty["ok"] and empty["result"]["count"] == 0
+    assert not list((root / "data").glob("runs/*/run.json"))
 
 
 def test_capsule_detail_accepts_native_creator_identity(env):
@@ -616,12 +586,15 @@ def test_capsule_detail_accepts_native_creator_identity(env):
     saved = graph_store.save_graph(data, graph_document(), created_by="viewer")
     assert saved.get("graph_id") == "demo"
 
-    # Build real capsule/1 documents: current documents record the native
-    # root identity as account, while older fixtures may carry a username.
+    from operon.root_remote import RemoteAdapter
+    root_id = RemoteAdapter(root, data).local_root_id()
+    foreign = capsule_build.build_capsule(
+        data, "demo", created_by={"account": "viewer", "root_id": "root:elsewhere"}, resolver=resolver,
+    )["capsule_id"]
     native = capsule_build.build_capsule(
         data,
         "demo",
-        created_by={"account": "viewer", "root_id": "root:test"},
+        created_by={"account": "viewer", "root_id": root_id},
         resolver=resolver,
     )["capsule_id"]
     legacy = capsule_build.build_capsule(
@@ -644,7 +617,9 @@ def test_capsule_detail_accepts_native_creator_identity(env):
         assert listed["ok"] is True, listed
         return {row.get("capsule_id") for row in listed["result"]["capsules"]}
 
-    # Detail access must agree with the visibility of real listed capsules.
+    assert foreign not in listed_ids(viewer)
+    assert client.get(f"/api/capsules/{foreign}", headers=viewer).status_code == 404
+    assert client.get(f"/api/capsules/{foreign}", headers=owner).status_code == 200
     for capsule_id in (native, legacy):
         assert capsule_id in listed_ids(viewer)
         assert capsule_id not in listed_ids(other)
@@ -655,17 +630,11 @@ def test_capsule_detail_accepts_native_creator_identity(env):
         assert detail.json()["capsule"]["capsule_id"] == capsule_id
         assert client.get(f"/api/capsules/{capsule_id}", headers=owner).status_code == 200
         assert client.get(f"/api/capsules/{capsule_id}", headers=other).status_code == 404
-        verified = client.post(
-            "/api/execute",
-            headers=viewer,
-            json={"command": "capsule.verify", "args": {"id": capsule_id}},
-        ).json()
-        assert verified["ok"] is True, verified
 
     native_document = client.get(f"/api/capsules/{native}", headers=viewer).json()
     assert native_document["capsule"]["created_by"] == {
         "account": "viewer",
-        "root_id": "root:test",
+        "root_id": root_id,
     }
 
 

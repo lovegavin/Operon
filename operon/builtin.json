@@ -1054,94 +1054,10 @@
       "ticket": "none"
     },
     {
-      "name": "capsule.build",
-      "owner": "capsule",
-      "kind": "invoke",
-      "description": "Build a capsule from a saved graph on this root. Operator manifests declare required slots.",
-      "args": [
-        {
-          "name": "graph",
-          "flag": "--graph",
-          "type": "string",
-          "required": true,
-          "description": "Graph id; its operators declare slot requirements."
-        },
-        {
-          "name": "lock",
-          "flag": "--lock",
-          "type": "string",
-          "required": false,
-          "description": "Environment lock file path."
-        }
-      ],
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
-      "ticket": "none"
-    },
-    {
-      "name": "capsule.export",
-      "owner": "capsule",
-      "kind": "invoke",
-      "description": "Export a capsule to a file.",
-      "args": [
-        {
-          "name": "id",
-          "type": "string",
-          "required": true,
-          "description": "Capsule id.",
-          "flag": "--id"
-        },
-        {
-          "name": "out",
-          "flag": "--out",
-          "type": "string",
-          "required": true,
-          "description": "Output path."
-        }
-      ],
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
-      "ticket": "none"
-    },
-    {
-      "name": "capsule.import",
-      "owner": "capsule",
-      "kind": "invoke",
-      "description": "Import a capsule from a file.",
-      "args": [
-        {
-          "name": "with_lock",
-          "flag": "--with-lock",
-          "type": "string",
-          "required": false,
-          "description": "Lock file to verify."
-        }
-      ],
-      "file_flag": "--file",
-      "file_required": true,
-      "roles": [
-        "owner",
-        "admin"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
-      "ticket": "none"
-    },
-    {
       "name": "capsule.list",
       "owner": "capsule",
       "kind": "query",
-      "description": "List capsules.",
+      "description": "List historical capsules, read only. Use analysis.list to find frozen plans and their runs.",
       "args": [
         {
           "name": "json",
@@ -1151,54 +1067,6 @@
           "description": "Emit JSON."
         }
       ],
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": false,
-      "requires_receipt": false,
-      "ticket": "none"
-    },
-    {
-      "name": "capsule.remove",
-      "owner": "capsule",
-      "kind": "invoke",
-      "description": "Remove a stored capsule from this root.",
-      "args": [
-        {
-          "name": "id",
-          "flag": "--id",
-          "type": "string",
-          "required": true,
-          "description": "Capsule id."
-        }
-      ],
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
-      "ticket": "none"
-    },
-    {
-      "name": "capsule.verify",
-      "owner": "capsule",
-      "kind": "query",
-      "description": "Verify a capsule against its lock.",
-      "args": [
-        {
-          "name": "id",
-          "type": "string",
-          "required": true,
-          "description": "Capsule id.",
-          "flag": "--id"
-        }
-      ],
-      "file_flag": "--file",
-      "file_required": false,
       "roles": [
         "owner",
         "admin",
@@ -2604,33 +2472,10 @@
       "ticket": "command"
     },
     {
-      "name": "run.cancel",
-      "owner": "run",
-      "kind": "invoke",
-      "description": "Cancel a run.",
-      "args": [
-        {
-          "name": "run",
-          "flag": "--run",
-          "type": "string",
-          "required": true,
-          "description": "Run id."
-        }
-      ],
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
-      "ticket": "none"
-    },
-    {
       "name": "run.journal",
       "owner": "run",
       "kind": "query",
-      "description": "List the append-only journal of one run.",
+      "description": "Read historical run journal. For analysis runs use analysis.status or analysis.result.",
       "roles": [
         "owner",
         "admin",
@@ -2650,77 +2495,10 @@
       ]
     },
     {
-      "name": "run.resume",
-      "owner": "run",
-      "kind": "invoke",
-      "description": "Resume an interrupted run.",
-      "args": [
-        {
-          "name": "run",
-          "flag": "--run",
-          "type": "string",
-          "required": true,
-          "description": "Run id."
-        }
-      ],
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
-      "ticket": "none"
-    },
-    {
-      "name": "run.run",
-      "owner": "run",
-      "kind": "invoke",
-      "description": "Start a run from a capsule and asset plan.",
-      "args": [
-        {
-          "name": "capsule",
-          "flag": "--capsule",
-          "type": "string",
-          "required": true,
-          "description": "Capsule id."
-        },
-        {
-          "name": "asset_plan",
-          "flag": "--asset-plan",
-          "type": "string",
-          "required": false,
-          "description": "Asset plan id. Omit to auto-resolve the capsule requirements on the target root."
-        },
-        {
-          "name": "target",
-          "flag": "--target",
-          "type": "string",
-          "required": false,
-          "description": "Execution target."
-        },
-        {
-          "name": "compute_node",
-          "flag": "--compute-node",
-          "type": "string",
-          "required": false,
-          "description": "Compute node name; omit to select the best-scored node automatically."
-        }
-      ],
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
-      "ticket": "none"
-    },
-    {
       "name": "run.status",
       "owner": "run",
       "kind": "query",
-      "description": "Show one run record and step states.",
+      "description": "Read historical run status. For analysis runs use analysis.status or analysis.result.",
       "roles": [
         "owner",
         "admin",
@@ -3090,56 +2868,6 @@
       ],
       "mutates": false,
       "requires_receipt": false,
-      "ticket": "none"
-    },
-    {
-      "name": "remote.run",
-      "kind": "invoke",
-      "description": "Run a local capsule through a configured loopback profile only. Confirm permission to transfer its inputs first. SSH and HTTPS workspaces cannot accept this command.",
-      "args": [
-        {
-          "name": "name",
-          "type": "string",
-          "required": true,
-          "positional": true,
-          "description": "Remote profile name."
-        },
-        {
-          "name": "capsule",
-          "flag": "--capsule",
-          "type": "string",
-          "required": true,
-          "description": "Capsule id built in this local workspace."
-        },
-        {
-          "name": "expected_root_id",
-          "flag": "--expected-root-id",
-          "type": "string",
-          "required": false,
-          "description": "Reviewed root_id from root.targets. Supply together with expected_account to reject changed targets."
-        },
-        {
-          "name": "expected_account",
-          "flag": "--expected-account",
-          "type": "string",
-          "required": false,
-          "description": "Reviewed execution account from root.targets. Supply together with expected_root_id."
-        },
-        {
-          "name": "compute_node",
-          "flag": "--compute-node",
-          "type": "string",
-          "required": false,
-          "description": "Compute node name on the remote root; omit to select the best-scored node automatically."
-        }
-      ],
-      "roles": [
-        "owner",
-        "admin",
-        "agent"
-      ],
-      "mutates": true,
-      "requires_receipt": true,
       "ticket": "none"
     }
   ]

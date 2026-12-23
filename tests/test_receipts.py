@@ -246,7 +246,7 @@ def test_receipt_wait_finds_mailbox_receipt(tmp_path):
     envelope = mailbox.submit(
         MODULE,
         VERSION,
-        "run",
+        "instruction",
         {"goal": "smoke"},
         actor=ACCOUNT,
         plan_id="plan-wait",
@@ -267,7 +267,7 @@ def test_receipt_wait_finds_mailbox_receipt(tmp_path):
 def test_module_receipt_keeps_new_and_legacy_fields(tmp_path):
     mailbox = Mailbox(tmp_path / "data")
     envelope = mailbox.submit(
-        MODULE, VERSION, "run", {"goal": "smoke"}, actor=ACCOUNT
+        MODULE, VERSION, "instruction", {"goal": "smoke"}, actor=ACCOUNT
     )
     claimed = mailbox.claim(MODULE, VERSION)
     assert claimed == envelope
@@ -277,7 +277,7 @@ def test_module_receipt_keeps_new_and_legacy_fields(tmp_path):
     assert receipt["receipt_id"] == receipt["id"]
     assert receipt["state"] == "succeeded"
     assert receipt["status"] == "ok"
-    assert receipt["kind"] == "run"
+    assert receipt["kind"] == "instruction"
     assert receipt["plan_id"] == envelope["plan_id"]
     assert receipt["plan_sha256"] == envelope["payload_sha256"]
     assert receipt["seq"] == 1
@@ -287,7 +287,7 @@ def test_module_receipt_keeps_new_and_legacy_fields(tmp_path):
         tmp_path
         / "data"
         / "receipts"
-        / "run"
+        / "instruction"
         / (receipt["receipt_id"] + ".json")
     )
     assert path.is_file()

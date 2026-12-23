@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from operon import root_modules, run_service
+from operon import root_modules
 from operon.capsule import service as capsule_service
 from operon.capsule.build import stage_capsule
 from operon.capsule.errors import CapsuleError
@@ -163,69 +163,28 @@ def _ctx(tmp_path: Path, account: str = "alice") -> dict:
     }
 
 
-def test_run_forwards_canonical_capsule_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    called: dict = {}
+@pytest.mark.parametrize("prefix", ["cap1_", "sbx1_"])
+@pytest.mark.parametrize("kind", ["run", "resume", "cancel"])
+def test_legacy_ids_never_dispatch_to_a_runner(tmp_path, monkeypatch, prefix, kind):
+    def unexpected(*args, **kwargs):
+        pytest.fail("A history request opened the legacy capsule service")
 
-    def fake_start(data, capsule_id, **kwargs):
-        called.update(data=data, capsule_id=capsule_id, **kwargs)
-        return {"run_id": "run1_" + "a" * 32, "status": "running"}
-
-    monkeypatch.setattr(run_service, "start", fake_start)
-    capsule_id = "cap1_" + "a" * 64
-    asset_plan = "cap1_" + "b" * 64
-    result = root_modules.handle({
-        "module": "run", "kind": "run", "capsule": capsule_id,
-        "asset_plan": asset_plan, "target": "local", "compute_node": "node-1",
-    }, _ctx(tmp_path))
-    assert result["status"] == "succeeded", result
-    assert called["capsule_id"] == capsule_id
-    assert called["asset_plan"] == asset_plan
-    assert called["target"] == "local"
-    assert called["compute_node"] == "node-1"
-    assert called["actor"] == "alice"
-    assert result["executed"] is True
-    assert result["run_status"] == "running"
+    monkeypatch.setattr(CapsuleService, "__init__", unexpected)
+    for key in ("capsule", "capsule_id"):
+        payload = {
+            "module": "run", "kind": kind, key: prefix + "a" * 64,
+            "run": "run1_" + "b" * 32, "asset_plan": "cap1_" + "d" * 64,
+            "target": "local", "compute_node": "node-1",
+        }
+        result = root_modules.handle(payload, _ctx(tmp_path))
+        assert result["status"] == "failed" and result["code"] == "history_read_only"
+    assert not (tmp_path / "data").exists()
 
 
-def test_resume_without_capsule_dispatches_to_canonical_run_service(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    run_id = "run1_" + "d" * 32
-    capsule_id = "cap1_" + "a" * 64
-    called: dict = {}
-
-    monkeypatch.setattr(run_service, "status", lambda data, value: {
-        "run_id": value, "capsule_id": capsule_id,
-    })
-
-    def fake_resume(data, value):
-        called["run_id"] = value
-        return {"run_id": value, "status": "paused"}
-
-    monkeypatch.setattr(run_service, "resume", fake_resume)
-    result = root_modules.handle(
-        {"module": "run", "kind": "resume", "run": run_id}, _ctx(tmp_path),
-    )
-    assert result["status"] == "succeeded", result
-    assert called == {"run_id": run_id}
-    assert result["capsule_id"] == capsule_id
-    assert result["resumed"] is True
-    assert result["executed"] is True
-
-
-def test_resume_missing_canonical_run_reports_run_not_found(tmp_path: Path) -> None:
+def test_resume_never_checks_existence_of_a_run(tmp_path):
     result = root_modules.handle(
         {"module": "run", "kind": "resume", "run": "run1_" + "0" * 32},
         _ctx(tmp_path),
     )
-    assert result["status"] == "failed"
-    assert result["code"] == "run_not_found"
-
-
-def test_legacy_sbx1_run_path_is_preserved(tmp_path: Path) -> None:
-    result = root_modules.handle(
-        {"module": "run", "kind": "run", "capsule_id": "sbx1_" + "e" * 64},
-        _ctx(tmp_path),
-    )
-    assert result["status"] == "failed"
-    assert result["code"] == "capsule_not_found"
+    assert result["status"] == "failed" and result["code"] == "history_read_only"
+    assert not (tmp_path / "data").exists()

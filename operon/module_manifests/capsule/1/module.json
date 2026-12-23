@@ -3,70 +3,8 @@
   "id": "capsule",
   "version": "1",
   "protocol": 1,
-  "summary": "Build, import, export, verify, list and remove stored capsules.",
+  "summary": "List historical capsules.",
   "commands": [
-    {
-      "name": "build",
-      "summary": "Build a capsule from a graph; operator manifests declare required slots.",
-      "kind": "capsule-build",
-      "args": [
-        {
-          "name": "graph",
-          "flag": "--graph",
-          "required": true,
-          "type": "string",
-          "help": "Graph id, optionally pinned to a revision."
-        },
-        {
-          "name": "lock",
-          "flag": "--lock",
-          "required": false,
-          "type": "string",
-          "help": "Environment lock file path."
-        }
-      ],
-      "file_flag": null,
-      "file_required": false
-    },
-    {
-      "name": "export",
-      "summary": "Export a capsule to a file.",
-      "kind": "capsule-export",
-      "args": [
-        {
-          "name": "id",
-          "flag": "--id",
-          "required": true,
-          "type": "string",
-          "help": "Capsule id."
-        },
-        {
-          "name": "out",
-          "flag": "--out",
-          "required": true,
-          "type": "string",
-          "help": "Output path."
-        }
-      ],
-      "file_flag": null,
-      "file_required": false
-    },
-    {
-      "name": "import",
-      "summary": "Import a capsule from a file.",
-      "kind": "capsule-import",
-      "args": [
-        {
-          "name": "with_lock",
-          "flag": "--with-lock",
-          "required": false,
-          "type": "string",
-          "help": "Lock file to verify."
-        }
-      ],
-      "file_flag": "--file",
-      "file_required": true
-    },
     {
       "name": "list",
       "summary": "List capsules.",
@@ -81,38 +19,6 @@
         }
       ],
       "file_flag": null,
-      "file_required": false
-    },
-    {
-      "name": "remove",
-      "summary": "Remove a stored capsule from this root.",
-      "kind": "capsule-remove",
-      "args": [
-        {
-          "name": "id",
-          "flag": "--id",
-          "required": true,
-          "type": "string",
-          "help": "Capsule id."
-        }
-      ],
-      "file_flag": null,
-      "file_required": false
-    },
-    {
-      "name": "verify",
-      "summary": "Verify a capsule against its lock.",
-      "kind": "capsule-verify",
-      "args": [
-        {
-          "name": "id",
-          "flag": "--id",
-          "required": true,
-          "type": "string",
-          "help": "Capsule id."
-        }
-      ],
-      "file_flag": "--file",
       "file_required": false
     }
   ],

@@ -291,192 +291,94 @@ def test_missing_required_param_blocks_build(tmp_path) -> None:
     assert info.value.detail["missing"] == ["format"]
 
 
-def test_module_handlers_round_trip(tmp_path, monkeypatch) -> None:
-    from operon.slots import installer as slot_installer
-
-    monkeypatch.setattr(capsule_build, "installed_operator_resolver", lambda data: resolver)
-    monkeypatch.setattr(
-        slot_installer,
-        "list_slots",
-        lambda root: [
-            {"name": "python", "version": "3.12.0", "protocol": 1},
-            {"name": "python", "version": "3.13.0", "protocol": 2},
-        ],
-    )
-    ctx = {
-        "root": str(tmp_path),
-        "data": str(tmp_path / "data"),
-        "account": "tester",
-    }
-
-    saved = root_modules.handle(
-        {"module": "graph", "kind": "save", "graph": graph_document()}, ctx
-    )
-    assert saved["status"] == "succeeded"
-    assert saved["graph_id"] == "demo"
-    assert saved["revision"] == 1
-
-    listed = root_modules.handle({"module": "graph", "kind": "list"}, ctx)
-    assert listed["status"] == "succeeded"
-    assert listed["count"] == 1
-
-    built = root_modules.handle(
-        {"module": "capsule", "kind": "build", "graph": "demo"}, ctx
-    )
-    assert built["status"] == "succeeded"
-    assert built["capsule_id"].startswith("cap1_")
-    assert built["step_count"] == 2
-
-    bad = root_modules.handle(
-        {"module": "capsule", "kind": "build", "graph": "demo", "slot": ["python=9"]}, ctx
-    )
-    assert bad["status"] == "failed"
-    assert bad["code"] == "invalid_plan"
-    assert "declared by operator manifests" in bad["message"]
-
-    verified = root_modules.handle(
-        {"module": "capsule", "kind": "verify", "id": built["capsule_id"]}, ctx
-    )
-    assert verified["status"] == "succeeded"
-    assert verified["ok"] is True
-    capability_checks = {check["rule"]: check for check in verified["checks"]}
-    assert capability_checks[5]["ok"] is True
-    assert capability_checks[7]["ok"] is True
-    assert capability_checks[8]["ok"] is True
-    assert capability_checks[10]["ok"] is True
-
-    capsules = root_modules.handle({"module": "capsule", "kind": "list"}, ctx)
-    assert capsules["count"] == 1
-
-    out = tmp_path / "export.json"
-    exported = root_modules.handle(
-        {"module": "capsule", "kind": "export", "id": built["capsule_id"], "out": str(out)},
-        ctx,
-    )
-    assert exported["status"] == "succeeded"
-    assert exported["bytes"] == out.stat().st_size
-
-    imported = root_modules.handle(
-        {"module": "capsule", "kind": "import", "file": str(out)}, ctx
-    )
-    assert imported["status"] == "succeeded"
-    assert imported["capsule_id"] == built["capsule_id"]
-
-    deleted = root_modules.handle(
-        {"module": "graph", "kind": "delete", "graph_id": "demo"}, ctx
-    )
-    assert deleted["status"] == "succeeded"
-    assert deleted["deleted"] is True
-
-    missing = root_modules.handle(
-        {"module": "graph", "kind": "delete", "graph_id": "demo"}, ctx
-    )
-    assert missing["status"] == "failed"
-    assert missing["code"] == "graph_not_found"
-
-    no_graph = root_modules.handle(
-        {"module": "capsule", "kind": "build", "graph": "demo"}, ctx
-    )
-    assert no_graph["status"] == "failed"
-    assert no_graph["code"] == "graph_not_found"
-
-
-def test_remove_is_accepted_by_mailbox_plan_type_allowlist(tmp_path) -> None:
-    """The real mailbox boundary must accept capsule-remove, not only handlers."""
-    from operon.mailbox import Mailbox
-
-    data = tmp_path / "data"
-    _saved(tmp_path)
-    document = capsule_build.build_capsule(
-        data, "demo", resolver=resolver, created_by="alice"
-    )
-    envelope = Mailbox(data).submit(
-        "capsule",
-        "1",
-        "capsule-remove",
-        {"id": document["capsule_id"]},
-        actor={"account": "alice", "role": "user"},
-        channel="cli",
-    )
-    assert envelope["plan_type"] == "capsule-remove"
-    assert envelope["module"] == "capsule"
-    assert envelope["module_version"] == "1"
-    assert envelope["payload"] == {"id": document["capsule_id"]}
-    assert root_modules._KIND_BY_PLAN_TYPE["capsule-remove"] == "remove"
-
-
 def _module_ctx(tmp_path: Path, account: str = "tester", **extra: object) -> dict:
     ctx = {
         "root": str(tmp_path),
         "data": str(tmp_path / "data"),
         "account": account,
+        "role": "agent",
     }
     ctx.update(extra)
     return ctx
 
 
-def test_verify_handler_uses_installed_context_and_name_unavailable_checks(
-    tmp_path, monkeypatch
-) -> None:
-    """A stored-id verify must not be green without real installed capabilities."""
-
+@pytest.mark.parametrize("actor,role", [("alice", "agent"), ("bob", "agent"), ("alice", "owner"), ("admin", "admin")])
+def test_historical_capsule_module_reads_without_executing_or_altering_files(tmp_path, monkeypatch, actor, role):
     from operon.slots import installer as slot_installer
 
     data = tmp_path / "data"
+    ctx = _module_ctx(tmp_path, actor, role=role)
+    saved = root_modules.handle({"module": "graph", "kind": "save", "graph": graph_document()}, ctx)
+    assert saved["status"] == "succeeded" and saved["revision"] == 1
+    assert root_modules.handle({"module": "graph", "kind": "list"}, ctx)["count"] == 1
+    document = capsule_build.build_capsule(data, "demo", resolver=resolver, created_by="alice")
+    capsule_id = document["capsule_id"]
+    out = tmp_path / "export.json"
+    evidence = data / "runs" / "unchanged.json"
+    evidence.parent.mkdir()
+    evidence.write_text('{"status":"succeeded"}', encoding="utf-8")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("History must not probe runtime dependencies or change a capsule")
+
+    def snapshot():
+        return {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+    before = snapshot()
+    monkeypatch.setattr(slot_installer, "list_slots", unexpected)
+    for name in ("installed_operator_resolver", "build_capsule", "remove_capsule", "load_capsule"):
+        monkeypatch.setattr(capsule_build, name, unexpected)
+    for kind, params in (
+        ("build", {"graph": "demo"}),
+        ("build", {"graph": "demo", "slot": ["python=9"]}),
+        ("verify", {"id": capsule_id}),
+        ("import", {"file": str(evidence)}),
+        ("export", {"id": capsule_id, "out": str(out)}),
+        ("remove", {"id": capsule_id}),
+        ("remove", {"id": "   "}),
+    ):
+        result = root_modules.handle({"module": "capsule", "kind": kind, **params}, ctx)
+        assert result["status"] == "failed" and result["code"] == "history_read_only"
+    listed = root_modules.handle({"module": "capsule", "kind": "list"}, ctx)
+    assert listed["status"] == "succeeded" and listed["invalid_count"] == 0
+    if actor == "bob":
+        assert listed["capsules"] == []
+    else:
+        assert listed["count"] == 1
+        row = listed["capsules"][0]
+        assert row["capsule_id"] == capsule_id and row["owner"] == "alice"
+        assert row["step_count"] == 2 and "slot_protocols" not in row
+    assert snapshot() == before
+    deleted = root_modules.handle({"module": "graph", "kind": "delete", "graph_id": "demo"}, ctx)
+    assert deleted["status"] == "succeeded" and deleted["deleted"]
+    assert root_modules.handle({"module": "capsule", "kind": "list"}, ctx) == listed
+
+
+def test_capsule_list_and_asset_resolution_use_the_local_root(tmp_path):
+    from operon.root_state import root_fingerprint
+
+    data = tmp_path / "data"
     _saved(tmp_path)
-    document = capsule_build.build_capsule(
-        data, "demo", resolver=resolver, created_by="alice"
-    )
-    ctx = _module_ctx(tmp_path, "alice")
-    monkeypatch.setattr(capsule_build, "installed_operator_resolver", lambda data: resolver)
+    (data / "root_id").write_text("permanent-id", encoding="utf-8")
+    local = root_fingerprint(tmp_path)
+    def seed(creator):
+        return capsule_build.build_capsule(data, "demo", resolver=resolver, created_by=creator)["capsule_id"]
 
-    monkeypatch.setattr(slot_installer, "list_slots", lambda root: [])
-    unavailable = root_modules.handle(
-        {"module": "capsule", "kind": "verify", "id": document["capsule_id"]}, ctx
-    )
-    assert unavailable["status"] == "succeeded"
-    assert unavailable["ok"] is False
-    checks = {check["rule"]: check for check in unavailable["checks"]}
-    assert checks[5]["ok"] is False
-    assert checks[5].get("skipped")
-    # Operators remain independently answerable when the slot store is empty.
-    assert checks[7]["ok"] is True
-    assert checks[8]["ok"] is True
-    # There is still no root-wide resource-ceiling source: render it as skipped,
-    # not as a failed capability and not as a hidden green check.
-    assert checks[10]["ok"] is True
-    assert checks[10].get("skipped")
-
-    monkeypatch.setattr(
-        slot_installer,
-        "list_slots",
-        lambda root: [
-            {"name": "python", "version": "3.12.0", "protocol": 1},
-            {"name": "python", "version": "3.13.0", "protocol": 2},
-        ],
-    )
-    verified = root_modules.handle(
-        {"module": "capsule", "kind": "verify", "id": document["capsule_id"]}, ctx
-    )
-    assert verified["status"] == "succeeded"
-    assert verified["ok"] is True
-    rules = {check["rule"] for check in verified["checks"]}
-    assert {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12} <= rules
-
-    # A non-empty slot store with no installed operator declarations must also
-    # be an explicit negative check rather than the old aggregate green pass.
-    monkeypatch.setattr(
-        capsule_build, "installed_operator_resolver", lambda data: (lambda *args: None)
-    )
-    no_operators = root_modules.handle(
-        {"module": "capsule", "kind": "verify", "id": document["capsule_id"]}, ctx
-    )
-    assert no_operators["status"] == "succeeded"
-    assert no_operators["ok"] is False
-    missing = {check["rule"]: check for check in no_operators["checks"]}
-    assert missing[5]["ok"] is True
-    assert missing[7]["ok"] is False and missing[7].get("skipped")
-    assert missing[8]["ok"] is False and missing[8].get("skipped")
+    own = seed({"account": "alice", "root_id": local})
+    foreign = seed({"account": "alice", "root_id": "elsewhere"})
+    unqualified = seed({"account": "alice"})
+    missing = seed("")
+    ctx = _module_ctx(tmp_path, "alice", role="agent")
+    plan = {"module": "capsule", "kind": "list", "root_id": "elsewhere", "role": "owner"}
+    assert [item["capsule_id"] for item in root_modules.handle(plan, ctx)["capsules"]] == [own]
+    for capsule_id in (foreign, unqualified, missing):
+        denied = root_modules.handle({"module": "asset", "kind": "resolve", "capsule": capsule_id}, ctx)
+        assert denied["code"] == "permission_denied"
+    (data / "root_id").unlink()
+    assert root_modules.handle(plan, ctx)["capsules"] == []
+    assert not (data / "root_id").exists()
+    assert root_modules.handle(plan, _module_ctx(tmp_path, "owner", role="agent"))["capsules"] == []
+    assert root_modules.handle(plan, _module_ctx(tmp_path, "admin", role="admin"))["count"] == 4
 
 
 def test_corrupt_capsule_is_isolated_and_reported_with_declared_owner(tmp_path) -> None:
@@ -561,104 +463,9 @@ def test_remove_handler_refuses_corrupt_capsule_without_deleting(tmp_path) -> No
         {"module": "capsule", "kind": "remove", "id": alice["capsule_id"]}, bob_ctx
     )
     assert denied["status"] == "failed"
-    assert denied["code"] == "capsule_invalid"
+    assert denied["code"] == "history_read_only"
     assert victim.is_file()
     assert victim.read_bytes() == original
     again = root_modules.handle({"module": "capsule", "kind": "list"}, bob_ctx)
     assert again["count"] == 1
     assert again["invalid_count"] == 0
-
-
-def test_remove_handler_maps_load_io_error_without_touching_capsule(
-    tmp_path, monkeypatch
-) -> None:
-    data = tmp_path / "data"
-    _saved(tmp_path)
-    alice = capsule_build.build_capsule(
-        data, "demo", resolver=resolver, created_by="alice"
-    )
-    victim = capsule_build.capsule_path(data, alice["capsule_id"])
-    original = victim.read_bytes()
-
-    def unreadable(*args, **kwargs):
-        raise OSError("simulated unreadable capsule store")
-
-    def must_not_remove(*args, **kwargs):
-        raise AssertionError("remove_capsule must not run after a load error")
-
-    monkeypatch.setattr(capsule_build, "load_capsule", unreadable)
-    monkeypatch.setattr(capsule_build, "remove_capsule", must_not_remove)
-    result = root_modules.handle(
-        {"module": "capsule", "kind": "remove", "id": alice["capsule_id"]},
-        _module_ctx(tmp_path, "alice"),
-    )
-    assert result["status"] == "failed"
-    assert result["code"] == "io_error"
-    assert victim.is_file()
-    assert victim.read_bytes() == original
-
-
-def test_remove_handler_authorizes_and_preserves_run_evidence(tmp_path) -> None:
-    data = tmp_path / "data"
-    _saved(tmp_path)
-    alice = capsule_build.build_capsule(
-        data, "demo", resolver=resolver, created_by="alice"
-    )
-    _saved(tmp_path, name="Demo for bob")
-    bob = capsule_build.build_capsule(
-        data, "demo", resolver=resolver, created_by="bob"
-    )
-    assert alice["capsule_id"] != bob["capsule_id"]
-
-    runs = data / "runs"
-    runs.mkdir(parents=True, exist_ok=True)
-    run_record = runs / "run-keep.json"
-    run_record.write_text('{"run_id": "run-keep", "status": "succeeded"}\n', encoding="utf-8")
-    before = run_record.read_bytes()
-
-    alice_ctx = _module_ctx(tmp_path, "alice")
-    bob_ctx = _module_ctx(tmp_path, "bob")
-    admin_ctx = _module_ctx(tmp_path, "root-admin", role="owner")
-
-    empty = root_modules.handle(
-        {"module": "capsule", "kind": "remove", "id": "   "}, alice_ctx
-    )
-    assert empty["status"] == "failed"
-    assert empty["code"] == "invalid_plan"
-
-    # An ordinary account cannot delete another account's capsule, and the
-    # failed authorization attempt is not a successful removal.
-    denied = root_modules.handle(
-        {"module": "capsule", "kind": "remove", "id": alice["capsule_id"]}, bob_ctx
-    )
-    assert denied["status"] == "failed"
-    assert denied["code"] == "forbidden"
-    assert capsule_build.capsule_path(data, alice["capsule_id"]).is_file()
-
-    removed = root_modules.handle(
-        {"module": "capsule", "kind": "remove", "id": alice["capsule_id"]}, alice_ctx
-    )
-    assert removed["status"] == "succeeded"
-    assert removed["capsule_id"] == alice["capsule_id"]
-    assert removed["deleted"] is True
-    assert removed["verified_gone"] is True
-    assert not capsule_build.capsule_path(data, alice["capsule_id"]).exists()
-    index = json.loads((data / "capsules" / "index.json").read_text(encoding="utf-8"))
-    assert alice["capsule_id"] not in {row.get("capsule_id") for row in index["capsules"]}
-    assert run_record.read_bytes() == before
-
-    # Removing an already-removed capsule is reported as not found, never as
-    # another successful deletion.
-    missing = root_modules.handle(
-        {"module": "capsule", "kind": "remove", "id": alice["capsule_id"]}, alice_ctx
-    )
-    assert missing["status"] == "failed"
-    assert missing["code"] == "capsule_not_found"
-
-    # The capsule pool is admin-visible; admins may remove another owner's row.
-    admin_removed = root_modules.handle(
-        {"module": "capsule", "kind": "remove", "id": bob["capsule_id"]}, admin_ctx
-    )
-    assert admin_removed["status"] == "succeeded"
-    assert admin_removed["deleted"] is True
-    assert root_modules.handle({"module": "capsule", "kind": "list"}, admin_ctx)["count"] == 0

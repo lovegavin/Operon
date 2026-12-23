@@ -67,23 +67,24 @@ def test_tool_names_are_unique_and_cover_catalog():
     assert {tool.command.id for tool in tools} == set(_catalog_commands(_load_catalog()))
 
 
-def test_delegation_fields_reach_cli_and_mcp():
+def test_review_requires_an_exact_destination_and_sends_no_work():
     from operon import mcp_server, root_cli
-    tool = next(t for t in mcp_server.tool_definitions() if t.command.id == "remote.run")
-    fields = {"name": "peer", "capsule": "frozen", "expected_root_id": "r", "expected_account": "a"}
-    assert set(fields) <= tool.input_schema["properties"].keys()
-    assert {"name", "capsule"} <= set(tool.input_schema["required"])
+    tools = {tool.command.id: tool for tool in mcp_server.tool_definitions()}
+    assert "remote.run" not in tools
+    tool = tools["analysis.review"]
+    fields = {"target": "peer", "capsule": "frozen", "expected_root_id": "r", "expected_account": "a"}
+    assert set(fields) <= set(tool.input_schema["required"])
     argv = mcp_server._build_arguments(tool.command, fields)
-    parsed = root_cli._build_parser().parse_args(["remote", "run", *argv])
+    parsed = root_cli._build_parser().parse_args(["analysis", "review", *argv])
     assert parsed.expected_root_id == "r" and parsed.expected_account == "a"
-    assert parsed.capsule == "frozen"
+    assert parsed.capsule == "frozen" and parsed.target == "peer"
 
 
 def test_agent_can_choose_but_not_register_targets():
     from operon import mcp_server
     tools = mcp_server.tool_definitions(account={"role": "agent"})
     names = {tool.command.id for tool in tools}
-    assert {"root.targets", "remote.login", "remote.use", "remote.run"} <= names
+    assert {"root.targets", "remote.login", "remote.use", "remote.check"} <= names
     assert not {"remote.add", "remote.remove", "remote.connect"} & names
 
 

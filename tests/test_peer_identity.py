@@ -121,7 +121,7 @@ def test_saved_peer_accounts_do_not_pass_to_another_local_identity(tmp_path, mon
             adapter.use_account("lab", "first")
         assert exc.value.code == "remote_account_not_signed_in"
         with pytest.raises(RemoteError) as exc:
-            adapter.execute_named("lab", "run.start")
+            adapter.check("lab")
         assert exc.value.code == "remote_login_required"
 
     local.delete("alice")

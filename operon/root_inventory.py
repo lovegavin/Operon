@@ -7,7 +7,6 @@ from typing import Any
 
 from . import nodes as compute_nodes
 from . import run_service
-from .assets import resolver as asset_resolver
 from .capsules import build as capsule_build
 from .libraries.installer import list_libraries
 
@@ -25,7 +24,7 @@ def _capsule_rows(
     except Exception:
         return []
     try:
-        runs = run_service.list_runs(data)
+        runs = run_service.list_runs(data, account=account, role=role, root_id=root_id)
     except Exception:
         runs = []
     result: list[dict[str, Any]] = []
@@ -38,23 +37,6 @@ def _capsule_rows(
         owner = _owner_value(row.get("created_by"), ctx)
         if not _visible_owner(owner, ctx):
             continue
-        unresolved: int | None = None
-        try:
-            capsule = capsule_build.load_capsule(data, capsule_id)
-            requirements = (
-                capsule.get("document", {}).get("requirements", {}).get("assets", {})
-                if isinstance(capsule.get("document"), dict)
-                else {}
-            )
-            plan = asset_resolver.resolve(
-                data,
-                requirements if isinstance(requirements, dict) else {},
-                "root-inventory",
-                capsule_id=capsule_id,
-            )
-            unresolved = len(plan.get("unresolved") or [])
-        except Exception:
-            unresolved = None
         matching = [
             item
             for item in runs
@@ -68,7 +50,6 @@ def _capsule_rows(
                 "step_count": int(row.get("step_count") or 0),
                 "created_at": row.get("created_at") or "",
                 "created_by": owner,
-                "asset_unresolved": unresolved,
                 "runs_succeeded": succeeded,
                 "last_run_status": (
                     matching[0].get("status") if matching else None

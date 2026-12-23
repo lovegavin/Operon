@@ -144,7 +144,7 @@ def test_role_filter_uses_shared_account_policy():
     from operon.authorization import role_allows
 
     catalog = command_catalog.load_catalog()
-    for role, expected in (("owner", 108), ("admin", 86), ("agent", 65)):
+    for role, expected in (("owner", 99), ("admin", 77), ("agent", 57)):
         account = {"role": role, "status": "active"}
         specs = mcp_server.tool_definitions(account=account)
         ids = {spec.command.id for spec in specs}
@@ -198,7 +198,7 @@ def test_schema_marks_ticket_and_file_requirements():
     assert {"file", "ticket"} <= required
     assert install.input_schema["properties"]["ticket"]["type"] == "string"
 
-    run = _spec("run.run")
+    run = _spec("analysis.run")
     assert "ticket" not in run.input_schema["properties"]
     assert "capsule" in run.input_schema["required"]
 
@@ -214,7 +214,7 @@ def test_build_server_lists_the_same_tools(tmp_path):
     account = _accounts.verify_mcp_key(key)
     expected = mcp_server.tool_definitions(account=account)
     assert account["role"] == "owner"
-    assert len(tools) == len(expected) == 108
+    assert len(tools) == len(expected) == 99
     assert {tool.name for tool in tools} == {spec.name for spec in expected}
     assert "account__create" in {tool.name for tool in tools}
     assert "mcp_token__issue" in {tool.name for tool in tools}
@@ -252,23 +252,22 @@ def test_version_tool_reaches_a_verbless_family(tmp_path):
     assert "protocols" not in result
 
 
-def test_self_named_module_command_keeps_its_verb(tmp_path, monkeypatch):
-    """run.run is module-owned, unlike the root-owned verb-less version.version."""
+def test_analysis_run_keeps_its_verb(tmp_path, monkeypatch):
     from operon import root_cli
 
     root, _accounts, key = _root(tmp_path)
     seen = []
 
     def fake_main(argv, *, stdin, stdout, stderr):
-        seen.append(list(argv))
+        seen.append(list(argv[5:]))
         print(json.dumps({"schema": "execute/1", "ok": True, "exit_code": 0, "result": {}}), file=stdout)
         return 0
 
     monkeypatch.setattr(root_cli, "main", fake_main)
     capsule_id = "cap1_" + "a" * 64
-    result = mcp_server.dispatch_tool(root, key, "run.run", {"capsule": capsule_id})
+    result = mcp_server.dispatch_tool(root, key, "analysis.run", {"capsule": capsule_id})
     assert "error" not in result, result
-    assert seen and seen[0][5:9] == ["run", "run", "--capsule", capsule_id]
+    assert seen == [["analysis", "run", "--capsule=" + capsule_id]]
 
 
 def test_serve_requires_a_token(tmp_path, capsys):
@@ -329,7 +328,7 @@ def test_human_ticket_for_non_admin_is_still_consumed_once(tmp_path, monkeypatch
 
 def test_human_ticket_bound_to_another_command_is_refused(tmp_path, monkeypatch):
     root, accounts, key, catalog = _agent_context(tmp_path)
-    ticket = accounts.issue_elevated("agent1", "run.run")["token"]
+    ticket = accounts.issue_elevated("agent1", "analysis.run")["token"]
     monkeypatch.setattr(mcp_server, "_run_cli", _cli_ticket_gate(accounts))
     result = mcp_server.dispatch_tool(
         root, key, "account.unlock", {"name": "agent1", "ticket": ticket}, catalog=catalog
@@ -584,13 +583,13 @@ def test_rejected_admin_requests_never_issue_ticket(
 # -- argument gate ------------------------------------------------------------
 def test_unknown_argument_is_rejected(tmp_path):
     root, _accounts, key = _root(tmp_path)
-    result = mcp_server.dispatch_tool(root, key, "run.run", {"bogus": 1})
+    result = mcp_server.dispatch_tool(root, key, "analysis.run", {"bogus": 1})
     assert result["error"]["code"] == "invalid_arguments"
 
 
 def test_missing_required_argument_is_rejected(tmp_path):
     root, _accounts, key = _root(tmp_path)
-    result = mcp_server.dispatch_tool(root, key, "run.run", {})
+    result = mcp_server.dispatch_tool(root, key, "analysis.run", {})
     assert result["error"]["code"] == "invalid_arguments"
 
 

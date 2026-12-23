@@ -99,7 +99,8 @@ def _location(client, actor, peer_id, account="", *, accounts=None):
     for name, saved in remote["accounts"].items():
         assert set(saved) == {"account", "expires_at"}
         assert saved["account"] == name and saved["expires_at"]
-    assert remote["ok"] is remote["selectable"] is remote["logged_in"] is bool(account)
+    assert remote["ok"] is remote["selectable"] is False
+    assert remote["logged_in"] is bool(account)
     assert remote["state"] == ("saved" if account else "sign_in_required")
     assert remote["next_action"] == ("remote.check" if account else "remote.login")
     return remote

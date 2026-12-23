@@ -25,12 +25,13 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .authorization import retired_slot_request
+from .authorization import retired_history_request, retired_slot_request
 from .receipts import ReceiptError, ReceiptStore, iso_utc as _receipt_iso_utc
 
 ENVELOPE_VERSION = "envelope/1"
 RECEIPT_VERSION = "receipt/1"
 
+# Includes historical types so inbox entries can be claimed and settled once.
 PLAN_TYPES = {
     "slot-install",
     "slot-uninstall",
@@ -64,9 +65,7 @@ PLAN_TYPES = {
     "slot-pack",
     "env-status",
     "env-resolve",
-    "run-cancel",
     "asset-list",
-    "graph-list",
     "capsule-query",
     "capsule-verify",
     "library-query",
@@ -333,6 +332,8 @@ class Mailbox:
             raise MailboxError("invalid_plan_type", f"unknown plan type: {plan_type!r}")
         if not isinstance(payload, dict):
             raise MailboxError("invalid_payload", "payload must be a JSON object")
+        if retired_history_request(module, plan_type, payload):
+            raise MailboxError("history_read_only", "Historical capsules and runs are read-only.")
         try:
             digest = hashlib.sha256(_canonical_bytes(payload)).hexdigest()
         except (TypeError, ValueError) as exc:

@@ -433,9 +433,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     # -- background tasks --------------------------------------------
     task_kinds = {
         "library-installer.deploy-assets": "asset-plan",
-        "capsule.build": "capsule-build",
-        "run.run": "capsule-run",
-        "remote.run": "capsule-run",
+        "analysis.build": "capsule-build",
     }
 
     def _execute_serialized(
@@ -578,13 +576,12 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         ticket_value = (ticket or "").strip() or None
         if str(getattr(spec, "ticket", "none") or "none").lower() in ("command", "plan") and not ticket_value:
             return _task_ticket_required(spec)
-        target = str(args.get("name") or "") if command_id == "remote.run" else "local"
         task_data = data_dir(root_path)
         task = command_tasks.create(
             task_data,
             command=command_id,
             kind=kind,
-            target=target or "local",
+            target="local",
             account=principal.username,
         )
         command_tasks.add_step(
@@ -774,13 +771,11 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             raise ApiError("capsule_unknown", "capsule not found", status=404)
         if not isinstance(document, dict) or document.get("capsule_id") != capsule_id:
             raise ApiError("capsule_unknown", "capsule not found", status=404)
-        creator = document.get("created_by")
-        if isinstance(creator, dict):
-            # Current builder records use {"account": ..., "root_id": ...};
-            # older capsule fixtures used {"username": ...}. Both identify
-            # the native creator account of this local capsule record.
-            creator = creator.get("account") or creator.get("username")
-        if principal.role not in ("owner", "admin") and creator != principal.username:
+        from operon.root_modules import _owner_value, _visible_owner
+        from operon.root_state import root_fingerprint
+
+        ctx = {"account": principal.username, "role": principal.role, "root_id": root_fingerprint(root_path)}
+        if not _visible_owner(_owner_value(document.get("created_by"), ctx), ctx):
             raise ApiError("capsule_unknown", "capsule not found", status=404)
         return {"schema": "capsule-detail/1", "ok": True, "capsule": document}
 

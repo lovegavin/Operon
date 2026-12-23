@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import shlex
 import sys
 
@@ -18,8 +17,6 @@ from operon.libraries.manifest import SCHEMA_ID
 from operon.libraries.package import build_library_wheel
 from operon.root_remote import RemoteAdapter, RemoteError
 from operon.slots.installer import install_slot, slot_path
-
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SLOT = "audit-slot"
 LIBRARY = "audit-lib"
@@ -58,11 +55,7 @@ def _bootstrap(root):
 
 
 def _loopback_exec(server_root):
-    return "env PYTHONPATH=%s %s -m operon.root_cli --root %s __remote-exec" % (
-        shlex.quote(REPO),
-        shlex.quote(sys.executable),
-        shlex.quote(str(server_root)),
-    )
+    return shlex.join([sys.executable, "-B", "-m", "operon.entry", "--root", str(server_root), "__remote-exec"])
 
 
 def _make_pair(tmp_path):
@@ -149,7 +142,8 @@ def _assert_removed(code, out, err, command):
     error = json.loads(err)["error"]
     assert error["code"] == "remote_management_removed"
     assert error["details"]["command"] == command
-    assert "remote.run" in error["details"]["allowed"]
+    assert "remote.run" not in error["details"]["allowed"]
+    assert "remote.check" in error["details"]["allowed"]
 
 
 def test_remote_uninstall_cli_is_removed_and_keeps_server_inventory(tmp_path):

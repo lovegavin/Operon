@@ -214,9 +214,10 @@ def test_ssh_cli_and_http_signin_isolation_and_reconnect(ssh_peer, gateway, tmp_
         assert local["selectable"] and remote["logged_in"] and remote["identity_verified"]
         assert remote["state"] == "saved" and remote["next_action"] == "remote.check"
         assert not remote["selectable"] and not remote["ok"]
-        denied = api("run", name="lab", capsule=capsule,
-                     expected_root_id=remote["root_id"], expected_account="worker")
-        assert not denied["ok"] and denied["error"]["code"] == "remote_method_forbidden"
+        denied = client.post("/api/execute", json={"command": "remote.run", "args": {
+            "name": "lab", "capsule": capsule, "expected_root_id": remote["root_id"], "expected_account": "worker",
+        }})
+        assert denied.status_code == 404 and denied.json()["error"]["code"] == "unknown_command"
         assert peer.calls == prior
     peer.accounts.set_compute_grant("worker", profile["root_id"], granted=False, actor="operator")
     _public(cli("remote", "login", "lab", "--username", "reviewer", "--password-stdin",
@@ -342,13 +343,13 @@ client.CODEX = sys.argv[2]
 with tempfile.TemporaryDirectory() as tmp:
     with client._codex(json.load(sys.stdin), Path(tmp), family="remote") as (tools, call):
         capsule = sys.argv[3]
-        assert set(tools) == {"remote__show", "remote__check"} | ({"remote__run"} if capsule else set())
+        assert set(tools) == {"remote__show", "remote__check"}
         profile, access = [client._payload(call(verb, name="lab")) for verb in ("show", "check")]
         if capsule:
             denied = call("run", name="lab", capsule=capsule, expected_root_id=profile["root_id"],
                           expected_account=profile["account"])
             assert denied["isError"]
-            assert json.loads(denied["content"][0]["text"])["error"]["code"] == "remote_method_forbidden"
+            assert json.loads(denied["content"][0]["text"])["error"]["code"] == "tool_unknown"
         print(json.dumps([profile, access]))
 """
 
@@ -357,7 +358,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     reason="Set OPERON_TEST_WINDOWS_PYTHON and OPERON_TEST_WINDOWS_CODEX from WSL")
 @pytest.mark.parametrize(("gateway", "with_run"), [
     (("remote.check,remote.show", False), False),
-    (("remote.check,remote.show,remote.run", False), True),
+    (("remote.check,remote.show", False), True),
 ], indirect=["gateway"], ids=["read-only", "grant-without-transfer"])
 def test_windows_codex_verifies_local_ssh_signin_from_wsl(ssh_peer, gateway, tmp_path, with_run):
     config, admin, cli, key_id = gateway
