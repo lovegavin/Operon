@@ -1,0 +1,363 @@
+"""Canvas validation and recovery through Chromium under docs/protocol/{graph,capsule}.md."""
+
+from contextlib import contextmanager
+import json
+
+import httpx
+import pytest
+
+from test_studio_analysis_live import live_studio, studio_chrome
+
+
+@contextmanager
+def _alice(url):
+    with httpx.Client(base_url=url, trust_env=False, timeout=15) as web:
+        auth = web.post('/api/auth/login', json={'account': 'alice', 'password': 'Alice-Test-12345'})
+        web.headers['Authorization'] = 'Bearer ' + auth.raise_for_status().json()['token']
+
+        def api(verb, **args):
+            response = web.post('/api/execute', json={'command': 'analysis.' + verb, 'args': args})
+            data = response.raise_for_status().json()
+            assert data['ok'], data
+            return data['result']
+
+        yield api
+
+
+DRIVER = r"""
+  const win = doc.defaultView, q = selector => doc.querySelector(selector);
+  const c = id => q('#canvas-' + id);
+  const control = selector => c('inspector').querySelector(selector);
+  const node = id => q('.workflow-node[data-node="' + id + '"]');
+  const op = name => q('#canvas-palette [data-operator="' + name + '"]');
+  const addInput = () => q('#canvas-palette [data-add-input]').click();
+  const raw = () => control('[data-input-text]');
+  const param = key => control('[data-param="' + key + '"]');
+  const output = key => control('[data-final="' + key + '"]');
+  const port = key => control('[data-connection="' + key + '"]');
+  const revision = () => c('revision').textContent.trim();
+  const edit = (target, text, event = 'input') => {
+    check(target && !target.matches(':disabled'), 'editable field');
+    target.value = text;
+    check(target.value === text, 'available choice');
+    target.dispatchEvent(new win.Event(event, {bubbles:true}));
+  };
+  const send = win.fetch, saves = [], builds = [];
+  win.fetch = async (url, init) => {
+    if (url === '/api/execute') {
+      const {command,args} = JSON.parse(init.body);
+      if (command === 'analysis.save') saves.push(args);
+      if (command === 'analysis.build') builds.push(args);
+    }
+    return send.call(win, url, init);
+  };
+  async function perform(action) {
+    check(!c(action).disabled, action + ' enabled');
+    c(action).click();
+    await wait(action, () => !q('#page-canvas').inert);
+  }
+  async function saveGraph() {
+    await perform('save');
+    check(/^[a-f0-9]{64}$/.test(revision()), 'revision saved: ' + c('result').textContent);
+    return revision();
+  }
+  async function build() {
+    await perform('build');
+    const id = c('result').textContent.trim();
+    check(!c('use').disabled && /^cap_[a-f0-9]{64}$/.test(id), 'capsule built');
+    return id;
+  }
+  function group() {
+    op('table.group').click();
+    edit(port('csv'), 'input.csv1', 'change');
+    edit(param('group'), '门店');
+    edit(param('value'), '金额');
+    edit(output('groups'), 'rows');
+  }
+  q('#nav a[href="#/canvas"]').click();
+  await wait('enabled canvas', () => !q('#page-canvas').hidden && op('table.group'));
+  edit(c('graph-id'), 'branch');
+  const original = '门店,金额\n旧店,1\n', replacement = '门店,金额\n新店,9\n';
+  addInput();
+  edit(raw(), original);
+"""
+
+
+UNDO = DRIVER + r"""
+  group();
+  const saved = await saveGraph();
+  check(!c('build').disabled, 'original ready');
+  if (clearAll) c('clear').click();
+  else node('input.csv1').querySelector('[data-remove]').click();
+  check(!node('input.csv1') && c('build').disabled, 'removed old input');
+  addInput();
+  check(!raw().value, 'new input starts empty');
+  edit(raw(), replacement);
+  c('undo').click();
+  check(!node('input.csv1'), 'undo replacement input');
+  c('undo').click();
+  check(node('input.csv1') && node('n1') && revision() === saved, 'restore original graph');
+  node('input.csv1').click();
+  check(clearAll ? !raw().value && c('build').disabled : raw().value === original && !c('build').disabled,
+    'undo must never attach the new input to the original node');
+  c('redo').click();
+  c('redo').click();
+  node('input.csv1').click();
+  check(raw().value === replacement, 'redo must not attach old input to the new node');
+  c('undo').click();
+  c('undo').click();
+  node('input.csv1').click();
+  edit(raw(), original);
+  const capsule = await build();
+  check(saves.length === 1 && builds.length === 1 && JSON.parse(builds[0].inputs).csv1 === original,
+    'build after deliberate input confirmation');
+  await observe({capsule, saved});
+"""
+
+
+@pytest.mark.parametrize('live_studio', ['const clearAll = ' + flag + ';\n' + UNDO for flag in ('false', 'true')],
+                         indirect=True, ids=['remove-node', 'clear-canvas'])
+def test_undo_does_not_reuse_replacement_file_under_same_input_name(live_studio, tmp_path):
+    observed = live_studio[0].get(timeout=35)
+    assert 'capsule' in observed, observed
+    plan, = (tmp_path / 'data/analysis').glob('*/capsules/*/plan.json')
+    assert plan.parent.name == observed['capsule']
+    files = json.loads(plan.read_bytes())['files']
+    assert '门店,金额\n旧店,1\n' in files.values() and '新店' not in plan.read_text(encoding='utf-8')
+
+
+CONNECTIONS = DRIVER + r"""
+  const choose = key => node(key).click();
+  const connect = (source, target) => {
+    const out = node(source).querySelector('.port-out'), into = node(target).querySelector('.port-in');
+    check(out && into, 'connectable nodes');
+    for (const [type, el] of [['mousedown', out], ['mousemove', into], ['mouseup', into]]) {
+      const rect = el.getBoundingClientRect();
+      el.dispatchEvent(new win.MouseEvent(type, {bubbles:true, cancelable:true, buttons:type === 'mouseup' ? 0 : 1,
+        clientX:rect.left + rect.width / 2, clientY:rect.top + rect.height / 2}));
+    }
+  };
+  const edges = () => c('edges').querySelectorAll('path.canvas-edge').length;
+  const choices = key => [...port(key).options].map(row => row.value).filter(Boolean);
+  const rejected = async reason => {
+    await perform('save');
+    check(!revision() && !c('result').hidden && c('result').textContent && c('build').disabled &&
+      !q('#canvas-saved-rows [data-canvas-graph-load]'), 'reject ' + reason);
+  };
+  const drop = new win.DataTransfer();
+  const drag = (el, type) => el.dispatchEvent(new win.DragEvent(type,
+    {bubbles:true, cancelable:true, dataTransfer:drop, clientX:350, clientY:200}));
+  drag(op('table.group'), 'dragstart');
+  drag(q('#canvas'), 'dragover');
+  drag(q('#canvas'), 'drop');
+  check(node('n1') && !port('csv').value, 'dropped group');
+  edit(param('group'), '门店');
+  edit(output('groups'), 'rows, alias');
+  connect('input.csv1', 'n1');
+  check(edges() === 1 && port('csv').value === 'input.csv1', 'text to text');
+  await rejected('missing measure');
+  check(param('group').value === '门店' && output('groups').value === 'rows, alias', 'preserve incomplete draft');
+  edit(param('value'), '金额');
+  const editor = () => control('[data-params-json]');
+  const broken = '{"group":"门店",';
+  edit(editor(), broken);
+  editor().dispatchEvent(new win.Event('change', {bubbles:true}));
+  await rejected('malformed parameters');
+  choose('input.csv1');
+  check(raw().value === original, 'invalid draft leaves CSV intact');
+  choose('n1');
+  check(editor().value === broken, 'retain unfinished JSON');
+  edit(param('value'), '金额');
+  check(JSON.parse(editor().value).group === '门店', 'structured edit replaces invalid JSON');
+  op('chart.bar').click();
+  check(choices('groups').join() === 'n1.groups', 'incompatible text excluded');
+  connect('input.csv1', 'n2');
+  check(edges() === 1 && !port('groups').value && c('status').textContent, 'reject dragged type mismatch');
+  edit(output('svg'), 'chart');
+  await rejected('missing connection');
+  connect('n1', 'n2');
+  check(edges() === 2 && port('groups').value === 'n1.groups', 'json to json');
+  choose('n1');
+  check(choices('csv').join() === 'input.csv1', 'descendant and self excluded');
+  connect('n2', 'n1');
+  check(edges() === 2 && port('csv').value === 'input.csv1' && c('status').textContent,
+    'reject cycle and preserve existing connection');
+  c('edges').querySelector('path.canvas-edge[data-edge="1"]').dispatchEvent(
+    new win.MouseEvent('click', {bubbles:true}));
+  check(edges() === 1, 'remove edge');
+  c('undo').click();
+  check(edges() === 2, 'restore removed edge');
+  choose('n2');
+  edit(output('svg'), 'alias');
+  await rejected('duplicate final name');
+  check(output('svg').value === 'alias' && port('groups').value === 'n1.groups', 'retain bindings after duplicate');
+  edit(output('svg'), 'chart');
+  const first = await saveGraph();
+  const capsule = await build();
+  const load = q('#canvas-saved-rows [data-canvas-graph-load="' + first + '"]');
+  load.click();
+  await wait('load without input', () => !q('#page-canvas').inert && c('build').disabled && c('use').disabled);
+  choose('n1');
+  check(revision() === first && param('value').value === '金额' &&
+    output('groups').value.split(',').map(x => x.trim()).sort().join() === 'alias,rows', 'reload aliases');
+  edit(param('value'), '含税');
+  check(!revision() && c('build').disabled && c('use').disabled, 'editing invalidates prior plan');
+  choose('input.csv1');
+  check(!raw().value, 'revision does not retain raw CSV');
+  edit(raw(), '门店,含税\n新店,9\n新店,5\n');
+  const second = await saveGraph();
+  const rebuilt = await build();
+  check(first !== second && capsule !== rebuilt && builds.length === 2 &&
+    saves.at(-1).base_revision === first && !JSON.stringify(saves).includes('旧店'), 'new graph and frozen inputs');
+  await observe({first, capsule, second, rebuilt});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [CONNECTIONS], indirect=True, ids=['links-and-validation'])
+def test_canvas_reject_invalid_draft_repair_save_and_rebuild(live_studio):
+    observations, _, _, url = live_studio
+    seen = observations.get(timeout=45)
+    assert 'rebuilt' in seen, seen
+    with _alice(url) as api:
+
+        history = api('list')
+        assert len(history['graphs']) == len(history['capsules']) == 2
+        for version, key, column, label, count, total in [
+                ('first', 'capsule', '金额', '旧店', 1, 1), ('second', 'rebuilt', '含税', '新店', 2, 14)]:
+            revision = seen[version]
+            graph = api('show', revision=revision)['graph']
+            first, second = graph['nodes']
+            assert first['params'] == {'group': '门店', 'value': column}
+            assert first['inputs'] == {'csv': 'input.csv1'} and second['inputs'] == {'groups': 'n1.groups'}
+            assert graph['outputs'] == {'rows': 'n1.groups', 'alias': 'n1.groups', 'chart': 'n2.svg'}
+            record = api('run', capsule=seen[key])
+            assert record['status'] == 'succeeded' and record['revision'] == revision
+            data = record['result']
+            assert data['rows'] == data['alias'] == [{'group': label, 'sum': total, 'count': count, 'mean': total / count}]
+            assert label in data['chart']
+
+
+FILES = DRIVER + r"""
+  group();
+  const saved = await saveGraph();
+  const first = await build();
+  node('input.csv1').click();
+  const file = bytes => new win.File([bytes], '私人原件.csv', {type:'text/csv'});
+  function choose(item) {
+    const transfer = new win.DataTransfer();
+    transfer.items.add(item);
+    const picker = control('[data-input-file]');
+    picker.files = transfer.files;
+    picker.dispatchEvent(new win.Event('change', {bubbles:true}));
+    return picker;
+  }
+  for (const bytes of ['', new Uint8Array([255]), 'a\0b', 'a'.repeat(1048577)]) {
+    const picker = choose(file(bytes));
+    await wait('reject file', () => !picker.isConnected && c('status').textContent.includes('UTF-8'));
+    check(!raw().value && c('build').disabled && c('use').disabled && revision() === saved &&
+      !c('result').textContent.includes(first), 'remove old result and invalid replacement');
+    edit(raw(), original);
+    check(!c('build').disabled, 'manual recovery');
+  }
+  for (const text of ['', '  \n']) {
+    edit(raw(), text);
+    check(c('build').disabled, 'no empty pasted input');
+  }
+  const unreadable = file(original);
+  unreadable.arrayBuffer = async () => { throw Error('file disappeared'); };
+  const picker = choose(unreadable);
+  await wait('unreadable file', () => !picker.isConnected && !raw().value);
+  check(c('build').disabled && c('status').textContent.includes('UTF-8') &&
+    !c('status').textContent.includes('disappeared'), 'failed disk read');
+  const stalled = file(original);
+  let release;
+  stalled.arrayBuffer = () => new Promise(done => { release = done; });
+  choose(stalled);
+  check(release && c('build').disabled, 'no build during read');
+  edit(raw(), replacement);
+  release(new TextEncoder().encode(original).buffer);
+  await new Promise(done => setTimeout(done, 0));
+  check(raw().value === replacement && !c('build').disabled, 'typing supersedes late disk read');
+  const typed = await build();
+  check(typed !== first && JSON.parse(builds[1].inputs).csv1 === replacement, 'build current value');
+  const rawLimit = 'x'.repeat(1048576);
+  edit(raw(), rawLimit);
+  check(c('use').disabled && !c('result').textContent.includes(typed), 'changing input clears old ID');
+  await perform('build');
+  check(c('use').disabled && builds.length === 2 && c('result').textContent.includes('1 MiB') &&
+    raw().value === rawLimit, 'size includes JSON, keep local text for revision');
+  const valid = '\ufeff门店,金额\r\n确认,7\r\n';
+  choose(file(valid));
+  await wait('replacement ready', () => !c('build').disabled && raw().value.includes('确认'));
+  const loaded = await build();
+  check(JSON.parse(builds[2].inputs).csv1 === valid && !JSON.stringify(builds).includes('私人原件.csv'),
+    'freeze exact UTF-8 text without local filename');
+  await observe({first, typed, loaded});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [FILES], indirect=True, ids=['local-files'])
+def test_canvas_recover_invalid_or_late_local_file_before_building(live_studio, tmp_path):
+    seen = live_studio[0].get(timeout=45)
+    assert 'loaded' in seen, seen
+    expected = {seen['first']: '门店,金额\n旧店,1\n', seen['typed']: '门店,金额\n新店,9\n',
+                seen['loaded']: '\ufeff门店,金额\r\n确认,7\r\n'}
+    plans = list((tmp_path / 'data/analysis').glob('*/capsules/*/plan.json'))
+    assert len(expected) == len(plans) == 3
+    for plan in plans:
+        files = json.loads(plan.read_bytes())['files']
+        assert [value for name, value in files.items() if name.startswith('inputs/')] == [expected[plan.parent.name]]
+        assert not list((plan.parent / 'runs').glob('*.json'))
+
+
+FIRST_SAVE = DRIVER + r"""
+  group();
+  const drafts = () => param('value').value === '金额' && output('groups').value === 'rows' &&
+    port('csv').value === 'input.csv1';
+  check(!q('#canvas-saved-rows [data-canvas-graph-load]') && drafts(), 'start from a new graph');
+  await observe({lease:'first-save'});
+  await perform('save');
+  check(!revision() && !c('compare').hidden && c('keep').hidden && c('save').disabled &&
+    c('build').disabled && drafts(), 'concurrent creation requires explicit comparison');
+  check(saves.length === 1 && saves[0].create_only === true && !('base_revision' in saves[0]),
+    'atomic first save');
+  await perform('compare');
+  check(!c('result').hidden && c('result').textContent.includes('抢先保存') && drafts() &&
+    !c('keep').hidden && !c('keep').disabled, 'compare without replacing draft');
+  node('input.csv1').click();
+  check(raw().value === original, 'local text retained');
+  await observe({lease:'compared'});
+  await perform('keep');
+  const kept = revision();
+  check(saves.length === 2 && !saves[1].create_only && kept && !c('build').disabled &&
+    c('compare').hidden && c('keep').hidden, 'reviewed save');
+  check(q('#canvas-saved-rows [data-canvas-graph-load="' + kept + '"]') &&
+    !JSON.stringify(saves).includes('旧店'), 'saved the graph only');
+  const capsule = await build();
+  await observe({kept, base:saves[1].base_revision, capsule});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [FIRST_SAVE], indirect=True, ids=['concurrent-creation'])
+def test_canvas_first_save_collision_requires_review_before_a_new_revision(live_studio):
+    observations, resume, _, url = live_studio
+    assert observations.get(timeout=35) == {'lease': 'first-save'}
+    with _alice(url) as api:
+
+        graph = api('discover')['example']['graph']
+        graph.update(graph_id='branch', name='抢先保存')
+        initial = api('save', graph=json.dumps(graph), create_only=True)
+        before = api('list')
+        resume.set()
+        assert observations.get(timeout=35) == {'lease': 'compared'}
+        assert api('list') == before
+        resume.set()
+        seen = observations.get(timeout=35)
+        assert seen.get('base') == initial['revision'], seen
+        assert api('show', revision=initial['revision']) == initial
+        history = api('list')
+        assert len(history['graphs']) == 2
+        assert [row['revision'] for row in history['graphs'] if row['current']] == [seen['kept']]
+        assert history['capsules'] == [{'capsule_id': seen['capsule'], 'revision': seen['kept'], 'runs': []}]
+        record = api('run', capsule=seen['capsule'])
+        assert record['result'] == {'rows': [{'group': '旧店', 'count': 1, 'sum': 1, 'mean': 1}]}

@@ -512,7 +512,9 @@ operon account bootstrap</pre>
         <div class="canvas-topline">
           <h1>Canvas</h1>
           <label class="canvas-graph-label">Graph <input id="canvas-graph-id" value="canvas_graph" size="14"></label>
+          <label class="canvas-graph-label">Name <input id="canvas-name" size="14"></label>
           <div class="canvas-meta">
+            <code id="canvas-revision"></code>
             <span id="canvas-meta-nodes">0 nodes</span>
             <span class="meta-dot"></span>
             <span id="canvas-meta-edges">0 edges</span>
@@ -522,6 +524,10 @@ operon account bootstrap</pre>
         </div>
         <div class="canvas-toolbar">
           <button id="canvas-save" type="button" class="primary-button">Save revision</button>
+          <button id="canvas-compare" type="button" class="ghost" hidden>Review saved graph</button>
+          <button id="canvas-keep" type="button" class="ghost" hidden>Save my draft as another revision</button>
+          <button id="canvas-build" type="button" disabled>Build with these inputs</button>
+          <button id="canvas-use" type="button" class="ghost" disabled>Open capsule in analysis</button>
           <button id="canvas-open" class="ghost" type="button">Open saved</button>
           <button id="canvas-undo" class="ghost" type="button" disabled title="Undo (Ctrl+Z)">Undo</button>
           <button id="canvas-redo" class="ghost" type="button" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
@@ -531,16 +537,16 @@ operon account bootstrap</pre>
       </div>
       <div id="canvas-saved-pool" class="canvas-saved-pool" aria-label="saved graph pool">
         <div class="canvas-saved-head">
-          <div><strong>已保存的图</strong> <span class="muted small">图池 · 普通账户仅本人；本根所有者/管理员可见全部账户</span></div>
+          <div><strong>My saved revisions</strong></div>
           <div class="canvas-saved-controls">
-            <input id="canvas-saved-search" type="search" placeholder="搜索图名、图 ID、所有者" autocomplete="off" aria-label="搜索已保存的图">
-            <button id="canvas-saved-refresh" type="button" class="ghost">刷新图列表</button>
+            <input id="canvas-saved-search" type="search" placeholder="Graph name, ID or revision" autocomplete="off" aria-label="Graph name, ID or revision">
+            <button id="canvas-saved-refresh" type="button" class="ghost">Refresh</button>
           </div>
         </div>
         <p id="canvas-saved-summary" class="muted small" role="status">正在读取已保存的图…</p>
         <div class="ledger-wrap canvas-saved-wrap">
           <table class="ledger-table canvas-saved-table">
-            <thead><tr><th>名称 / 图 ID</th><th>所有者</th><th>修订</th><th>节点 / 连接</th><th>可见性</th><th>操作</th></tr></thead>
+            <thead><tr><th>Graph</th><th>Revision</th><th>Inputs</th><th>Nodes / connections</th><th>Outputs</th><th>Actions</th></tr></thead>
             <tbody id="canvas-saved-rows"><tr><td colspan="6" class="muted">正在读取已保存的图…</td></tr></tbody>
           </table>
         </div>
@@ -548,7 +554,7 @@ operon account bootstrap</pre>
       <div class="canvas-layout">
         <aside class="palette canvas-panel">
           <div class="panel-heading"><span>Library</span><span class="panel-hint">Drag or click</span></div>
-          <input id="canvas-search" type="search" placeholder="Search readers and operators" autocomplete="off">
+          <input id="canvas-search" type="search" placeholder="Search operators" autocomplete="off">
           <div id="canvas-palette" class="palette-list"></div>
         </aside>
         <div id="canvas" class="canvas-workspace">

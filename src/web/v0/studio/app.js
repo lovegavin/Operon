@@ -240,12 +240,11 @@ function resetSessionView() {
   canvasState.history = [];
   canvasState.future = [];
   canvasState.selected = null;
-  canvasState.selectedReader = null;
+  resetCanvasSession();
   canvasState.drag = null;
   canvasState.link = null;
   canvasState.graphs = [];
   canvasState.filter = "";
-  canvasState.schemas = {};
   state.capsuleGraphLoading = false;
   state.capsuleGraphError = "";
   b80ReceiptView.family = "all";
@@ -3321,8 +3320,9 @@ async function loadModules() {
 
 // ---------------------------------------------------------------- canvas (node editor)
 const canvasState = {
-  nodes: [], edges: [], seq: 1, drag: null, link: null, selected: null, selectedReader: null,
-  operators: [], readers: [], libraries: [], slots: [], schemas: {}, graphs: [], filter: "", history: [], future: [],
+  nodes: [], edges: [], seq: 1, drag: null, link: null, selected: null,
+  operators: [], graphs: [], filter: "", history: [], future: [],
+  values: new WeakMap(), reads: new Map(), saved: null, conflict: null, capsule: null, busy: false, request: 0,
   view: { x: 0, y: 0, zoom: 1 }, pan: null,
 };
 
@@ -3345,12 +3345,13 @@ function canvasViewportMetrics() {
 }
 
 function canvasSnapshot() {
-  return JSON.stringify({
-    nodes: canvasState.nodes.map((node) => ({ ...node })),
+  // Preserve a raw input's identity across undo, without copying its content into history.
+  return {
+    nodes: canvasState.nodes.map(node => node.raw ? {...node} : structuredClone(node)),
     edges: canvasState.edges.map((edge) => ({ ...edge })),
     seq: canvasState.seq,
     view: { x: canvasState.view.x, y: canvasState.view.y, zoom: canvasState.view.zoom },
-  });
+  };
 }
 
 function canvasPushHistory() {
@@ -3367,8 +3368,9 @@ function canvasSyncHistoryButtons() {
   if (redo) redo.disabled = canvasState.future.length === 0;
 }
 
-function canvasRestore(snapshot) {
-  const parsed = JSON.parse(snapshot);
+function canvasRestore(parsed) {
+  canvasState.reads.clear();
+  canvasState.drag = null;
   canvasState.nodes = parsed.nodes || [];
   canvasState.edges = parsed.edges || [];
   canvasState.seq = parsed.seq || canvasState.nodes.length + 1;
@@ -3423,198 +3425,85 @@ function canvasResult(message) {
   el.textContent = message || "";
 }
 
-async function canvasLoadOperators() {
-  const listing = await runQuery("library-installer.list");
-  const libraries = (listing.libraries || []).map((row) => ({ name: row.name, version: row.version }));
-  const rows = [];
-  for (const library of libraries) {
-    const detail = await runQuery("operator.list", { library: library.name });
-    for (const row of detail.operators || []) {
-      rows.push({ id: row.id, library: row.library || library.name, title: row.title || String(row.id).split(".").pop() });
-    }
-  }
-  let readers = [];
-  try {
-    const response = await runQuery("operator.readers", {});
-    readers = response.readers || [];
-  } catch (_) {
-    readers = [];
-  }
-  let slots = [];
-  try {
-    const response = await runQuery("slot-installer.list");
-    slots = response.slots || [];
-  } catch (_) {
-    slots = [];
-  }
-  return { rows, libraries, readers, slots };
-}
-
-/* build80 v2 — saved-graph pool: searchable listing over the real graph.list/graph.show catalog. */
+// Only declared graph bindings and raw input names are saved. See docs/protocol/graph.md.
 const canvasGraphPool = { rows: [], loaded: false, error: "", search: "" };
 
-function canvasGraphOwner(row) {
-  return b80RecordOwnerName(row && row.created_by) || L("未记录", "Not recorded");
+function resetCanvasSession() {
+  canvasState.request++;
+  canvasState.values = new WeakMap();
+  canvasState.reads.clear();
+  canvasState.saved = canvasState.conflict = canvasState.capsule = canvasState.pan = null;
+  canvasState.operators = [];
+  canvasState.seq = 1;
+  canvasState.view = {x: 0, y: 0, zoom: 1};
+  canvasState.busy = false;
+  $("#canvas-graph-id").value = "canvas_graph";
+  $("#canvas-name").value = $("#canvas-search").value = "";
+  $("#page-canvas").inert = false;
+  for (const name of ["nodes", "edges", "inspector", "palette", "saved-summary"]) $("#canvas-" + name).textContent = "";
+  canvasStatus("", "");
+  canvasResult("");
+  canvasSyncHistoryButtons();
+  canvasUpdateMeta();
 }
 
 function renderCanvasSavedGraphs() {
   const body = $("#canvas-saved-rows");
   const summary = $("#canvas-saved-summary");
-  if (!body) return;
-  if (canvasGraphPool.error && !canvasGraphPool.rows.length) {
-    body.innerHTML = `<tr><td colspan="6" class="muted">${L(`读取图列表失败：${esc(canvasGraphPool.error)}`, `Could not read graph list: ${esc(canvasGraphPool.error)}`)}</td></tr>`;
-    if (summary) summary.textContent = L("读取已保存的图失败，请检查连接后重试。", "Could not read saved graphs. Check the connection and retry.");
-    return;
-  }
-  const isAdmin = targetRootCanAdmin("local");
-  const username = String((state.account && state.account.username) || "");
-  const searchInput = $("#canvas-saved-search");
-  const needle = String((searchInput && searchInput.value) || canvasGraphPool.search || "").trim().toLowerCase();
-  const all = canvasGraphPool.rows || [];
-  const shown = all.filter((row) => {
-    if (!needle) return true;
-    return [row.name, row.graph_id, canvasGraphOwner(row)].some((value) => String(value || "").toLowerCase().includes(needle));
-  });
-  if (summary) {
-    summary.textContent = all.length
-      ? L(`共 ${all.length} 张已保存的图${needle ? `，匹配 ${shown.length} 张` : ""}。${isAdmin ? "本根所有者/管理员可见并管理全部账户的图。" : "普通账户只看到自己的图；本根所有者/管理员可见全部账户的图。"}`,
-          `${all.length} saved graph${all.length === 1 ? "" : "s"}${needle ? `, ${shown.length} matching` : ""}. ${isAdmin ? "Root owners/admins can view and manage all accounts' graphs." : "Ordinary accounts see only their own graphs; root owners/admins can see all accounts' graphs."}`)
-      : L("本根还没有已保存的图。在画布中添加节点后点击“保存修订”即可创建。", "This root has no saved graphs yet. Add nodes on the canvas and click Save revision to create one.");
-  }
-  if (!all.length) {
-    body.innerHTML = `<tr><td colspan="6" class="muted">${L("本根还没有已保存的图。普通账户只看到自己的图；本根所有者/管理员可见全部账户的图。", "This root has no saved graphs yet. Ordinary accounts see only their own graphs; root owners/admins can see all accounts' graphs.")}</td></tr>`;
-    return;
-  }
-  if (!shown.length) {
-    body.innerHTML = `<tr><td colspan="6" class="muted">${L(`没有匹配“${esc(needle)}”的已保存图。`, `No saved graph matches “${esc(needle)}”.`)}</td></tr>`;
-    return;
-  }
-  body.innerHTML = shown.map((row) => {
-    const id = String(row.graph_id || "");
-    const owner = canvasGraphOwner(row);
-    const mine = Boolean(username) && (owner === username || owner.endsWith(`:${username}`));
-    const counts = row._show_error
-      ? `<span class="error-text">${L(`详情读取失败：${esc(row._show_error)}`, `Could not read details: ${esc(row._show_error)}`)}</span>`
-      : L(`${esc(String(row.node_count))} 个节点 · ${esc(String(row.edge_count))} 条连接`, `${esc(String(row.node_count))} node${String(row.node_count) === "1" ? "" : "s"} · ${esc(String(row.edge_count))} edge${String(row.edge_count) === "1" ? "" : "s"}`);
-    const visibility = isAdmin ? (mine ? L("本人 · 管理员可见全部", "Mine · all admins can view") : L("管理员可见全部账户", "Visible to all admins")) : L("仅本人及管理员可见", "Only me and admins");
-    return `<tr data-canvas-graph-id="${esc(id)}">
-      <td><strong>${esc(row.name || id)}</strong><span class="b80-row-target"><code>${esc(id)}</code></span></td>
-      <td>${esc(owner)}</td>
-      <td>r${esc(String(row.revision ?? "—"))}</td>
-      <td>${counts}</td>
-      <td><span class="muted small">${esc(visibility)}</span></td>
-      <td class="canvas-saved-actions"><button class="ghost" type="button" data-canvas-graph-load="${esc(id)}">${L("载入", "Load")}</button><button class="ghost asset-danger" type="button" data-canvas-graph-delete="${esc(id)}" data-canvas-graph-name="${esc(String(row.name || id))}">${L("删除", "Delete")}</button></td>
-    </tr>`;
-  }).join("");
+  const query = canvasGraphPool.search.toLowerCase().trim();
+  const shown = canvasGraphPool.rows.filter(row =>
+    [row.name, row.graph_id, row.revision].some(text => text.toLowerCase().includes(query)));
+  summary.textContent = canvasGraphPool.error || L(
+    `显示 ${shown.length} 条修订。载入会替换画布及当前输入，请先保存草稿。`,
+    `Showing ${shown.length} revisions. Loading replaces the canvas and its inputs. Save your draft first.`);
+  body.innerHTML = shown.map(row => `<tr data-canvas-graph-id="${esc(row.graph_id)}">
+    <td data-no-i18n><strong>${esc(row.name)}</strong> · <code>${esc(row.graph_id)}</code></td>
+    <td><code title="${esc(row.revision)}">${esc(row.revision.slice(0,12))}</code> ${row.current ? L("最新","Current") : ""}</td>
+    <td>${esc(row.input_count)}</td><td>${esc(row.node_count)} / ${esc(row.edge_count)}</td><td>${esc(row.output_count)}</td>
+    <td><button type="button" class="ghost" data-canvas-graph-load="${esc(row.revision)}">${L("载入","Load")}</button></td>
+  </tr>`).join("");
 }
 
 async function refreshCanvasGraphPool() {
-  const body = $("#canvas-saved-rows");
-  if (body && !canvasGraphPool.rows.length) body.innerHTML = `<tr><td colspan="6" class="muted">${L("正在读取已保存的图…", "Loading saved graphs…")}</td></tr>`;
+  const epoch = state.sessionEpoch;
+  const request = ++canvasState.request;
+  const active = () => epoch === state.sessionEpoch && request === canvasState.request;
   try {
-    const listing = await runQuery("graph.list");
-    const rows = Array.isArray(listing.graphs) ? listing.graphs : [];
-    const detailed = await Promise.all(rows.map(async (row) => {
-      const id = String(row.graph_id || row.id || "");
-      const hasListCounts = Number.isInteger(row.node_count) && row.node_count >= 0 &&
-        Number.isInteger(row.edge_count) && row.edge_count >= 0;
-      if (hasListCounts) {
-        // graph.list now carries authoritative counts from the latest saved
-        // revision.  Listing a pool must not load every graph body.
-        return {
-          ...row, graph_id: id, name: row.name || id,
-          created_by: row.created_by || "",
-          revision: row.latest_revision ?? row.revision ?? "—",
-          node_count: row.node_count,
-          edge_count: row.edge_count,
-          _show_error: "",
-        };
-      }
-      try {
-        const shown = await runQuery("graph.show", { graph_id: id });
-        const doc = shown.graph || {};
-        return {
-          ...row, graph_id: id, name: row.name || doc.name || id,
-          created_by: shown.created_by || row.created_by || doc.created_by || "",
-          revision: shown.revision ?? row.latest_revision ?? row.revision ?? "—",
-          node_count: Number.isFinite(Number(shown.nodes)) ? Number(shown.nodes) : (Array.isArray(doc.nodes) ? doc.nodes.length : 0),
-          edge_count: Number.isFinite(Number(shown.edges)) ? Number(shown.edges) : (Array.isArray(doc.edges) ? doc.edges.length : 0),
-          _show_error: "",
-        };
-      } catch (error) {
-        return { ...row, graph_id: id, revision: row.latest_revision ?? row.revision ?? "—", node_count: "—", edge_count: "—", _show_error: assetErrorText(error) || L("读取失败", "read failed") };
-      }
-    }));
-    detailed.sort((a, b) => String(a.name || a.graph_id).localeCompare(String(b.name || b.graph_id)));
-    canvasGraphPool.rows = detailed;
+    const listing = await runQuery("analysis.list");
+    if (!active()) return;
+    if (!Array.isArray(listing.graphs) || !listing.graphs.every(row =>
+        /^[0-9a-f]{64}$/.test(row.revision) && Number.isInteger(row.node_count) &&
+        Number.isInteger(row.edge_count) && Number.isInteger(row.input_count) && Number.isInteger(row.output_count))) {
+      throw new Error(L("修订列表不完整。", "Incomplete revision list."));
+    }
+    canvasGraphPool.rows = listing.graphs.sort((a,b) => a.graph_id.localeCompare(b.graph_id) || Number(b.current) - Number(a.current));
     canvasGraphPool.loaded = true;
     canvasGraphPool.error = "";
-    canvasState.graphs = detailed;
   } catch (error) {
+    if (!active()) return;
     canvasGraphPool.rows = [];
     canvasGraphPool.loaded = false;
-    canvasGraphPool.error = assetErrorText(error) || String((error && error.message) || L("读取失败", "read failed"));
+    canvasGraphPool.error = b80ErrorBrief(error);
   }
   renderCanvasSavedGraphs();
 }
 
-function canvasTryLoadPoolItem(graphId) {
-  loadCanvasSavedGraph(graphId).then(() => {
-    renderCanvasSavedGraphs();
-  }).catch((error) => {
-    const message = assetErrorText(error) || String((error && error.message) || L("载入失败", "load failed"));
-    canvasResult(`${error.code || "error"}${currentLanguage() === "zh" ? "：" : ": "}${message}`);
-    canvasStatus(`载入图失败：${message}${error.code ? `（${error.code}）` : ""}`, `Could not load graph: ${message}${error.code ? ` (${error.code})` : ""}`);
-  });
-}
-
-async function deleteCanvasSavedGraph(graphId) {
-  if (!graphId) return;
-  const row = (canvasGraphPool.rows || []).find((item) => String(item.graph_id) === String(graphId));
-  const label = row && row.name ? `${row.name} (${graphId})` : graphId;
-  if (!window.confirm(L(`确定删除图 ${label} 吗？这会删除该图的所有修订，且不可恢复。`, `Delete graph ${label}? This removes all revisions and cannot be undone.`))) return;
-  canvasStatus(`正在删除图 ${graphId}…`, `Deleting graph ${graphId}…`);
-  try {
-    const result = await runQuery("graph.delete", { graph_id: graphId });
-    canvasResult(JSON.stringify(result, null, 2));
-    await refreshCanvasGraphPool();
-    canvasStatus(`已删除图 ${graphId}，已刷新已保存的图列表。`, `Deleted graph ${graphId}; the saved graph list has been refreshed.`);
-  } catch (error) {
-    const message = assetErrorText(error) || String((error && error.message) || L("删除失败", "delete failed"));
-    canvasResult(`${error.code || "error"}${currentLanguage() === "zh" ? "：" : ": "}${message}`);
-    canvasStatus(`删除图失败：${message}${error.code ? `（${error.code}）` : ""}`, `Could not delete graph: ${message}${error.code ? ` (${error.code})` : ""}`);
-  }
-}
-
 async function initCanvas() {
-  if (!canvasState.operators.length) {
-    const loaded = await canvasLoadOperators();
-    canvasState.operators = loaded.rows.sort((a, b) =>
-      `${a.library}|${a.id}`.localeCompare(`${b.library}|${b.id}`));
-    canvasState.libraries = loaded.libraries;
-    canvasState.readers = loaded.readers;
-    canvasState.slots = loaded.slots;
-  } else {
-    try {
-      const listing = await runQuery("library-installer.list");
-      canvasState.libraries = (listing.libraries || []).map((row) => ({ name: row.name, version: row.version }));
-    } catch (_) { /* ignore */ }
-    try {
-      const response = await runQuery("slot-installer.list");
-      canvasState.slots = response.slots || [];
-    } catch (_) { /* ignore */ }
-    try {
-      const response = await runQuery("operator.readers", {});
-      canvasState.readers = response.readers || [];
-    } catch (_) { /* ignore */ }
-  }
-  try {
-    const graphs = await runQuery("graph.list");
-    canvasState.graphs = graphs.graphs || [];
-  } catch (_) {
-    canvasState.graphs = [];
-  }
+  const epoch = state.sessionEpoch;
   await refreshCanvasGraphPool();
+  if (epoch !== state.sessionEpoch) return;
+  try {
+    const catalog = await runQuery("analysis.discover");
+    if (epoch !== state.sessionEpoch) return;
+    canvasState.operators = catalog.operators.map(op => ({
+      ...op, id: op.name, description: catalog.descriptions[op.name],
+    }));
+    canvasState.inputLimit = catalog.max_inputs_json_bytes;
+  } catch (error) {
+    if (epoch !== state.sessionEpoch) return;
+    canvasState.operators = [];
+    canvasResult(b80ErrorBrief(error));
+  }
   renderCanvasPalette();
   renderCanvas();
   renderCanvasInspector();
@@ -3622,74 +3511,44 @@ async function initCanvas() {
 
 function renderCanvasPalette() {
   const host = $("#canvas-palette");
-  if (!host) return;
   const needle = canvasState.filter.trim().toLowerCase();
-  const matches = (row, fields) => !needle || fields.some((value) => String(value || "").toLowerCase().includes(needle));
-  const readerRows = (canvasState.readers || []).filter((row) => matches(row, [row.id, row.title, row.library, row.category]));
-  const operatorRows = (canvasState.operators || []).filter((row) => matches(row, [row.id, row.title, row.library]));
-  const renderGroups = (rows, kind) => {
-    if (!rows.length) {
-      return `<p class="muted small">${kind === "reader" ? L("没有匹配的读取器。", "No reader matches.") : L("没有匹配的算子。", "No operator matches.")}</p>`;
-    }
-    const groups = new Map();
-    for (const row of rows) {
-      const key = row.library || "local";
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(row);
-    }
-    return [...groups].map(([group, items]) => {
-      const body = items.map((item) => {
-        const short = String(item.title || String(item.id).split(".").pop());
-        if (kind === "reader") {
-          return `<button type="button" class="palette-item reader-item" data-reader="${esc(item.id)}" data-library="${esc(item.library)}" title="${esc(item.id)}"><span class="palette-head"><span class="op-icon op-data"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="7" ry="3"/><path d="M5 5v7c0 1.7 3.1 3 7 3s7-1.3 7-3V5M5 12v7c0 1.7 3.1 3 7 3s7-1.3 7-3v-7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span><span class="palette-name">${esc(short)}</span></span><span class="palette-id">${esc(item.id)}</span></button>`;
-        }
-        return `<button type="button" class="palette-item" draggable="true" data-operator="${esc(item.id)}" data-library="${esc(item.library)}" title="${esc(item.id)}"><span class="palette-head">${operatorIconHtml(item)}<span class="palette-name">${esc(short)}</span></span><span class="palette-id">${esc(item.id)}</span></button>`;
-      }).join("");
-      return `<div class="palette-group"><div class="palette-group-name">${esc(group)}</div>${body}</div>`;
-    }).join("");
-  };
-  host.innerHTML = `<div class="palette-section"><div class="palette-section-title">${L("Reader", "Readers")}</div>${renderGroups(readerRows, "reader")}</div>` +
-    `<div class="palette-section"><div class="palette-section-title">${L("算子", "Operators")}</div>${renderGroups(operatorRows, "operator")}</div>`;
+  const rows = canvasState.operators.filter(op =>
+    [op.name, op.version, op.description?.zh, op.description?.en].some(word => word?.toLowerCase().includes(needle)));
+  host.innerHTML = `<button type="button" class="ghost" data-add-input>${L("添加原始输入", "Add raw input")}</button>
+    <p class="muted small">${L("保存仅记录图。打包才会将所有输入发送到当前工作空间。", "Save stores the graph only. Building sends all inputs to this workspace.")}</p>
+    ${rows.map(op => `<button type="button" class="palette-item" draggable="true" data-operator="${esc(op.name)}"
+      data-library="${esc(op.version)}" title="${esc(op.description?.[currentLanguage()])}">
+      <span class="palette-head">${operatorIconHtml(op)}<span class="palette-name">${esc(op.name)}</span></span>
+      <span class="palette-id">${esc(op.version)}</span></button>`).join("") ||
+      `<p class="muted small">${L("未找到匹配的算子。","No matching operators.")}</p>`}`;
+  host.querySelector("[data-add-input]").onclick = canvasAddInput;
   for (const button of host.querySelectorAll("[data-operator]")) {
-    button.addEventListener("click", () => canvasAddNode(button.dataset.operator, button.dataset.library).catch((error) => canvasStatus(`${b80ErrorBrief(error)}`)));
-    button.addEventListener("dragstart", (event) => {
+    button.onclick = () => canvasAddNode(button.dataset.operator, button.dataset.library);
+    button.ondragstart = event => {
       event.dataTransfer.setData("text/operator", button.dataset.operator);
       event.dataTransfer.setData("text/library", button.dataset.library);
       event.dataTransfer.effectAllowed = "copy";
-    });
-  }
-  for (const button of host.querySelectorAll("[data-reader]")) {
-    button.addEventListener("click", () => canvasShowReader(button.dataset.reader));
+    };
   }
 }
 
-function canvasShowReader(readerId) {
-  canvasState.selectedReader = readerId;
-  canvasState.selected = null;
-  renderCanvas();
-  renderCanvasInspector();
+function canvasSpec(node) {
+  return canvasState.operators.find(op => op.name === node.operator && op.version === node.version);
 }
 
-async function canvasSpec(operatorId, library) {
-  if (canvasState.schemas[operatorId]) return canvasState.schemas[operatorId];
-  const document = await runQuery("operator.show", { library, operator: String(operatorId).split(".").pop() });
-  const operator = document.operator || document || {};
-  const schema = operator.params_schema || {};
-  const spec = {
-    library: operator.library || library || "",
-    description: operator.description || "",
-    runtime: operator.runtime || {},
-    properties: schema.properties || {},
-    required: Array.isArray(schema.required) ? schema.required : [],
-    inputs: Object.keys(schema.properties || {}),
-  };
-  canvasState.schemas[operatorId] = spec;
-  return spec;
+function canvasAddInput() {
+  let i = 1;
+  while (canvasState.nodes.some(node => node.key === "input.csv" + i)) i++;
+  const id = "csv" + i;
+  canvasPushHistory();
+  const key = "input." + id;
+  canvasState.nodes.push({raw: true, inputRef: {}, key, title: id, file: id + ".csv", ...canvasNextPoint()});
+  canvasSelect({key});
 }
 
 function canvasDefaults(spec) {
   const params = {};
-  for (const [name, field] of Object.entries(spec.properties || {})) {
+  for (const [name, field] of Object.entries(spec.parameters)) {
     if (field && Object.prototype.hasOwnProperty.call(field, "default")) params[name] = field.default;
   }
   return params;
@@ -3700,32 +3559,66 @@ function canvasNextPoint() {
   return { x: 48 + (index % 3) * 250, y: 36 + Math.floor(index / 3) * 190 };
 }
 
-async function canvasAddNode(operatorId, library, point) {
-  if (!operatorId) {
-    canvasStatus("请从左侧算子面板选择算子", "Choose an operator from the left palette.");
+async function canvasAddNode(operatorId, version, point) {
+  const spec = canvasSpec({operator: operatorId, version});
+  if (!spec) return canvasStatus("请先选择已安装的算子。", "Choose an installed operator.");
+  canvasPushHistory();
+  let key;
+  do { key = "n" + canvasState.seq++; } while (canvasState.nodes.some(n => n.key === key));
+  const node = {
+    key, operator: operatorId, version, title: operatorId,
+    params: canvasDefaults(spec), finals: {}, ...(point || canvasNextPoint()),
+  };
+  canvasState.nodes.push(node);
+  canvasSelect(node);
+}
+
+function canvasSource(node, port) {
+  return node.raw ? node.key : node.key + "." + port;
+}
+
+function canvasSources(node, input) {
+  const kind = canvasSpec(node)?.inputs[input];
+  const descendants = new Set([node.key]);
+  const queue = [node.key];
+  for (const key of queue) {
+    for (const edge of canvasState.edges) {
+      if (edge.from === key && !descendants.has(edge.to)) {
+        descendants.add(edge.to);
+        queue.push(edge.to);
+      }
+    }
+  }
+  const choices = new Map();
+  for (const other of canvasState.nodes) {
+    if (descendants.has(other.key)) continue;
+    const outputs = other.raw ? {"": "text"} : canvasSpec(other)?.outputs;
+    for (const [output, type] of Object.entries(outputs || {})) {
+      if (type === kind) choices.set(canvasSource(other, output), {from: other.key, output});
+    }
+  }
+  return choices;
+}
+
+function canvasConnect(node, input, source) {
+  const choice = canvasSources(node, input).get(source);
+  if (source && !choice) {
+    canvasStatus("连接会形成环路或类型不匹配。", "The connection creates a cycle or the types do not match.");
     return;
   }
-  if (point && typeof point === "object" && "x" in point && library && typeof library === "object") {
-    const swap = point; point = library; library = swap;
-  }
   canvasPushHistory();
-  canvasStatus(`正在载入 ${operatorId}…`, `Loading ${operatorId}…`);
-  const spec = await canvasSpec(operatorId, library);
-  const spot = point || canvasNextPoint();
-  const node = {
-    key: `n${canvasState.seq++}`, operator: operatorId, title: String(operatorId).split(".").pop(),
-    library: spec.library, inputs: spec.inputs, params: canvasDefaults(spec),
-    x: spot.x, y: spot.y,
-  };
-  canvasState.selectedReader = null;
-  canvasState.nodes.push(node);
-  canvasState.selected = node.key;
-  canvasStatus(`${canvasState.nodes.length} 个节点，${canvasState.edges.length} 条连接`, `${canvasState.nodes.length} node(s), ${canvasState.edges.length} edge(s)`);
-  renderCanvas();
-  renderCanvasInspector();
+  canvasState.edges = canvasState.edges.filter(edge => edge.to !== node.key || edge.to_input !== input);
+  if (choice) canvasState.edges.push({...choice, to: node.key, to_input: input});
+  canvasSelect(node);
+}
+
+function canvasBindings(node) {
+  return Object.fromEntries(canvasState.edges.filter(edge => edge.to === node.key)
+    .map(edge => [edge.to_input, edge.output ? edge.from + "." + edge.output : edge.from]));
 }
 
 function canvasUpdateMeta() {
+  canvasSyncActions();
   const nodes = $("#canvas-meta-nodes");
   const edges = $("#canvas-meta-edges");
   if (nodes) nodes.textContent = `${canvasState.nodes.length} ${L("个节点", "nodes")}`;
@@ -3744,25 +3637,27 @@ function renderCanvas() {
   const zoomLabel = $("#canvas-zoom-label");
   if (zoomLabel) zoomLabel.textContent = `${Math.round(view.zoom * 100)}%`;
   host.innerHTML = canvasState.nodes.map((node, index) => {
-    const inputName = node.inputs && node.inputs.length ? node.inputs[0] : "in";
+    const spec = canvasSpec(node);
+    const inputName = Object.keys(spec?.inputs || {})[0];
+    const outputName = node.raw ? "" : Object.keys(spec?.outputs || {})[0];
     const paramCount = Object.keys(node.params || {}).length;
     return `<div class="workflow-node${canvasState.selected === node.key ? " is-selected selected" : ""}" data-node="${esc(node.key)}" style="left:${node.x}px;top:${node.y}px">
       <div class="node-port-row input-row">
-        <span class="port-label">IN</span>
+        <span class="port-label" data-no-i18n>${node.raw ? L("原始输入", "Raw input") : esc(inputName || "—")}</span>
         <button type="button" class="node-remove" data-remove="${esc(node.key)}" title="移除节点">&times;</button>
-        <span class="canvas-handle target port-in" data-node="${esc(node.key)}" data-input="${esc(inputName)}" title="输入端口"></span>
+        ${inputName ? `<span class="canvas-handle target port-in" data-node="${esc(node.key)}" data-input="${esc(inputName)}" title="${esc(inputName)}"></span>` : ""}
       </div>
       <div class="node-body">
-        <div class="node-icon">${operatorIconHtml({ id: node.operator })}</div>
-        <div class="node-copy">
+        <div class="node-icon">${operatorIconHtml({ id: node.raw ? "input" : node.operator })}</div>
+        <div class="node-copy" data-no-i18n>
           <strong title="${esc(node.operator)}">${esc(node.title)}</strong>
-          <p title="${esc(node.library || node.operator)}">${esc(node.library || node.operator)}${paramCount ? ` · ${paramCount} ${L("个参数", "params")}` : ""}</p>
+          <p>${esc(node.raw ? node.file : node.key + " · " + node.version)}${paramCount ? ` · ${paramCount} ${L("个参数", "params")}` : ""}</p>
         </div>
         <span class="node-state">${String(index + 1).padStart(2, "0")}</span>
       </div>
       <div class="node-port-row output-row">
-        <span class="port-label">OUT</span>
-        <span class="canvas-handle source port-out" data-out="${esc(node.key)}" title="输出端口"></span>
+        <span class="port-label" data-no-i18n>${esc(node.raw ? "text" : outputName || L("算子不可用", "Unavailable"))}</span>
+        ${node.raw || outputName ? `<span class="canvas-handle source port-out" data-out="${esc(node.key)}" data-port="${esc(outputName)}" title="${esc(outputName || node.key)}"></span>` : ""}
       </div>
     </div>`;
   }).join("");
@@ -3789,7 +3684,6 @@ function wireCanvas() {
       const node = canvasState.nodes.find((row) => row.key === holder.dataset.node);
       if (!node) return;
       event.preventDefault();
-      canvasPushHistory();
       const metrics = canvasViewportMetrics();
       canvasState.drag = {
         key: node.key, sx: event.clientX, sy: event.clientY, ox: node.x, oy: node.y,
@@ -3812,8 +3706,8 @@ function wireCanvas() {
     output.addEventListener("mousedown", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      canvasState.link = { node: output.dataset.out };
-      canvasStatus("松开并点击输入端口以连接", "Release on an input port to connect");
+      canvasState.link = { node: output.dataset.out, output: output.dataset.port };
+      canvasStatus("拖到输入端口后松开以连接", "Release on an input port to connect");
     });
   }
   for (const input of document.querySelectorAll("#canvas-nodes .port-in")) {
@@ -3822,20 +3716,8 @@ function wireCanvas() {
       const link = canvasState.link;
       canvasState.link = null;
       if (!link) return;
-      const target = input.dataset.node;
-      if (target === link.node) {
-        canvasStatus("节点不能连接自己", "A node cannot feed itself");
-        return;
-      }
-      const toInput = input.dataset.input || "in";
-      if (canvasState.edges.some((edge) => edge.from === link.node && edge.to === target && edge.to_input === toInput)) {
-        canvasStatus("这条连接已存在", "That edge already exists");
-        return;
-      }
-      canvasPushHistory();
-      canvasState.edges.push({ from: link.node, to: target, to_input: toInput });
-      canvasStatus(`${canvasState.nodes.length} 个节点，${canvasState.edges.length} 条连接`, `${canvasState.nodes.length} node(s), ${canvasState.edges.length} edge(s)`);
-      renderCanvas();
+      const target = canvasState.nodes.find(row => row.key === input.dataset.node);
+      if (target) canvasConnect(target, input.dataset.input, link.output ? link.node + "." + link.output : link.node);
     });
   }
   for (const path of document.querySelectorAll("#canvas-edges path.canvas-edge")) {
@@ -3847,6 +3729,7 @@ function wireCanvas() {
         canvasState.edges.splice(index, 1);
         canvasStatus("连接已删除", "Edge removed");
         renderCanvas();
+        renderCanvasInspector();
       }
     });
   }
@@ -3854,73 +3737,143 @@ function wireCanvas() {
 
 function canvasSelect(node) {
   canvasState.selected = node ? node.key : null;
-  if (node) canvasState.selectedReader = null;
   renderCanvas();
   renderCanvasInspector();
 }
 
+function canvasDiscardBuild() {
+  if (!canvasState.capsule) return;
+  canvasState.capsule = null;
+  canvasResult("");
+  canvasStatus("内容已更改，请重新打包。", "Content changed. Build the capsule again.");
+}
+
+async function canvasReadFile(node, file) {
+  if (!file) return;
+  const {reads, values} = canvasState;
+  const token = {};
+  reads.set(node.key, token);
+  values.delete(node.inputRef);
+  $("#canvas-inspector [data-input-text]").value = "";
+  canvasDiscardBuild();
+  canvasSyncActions();
+  try {
+    if (file.size > canvasState.inputLimit) throw new Error();
+    const value = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer());
+    if (reads.get(node.key) !== token) return;
+    if (!value.trim() || value.includes("\0")) throw new Error();
+    values.set(node.inputRef, value);
+    canvasStatus("已在浏览器读取，打包时才会发送。", "Read locally. Building sends this input.");
+  } catch {
+    if (reads.get(node.key) === token) {
+      canvasStatus("请重新选择 1 MiB 以内的非空 UTF-8 文件。", "Choose a nonempty UTF-8 file up to 1 MiB.");
+    }
+  } finally {
+    if (reads.get(node.key) === token) {
+      reads.delete(node.key);
+      if (canvasState.selected === node.key) renderCanvasInspector();
+      canvasSyncActions();
+    }
+  }
+}
+
 function renderCanvasInspector() {
   const host = $("#canvas-inspector");
-  if (!host) return;
-  const node = canvasState.nodes.find((row) => row.key === canvasState.selected);
-  if (canvasState.selectedReader) {
-    const reader = (canvasState.readers || []).find((row) => row.id === canvasState.selectedReader);
-    if (reader) {
-      host.innerHTML = `<div class="inspector-head"><strong>${esc(reader.title)}</strong><button type="button" id="canvas-close-reader" class="ghost" title="关闭">关闭</button></div>` +
-        `<div class="muted small mono" data-no-i18n>${esc(reader.id)}</div>` +
-        (reader.description ? `<p class="muted small">${esc(reader.description)}</p>` : "") +
-        `<p class="muted small">${L("Reader 来自已安装算子库的输入描述；当前 graph/1 画布节点使用算子，并通过资产计划绑定数据。", "Readers come from installed library input descriptors; graph/1 canvas nodes use operators and bind data through asset plans.")}</p>`;
-      const close = $("#canvas-close-reader");
-      if (close) close.addEventListener("click", () => { canvasState.selectedReader = null; renderCanvasInspector(); });
-      return;
-    }
-    canvasState.selectedReader = null;
-  }
+  const node = canvasState.nodes.find(row => row.key === canvasState.selected);
   if (!node) {
-    host.innerHTML = `<p class="muted small">Select a node to edit its parameters.</p>`;
+    host.innerHTML = `<p class="muted small">${L("先添加原始输入和算子，再选择节点设置连接、参数和最终输出。", "Add raw inputs and operators. Select a node to set connections, parameters and final outputs.")}</p>`;
     return;
   }
-  const spec = canvasState.schemas[node.operator] || { properties: {}, required: [], description: "" };
-  const fields = Object.entries(spec.properties || {});
-  const header = `<div class="inspector-head"><strong>${esc(node.title)}</strong><button type="button" id="canvas-remove-node" class="ghost" title="移除节点">移除</button></div><div class="muted small mono">${esc(node.operator)}</div>` +
-    (spec.description ? `<p class="muted small">${esc(spec.description)}</p>` : "") +
-    (spec.required.length ? `<p class="muted small">${esc(L("必填：", "Required: "))}${spec.required.map((name) => esc(name)).join(", ")}</p>` : "");
-  const jsonEditorHtml = `<label class="field"><span class="field-label">${esc(L("参数（JSON）", "Parameters (JSON)"))}</span><textarea data-params-json rows="8" spellcheck="false">${esc(JSON.stringify(node.params || {}, null, 2))}</textarea></label>`;
-  let body = fields.length
-    ? fields.map(([name, field]) => canvasFieldHtml(node, name, field || {}, spec.required.includes(name))).join("") +
-      `<details class="canvas-advanced"><summary>${esc(L("高级模式：以 JSON 编辑全部参数", "Advanced: edit all parameters as JSON"))}</summary>${jsonEditorHtml}</details>`
-    : `<p class="muted small">${esc(L("此算子库未声明参数结构，请以 JSON 编辑参数。", "This library does not declare a parameter schema; edit the parameters as JSON."))}</p>${jsonEditorHtml}`;
-  host.innerHTML = header + `<div class="fields">${body}</div>`;
-  for (const input of host.querySelectorAll("[data-param]")) {
-    const apply = () => {
-      if (input.type === "checkbox" || input.type === "number" || input.tagName === "SELECT") {
-        canvasSetParam(node, input.dataset.param, canvasReadField(input));
-        return;
-      }
-      canvasSetParam(node, input.dataset.param, canvasReadField(input));
+  const header = `<div class="inspector-head"><strong data-no-i18n>${esc(node.title)}</strong>
+    <button type="button" id="canvas-remove-node" class="ghost">${L("移除", "Remove")}</button></div>
+    <div class="muted small mono" data-no-i18n>${esc(node.key)}${node.raw ? "" : " · " + esc(node.version)}</div>`;
+  host.innerHTML = header;
+  $("#canvas-remove-node").onclick = () => canvasRemove(node.key);
+  if (node.raw) {
+    host.insertAdjacentHTML("beforeend", `<label class="field">${L("图内文件名", "Filename in graph")}
+      <input data-input-name value="${esc(node.file)}" autocomplete="off"></label>
+      <label class="field">${L("选择 UTF-8 文件", "Choose a UTF-8 file")}<input type="file" data-input-file></label>
+      <label class="field">${L("输入文本", "Input text")}<textarea data-input-text spellcheck="false" autocomplete="off"></textarea></label>
+      <p class="muted small">${L("保存图不含文本。打包时所有输入合计不超过 1 MiB，含 JSON。", "Saving excludes the text. Building accepts at most 1 MiB for all inputs including JSON.")}</p>`);
+    const area = host.querySelector("[data-input-text]");
+    area.value = canvasState.values.get(node.inputRef) ?? "";
+    area.oninput = () => {
+      canvasState.reads.delete(node.key);
+      canvasState.values.set(node.inputRef, area.value);
+      canvasDiscardBuild();
+      canvasSyncActions();
     };
-    input.addEventListener("change", apply);
-    input.addEventListener("input", apply);
+    host.querySelector("[data-input-name]").oninput = event => {
+      canvasPushHistory();
+      node.file = event.target.value;
+      renderCanvas();
+    };
+    host.querySelector("[data-input-file]").onchange = event => canvasReadFile(node, event.target.files[0]);
+    return;
   }
-  const jsonEditor = host.querySelector("[data-params-json]");
-  if (jsonEditor) {
-    jsonEditor.addEventListener("change", () => {
+  const spec = canvasSpec(node);
+  if (!spec) {
+    const text = document.createElement("p");
+    text.textContent = L("此实现不可用，请检查算子库。", "This implementation is unavailable. Check the library.");
+    host.appendChild(text);
+    return;
+  }
+  const bindings = canvasBindings(node);
+  const inputs = Object.entries(spec.inputs).map(([name,type]) => {
+    const bound = bindings[name];
+    const choices = canvasSources(node, name);
+    if (bound && !choices.has(bound)) choices.set(bound, null);
+    return `<label class="field">${esc(name)} · ${esc(type)}
+      <select data-connection="${esc(name)}"><option value="">${L("选择来源", "Choose source")}</option>
+      ${Array.from(choices.keys(), key => `<option data-no-i18n value="${esc(key)}" ${bound === key ? "selected" : ""}>${esc(key)}</option>`).join("")}
+      </select></label>`;
+  });
+  const fields = Object.entries(spec.parameters).map(([name, field]) =>
+    canvasFieldHtml(node, name, field, field.required));
+  const outputs = Object.entries(spec.outputs).map(([name,type]) =>
+    `<label class="field">${esc(name)} · ${esc(type)}
+    <input data-final="${esc(name)}" value="${esc(node.finals[name] || "")}" autocomplete="off"></label>`);
+  host.insertAdjacentHTML("beforeend", `<p class="muted small">${esc(spec.description?.[currentLanguage()])}</p>
+    <div class="fields">${inputs.join("")}${fields.join("")}
+    ${fields.length ? `<details class="canvas-advanced"><summary>${L("用 JSON 编辑参数", "Edit parameters as JSON")}</summary>
+      <textarea data-params-json rows="6" spellcheck="false">${esc(pretty(node.params))}</textarea></details>` : ""}
+    <strong>${L("最终输出", "Final outputs")}</strong>
+    <p class="small muted">${L("为要保留的输出命名。多个名称用逗号分隔，留空仅供后续步骤使用。", "Name the outputs to keep. Separate aliases with commas. Leave blank for intermediate outputs.")}</p>
+    ${outputs.join("")}</div>`);
+  for (const input of host.querySelectorAll("[data-connection]")) {
+    input.onchange = () => canvasConnect(node, input.dataset.connection, input.value);
+  }
+  for (const input of host.querySelectorAll("[data-final]")) {
+    input.oninput = () => {
+      canvasPushHistory();
+      node.finals[input.dataset.final] = input.value;
+      canvasSyncActions();
+    };
+  }
+  for (const input of host.querySelectorAll("[data-param]")) {
+    input.oninput = () => canvasSetParam(node, input.dataset.param, canvasReadField(input));
+  }
+  const editor = host.querySelector("[data-params-json]");
+  if (editor) {
+    editor.oninput = () => {
+      node.draft = editor.value;
+      canvasSyncActions();
+    };
+    editor.value = node.draft ?? pretty(node.params);
+    editor.onchange = () => {
       try {
-        const parsed = JSON.parse(jsonEditor.value);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          node.params = parsed;
-          renderCanvas();
-          renderCanvasInspector();
-        } else {
-          canvasStatus("参数必须是 JSON 对象", "Parameters must be a JSON object");
-        }
-      } catch (error) {
-        canvasStatus(`JSON 无效：${error.message}`, `Invalid JSON: ${error.message}`);
+        const parsed = JSON.parse(editor.value);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+        delete node.draft;
+        canvasPushHistory();
+        node.params = parsed;
+        renderCanvas();
+        renderCanvasInspector();
+      } catch {
+        canvasStatus("参数必须是 JSON 对象。", "Parameters must be a JSON object.");
       }
-    });
+    };
   }
-  const remove = $("#canvas-remove-node");
-  if (remove) remove.addEventListener("click", () => canvasRemove(node.key));
 }
 
 function canvasFieldHtml(node, name, field, required) {
@@ -3958,6 +3911,7 @@ function canvasReadField(input) {
 
 function canvasSetParam(node, name, value) {
   canvasPushHistory();
+  delete node.draft;
   if (value === undefined) delete node.params[name];
   else node.params[name] = value;
   renderCanvas();
@@ -3969,112 +3923,191 @@ function canvasRemove(nodeKey) {
   canvasPushHistory();
   canvasState.nodes = canvasState.nodes.filter((row) => row.key !== nodeKey);
   canvasState.edges = canvasState.edges.filter((edge) => edge.from !== nodeKey && edge.to !== nodeKey);
-  if (canvasState.selected === nodeKey) {
-    canvasState.selected = null;
-    renderCanvasInspector();
-  }
+  if (canvasState.selected === nodeKey) canvasState.selected = null;
+  canvasState.reads.delete(nodeKey);
+  renderCanvasInspector();
   renderCanvas();
 }
 
 function canvasDocument() {
-  const version = (name) => {
-    const row = (canvasState.libraries || []).find((lib) => lib.name === name);
-    return row ? row.version : "1.0.0";
-  };
-  return {
-    schema: "graph/1",
-    graph_id: $("#canvas-graph-id").value.trim() || "canvas_graph",
-    nodes: canvasState.nodes.map((node) => {
-      const [libraryName, operatorName] = String(node.operator).split(".");
-      return {
-        id: node.key,
-        operator: {
-          library: { name: libraryName, version: version(libraryName) },
-          operator: node.operator,
-        },
-        params: node.params,
-      };
-    }),
-    edges: canvasState.edges.map((edge) => ({ from: edge.from, to: edge.to, to_input: edge.to_input })),
-    layout: {
-      nodes: Object.fromEntries(
-        canvasState.nodes.map((node) => [node.key, { x: Math.round(node.x), y: Math.round(node.y) }])
-      ),
-    },
-  };
-}
-
-async function saveCanvas() {
-  try {
-    const document = canvasDocument();
-    const upload = await uploadPlan(document, `ui-${document.graph_id}-${Date.now()}.json`);
-    const result = await runQuery("graph.save", { file: upload.path });
-    canvasResult(JSON.stringify(result, null, 2));
-    canvasStatus(`已保存 ${result.graph_id || document.graph_id} 修订 r${result.revision ?? "—"}`, `Saved ${result.graph_id || document.graph_id} revision r${result.revision ?? "—"}`);
-    await refreshCanvasGraphPool();
-  } catch (error) {
-    canvasResult(`${b80ErrorBrief(error)}`);
-  }
-}
-
-async function loadCanvasSavedGraph(graphId) {
-  if (!graphId) return;
-  canvasStatus(`正在载入已保存的图 ${graphId}…`, `Loading saved graph ${graphId}…`);
-  const shown = await runQuery("graph.show", { graph_id: graphId });
-  const document = shown.graph || {};
-  canvasState.nodes = [];
-  canvasState.edges = [];
-  canvasState.seq = 1;
-  canvasState.history = [];
-  canvasState.future = [];
-  canvasState.selectedReader = null;
-  const savedLayout = (document.layout && document.layout.nodes) || {};
-  for (const [index, raw] of (document.nodes || []).entries()) {
-    const operatorId = raw.operator && typeof raw.operator === "object" ? raw.operator.operator : raw.operator;
-    canvasState.nodes.push({
-      key: raw.id || `n${index + 1}`,
-      operator: operatorId,
-      title: String(operatorId).split(".").pop(),
-      library: raw.operator && raw.operator.library ? raw.operator.library.name : "",
-      inputs: [],
-      params: raw.params || {},
-      x: savedLayout[raw.id] ? Number(savedLayout[raw.id].x) || 0 : 48 + (index % 3) * 250,
-      y: savedLayout[raw.id] ? Number(savedLayout[raw.id].y) || 0 : 36 + Math.floor(index / 3) * 190,
-    });
-    canvasState.seq += 1;
-  }
-  canvasState.edges = (document.edges || []).map((edge) => ({ from: edge.from, to: edge.to, to_input: edge.to_input }));
-  $("#canvas-graph-id").value = document.graph_id || graphId;
-  canvasStatus(`已载入 ${document.graph_id || graphId}（${canvasState.nodes.length} 个节点）`, `Loaded ${document.graph_id || graphId} (${canvasState.nodes.length} nodes)`);
-  canvasSyncHistoryButtons();
-  renderCanvas();
-  renderCanvasInspector();
-  for (const node of canvasState.nodes) {
-    try {
-      const spec = await canvasSpec(node.operator, String(node.operator).split(".")[0]);
-      node.inputs = spec.inputs;
-      node.library = spec.library;
-    } catch (_) {
-      node.inputs = [];
+  const name = $("#canvas-name").value;
+  const inputs = canvasState.nodes.filter(node => node.raw);
+  const nodes = canvasState.nodes.filter(node => !node.raw);
+  const outputs = new Map();
+  for (const node of nodes) {
+    if (node.draft !== undefined) throw new Error(L("请先修正参数 JSON。", "Correct the parameter JSON first."));
+    for (const [port, text] of Object.entries(node.finals)) {
+      if (!text.trim()) continue;
+      for (const label of text.split(",").map(item => item.trim())) {
+        if (!label || outputs.has(label)) throw new Error(L("输出名称应非空且唯一。", "Use distinct, nonempty output names."));
+        outputs.set(label, canvasSource(node, port));
+      }
     }
   }
-  renderCanvas();
+  return {
+    graph_id: $("#canvas-graph-id").value.trim(),
+    ...(name ? {name} : {}),
+    inputs: Object.fromEntries(inputs.map(node => [node.title, {file: node.file, type: "text"}])),
+    nodes: nodes.map(node => ({
+      id: node.key, operator: {name: node.operator, version: node.version},
+      inputs: canvasBindings(node), params: node.params,
+    })),
+    outputs: Object.fromEntries(outputs),
+  };
 }
 
+function canvasSyncActions() {
+  const {busy, saved, nodes, reads, values, conflict} = canvasState;
+  const valid = nodes.some(node => !node.raw) && nodes.every(node => node.raw || canvasSpec(node));
+  let pristine = false;
+  if (saved) {
+    try { pristine = saved.snapshot === JSON.stringify(canvasDocument()); } catch { /* invalid draft */ }
+  }
+  if (!pristine) canvasDiscardBuild();
+  const revision = pristine ? saved.revision : "";
+  $("#canvas-revision").textContent = $("#canvas-revision").title = revision;
+  $("#canvas-save").disabled = busy || !valid || Boolean(conflict);
+  $("#canvas-compare").hidden = !conflict;
+  $("#canvas-compare").disabled = busy;
+  $("#canvas-keep").hidden = !conflict?.reviewed;
+  $("#canvas-keep").disabled = busy || !valid || !conflict?.reviewed;
+  $("#canvas-build").disabled = busy || !valid || !pristine || Boolean(conflict) || reads.size > 0 ||
+    nodes.some(node => node.raw && !values.get(node.inputRef)?.trim());
+  $("#canvas-use").disabled = busy || !canvasState.capsule;
+}
+
+async function canvasOperation(work) {
+  if (canvasState.busy || !state.token) return;
+  const epoch = state.sessionEpoch;
+  const current = () => epoch === state.sessionEpoch;
+  const lock = value => {
+    canvasState.busy = value;
+    $("#page-canvas").inert = value;
+    canvasSyncActions();
+  };
+  lock(true);
+  try {
+    await work(current);
+  } catch (error) {
+    if (current()) {
+      if (error.status === 401) return signOutLocal();
+      canvasResult(b80ErrorBrief(error));
+      canvasStatus("操作失败，草稿已保留。", "Operation failed. Your draft is still here.");
+    }
+  } finally {
+    if (current()) lock(false);
+  }
+}
+
+function canvasConflict(id, revision) {
+  canvasState.conflict = {id, revision};
+  canvasResult("");
+  canvasStatus("已存在更新的修订，请先查看。", "Review the newer revision before saving.");
+}
+
+function compareCanvas() {
+  return canvasOperation(async current => {
+    const conflict = canvasState.conflict;
+    const other = await runQuery("analysis.show", {revision: conflict.revision});
+    if (!current()) return;
+    if (other.graph?.graph_id !== conflict.id || other.revision !== conflict.revision) throw new Error("Invalid revision");
+    canvasResult(pretty(other.graph));
+    conflict.reviewed = true;
+  });
+}
+
+function saveCanvas(keep = false) {
+  return canvasOperation(async current => {
+    const doc = canvasDocument();
+    const graph = JSON.stringify(doc);
+    const id = doc.graph_id;
+    const base = keep ? canvasState.conflict.revision :
+      canvasState.saved?.id === id ? canvasState.saved.revision : null;
+    const outcome = await executeCommand("analysis.save", {graph, ...(base ? {base_revision: base} : {create_only:true})});
+    if (!current()) return;
+    if (!outcome.ok) {
+      const error = outcome.error;
+      const detail = error?.detail;
+      if (error?.code === "revision_conflict" && detail?.graph_id === id && detail.base_revision === base &&
+          /^[a-f0-9]{64}$/.test(detail.current_revision)) return canvasConflict(id, detail.current_revision);
+      throw error || new Error("Incomplete save response");
+    }
+    const {revision, graph: stored} = outcome.result;
+    if (!/^[a-f0-9]{64}$/.test(revision) || stored?.graph_id !== id) throw new Error("Invalid revision");
+    canvasState.saved = {id, revision, snapshot: graph};
+    canvasState.conflict = canvasState.capsule = null;
+    canvasResult("");
+    canvasStatus("已保存图，未发送输入文件。", "Graph saved without sending input files.");
+    await refreshCanvasGraphPool();
+  });
+}
+
+function loadCanvasSavedGraph(revision) {
+  return canvasOperation(async current => {
+    const shown = await runQuery("analysis.show", {revision});
+    if (!current()) return;
+    const doc = shown.graph;
+    if (shown.revision !== revision || !Array.isArray(doc?.nodes) || !doc.nodes.length ||
+        !canvasGraphPool.rows.some(row => row.revision === revision && row.graph_id === doc.graph_id)) {
+      throw new Error("Invalid graph revision");
+    }
+    const nodes = Object.entries(doc.inputs).map(([title, input]) =>
+      ({raw:true, inputRef:{}, title, key: "input." + title, file:input.file}));
+    const edges = [];
+    for (const item of doc.nodes) {
+      const finals = {};
+      for (const [label, source] of Object.entries(doc.outputs)) {
+        const [owner, port] = source.split(".");
+        if (owner === item.id) finals[port] = Object.hasOwn(finals, port) ? finals[port] + ", " + label : label;
+      }
+      nodes.push({key:item.id, operator:item.operator.name, version:item.operator.version,
+        title:item.operator.name, params:item.params, finals});
+      for (const [to_input, source] of Object.entries(item.inputs)) {
+        const [owner, port] = source.split(".");
+        edges.push({from:owner === "input" ? source : owner, output:owner === "input" ? "" : port,
+          to:item.id, to_input});
+      }
+    }
+    canvasState.reads.clear();
+    canvasState.values = new WeakMap();
+    Object.assign(canvasState, {nodes, edges, seq:1, history:[], future:[], selected:null, link:null, drag:null,
+      capsule:null, conflict:null, saved:null});
+    $("#canvas-graph-id").value = doc.graph_id;
+    $("#canvas-name").value = doc.name || "";
+    canvasState.saved = {id:doc.graph_id, revision, snapshot:JSON.stringify(canvasDocument())};
+    canvasAutoLayout(false);
+    canvasSyncHistoryButtons();
+    canvasResult("");
+    canvasStatus("已载入修订。打包前请提供原始输入。", "Revision loaded. Supply the raw inputs before building.");
+  });
+}
+
+function buildCanvas() {
+  if ($("#canvas-build").disabled) return;
+  return canvasOperation(async current => {
+    const revision = canvasState.saved.revision;
+    const inputs = JSON.stringify(Object.fromEntries(canvasState.nodes.filter(node => node.raw)
+      .map(node => [node.title, canvasState.values.get(node.inputRef)])));
+    if (new TextEncoder().encode(inputs).length > canvasState.inputLimit) {
+      throw new Error(L("所有输入合计超过 1 MiB，含 JSON。", "Total input exceeds 1 MiB including JSON."));
+    }
+    const plan = await runQuery("analysis.build", {revision, inputs});
+    if (!current()) return;
+    if (plan.revision !== revision || !/^cap_[a-f0-9]{64}$/.test(plan.capsule_id)) throw new Error("Invalid capsule");
+    canvasState.capsule = plan.capsule_id;
+    canvasResult(plan.capsule_id);
+    canvasStatus("已打包。可前往分析页核验和运行。", "Capsule built. Open it in analysis to check and run.");
+  });
+}
 
 async function openCanvas() {
   await refreshCanvasGraphPool();
-  const search = $("#canvas-saved-search");
-  if (search) search.focus();
-  if (!canvasGraphPool.rows.length) {
-    canvasStatus("还没有已保存的图，请先保存修订。", "No saved graphs yet. Save a revision first.");
-  } else {
-    canvasStatus(`已刷新已保存的图列表（${canvasGraphPool.rows.length} 张），请在上方选择要载入的图。`, `Saved graph list refreshed (${canvasGraphPool.rows.length}); choose a graph above to load.`);
-  }
+  $("#canvas-saved-search").focus();
 }
-function canvasAutoLayout() {
+
+function canvasAutoLayout(remember = true) {
   if (!canvasState.nodes.length) return canvasStatus("请先添加节点再进行自动布局", "Add a node before auto-layout");
-  canvasPushHistory();
+  if (remember) canvasPushHistory();
   const incoming = new Map(canvasState.nodes.map((node) => [node.key, []]));
   for (const edge of canvasState.edges) {
     if (incoming.has(edge.to) && incoming.has(edge.from)) incoming.get(edge.to).push(edge.from);
@@ -4169,6 +4202,9 @@ function canvasFitView() {
 
 function canvasClear() {
   if (canvasState.nodes.length || canvasState.edges.length) canvasPushHistory();
+  canvasState.reads.clear();
+  canvasState.values = new WeakMap();
+  canvasState.conflict = canvasState.capsule = null;
   canvasState.nodes = [];
   canvasState.edges = [];
   canvasState.seq = 1;
@@ -4258,6 +4294,9 @@ Object.assign(I18N_ZH, {
   "Install a workspace library": "安装工作空间算子库",
   "Installed workspace libraries": "工作空间已安装的算子库",
   "Graph outputs": "图的最终输出", "Output name": "输出名称",
+  "Build with these inputs": "用当前输入打包", "Open capsule in analysis": "在分析页打开胶囊",
+  "My saved revisions": "我的图修订", "Graph name, ID or revision": "图名、图 ID 或修订",
+  "Inputs": "输入", "Nodes / connections": "节点 / 连接", "Outputs": "输出",
   "Download all outputs (JSON)": "下载全部输出（JSON）",
   "Request ID": "请求号", "Retry with the same ID": "用原请求号重试", "Dismiss retry": "放弃重试",
   "Queue on this root": "在本根排队运行", "My background runs": "我的后台运行",
@@ -5208,7 +5247,7 @@ const analysisPage = (() => {
       if (!canRetry()) return;
       action = pending.action;
     }
-    const expected = action === "keep" ? conflict.revision : baseRevision;
+    const expected = action === "keep" ? conflict.revision : baseRevision || null;
     if (action === "keep") action = "save";
     const epoch = state.sessionEpoch;
     busy = true;
@@ -5295,7 +5334,7 @@ const analysisPage = (() => {
       } else if (action === "save" || action === "show" || action === "match") {
         const saved = action === "match" ? field("matches").selectedOptions[0]?.dataset.revision : value("saved");
         const data = action === "save" ? await request("save", {
-          graph: JSON.stringify(graph), ...(expected ? {base_revision: expected} : {})
+          graph: JSON.stringify(graph), ...(expected ? {base_revision: expected} : {create_only:true})
         }) :
           await request("show", {revision: saved});
         if (epoch !== state.sessionEpoch) return;
@@ -5537,7 +5576,16 @@ const analysisPage = (() => {
       };
     }
   }
-  return {bind, reset, renderStatus, refreshTargets, load: () => perform("load")};
+  function useCapsule(id) {
+    if (!id || busy || pending) return false;
+    clearMatches();
+    selectCapsule(id);
+    notice = null;
+    update();
+    location.hash = "#/analysis";
+    return true;
+  }
+  return {bind, reset, renderStatus, refreshTargets, useCapsule, load: () => perform("load")};
 })();
 
 function route() {
@@ -5861,6 +5909,8 @@ function bind() {
       // Dynamic canvas labels built with L() need a re-render to switch back too.
       if (typeof renderCanvasSavedGraphs === "function") renderCanvasSavedGraphs();
       if (typeof renderCanvasPalette === "function") renderCanvasPalette();
+      renderCanvas();
+      renderCanvasInspector();
       renderCatalog();
       // Re-render server-derived labels (status overview and root-selector
       // notes) in the newly selected language; applyLanguage only rewrites
@@ -6059,6 +6109,7 @@ function bind() {
     canvasFitView();
   });
   document.addEventListener("keydown", (event) => {
+    if ($("#page-canvas").hidden || canvasState.busy || event.target.closest?.("input, select, textarea")) return;
     if (!(event.ctrlKey || event.metaKey)) return;
     if (event.key === "z" || event.key === "Z") {
       event.preventDefault();
@@ -6068,7 +6119,21 @@ function bind() {
       canvasRedo();
     }
   });
-  $("#canvas-save").addEventListener("click", () => saveCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`)));
+  $("#canvas-save").addEventListener("click", () => saveCanvas());
+  $("#canvas-compare").addEventListener("click", compareCanvas);
+  $("#canvas-keep").addEventListener("click", () => saveCanvas(true));
+  $("#canvas-build").addEventListener("click", buildCanvas);
+  $("#canvas-use").addEventListener("click", () => {
+    if (!analysisPage.useCapsule(canvasState.capsule)) {
+      canvasStatus("请先在分析页处理待确认的请求。", "Resolve the pending request in analysis first.");
+    }
+  });
+  $("#canvas-graph-id").addEventListener("input", () => {
+    canvasState.conflict = null;
+    canvasResult("");
+    canvasSyncActions();
+  });
+  $("#canvas-name").addEventListener("input", canvasSyncActions);
   $("#canvas-open").addEventListener("click", () => openCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`)));
   $("#canvas-clear").addEventListener("click", canvasClear);
   document.addEventListener("mousemove", (event) => {
@@ -6084,6 +6149,7 @@ function bind() {
     if (!drag) return;
     const node = canvasState.nodes.find((row) => row.key === drag.key);
     if (!node) return;
+    if (!drag.moved) canvasPushHistory();
     node.x = Math.max(0, drag.ox + (event.clientX - drag.sx) / (canvasState.view.zoom * (drag.scaleX || 1)));
     node.y = Math.max(0, drag.oy + (event.clientY - drag.sy) / (canvasState.view.zoom * (drag.scaleY || 1)));
     drag.moved = true;
@@ -6101,6 +6167,7 @@ function bind() {
       if (canvas) canvas.classList.remove("is-panning");
     }
     canvasState.drag = null;
+    canvasState.link = null;
   });
   $("#receipt-rows").addEventListener("click", (event) => {
     const row = event.target.closest("tr[data-id]");
@@ -8523,7 +8590,6 @@ for (const [en, zh] of Object.entries(I18N_ZH)) {
   });
 })();
 
-/* build80 v2 — bind the saved-graph pool controls that renderCanvasSavedGraphs exposes. */
 (function bindCanvasGraphPoolControls() {
   const search = $("#canvas-saved-search");
   if (search) search.addEventListener("input", () => {
@@ -8540,12 +8606,10 @@ for (const [en, zh] of Object.entries(I18N_ZH)) {
   const body = $("#canvas-saved-rows");
   if (body) body.addEventListener("click", (event) => {
     if (!event.target || !event.target.closest) return;
-    const button = event.target.closest("button[data-canvas-graph-load], button[data-canvas-graph-delete]");
+    const button = event.target.closest("button[data-canvas-graph-load]");
     if (!button) return;
     const loadId = button.getAttribute("data-canvas-graph-load");
-    if (loadId) { canvasTryLoadPoolItem(loadId); return; }
-    const deleteId = button.getAttribute("data-canvas-graph-delete");
-    if (deleteId) deleteCanvasSavedGraph(deleteId);
+    if (loadId) loadCanvasSavedGraph(loadId);
   });
 })();
 

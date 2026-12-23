@@ -468,7 +468,7 @@ def test_shell_is_served_and_uses_the_v0_api(env):
     assert "/api/execute" in script.text
     assert "/api/auth/login" in script.text
     assert "/api/plans" in script.text
-    for marker in ("operators", "graphs", "operator.list", "graph.show",
+    for marker in ("operators", "graphs", "operator.list", "analysis.show", "analysis.save", "analysis.build",
                    "loadAccounts", "loadTokens", "loadRootAudit", "token-show-revoked"):
         assert marker in script.text
     assert 'href="#/analysis"' in page.text and 'href="#/remotes"' in page.text

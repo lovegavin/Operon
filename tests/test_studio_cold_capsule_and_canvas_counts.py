@@ -34,12 +34,13 @@ def test_capsules_page_warms_root_targets_before_first_render() -> None:
     assert body.count("loadRootTargets") == 1
 
 
-def test_canvas_pool_uses_graph_list_counts_and_keeps_fallback() -> None:
+def test_canvas_pool_uses_account_revision_counts_without_opening_each_graph() -> None:
     body = _function("refreshCanvasGraphPool")
-    assert "Number.isInteger(row.node_count)" in body
-    assert "Number.isInteger(row.edge_count)" in body
-    assert "if (hasListCounts)" in body
-    assert body.index("if (hasListCounts)") < body.index("await runQuery(\"graph.show\"")
-    assert "node_count: row.node_count" in body
-    assert "edge_count: row.edge_count" in body
-    assert "catch (error)" in body  # older peers without counts still fall back to graph.show
+    assert 'await runQuery("analysis.list")' in body
+    assert body.count("runQuery(") == 1
+    assert "graph.show" not in body and "analysis.show" not in body
+    for field in ("node_count", "edge_count", "input_count", "output_count"):
+        assert f"Number.isInteger(row.{field})" in body
+        assert f"row.{field}" in _function("renderCanvasSavedGraphs")
+    assert "state.sessionEpoch" in body and "catch (error)" in body
+    assert 'runQuery("analysis.show", {revision})' in _function("loadCanvasSavedGraph")

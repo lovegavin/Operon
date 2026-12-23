@@ -678,6 +678,17 @@ body.canvas-mode main { padding: 12px 18px 20px; }
 #page-canvas .field input:not([type="checkbox"]), #page-canvas .field select { height: 32px; padding: 0 8px; }
 #page-canvas .field textarea { padding: 8px; min-height: 70px; }
 #canvas-result { margin-top: 10px; }
+#canvas-revision {
+  max-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#canvas-inspector select, #canvas-inspector input, #canvas-inspector textarea { max-width: 100%; }
+#canvas-inspector [data-input-text] { min-height: 140px; }
+#canvas-inspector [data-input-file] { height: auto; padding: 6px; }
+#canvas-inspector .field { min-width: 0; }
+#canvas-saved-rows code { overflow-wrap: anywhere; }
 @media (max-width: 1080px) {
   #page-canvas .canvas-layout { grid-template-columns: 176px minmax(0, 1fr) 230px; }
 }
