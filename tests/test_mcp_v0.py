@@ -247,7 +247,11 @@ def test_version_tool_reaches_a_verbless_family(tmp_path):
     result = mcp_server.dispatch_tool(root, key, "version.version")
     assert "error" not in result, result
     assert result.get("product") == "1.0.0"
-    assert result.get("protocols", {}).get("capsule") == 1
+    assert set(result) == {"product", "build", "data_schema"}
+    assert isinstance(result["build"], int) and result["data_schema"] == "data/1"
+    assert "protocols" not in result
+
+
 def test_self_named_module_command_keeps_its_verb(tmp_path, monkeypatch):
     """run.run is module-owned, unlike the root-owned verb-less version.version."""
     from operon import root_cli

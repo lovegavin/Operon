@@ -489,6 +489,10 @@ def test_execute_version_command(env):
     body = response.json()
     assert body["ok"] is True
     assert body["exit_code"] == 0
+    product = body["result"]
+    assert product["product"] == "1.0.0"
+    assert product["data_schema"] == "data/1" and isinstance(product["build"], int)
+    assert "protocols" not in product
 
 
 def test_status_is_anonymous_but_restricted(env):

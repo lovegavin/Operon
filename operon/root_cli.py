@@ -1115,7 +1115,7 @@ def _build_parser(stdout=None, stderr=None):
         "__remote-exec", help=argparse.SUPPRESS
     )
 
-    subparsers.add_parser("version", help="print product version, build and protocols")
+    subparsers.add_parser("version", help="print product version, build and data schema")
     subparsers.add_parser("help", help="show the command tree")
     return parser
 
@@ -2345,21 +2345,16 @@ class RootApp:
         return EXIT_OK
 
     # -- modules ------------------------------------------------------
-    def cmd_version(self, args):
-        from .version import DATA_SCHEMA, PRODUCT, build_int, identity
+    @staticmethod
+    def _version_report():
+        from .version import identity
 
         document = identity()
-        payload = {
-            "product": PRODUCT,
-            "build": int(build_int()),
-            "protocols": document.get("protocols", {}),
-            "data_schema": DATA_SCHEMA,
-        }
-        self.emit(
-            payload,
-            "Operon %s (build %d, data schema %s, %d protocols)"
-            % (PRODUCT, payload["build"], DATA_SCHEMA, len(payload["protocols"])),
-        )
+        payload = {key: document[key] for key in ("product", "build", "data_schema")}
+        return payload, "Operon {product} (build {build}, data schema {data_schema})".format(**payload)
+
+    def cmd_version(self, args):
+        self.emit(*self._version_report())
         return EXIT_OK
 
     def cmd_module_pages(self, args):
@@ -5520,14 +5515,8 @@ def main(argv=None, stdin=None, *, stdout=None, stderr=None):
         _write_stream(stdout, COMMAND_TREE.rstrip())
         return EXIT_USAGE
     if rest[0] in ("--version", "-V"):
-        from .version import DATA_SCHEMA, PRODUCT, build_int, identity
-
-        protocols = identity().get("protocols", {})
-        _write_stream(
-            stdout,
-            "Operon %s (build %d, data schema %s, %d protocols)"
-            % (PRODUCT, int(build_int()), DATA_SCHEMA, len(protocols)),
-        )
+        _, text = RootApp._version_report()
+        _write_stream(stdout, text)
         return EXIT_OK
     if rest[0] == "host" and len(rest) > 1 and rest[1] == "serve":
         from . import serve as serve_module

@@ -2749,7 +2749,7 @@
           "type": "boolean"
         }
       ],
-      "description": "Report product version, build, protocol ids and data schema.",
+      "description": "Report product version, build and data schema.",
       "kind": "query",
       "mutates": false,
       "name": "version.version",

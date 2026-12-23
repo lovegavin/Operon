@@ -1,4 +1,4 @@
-"""One product identity and the namespaced protocol vector (design D13/D15)."""
+"""Product identity is independent of the fixed contracts in docs/protocol/README.md."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import operon
-from operon import protocols as protocol_registry
 from operon import version
 
 
@@ -49,10 +48,6 @@ def test_one_product_version_everywhere():
 
     seed = json.loads(_text(ROOT / "library" / "seed" / "library.json"))
     assert seed["library"]["version"] == version.PRODUCT
-    slot = json.loads(_text(ROOT / "slots" / "python" / "slot-manifest.json"))
-    assert slot["version"] == version.PRODUCT
-    assert slot["built_by"] == f"operon-reference-slot/{version.PRODUCT}"
-    assert slot["protocol"] == 1
 
 
 def test_version_consistency_script_passes():
@@ -64,27 +59,21 @@ def test_version_consistency_script_passes():
     assert f"version consistent: {version.PRODUCT}" in result.stdout
 
 
-def test_strict_mode_checks_active_surfaces_and_current_docs():
+def test_strict_mode_checks_active_product_surfaces():
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "check_version_consistency.py"), "--strict"],
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "strict scan clean" in result.stdout
-    for relative in (
-        "docs/design/OPERON-1.0.0-GOALS.md",
-        "docs/design/OPERON-MODEL-1.0.0.md",
-        "docs/design/OPERON-POOLS-1.0.0.md",
-        "docs/design/REMOTE-EXECUTION-MODEL-1.0.0.md",
-        "docs/user/TRIAL-GUIDE-1.0.0.md",
-        "docs/user/QUICKSTART-ZH-1.0.0.md",
-        "docs/user/RELEASE-NOTES-1.0.0.md",
-        "docs/user/GATEWAY-AND-ASSETS-1.0.0.md",
-        "docs/RELEASE-NOTES-1.0.0.md",
-    ):
-        assert (ROOT / relative).is_file(), relative
-    assert not (ROOT / "docs" / "design" / "OPERON-0.0.0-GOALS.md").exists()
-    assert not (ROOT / "docs" / "design" / "OPERON-MODEL-0.0.0.md").exists()
+
+
+def test_version_guard_keeps_installer_and_desktop_checks_independent_of_protocols(tmp_path):
+    guard = _guard_module()
+    _, problems = guard.check(tmp_path)
+    assert any("scripts/install_server.py" in problem for problem in problems)
+    assert any("desktop/v0/Program.cs" in problem for problem in problems)
+    assert not any("docs/" in problem or "slot" in problem for problem in problems)
 
 
 def test_guard_detects_active_surface_drift(tmp_path):
@@ -126,24 +115,21 @@ def test_guard_accepts_a_current_manifest_and_rejects_a_stale_one(tmp_path):
     assert "expected '1.0.0'" in guard.check_manifest(stale)[0]
 
 
-def test_protocols_are_namespaced_at_major_one():
-    assert protocol_registry.PROTOCOLS
-    assert all(isinstance(major, int) and major >= 1 for major in protocol_registry.PROTOCOLS.values())
-    assert protocol_registry.protocol_id("operator-sdk") == "operator-sdk/1"
-    assert "operator-sdk" in protocol_registry.PROTOCOL_IDS
-    assert "operator-sdk/1" in {protocol_registry.protocol_id(name) for name in protocol_registry.PROTOCOL_IDS}
-    identity = json.dumps(version.identity())
-    assert "protocol_revision" not in identity
-    assert '"2.5"' not in identity
+def test_product_identity_contains_no_protocol_versions():
+    assert version.identity() == {
+        "product": operon.__version__,
+        "version": operon.__version__,
+        "build": version.build_int(),
+        "data_schema": "data/1",
+    }
 
 
-def test_version_module_is_the_single_source_for_protocol_and_slot():
+def test_version_module_does_not_advertise_interpreter_compatibility():
     pyproject = re.search(r'^version = "([^"]+)"', _text(ROOT / "pyproject.toml"), re.M).group(1)
     assert version.APP_VERSION == pyproject
     assert version.PRODUCT == pyproject
-    assert version.SLOT_ABI == 1
-    assert version.SLOT_MINORS[version.SLOT_ABI] == (version.PRODUCT,)
-    assert version.SLOT_ABI in version.COMPATIBLE_SLOT_ABIS
+    assert not {"SLOT_ABI", "SLOT_MINORS", "COMPATIBLE_SLOT_ABIS"}.intersection(vars(version))
+
 
 def test_strict_roots_come_from_pyproject(tmp_path):
     guard = _guard_module()

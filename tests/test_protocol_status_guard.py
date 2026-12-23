@@ -1,75 +1,71 @@
-"""The active protocol gate pins the frozen 18-family registry, read-only."""
-from __future__ import annotations
+"""Read-only checks for docs/protocol/README.md and product identification."""
 
-import importlib.util
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+import pytest
 
-
-def _guard():
-    spec = importlib.util.spec_from_file_location(
-        "check_protocol_status_under_test", ROOT / "scripts" / "check_protocol_status.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from operon import version
+from scripts import check_protocol_status as guard
 
 
-def test_active_registry_passes_the_gate_and_matches_the_model_table():
-    guard = _guard()
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_signed_set_is_readable_without_writing_to_the_directory():
+    def snapshot():
+        return {path.name: path.read_bytes() for path in (ROOT / "docs/protocol").iterdir()}
+
+    before = snapshot()
     assert guard.check() == []
-    from operon import protocols
-    assert guard.EXPECTED_PROTOCOLS == protocols.PROTOCOLS
-    assert len(guard.EXPECTED_PROTOCOLS) == 18
-    result = subprocess.run([sys.executable, str(ROOT / "scripts" / "check_protocol_status.py")],
-                            cwd=ROOT, capture_output=True, text=True, check=False)
+    result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/check_protocol_status.py")],
+                            cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "PASS protocol status 1.0.0: 18 namespaced protocols at major 1" in result.stdout
+    assert "7 fixed protocols" in result.stdout
+    assert snapshot() == before
 
 
-def test_missing_family_and_extra_family_are_reported():
-    guard = _guard()
-    incomplete = dict(guard.EXPECTED_PROTOCOLS)
-    incomplete.pop("capsule")
-    assert "required protocol family missing: capsule" in guard.check(incomplete)
-    extra = dict(guard.EXPECTED_PROTOCOLS, legacy_global=1)
-    assert "unexpected protocol family: legacy_global" in guard.check(extra)
+def test_missing_directory_is_reported(monkeypatch, tmp_path):
+    monkeypatch.setattr(guard, "PROTOCOL_DIR", tmp_path / "absent")
+    assert any("docs/protocol" in error for error in guard.check())
 
 
-def test_bad_or_missing_major_is_reported():
-    guard = _guard()
-    bad = dict(guard.EXPECTED_PROTOCOLS)
-    bad["capsule"] = "1"
-    problems = guard.check(bad)
-    assert any("capsule" in p and "invalid protocol major" in p for p in problems)
-    zero = dict(guard.EXPECTED_PROTOCOLS)
-    zero["capsule"] = 0
-    assert any("capsule" in p and "invalid protocol major" in p for p in guard.check(zero))
-    boolean = dict(guard.EXPECTED_PROTOCOLS)
-    boolean["capsule"] = True
-    assert any("capsule" in p and "invalid protocol major" in p for p in guard.check(boolean))
+def test_missing_and_unexpected_files_are_reported(monkeypatch):
+    entries = list(guard.PROTOCOL_DIR.iterdir())
+    monkeypatch.setattr(Path, "iterdir", lambda path: iter(
+        [item for item in entries if item.name != "capsule.md"] + [path / "slot.md"]
+    ))
+    problems = guard.check()
+    assert "missing protocol file: capsule.md" in problems
+    assert "unexpected protocol file: slot.md" in problems
 
 
-def test_premature_major_two_is_reported():
-    guard = _guard()
-    future = dict(guard.EXPECTED_PROTOCOLS)
-    future["capsule"] = 2
-    problems = guard.check(future)
-    assert any("capsule: expected major 1, found 2" in p for p in problems)
+@pytest.mark.parametrize("failure", ["empty", "invalid_utf8", "unreadable", "missing_link", "duplicate_link"])
+def test_invalid_content_is_reported_in_memory(monkeypatch, failure):
+    read = Path.read_text
+    filename = "README.md" if failure.endswith("_link") else "graph.md"
+
+    def substitute(path, *args, **kwargs):
+        if path == guard.PROTOCOL_DIR / filename:
+            if failure == "empty":
+                return " \n"
+            if failure == "invalid_utf8":
+                return b"\xff".decode("utf-8")
+            if failure == "unreadable":
+                raise PermissionError(filename)
+            text = read(path, *args, **kwargs)
+            if failure == "missing_link":
+                return text.replace("(graph.md)", "(slot.md)")
+            return text + "\n- [Graph protocol](graph.md)\n"
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", substitute)
+    assert any(filename in problem for problem in guard.check())
 
 
-def test_duplicate_protocol_ids_are_reported():
-    guard = _guard()
-    table = dict(guard.EXPECTED_PROTOCOLS)
-    problems = guard.check(table, protocol_id=lambda name: "same/1")
-    assert "duplicate protocol identifiers" in problems
-    assert any("protocol_id returned" in p for p in problems)
-
-
-def test_empty_registry_fails():
-    guard = _guard()
-    assert guard.check({}) == ["operon.protocols.PROTOCOLS is empty or not a mapping"]
+@pytest.mark.parametrize("field", ["protocols", "protocol_version", "slot_abi", "interpreter_version"])
+def test_identity_rejects_protocol_or_interpreter_fields(monkeypatch, field):
+    document = version.identity()
+    monkeypatch.setattr(version, "identity", lambda: {**document, field: None})
+    assert any("identity" in problem for problem in guard.check())

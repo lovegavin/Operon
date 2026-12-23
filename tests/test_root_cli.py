@@ -725,25 +725,28 @@ if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
 
 
-def test_version_flag_prints_identity(tmp_path):
-    result = invoke(tmp_path, ["--version"])
+@pytest.mark.parametrize("command", ["--version", "-V", "version"])
+def test_version_flag_prints_identity(tmp_path, command):
+    from operon.version import build_int
+
+    result = invoke(tmp_path, [command])
     assert result.code == 0, result.err
-    assert result.out.startswith("Operon 1.0.0 (build ")
-    assert "data schema data/1" in result.out
-    assert "18 protocols" in result.out
+    assert result.out.strip() == f"Operon 1.0.0 (build {build_int()}, data schema data/1)"
+    if command.startswith("-"):
+        assert not (tmp_path / "data").exists()
 
 
 def test_version_reports_product_identity(tmp_path):
+    from operon.version import build_int
+
     result = invoke(tmp_path, ["version", "--json"])
     assert result.code == 0, result.err
     payload = json.loads(result.out)
-    assert payload["product"] == "1.0.0"
-    assert isinstance(payload["build"], int)
-    assert payload["data_schema"] == "data/1"
-    assert len(payload["protocols"]) == 18
-    assert set(payload["protocols"].values()) == {1}
+    assert payload == {"product": "1.0.0", "build": build_int(), "data_schema": "data/1"}
+    assert type(payload["build"]) is int
     marker = json.loads((tmp_path / "data" / "root" / "root.json").read_text(encoding="utf-8"))
-    assert marker["schema"] == "data/1"
+    assert marker["schema"] == payload["data_schema"]
+    assert marker["build"] == payload["build"]
 
 
 def test_unknown_data_schema_is_refused(tmp_path):

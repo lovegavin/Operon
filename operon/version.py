@@ -1,20 +1,7 @@
-"""Single source of truth for product identity and the build number.
+"""Product identity, release build and local data format.
 
-Operon 1.0.0 reports one product version (``1.0.0``) plus a monotonic integer
-build.  Protocol identity lives in :mod:`operon.protocols` as named namespaces
-(``operator-sdk/1``, ``capsule/1``, ...); no global protocol revision number is
-reintroduced here.
-
-The build integer is resolved in this order:
-
-1. ``OPERON_BUILD`` in the environment (installers and tests);
-2. ``operon/__build__.py`` written by :mod:`scripts.package_release` (the
-   packaged release);
-3. ``0`` for a plain source checkout.
-
-``APP_VERSION`` and the legacy schema constants stay importable because older
-modules (selfcheck, developer, capsule) still read them; new code should use
-:func:`identity` and :func:`build_int`.
+The build comes from OPERON_BUILD, the packaged __build__.py, or zero
+in a source checkout. See docs/protocol/README.md for the fixed contracts.
 """
 
 from __future__ import annotations
@@ -60,45 +47,12 @@ def build_int() -> int:
 
 def identity() -> dict[str, Any]:
     """Return the machine-readable identity of the running product."""
-    from .protocols import PROTOCOLS
-
     return {
         "product": PRODUCT,
         "version": PRODUCT,
         "build": BUILD,
         "data_schema": DATA_SCHEMA,
-        "protocols": dict(PROTOCOLS),
     }
 
 
-#: Schema identifiers embedded in older documents.  The number is the *major*
-#: schema version; new documents use the namespaced ids in ``protocols``.
-CAPSULE_SCHEMA = 1
-CAPSULE_IDENTITY_SCHEMA = 1
-RECEIPT_SCHEMA = 1
-ASSET_MANIFEST_SCHEMA = 1
-ASSET_INDEX_SCHEMA = 1
-REMOTE_SCHEMA = 1
-
-#: Slot ABI constants for the current slot-interpreter.
-SLOT_ABI = 1
-SLOT_MINORS = {1: ("1.0.0",)}
-COMPATIBLE_SLOT_ABIS = (1,)
-
-__all__ = [
-    "PRODUCT",
-    "APP_VERSION",
-    "BUILD",
-    "build_int",
-    "identity",
-    "DATA_SCHEMA",
-    "CAPSULE_SCHEMA",
-    "CAPSULE_IDENTITY_SCHEMA",
-    "RECEIPT_SCHEMA",
-    "ASSET_MANIFEST_SCHEMA",
-    "ASSET_INDEX_SCHEMA",
-    "REMOTE_SCHEMA",
-    "SLOT_ABI",
-    "SLOT_MINORS",
-    "COMPATIBLE_SLOT_ABIS",
-]
+__all__ = ["PRODUCT", "APP_VERSION", "BUILD", "build_int", "identity", "DATA_SCHEMA"]

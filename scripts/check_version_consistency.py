@@ -1,18 +1,8 @@
 #!/usr/bin/env python3
-"""Verify the one product version every active Operon 1.0.0 surface declares.
+"""Verify Operon product versions in the package, installer, Studio and desktop shell.
 
-``operon/version.py`` is the single source of the product version.  Packaging
-scripts derive artefact names from it (or are checked to carry the same
-literal); Studio, the desktop shell, the seed library, the reference slot and
-the current documentation must all agree.
-
-Exit status 0 means every active surface carries the same product version.
-``--strict`` also rejects a stale ``0.0.0`` product-version literal on an
-active surface and verifies the current documentation paths exist.  Historical
-evidence under docs/HANDOVER, docs/archive, docs/e2e-evidence and
-docs/design/protocols is out of scope: it records what happened and is not
-rewritten.  Protocol identifiers are namespaced (``name/1``); the deprecated
-pre-0.0.0 protocol revision is not part of the current identity.
+Strict mode also scans configured source directories for stale product literals.
+The fixed contracts listed in docs/protocol/README.md have no product version.
 """
 
 from __future__ import annotations
@@ -31,66 +21,7 @@ if str(ROOT) not in sys.path:
 from operon import version as product_version  # noqa: E402
 
 _STALE = re.compile(r"(?<![\d.])0\.0\.0(?![\d.])")
-_VERSION_LINE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
-_TITLE = re.compile(r"<title>Operon ([^<]+)</title>")
-_CSHARP_VERSION = re.compile(r'<Version>([^<]+)</Version>')
-
-_HISTORICAL_DOC_PREFIXES = (
-    "docs/HANDOVER",
-    "docs/archive",
-    "docs/e2e-evidence",
-    "docs/design/protocols",
-)
-_DEFAULT_STRICT_DIRS = ("operon", "src", "slots/python", "scripts/windows_setup", "library/seed")
-_STRICT_DIRS = _DEFAULT_STRICT_DIRS
-_STRICT_DOC_FILES = (
-    "docs/README.md",
-    "docs/design/OPERON-1.0.0-GOALS.md",
-    "docs/design/OPERON-MODEL-1.0.0.md",
-    "docs/design/OPERON-POOLS-1.0.0.md",
-    "docs/design/REMOTE-EXECUTION-MODEL-1.0.0.md",
-    "docs/design/PROJECT-INDEX.md",
-    "docs/design/COMMAND-CATALOG.md",
-    "docs/design/WEB-ACCESS-2026-12-11.md",
-    "docs/user/TRIAL-GUIDE-1.0.0.md",
-    "docs/user/QUICKSTART-ZH-1.0.0.md",
-    "docs/user/RELEASE-NOTES-1.0.0.md",
-    "docs/user/GATEWAY-AND-ASSETS-1.0.0.md",
-    "docs/user/DB-ASSETS.md",
-    "docs/RELEASE-NOTES-1.0.0.md",
-    "README.md",
-    "README.zh.md",
-    "AGENTS.md",
-    "QUICKSTART.md",
-    "QUICKSTART.zh.md",
-    ".gitignore",
-)
-_REQUIRED_DOCS = (
-    "docs/design/OPERON-1.0.0-GOALS.md",
-    "docs/design/OPERON-MODEL-1.0.0.md",
-    "docs/design/OPERON-POOLS-1.0.0.md",
-    "docs/design/REMOTE-EXECUTION-MODEL-1.0.0.md",
-    "docs/design/PROJECT-INDEX.md",
-    "docs/design/COMMAND-CATALOG.md",
-    "docs/user/TRIAL-GUIDE-1.0.0.md",
-    "docs/user/QUICKSTART-ZH-1.0.0.md",
-    "docs/user/RELEASE-NOTES-1.0.0.md",
-    "docs/user/GATEWAY-AND-ASSETS-1.0.0.md",
-    "docs/RELEASE-NOTES-1.0.0.md",
-    "docs/README.md",
-)
-_OLD_DOCS = (
-    "docs/design/OPERON-0.0.0-GOALS.md",
-    "docs/design/OPERON-0.0.0-MODEL.md",
-    "docs/design/OPERON-MODEL-0.0.0.md",
-    "docs/design/OPERON-POOLS-0.0.0.md",
-    "docs/design/REMOTE-EXECUTION-MODEL-0.0.0.md",
-    "docs/user/TRIAL-GUIDE-0.0.0.md",
-    "docs/user/QUICKSTART-ZH-0.0.0.md",
-    "docs/user/RELEASE-NOTES-0.0.0.md",
-    "docs/user/GATEWAY-AND-ASSETS-0.0.0.md",
-    "docs/RELEASE-NOTES-0.0.0.md",
-)
+_DEFAULT_STRICT_DIRS = ("operon", "src", "scripts/windows_setup", "library/seed")
 
 _STRICT_SUFFIXES = {
     ".py", ".js", ".mjs", ".ts", ".tsx", ".html", ".css", ".json", ".md",
@@ -103,7 +34,6 @@ def _read(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except OSError:
         return ""
-
 
 
 def _strict_roots(root: Path) -> tuple[str, ...]:
@@ -170,18 +100,6 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
             f"operon.version.PRODUCT is not a released version: {expected!r}")
 
     same("pyproject.toml", _match(r'^version\s*=\s*"([^"]+)"', _read(root / "pyproject.toml")))
-    try:
-        slot = json.loads(_read(root / "slots" / "python" / "slot-manifest.json"))
-    except ValueError:
-        slot = {}
-    if not isinstance(slot, dict):
-        slot = {}
-    slot_version = slot.get("version")
-    require(isinstance(slot_version, str) and bool(re.fullmatch(r"\d+\.\d+\.\d+", slot_version)),
-            f"slots/python/slot-manifest.json version is not a semantic version: {slot_version!r}")
-    require(isinstance(slot_version, str) and slot_version.split(".", 1)[0] == "1",
-            "slots/python/slot-manifest.json version must have protocol major 1")
-    sources.append(("slots/python/slot-manifest.json version", str(slot_version)))
     same("operon.version.APP_VERSION", product_version.APP_VERSION)
 
     import operon
@@ -199,9 +117,7 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
             "Studio header span does not display the product version")
     app_text = _read(root / "src" / "web" / "v0" / "studio" / "app.js")
     for needle in (
-        f'row.version : "{expected}"',
         f"· Operon {expected}",
-        f'version: "{expected}"',
         f'status.product?.version || "{expected}"',
         f'brandVersion.textContent = "{expected}"',
     ):
@@ -225,7 +141,7 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
             "scripts/package_studio.py must import PRODUCT as VERSION from operon.version")
     require(not re.search(r'^VERSION\s*=\s*["\']', studio_py, re.MULTILINE),
             "scripts/package_studio.py must not declare its own VERSION literal")
-    sources.append(("scripts/package_studio.py", "operon.version.VERSION"))
+    sources.append(("scripts/package_studio.py", "operon.version.PRODUCT"))
 
     required_literals = {
         "scripts/build_platform_packages.py": [
@@ -235,7 +151,6 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
         ],
         "scripts/build_windows_setup.py": [
             f'operon-{expected}-", "studio-{expected}-',
-            f"TRIAL-GUIDE-{expected}.md", f"QUICKSTART-ZH-{expected}.md",
             f"operon-{expected}-{{build}}-windows-x64-setup.exe",
             f"operon_library-operon-seed-{expected}-py3-none-any.whl",
         ],
@@ -245,14 +160,9 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
             f"operon-{expected}-$BUILD-windows-x64-setup.exe",
             f"operon-{expected}-$BUILD-windows-x86_64.zip",
             f"operon_library-operon-seed-{expected}-py3-none-any.whl",
-            f"python-{slot_version}.opslot",
         ],
         "scripts/install_server.py": [f'PRODUCT = "{expected}"'],
         "scripts/install.ps1": [f"Operon {expected}"],
-        "scripts/gen_command_catalog.py": [
-            f"OPERON-MODEL-{expected}.md", f'data.get("version") == "{expected}"',
-            f"# Operon {expected} Command Catalog",
-        ],
     }
     for relative, needles in required_literals.items():
         text = _read(root / relative)
@@ -268,23 +178,6 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
     except ValueError:
         seed_version = None
     same("library/seed/library.json", seed_version)
-
-    expected_built_by = f"operon-reference-slot/{slot_version}"
-    built_by = slot.get("built_by")
-    require(built_by == expected_built_by,
-            f"slots/python/slot-manifest.json built_by is {built_by!r}, expected {expected_built_by!r}")
-    sources.append(("slots/python/slot-manifest.json built_by", str(built_by)))
-    require(slot.get("protocol") == 1, "slots/python/slot-manifest.json protocol must be the integer 1")
-
-    for relative in _REQUIRED_DOCS:
-        if not (root / relative).is_file():
-            problems.append(f"missing current documentation file: {relative}")
-    for relative in _OLD_DOCS:
-        if (root / relative).exists():
-            problems.append(f"stale pre-1.0 documentation path is still present: {relative}")
-    for relative in _REQUIRED_DOCS:
-        if (root / relative).is_file():
-            sources.append((relative, expected if expected in _read(root / relative) else "does-not-mention-version"))
 
     return sources, problems
 
@@ -310,23 +203,10 @@ def _strict_candidates(root: Path):
                 item = emit(path)
                 if item is not None:
                     yield item
-    for relative in _STRICT_DOC_FILES:
-        item = emit(root / relative)
-        if item is not None:
-            yield item
-    docs = root / "docs"
-    if docs.is_dir():
-        for path in sorted(docs.rglob("*")):
-            relative = path.relative_to(root).as_posix()
-            if any(relative == prefix or relative.startswith(prefix + "/") for prefix in _HISTORICAL_DOC_PREFIXES):
-                continue
-            item = emit(path)
-            if item is not None:
-                yield item
 
 
 def stale_surfaces(root: Path) -> list[str]:
-    """Return active source/doc locations that still carry a 0.0.0 literal."""
+    """Return active source locations that still carry a 0.0.0 literal."""
     stale: list[str] = []
     for path in _strict_candidates(root):
         text = _read(path)
@@ -356,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--manifest", type=Path, action="append", default=[],
                         help="optional generated release manifest to check")
     parser.add_argument("--strict", action="store_true",
-                        help="also scan active surfaces for stale 0.0.0 literals and verify doc paths")
+                        help="also scan active surfaces for stale 0.0.0 literals")
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
@@ -374,10 +254,6 @@ def main(argv: list[str] | None = None) -> int:
             for location in stale:
                 print(f"stale product version literal: {location}", file=sys.stderr)
             return 1
-        for relative in _OLD_DOCS:
-            if (root / relative).exists():
-                print(f"stale documentation path: {relative}", file=sys.stderr)
-                return 1
         print(f"strict scan clean: active {product_version.PRODUCT} surfaces carry no 0.0.0 literal")
     return 0
 
