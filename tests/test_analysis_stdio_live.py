@@ -202,3 +202,57 @@ def test_single_call_group_and_reuse_across_clients(live_root):
             assert set(history['capsules'][0]['runs']) == ids
 
     asyncio.run(asyncio.wait_for(journey(), timeout=40))
+
+
+def test_csv_stdin_is_bounded_and_preserves_raw_input(live_root):
+    accounts, base, cli, api = live_root
+    raw = ('\ufeff' + CSV).encode('utf-8')
+    columns = ['--group', '门店', '--value', '收入']
+
+    def pipe(verb, *args, data=raw):
+        return subprocess.run([sys.executable, *base, '--json', 'analysis', verb, '--csv-stdin', *args],
+                              cwd=SOURCE, input=data, capture_output=True, timeout=20)
+
+    initial = api('list')
+    for invalid in (b'', b'\xef\xbb\xbf \r\n', b'\xff', b'a\x00b', b'x' * 1048577, b'"' * 550000):
+        rejected = pipe('group', *columns, data=invalid)
+        assert rejected.returncode and json.loads(rejected.stderr)['error']['code'] == 'invalid_inputs'
+    assert pipe('group', *columns, '--csv', CSV).returncode != 0
+    assert api('list') == initial
+
+    proc = pipe('group', *columns)
+    assert proc.returncode == 0, proc.stderr
+    record = json.loads(proc.stdout)
+    capsule = record['capsule_id']
+    revision = record['revision']
+    assert api('preview', capsule=capsule)['input_bytes'] == len(raw)
+    assert api('build', revision=revision, inputs=json.dumps({'csv': raw.decode()}))['capsule_id'] == capsule
+    assert json.loads(pipe('build', '--revision', revision).stdout)['capsule_id'] == capsule
+    assert pipe('build', '--revision', revision, '--inputs', INPUTS).returncode != 0
+    assert api('result', capsule=capsule, run=record['run_id']) == record
+
+    async def recover():
+        issued = accounts.issue_mcp_key('agent1', scope='analysis.*')
+        async with stdio(base, issued['key']) as (session, call):
+            specs = (await session.list_tools()).tools
+            for spec in specs:
+                assert 'csv_stdin' not in spec.inputSchema.get('properties', {})
+            assert await call('result', capsule=capsule, run=record['run_id']) == record
+
+    asyncio.run(asyncio.wait_for(recover(), timeout=30))
+    assert cli('list')['capsules'][0]['runs'] == [record['run_id']]
+
+
+def test_csv_pipe_at_json_limit_with_large_rows(live_root):
+    _, base, _, api = live_root
+    limit = api('discover')['max_inputs_json_bytes']
+    csv = '\ufeff店,收入,备注\r\n' + ('西,2,' + 'x' * 1000 + '\r\n') * 1000
+    used = len(json.dumps({'csv': csv}, ensure_ascii=False, separators=(',', ':')).encode())
+    raw = (csv + '西,2,' + 'x' * (limit - used - len('西,2,'.encode()))).encode()
+    cmd = [sys.executable, *base, '--json', 'analysis', 'group', '--csv-stdin', '--group', '店', '--value', '收入']
+    over = subprocess.run(cmd, cwd=SOURCE, input=raw + b'x', capture_output=True, timeout=20)
+    assert over.returncode and json.loads(over.stderr)['error']['code'] == 'invalid_inputs'
+    assert api('list') == {'graphs': [], 'capsules': []}
+    record = json.loads(subprocess.check_output(cmd, cwd=SOURCE, input=raw, timeout=20))
+    assert record['result']['groups'] == [{'group': '西', 'count': 1001, 'sum': 2002, 'mean': 2}]
+    assert api('group', csv=raw.decode(), group='店', value='收入')['capsule_id'] == record['capsule_id']

@@ -218,6 +218,27 @@ def verify_exports(root, accounts, url, observed):
         assert api('list', {}) == before
 
 
+@pytest.mark.parametrize('live_studio', ['await importFile()'], indirect=True, ids=['file'])
+def test_local_file_import_and_cli_identity(live_studio, tmp_path):
+    observations, _, _, _ = live_studio
+    observed = observations.get(timeout=45)
+    assert 'error' not in observed, observed
+    assert observed['rows'] == [['南店', '2', '12', '6']]
+    data = '\ufeff店名,销售额\r\n南店,5\r\n南店,7\r\n'.encode()
+
+    def cli(*args, stdin=b''):
+        process = subprocess.run([sys.executable, '-B', '-m', 'operon.entry', '--root', str(tmp_path),
+                                  '--json', *args], input=stdin, capture_output=True, timeout=20, check=True)
+        return json.loads(process.stdout)
+
+    cli('login', '--user', 'alice', '--password-stdin', stdin=b'Alice-Test-12345\n')
+    record = cli('analysis', 'result', '--capsule', observed['capsule'], '--run', observed['run'])
+    assert record['result']['report'] == observed['report']
+    built = cli('analysis', 'build', '--revision', record['revision'], '--csv-stdin', stdin=data)
+    assert built['capsule_id'] == observed['capsule']
+    assert cli('analysis', 'list')['capsules'][0]['runs'] == [observed['run']]
+
+
 @pytest.mark.parametrize('live_studio', ['await quick()'], indirect=True, ids=['quick'])
 def test_one_click_group_and_recover(live_studio):
     observations, _, _, _ = live_studio
@@ -576,6 +597,46 @@ async function exercise() {
     await observe({granted:true});
     await confirm('revoke', 'grant');
     await observe({revoked:true});
+  }
+  async function importFile() {
+    const picker = field('file'), win = doc.defaultView;
+    const csv = '\ufeff店名,销售额\r\n南店,5\r\n南店,7\r\n';
+    async function choose(data) {
+      check(!picker.matches(':disabled'), 'picker disabled');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([data], '门店 12月.csv', {type:'text/csv'}));
+      picker.files = transfer.files;
+      picker.dispatchEvent(new Event('change', {bubbles:true}));
+      await wait('reading file', () => true);
+    }
+    const fetch = win.fetch;
+    let requests = 0;
+    win.fetch = (...args) => { requests++; return fetch.apply(win, args); };
+    for (const data of ['', new Uint8Array([255]), 'a\0b', 'a'.repeat(1048577), '"'.repeat(530000)]) {
+      await click('example');
+      await choose(data);
+      check(!picker.value && !field('csv').value && field('quick').disabled && field('build').disabled &&
+        field('status').textContent, 'rejected file clears sample');
+    }
+    await choose(csv);
+    check(!requests && picker.files.length && field('csv').value === csv.replaceAll('\r\n','\n'), 'local preview');
+    win.fetch = fetch;
+    input('group','店名'); input('value','销售额');
+    await save(); await click('build');
+    const capsule = field('capsule').value;
+    await click('quick');
+    const original = await result();
+    check(capsule && original.capsule === capsule, 'same raw file across both paths');
+    await choose(new Uint8Array([255]));
+    check(field('quick').disabled && field('build').disabled && field('run').disabled &&
+      !field('run-id').value && field('result').hidden, 'invalid replacement clears result');
+    await choose(csv); input('csv', '店名,销售额\n北店,99\n');
+    check(!picker.value, 'editing clears file');
+    await click('build');
+    check(field('capsule').value && field('capsule').value !== capsule, 'edited text wins');
+    await choose(csv); await logout();
+    check(!picker.value, 'file cleared at logout');
+    await observe(original);
   }
   async function quick() {
     input('group', '店名'); input('value', '金额'); input('csv', '');

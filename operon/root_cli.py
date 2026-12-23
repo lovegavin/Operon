@@ -494,10 +494,10 @@ COMMAND_TREE = """Operon root commands:
 
   version [--json]
   analysis discover
-  analysis group --csv TEXT --group COLUMN --value COLUMN
+  analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN
   analysis save --graph JSON
   analysis show --revision REVISION
-  analysis build --revision REVISION --inputs JSON
+  analysis build --revision REVISION (--inputs JSON | --csv-stdin)
   analysis preview --capsule ID
   analysis review --capsule ID --target NAME --expected-root-id ID --expected-account ACCOUNT
   analysis run --capsule ID
@@ -631,7 +631,13 @@ def _build_parser():
     for verb, fields in _ANALYSIS_ARGS.items():
         action = actions.add_parser(verb)
         for field in fields:
-            action.add_argument("--" + field.replace("_", "-"), required=verb != "list")
+            if field in ("csv", "inputs"):
+                source = action.add_mutually_exclusive_group(required=True)
+                source.add_argument("--" + field)
+                source.add_argument("--csv-stdin", action="store_true",
+                                    help="read UTF-8 CSV from stdin as the csv input (1 MiB as inputs JSON)")
+            else:
+                action.add_argument("--" + field.replace("_", "-"), required=verb != "list")
 
     account = subparsers.add_parser("account", help="manage local accounts")
     account_sub = account.add_subparsers(dest="account_command", metavar="<action>")
@@ -3850,13 +3856,19 @@ class RootApp:
         return EXIT_OK
 
     def cmd_analysis(self, args):
-        from .analysis import AnalysisError, Workspace, discover
+        from .analysis import AnalysisError, Workspace, discover, read_csv_stream
 
         _, account = self.require_session()
         verb = args.analysis_command
         try:
             workspace = Workspace(self.data, account)
             fields = {field: getattr(args, field) for field in _ANALYSIS_ARGS[verb]}
+            if getattr(args, "csv_stdin", False):
+                csv = read_csv_stream(self.stdin)
+                if verb == "group":
+                    fields["csv"] = csv
+                else:
+                    fields["inputs"] = json.dumps({"csv": csv}, ensure_ascii=False, separators=(",", ":"))
             if verb == "review":
                 # Verify ownership and frozen bytes locally before contacting the selected peer.
                 payload = workspace.preview(args.capsule)

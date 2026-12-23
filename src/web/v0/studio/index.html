@@ -120,6 +120,8 @@
       <fieldset id="analysis-controls" class="analysis-grid">
         <section class="card">
           <div class="section-heading"><h2>1 · Group data</h2><button id="analysis-example" class="ghost" type="button">Use sample CSV</button></div>
+          <label>Choose a UTF-8 CSV file<input id="analysis-file" type="file" accept=".csv,text/csv" aria-describedby="analysis-file-hint"></label>
+          <p id="analysis-file-hint" class="small muted">Choosing a file only loads it in this browser. Building or analyzing sends the CSV to this root. Limit: 1 MiB including JSON.</p>
           <label>Paste CSV with headers<textarea id="analysis-csv" spellcheck="false" autocomplete="off"></textarea></label>
           <div class="analysis-columns">
             <label>Group column<input id="analysis-group" autocomplete="off"></label>

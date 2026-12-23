@@ -37,6 +37,20 @@ def _encode(obj):
                       separators=(',', ':')).encode('utf-8')
 
 
+def read_csv_stream(stream):
+    """Preserve UTF-8 BOM and line endings for docs/protocol/capsule.md."""
+    try:
+        raw = getattr(stream, 'buffer', stream).read(_MAX_INPUT + 1)
+        if len(raw) > _MAX_INPUT:
+            raise AnalysisError('invalid_inputs', f'Inputs JSON exceeds {_MAX_INPUT} bytes')
+        text = raw.decode('utf-8') if isinstance(raw, bytes) else raw
+        if not text.removeprefix('\ufeff').strip() or '\x00' in text:
+            raise AnalysisError('invalid_inputs', 'Expected non-empty UTF-8 CSV on stdin')
+        return text
+    except (OSError, ValueError) as exc:
+        raise AnalysisError('invalid_inputs', 'Cannot read UTF-8 CSV from stdin') from exc
+
+
 def _digest(obj):
     return hashlib.sha256(_encode(obj)).hexdigest()
 

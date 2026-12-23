@@ -4028,6 +4028,8 @@ Object.assign(I18N_ZH, {
   "Find runs by the two columns in step 1": "按第 1 步的两个列名查找运行", "Matching runs": "匹配的运行",
   "Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.": "保存时只记录图。打包时将 CSV 和已保存的图修订一起冻结。运行仅在当前根执行。",
   "1 · Group data": "1 · 数据分组", "Use sample CSV": "使用示例 CSV",
+  "Choose a UTF-8 CSV file": "选择 UTF-8 编码的 CSV 文件",
+  "Choosing a file only loads it in this browser. Building or analyzing sends the CSV to this root. Limit: 1 MiB including JSON.": "选文件时只在浏览器中读取。打包或分析时才将 CSV 发送到当前根。含 JSON 在内最多 1 MiB。",
   "Paste CSV with headers": "粘贴带表头的 CSV", "Group column": "分组列", "Value column": "数值列",
   "Enter two different column names. Blank values are skipped.": "请输入两个不同的列名，空白数值不参与统计。",
   "Analyze this CSV": "一键分析当前 CSV",
@@ -4276,6 +4278,9 @@ const analysisPage = (() => {
   const field = name => $(`#analysis-${name}`);
   const value = name => field(name).value.trim();
   let example, graph, revision, capsules, notice, busy, preview;
+  // Textareas normalize CRLF. Freeze the original text until the user edits it.
+  let importedCSV, inputLimit;
+  const csvText = () => importedCSV ?? field("csv").value;
 
   function refreshTargets() {
     const select = field("target");
@@ -4331,6 +4336,7 @@ const analysisPage = (() => {
   function update() {
     const group = value("group"), measure = value("value");
     field("controls").disabled = field("refresh").disabled = busy;
+    field("file").disabled = !inputLimit;
     field("example").disabled = !example;
     field("open").disabled = !value("saved");
     field("find").disabled = !group || !measure || group === measure;
@@ -4358,6 +4364,7 @@ const analysisPage = (() => {
 
   function reset() {
     example = graph = notice = preview = null;
+    importedCSV = inputLimit = null;
     revision = "";
     capsules = [];
     clearMatches();
@@ -4409,9 +4416,47 @@ const analysisPage = (() => {
 
   function useExample() {
     openGraph(example.graph);
+    importedCSV = null;
+    field("file").value = "";
     field("csv").value = example.inputs.csv;
     notice = null;
     update();
+  }
+
+  async function importCSV() {
+    const file = field("file").files[0];
+    if (!file || busy || !state.token) return;
+    const epoch = state.sessionEpoch;
+    busy = true;
+    importedCSV = null;
+    field("csv").value = "";
+    clearMatches();
+    selectCapsule("");
+    notice = ["正在本机读取…", "Reading locally…"];
+    update();
+    const tooLarge = ["含 JSON 在内超过 1 MiB，请缩小文件。", "Over 1 MiB including JSON. Choose a smaller file."];
+    try {
+      if (file.size > inputLimit) { notice = tooLarge; return; }
+      const bytes = await file.arrayBuffer();
+      if (epoch !== state.sessionEpoch) return;
+      const csv = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes);
+      if (!csv.trim() || csv.includes("\0")) {
+        notice = ["请选择非空的 UTF-8 CSV 文件。", "Choose a non-empty UTF-8 CSV file."];
+        return;
+      }
+      if (new TextEncoder().encode(JSON.stringify({csv})).length > inputLimit) { notice = tooLarge; return; }
+      importedCSV = csv;
+      field("csv").value = csv;
+      notice = ["已在本机读取，未上传。请核对两个列名。", "Loaded locally, not uploaded. Check both column names."];
+    } catch {
+      if (epoch === state.sessionEpoch) notice = ["无法读取，请检查文件及 UTF-8 编码。", "Cannot read file. Check UTF-8 encoding."];
+    } finally {
+      if (epoch === state.sessionEpoch) {
+        if (importedCSV === null) field("file").value = "";
+        busy = false;
+        update();
+      }
+    }
   }
 
   function selectGroupRun(record) {
@@ -4501,6 +4546,7 @@ const analysisPage = (() => {
         const data = await request("discover");
         if (epoch !== state.sessionEpoch) return;
         example = data.example;
+        inputLimit = data.max_inputs_json_bytes;
         if (example && !graph && !value("csv") && !capsule) useExample();
       } else if (action === "find") {
         selectCapsule("");
@@ -4534,13 +4580,13 @@ const analysisPage = (() => {
           ["已打开图，CSV 未改变。打包前请核对数据。", "Graph opened. Check the unchanged CSV before building."];
       } else if (action === "group") {
         selectCapsule("");
-        const record = await request("group", {csv: field("csv").value, group: value("group"), value: value("value")});
+        const record = await request("group", {csv: csvText(), group: value("group"), value: value("value")});
         if (epoch !== state.sessionEpoch) return;
         selectGroupRun(record);
         await showResult(record.capsule_id, record.run_id, epoch, record);
       } else if (action === "build") {
         selectCapsule("");
-        const data = await request("build", {revision, inputs: JSON.stringify({csv: field("csv").value})});
+        const data = await request("build", {revision, inputs: JSON.stringify({csv: csvText()})});
         if (epoch !== state.sessionEpoch) return;
         if (data.revision !== revision || !data.capsule_id) throw new Error("Invalid capsule revision");
         selectCapsule(data.capsule_id);
@@ -4617,6 +4663,7 @@ const analysisPage = (() => {
 
   function bind() {
     reset();
+    field("file").onchange = importCSV;
     field("example").onclick = () => { clearMatches(); useExample(); };
     field("find").onclick = () => perform("find");
     field("matches").onchange = () => {
@@ -4634,6 +4681,10 @@ const analysisPage = (() => {
       field(name).oninput = () => {
         notice = null;
         clearMatches();
+        if (name === "csv") {
+          importedCSV = null;
+          field("file").value = "";
+        }
         if ((name === "group" || name === "value") && graph) {
           graph.nodes.find(node => node.operator.name === "table.group").params[name] = value(name);
           revision = "";
