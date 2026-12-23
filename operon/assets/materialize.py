@@ -7,6 +7,7 @@ declared exec bits only, and one atomic rename of the staged directory
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import errno
 import hashlib
 import os
@@ -159,34 +160,39 @@ def tree_sha256(root: str | os.PathLike[str]) -> str:
     return digest.hexdigest()
 
 
-def publish_staged(staged: Path, target: Path, force: bool) -> None:
-    """Replace a verified store entry from a private staging directory."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    previous = None
-    mode = None
-    if target.exists() or target.is_symlink():
-        if not force:
-            raise _fail(f"{target} already materialized", "asset_install_target_exists")
-        previous = staged.parent / "previous"
-        # Moving a directory across parents on POSIX updates its '..' entry.
-        if os.name != "nt" and not target.is_symlink() and target.is_dir():
-            mode = stat.S_IMODE(target.stat().st_mode)
-            target.chmod(mode | stat.S_IWUSR)
-    try:
+@contextmanager
+def publish_staged(store: AssetStore, staged: Path, target: Path, force: bool):
+    """Keep the previous bytes recoverable until index publication succeeds."""
+    with store.index.lock():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        previous = None
+        mode = None
+        published = False
+        if target.exists() or target.is_symlink():
+            if not force:
+                raise _fail(f"{target} already materialized", "asset_install_target_exists")
+            previous = staged.parent / "previous"
+            # Moving a directory across parents on POSIX updates its '..' entry.
+            if os.name != "nt" and not target.is_symlink() and target.is_dir():
+                mode = stat.S_IMODE(target.stat().st_mode)
+                target.chmod(mode | stat.S_IWUSR)
+        try:
+            if previous is not None:
+                os.replace(target, previous)
+            os.replace(staged, target)
+            published = True
+            yield
+        except BaseException:
+            if published:
+                store.unlock_directories(target)
+                os.replace(target, staged)
+            if previous is not None and (previous.exists() or previous.is_symlink()):
+                os.replace(previous, target)
+            if mode is not None:
+                target.chmod(mode)
+            raise
         if previous is not None:
-            os.replace(target, previous)
-        os.replace(staged, target)
-    except BaseException:
-        if previous is not None and (previous.exists() or previous.is_symlink()):
-            os.replace(previous, target)
-        if mode is not None:
-            target.chmod(mode)
-        raise
-    if previous is not None and previous.is_dir() and not previous.is_symlink():
-        # The store owns its read-only directories, never the linked source files.
-        for root, _, _ in os.walk(previous, followlinks=False):
-            directory = Path(root)
-            directory.chmod(directory.stat().st_mode | stat.S_IWUSR)
+            store.unlock_directories(previous)
 
 
 def materialize(
@@ -237,14 +243,14 @@ def materialize(
                 _materialize_link(stage, link, store_root=store.root)
             AssetStore.ensure_clean(stage, exec_bits=entry.get("exec_bits", ()))
             digest = tree_sha256(stage)
-            publish_staged(stage, target, force)
+            with publish_staged(store, stage, target, force):
+                AssetStore.mark_readonly(target)
+                AssetStore.assert_readonly(target)
+                if index is not None:
+                    index.register({**entry, "sha256": raw_digest, "size": size}, target, tree_sha256=digest,
+                                   metadata={"actual_mode": "materialize", "unpack": unpack, "content_sha256": digest})
     except OSError as error:
         raise _os_error(error) from error
-    AssetStore.mark_readonly(target)
-    AssetStore.assert_readonly(target)
-    if index is not None:
-        index.register({**entry, "sha256": raw_digest, "size": size}, target, tree_sha256=digest,
-                       metadata={"actual_mode": "materialize", "unpack": unpack, "content_sha256": digest})
     return target
 
 

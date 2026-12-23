@@ -156,12 +156,13 @@ def _install_local(entry: Mapping[str, Any], store: AssetStore,
         if ((pinned.get("sha256") and actual != pinned["sha256"])
                 or (pinned.get("size") and size != pinned["size"])):
             raise _fail(f"{entry['id']}: local source differs from plan", "asset_signature_invalid")
-        publish_staged(staged, target, force)
-    if actual_mode == "copy":
-        AssetStore.mark_readonly(target)
-    store.register({**entry, "sha256": actual, "size": size}, tree_sha256=actual,
-                   metadata={"actual_mode": actual_mode, "link_target": str(origin),
-                             "source_type": "local", "content_sha256": actual})
+        with publish_staged(store, staged, target, force):
+            if actual_mode == "copy":
+                AssetStore.mark_readonly(target)
+                AssetStore.assert_readonly(target)
+            store.register({**entry, "sha256": actual, "size": size}, tree_sha256=actual,
+                           metadata={"actual_mode": actual_mode, "link_target": str(origin),
+                                     "source_type": "local", "content_sha256": actual})
     return target, actual_mode, str(origin)
 
 
@@ -269,7 +270,7 @@ def _file_set_declared_size(entry: Mapping[str, Any]) -> int | None:
 def _install_file_set(entry: Mapping[str, Any], store: AssetStore,
                       base: Path, transport: Any,
                       manifest: Mapping[str, Any] | None, *,
-                      force: bool, mode: str) -> tuple[Path, str, str]:
+                      force: bool, mode: str) -> tuple[Path, str, str, int]:
     """Attach every distinct file named by a multi-file library entry."""
 
     groups = _file_set_sources(entry)
@@ -325,13 +326,22 @@ def _install_file_set(entry: Mapping[str, Any], store: AssetStore,
             if not any(s.get("sha256") in (None, digest) and s.get("size") in (None, 0, length)
                        for s in alternatives):
                 raise _fail(f"{name} changed during installation", "asset_signature_invalid")
-        if ((entry.get("sha256") and tree_sha256(staging) != entry["sha256"])
-                or (entry.get("size") and _local_source_size(staging) != entry["size"])):
+        digest = tree_sha256(staging)
+        size = _local_source_size(staging)
+        if ((entry.get("sha256") and digest != entry["sha256"])
+                or (entry.get("size") and size != entry["size"])):
             raise _fail("file set differs from plan", "asset_signature_invalid")
-        publish_staged(staging, target, force)
-    AssetStore.mark_readonly(target)
-    actual_mode = next(iter(used_modes)) if len(used_modes) == 1 else ",".join(sorted(used_modes))
-    return target, actual_mode, ",".join(str(path) for path in chosen.values())
+        actual_mode = next(iter(used_modes)) if len(used_modes) == 1 else ",".join(sorted(used_modes))
+        origin_summary = ",".join(str(path) for path in chosen.values())
+        try:
+            with publish_staged(store, staging, target, force):
+                AssetStore.mark_readonly(target)
+                store.register({**entry, "size": size}, tree_sha256=digest,
+                               metadata={"actual_mode": actual_mode, "link_target": origin_summary,
+                                         "source_type": "local", "content_sha256": digest, "layout": "files"})
+        except OSError as error:
+            raise _fail("Cannot publish the selected files", "asset_install_failed") from error
+    return target, actual_mode, digest, size
 
 
 def _local_source_size(path: Path) -> int:
@@ -695,7 +705,7 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
             continue
         if file_set and len(_file_set_sources(entry)) > 1:
             try:
-                path, actual_mode, origin_summary = _install_file_set(
+                path, actual_mode, digest, size = _install_file_set(
                     entry, store, base, transport, manifest, force=force, mode=mode)
             except AssetError as error:
                 failures.append({"id": entry["id"],
@@ -705,11 +715,6 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                        id=entry["id"], version=entry.get("version"), status="failed",
                        detail=error.code)
                 continue
-            digest = tree_sha256(path)
-            size = _local_source_size(path)
-            store.register({**entry, "size": size}, tree_sha256=digest,
-                           metadata={"actual_mode": actual_mode, "link_target": origin_summary,
-                                     "source_type": "local", "content_sha256": digest, "layout": "files"})
             installed.append({"id": entry["id"], "version": entry["version"],
                               "path": str(path), "mode": actual_mode, "sha256": digest, "size": size})
             report(phase="entry_done", index=position, total=len(selected),

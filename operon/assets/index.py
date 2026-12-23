@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from ..engine.fs import FileLock, atomic_json
 from .errors import AssetError
 from .manifest import strict_loads
 
@@ -32,20 +32,19 @@ class AssetIndex:
             raise AssetError("asset_index_invalid", "asset index is corrupt")
         return document
 
+    def lock(self):
+        return FileLock(self.root / ".index.lock", timeout=30)
+
     def save(self, document: Mapping[str, Any]) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        payload = dict(document)
-        payload["schema"] = INDEX_SCHEMA
-        payload["updated_at"] = datetime.now(timezone.utc).isoformat()
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
-        os.replace(tmp, self.path)
+        with self.lock():
+            payload = dict(document)
+            payload["schema"] = INDEX_SCHEMA
+            payload["updated_at"] = _now()
+            atomic_json(self.path, payload)
 
     def register(self, entry: Mapping[str, Any], path: Path, tree_sha256: str | None,
                  metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        from .plan import _exclusive
-
-        with _exclusive(self.root):
+        with self.lock():
             return self._register(entry, path, tree_sha256, metadata)
 
     def _register(self, entry, path, tree_sha256, metadata):
@@ -62,9 +61,22 @@ class AssetIndex:
             "path": str(path),
             "tree_sha256": tree_sha256,
         }
-        for name, value in (metadata or {}).items():
-            record[name] = value
-        record["references"] = list(previous.get("references", []))
+        if record.keys() & (metadata or {}).keys():
+            raise AssetError("asset_index_invalid", "Metadata cannot replace the verified identity")
+        record.update(metadata or {})
+        location = os.path.normcase(os.path.abspath(path))
+        references = set(previous.get("references", []))
+        if references and previous.get("sha256") != record["sha256"]:
+            raise AssetError("asset_in_use", "Release the referenced artifact before replacing its contents")
+        for other_key, other in document["entries"].items():
+            if other_key == key:
+                continue
+            other_path = other.get("path")
+            if isinstance(other_path, str) and os.path.normcase(os.path.abspath(other_path)) == location:
+                raise AssetError("asset_install_target_exists", "Another asset already owns this location")
+            if record["sha256"] and other.get("sha256") == record["sha256"]:
+                references.update(other.get("references", []))
+        record["references"] = sorted(references)
         record["last_used_at"] = previous.get("last_used_at") or _now()
         document["entries"][key] = record
         self.save(document)
@@ -77,37 +89,43 @@ class AssetIndex:
         return None
 
     def remove(self, key: str) -> None:
-        document = self.load()
-        document["entries"].pop(key, None)
-        self.save(document)
+        with self.lock():
+            document = self.load()
+            if (document["entries"].get(key) or {}).get("references"):
+                raise AssetError("asset_in_use", "Cannot remove a referenced artifact")
+            if document["entries"].pop(key, None) is not None:
+                self.save(document)
 
     def touch(self, sha256: str, workspace: str, now: str | None = None) -> dict[str, Any] | None:
-        """Record that a workspace now references the entry (D5 refcount)."""
-        document = self.load()
-        for record in document["entries"].values():
-            if record.get("sha256") != sha256:
-                continue
-            references = record.setdefault("references", [])
-            if workspace not in references:
-                references.append(workspace)
-            record["last_used_at"] = now or _now()
+        """Keep all installed copies of the referenced digest until release."""
+        with self.lock():
+            document = self.load()
+            matches = [row for row in document["entries"].values() if row.get("sha256") == sha256]
+            if not matches:
+                return None
+            stamp = now or _now()
+            for record in matches:
+                references = record.setdefault("references", [])
+                if workspace not in references:
+                    references.append(workspace)
+                record["last_used_at"] = stamp
             self.save(document)
-            return record
-        return None
+            return matches[0]
 
     def release(self, sha256: str, workspace: str) -> bool:
-        document = self.load()
-        changed = False
-        for record in document["entries"].values():
-            if record.get("sha256") != sha256:
-                continue
-            references = record.setdefault("references", [])
-            if workspace in references:
-                references.remove(workspace)
-                changed = True
-        if changed:
-            self.save(document)
-        return changed
+        with self.lock():
+            document = self.load()
+            changed = False
+            for record in document["entries"].values():
+                if record.get("sha256") != sha256:
+                    continue
+                references = record.setdefault("references", [])
+                if workspace in references:
+                    references.remove(workspace)
+                    changed = True
+            if changed:
+                self.save(document)
+            return changed
 
 
 def _now() -> str:

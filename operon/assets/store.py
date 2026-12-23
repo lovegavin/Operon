@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import stat
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -40,6 +41,20 @@ class AssetStore:
         return Path(app_root).resolve().parent / "Operon-assets"
 
     # -- layout ---------------------------------------------------------
+    @staticmethod
+    def _check_directory(directory: Path) -> None:
+        # Concurrent first installs can change the Windows path prefix returned
+        # by resolve() between two calls. Inspect each store component directly.
+        try:
+            info = directory.lstat()
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise _fail("cannot check asset directory", "asset_link_escape") from error
+        if (not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise _fail("unexpected asset directory", "asset_link_escape")
+
     def entry_path(self, entry: Mapping[str, Any]) -> Path:
         kind = entry.get("kind")
         check_artifact_fields(entry)
@@ -51,15 +66,13 @@ class AssetStore:
                     or any(c in value for c in ("/", chr(92), ":", chr(0)))):
                 raise _fail(f"invalid asset {field}", "asset_schema_invalid")
         directory = self.root / _SUBDIRS[kind]
-        if directory.is_symlink() or directory.resolve().parent != self.root.resolve():
-            raise _fail("unexpected asset directory", "asset_link_escape")
+        self._check_directory(directory)
         platform = entry.get("platform", "any")
         if not isinstance(platform, str) or platform not in PLATFORMS:
             raise _fail("unknown asset platform", "asset_schema_invalid")
         if platform != "any":
             directory = directory / platform
-            if directory.is_symlink() or directory.resolve().parent != directory.parent.resolve():
-                raise _fail("unexpected platform directory", "asset_link_escape")
+            self._check_directory(directory)
         return directory / f"{entry['id']}-{entry['version']}"
 
     # -- quota ----------------------------------------------------------
@@ -128,6 +141,10 @@ class AssetStore:
         is expected) is kept and reported in ``skipped`` with a reason; a
         suspicious record must never make ``gc`` delete an arbitrary tree.
         """
+        with self.index.lock():
+            return self._collect(keep_recent, protected_keys)
+
+    def _collect(self, keep_recent, protected_keys):
         document = self.index.load()
         records = sorted(
             document["entries"].items(),
@@ -139,19 +156,31 @@ class AssetStore:
         keep |= set(protected_keys) & set(document["entries"])
         removed: list[str] = []
         skipped: list[dict[str, str]] = []
-        for key, record in records:
-            if key in keep:
-                continue
-            reason = self._unsafe_gc_reason(root, record)
-            if reason is None:
-                shutil.rmtree(Path(record["path"]).resolve())
-            else:
-                skipped.append({"key": key, "path": str(record.get("path", "")), "skipped_reason": reason})
-                continue
-            document["entries"].pop(key, None)
-            removed.append(key)
-        if removed:
-            self.index.save(document)
+        pending = []
+        try:
+            for key, record in records:
+                if key in keep:
+                    continue
+                reason = self._unsafe_gc_reason(root, record)
+                if reason:
+                    skipped.append({"key": key, "path": str(record.get("path", "")), "skipped_reason": reason})
+                    continue
+                path = self.entry_path(record)
+                # Use the same parent so the old tree keeps its exact permissions.
+                retired = path.with_name(".retired-" + uuid.uuid4().hex)
+                os.replace(path, retired)
+                pending.append((path, retired))
+                document["entries"].pop(key, None)
+                removed.append(key)
+            if removed:
+                self.index.save(document)
+        except BaseException:
+            for path, retired in reversed(pending):
+                os.replace(retired, path)
+            raise
+        for _, retired in pending:
+            self.unlock_directories(retired)
+            shutil.rmtree(retired)
         result: dict[str, Any] = {"removed": removed, "kept": sorted(keep)}
         if skipped:
             result["skipped"] = skipped
@@ -187,7 +216,7 @@ class AssetStore:
         # A symlinked entry could resolve to a different registered tree; only
         # a real directory directly below the store root is collectable.
         probe = self.root
-        for part in (_SUBDIRS[kind], f"{asset_id}-{version}"):
+        for part in self.entry_path(record).relative_to(self.root).parts:
             probe = probe / part
             try:
                 info = probe.lstat()
@@ -195,13 +224,23 @@ class AssetStore:
                 return "entry_missing"
             except OSError:
                 return "path_unreadable"
-            if stat.S_ISLNK(info.st_mode):
+            if (stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 return "symlink"
         if not resolved.is_dir():
             return "not_directory"
         return None
 
     # -- read-only materialisation -------------------------------------
+    @staticmethod
+    def unlock_directories(path: Path) -> None:
+        """Make a discarded tree removable without chmod on linked source files."""
+        if path.is_symlink() or not path.is_dir():
+            return
+        for root, _, _ in os.walk(path, followlinks=False):
+            directory = Path(root)
+            directory.chmod(directory.stat().st_mode | stat.S_IWUSR)
+
     @staticmethod
     def mark_readonly(path: str | os.PathLike[str]) -> None:
         root = Path(path)
