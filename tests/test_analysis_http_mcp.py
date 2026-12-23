@@ -15,11 +15,11 @@ import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from operon.accounts import Accounts
-
 
 @pytest.fixture
-def gateway(tmp_path):
+def gateway(tmp_path, request):
+    from operon.accounts import Accounts
+
     accounts = Accounts(tmp_path / "data", tmp_path / "secrets")
     accounts.create("owner", "owner", password="Owner-Test-12345")
     accounts.create("alice", "agent", password="Alice-Test-12345")
@@ -44,20 +44,23 @@ def gateway(tmp_path):
                 response.raise_for_status()
                 token = response.json()["token"]
                 client.headers["Authorization"] = "Bearer " + token
-                def cli(*args):
+
+                def cli(*args, stdin=""):
                     command = [*base, "--json", *args]
-                    proc = subprocess.run(command, cwd=cwd, env=env, input="Owner-Test-12345\n" if args[0] == "login" else "",
+                    proc = subprocess.run(command, cwd=cwd, env=env, input=stdin,
                                           encoding="utf-8", capture_output=True, timeout=15)
                     assert proc.returncode == 0, proc.stderr
                     return json.loads(proc.stdout)
 
-                assert cli("login", "--user", "owner", "--password-stdin")["logged_in"]
-                issued = cli("mcp-token", "issue", "--account", "alice")
+                assert cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")["logged_in"]
+                scope = getattr(request, "param", None)
+                flags = ["--scope", scope] if scope else []
+                issued = cli("mcp-token", "issue", "--account", "alice", *flags)
                 config = issued["mcp_config"]["mcpServers"]["operon"]
                 assert config["type"] == "http" and config["url"] == url + "/mcp"
                 selection = client.post("/api/mcp-service", json={"key_id": issued["key_id"]})
                 assert selection.json()["capability"]["effective_key_id"] == issued["key_id"]
-                yield config, client
+                yield config, client, cli, issued["key_id"]
         finally:
             server.terminate()
             try:
@@ -82,7 +85,7 @@ async def connect(config):
 
 
 def test_published_config_to_live_analysis_and_reconnect(gateway):
-    config, admin = gateway
+    config, admin, _, _ = gateway
 
     async def journey():
         async with connect(config) as (session, call):
@@ -118,3 +121,58 @@ def test_published_config_to_live_analysis_and_reconnect(gateway):
     assert own.json()["result"] == {"graphs": [], "capsules": []}
     assert admin.post("/api/mcp-service", json={"key_id": None}).json()["service"]["enabled"] is False
     assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+
+
+READ_SCOPE = "analysis.list,analysis.result,analysis.export"
+
+
+async def read_on_windows(config):
+    async with connect(config) as (session, call):
+        names = {t.name for t in (await session.list_tools()).tools}
+        assert names == {cmd.replace('.', '__') for cmd in READ_SCOPE.split(',')}
+        history = await call('list', group='门店', value='收入')
+        match, = history['matches']
+        assert match['status'] == 'succeeded'
+    async with connect(config) as (_, call):
+        ids = dict(capsule=match['capsule_id'], run=match['run_id'])
+        return {'record': await call('result', **ids), 'bundle': await call('export', **ids)}
+
+
+@pytest.mark.skipif(not os.environ.get('OPERON_TEST_WINDOWS_PYTHON'), reason='opt-in Windows client from WSL')
+@pytest.mark.parametrize('gateway', [READ_SCOPE], indirect=True)
+def test_windows_client_reads_linux_run_after_reconnect(gateway):
+    config, _, cli, key_id = gateway
+    assert sys.platform == 'linux'
+    script = subprocess.check_output(['wslpath', '-w', str(Path(__file__).resolve())], text=True).strip()
+    command = [os.environ['OPERON_TEST_WINDOWS_PYTHON'], '-B', script]
+
+    def windows(action):
+        # Only the ephemeral read-only configuration crosses stdin, never the CSV or its IDs.
+        proc = subprocess.run([*command, action], input=json.dumps(config), capture_output=True,
+                              encoding='utf-8', errors='replace', timeout=45)
+        assert proc.returncode == 0, proc.stderr
+        return json.loads(proc.stdout)
+
+    assert cli('logout')['logged_out']
+    assert cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')['logged_in']
+    record = cli('analysis', 'group', '--csv', '门店,收入,备注\n西,7,linux-only\n西,5,\n',
+                 '--group', '门店', '--value', '收入')
+    before = cli('analysis', 'list')
+    observed = windows('recover')
+    assert 'linux-only' not in json.dumps(observed)
+    assert observed['record'] == record
+    assert observed['bundle'] == cli('analysis', 'export', '--capsule', record['capsule_id'], '--run', record['run_id'])
+    assert cli('analysis', 'list') == before
+    cli('logout')
+    cli('login', '--user', 'owner', '--password-stdin', stdin='Owner-Test-12345\n')
+    cli('mcp-token', 'revoke', key_id)
+    assert windows('revoked') == 401
+
+
+if __name__ == '__main__':
+    assert sys.platform == 'win32'
+    configuration = json.load(sys.stdin)
+    if sys.argv[1] == 'recover':
+        print(json.dumps(asyncio.run(read_on_windows(configuration))))
+    elif sys.argv[1] == 'revoked':
+        print(httpx.post(configuration['url'], headers=configuration['headers'], json={}, trust_env=False).status_code)
