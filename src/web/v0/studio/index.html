@@ -204,6 +204,7 @@ operon account bootstrap</pre>
         </section>
         <section class="card">
           <h2>2 · Save and build</h2>
+          <p id="analysis-saved-warning" class="small" role="status" data-no-i18n hidden></p>
           <label>Saved revisions<select id="analysis-saved" data-no-i18n></select></label>
           <div class="row">
             <button id="analysis-open" type="button" class="ghost">Open graph</button>
@@ -225,6 +226,7 @@ operon account bootstrap</pre>
           <button id="analysis-build" type="button">Build with this CSV</button>
           <h2 class="analysis-run-heading">3 · Run or look up results</h2>
           <button id="analysis-find" type="button" class="ghost" disabled>Find runs by the two columns in step 1</button>
+          <p id="analysis-matches-warning" class="small" role="status" data-no-i18n hidden></p>
           <div id="analysis-history" hidden>
             <label>Matching runs<select id="analysis-matches" data-no-i18n></select></label>
             <button id="analysis-open-match" type="button" class="ghost" disabled>Open matching graph</button>
@@ -800,6 +802,7 @@ operon account bootstrap</pre>
           <div class="asset-step-no">02</div>
           <div class="asset-step-body">
             <div class="asset-step-heading"><div><h3>按本根胶囊提取</h3><p class="muted">列出当前账户在本根工作空间的胶囊。提取时从冻结计划读取算子声明，保存后由本根管理员部署。</p></div></div>
+            <p id="asset-history-warning" class="small" role="status" data-no-i18n hidden></p>
             <div class="asset-step-controls">
               <label class="asset-control asset-grow">胶囊 <select id="asset-plan-capsule"><option value="">正在读取本根胶囊…</option></select></label>
               <button id="asset-resolve-capsule" class="primary" type="button">从胶囊提取资产计划</button>

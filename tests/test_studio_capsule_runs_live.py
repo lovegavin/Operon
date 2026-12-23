@@ -162,3 +162,123 @@ def test_capsule_page_verification_execution_and_history(other_client, tmp_path,
             api('export', capsule=capsule, run=run, error='step_failed')
     record_property('capsule_runs', json.dumps({'revision': revision, 'capsule': capsule, 'requests': ids,
                                                 'runs': sorted(records), 'commands': seen['trace']}))
+
+
+INCOMPLETE = r"""
+  const win = doc.defaultView, q = selector => doc.querySelector(selector);
+  const change = (el, value) => {
+    el.value = value;
+    el.dispatchEvent(new win.Event('change', {bubbles:true}));
+  };
+  const language = value => change(q('#lang'), value);
+  const warnings = ['#analysis-saved-warning', '#analysis-matches-warning', '#asset-history-warning'];
+  const trace = [], send = win.fetch;
+  let delay = false, release;
+  win.fetch = async (url, init) => {
+    if (url !== '/api/execute') return send.call(win, url, init);
+    const {command, args} = JSON.parse(init.body);
+    trace.push(command);
+    const response = await send.call(win, url, init);
+    if (delay && command === 'analysis.list' && args.group) {
+      delay = false;
+      await response.clone().json();
+      await new Promise(resolve => { release = resolve; });
+    }
+    return response;
+  };
+  await observe({lease:'ready'});
+  await click('refresh');
+  language('zh');
+  check(options('saved').length === 1 && options('capsules').length === 2 &&
+    !field('saved').textContent.includes('最新保存') && field('saved-warning').innerText.includes('2 项无法核验'),
+    'two inventory problems with no assumed current');
+  input('group', '门店');
+  input('value', '实收');
+  await click('find');
+  check(!field('history').hidden && field('matches-warning').innerText.includes('2 项无法核验') &&
+    options('matches').length === 1 && !field('run-id').value && field('result').hidden, 'no automatic result');
+  const run = options('matches')[0];
+  change(field('matches'), run);
+  language('en');
+  check(field('matches-warning').innerText.includes('2 entries') && field('matches').value === run,
+    'translate incomplete search and keep selection');
+  await click('lookup');
+  const saved = await result();
+  check(saved.run === run && saved.rows[0][2] === '44' && !field('matches-warning').hidden, 'verified lookup');
+  input('value', '预算');
+  check(field('matches-warning').hidden && !options('matches').length, 'discard old matches');
+  await click('find');
+  check(field('history').hidden && field('matches-warning').innerText.includes('1 entry') &&
+    field('status').innerText.includes('among verified runs') && !field('status').innerText.includes('No matching runs'),
+    'distinguish unknown from a complete empty search');
+  q('#nav a[href="#/canvas"]').click();
+  await wait('canvas list', () => q('#canvas-saved-summary').innerText.includes('2 entries') &&
+    q('[data-canvas-graph-load]'));
+  q('#nav a[href="#/capsules"]').click();
+  await wait('capsules', () => q('#capsule-scope-note').innerText.includes('2 entries') &&
+    q('#capsule-rows').querySelectorAll('[data-capsule]').length === 2);
+  language('zh');
+  check(q('#capsule-scope-note').innerText.includes('2 项无法核验') &&
+    q('#capsule-graph-context').innerText.includes('2 项无法核验'), 'capsule list and revision picker');
+  q('#nav a[href="#/assets"]').click();
+  await wait('asset plans', () => q('#asset-history-warning').innerText.includes('2 项无法核验') &&
+    q('#asset-plan-capsule').options.length === 2);
+  language('en');
+  check(q('#asset-history-warning').innerText.includes('2 entries'), 'asset history localization');
+  q('#nav a[href="#/analysis"]').click();
+  await wait('reopen', () => !q('#page-analysis').hidden && !field('saved-warning').hidden);
+  await observe({lease:'restore', run, capsule:saved.capsule, rows:saved.rows});
+  await click('refresh');
+  check(field('saved-warning').hidden && field('saved').textContent.includes('Latest save') &&
+    options('capsules').length === 3, 'newly verified saves after refresh');
+  input('value', '预算');
+  await click('find');
+  check(field('matches-warning').hidden && field('status').textContent.includes('No matching runs'), 'complete empty');
+  input('value', '实收');
+  delay = true;
+  field('find').click();
+  const start = Date.now();
+  while (!release && Date.now() - start < 12000) await new Promise(resolve => setTimeout(resolve, 25));
+  check(release, 'hold older account response');
+  await logout();
+  const empty = () => warnings.every(id => q(id).hidden && !q(id).textContent) &&
+    !options('matches').length && !options('saved').length && !field('capsule').value &&
+    !q('#capsule-scope-note').textContent && !q('#canvas-saved-summary').textContent;
+  check(empty(), 'clear every history warning and result');
+  await login('Bob');
+  release();
+  await new Promise(resolve => setTimeout(resolve, 120));
+  check(empty(), 'ignore late reply from another account');
+  await observe({trace, run, checked:true});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [INCOMPLETE], indirect=True, ids=['partial-and-repaired'])
+def test_studio_distinguishes_incomplete_history_from_no_matches(other_client, tmp_path, record_property):
+    observations, resume, api, _ = other_client
+    columns = {'group': '门店', 'value': '实收'}
+    rows = [api('group', csv=f'门店,实收\n杭州,{n}\n', **columns) for n in (44, 51, 62)]
+    base, = (tmp_path / 'data/analysis').iterdir()
+    marker, = (base / 'graphs/current').iterdir()
+    plan = base / 'capsules' / rows[1]['capsule_id'] / 'plan.json'
+    record = base / 'capsules' / rows[2]['capsule_id'] / 'runs' / (rows[2]['run_id'] + '.json')
+    saved = {path: path.read_bytes() for path in (marker, plan, record)}
+    before = api('list')
+    for path in saved:
+        path.write_bytes(b'{}')
+    resume.set()
+    seen = observations.get(timeout=50)
+    assert seen.get('lease') == 'restore', seen
+    assert seen['run'] == rows[0]['run_id'] and seen['capsule'] == rows[0]['capsule_id']
+    assert seen['rows'] == [['杭州', '1', '44', '44']]
+    for path, data in saved.items():
+        assert path.read_bytes() == b'{}'
+        path.write_bytes(data)
+    resume.set()
+    done = observations.get(timeout=35)
+    assert done.get('checked') and done.get('run') == seen['run'], done
+    assert before == api('list') and len(api('list', **columns)['matches']) == 3
+    trace = [c for c in done['trace'] if c.startswith('analysis.')]
+    assert set(trace) <= {'analysis.discover', 'analysis.list', 'analysis.result', 'analysis.export'}
+    assert trace.count('analysis.export') == 1 and 'analysis.result' not in trace
+    record_property('partial_studio', json.dumps({'run': seen['run'], 'capsule': seen['capsule'], 'trace': trace}))

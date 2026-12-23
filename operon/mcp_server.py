@@ -82,8 +82,11 @@ INSTRUCTIONS = (
     "Check status and cite capsule_id and run_id. For history use analysis__list and "
     "analysis__result instead of running again. For 'Y by X' or '按 X 统计 Y', the words X and Y are "
     "sufficient for a read-only search. Start with analysis__list(group=X, value=Y), without confirming "
-    "headers or listing everything first. Open the sole successful match. If the filtered search has "
-    "multiple successful matches, ask the user to choose before opening any. IDs are not chronological. "
+    "headers or listing everything first. If unavailable_count is present, report how many entries "
+    "could not be checked. The search is incomplete. Never assume a sole visible run is unique. "
+    "If the search is incomplete or has multiple successful matches, list the verified candidate "
+    "run IDs (if any) and ask which to open before reading results. "
+    "Otherwise open the sole successful match. IDs are not chronological. "
     "Use analysis__export for grouped output files; "
     "it returns content, not saved paths. "
     "Pass a valid MCP key with the server (--mcp-token or OPERON_MCP_TOKEN); the "
@@ -444,7 +447,8 @@ def tool_definitions(
         schema = input_schema(command, account=account)
         description = command.description
         if command.id == "analysis.list" and not schema["properties"]:
-            description = "List this account’s saved graphs, capsules and run IDs only. IDs are not chronological."
+            description = ("List this account’s saved graphs, capsules and run IDs only. "
+                           "Report unavailable_count if present. IDs are not chronological.")
         specs.append(
             ToolSpec(
                 name=tool_name(command.id),

@@ -377,7 +377,11 @@ def _dispatch(queue, action, args):
     if action == 'build':
         return analysis_files.build(workspace, **args)
     if action == 'list':
-        return {**workspace.list(), **queue.jobs()}
+        history, jobs = workspace.list(), queue.jobs()
+        history['jobs'] = jobs['jobs']
+        if 'unavailable_count' in jobs:
+            history['unavailable_count'] = history.get('unavailable_count', 0) + jobs['unavailable_count']
+        return history
     if action == 'submit':
         return queue.submit(**args)
     if action == 'status':

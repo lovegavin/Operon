@@ -21,7 +21,7 @@ from xml.etree import ElementTree
 from .assets import AssetError, blob_store, local_files
 from .authorization import is_admin
 from .capsules import frozen, interpreter
-from .graphs.bindings import normalize
+from .graphs.bindings import _identifier, normalize
 
 
 TABLES = Path(__file__).resolve().parents[1] / 'library' / 'tables'
@@ -128,7 +128,7 @@ def _edit_graphs(directory):
 
 
 def _local_paths(*paths):
-    """Never follow links or Windows reparse points when claiming or retiring a run."""
+    """Reject links and Windows reparse points in account-local analysis paths."""
     for path in paths:
         try:
             info = path.lstat()
@@ -178,8 +178,7 @@ def _request_claim(key, signature, capsule, run):
 
 def _read(path):
     try:
-        if path.is_symlink():
-            raise ValueError('unexpected link')
+        _regular_file(path)
         data = path.read_bytes()
         obj = json.loads(data)
         if not isinstance(obj, dict) or _encode(obj) != data:
@@ -438,6 +437,39 @@ def _group_outputs(graph):
     return True
 
 
+def _regular_file(path):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode)
+            or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise AnalysisError('integrity_error', 'Unexpected analysis record type')
+
+
+def _children(directory):
+    _local_paths(directory)
+    try:
+        return sorted(directory.iterdir())
+    except FileNotFoundError:
+        return []
+
+
+def _graph_marker(path):
+    marker = _read(path)
+    graph_id, revision = marker.get('graph_id'), marker.get('revision')
+    if (marker.keys() != {'graph_id', 'revision'} or not isinstance(graph_id, str)
+            or _digest(graph_id) != path.name or not isinstance(revision, str)
+            or not _REVISION.fullmatch(revision)):
+        raise AnalysisError('integrity_error', 'Invalid current graph revision')
+    return graph_id, revision
+
+
+def _matches_columns(graph, group, value):
+    if not _group_outputs(graph):
+        return False
+    owner, _ = graph['outputs']['groups'].split('.')
+    params = next(node['params'] for node in graph['nodes'] if node['id'] == owner)
+    return params['group'].strip() == group and params['value'].strip() == value
+
+
 class Workspace:
     def __init__(self, data: Path, account: dict):
         # Bind the verified account incarnation, not a user-controlled path or a reusable name.
@@ -477,15 +509,14 @@ class Workspace:
 
     def _current_revision(self, graph_id):
         path = self.graphs / 'current' / _digest(graph_id)
+        _local_paths(self.base.parent, self.base, self.graphs, path.parent)
         try:
-            marker = _read(path)
+            owner, revision = _graph_marker(path)
         except AnalysisError as exc:
             if exc.code == 'not_found':
                 return None
             raise
-        revision = marker.get('revision')
-        if (marker.keys() != {'graph_id', 'revision'} or marker['graph_id'] != graph_id
-                or not isinstance(revision, str) or not _REVISION.fullmatch(revision)):
+        if owner != graph_id:
             raise AnalysisError('integrity_error', 'Invalid current graph revision')
         try:
             graph = self.show(revision)['graph']
@@ -510,6 +541,8 @@ class Workspace:
             raise AnalysisError('invalid_graph', str(exc)) from exc
         revision = _digest(obj)
         graph_id = obj['graph_id']
+        _local_paths(self.base.parent, self.base, self.graphs, self.graphs / 'edit.lock',
+                     self.graphs / (revision + '.json'))
         with _edit_graphs(self.graphs):
             if base_revision is not None and self.show(base_revision)['graph']['graph_id'] != graph_id:
                 raise AnalysisError('invalid_argument', 'The base revision belongs to another graph')
@@ -527,6 +560,7 @@ class Workspace:
         return {'revision': revision, 'graph': obj}
 
     def show(self, revision):
+        _local_paths(self.base.parent, self.base, self.graphs)
         graph = _read(self.graphs / (_id(_REVISION, revision) + '.json'))
         if _digest(graph) != revision:
             raise AnalysisError('integrity_error', 'Graph revision digest mismatch')
@@ -540,11 +574,15 @@ class Workspace:
         except ValueError as exc:
             raise AnalysisError('build_failed', str(exc)) from exc
         capsule = plan['capsule_id']
-        _publish(self.capsules / capsule / 'plan.json', plan)
+        path = self.capsules / capsule / 'plan.json'
+        _local_paths(self.base.parent, self.base, self.capsules, path.parent, path)
+        _publish(path, plan)
         return {'revision': revision, 'capsule_id': capsule}
 
     def _plan(self, capsule):
-        plan = _read(self.capsules / _id(_CAPSULE, capsule) / 'plan.json')
+        path = self.capsules / _id(_CAPSULE, capsule) / 'plan.json'
+        _local_paths(self.base.parent, self.base, self.capsules, path.parent)
+        plan = _read(path)
         return plan, self._verify_plan(capsule, plan)
 
     def _verified(self, capsule):
@@ -834,7 +872,9 @@ class Workspace:
 
     def _record(self, capsule, run):
         graph, _, operators = self._verified(capsule)
-        obj = _read(self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json'))
+        path = self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json')
+        _local_paths(path.parent)
+        obj = _read(path)
         record = self._verify_record(capsule, run, graph, operators, obj)
         return graph, self._outcome(record)
 
@@ -881,51 +921,99 @@ class Workspace:
         return {**{key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status', 'result_sha256')},
                 'files': files}
 
+    def _graph_history(self):
+        """Check each saved revision once. A broken pointer never promotes an older save."""
+        rows, damaged = {}, set()
+        for path in _children(self.graphs):
+            if path.suffix != '.json' or not _REVISION.fullmatch(path.stem):
+                continue
+            try:
+                graph = self.show(path.stem)['graph']
+                graph_id = graph['graph_id']
+                _identifier(graph_id, 'graph_id')
+                name = graph.get('name', graph_id)
+                if (not isinstance(name, str) or not name.strip() or not isinstance(graph['nodes'], list)
+                        or not 1 <= len(graph['nodes']) <= 16 or not isinstance(graph['inputs'], dict)
+                        or not isinstance(graph['outputs'], dict) or not graph['outputs']):
+                    raise ValueError('Invalid graph summary')
+                rows[path.stem] = {'revision': path.stem, 'graph_id': graph_id, 'current': False,
+                                   'name': name, 'node_count': len(graph['nodes']),
+                                   'edge_count': sum(len(node['inputs']) for node in graph['nodes']),
+                                   'input_count': len(graph['inputs']), 'output_count': len(graph['outputs'])}
+            except (AnalysisError, OSError, KeyError, ValueError, TypeError):
+                damaged.add(path.stem)
+
+        missing = {_digest(row['graph_id']) for row in rows.values()}
+        unavailable = len(damaged)
+        try:
+            markers = _children(self.graphs / 'current')
+        except (AnalysisError, OSError):
+            return list(rows.values()), unavailable + max(len(missing), 1)
+        for path in markers:
+            if not _REVISION.fullmatch(path.name):
+                continue
+            missing.discard(path.name)
+            try:
+                graph_id, revision = _graph_marker(path)
+                if revision in damaged:
+                    continue
+                row = rows.get(revision)
+                if not row or row['graph_id'] != graph_id:
+                    unavailable += 1
+                else:
+                    row['current'] = True
+            except (AnalysisError, OSError):
+                unavailable += 1
+        return list(rows.values()), unavailable + len(missing)
+
     def list(self, group=None, value=None):
-        if group is not None or value is not None:
+        filtered = group is not None or value is not None
+        if filtered:
             group, value = (group or '').strip(), (value or '').strip()
             if not group or not value or group == value:
                 raise AnalysisError('invalid_argument', 'Provide both distinct group and value column names')
-            return self._group_history(group, value)
-        graphs, capsules = [], []
-        current = {}
-        for path in sorted(self.graphs.glob('*.json')):
-            if _REVISION.fullmatch(path.stem):
-                graph = self.show(path.stem)['graph']
-                if graph['graph_id'] not in current:
-                    current[graph['graph_id']] = self._current_revision(graph['graph_id'])
-                graphs.append({'revision': path.stem, 'graph_id': graph['graph_id'],
-                               'current': current[graph['graph_id']] == path.stem,
-                               'name': graph.get('name', graph['graph_id']),
-                               'node_count': len(graph['nodes']),
-                               'edge_count': sum(len(node['inputs']) for node in graph['nodes']),
-                               'input_count': len(graph['inputs']), 'output_count': len(graph['outputs'])})
-        for path in sorted(self.capsules.glob('cap_*/plan.json')):
-            capsule = path.parent.name
-            if _CAPSULE.fullmatch(capsule):
-                graph, _, _ = self._verified(capsule)
-                runs = sorted(p.stem for p in (path.parent / 'runs').glob('*.json') if _RUN.fullmatch(p.stem))
-                capsules.append({'capsule_id': capsule, 'revision': _digest(graph), 'runs': runs})
-        return {'graphs': graphs, 'capsules': capsules}
+        _local_paths(self.base.parent, self.base)
+        if filtered:
+            result = {'group': group, 'value': value, 'matches': []}
+            unavailable = 0
+        else:
+            graphs, unavailable = self._graph_history()
+            result = {'graphs': graphs, 'capsules': []}
 
-    def _group_history(self, group, value):
-        """Verify only matching run records; never infer recency from random IDs."""
-        matches = []
-        for path in sorted(self.capsules.glob('cap_*/plan.json')):
-            capsule = path.parent.name
+        for directory in _children(self.capsules):
+            capsule = directory.name
             if not _CAPSULE.fullmatch(capsule):
                 continue
-            graph, _, operators = self._verified(capsule)
-            if not _group_outputs(graph):
-                continue
-            owner, _ = graph['outputs']['groups'].split('.')
-            params = next(node['params'] for node in graph['nodes'] if node['id'] == owner)
-            if params['group'].strip() != group or params['value'].strip() != value:
-                continue
-            for file in sorted((path.parent / 'runs').glob('*.json')):
-                run = file.stem
-                if not _RUN.fullmatch(run):
+            try:
+                graph, _, operators = self._verified(capsule)
+                if filtered and not _matches_columns(graph, group, value):
                     continue
-                record = self._verify_record(capsule, run, graph, operators, _read(file))
-                matches.append({key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status')})
-        return {'group': group, 'value': value, 'matches': matches}
+            except (AnalysisError, OSError):
+                unavailable += 1
+                continue
+            runs = []
+            if not filtered:
+                result['capsules'].append({'capsule_id': capsule, 'revision': _digest(graph), 'runs': runs})
+            try:
+                files = _children(directory / 'runs')
+            except (AnalysisError, OSError):
+                unavailable += 1
+                continue
+            for file in files:
+                run = file.stem
+                if file.suffix != '.json' or not _RUN.fullmatch(run):
+                    continue
+                try:
+                    # A list-only grant must never open a run or report its status.
+                    if not filtered:
+                        _regular_file(file)
+                        runs.append(run)
+                        continue
+                    record = self._verify_record(capsule, run, graph, operators, _read(file))
+                    result['matches'].append({key: record[key] for key in
+                                              ('revision', 'capsule_id', 'run_id', 'status')})
+                except (AnalysisError, OSError):
+                    unavailable += 1
+        if unavailable:
+            result['unavailable_count'] = unavailable
+        return result

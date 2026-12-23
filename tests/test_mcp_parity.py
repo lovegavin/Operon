@@ -23,7 +23,7 @@ COMMANDS = {
     'root': 'audit backup gc mode restore shared-mount status targets tls uninstall update',
     'host': 'run serve service status',
     'elevated': 'issue list revoke',
-    'remote': 'add check connect list login remove show use',
+    'remote': 'add check connect list login logout remove show use',
     'receipt': 'ls show wait',
     'mailbox': 'ls put',
     'operator': 'list readers show',
@@ -39,7 +39,7 @@ COMMANDS = {
     'run': 'journal status',
 }
 IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
-COUNTS = {'owner': 109, 'admin': 87, 'agent': 68}
+COUNTS = {'owner': 110, 'admin': 88, 'agent': 69}
 
 # The general bridge and the separately registered convenience endpoints.
 PARITY = {
@@ -110,7 +110,7 @@ def surfaces(tmp_path_factory):
 
 
 def test_api_method_count_is_pinned(surfaces):
-    assert len(IDS) == 109
+    assert len(IDS) == 110
     for role, (http, mcp) in surfaces.items():
         assert len(http) == len(mcp) == COUNTS[role]
     assert set(surfaces['owner'][0]) == IDS
@@ -255,6 +255,10 @@ def test_remote_tools_take_a_profile_id(surfaces):
             assert not schema.get('required') and 'name' not in schema['properties']
             continue
         fields = {'target', 'expected_root_id', 'expected_account'} if not name.startswith('remote.') else {'name'}
+        if name == 'remote.logout':
+            fields.update(('expected_root_id', 'expected_account', 'expected_expires_at'))
+            assert schema['properties']['local_only']['type'] == 'boolean'
+            assert 'local_only' not in schema['required']
         assert fields <= set(schema['required']), name
         assert fields <= {arg['name'] for arg in http[name]['args'] if arg['required']}
         assert all(schema['properties'][field]['type'] == 'string' for field in fields)

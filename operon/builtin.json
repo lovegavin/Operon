@@ -570,7 +570,7 @@
     {
       "name": "analysis.list",
       "kind": "query",
-      "description": "Find previous grouped results by both columns. “按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。仅在筛选后有多条成功记录时请用户选择，不猜先后，不打开候选。 A single successful match gives capsule_id and run_id for analysis.result and analysis.export. Omit both filters only for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. Never reruns.",
+      "description": "Find previous grouped results by both columns. “按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。若返回 unavailable_count，说明检索不完整，请报告无法核验的项数。检索不完整或有多条成功记录时，列出可核验的候选运行号供用户选择，不猜先后，不打开候选。 If unavailable_count is present, report the incomplete search and ask before opening any match. A single successful match in a complete search gives capsule_id and run_id for analysis.result and analysis.export. Omit both filters only for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. Never reruns.",
       "args": [
         {
           "name": "group",
@@ -792,7 +792,7 @@
     {
       "name": "workspace.list",
       "kind": "query",
-      "description": "Recover saved revisions, capsules and jobs of the selected SSH account. No input contents, steps or results. Use workspace.status to follow a job.",
+      "description": "Recover saved revisions, capsules and jobs of the selected SSH account. No input contents, steps or results. Report unavailable_count if present. Use workspace.status to follow a job.",
       "args": [
         {
           "name": "target",

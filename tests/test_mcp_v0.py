@@ -144,7 +144,7 @@ def test_role_filter_uses_shared_account_policy():
     from operon.authorization import role_allows
 
     catalog = command_catalog.load_catalog()
-    for role, expected in (("owner", 109), ("admin", 87), ("agent", 68)):
+    for role, expected in (("owner", 110), ("admin", 88), ("agent", 69)):
         account = {"role": role, "status": "active"}
         specs = mcp_server.tool_definitions(account=account)
         ids = {spec.command.id for spec in specs}
@@ -154,6 +154,7 @@ def test_role_filter_uses_shared_account_policy():
         grant_tools = {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
         assert ids & grant_tools == (grant_tools if role == "owner" else set())
         assert "analysis.assets" in ids and ("analysis.link" in ids) == (role != "agent")
+        assert 'remote.logout' in ids
         assert len(specs) == expected
 
 
@@ -214,7 +215,7 @@ def test_build_server_lists_the_same_tools(tmp_path):
     account = _accounts.verify_mcp_key(key)
     expected = mcp_server.tool_definitions(account=account)
     assert account["role"] == "owner"
-    assert len(tools) == len(expected) == 109
+    assert len(tools) == len(expected) == 110
     assert {tool.name for tool in tools} == {spec.name for spec in expected}
     assert "account__create" in {tool.name for tool in tools}
     assert "mcp_token__issue" in {tool.name for tool in tools}

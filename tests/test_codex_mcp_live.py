@@ -510,3 +510,84 @@ if __name__ == "__main__":
                 ids = {"capsule": match["capsule_id"], "run": match["run_id"]}
                 print(json.dumps({"record": _payload(call("result", **ids)),
                                   "bundle": _payload(call("export", **ids))}))
+
+
+def _partial_history(cli, root):
+    cli("logout")
+    cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    columns = ["--group", "门店", "--value", "实收"]
+    first, second = [cli("analysis", "group", "--csv", text, *columns)
+                     for text in (CSV, CSV.replace("19", "101"))]
+    folder, = (root / "data" / "analysis").glob("*/capsules")
+    path = folder / second["capsule_id"] / "runs" / (second["run_id"] + ".json")
+    path.write_bytes(b'{"private":"never-include-5964"}')
+    return first, second, path
+
+
+@native_client
+@pytest.mark.parametrize("gateway", [("@results", False)], indirect=True)
+def test_codex_opens_verified_run_despite_incomplete_search(gateway, tmp_path, record_property):
+    config, admin, cli, key_id = gateway
+    first, second, path = _partial_history(cli, tmp_path)
+    columns = {"group": "门店", "value": "实收"}
+    expected = {**columns, "matches": [{k: first[k] for k in ("capsule_id", "run_id", "revision", "status")}],
+                "unavailable_count": 1}
+    ids = _read_groups(first)
+    reference = cli("analysis", "export", "--capsule", ids["capsule"], "--run", ids["run"])
+    assert cli("analysis", "list", "--group", "门店", "--value", "实收") == expected
+    started = time.monotonic()
+    with _codex(config, tmp_path / "从历史接手") as (tools, call):
+        assert set(tools) == {"analysis__list", "analysis__result", "analysis__export"}
+        assert "unavailable_count" in tools["analysis__list"]["description"]
+        assert _payload(call("list", **columns)) == expected
+        record_property("partial_history_seconds", round(time.monotonic() - started, 3))
+        for verb in ("result", "export"):
+            error = call(verb, capsule=second["capsule_id"], run=second["run_id"])
+            assert error["isError"] and "integrity_error" in error["content"][0]["text"]
+            assert "never-include-5964" not in json.dumps(error)
+        assert _payload(call("result", **ids)) == first
+        assert _payload(call("export", **ids)) == reference
+    assert path.read_bytes() == b'{"private":"never-include-5964"}'
+    assert len(cli("analysis", "list")["capsules"]) == 2
+    cli("logout")
+    cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
+    issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "analysis.list")
+    admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
+    cli("mcp-token", "revoke", key_id)
+    with _codex(issued["mcp_config"]["mcpServers"]["operon"], tmp_path / "仅清单") as (tools, call):
+        assert set(tools) == {"analysis__list"}
+        assert "run IDs only" in tools["analysis__list"]["description"]
+        inventory = _payload(call("list"))
+        assert set(inventory) == {"graphs", "capsules"} and "status" not in str(inventory)
+        assert {r for c in inventory["capsules"] for r in c["runs"]} == {first["run_id"], second["run_id"]}
+    cli("mcp-token", "revoke", issued["key_id"])
+    record_property("partial_history_files", json.dumps({k: v["sha256"] for k, v in reference["files"].items()}))
+
+
+@native_client
+@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
+                    reason="Set OPERON_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
+@pytest.mark.parametrize("gateway", [("@results", False)], indirect=True)
+def test_codex_does_not_guess_a_unique_result_from_incomplete_history(gateway, tmp_path, record_property):
+    config, _, cli, key_id = gateway
+    first, second, path = _partial_history(cli, tmp_path)
+    before = cli("analysis", "list")
+    calls, answer = _ask(config, tmp_path / "不完整历史",
+                         "我忘了编号，上次按门店分析实收，杭州合计是多少？帮我找回，别重跑。", record_property)
+    assert [(c["tool"], c["arguments"]) for c in calls] == [
+        ("analysis__list", {"group": "门店", "value": "实收"})]
+    assert any(word in answer for word in ("未能", "无法", "不完整", "未通过", "未核验", "不能", "失败"))
+    assert "1" in answer or "一" in answer
+    assert first["run_id"] in answer and second["run_id"] not in answer and "never-include-5964" not in answer
+    calls, answer = _ask(config, tmp_path / "明确指定",
+                         f"只取回胶囊 {first['capsule_id']} 的运行 {first['run_id']}。请告诉我杭州的实收合计，"
+                         "列出这次运行三个导出文件的名称和 SHA-256，不要重跑。", record_property)
+    assert {c["tool"] for c in calls} == {"analysis__result", "analysis__export"}
+    assert all(c["arguments"] == _read_groups(first) for c in calls)
+    assert "44" in answer
+    bundle = cli("analysis", "export", "--capsule", first["capsule_id"], "--run", first["run_id"])
+    assert all(name in answer and data["sha256"] in answer for name, data in bundle["files"].items())
+    assert cli("analysis", "list") == before and path.read_bytes() == b'{"private":"never-include-5964"}'
+    cli("logout")
+    cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
+    cli("mcp-token", "revoke", key_id)

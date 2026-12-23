@@ -317,7 +317,10 @@ def test_history_matches_verified_column_pairs_without_opening_other_runs(analys
     assert alice.http("list") == before
     path, = (alice.root / "data" / "analysis").glob(f"*/capsules/*/runs/{first['run_id']}.json")
     path.write_bytes(b'{}')
-    alice.mcp("list", **args, error="integrity_error")
+    remaining = [row for row in expected if row["run_id"] != first["run_id"]]
+    assert alice.mcp("list", **args) == {**args, "matches": remaining, "unavailable_count": 1}
+    for verb in ("result", "export"):
+        alice.mcp(verb, capsule=first["capsule_id"], run=first["run_id"], error="integrity_error")
 
 
 def test_history_filters_require_result_access(analysts, tmp_path):

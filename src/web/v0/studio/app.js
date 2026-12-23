@@ -233,6 +233,8 @@ function resetSessionView() {
   $("#asset-upload-submit").disabled = false;
   $("#asset-upload-status").hidden = true;
   $("#asset-plan-capsule").replaceChildren();
+  state.assetHistoryUnavailable = 0;
+  showHistoryWarning($("#asset-history-warning"), 0);
   $("#asset-plan-library").replaceChildren();
   $("#asset-dep-version-filter").replaceChildren();
   $("#asset-dependencies").replaceChildren();
@@ -241,6 +243,7 @@ function resetSessionView() {
   canvasGraphPool.loaded = false;
   canvasGraphPool.error = "";
   canvasGraphPool.search = "";
+  canvasGraphPool.unavailable = 0;
   canvasState.nodes = [];
   canvasState.edges = [];
   canvasState.history = [];
@@ -1299,14 +1302,35 @@ async function deployAssets() {
   }
 }
 
+function unavailableHistory(data) {
+  if (!Object.hasOwn(data, "unavailable_count")) return 0;
+  const count = data.unavailable_count;
+  if (!Number.isSafeInteger(count) || count <= 0) {
+    throw Object.assign(new Error(L("历史记录数量无效。", "Invalid history count.")), {code: "integrity_error"});
+  }
+  return count;
+}
+
+function historyWarning(count) {
+  if (!count) return "";
+  return L(`历史记录不完整，有 ${count} 项无法核验。`,
+    `History is incomplete. ${count} ${count === 1 ? "entry" : "entries"} could not be verified.`);
+}
+
+function showHistoryWarning(element, count) {
+  element.hidden = !count;
+  element.textContent = historyWarning(count);
+}
+
 const capsulePage = {
-  load: 0, detail: 0, choice: 0, building: false, revision: "", inputs: new Map(), verified: null,
+  unavailable: 0, load: 0, detail: 0, choice: 0, building: false, revision: "", inputs: new Map(), verified: null,
 };
 
 function resetCapsulePage() {
   capsulePage.load++;
   capsulePage.detail++;
   capsulePage.choice++;
+  capsulePage.unavailable = 0;
   capsulePage.building = runCapsuleInFlight = false;
   capsulePage.inputs.clear();
   capsulePage.revision = "";
@@ -1461,6 +1485,7 @@ function renderCapsuleGraphPicker() {
   const selected = graphs.find(row => row.revision === select.value);
   $("#capsule-graph-context").textContent = L("本根只列出你保存的修订。切换修订会清空当前输入。",
     "Only your saved revisions on this root appear here. Changing revisions clears your inputs.");
+  if (capsulePage.unavailable) $("#capsule-graph-context").textContent += " " + historyWarning(capsulePage.unavailable);
   input.placeholder = L("按图标识、名称或修订筛选…", "Filter by graph id, name or revision…");
   $("#capsule-graph-search-label").textContent = L("搜索本根可见图", "Search visible graphs on this root");
   $("#capsule-graph-clear").textContent = L("清除搜索", "Clear search");
@@ -1479,7 +1504,8 @@ function renderCapsuleGraphPicker() {
         · ${esc(row.revision.slice(0,12))} · ${row.input_count} ${L("个输入", "inputs")}</span></button>`;
   }).join("");
   if (!visible.length && !state.capsuleGraphLoading && !state.capsuleGraphError) {
-    list.textContent = query ? L("无匹配修订。", "No matching revisions.") :
+    list.textContent = capsulePage.unavailable ? L("未找到可核验的修订。", "No verified revisions found.") :
+      query ? L("无匹配修订。", "No matching revisions.") :
       L("请先在画布保存图，再刷新。", "Save a graph in Canvas, then refresh.");
   }
   $("#capsule-graph-source-note").textContent = L("选择文件和编辑文本时数据留在浏览器内。点击打包后将发送到本根，合计不超过 1 MiB，含 JSON。",
@@ -1491,6 +1517,7 @@ function renderCapsulePool() {
   const graphs = new Map(state.graphs.map(row => [row.revision, row]));
   $("#capsule-scope-note").textContent = L("只列出当前账户在本根的胶囊和运行。校验不会运行或发送计划。",
     "Only this account’s capsules and runs on this root are listed. Verification does not run or send a plan.");
+  if (capsulePage.unavailable) $("#capsule-scope-note").textContent += " " + historyWarning(capsulePage.unavailable);
   const body = $("#capsule-rows");
   body.innerHTML = state.capsules.map(({capsule_id:id, revision, runs}) => {
     const graph = graphs.get(revision);
@@ -1501,7 +1528,8 @@ function renderCapsulePool() {
       <button type="button" class="ghost" data-capsule-open="${esc(id)}">${L("打开分析", "Open in analysis")}</button>
       </td></tr>`;
   }).join("") || `<tr><td colspan="6" class="muted">${esc(state.capsuleGraphError ||
-    (state.capsuleGraphLoading ? L("正在读取…", "Loading…") : L("还没有胶囊。", "No capsules yet.")))}</td></tr>`;
+    (state.capsuleGraphLoading ? L("正在读取…", "Loading…") : capsulePage.unavailable ?
+      L("未找到可核验的胶囊。", "No verified capsules found.") : L("还没有胶囊。", "No capsules yet.")))}</td></tr>`;
 }
 
 function renderVerifiedCapsule() {
@@ -1559,11 +1587,14 @@ async function loadCapsules() {
     if (!validGraphRows(listing.graphs) || !Array.isArray(listing.capsules) ||
         !listing.capsules.every(row => /^cap_[a-f0-9]{64}$/.test(row.capsule_id) &&
           /^[a-f0-9]{64}$/.test(row.revision) && Array.isArray(row.runs))) throw new Error("Invalid capsule list");
+    capsulePage.unavailable = unavailableHistory(listing);
     state.graphs = sortGraphRows(listing.graphs);
     state.capsules = listing.capsules;
     if (capsulePage.revision && !state.graphs.some(row => row.revision === capsulePage.revision)) clearCapsuleChoice();
   } catch (error) {
     if (load !== capsulePage.load) return;
+    capsulePage.unavailable = 0;
+    state.graphs = [];
     state.capsules = [];
     state.capsuleGraphError = b80ErrorBrief(error);
   } finally {
@@ -3317,7 +3348,7 @@ function canvasResult(message) {
 }
 
 // Only declared graph bindings and raw input names are saved. See docs/protocol/graph.md.
-const canvasGraphPool = { rows: [], loaded: false, error: "", search: "" };
+const canvasGraphPool = { rows: [], loaded: false, error: "", search: "", unavailable: 0 };
 
 function resetCanvasSession() {
   canvasState.request++;
@@ -3347,6 +3378,7 @@ function renderCanvasSavedGraphs() {
   summary.textContent = canvasGraphPool.error || L(
     `显示 ${shown.length} 条修订。载入会替换画布及当前输入，请先保存草稿。`,
     `Showing ${shown.length} revisions. Loading replaces the canvas and its inputs. Save your draft first.`);
+  if (canvasGraphPool.unavailable) summary.textContent += " " + historyWarning(canvasGraphPool.unavailable);
   body.innerHTML = shown.map(row => `<tr data-canvas-graph-id="${esc(row.graph_id)}">
     <td data-no-i18n><strong>${esc(row.name)}</strong> · <code>${esc(row.graph_id)}</code></td>
     <td><code title="${esc(row.revision)}">${esc(row.revision.slice(0,12))}</code> ${row.current ? L("最新","Current") : ""}</td>
@@ -3376,12 +3408,14 @@ async function refreshCanvasGraphPool() {
     if (!validGraphRows(listing.graphs)) {
       throw new Error(L("修订列表不完整。", "Incomplete revision list."));
     }
+    canvasGraphPool.unavailable = unavailableHistory(listing);
     canvasGraphPool.rows = sortGraphRows(listing.graphs);
     canvasGraphPool.loaded = true;
     canvasGraphPool.error = "";
   } catch (error) {
     if (!active()) return;
     canvasGraphPool.rows = [];
+    canvasGraphPool.unavailable = 0;
     canvasGraphPool.loaded = false;
     canvasGraphPool.error = b80ErrorBrief(error);
   }
@@ -4787,7 +4821,7 @@ const sshWorkspace = (() => {
     const job = rows.find(item => item.run_id === view.run);
     const status = job ? [label(job), job.capsule_id] : [];
     const count = view.unavailable;
-    if (count) status.push(L(`另有 ${count} 项无法核验。`, `${count} other runs could not be verified.`));
+    if (count) status.push(historyWarning(count));
     field("job").textContent = status.join("\n");
     field("check").disabled = !runId(value("run-id")) || Boolean(job && !job.state);
     field("cancel").disabled = !["queued", "started"].includes(job?.state);
@@ -4803,6 +4837,7 @@ const sshWorkspace = (() => {
     requireReply(Array.isArray(data?.graphs) && Array.isArray(data?.capsules) &&
       data.capsules.every(c => capsuleId(c?.capsule_id) && digest(c?.revision) && Array.isArray(c.runs) && c.runs.every(runId)) &&
       Array.isArray(data.jobs) && data.jobs.every(validJob));
+    const unavailable = unavailableHistory(data);
     const base = data.graphs.find(row => row.graph_id === "grouped_csv" && row.current);
     requireReply(!base || digest(base.revision));
     view.base = base?.revision || "";
@@ -4815,7 +4850,7 @@ const sshWorkspace = (() => {
     const queued = new Set(view.jobs.map(job => job.run_id));
     view.records = data.capsules.flatMap(({capsule_id, runs}) =>
       runs.filter(id => !queued.has(id)).map(run_id => ({run_id, capsule_id})));
-    view.unavailable = data.unavailable_count || 0;
+    view.unavailable = unavailable;
     if (view.capsule && !view.capsules.some(row => row.capsule_id === view.capsule)) selectRun(view, "", "");
     if (view.run && ![...view.jobs, ...view.records].some(job => job.run_id === view.run &&
         job.capsule_id === view.capsule && (field("result").hidden || !job.state || job.state === "succeeded"))) selectRun(view, "", view.capsule);
@@ -5023,6 +5058,7 @@ const analysisPage = (() => {
   // A retry belongs to this signed-in page. Keep the exact payload (including CRLF)
   // only in memory until a definitive response, explicit dismissal or sign-out.
   let pending, jobs = [], unreadableJobs, jobNotice;
+  let unavailableSaves = 0, unavailableMatches = 0;
 
   const fromStorage = () => field("source").value === "saved";
   let selectedCSV, inputMessage;
@@ -5381,6 +5417,8 @@ const analysisPage = (() => {
     renderOperator();
     renderFiles();
     renderPreview();
+    showHistoryWarning(field("saved-warning"), unavailableSaves);
+    showHistoryWarning(field("matches-warning"), unavailableMatches);
     for (const option of field("saved").querySelectorAll("option[data-current]")) {
       option.text = L("最新保存", "Latest save") + " · " + graphNames.get(option.value) + " · " + option.value;
     }
@@ -5441,6 +5479,7 @@ const analysisPage = (() => {
     example = graph = notice = preview = conflict = pending = null;
     jobNotice = null;
     field("queue-panel").open = false;
+    unavailableSaves = 0;
     setJobs([], "");
     baseRevision = "";
     libraryInfo = regionVersion = null;
@@ -5466,6 +5505,7 @@ const analysisPage = (() => {
   }
 
   function clearMatches() {
+    unavailableMatches = 0;
     field("history").hidden = true;
     field("matches").replaceChildren();
   }
@@ -5791,10 +5831,13 @@ const analysisPage = (() => {
         const group = value("group"), measure = value("value");
         const data = await request("list", {group, value: measure});
         if (epoch !== state.sessionEpoch) return;
+        if (group !== value("group") || measure !== value("value")) return;
         if (data.group !== group || data.value !== measure || !Array.isArray(data.matches) ||
-            data.matches.some(row => !row.capsule_id || !row.run_id || !["succeeded", "failed"].includes(row.status))) {
+            data.matches.some(row => !/^cap_[a-f0-9]{64}$/.test(row?.capsule_id) || !/^run_[a-f0-9]{32}$/.test(row?.run_id) ||
+              !/^[a-f0-9]{64}$/.test(row?.revision) || !["succeeded", "failed"].includes(row.status))) {
           throw new Error(L("历史记录不匹配。", "Unexpected history response."));
         }
+        unavailableMatches = unavailableHistory(data);
         const count = data.matches.length;
         if (count) {
           field("matches").replaceChildren(new Option("", ""), ...data.matches.map(row => {
@@ -5808,6 +5851,8 @@ const analysisPage = (() => {
         }
         notice = count ? [`找到 ${count} 条记录。请选择一条，再点“查询结果”。`,
           `Found ${count} matching runs. Choose one, then select Look up result.`] :
+          unavailableMatches ? ["已核验的记录中没有匹配项。可用胶囊号和运行号直接查询。",
+            "No matches among verified runs. You can look up a capsule and run by ID."] :
           ["未找到匹配的运行。请核对两个列名。", "No matching runs. Check both column names."];
       } else if (action === "compare") {
         const saved = await request("show", {revision: conflict.revision});
@@ -5910,6 +5955,7 @@ const analysisPage = (() => {
         refreshing = true;
         const history = await request("list");
         if (epoch !== state.sessionEpoch) return;
+        unavailableSaves = unavailableHistory(history);
         capsules = history.capsules;
         graphNames.clear();
         for (const item of history.graphs) graphNames.set(item.revision, item.name || item.graph_id);
@@ -6226,6 +6272,7 @@ async function logout() {
 // that are already valid. Async callers refresh the snapshots afterwards.
 function renderLocalizedSnapshots() {
   analysisPage.renderStatus();
+  showHistoryWarning($("#asset-history-warning"), state.assetHistoryUnavailable);
   renderOperatorList();
   renderTableLibrary($("#library-tables"), localRootRow()?.table_library);
   setRemoteNotice(state.remoteNotice);
@@ -7006,13 +7053,16 @@ async function loadAssets() {
   }
   const capsuleSelect = $("#asset-plan-capsule");
   let capsules = [];
-  let capsuleError = null;
+  let capsuleError = null, unavailable = 0;
   try {
     const listing = await runQuery("analysis.list");
+    unavailable = unavailableHistory(listing);
     const steps = new Map(listing.graphs.map(row => [row.revision, row.node_count]));
     capsules = listing.capsules.map(row => ({...row, step_count: steps.get(row.revision)}));
   } catch (error) { capsuleError = error; }
   if (epoch !== state.sessionEpoch) return;
+  state.assetHistoryUnavailable = unavailable;
+  showHistoryWarning($("#asset-history-warning"), unavailable);
   if (capsuleSelect) {
     if (capsuleError) capsuleSelect.innerHTML = `<option value="">${esc(L("无法读取本根胶囊", "Could not read local capsules"))}</option>`;
     else if (!capsules.length) capsuleSelect.innerHTML = `<option value="">${esc(L("没有可用的本根胶囊", "No local capsules available"))}</option>`;
