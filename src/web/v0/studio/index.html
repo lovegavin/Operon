@@ -63,6 +63,7 @@
       <pre>operon account bootstrap-token
 operon account bootstrap</pre>
       <p>Store the recovery secret securely. Sign in as admin with the one-time password.</p>
+      <p>If operon is not on PATH, run the commands from the extracted folder using .\operon.cmd in PowerShell or ./operon on Linux.</p>
     </div>
     <form id="login-form">
       <label>Account <input id="login-account" value="admin" autocomplete="username"></label>
@@ -135,14 +136,33 @@ operon account bootstrap</pre>
             <p id="analysis-file-hint" class="small muted">Your browser reads the file locally. Building or analyzing sends the CSV to this workspace. Limit: 1 MiB including JSON.</p>
           </div>
           <label>Paste CSV with headers<textarea id="analysis-csv" spellcheck="false" autocomplete="off"></textarea></label>
+          <label>Grouping method
+            <select id="analysis-mode">
+              <option value="standard">Original column values</option>
+              <option id="analysis-m49" value="m49">UN M49 regions</option>
+            </select>
+          </label>
+          <p id="analysis-region-hint" class="small muted" hidden>Use three-digit region codes, not country codes. Save and build in step 2, then check the capsule files before running.</p>
           <div class="analysis-columns">
             <label>Group column<input id="analysis-group" autocomplete="off"></label>
             <label>Value column<input id="analysis-value" autocomplete="off"></label>
           </div>
           <p class="muted small">Enter two different column names. Blank values are skipped.</p>
           <button id="analysis-quick" type="button" disabled>Analyze this CSV</button>
-          <p class="muted small">Saves the standard graph, freezes this CSV and runs it here. For a saved graph, use steps 2 and 3.</p>
+          <p id="analysis-quick-hint" class="muted small">Saves the standard graph, freezes this CSV and runs it here. For a saved graph, use steps 2 and 3.</p>
           <details><summary>Graph preview</summary><pre id="analysis-graph"></pre></details>
+          <details id="analysis-library">
+            <summary>Find table operators</summary>
+            <label>Search terms<input id="analysis-query" type="search" autocomplete="off"></label>
+            <div class="analysis-columns">
+              <label>Exact operator name<input id="analysis-name" autocomplete="off" spellcheck="false"></label>
+              <label>Exact version<input id="analysis-version" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <button type="button" class="ghost" id="analysis-search">Search operators</button>
+            <label>Installed operators<select id="analysis-operator" data-no-i18n></select></label>
+            <p class="small" id="analysis-description" role="status" data-no-i18n></p>
+            <details><summary>Ports, parameters and requirements</summary><pre id="analysis-operator-meta"></pre></details>
+          </details>
         </section>
         <section class="card">
           <h2>2 · Save and build</h2>
@@ -155,11 +175,24 @@ operon account bootstrap</pre>
           <button id="analysis-build" type="button">Build with this CSV</button>
           <h2 class="analysis-run-heading">3 · Run or look up results</h2>
           <button id="analysis-find" type="button" class="ghost" disabled>Find runs by the two columns in step 1</button>
-          <label id="analysis-history" hidden>Matching runs<select id="analysis-matches" data-no-i18n></select></label>
+          <div id="analysis-history" hidden>
+            <label>Matching runs<select id="analysis-matches" data-no-i18n></select></label>
+            <button id="analysis-open-match" type="button" class="ghost" disabled>Open matching graph</button>
+          </div>
           <label>Capsule ID<input id="analysis-capsule" list="analysis-capsules" autocomplete="off" spellcheck="false"></label>
           <datalist id="analysis-capsules" data-no-i18n></datalist>
           <label>Run ID<input id="analysis-run-id" list="analysis-runs" autocomplete="off" spellcheck="false"></label>
           <datalist id="analysis-runs" data-no-i18n></datalist>
+          <div class="row">
+            <button id="analysis-library-files" type="button" class="ghost">Check library files</button>
+            <button id="analysis-capsule-files" type="button" class="ghost" disabled>Check capsule files</button>
+          </div>
+          <pre id="analysis-file-list" role="status" hidden></pre>
+          <div id="analysis-link-controls" hidden>
+            <p class="small muted">Enter paths relative to your account workspace on this server. Use / between folders. Hard links share file contents. Editing a source changes the shared file for everyone.</p>
+            <div id="analysis-sources" data-no-i18n></div>
+            <button id="analysis-link" type="button" disabled>Hard link files to the shared library</button>
+          </div>
           <div class="row">
             <button id="analysis-preview" type="button" class="ghost" disabled>Preview transfer</button>
             <button id="analysis-run" type="button">Run locally</button>

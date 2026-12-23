@@ -4024,6 +4024,7 @@ Object.assign(I18N_ZH, {
   "To create the first administrator, run these commands in order on the machine hosting this workspace.": "请在运行此工作空间服务的机器上依次执行以下命令，创建首个管理员账号。",
   "If the service uses a custom root, add --root and the same path after operon in both commands.": "如果服务使用自定义根目录，请在两条命令的 operon 后都加上 --root 和与服务相同的路径。",
   "Store the recovery secret securely. Sign in as admin with the one-time password.": "请妥善保存恢复密钥，并使用一次性初始密码登录 admin 账号。",
+  "If operon is not on PATH, run the commands from the extracted folder using .\\operon.cmd in PowerShell or ./operon on Linux.": "如果 operon 不在 PATH 中，请进入解压目录执行命令。在 PowerShell 中将 operon 换成 .\\operon.cmd，在 Linux 中换成 ./operon。",
   "HTTPS workspace": "HTTPS 工作空间",
   "Service address": "服务地址",
   "SSH identity file path": "SSH 身份文件路径",
@@ -4066,6 +4067,14 @@ Object.assign(I18N_ZH, {
   "Find runs by the two columns in step 1": "按第 1 步的两个列名查找运行", "Matching runs": "匹配的运行",
   "Saving stores the graph only. Building freezes the CSV with the saved revision. Runs stay on this root.": "保存时只记录图。打包时将 CSV 和已保存的图修订一起冻结。运行仅在当前根执行。",
   "1 · Group data": "1 · 数据分组", "Use sample CSV": "使用示例 CSV",
+  "Grouping method": "分组方式", "Original column values": "按列原值分组", "UN M49 regions": "按联合国 M49 大区分组",
+  "Use three-digit region codes, not country codes. Save and build in step 2, then check the capsule files before running.": "请使用三位大区代码，不支持国家代码。在第 2 步保存并打包，运行前先检查胶囊所需文件。",
+  "Find table operators": "查找表格算子", "Search terms": "搜索关键词", "Exact operator name": "完整算子名",
+  "Exact version": "准确版本号", "Search operators": "搜索算子", "Installed operators": "已安装的算子",
+  "Ports, parameters and requirements": "端口、参数及依赖", "Open matching graph": "打开匹配的图",
+  "Check library files": "检查算子库所需文件", "Check capsule files": "检查胶囊所需文件",
+  "Enter paths relative to your account workspace on this server. Use / between folders. Hard links share file contents. Editing a source changes the shared file for everyone.": "请输入相对于你在本机账户工作区的文件路径，目录间用 / 分隔。硬链接共享文件内容，修改源文件会影响所有使用者。",
+  "Hard link files to the shared library": "将文件硬链接到共享资产库",
   "Choose or drop one UTF-8 CSV file here": "选择一个 UTF-8 编码的 CSV 文件，或将它拖到这里",
   "Your browser reads the file locally. Building or analyzing sends the CSV to this workspace. Limit: 1 MiB including JSON.": "浏览器在本机读取文件。打包或分析时才将 CSV 发送到当前工作空间。含 JSON 在内最多 1 MiB。",
   "Paste CSV with headers": "粘贴带表头的 CSV", "Group column": "分组列", "Value column": "数值列",
@@ -4312,12 +4321,16 @@ async function uninstallLibrary(name, version) {
   await refreshInstalledLibraries().catch(() => {});
 }
 
-// The editor only changes table.group parameters. CSV text belongs to the build,
-// never to graph history; looking up a run never executes or rebuilds anything.
+// CSV text belongs to the build. Keep the M49 input column aligned with the
+// grouping column without replacing the CSV when switching or opening graphs.
 const analysisPage = (() => {
   const field = name => $(`#analysis-${name}`);
   const value = name => field(name).value.trim();
   let example, graph, revision, capsules, notice, busy, preview;
+  const regionOperator = "table.m49_region";
+  const regionNode = source => Array.isArray(source?.nodes) && source.nodes.find(n => n.operator?.name === regionOperator);
+  const graphNames = new Map();
+  let catalog, regionVersion, checkedFiles;
   // Textareas normalize CRLF. Freeze the original text until the user edits it.
   let importedCSV, inputLimit, activeRead;
   const csvText = () => importedCSV ?? field("csv").value;
@@ -4363,11 +4376,84 @@ const analysisPage = (() => {
     ].join("\n");
   }
 
+  function setOperators(data) {
+    catalog = data;
+    const options = (data?.operators || []).map(op => new Option(`${op.name} @ ${op.version}`, op.name));
+    field("operator").replaceChildren(...options);
+    field("operator").disabled = !options.length;
+    renderOperator();
+  }
+
+  function renderOperator() {
+    const op = catalog?.operators?.[field("operator").selectedIndex];
+    const description = catalog?.descriptions?.[op?.name];
+    field("description").textContent = !catalog ? "" : op ? description?.[currentLanguage()] || op.name :
+      L("未找到匹配的算子。", "No matching operators.");
+    field("operator-meta").textContent = op ? pretty(op) : "";
+  }
+
+  function canLinkFiles() {
+    return Boolean(state.token && ["admin", "owner"].includes(state.account?.role) &&
+      (!state.account.status || state.account.status === "active"));
+  }
+
+  function setFiles(data) {
+    checkedFiles = data;
+    const sources = field("sources");
+    sources.replaceChildren();
+    if (canLinkFiles() && data?.files.some(item => !item.verified)) {
+      const seen = new Set();
+      for (const item of data.files) {
+        const digest = item.selector.sha256;
+        if (seen.has(digest)) continue;
+        seen.add(digest);
+        const label = document.createElement("label");
+        label.textContent = item.mount + " · " + digest;
+        const source = document.createElement("input");
+        source.dataset.digest = digest;
+        source.autocomplete = "off";
+        source.spellcheck = false;
+        source.oninput = syncLinkButton;
+        label.appendChild(source);
+        sources.appendChild(label);
+      }
+    }
+    renderFiles();
+  }
+
+  function syncLinkButton() {
+    const inputs = field("sources").querySelectorAll("input");
+    const eligible = canLinkFiles() && inputs.length > 0;
+    field("link-controls").hidden = !eligible;
+    field("link").disabled = !eligible || Array.from(inputs).some(input => !input.value.trim());
+  }
+
+  function renderFiles() {
+    syncLinkButton();
+    const panel = field("file-list");
+    panel.hidden = !checkedFiles;
+    panel.textContent = "";
+    if (!checkedFiles) return;
+    const scope = checkedFiles.capsule_id || L("本地表格算子库", "Local table library");
+    const rows = checkedFiles.files.map(item => {
+      const status = item.verified ? L("已核验", "Verified") : L("未通过核验", "Unverified") + " · " + item.error;
+      return `${item.mount} · ${status}\nSHA-256 ${item.selector.sha256}`;
+    });
+    if (!rows.length) rows.push(L("无需额外文件。", "No additional files required."));
+    if (!canLinkFiles() && checkedFiles.files.some(item => !item.verified)) {
+      rows.push(L("请联系本机管理员补齐文件，再重新核验。", "Ask an administrator to supply the files, then check again."));
+    }
+    panel.textContent = [scope, ...rows].join("\n");
+  }
+
   function renderStatus() {
+    renderOperator();
+    renderFiles();
     renderPreview();
     for (const option of field("matches").querySelectorAll("option")) {
       const status = option.dataset.status === "succeeded" ? L("成功", "Succeeded") : L("失败", "Failed");
-      option.text = option.value ? `${status} · ${option.value}` : L("选择一条运行记录", "Choose a run");
+      const name = graphNames.get(option.dataset.revision) || option.dataset.revision;
+      option.text = option.value ? `${status} · ${name} · ${option.value}` : L("选择一条运行记录", "Choose a run");
     }
     field("chart").alt = L("各组均值", "Group means");
     field("status").textContent = notice ? L(...notice) : "";
@@ -4375,15 +4461,21 @@ const analysisPage = (() => {
 
   function update() {
     const group = value("group"), measure = value("value");
+    const regional = Boolean(regionNode(graph));
     field("controls").disabled = field("refresh").disabled = busy;
     field("file").disabled = !inputLimit;
-    field("example").disabled = !example;
+    field("mode").disabled = !example;
+    field("m49").disabled = !regionVersion;
+    field("region-hint").hidden = !regional;
+    field("quick").hidden = field("quick-hint").hidden = regional;
+    field("example").disabled = !example || (regional && !regionVersion);
     field("open").disabled = !value("saved");
+    field("open-match").disabled = !value("matches");
     field("find").disabled = !group || !measure || group === measure;
     field("save").disabled = !graph || field("find").disabled;
-    field("quick").disabled = !example || field("save").disabled || !value("csv");
+    field("quick").disabled = regional || !example || field("save").disabled || !value("csv");
     field("build").disabled = !revision || !value("csv");
-    field("preview").disabled = field("run").disabled = !value("capsule");
+    field("preview").disabled = field("run").disabled = field("capsule-files").disabled = !value("capsule");
     field("review").disabled = !value("capsule") || !value("target");
     field("lookup").disabled = !value("capsule") || !value("run-id");
     field("revision").textContent = revision || "—";
@@ -4404,6 +4496,12 @@ const analysisPage = (() => {
 
   function reset() {
     example = graph = notice = preview = null;
+    regionVersion = null;
+    graphNames.clear();
+    field("mode").value = "standard";
+    field("library").open = false;
+    setOperators(null);
+    setFiles(null);
     importedCSV = inputLimit = activeRead = null;
     field("drop").classList.remove("dragging");
     revision = "";
@@ -4424,6 +4522,7 @@ const analysisPage = (() => {
 
   function selectCapsule(id) {
     preview = null;
+    setFiles(null);
     clearResult();
     field("capsule").value = id;
     field("run-id").value = "";
@@ -4439,9 +4538,11 @@ const analysisPage = (() => {
     const nodes = source?.nodes;
     const find = name => Array.isArray(nodes) && nodes.find(n => n.operator?.name === name);
     const group = find("table.group"), plot = find("chart.bar"), report = find("report.summary");
+    const region = regionNode(source);
     const groups = `${group?.id}.groups`;
-    if (!group || !plot || !report || nodes.length !== 3 || !source.inputs?.csv ||
-        Object.keys(source.inputs).length !== 1 || group.inputs?.csv !== "input.csv" ||
+    if (!group || !plot || !report || nodes.length !== (region ? 4 : 3) || !source.inputs?.csv ||
+        Object.keys(source.inputs).length !== 1 || group.inputs?.csv !== (region ? `${region.id}.csv` : "input.csv") ||
+        (region && (region.inputs?.csv !== "input.csv" || region.params?.column !== group.params?.group)) ||
         plot.inputs?.groups !== groups || report.inputs?.groups !== groups ||
         source.outputs?.groups !== groups || source.outputs.chart !== `${plot.id}.svg` ||
         source.outputs.report !== `${report.id}.report` || Object.keys(source.outputs).length !== 3 ||
@@ -4450,16 +4551,26 @@ const analysisPage = (() => {
     }
     graph = structuredClone(source);
     revision = saved;
+    field("mode").value = region ? "m49" : "standard";
     field("group").value = group.params.group;
     field("value").value = group.params.value;
     selectCapsule("");
   }
 
-  function useExample() {
-    openGraph(example.graph);
+  function syncColumns() {
+    const grouping = graph.nodes.find(node => node.operator.name === "table.group");
+    grouping.params.group = value("group");
+    grouping.params.value = value("value");
+    const region = regionNode(graph);
+    if (region) region.params.column = grouping.params.group;
+    revision = "";
+  }
+
+  function useExample(source = example) {
+    openGraph(source.graph);
     importedCSV = null;
     field("file").value = "";
-    field("csv").value = example.inputs.csv;
+    field("csv").value = source.inputs.csv;
     notice = null;
     update();
   }
@@ -4586,12 +4697,79 @@ const analysisPage = (() => {
     return outcome.result;
   }
 
+  async function changeTemplate(action, epoch) {
+    const regional = value("mode") === "m49";
+    const source = regional ? (await request("discover", {name: regionOperator, version: regionVersion})).example : example;
+    if (epoch !== state.sessionEpoch) return;
+    if (!source || Boolean(regionNode(source.graph)) !== regional) {
+      throw new Error(L("当前算子库无法提供这张图。", "This graph is unavailable in the installed library."));
+    }
+    if (action === "sample") {
+      useExample(source);
+    } else {
+      const group = field("group").value, measure = field("value").value;
+      openGraph(source.graph);
+      field("group").value = group;
+      field("value").value = measure;
+      syncColumns();
+      notice = ["已切换分组方式，CSV 和列名保持不变。", "Grouping method changed. CSV and column names are unchanged."];
+    }
+    field("saved").value = "";
+  }
+
+  async function inspectFiles(action, epoch) {
+    const link = action === "link";
+    const prior = checkedFiles;
+    const capsule = link ? prior?.capsule_id : action === "capsule-files" ? value("capsule") : null;
+    const args = capsule ? {capsule} : {};
+    if (link) {
+      if (!canLinkFiles() || !prior || field("link").disabled || (capsule && capsule !== value("capsule"))) {
+        throw new Error(L("请先重新核验文件。", "Check the files again first."));
+      }
+      const sources = {};
+      for (const input of field("sources").querySelectorAll("input")) sources[input.dataset.digest] = input.value;
+      const receipt = await request("link", {...args, sources: JSON.stringify(sources)});
+      if (epoch !== state.sessionEpoch) return;
+      if (receipt.capsule_id !== capsule || prior.files.some(file =>
+          !receipt.files?.some(item => item.requirement_id === file.id && item.sha256 === file.selector.sha256))) {
+        throw new Error(L("链接回执与核验清单不一致。", "The link receipt does not match the checked files."));
+      }
+    }
+    setFiles(null);
+    let data;
+    try {
+      data = await request("assets", args);
+    } catch (error) {
+      if (!link || error.status === 401) throw error;
+      if (epoch === state.sessionEpoch) {
+        notice = ["已收到硬链接回执，但复核失败。请在运行前重新检查文件。",
+          "Files were linked, but verification failed. Check the files again before running."];
+      }
+      return;
+    }
+    if (epoch !== state.sessionEpoch) return;
+    if (data.capsule_id !== capsule || !Array.isArray(data.files) || data.files.some(item =>
+        typeof item.verified !== "boolean" || !/^[a-f0-9]{64}$/.test(item.selector?.sha256))) {
+      throw new Error(L("文件核验结果与所选范围不一致。", "File check does not match the selected scope."));
+    }
+    setFiles(data);
+    notice = null;
+    if (link) {
+      const verified = prior.files.every(expected => data.files.some(item =>
+        item.id === expected.id && item.selector.sha256 === expected.selector.sha256 && item.verified));
+      notice = verified ? ["文件已链接并核验，尚未运行。", "Files linked and verified. No run started."] :
+        ["文件已链接，但未全部通过复核。请重新检查文件。", "Files were linked. Check the unverified files again."];
+    }
+  }
+
   async function perform(action) {
-    if (busy || !state.token) return;
+    if (busy || !state.token || (action === "group" && regionNode(graph))) return;
     const epoch = state.sessionEpoch;
     busy = true;
     if (["preview", "review", "load"].includes(action)) preview = null;
-    if (!["result", "preview", "review"].includes(action)) clearMatches();
+    if (action === "load") setFiles(null);
+    const fileAction = ["library-files", "capsule-files", "link"].includes(action);
+    if (!fileAction && !["result", "preview", "review", "search", "match"].includes(action)) clearMatches();
     notice = ["处理中…", "Working…"];
     update();
     const capsule = value("capsule"), run = value("run-id");
@@ -4601,10 +4779,24 @@ const analysisPage = (() => {
         await loadRootTargets();
         if (epoch !== state.sessionEpoch) return;
       }
-      if (action === "load" && !example) {
+      if (action === "mode" || action === "sample") {
+        await changeTemplate(action, epoch);
+      } else if (action === "search") {
+        setOperators(null);
+        const args = {};
+        for (const key of ["query", "name", "version"]) if (value(key)) args[key] = value(key);
+        const data = await request("discover", args);
+        if (epoch !== state.sessionEpoch) return;
+        setOperators(data);
+        notice = null;
+      } else if (fileAction) {
+        await inspectFiles(action, epoch);
+      } else if (action === "load" && !example) {
         const data = await request("discover");
         if (epoch !== state.sessionEpoch) return;
         example = data.example;
+        setOperators(data);
+        regionVersion = data.operators?.find(op => op.name === regionOperator)?.version;
         inputLimit = data.max_inputs_json_bytes;
         if (example && !graph && !value("csv") && !capsule) useExample();
       } else if (action === "find") {
@@ -4622,6 +4814,7 @@ const analysisPage = (() => {
             const option = new Option("", row.run_id);
             option.dataset.capsule = row.capsule_id;
             option.dataset.status = row.status;
+            option.dataset.revision = row.revision;
             return option;
           }));
           field("history").hidden = false;
@@ -4629,12 +4822,18 @@ const analysisPage = (() => {
         notice = count ? [`找到 ${count} 条记录。请选择一条，再点“查询结果”。`,
           `Found ${count} matching runs. Choose one, then select Look up result.`] :
           ["未找到匹配的运行。请核对两个列名。", "No matching runs. Check both column names."];
-      } else if (action === "save" || action === "show") {
-        const saved = value("saved");
-        const data = await request(action, action === "save" ? {graph: JSON.stringify(graph)} : {revision: saved});
+      } else if (action === "save" || action === "show" || action === "match") {
+        const saved = action === "match" ? field("matches").selectedOptions[0]?.dataset.revision : value("saved");
+        const data = action === "save" ? await request("save", {graph: JSON.stringify(graph)}) :
+          await request("show", {revision: saved});
         if (epoch !== state.sessionEpoch) return;
-        if (!data.revision || (action === "show" && data.revision !== saved)) throw new Error("Invalid revision");
+        if (!data.revision || (action !== "save" && data.revision !== saved)) throw new Error("Invalid revision");
         openGraph(data.graph, data.revision);
+        if (action === "match") {
+          field("saved").value = saved;
+          selectCapsule(capsule);
+          field("run-id").value = run;
+        }
         notice = action === "save" ? ["已保存图，未上传 CSV。", "Graph saved without the CSV."] :
           ["已打开图，CSV 未改变。打包前请核对数据。", "Graph opened. Check the unchanged CSV before building."];
       } else if (action === "group") {
@@ -4690,6 +4889,8 @@ const analysisPage = (() => {
         const history = await request("list");
         if (epoch !== state.sessionEpoch) return;
         capsules = history.capsules;
+        graphNames.clear();
+        for (const item of history.graphs) graphNames.set(item.revision, item.name || item.graph_id);
         field("saved").replaceChildren(new Option("—", ""), ...history.graphs.map(item =>
           new Option(`${item.name || item.graph_id} · ${item.revision}`, item.revision)));
         field("saved").value = revision;
@@ -4713,10 +4914,23 @@ const analysisPage = (() => {
       }
       if (action === "group" && error.detail?.status === "failed" && error.detail.revision &&
           error.detail.capsule_id && error.detail.run_id) selectGroupRun(error.detail);
+      if (action === "link" && error.code) {
+        if (error.status === 403 || error.code === "forbidden") setFiles(null);
+        notice = error.code === "asset_mismatch" ?
+          ["文件的 SHA-256 与要求不符。请核对源文件。 · asset_mismatch",
+            "The file does not match the required SHA-256. Check the source file. · asset_mismatch"] :
+          ["无法链接文件，请核对权限和工作区相对路径。 · " + error.code,
+            "Could not link the files. Check access and relative workspace paths. · " + error.code];
+        return;
+      }
       const why = error.message || error.code || String(error);
       notice = [`操作出错：${why}`, `Operation error: ${why}`];
     } finally {
-      if (epoch === state.sessionEpoch) { busy = false; update(); }
+      if (epoch === state.sessionEpoch) {
+        field("mode").value = regionNode(graph) ? "m49" : "standard";
+        busy = false;
+        update();
+      }
     }
   }
 
@@ -4738,7 +4952,13 @@ const analysisPage = (() => {
       drop.classList.remove("dragging");
       if (event.dataTransfer) importCSV(event.dataTransfer);
     };
-    field("example").onclick = () => { clearMatches(); useExample(); };
+    field("mode").onchange = () => perform("mode");
+    field("operator").onchange = renderOperator;
+    for (const key of ["query", "name", "version"]) {
+      field(key).onkeydown = event => {
+        if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); perform("search"); }
+      };
+    }
     field("find").onclick = () => perform("find");
     field("matches").onchange = () => {
       const option = field("matches").selectedOptions[0];
@@ -4750,6 +4970,8 @@ const analysisPage = (() => {
     field("saved").onchange = update;
     field("target").onchange = () => { preview = notice = null; update(); };
     for (const [button, action] of Object.entries({refresh: "load", open: "show", save: "save",
+      example: "sample", search: "search", "open-match": "match", "library-files": "library-files",
+      "capsule-files": "capsule-files", link: "link",
       quick: "group", build: "build", preview: "preview", review: "review", run: "run", lookup: "result"})) field(button).onclick = () => perform(action);
     for (const name of ["csv", "group", "value", "capsule", "run-id"]) {
       field(name).oninput = () => {
@@ -4759,10 +4981,7 @@ const analysisPage = (() => {
           importedCSV = null;
           field("file").value = "";
         }
-        if ((name === "group" || name === "value") && graph) {
-          graph.nodes.find(node => node.operator.name === "table.group").params[name] = value(name);
-          revision = "";
-        }
+        if ((name === "group" || name === "value") && graph) syncColumns();
         if (name === "run-id") clearResult();
         else selectCapsule(name === "capsule" ? field(name).value : "");
         update();

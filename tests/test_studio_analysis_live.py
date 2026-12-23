@@ -132,6 +132,14 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
         accounts.create('owner', 'owner', password='Owner-Test-12345')
         accounts.create('alice', 'agent', password='Alice-Test-12345')
         accounts.create('bob', 'agent', password='Bob-Test-12345')
+    if request.param in ('await region()', 'await region(true)'):
+        actor = request.getfixturevalue('actor')
+        if actor == 'curator':
+            accounts.create('curator', 'admin', password='Curator-Test-12345')
+        source = tmp_path / 'data/workspaces' / actor / '基础数据'
+        source.mkdir(parents=True)
+        (source / '错误.csv').write_bytes(b'incorrect')
+        shutil.copyfile(Path(__file__).parents[1] / 'assets/tables/m49-regions.csv', source / '大区.csv')
     if request.param in ('await checkPeer()', 'await reviewPeer()'):
         from operon.root_remote import RemoteAdapter
 
@@ -212,6 +220,8 @@ def test_studio_first_owner_follows_setup_commands_and_signs_in(live_studio, fir
     assert setup.get('commands') == commands, setup
     assert all(word in setup['zh'] for word in ('管理员', '--root', '恢复密钥', 'admin', '初始密码'))
     assert all(word in setup['en'] for word in ('administrator', '--root', 'recovery secret', 'admin', 'one-time password'))
+    for lang in ('zh', 'en'):
+        assert all(word in setup[lang] for word in ('PATH', 'PowerShell', r'.\operon.cmd', 'Linux', './operon'))
     assert all(str(tmp_path) not in setup[lang] for lang in ('zh', 'en'))
     for command in setup['commands']:
         proc = subprocess.run([sys.executable, '-B', '-X', 'utf8', '-m', 'operon.entry', '--root', str(tmp_path),
@@ -332,6 +342,30 @@ def verify_exports(root, accounts, url, observed, files, *, account='alice', ver
         asyncio.run(asyncio.wait_for(via_stdio(), timeout=30))
         assert api('list', {}) == before
         return before
+
+
+@pytest.mark.parametrize(('live_studio', 'actor'), [('await region()', 'curator'), ('await region(true)', 'owner')],
+                         indirect=['live_studio'], ids=['m49-library-admin', 'm49-capsule-owner'])
+def test_studio_m49_search_shared_file_recovery_and_export(live_studio, actor, tmp_path):
+    observations, resume, accounts, url = live_studio
+    download = observations.get(timeout=90)
+    assert download.get('downloading'), download
+    source = tmp_path / 'data/workspaces' / actor / '基础数据/大区.csv'
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    assert digest in download['missing'] and digest in download['verified']
+    assert source.samefile(tmp_path / 'data/assets/blobs' / digest)
+    files = wait_for_downloads(tmp_path)
+    resume.set()
+    observed = observations.get(timeout=30)
+    assert observed.get('rows') == [['Africa', '1', '3', '3'], ['Asia', '2', '12', '6']], observed
+    history = verify_exports(tmp_path, accounts, url, observed, files)
+    assert {g['graph_id'] for g in history['graphs']} == {'grouped_csv', 'grouped_m49_csv'}
+    assert len(history['capsules']) == 2
+    capsule, = [item for item in history['capsules'] if item['capsule_id'] == observed['capsule']]
+    assert capsule['revision'] == download['revision']
+    assert set(capsule['runs']) == {download['failed'], observed['run']}
+    assert 'Asia: 6' in set(ElementTree.fromstring(files.joinpath('chart.svg').read_bytes()).itertext())
+    assert '"Africa"' in files.joinpath('report.txt').read_text(encoding='utf-8')
 
 
 @pytest.mark.parametrize('live_studio', ['await importFile()'], indirect=True, ids=['file'])
@@ -877,6 +911,131 @@ async function exercise() {
     await observe({granted:true});
     await confirm('revoke', 'grant');
     await observe({revoked:true});
+  }
+  async function region(ownerScope=false) {
+    async function choose(name, value) {
+      field(name).value = value;
+      field(name).dispatchEvent(new Event('change', {bubbles:true}));
+      await wait(name, () => true);
+    }
+    check(field('mode')?.value === 'standard' && field('link-controls').hidden, 'standard mode and no linking');
+    const csv = (ownerScope ? '\ufeff' : '') + '大区,金额\n142,4\n002,3\n142,8\n';
+    const raw = ownerScope ? csv.replaceAll('\n','\r\n') : csv;
+    if (ownerScope) {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([raw], '大区 收入.csv', {type:'text/csv'}));
+      field('file').files = transfer.files;
+      field('file').dispatchEvent(new Event('change', {bubbles:true}));
+      await wait('M49 file', () => true);
+    } else input('csv', csv);
+    input('group', '大区'); input('value', '金额');
+    await click('quick');
+    const plain = await result();
+    check(plain.rows[0][0] === '002', 'raw codes');
+    await click('capsule-files');
+    check(field('file-list').textContent.includes('无需额外文件') && field('link-controls').hidden, 'no files in plain plan');
+    field('library').open = true;
+    input('query', '地区代码'); input('name', 'table.m49_region'); input('version', '2.0.0');
+    await click('search');
+    check(!options('operator').length && !field('operator-meta').textContent, 'no exact match');
+    input('version', '1.0.0'); await click('search');
+    check(options('operator').length === 1 && field('description').textContent.includes('地区代码') &&
+          field('operator-meta').textContent.includes('m49-regions.csv'), 'operator details');
+    const lang = doc.querySelector('#lang');
+    lang.value = 'en'; lang.dispatchEvent(new Event('change', {bubbles:true}));
+    check(field('description').textContent.includes('three-digit') && field('csv').value === csv &&
+          (await result()).run === plain.run, 'localized metadata without replacing the editor');
+    await choose('mode','m49');
+    check(field('csv').value === csv && field('group').value === '大区' && field('value').value === '金额' &&
+          field('quick').disabled && field('result').hidden && !field('capsule').value, 'choose M49');
+    input('group','临时');
+    const temp = JSON.parse(field('graph').textContent);
+    check(temp.nodes.find(n => n.operator.name === 'table.m49_region').params.column === '临时', 'region binding');
+    input('group','大区');
+    const revision = await save();
+    await click('build');
+    const capsule = field('capsule').value;
+    check(capsule && capsule !== plain.capsule, 'M49 capsule');
+    await click('preview');
+    check(field('scope').textContent.includes('table.m49_region') &&
+      field('scope').textContent.includes('csv: ' + new TextEncoder().encode(raw).length + ' B'), 'frozen user CSV');
+    await click('capsule-files');
+    const missing = field('file-list').textContent;
+    check(missing.includes('asset_not_found') && missing.includes(capsule) &&
+          field('link-controls').hidden && !field('sources').children.length && !field('run-id').value, 'read only check');
+    await click('run');
+    const failed = field('run-id').value;
+    check(failed && field('result').hidden, 'missing file run');
+    await logout(); await login(ownerScope ? 'Owner' : 'Curator');
+    check(!field('file-list').textContent && !field('query').value && !options('capsules').length, 'isolated admin');
+    if (ownerScope) {
+      input('capsule', capsule);
+      await click('capsule-files');
+      check(field('link-controls').hidden && field('file-list').hidden && field('status').textContent.includes('No such'),
+            'owner cannot inspect another account’s capsule');
+      await choose('mode','m49');
+      await click('example');
+      await save();
+      await click('build');
+      await click('capsule-files');
+      const own = field('capsule').value;
+      check(own && own !== capsule && field('file-list').textContent.includes(own), 'owner capsule requirements');
+    } else {
+      await click('library-files');
+    }
+    check(!field('link-controls').hidden && field('link').disabled, 'administrator link action');
+    const source = field('sources').querySelector('input');
+    const win = doc.defaultView, send = win.fetch;
+    for (const text of ['基础数据/错误.csv','基础数据/大区.csv']) {
+      source.value = text;
+      source.dispatchEvent(new Event('input', {bubbles:true}));
+      if (ownerScope && text.includes('大区')) {
+        win.fetch = async (url, options) => {
+          if (url === '/api/execute' && JSON.parse(options.body).command === 'analysis.assets') {
+            throw new TypeError('Lost connection during recheck');
+          }
+          return send.call(win, url, options);
+        };
+      }
+      await click('link');
+      if (text.includes('错误')) check(field('status').textContent.includes('asset_mismatch') &&
+        field('file-list').textContent.includes('asset_not_found'), 'digest mismatch');
+    }
+    if (ownerScope) {
+      win.fetch = send;
+      check(field('status').textContent.includes('Files were linked') && field('file-list').hidden &&
+        field('link-controls').hidden, 'link receipt survives verification outage');
+      await click('capsule-files');
+    }
+    check(field('file-list').textContent.includes('Verified') && options('capsules').length === Number(ownerScope) &&
+      !field('run-id').value && !options('runs').length && !field('sources').children.length, 'link and recheck without running');
+    await logout(); await login('Alice');
+    check(field('link-controls').hidden && !field('sources').children.length, 'clear admin paths');
+    const newCSV = '大区,金额\n019,15\n';
+    input('csv', newCSV); input('group','大区'); input('value','金额');
+    await click('find');
+    check(options('matches').length === 2, 'both graph types in history');
+    await choose('matches', failed);
+    check(field('matches').selectedOptions[0].text.includes('M49'), 'identify region run');
+    await click('open-match');
+    check(field('mode').value === 'm49' && field('quick').disabled && field('csv').value === newCSV &&
+          field('revision').textContent === revision && field('capsule').value === capsule &&
+          field('run-id').value === failed, 'resume M49 without replacing user data');
+    await click('capsule-files');
+    const verified = field('file-list').textContent;
+    check(verified.includes('Verified') && !verified.includes('asset_not_found'), 'now available');
+    await click('run');
+    const success = await result();
+    check(success.capsule === capsule && success.run !== failed && options('runs').length === 2, 'same plan rerun');
+    for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+    await observe({downloading:true, missing, verified, revision, failed});
+    await choose('mode', 'standard');
+    check(!field('quick').disabled && field('csv').value === newCSV && !field('file-list').textContent, 'back to standard');
+    await choose('saved', revision); await click('open');
+    check(field('mode').value === 'm49' && field('quick').disabled && field('csv').value === newCSV, 'reopen saved M49');
+    await click('example');
+    check(field('csv').value.startsWith('region,value') && field('group').value === 'region', 'explicit region example');
+    await observe(success);
   }
   async function importFile() {
     const picker = field('file'), win = doc.defaultView;
