@@ -8,6 +8,7 @@ Layout (the roots are chosen by the caller):
 
 * ``<data_root>/accounts/accounts.json`` - accounts and password hashes
 * ``<data_root>/accounts/sessions.json`` - live sessions and the revocation set
+* ``<data_root>/remote_sessions.json`` - peer sessions indexed by token digest
 * ``<data_root>/accounts/mcp_keys.json`` - hashes of scoped MCP keys
 * ``<data_root>/accounts/elevated.json`` - hashes of single-use elevated tokens
 * ``<data_root>/audit/audit.jsonl`` - append-only, hash-chained audit log
@@ -92,6 +93,7 @@ IDLE_SECONDS = 24 * 60 * 60
 ABSOLUTE_SECONDS = 7 * 24 * 60 * 60
 ELEVATED_SECONDS = 10 * 60
 REMOTE_SESSION_PREFIX = "rses1_"
+REMOTE_SESSION_PATTERN = re.compile(re.escape(REMOTE_SESSION_PREFIX) + r"[0-9a-f]{64}")
 REMOTE_SESSION_SCHEMA = "operon-remote-sessions/1"
 REMOTE_SESSION_DAYS = 7
 DEFAULT_MCP_KEY_TTL_DAYS = 7
@@ -214,12 +216,12 @@ def _write_json(path, value, mode=0o600):
     _write_bytes(path, text.encode("utf-8"), mode)
 
 
-def _read_json(path, default, code="state_corrupt"):
+def _read_json(path, default, code="state_corrupt", *, object_pairs_hook=None):
     path = Path(path)
     for attempt in range(6):
         try:
             with open(path, encoding="utf-8") as handle:
-                value = json.load(handle)
+                value = json.load(handle, object_pairs_hook=object_pairs_hook)
             break
         except FileNotFoundError:
             return default
@@ -227,7 +229,7 @@ def _read_json(path, default, code="state_corrupt"):
             if attempt == 5:
                 raise AccountsError(code, "cannot read %s: %s" % (path.name, error)) from error
             time.sleep(0.01 * (attempt + 1))
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, RecursionError) as error:
             raise AccountsError(code, "cannot read %s: %s" % (path.name, error)) from error
     if not isinstance(value, dict):
         raise AccountsError(code, "%s is not a JSON object" % path.name)
@@ -285,6 +287,43 @@ def _peer_generation(account):
     if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value):
         return value
     return None
+
+
+def _distinct_json_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return obj
+
+
+def _remote_session_digest(token):
+    if not REMOTE_SESSION_PATTERN.fullmatch(token):
+        raise AccountsError("remote_session_invalid", "unknown remote session token")
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+def _remote_session_time(value):
+    try:
+        moment = datetime.fromisoformat(value)
+        if moment.tzinfo is None:
+            raise ValueError
+        return moment
+    except (TypeError, ValueError):
+        raise AccountsError("state_corrupt", "remote session timestamp is invalid") from None
+
+
+def _validate_remote_session(record):
+    # Unbound sessions predate account generations. Never bind them during migration.
+    fields = {"sub", "role", "created_at", "expires_at", "revoked_at"}
+    if (not isinstance(record, dict) or record.keys() - {"peer_generation"} != fields
+            or not isinstance(record["sub"], str) or not USERNAME_PATTERN.fullmatch(record["sub"])
+            or record["role"] not in (*ROLES, *LEGACY_ROLES)
+            or ("peer_generation" in record and not _peer_generation(record))):
+        raise AccountsError("state_corrupt", "invalid remote session record")
+    if _remote_session_time(record["expires_at"]) <= _remote_session_time(record["created_at"]):
+        raise AccountsError("state_corrupt", "invalid remote session lifetime")
+    if record["revoked_at"] is not None:
+        _remote_session_time(record["revoked_at"])
 
 
 def _clean_username(username):
@@ -1114,7 +1153,8 @@ class Accounts:
 
     def login_remote(self, username, password):
         """Authenticate a peer without also creating a local session."""
-        return self._login(username, password, "remote", "remote", remote=True)
+        with self._remote_sessions_lock():
+            return self._login(username, password, "remote", "remote", remote=True)
 
     def _login(self, username, password, source, channel, *, remote):
         username = _clean_username(username)
@@ -1566,18 +1606,45 @@ class Accounts:
     def remote_sessions_path(self):
         return self.data_root / "remote_sessions.json"
 
-    def _load_remote_sessions(self):
+    def _remote_sessions_lock(self):
+        from .engine.fs import FileLock
+
+        return FileLock(self.remote_sessions_path.with_suffix(".lock"), timeout=15)
+
+    def _read_remote_sessions(self):
+        """Normalize the complete index under lock before replacing any on-disk state."""
+        if self.remote_sessions_path.is_symlink():
+            raise AccountsError("state_corrupt", "unexpected remote session link")
         document = _read_json(
             self.remote_sessions_path,
             {"schema": REMOTE_SESSION_SCHEMA, "sessions": {}},
+            object_pairs_hook=_distinct_json_object,
         )
-        if not isinstance(document.get("sessions"), dict):
-            document["sessions"] = {}
-        return document
+        if (document.keys() != {"schema", "sessions"}
+                or document["schema"] != REMOTE_SESSION_SCHEMA
+                or not isinstance(document["sessions"], dict)):
+            raise AccountsError("state_corrupt", "invalid remote session index")
+        sessions = {}
+        migrated = False
+        for key, record in document["sessions"].items():
+            if REMOTE_SESSION_PATTERN.fullmatch(key):
+                key = _remote_session_digest(key)
+                migrated = True
+            if not re.fullmatch("[0-9a-f]{64}", key) or key in sessions:
+                raise AccountsError("state_corrupt", "invalid or duplicate remote session key")
+            _validate_remote_session(record)
+            sessions[key] = record
+        document["sessions"] = sessions
+        return document, migrated
+
+    def _load_remote_sessions(self):
+        with self._remote_sessions_lock():
+            document, migrated = self._read_remote_sessions()
+            if migrated:
+                self._save_remote_sessions(document)
+            return document
 
     def _save_remote_sessions(self, document):
-        _ensure_dir(self.data_root)
-        document["schema"] = REMOTE_SESSION_SCHEMA
         _write_json(self.remote_sessions_path, document)
 
     def peer_generation(self, username, *, initialize=False):
@@ -1712,7 +1779,8 @@ class Accounts:
 
     def issue_remote_session(self, username, days=None):
         """Mint a revocable session token a peer root uses against this root."""
-        return self._issue_remote_session(self._peer_account(username, initialize=True), days)
+        with self._remote_sessions_lock():
+            return self._issue_remote_session(self._peer_account(username, initialize=True), days)
 
     def _issue_remote_session(self, account, days):
         username = account["username"]
@@ -1725,8 +1793,11 @@ class Accounts:
         now = self._now()
         expires = now + timedelta(days=days)
         token = REMOTE_SESSION_PREFIX + secrets.token_hex(32)
-        store = self._load_remote_sessions()
-        store["sessions"][token] = {
+        store, _ = self._read_remote_sessions()
+        digest = _remote_session_digest(token)
+        if digest in store["sessions"]:
+            raise AccountsError("state_corrupt", "duplicate remote session key")
+        record = {
             "sub": username,
             "peer_generation": account["peer_generation"],
             "role": account.get("role"),
@@ -1734,6 +1805,8 @@ class Accounts:
             "expires_at": _iso(expires),
             "revoked_at": None,
         }
+        _validate_remote_session(record)
+        store["sessions"][digest] = record
         self._save_remote_sessions(store)
         self._audit(
             "remote-session-issue",
@@ -1748,19 +1821,14 @@ class Accounts:
         token = str(token or "").strip()
         if not token:
             raise AccountsError("remote_session_invalid", "no remote session token")
+        digest = _remote_session_digest(token)
         store = self._load_remote_sessions()
-        record = store["sessions"].get(token)
+        record = store["sessions"].get(digest)
         if not isinstance(record, dict):
             raise AccountsError("remote_session_invalid", "unknown remote session token")
         if record.get("revoked_at"):
             raise AccountsError("remote_session_revoked", "remote session was revoked")
-        try:
-            expires = datetime.fromisoformat(str(record.get("expires_at")))
-            if expires.tzinfo is None:
-                raise ValueError
-        except ValueError:
-            raise AccountsError("state_corrupt", "remote session expiry is invalid") from None
-        if expires <= self._now():
+        if _remote_session_time(record["expires_at"]) <= self._now():
             raise AccountsError("remote_session_expired", "remote session expired")
         account = self._load_accounts()["accounts"].get(str(record.get("sub")))
         if (
@@ -1772,14 +1840,18 @@ class Accounts:
         return {key: value for key, value in record.items() if key != "peer_generation"}
 
     def revoke_remote_session(self, token):
-        store = self._load_remote_sessions()
-        record = store["sessions"].get(str(token or ""))
-        if not isinstance(record, dict):
-            raise AccountsError("remote_session_invalid", "unknown remote session token")
-        if not record.get("revoked_at"):
-            record["revoked_at"] = _iso(self._now())
-            self._save_remote_sessions(store)
-            self._audit("remote-session-revoke", account=record.get("sub"))
+        digest = _remote_session_digest(str(token or ""))
+        with self._remote_sessions_lock():
+            store, migrated = self._read_remote_sessions()
+            record = store["sessions"].get(digest)
+            if not record:
+                raise AccountsError("remote_session_invalid", "unknown remote session token")
+            if not record["revoked_at"]:
+                record["revoked_at"] = _iso(self._now())
+                self._save_remote_sessions(store)
+                self._audit("remote-session-revoke", account=record["sub"])
+            elif migrated:
+                self._save_remote_sessions(store)
         return {"revoked": True}
 
     def revoke_elevated(self, token_id):

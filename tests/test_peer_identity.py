@@ -1,5 +1,6 @@
 """Remote credentials belong to one lifetime of an account on each root."""
 
+import hashlib
 import json
 import shlex
 import sys
@@ -88,7 +89,8 @@ def test_pre_binding_session_requires_fresh_sign_in(tmp_path):
     del users["accounts"]["worker"]["peer_generation"]
     accounts._save_accounts(users)
     sessions = accounts._load_remote_sessions()
-    del sessions["sessions"][token]["peer_generation"]
+    digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+    del sessions["sessions"][digest]["peer_generation"]
     accounts._save_remote_sessions(sessions)
     _invalid(accounts, token)
     fresh = accounts.login_remote("worker", password)["session_token"]
