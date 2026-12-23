@@ -17,7 +17,12 @@ def _entry(kind="resource", asset_id="seqkit", version="1.0.0", size=10):
 def test_entry_path_layout(tmp_path):
     store = AssetStore(tmp_path)
     assert store.entry_path(_entry()).name == "seqkit-1.0.0"
-    assert store.entry_path(_entry("interpreter")).parent.name == "interpreters"
+    for entry in (_entry("interpreter"), {**_entry(), "interpreter": {"python": "3.11"}}):
+        with pytest.raises(AssetError):
+            store.entry_path(entry)
+        with pytest.raises(AssetError):
+            store.register(entry)
+    assert not list(tmp_path.iterdir())
     assert store.entry_path(_entry("dependency-set")).parent.name == "dependencies"
 
 

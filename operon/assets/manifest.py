@@ -1,7 +1,4 @@
-"""Signed asset manifests: keyring, Ed25519 verification, entry selection.
-
-Normative document: ``docs/design/protocols/ASSET-MANIFEST-v1.md``.
-"""
+"""Signed artifact selections under docs/protocol/asset-library.md."""
 
 from __future__ import annotations
 
@@ -16,7 +13,7 @@ from .canonical import canonical_bytes
 from .errors import AssetError
 
 SCHEMA_ID = "asset-manifest/1"
-KINDS = {"interpreter", "dependency-set", "resource"}
+KINDS = {"dependency-set", "resource"}
 PLATFORMS = {"win-x64", "linux-x64", "darwin-arm64", "any"}
 UNPACK = {"zip", "tar.gz", "none"}
 MAX_VALIDITY = timedelta(days=30)
@@ -25,6 +22,29 @@ HEX = set("0123456789abcdef")
 
 def _fail(message: str, code: str = "asset_schema_invalid") -> AssetError:
     return AssetError(code, message)
+
+
+_RUNTIME_FIELDS = frozenset({
+    "interpreter", "interpreter_version", "required_interpreter", "environment_lock",
+    "environment_lock_sha256", "slot", "slots", "required_slot", "required_slots", "slot_version",
+})
+
+
+def check_artifact_fields(document: Mapping[str, Any]) -> None:
+    """Apply docs/protocol/asset-plan.md before normalizing input or acquiring bytes."""
+    if (_RUNTIME_FIELDS.intersection(document) or document.get("kind") == "interpreter"
+            or document.get("type") == "lock"):
+        raise _fail("Assets cannot select an interpreter, slot or environment lock")
+    for key in ("entries", "unresolved", "sources", "urls", "requires", "links"):
+        items = document.get(key)
+        if isinstance(items, (list, tuple)):
+            for item in items:
+                if isinstance(item, Mapping):
+                    check_artifact_fields(item)
+    for key in ("source", "manifest", "origin"):
+        item = document.get(key)
+        if isinstance(item, Mapping):
+            check_artifact_fields(item)
 
 
 def _require_hex(value: Any, field: str) -> str:
@@ -107,7 +127,8 @@ def _validate_entry(entry: Any) -> None:
     for field in ("id", "version", "kind", "platform", "sha256", "unpack"):
         if field not in entry:
             raise _fail(f"entry missing {field!r}")
-    if entry["kind"] not in KINDS:
+    check_artifact_fields(entry)
+    if not isinstance(entry["kind"], str) or entry["kind"] not in KINDS:
         raise _fail(f"unknown kind {entry['kind']!r}")
     if entry["platform"] not in PLATFORMS:
         raise _fail(f"unknown platform {entry['platform']!r}")
@@ -127,11 +148,6 @@ def _validate_entry(entry: Any) -> None:
         _require_hex(url.get("sha256"), "url.sha256")
         if not isinstance(url.get("size"), int):
             raise _fail("url.size must be an integer")
-    if entry["kind"] == "interpreter":
-        info = entry.get("interpreter")
-        if not isinstance(info, Mapping) or not info.get("python"):
-            raise _fail("interpreter entry needs interpreter.python")
-        _require_hex(entry.get("sha256"), "interpreter.sha256")
     _validate_links(entry)
 
 
@@ -157,6 +173,7 @@ def _validate_links(entry: Mapping[str, Any]) -> None:
 
 
 def _validate_document(document: Mapping[str, Any], now: datetime, floor_seq: int) -> None:
+    check_artifact_fields(document)
     if document.get("schema") != SCHEMA_ID:
         raise _fail(f"schema must be {SCHEMA_ID}")
     if not isinstance(document.get("seq"), int) or document["seq"] < 0:
@@ -244,14 +261,7 @@ class AssetManifest:
         return tuple(self.document["entries"])
 
     def find(self, asset_id: str, platform: str = "any") -> Mapping[str, Any]:
-        matches = [e for e in self.entries if e["id"] == asset_id]
-        if not matches:
-            raise _fail(f"asset {asset_id!r} is not in the manifest", "asset_entry_unknown")
-        for wanted in (platform, "any"):
-            for entry in matches:
-                if entry["platform"] == wanted:
-                    return entry
-        raise _fail(f"asset {asset_id!r} has no {platform} build", "unsupported_platform")
+        return select_entry(self.document, asset_id, platform)
 
 
 def load_manifest(
@@ -277,6 +287,9 @@ def select_entry(manifest: AssetManifest | Mapping[str, Any], asset_id: str, pla
     for wanted in (platform, "any"):
         for entry in matches:
             if entry.get("platform") == wanted:
+                check_artifact_fields(entry)
+                if not isinstance(entry.get("kind"), str) or entry.get("kind") not in KINDS:
+                    raise _fail("Unsupported asset kind or interpreter selection")
                 return entry
     raise _fail(f"asset {asset_id!r} has no {platform} build", "unsupported_platform")
 

@@ -1,15 +1,4 @@
-"""Deterministic asset plans: what a host must install before it runs work.
-
-A plan lists selectors (id, version, kind, platform, sha256, size, unpack).
-Plans derived from a lock or a capsule also record the signed manifest key id
-and sequence they were derived from; their addresses are re-read from the
-verified manifest at preparation time. An operator plan is authored next to
-the operator (``asset-plan.json``) and may carry download addresses as hints:
-bytes are still checked against the entry sha256, and when a signed manifest
-entry exists the two checksums must agree.
-
-Normative design: docs/OPERON_TECH_REPORT.md sections 2.9.5 and 27 (D50).
-"""
+"""Build and validate artifact selections under docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 
@@ -28,8 +17,9 @@ from typing import Any, Iterable, Mapping
 
 from .canonical import canonical_bytes
 from .errors import AssetError
-from .lock import SCHEMA_ID as LOCK_SCHEMA, validate_lock
 from .manifest import (
+    KINDS,
+    check_artifact_fields,
     AssetManifest,
     strict_loads,
     select_entry,
@@ -195,6 +185,7 @@ def _check_manifest_record(manifest: Any) -> None:
 
 
 def _selector(entry: Mapping[str, Any]) -> dict[str, Any]:
+    check_artifact_fields(entry)
     selected = {
         "id": entry["id"],
         "version": entry["version"],
@@ -314,30 +305,20 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
     return validate_plan(checked, require_complete=require_complete)
 
 
-def build_plan_from_lock(lock: Mapping[str, Any], manifest: AssetManifest | Mapping[str, Any],
-                         platform: str | None = None) -> dict[str, Any]:
-    validate_lock(lock)
-    if platform is None:
-        platforms = lock.get("platforms") or []
-        platform = platforms[0] if len(platforms) == 1 else "any"
-    ids = [lock["interpreter"]["id"]]
-    ids.extend(item["id"] for item in lock.get("dependencies", ()))
-    ids.extend(item["id"] for item in lock.get("resources", ()))
-    source = {"type": "lock", "lock_id": lock["lock_id"], "fingerprint": lock.get("fingerprint")}
-    document = _document(manifest, _entries(manifest, ids, platform), platform, source)
-    return finalize_plan(document)
-
-
 def build_plan_from_capsule(capsule_manifest: Mapping[str, Any],
                             manifest: AssetManifest | Mapping[str, Any],
                             platform: str | None = None) -> dict[str, Any]:
     if not isinstance(capsule_manifest, Mapping):
         raise _fail("capsule manifest must be an object")
+    check_artifact_fields(capsule_manifest)
     if platform is None:
         platform = _host_platform()
     ids: list[str] = []
-    ids.extend(capsule_manifest.get("required_dependencies") or ())
-    ids.extend(capsule_manifest.get("required_resources") or ())
+    for field in ("required_dependencies", "required_resources"):
+        names = capsule_manifest.get(field, [])
+        if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names):
+            raise _fail(f"{field} must be an array of asset names")
+        ids.extend(names)
     if not ids:
         raise _fail("capsule manifest declares no required dependencies or resources",
                     "asset_plan_empty")
@@ -345,7 +326,6 @@ def build_plan_from_capsule(capsule_manifest: Mapping[str, Any],
         "type": "capsule",
         "capsule_sha256": _digest(capsule_manifest),
         "plan_sha256": capsule_manifest.get("plan_sha256"),
-        "environment_lock_sha256": capsule_manifest.get("environment_lock_sha256"),
     }
     document = _document(manifest, _entries(manifest, ids, platform), platform, source)
     return finalize_plan(document)
@@ -358,8 +338,7 @@ def build_operator_plan(operator: str, entries: Iterable[Mapping[str, Any]],
     An operator may not know an asset's digest or size before the first
     download: ``sha256`` may be ``None`` and ``size`` may be ``0``.  Both are
     records of an unresolved asset; the download receipt fills them in and
-    verification reports the entry as ``unverified`` until it does.  Lock and
-    capsule plans still require complete selectors.
+    verification reports the entry as ``unverified`` until it does.  Capsule plans still require complete selectors.
     """
 
     if not isinstance(operator, str) or not operator:
@@ -1004,8 +983,9 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
     if not isinstance(created, str) or not created:
         raise _fail("plan has no created_at")
     source = plan.get("source")
-    if not isinstance(source, Mapping) or source.get("type") not in ("lock", "capsule", "operator", "library"):
-        raise _fail("plan source must be a lock, capsule, operator or library record")
+    if not isinstance(source, Mapping) or source.get("type") not in ("capsule", "operator", "library"):
+        raise _fail("plan source must be a capsule, operator or library record")
+    check_artifact_fields(plan)
     operator_plan = source["type"] == "operator"
     library_plan = source["type"] == "library"
     if operator_plan and (not isinstance(source.get("operator"), str) or not source["operator"]):
@@ -1048,7 +1028,7 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
             raise _fail("entry id must be a non-empty string")
         if not isinstance(entry["version"], str) or not entry["version"]:
             raise _fail("entry version must be a non-empty string")
-        if entry["kind"] not in ("interpreter", "dependency-set", "resource"):
+        if not isinstance(entry["kind"], str) or entry["kind"] not in KINDS:
             raise _fail("unknown entry kind")
         if entry["platform"] not in ("win-x64", "linux-x64", "darwin-arm64", "any"):
             raise _fail("unknown entry platform")
@@ -1709,7 +1689,7 @@ def _catalog_documents(root: Path) -> tuple[Path | None, Path | None]:
 
 
 def _selection_changes(expected: Mapping[str, Any], plan: Mapping[str, Any]) -> list[str]:
-    """Compare a lock or capsule selection with a plan, ignoring identity.
+    """Compare a capsule selection with a plan, ignoring identity.
 
     A plan id legitimately moves when a key rotates or a manifest advances, so
     only the selector fields are compared here; identity drift is reported by
@@ -1783,7 +1763,7 @@ def _prepare_assets(args) -> dict[str, Any]:
         applied = install_plan(plan, store, manifest=manifest, base_dir=Path.cwd())
     if getattr(args, "manifest", None) is None:
         if plan["source"]["type"] not in ("operator", "library"):
-            raise _fail("a lock or capsule plan needs --manifest", "asset_manifest_required")
+            raise _fail("a capsule plan needs --manifest", "asset_manifest_required")
         result = prepare_store_plan(plan, store)
         result["check"] = bool(getattr(args, "check", False))
         if applied is not None:
@@ -1792,11 +1772,7 @@ def _prepare_assets(args) -> dict[str, Any]:
     recorded = plan["manifest"]
     expected = None
     reason: str | None = None
-    if getattr(args, "lock", None) is not None:
-        lock = strict_loads(Path(args.lock).read_text(encoding="utf-8"))
-        expected = build_plan_from_lock(lock, manifest, plan["platform"])
-        reason = "lock resolves to another selection"
-    elif getattr(args, "from_capsule", None) is not None:
+    if getattr(args, "from_capsule", None) is not None:
         capsule = strict_loads(Path(args.from_capsule).read_text(encoding="utf-8"))
         expected = build_plan_from_capsule(capsule, manifest, plan["platform"])
         reason = "capsule resolves to another selection"
@@ -1882,12 +1858,8 @@ def execute_assets(args) -> int:
     plan_action = args.plan_action
     if plan_action == "build":
         manifest = sources()
-        if args.lock is not None:
-            plan = build_plan_from_lock(strict_loads(Path(args.lock).read_text(encoding="utf-8")),
-                                        manifest, args.platform)
-        else:
-            plan = build_plan_from_capsule(strict_loads(Path(args.from_capsule).read_text(encoding="utf-8")),
-                                           manifest, args.platform)
+        plan = build_plan_from_capsule(strict_loads(Path(args.from_capsule).read_text(encoding="utf-8")),
+                                       manifest, args.platform)
         receipt = {"plan": plan}
         if args.out is not None:
             target = Path(args.out)

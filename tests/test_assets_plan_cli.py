@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from operon.assets.canonical import canonical_bytes
 
 REPO = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc)
 KEY_ID = "key-2026-12"
 
 
@@ -26,7 +26,7 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _entry(kind, asset_id, version="1.0.0", requires=None, interpreter=None):
+def _entry(kind, asset_id, version="1.0.0", requires=None):
     entry = {
         "kind": kind,
         "id": asset_id,
@@ -36,12 +36,10 @@ def _entry(kind, asset_id, version="1.0.0", requires=None, interpreter=None):
         "sha256": _sha(f"{asset_id}:{version}"),
         "urls": [{"url": f"https://example.invalid/{asset_id}-{version}.zip",
                   "sha256": _sha(f"{asset_id}:{version}"), "size": 7}],
-        "unpack": "none" if kind == "interpreter" else "zip",
+        "unpack": "zip",
     }
     if requires:
         entry["requires"] = list(requires)
-    if interpreter:
-        entry["interpreter"] = interpreter
     return entry
 
 
@@ -67,22 +65,27 @@ def _write_manifest(path: Path, entries, seq=7, key=None, key_id=KEY_ID):
     return keyring
 
 
+@pytest.fixture(autouse=True)
+def _isolated_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPERON_ROOT", str(tmp_path / "root"))
+    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
+
+
 def _run(*args, cwd=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO)
     return subprocess.run(
-        [sys.executable, "-m", "operon", *args],
+        [sys.executable, "-B", "-c", "from operon.cli import main; main()", *args],
         cwd=cwd or REPO,
         env=env,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         timeout=180,
     )
 
 
 def test_cli_build_publish_list_show_prepare_remove(tmp_path):
     entries = [
-        _entry("interpreter", "py", interpreter={"python": "3.11", "abi_tag": "cp311"}),
         _entry("dependency-set", "numpy-wheel"),
         _entry("resource", "weights-a"),
     ]
@@ -95,7 +98,6 @@ def test_cli_build_publish_list_show_prepare_remove(tmp_path):
         "required_dependencies": ["numpy-wheel"],
         "required_resources": ["weights-a"],
         "plan_sha256": "a" * 64,
-        "environment_lock_sha256": "b" * 64,
     }), encoding="utf-8")
 
     plan_file = tmp_path / "plan.json"
@@ -247,25 +249,26 @@ def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_pa
     assert json.loads(ready.stdout)["status"] == "plan_ready"
 
 
-def test_cli_prepare_reports_stale_after_key_rotation_with_lock(tmp_path):
-    from operon.assets.lock import build_environment_lock
-    from operon.assets.manifest import load_keyring, load_manifest
+@pytest.mark.parametrize("action", ["build", "prepare"])
+def test_cli_rejects_environment_lock(tmp_path, action):
+    store = tmp_path / "store"
+    args = ["--manifest", "manifest", "--keyring", "keys", "--from-capsule", "capsule"]
+    result = _run("assets", "plan", action, *args, "--store", str(store), "--lock", "lock.json")
+    assert result.returncode == 2
+    assert "--lock" in result.stderr
+    assert not store.exists()
 
-    entries = [
-        _entry("interpreter", "py", interpreter={"python": "3.11", "abi_tag": "cp311"}),
-        _entry("resource", "weights-a"),
-    ]
+
+def test_cli_prepare_reports_stale_after_key_rotation_with_capsule(tmp_path):
+    entries = [_entry("resource", "weights-a")]
     manifest = tmp_path / "manifest.json"
     keyring = _write_manifest(manifest, entries)
-    loaded = load_manifest(manifest.read_text(encoding="utf-8"),
-                           load_keyring(keyring.read_text(encoding="utf-8")), now=NOW)
-    lock_file = tmp_path / "lock.json"
-    lock_file.write_text(json.dumps(
-        build_environment_lock(loaded, "py", resource_ids=["weights-a"])), encoding="utf-8")
+    capsule = tmp_path / "capsule.json"
+    capsule.write_text(json.dumps({"required_resources": ["weights-a"]}), encoding="utf-8")
 
     store = tmp_path / "store"
     built = _run("assets", "plan", "build", "--manifest", str(manifest),
-                 "--keyring", str(keyring), "--lock", str(lock_file),
+                 "--keyring", str(keyring), "--from-capsule", str(capsule),
                  "--publish", "--store", str(store))
     assert built.returncode == 0, built.stderr
     plan = json.loads(built.stdout)["plan"]
@@ -276,7 +279,7 @@ def test_cli_prepare_reports_stale_after_key_rotation_with_lock(tmp_path):
                               key_id="key-2027-01")
     prepared = _run("assets", "plan", "prepare", plan["plan_id"], "--store", str(store),
                     "--manifest", str(manifest), "--keyring", str(rotated),
-                    "--lock", str(lock_file), "--check")
+                    "--from-capsule", str(capsule), "--check")
     assert prepared.returncode == 3, prepared.stderr
     report = json.loads(prepared.stdout)
     assert report["status"] == "plan_stale"

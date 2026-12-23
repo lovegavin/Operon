@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .errors import AssetError
+from .manifest import check_artifact_fields
 
 CHUNK = 1024 * 1024
 MAX_REDIRECTS = 5
@@ -176,6 +177,7 @@ class Downloader:
         resume: bool = True,
         unverified: bool = False,
     ) -> Path:
+        check_artifact_fields(entry)
         target = Path(destination)
         target.parent.mkdir(parents=True, exist_ok=True)
         part = target.with_name(target.name + ".part")

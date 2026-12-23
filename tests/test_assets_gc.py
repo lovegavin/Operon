@@ -175,5 +175,6 @@ def test_gc_skips_missing_or_malformed_paths(tmp_path):
     assert "resource:m0:1.0.0:any" in store.load_index()["entries"]
 
 
-def test_default_root_is_sibling_of_app_root():
-    assert AssetStore.default_root("/opt/Operon Studio/Operon") == Path("/opt/Operon Studio/Operon-assets")
+def test_default_root_is_sibling_of_app_root(tmp_path):
+    parent = tmp_path.resolve() / "Operon Studio"
+    assert AssetStore.default_root(parent / "Operon") == parent / "Operon-assets"

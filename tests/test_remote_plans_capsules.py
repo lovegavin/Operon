@@ -10,6 +10,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -35,10 +37,14 @@ class _FakeBindings:
 
 
 @pytest.fixture()
-def remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RemoteService:
+def remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RemoteService]:
     monkeypatch.setattr(capsule_service, "_binding_module", lambda: _FakeBindings)
     monkeypatch.setattr(plan_service, "library_check_for", lambda application: _library_check)
-    return RemoteService(tmp_path / "server", input_roots=[tmp_path])
+    service = RemoteService(tmp_path / "server", input_roots=[tmp_path])
+    try:
+        yield service
+    finally:
+        service.close()
 
 
 def _digest(plan) -> str:
@@ -55,7 +61,7 @@ def _plan(*, sha256, size=0, sources=None, entry_id="payload", requires=None):
         entry["sources"] = sources
     document = {
         "schema": "asset-plan/1",
-        "source": {"type": "lock"},
+        "source": {"type": "capsule", "capsule_sha256": DIGEST},
         "platform": "linux-x64",
         "manifest": {"key_id": "test-key", "seq": 1},
         "entries": [entry],
@@ -86,7 +92,7 @@ def _build_capsule(tmp_path: Path):
         json.dumps({"nodes": [{"id": "load", "operator": "acf.read"}]}), encoding="utf-8")
     (source / "operators" / "acf" / "operator.json").write_text(
         json.dumps({"id": "acf.read"}), encoding="utf-8")
-    (source / "operators" / "acf" / "main.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (source / "operators" / "acf" / "main.py").write_bytes(b"VALUE = 1\n")
     (source / "params" / "load" / "parameters.json").write_text("{}", encoding="utf-8")
     (source / "inputs" / "load" / "sample.json").write_text('{"value": 1}\n', encoding="utf-8")
     (source / "environment.lock.json").write_text("{}", encoding="utf-8")
@@ -101,6 +107,12 @@ def test_upload_plan_rejects_invalid_plan(remote: RemoteService) -> None:
     error = _error(lambda: _call(remote, "upload_plan", plan={"schema": "asset-plan/1"}))
     assert error.code == "plan_invalid"
     assert error.status == 400
+
+    for extra in ({"source": {"type": "lock"}}, {"interpreter": "3.11"}, {"slot": "py"}):
+        plan = {**_plan(sha256=DIGEST), **extra}
+        error = _error(lambda: _call(remote, "upload_plan", plan=plan))
+        assert error.code == "plan_invalid"
+        assert not (remote.plans.plans_root / (plan["plan_id"] + ".json")).exists()
 
     error = _error(lambda: _call(remote, "upload_plan", plan="not-a-plan"))
     assert error.code == "plan_invalid"
@@ -120,7 +132,8 @@ def test_upload_check_fetch_check_roundtrip(remote: RemoteService, tmp_path: Pat
     assert uploaded["plan_id"] == plan["plan_id"]
     stored = Path(uploaded["path"])
     assert stored == workspace / ".operon" / "remote-plans" / f"{plan['plan_id']}.json"
-    assert (stored.stat().st_mode & 0o777) == 0o600
+    if os.name == "posix":
+        assert (stored.stat().st_mode & 0o777) == 0o600
 
     first = _call(remote, "check_assets", plan_id=uploaded["plan_id"])
     assert first["verified"] is False

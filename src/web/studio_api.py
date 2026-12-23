@@ -33,6 +33,7 @@ from operon.assets.plan import (
     resolve_plan,
     validate_plan,
 )
+from operon.assets.manifest import check_artifact_fields
 from operon.assets.store import AssetStore
 from operon.authorization import is_admin
 from operon.capsule.cli import history as capsule_history
@@ -110,6 +111,13 @@ def _write_json(path: Path, value: dict) -> None:
     os.replace(temporary, path)
 
 
+def _check_plan_payload(document: dict) -> None:
+    try:
+        check_artifact_fields(document)
+    except AssetError as error:
+        raise HTTPException(422, error.message) from error
+
+
 def _normalize_entry(raw: object) -> dict:
     if not isinstance(raw, dict):
         raise HTTPException(422, "资源条目必须是对象。")
@@ -120,8 +128,8 @@ def _normalize_entry(raw: object) -> dict:
     for key in ("id", "version", "kind", "platform", "unpack"):
         if not isinstance(entry.get(key), str) or not entry[key]:
             raise HTTPException(422, f"资源条目缺少 {key}。")
-    if entry["kind"] not in ("interpreter", "dependency-set", "resource"):
-        raise HTTPException(422, "资源条目 kind 只能是 interpreter/dependency-set/resource。")
+    if entry["kind"] not in ("dependency-set", "resource"):
+        raise HTTPException(422, "资源条目 kind 只能是 dependency-set 或 resource。")
     if entry["platform"] not in ("win-x64", "linux-x64", "darwin-arm64", "any"):
         raise HTTPException(422, "资源条目 platform 未知。")
     if entry["unpack"] not in ("zip", "tar.gz", "none"):
@@ -162,7 +170,7 @@ def _union_entry(raw: object, default_platform: str) -> dict:
     """Map one library-union entry onto the editable studio entry shape.
 
     Union entries carry transport ``sources`` (local/http/https/rsync/scp/git)
-    where studio drafts use ``urls``, and they omit fields only lock/capsule
+    where studio drafts use ``urls``, and they omit fields only capsule
     plans pin, so the required studio fields are defaulted. Source items are
     copied verbatim: every mirror keeps the exact fields the union shipped with
     and plan validation re-checks them, so nothing meaningful is dropped.
@@ -205,6 +213,7 @@ def _union_entries(document: dict) -> list[dict]:
 def _import_plan(document: dict) -> dict:
     """Return an importable view of a plan document without mutating it."""
 
+    check_artifact_fields(document)
     if _is_union_plan(document):
         return {**document, "entries": _union_entries(document)}
     return validate_plan(document)
@@ -333,6 +342,7 @@ def mount_studio(app, service):
     @app.post("/api/studio/plans")
     async def studio_plan_create(request: Request, payload: dict):
         actor = await asyncio.to_thread(_actor, request)
+        _check_plan_payload(payload)
         title = str(payload.get("title") or "").strip() or "未命名资产计划"
         entries = [_normalize_entry(item) for item in (payload.get("entries") or [])]
         plan = _build_plan(title, entries)
@@ -420,6 +430,7 @@ def mount_studio(app, service):
         actor = await asyncio.to_thread(_actor, request)
         path = _draft_path(service, draft_id)
         draft = _read_draft(path)
+        _check_plan_payload(payload)
         title = str(payload.get("title") or draft.get("title") or "").strip()
         if not title:
             raise HTTPException(422, "资产计划需要名称。")

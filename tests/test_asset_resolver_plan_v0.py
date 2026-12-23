@@ -63,6 +63,25 @@ def _resolved_plan(root):
     return plan, workspace / "second.csv"
 
 
+@pytest.mark.parametrize("key", ["interpreter", "required_slots", "environment_lock_sha256"])
+def test_resolved_plan_rejects_runtime_selection_before_edit_save_or_install(tmp_path, key):
+    from operon.assets.install import install_plan
+
+    plan, _ = _resolved_plan(tmp_path)
+    data = tmp_path / "data"
+    path = data / "plans" / (plan["plan_id"] + ".json")
+    before = path.read_bytes()
+    for document in ({**plan, key: "3.11"}, {**plan, "entries": [{**plan["entries"][0], key: "3.11"}]}):
+        with pytest.raises(AssetError):
+            resolver.finalize_plan_edit(document, plan, data_root=data, actor="alice")
+        with pytest.raises(AssetError):
+            resolver.save_plan(data, document)
+        with pytest.raises(AssetError):
+            install_plan(document, data / "assets")
+        assert path.read_bytes() == before
+        assert not (data / "assets").exists()
+
+
 def _edit(plan, second):
     edited = copy.deepcopy(plan)
     # The saved-plan editor posts ``sources``; the resolver finalizer must

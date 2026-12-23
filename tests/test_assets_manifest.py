@@ -80,7 +80,7 @@ def test_verifies_and_selects_platform_entry():
         _signed(
             _document(
                 [
-                    _entry("interpreter", "cpython-3.11", "win-x64", interpreter={"python": "3.11", "abi_tag": "cp311"}),
+                    _entry("dependency-set", "analysis-win", "win-x64"),
                     _entry("resource", "seqkit", "any"),
                 ]
             ),
@@ -92,7 +92,7 @@ def test_verifies_and_selects_platform_entry():
     )
     assert manifest["seq"] == 7
     assert select_entry(manifest, "seqkit", "linux-x64")["platform"] == "any"
-    assert select_entry(manifest, "cpython-3.11", "win-x64")["kind"] == "interpreter"
+    assert select_entry(manifest, "analysis-win", "win-x64")["kind"] == "dependency-set"
 
 
 def test_tampered_manifest_is_rejected():

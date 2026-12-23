@@ -1,4 +1,4 @@
-"""Environment lock derivation and validation (design §10, M1)."""
+"""The fixed interpreter is outside docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 
@@ -10,8 +10,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from operon.assets.canonical import canonical_bytes
 from operon.assets.errors import AssetError
-from operon.assets.interpreter import assert_no_uv, choose_interpreter
-from operon.assets.lock import build_environment_lock, validate_lock
+from operon.assets.download import Downloader
+from operon.assets.install import install_plan
+from operon.assets.materialize import materialize
+from operon.assets.plan import build_operator_plan, build_plan_from_capsule, finalize_plan, validate_plan
+from operon.assets.store import AssetStore
 from operon.assets.manifest import Keyring, verify_manifest
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
@@ -24,7 +27,7 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _entry(kind, asset_id, requires=None, interpreter=None):
+def _entry(kind, asset_id, requires=None):
     entry = {
         "kind": kind,
         "id": asset_id,
@@ -37,8 +40,6 @@ def _entry(kind, asset_id, requires=None, interpreter=None):
     }
     if requires:
         entry["requires"] = requires
-    if interpreter:
-        entry["interpreter"] = interpreter
     return entry
 
 
@@ -59,63 +60,70 @@ def _manifest(entries):
     return verify_manifest({**document, "signature": signature}, keyring=keyring, now=NOW)
 
 
-def test_lock_records_interpreter_and_transitive_dependencies():
-    manifest = _manifest(
-        [
-            _entry("interpreter", "cpython-3.11", interpreter={"python": "3.11", "abi_tag": "cp311", "standalone": True}),
-            _entry("dependency-set", "aligner", requires=["models"]),
-            _entry("resource", "models"),
-            _entry("resource", "weights"),
-        ]
-    )
-    lock = build_environment_lock(
-        manifest,
-        "cpython-3.11",
-        dependency_ids=["aligner"],
-        resource_ids=["weights"],
-        platforms=["win-x64"],
-    )
-    assert lock["schema"] == "environment-lock/1"
-    assert lock["interpreter"]["id"] == "cpython-3.11"
-    assert lock["interpreter"]["sha256"] == _sha("cpython-3.11")
-    assert [item["id"] for item in lock["resources"]] == ["models", "weights"]
-    assert lock["platforms"] == ["win-x64"]
-    assert lock["fingerprint"].startswith("sha256:")
-    validate_lock(lock)
-
-
-def test_python_tag_only_lock_is_rejected():
+def test_capsule_selects_only_declared_artifacts_and_their_dependencies():
+    manifest = _manifest([
+        _entry("dependency-set", "aligner", requires=["models"]),
+        _entry("resource", "models"),
+        _entry("resource", "weights"),
+        _entry("resource", "unused"),
+    ])
+    plan = build_plan_from_capsule({
+        "required_dependencies": ["aligner"], "required_resources": ["weights", "models"],
+    }, manifest, "win-x64")
+    assert [(item["id"], item["sha256"]) for item in plan["entries"]] == [
+        (name, _sha(name)) for name in ("aligner", "models", "weights")
+    ]
+    assert plan["platform"] == "win-x64"
+    assert "interpreter" not in plan
+    plan["entries"][0]["sha256"] = _sha("tampered")
     with pytest.raises(AssetError) as error:
-        validate_lock({"schema": "environment-lock/1", "interpreter": {"python": "3.11"}, "dependencies": [], "resources": []})
-    assert error.value.code == "environment_incomplete"
+        validate_plan(plan)
+    assert error.value.code == "asset_plan_id_mismatch"
 
 
 def test_missing_dependency_is_reported():
-    manifest = _manifest([_entry("interpreter", "cpython-3.11", interpreter={"python": "3.11"})])
+    manifest = _manifest([_entry("dependency-set", "tools", requires=["nope"])])
     with pytest.raises(AssetError) as error:
-        build_environment_lock(manifest, "cpython-3.11", dependency_ids=["nope"])
+        build_plan_from_capsule({"required_dependencies": ["tools"]}, manifest, "any")
     assert error.value.code == "asset_entry_unknown"
 
 
-def test_fingerprint_detects_edits():
-    manifest = _manifest([_entry("interpreter", "cpython-3.11", interpreter={"python": "3.11"})])
-    lock = build_environment_lock(manifest, "cpython-3.11")
-    lock["interpreter"]["sha256"] = _sha("tampered")
+@pytest.mark.parametrize("field", [
+    "interpreter", "interpreter_version", "environment_lock", "environment_lock_sha256",
+    "slot", "required_slots", "slot_version",
+])
+def test_runtime_selectors_rejected_before_projection_or_persistence(field, tmp_path):
+    item = _entry("resource", "weights")
+    manifest = _manifest([item])
+    capsule = {"required_resources": ["weights"]}
+    plan = build_plan_from_capsule(capsule, manifest, "any")
+    extra = {field: {"python": "3.11"}}
     with pytest.raises(AssetError):
-        validate_lock(lock)
+        build_plan_from_capsule({**capsule, **extra}, manifest, "any")
+    with pytest.raises(AssetError):
+        _manifest([{**item, **extra}])
+    with pytest.raises(AssetError):
+        build_operator_plan("demo", [{**item, **extra}])
+    for bad in ({**plan, **extra}, {**plan, "source": {**plan["source"], **extra}},
+                {**plan, "source": {"type": "lock", "lock_id": "old"}}):
+        with pytest.raises(AssetError):
+            finalize_plan(bad)
+        with pytest.raises(AssetError):
+            install_plan(bad, tmp_path)
+    assert not list(tmp_path.iterdir())
 
 
-def test_interpreter_selection_and_uv_guard():
-    manifest = _manifest(
-        [
-            _entry("interpreter", "cpython-3.11-win", interpreter={"python": "3.11"}),
-        ]
-    )
-    manifest = {**manifest, "entries": [{**manifest["entries"][0], "platform": "win-x64"}]}
-    assert choose_interpreter(manifest, "win-x64")["id"] == "cpython-3.11-win"
+@pytest.mark.parametrize("extra", [
+    {"kind": "interpreter"}, {"interpreter": {"command": ["uv"]}}, {"slot": "3.11"},
+])
+def test_reject_before_download_materialization_or_index_write(extra, tmp_path):
+    item = {**_entry("resource", "runtime"), **extra}
+    with pytest.raises(AssetError):
+        _manifest([item])
+    with pytest.raises(AssetError):
+        Downloader(opener=lambda *a, **kw: pytest.fail("network access")).download(
+            item, tmp_path / "cache" / "file", url="https://example.invalid/artifact")
     with pytest.raises(AssetError) as error:
-        choose_interpreter(manifest, "linux-x64")
-    assert error.value.code == "unsupported_platform"
-    with pytest.raises(AssetError) as error:
-        assert_no_uv(["uv", "pip", "install", "x"])
-    assert error.value.code == "asset_uv_forbidden"
+        materialize(item, tmp_path / "file", AssetStore(tmp_path / "assets"))
+    assert error.value.code == "asset_schema_invalid"
+    assert not list(tmp_path.iterdir())

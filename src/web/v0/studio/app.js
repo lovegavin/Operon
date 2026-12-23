@@ -6686,7 +6686,7 @@ async function verifyFetchedAssets() {
 
 // -- build80: assets page — full dependency list, editable resources, target-aware file manager --
 const ASSET_SOURCE_LABELS = { https: "HTTPS 下载", http: "HTTP 下载", rsync: "rsync 下载", scp: "SCP 下载", git: "Git 仓库", local: "本地路径" };
-const ASSET_KIND_LABELS = { resource: "资源", file: "文件", directory: "文件夹", interpreter: "解释器", "dependency-set": "依赖集" };
+const ASSET_KIND_LABELS = { resource: "资源", file: "文件", directory: "文件夹", "dependency-set": "依赖集" };
 const ASSET_LOCAL_MODE_LABELS = { link: "链接（直接使用目标根已有文件）", hardlink: "硬链接", copy: "复制到工作区" };
 
 function assetEsc(value) { return esc(value == null ? "" : String(value)); }

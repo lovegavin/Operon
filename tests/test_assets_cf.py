@@ -1,11 +1,4 @@
-"""CF-1..CF-22 guard fixtures driven through the real asset/capsule modules.
-
-Each test loads ``fixtures/protocols/CF-*/fixture.json`` and exercises the
-guard named by the fixture.  The fixtures are the contract: protocol tests
-assert a stable ``AssetError.code`` and OS tests assert an ``errno``.  The
-fixture ``expected`` field uses the design §17 form ``protocol:<code>`` or
-``os:<errno>``; shared ``cases`` add per-scenario coverage (CF-18, CF-22).
-"""
+"""Asset integrity and acquisition checks under docs/protocol/asset-library.md."""
 
 from __future__ import annotations
 
@@ -27,7 +20,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from operon.assets import download as asset_download
 from operon.assets.errors import AssetError
-from operon.assets.interpreter import assert_no_uv, choose_interpreter
 from operon.assets.manifest import (
     load_keyring,
     load_manifest,
@@ -300,32 +292,6 @@ def test_cf21_tampered_signed_manifest_is_rejected(tmp_path):
     assert sorted(path.relative_to(staged) for path in staged.rglob("*")) == before
 
 
-def _uv_manifest():
-    entry = _entry(
-        id="uv",
-        kind="interpreter",
-        version="0.5.0",
-        sha256="c" * 64,
-        size=1,
-        unpack="none",
-        interpreter={"python": "3.11", "id": "uv", "command": ["uv", "venv"]},
-    )
-    return _signed(entry=entry)
-
-
-def _interpreter_manifest(command, *, asset_id="cpython-3.11"):
-    entry = _entry(
-        id=asset_id,
-        kind="interpreter",
-        version="3.11.9",
-        sha256="d" * 64,
-        size=1,
-        unpack="none",
-        interpreter={"python": "3.11", "id": asset_id, "command": list(command)},
-    )
-    return _signed(entry=entry)
-
-
 def test_cf22_fixture_lists_uv_and_network_install_cases():
     cases = {case["id"]: case for case in _spec("CF-22")["cases"]}
     assert set(cases) == {"uv_binary", "network_install"}
@@ -333,47 +299,28 @@ def test_cf22_fixture_lists_uv_and_network_install_cases():
     assert cases["network_install"]["expected"].startswith("protocol:")
 
 
-def test_cf22_uv_interpreter_entry_is_rejected_without_spawning(tmp_path, monkeypatch):
-    fixture = _spec("CF-22")
-    signed, keyring = _uv_manifest()
-    manifest = load_manifest(json.dumps(signed), load_keyring(keyring))
-
+@pytest.mark.parametrize("kind", ["interpreter", "resource", "dependency-set"])
+@pytest.mark.parametrize("command", [
+    ["bin/python3.11"], ["uv", "venv"], ["/home/demo/.venv/bin/python"],
+    ["venv/bin/python"], ["python", "-m", "pip", "install", "requests"],
+    ["python", "-m", "uv", "pip", "install", "requests"],
+])
+def test_cf22_signed_assets_cannot_select_interpreters(kind, command, monkeypatch):
+    signed, keyring = _signed(entry=_entry(
+        kind=kind, interpreter={"python": "3.11", "command": command},
+    ))
     spawned = []
 
     def forbidden(*args, **kwargs):
         spawned.append(args)
-        raise AssertionError("CF-22: a subprocess was spawned for uv")
+        raise AssertionError("interpreter selection spawned a subprocess")
 
     for name in ("run", "Popen", "call", "check_call", "check_output"):
         monkeypatch.setattr(subprocess, name, forbidden)
-
     with pytest.raises(AssetError) as info:
-        choose_interpreter(manifest, "linux-x64")
-    assert info.value.code == _code(_case(fixture, "uv_binary")["expected"])
+        load_manifest(json.dumps(signed), load_keyring(keyring))
+    assert info.value.code == "asset_schema_invalid"
     assert spawned == []
-
-
-def test_cf22_choose_interpreter_never_returns_uv_or_venv_paths():
-    fixture = _spec("CF-22")
-    case = _case(fixture, "uv_binary")
-
-    signed, keyring = _interpreter_manifest(["bin/python3.11"])
-    manifest = load_manifest(json.dumps(signed), load_keyring(keyring))
-    entry = choose_interpreter(manifest, "linux-x64")
-    parts = [str(entry["id"]), *map(str, entry["interpreter"]["command"])]
-    assert all(os.path.basename(part).lower() not in {"uv", "uv.exe"} for part in parts)
-    assert all(
-        segment.lower() not in {".venv", "venv"}
-        for part in parts
-        for segment in part.replace("\\", "/").split("/")
-    )
-
-    for command in (["uv", "venv"], ["/home/demo/.venv/bin/python"], ["venv/bin/python"]):
-        signed, keyring = _interpreter_manifest(command)
-        manifest = load_manifest(json.dumps(signed), load_keyring(keyring))
-        with pytest.raises(AssetError) as info:
-            choose_interpreter(manifest, "linux-x64")
-        assert info.value.code == _code(case["expected"])
 
 
 def test_cf22_materialize_requires_a_local_artifact(tmp_path, monkeypatch):
@@ -431,20 +378,16 @@ def test_cf22_download_path_rejects_network_install_urls(tmp_path):
     assert not (tmp_path / "out.part").exists()
 
 
-def test_cf22_undeclared_exec_bit_is_untrusted(tmp_path):
-    """CF-22 also forbids executable runtime helpers that are not signed.
-
-    ``AssetStore.untrusted_content`` must inspect mode bits, not only known
-    import-hook names; this is the exec-bit half of the uv guard.
-    """
+def test_cf22_undeclared_executable_is_untrusted(tmp_path):
     tree = tmp_path / "tree"
     (tree / "bin").mkdir(parents=True)
-    uv = tree / "bin" / "uv"
+    uv = tree / "bin" / ("uv.EXE" if os.name == "nt" else "uv")
     uv.write_bytes(b"#!/bin/sh\nexit 0\n")
     uv.chmod(0o755)
     with pytest.raises(AssetError) as info:
         AssetStore.ensure_clean(tree)
     assert info.value.code == "asset_untrusted_content"
+    AssetStore.ensure_clean(tree, exec_bits=[uv.relative_to(tree).as_posix()])
 
 
 def test_cf22_unpacked_filename_cannot_escape_the_stage(tmp_path):
@@ -456,10 +399,3 @@ def test_cf22_unpacked_filename_cannot_escape_the_stage(tmp_path):
         materialize(_entry(unpack="none", filename="../escape"), archive, store)
     assert not (store.root / "escape").exists()
     assert not store.entry_path(_entry(unpack="none", filename="../escape")).exists()
-
-
-def test_assert_no_uv_control_rejects_the_developer_tool():
-    with pytest.raises(AssetError) as info:
-        assert_no_uv(["python", "-m", "uv", "pip", "install", "requests"])
-    assert info.value.code == "asset_uv_forbidden"
-    assert_no_uv(["python", "-m", "pip", "install", "requests"])

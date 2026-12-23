@@ -15,20 +15,19 @@ from operon.assets.manifest import (
     verify_manifest,
 )
 
-NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc)
 
 
 def _entry() -> dict:
     return {
-        "kind": "interpreter",
-        "id": "cpython-win-x64",
+        "kind": "dependency-set",
+        "id": "analysis-win-x64",
         "version": "3.11.9",
         "platform": "win-x64",
         "size": 1024,
         "sha256": "a" * 64,
-        "urls": [{"url": "https://example.invalid/py.zip", "sha256": "b" * 64, "size": 1024}],
+        "urls": [{"url": "https://example.invalid/analysis.zip", "sha256": "b" * 64, "size": 1024}],
         "unpack": "zip",
-        "interpreter": {"python": "3.11", "abi_tag": "cp311"},
     }
 
 
@@ -51,7 +50,7 @@ def test_signed_manifest_verifies_against_published_keyring():
     keyring = keyring_document({"key-a": public})
     assert keyring["schema"] == "keyring/1" and keyring["revoked"] == []
     manifest = verify_manifest(signed, keyring=Keyring(keys={"key-a": public}, revoked=frozenset()))
-    assert manifest["entries"][0]["id"] == "cpython-win-x64"
+    assert manifest["entries"][0]["id"] == "analysis-win-x64"
 
 
 def test_rotation_retires_the_old_key():

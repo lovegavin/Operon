@@ -1,21 +1,4 @@
-"""Resolve ``asset-requirements/1`` into an ``asset-plan/1`` document.
-
-Implements the resolution rules of OPERON-MODEL-1.0.0 §5.3:
-
-* a selector with ``sha256`` first uses the content-addressed store
-  (``<data>/assets/blobs/<sha256>``), then falls back to the actor workspace;
-* a selector without ``sha256`` resolves ``path_hint`` under
-  ``<data>/workspaces/<actor>`` only;
-* every resolved path must stay inside the actor workspace (symlink escapes are
-  denied), and asset files are referenced in place, never copied;
-* an unmatched *required* requirement becomes ``unresolved`` and makes the
-  command exit with the target-unavailable class instead of a generic failure.
-
-A newly resolved plan id is content addressed: the same requirements, entries
-and unresolved set always produce the same ``asp1_<32hex>`` id, independent of
-time and actor. Once saved, a plan keeps that id across edits; the verified
-content digest is stored separately in ``content_sha256``.
-"""
+"""Resolve local asset references under docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 
@@ -30,6 +13,7 @@ from typing import Any, Mapping
 from . import requirements as requirement_lib
 from .canonical import canonical_bytes
 from .errors import AssetError
+from .manifest import check_artifact_fields
 
 SCHEMA_ID = "asset-plan/1"
 PLAN_ID_PATTERN = re.compile(r"^asp1_[0-9a-f]{32}$")
@@ -273,6 +257,7 @@ def validate(plan: Any) -> dict[str, Any]:
 
     if not isinstance(plan, Mapping) or plan.get("schema") != SCHEMA_ID:
         raise AssetError("asset_plan_invalid", "schema must be asset-plan/1")
+    check_artifact_fields(plan)
     identifier = plan.get("plan_id")
     if not isinstance(identifier, str) or not PLAN_ID_PATTERN.match(identifier):
         raise AssetError("asset_plan_invalid", "plan_id must look like asp1_<32hex>")
@@ -314,6 +299,7 @@ def validate_resolved(plan: Any) -> dict[str, Any]:
 
     if not isinstance(plan, Mapping) or plan.get("schema") != SCHEMA_ID:
         raise AssetError("asset_plan_invalid", "schema must be asset-plan/1")
+    check_artifact_fields(plan)
     identifier = plan.get("plan_id")
     if not isinstance(identifier, str) or not PLAN_ID_PATTERN.match(identifier):
         raise AssetError("asset_plan_invalid", "plan_id must look like asp1_<32hex>")
@@ -484,6 +470,7 @@ def finalize_plan(
         raise AssetError("asset_plan_invalid", "asset plan must be an object")
     if document.get("schema") != SCHEMA_ID:
         raise AssetError("asset_plan_invalid", "schema must be asset-plan/1")
+    check_artifact_fields(document)
     if data_root is None:
         raise AssetError("asset_plan_invalid", "editing a capsule asset plan requires a data root")
     created_by = document.get("created_by")
@@ -566,7 +553,7 @@ def finalize_plan_edit(
 
 
 def save_plan(data: str | Path, plan: Mapping[str, Any]) -> Path:
-    plan = validate(plan)
+    plan = validate_resolved(plan)
     directory = Path(data) / PLANS_DIR
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (plan["plan_id"] + ".json")

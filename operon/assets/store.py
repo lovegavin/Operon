@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .errors import AssetError
-from .manifest import strict_loads
+from .manifest import check_artifact_fields, strict_loads
 
 INDEX_SCHEMA = "asset-index/1"
-_SUBDIRS = {"interpreter": "interpreters", "dependency-set": "dependencies", "resource": "resources"}
+_SUBDIRS = {"dependency-set": "dependencies", "resource": "resources"}
 _UNTRUSTED_NAMES = {"sitecustomize.py", "usercustomize.py"}
+_WINDOWS_EXECUTABLES = {".exe", ".com", ".cmd", ".bat", ".ps1", ".vbs", ".msi"}
 
 
 def _fail(message: str, code: str) -> AssetError:
@@ -41,7 +42,8 @@ class AssetStore:
     # -- layout ---------------------------------------------------------
     def entry_path(self, entry: Mapping[str, Any]) -> Path:
         kind = entry.get("kind")
-        if kind not in _SUBDIRS:
+        check_artifact_fields(entry)
+        if not isinstance(kind, str) or kind not in _SUBDIRS:
             raise _fail(f"unknown asset kind {kind!r}", "asset_schema_invalid")
         return self.root / _SUBDIRS[kind] / f"{entry['id']}-{entry['version']}"
 
@@ -216,10 +218,11 @@ class AssetStore:
             if not item.is_file():
                 continue
             rel = item.relative_to(base).as_posix()
-            if item.name in _UNTRUSTED_NAMES or item.suffix == ".pth":
-                if rel not in allowed:
-                    findings.append(rel)
-            elif os.name != "nt" and item.stat().st_mode & 0o111 and rel not in allowed:
+            if rel in allowed:
+                continue
+            executable = (item.suffix.lower() in _WINDOWS_EXECUTABLES if os.name == "nt"
+                          else bool(item.stat().st_mode & 0o111))
+            if executable or item.name.lower() in _UNTRUSTED_NAMES or item.suffix.lower() == ".pth":
                 findings.append(rel)
         return findings
 
@@ -228,6 +231,6 @@ class AssetStore:
         findings = cls.untrusted_content(root, exec_bits)
         if findings:
             raise _fail(
-                "untracked import hook files: " + ", ".join(sorted(findings)),
+                "undeclared executable or import hook files: " + ", ".join(sorted(findings)),
                 "asset_untrusted_content",
             )

@@ -1,4 +1,4 @@
-"""Deterministic asset plans (design section 2.9.5 / D50)."""
+"""Asset selections under docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from operon.assets.canonical import canonical_bytes
 from operon.assets.errors import AssetError
-from operon.assets.lock import build_environment_lock
 from operon.assets.manifest import Keyring, verify_manifest
 from operon.assets.plan import (
     STATUS_MISMATCH,
@@ -21,7 +20,6 @@ from operon.assets.plan import (
     STATUS_READY,
     STATUS_STALE,
     build_plan_from_capsule,
-    build_plan_from_lock,
     check_legacy_catalog,
     list_plans,
     load_plan,
@@ -40,7 +38,7 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _entry(kind, asset_id, platform="any", requires=None, version="1.0.0", interpreter=None):
+def _entry(kind, asset_id, platform="any", requires=None, version="1.0.0"):
     entry = {
         "kind": kind,
         "id": asset_id,
@@ -55,12 +53,10 @@ def _entry(kind, asset_id, platform="any", requires=None, version="1.0.0", inter
                 "size": len(asset_id) + 1,
             }
         ],
-        "unpack": "none" if kind == "interpreter" else "zip",
+        "unpack": "zip",
     }
     if requires:
         entry["requires"] = list(requires)
-    if interpreter:
-        entry["interpreter"] = interpreter
     return entry
 
 
@@ -83,27 +79,27 @@ def _manifest(entries, seq=7, key=None, key_id=KEY_ID):
 
 def _entries():
     return [
-        _entry("interpreter", "py", interpreter={"python": "3.11", "abi_tag": "cp311"}),
         _entry("dependency-set", "numpy-wheel"),
         _entry("dependency-set", "analysis-pack", requires=["numpy-wheel"]),
         _entry("resource", "weights-a"),
     ]
 
 
-def _lock(manifest):
-    return build_environment_lock(
-        manifest, "py", dependency_ids=["analysis-pack"], resource_ids=["weights-a"]
+def _plan(manifest):
+    return build_plan_from_capsule(
+        {"required_dependencies": ["analysis-pack"], "required_resources": ["weights-a"]},
+        manifest, platform="any",
     )
 
 
-def test_build_from_lock_records_selectors_only():
+def test_build_from_capsule_records_selectors_only():
     manifest, _ = _manifest(_entries())
-    plan = build_plan_from_lock(_lock(manifest), manifest)
+    plan = _plan(manifest)
 
     assert plan["schema"] == "asset-plan/1"
-    assert plan["source"]["type"] == "lock"
+    assert plan["source"]["type"] == "capsule"
     assert plan["manifest"] == {"key_id": KEY_ID, "seq": 7}
-    assert [entry["id"] for entry in plan["entries"]] == ["analysis-pack", "numpy-wheel", "py", "weights-a"]
+    assert [entry["id"] for entry in plan["entries"]] == ["analysis-pack", "numpy-wheel", "weights-a"]
     for entry in plan["entries"]:
         assert set(entry) == {"id", "version", "kind", "platform", "sha256", "size", "unpack"}
     assert plan["bytes_total"] == sum(entry["size"] for entry in plan["entries"])
@@ -111,15 +107,14 @@ def test_build_from_lock_records_selectors_only():
 
 def test_plan_identity_ignores_created_at():
     manifest, _ = _manifest(_entries())
-    lock = _lock(manifest)
-    first = build_plan_from_lock(lock, manifest)
-    second = build_plan_from_lock(lock, manifest)
+    first = _plan(manifest)
+    second = _plan(manifest)
     assert first["plan_id"] == second["plan_id"]
 
 
 def test_validation_rejects_addresses_and_tampering():
     manifest, _ = _manifest(_entries())
-    plan = build_plan_from_lock(_lock(manifest), manifest)
+    plan = _plan(manifest)
 
     with_urls = {**plan, "entries": [{**plan["entries"][0], "urls": ["https://evil.invalid/x"]}]}
     with pytest.raises(AssetError, match="each entry url must be an object"):
@@ -136,14 +131,14 @@ def test_validation_rejects_addresses_and_tampering():
 
 def test_publish_list_load_remove_roundtrip(tmp_path):
     manifest, _ = _manifest(_entries())
-    plan = build_plan_from_lock(_lock(manifest), manifest)
+    plan = _plan(manifest)
 
     path = publish_plan(tmp_path, plan)
-    assert path == tmp_path / "asset-plans" / f"manual-plan-{plan['plan_id'][:16]}.json"
+    assert path == tmp_path / "asset-plans" / f"capsule-capsule-{plan['plan_id'][:16]}.json"
     loaded = load_plan(path)
     assert loaded["plan_id"] == plan["plan_id"]
-    assert loaded["origin"]["kind"] == "manual"
-    assert loaded["origin"]["name"] == "plan"
+    assert loaded["origin"]["kind"] == "capsule"
+    assert loaded["origin"]["name"] == "capsule"
     if os.name == "posix":
         assert stat.S_IMODE(path.stat().st_mode) == 0o444
     assert [item["plan_id"] for item in list_plans(tmp_path)] == [plan["plan_id"]]
@@ -159,7 +154,7 @@ def test_publish_list_load_remove_roundtrip(tmp_path):
 
 def test_prepare_ready_then_stale_when_key_changes():
     manifest, _ = _manifest(_entries())
-    plan = build_plan_from_lock(_lock(manifest), manifest)
+    plan = _plan(manifest)
     assert prepare_plan(plan, manifest)["status"] == STATUS_READY
 
     newer, _ = _manifest(_entries(), seq=8)
@@ -174,7 +169,7 @@ def test_prepare_ready_then_stale_when_key_changes():
 
 def test_prepare_reports_mismatch_and_missing(tmp_path):
     manifest, _ = _manifest(_entries())
-    plan = build_plan_from_lock(_lock(manifest), manifest)
+    plan = _plan(manifest)
 
     drifted = [dict(entry) for entry in _entries()]
     for entry in drifted:
@@ -188,7 +183,7 @@ def test_prepare_reports_mismatch_and_missing(tmp_path):
 
     missing = prepare_plan(plan, manifest, store_root=tmp_path)
     assert missing["status"] == STATUS_MISSING
-    assert set(missing["needs_assets"]) == {"py", "analysis-pack", "numpy-wheel", "weights-a"}
+    assert set(missing["needs_assets"]) == {"analysis-pack", "numpy-wheel", "weights-a"}
 
 
 def test_capsule_plan_derives_from_required_assets():
@@ -198,7 +193,6 @@ def test_capsule_plan_derives_from_required_assets():
         "required_dependencies": ["analysis-pack"],
         "required_resources": ["weights-a"],
         "plan_sha256": "a" * 64,
-        "environment_lock_sha256": "b" * 64,
     }
     plan = build_plan_from_capsule(capsule, manifest)
     assert plan["source"]["type"] == "capsule"
@@ -327,7 +321,7 @@ def test_import_operator_plans_rejects_conflicting_checksums(tmp_path):
 
 def test_publish_uses_readonly_mode_and_leaves_no_temporary(tmp_path):
     manifest, _ = _manifest(_entries())
-    plan = build_plan_from_lock(_lock(manifest), manifest)
+    plan = _plan(manifest)
 
     path = publish_plan(tmp_path, plan)
     if os.name == "posix":
@@ -349,7 +343,7 @@ def test_plan_path_rejects_traversal_and_invalid_hex(tmp_path):
 
 def test_list_plans_ignores_non_plan_json_files(tmp_path):
     manifest, _ = _manifest(_entries())
-    plan = build_plan_from_lock(_lock(manifest), manifest)
+    plan = _plan(manifest)
     path = publish_plan(tmp_path, plan)
     payload = path.read_text(encoding="utf-8")
     (path.parent / "copy.json").write_text(payload, encoding="utf-8")
@@ -361,7 +355,7 @@ def test_prepare_requires_non_empty_entry_directories(tmp_path):
     from operon.assets.store import AssetStore
 
     manifest, _ = _manifest(_entries())
-    plan = build_plan_from_lock(_lock(manifest), manifest)
+    plan = _plan(manifest)
     store = AssetStore(tmp_path)
     for entry in plan["entries"]:
         store.entry_path(entry).mkdir(parents=True, exist_ok=True)
@@ -377,7 +371,7 @@ def test_prepare_requires_non_empty_entry_directories(tmp_path):
 
 def test_prepare_stale_when_sequence_moves_backwards():
     manifest, _ = _manifest(_entries(), seq=9)
-    plan = build_plan_from_lock(_lock(manifest), manifest)
+    plan = _plan(manifest)
     older, _ = _manifest(_entries(), seq=8)
     result = prepare_plan(plan, older)
     assert result["status"] == STATUS_STALE

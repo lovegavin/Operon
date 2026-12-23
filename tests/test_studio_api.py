@@ -244,6 +244,25 @@ def test_plan_import_from_generated_union_file(client, tmp_path):
     assert after == before
 
 
+@pytest.mark.parametrize("extra", [
+    {"interpreter": {"python": "3.11"}}, {"required_slots": ["3.11"]},
+    {"entries": [{"kind": "interpreter"}]}, {"source": {"type": "lock"}},
+])
+def test_studio_rejects_runtime_selection_on_create_import_and_edit(client, extra):
+    headers = {"x-studio-token": "secret"}
+    route = "/api/studio/plans"
+    valid = {"title": "测试资源", "entries": [entry()]}
+    bad = {**valid, **extra}
+    assert client.post(route, json=bad, headers=headers).status_code == 422
+    union = {"schema": "asset-plan/1", "source": {"type": "library"}, **bad}
+    assert client.post(route + "/import", json={"plan": union}, headers=headers).status_code == 422
+    assert client.get(route).json()["count"] == 0
+    draft = client.post(route, json=valid, headers=headers).json()["draft"]
+    path = route + "/" + draft["draft_id"]
+    assert client.put(path, json=bad, headers=headers).status_code == 422
+    assert client.get(path).json()["plan"] == draft["plan"]
+
+
 def test_plan_draft_create_validate_publish(client):
     created = client.post('/api/studio/plans', json={'title': '本地资产'},
                           headers={'x-studio-token': 'secret'})
