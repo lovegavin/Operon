@@ -1,18 +1,7 @@
-"""The gateway role every installation root always owns.
+"""Track the managed-pool gateway process, its identity and idle watchdog.
 
-A root is never "without a gateway": :func:`gateway_command` returns the
-built-in ``operon gateway serve`` argv when neither a profile nor the
-environment overrides it.  The process itself is started on demand by
-:func:`ensure_gateway`, recorded in ``gateway.json`` beside the pool directory,
-and retired by a watchdog after ``pool.gateway_idle_seconds`` without activity.
-Retiring the process does *not* retire the role, and a later request starts a
-fresh process.  At most one process may be registered for a root: the state
-file and ``gateway.lock`` serialize every caller, so a concurrent ``ensure``
-returns the same PID instead of spawning a second gateway.
-
-The gateway is stateless across restarts.  Plans live in the plan store and
-runs live in their trees; only the root fingerprint (persistent) and the
-per-start ``instance_id`` describe the running process.  See ``GATEWAY-v1``.
+The process record is separate from Studio and MCP host service settings.
+See docs/protocol/README.md for the fixed protocol set.
 """
 
 from __future__ import annotations
@@ -36,11 +25,11 @@ from .engine.fs import FileLock, atomic_json
 DEFAULT_IDLE_SECONDS = 120.0
 STATE_NAME = "gateway.json"
 LOCK_NAME = "gateway.lock"
-STATE_SCHEMA = 1
-PROTOCOL_SCHEMA = "operon.gateway/1"
-PROTOCOL_MAJOR = 1
-PROTOCOLS = {"plan-publish": 1, "instruction": 1}
-CAPABILITIES: tuple[str, ...] = ()
+_STATE_FIELDS = frozenset({
+    "pid", "pgid", "command", "start_token", "started_at", "last_used_at", "idle_seconds",
+    "tree_root", "tree_fp", "owner_pid", "state", "root_fp", "watchdog_pid", "watchdog_token",
+    "bind_host", "port", "base_url", "instance_id",
+})
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 REQUEST_METHODS = frozenset({
     "run.submit", "cluster.submit", "cluster.plan.submit", "plan.submit",
@@ -91,7 +80,7 @@ def _parse_command(value):
 
 
 def default_gateway_command():
-    """The built-in argv: every root has a gateway even with no configuration."""
+    """Return the historical managed-pool command, separate from host serve."""
 
     return [sys.executable, "-m", "operon", "gateway", "serve"]
 
@@ -134,7 +123,7 @@ def _seconds(value, name):
 
 
 def configured(*, settings=None, command=None):
-    """Whether a gateway command is available without spawning anything."""
+    """Check for a configured command without probing or starting the service."""
     return bool(gateway_command(settings, command))
 
 
@@ -169,7 +158,10 @@ def _read_state(directory):
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return document if isinstance(document, dict) else {}
+    if not isinstance(document, dict):
+        return {}
+    # Only process and address fields may survive a refresh or re-registration.
+    return {key: value for key, value in document.items() if key in _STATE_FIELDS}
 
 
 def _write_state(directory, document):
@@ -259,15 +251,16 @@ def _status_fields(directory, record, *, idle_seconds):
     started = record.get("started_at")
     check = verify_record(record) if record else {"alive": False, "verified": False, "reason": "dead"}
     running = bool(record) and bool(check["alive"]) and bool(check["verified"])
+    ready = (running and record.get("state") == "ready" and bool(record.get("instance_id"))
+             and bool(record.get("bind_host")) and bool(record.get("port")))
     remaining = None
     if last_used is not None:
         remaining = max(0.0, float(idle_seconds) - (now - float(last_used)))
     document = {
-        "schema": STATE_SCHEMA,
         "configured": True,
-        "ready": True,
+        "ready": ready,
         "root_fp": root_fingerprint(directory),
-        "state": ("ready" if record.get("state") in (None, "", "ready") else str(record.get("state"))) if running else "stopped",
+        "state": ("ready" if ready else "starting") if running else "stopped",
         "instance_id": record.get("instance_id") or None,
         "bind_host": record.get("bind_host") or None,
         "port": record.get("port") if running else None,
@@ -507,7 +500,6 @@ def ensure_gateway(*, root=None, settings=None, command=None, idle_seconds=None,
                 code="gateway_exited",
                 details={"returncode": process.returncode, "command": argv})
         record = {
-            "schema": STATE_SCHEMA,
             "pid": process.pid,
             "pgid": process.pid,
             "command": argv,
@@ -581,13 +573,9 @@ def handshake(root=None, settings=None):
     record = _read_state(directory)
     running = bool(record) and verify_record(record)["verified"]
     return {
-        "schema": PROTOCOL_SCHEMA,
         "root_fp": root_fingerprint(directory),
         "instance_id": (record.get("instance_id") or None) if running else None,
         "started_at": _iso(record.get("started_at")) if running else None,
-        "protocol_major": PROTOCOL_MAJOR,
-        "protocols": dict(PROTOCOLS),
-        "capabilities": list(CAPABILITIES),
     }
 
 
@@ -603,11 +591,10 @@ def mark_serving(directory, *, pid, host, port, command=None):
             return None
         now = time.time()
         if not record:
-            record = {"schema": STATE_SCHEMA, "pid": int(pid), "pgid": int(pid),
+            record = {"pid": int(pid), "pgid": int(pid),
                       "started_at": now, "last_used_at": now,
                       "command": list(command or gateway_command())}
         record.update({
-            "schema": STATE_SCHEMA,
             "pid": int(pid),
             "pgid": int(record.get("pgid") or pid),
             "bind_host": host,
@@ -618,9 +605,6 @@ def mark_serving(directory, *, pid, host, port, command=None):
             "last_used_at": now,
             "state": "ready",
             "root_fp": root_fingerprint(directory),
-            "protocol_major": PROTOCOL_MAJOR,
-            "protocols": dict(PROTOCOLS),
-            "capabilities": list(CAPABILITIES),
         })
         _write_state(directory, record)
         return record

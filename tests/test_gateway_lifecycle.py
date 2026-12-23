@@ -32,7 +32,7 @@ def _env():
 
 
 def _cli(*arguments):
-    return subprocess.run([PYTHON, "-m", "operon", *[str(item) for item in arguments]],
+    return subprocess.run([PYTHON, "-B", "-m", "operon.entry", *[str(item) for item in arguments]],
                           cwd=str(ROOT), env=_env(), capture_output=True,
                           text=True, timeout=120)
 
@@ -89,14 +89,21 @@ def test_ensure_starts_exactly_one_gateway_and_reports_status(tmp_path):
     try:
         assert first["started"] is True
         assert first["running"] is True
-        assert pid and _gone(pid) is False
+        assert pid and processes.probe_process(pid)["alive"]
+        path = gateway.state_path(state)
+        previous = json.loads(path.read_text(encoding="utf-8"))
+        assert "schema" not in previous
+        old = {"schema": 1, "protocol_major": 1, "protocols": {"plan-publish": 1}, "capabilities": []}
+        path.write_text(json.dumps({**previous, **old}), encoding="utf-8")
+        assert not old.keys() & gateway.touch(root=state).keys()
 
         second = gateway.ensure_gateway(root=state, command=COMMAND, idle_seconds=60)
         assert second["started"] is False
         assert second["pid"] == pid
+        assert not old.keys() & json.loads(path.read_text(encoding="utf-8")).keys()
 
         info = gateway.status(root=state, command=COMMAND, idle_seconds=60)
-        assert info["running"] is True
+        assert info["running"] is True and info["ready"] is False
         assert info["pid"] == pid
         assert info["uptime"] is not None and info["uptime"] >= 0
         assert info["last_used_at"]
@@ -151,7 +158,7 @@ def test_a_foreign_pid_is_not_killed(tmp_path):
     try:
         probe = processes.probe_process(unrelated.pid)
         record = {
-            "schema": gateway.STATE_SCHEMA,
+            "schema": 1,
             "pid": unrelated.pid,
             "pgid": unrelated.pid,
             "command": COMMAND,
@@ -197,21 +204,18 @@ def test_tree_close_stops_a_managed_gateway(tmp_path, monkeypatch):
         gateway.stop_gateway(root=state, timeout=5.0)
 
 
-def test_pool_gateway_cli_reports_and_stops(tmp_path, monkeypatch):
+def test_retired_gateway_commands_do_not_control_a_managed_process(tmp_path, monkeypatch):
     admission = tmp_path / "admission"
     state = admission / "managed-pool"
     monkeypatch.setenv("OPERON_ADMISSION_DIR", str(admission))
     pid = gateway.ensure_gateway(root=state, command=COMMAND)["pid"]
     try:
-        status = _cli("pool", "gateway", "status", "--gateway-command",
-                      json.dumps(COMMAND))
-        assert status.returncode == 0, status.stderr
-        document = json.loads(status.stdout)
-        assert document["running"] is True and document["pid"] == pid
-
-        stopped = _cli("pool", "gateway", "stop")
-        assert stopped.returncode == 0, stopped.stderr
-        assert json.loads(stopped.stdout)["stopped"] is True
+        for args in (("pool", "gateway", "status"), ("pool", "gateway", "stop"), ("gateway", "status")):
+            rejected = _cli("--root", tmp_path, *args)
+            assert rejected.returncode != 0 and "unknown_command" in rejected.stderr
+        status = gateway.status(root=state, command=COMMAND)
+        assert status["running"] is True and status["pid"] == pid
+        assert gateway.stop_gateway(root=state, timeout=5.0)["stopped"] is True
         assert _gone(pid)
     finally:
         gateway.stop_gateway(root=state, timeout=5.0)

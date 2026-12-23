@@ -1,7 +1,6 @@
-"""GATEWAY-v1 invariants: one gateway role per root, one process per role."""
+"""Process state and identity for the managed-pool gateway."""
 
 import json
-import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -49,10 +48,11 @@ def test_gateway_command_defaults_to_builtin_serve(monkeypatch):
     assert gateway.configured(command="python custom-gateway") is True
 
 
-def test_status_always_reports_configured_and_ready(tmp_path):
+def test_configured_command_does_not_mean_ready(tmp_path):
     document = gateway.status(root=tmp_path)
     assert document["configured"] is True
-    assert document["ready"] is True
+    assert document["ready"] is False
+    assert "schema" not in document
     assert document["state"] == "stopped"
     assert document["pid"] is None
     assert document["root_fp"].startswith("gw-")
@@ -69,7 +69,9 @@ def test_two_ensures_spawn_one_process_and_return_the_same_pid(tmp_path, monkeyp
         assert first["started"] is True
         assert second["started"] is False
         assert first["pid"] == second["pid"] == 41001
-        assert first["configured"] is True and first["ready"] is True
+        assert first["configured"] is True and first["ready"] is False
+        assert first["state"] == second["state"] == "starting"
+        assert "schema" not in first and "schema" not in second
         assert "gateway" in calls[0] and "serve" in calls[0]
     finally:
         _drop_watchdog(tmp_path)
@@ -102,17 +104,15 @@ def test_crashed_gateway_is_restarted_on_the_next_ensure(tmp_path, monkeypatch):
         _drop_watchdog(tmp_path)
 
 
-def test_handshake_document_shape(tmp_path):
-    client = TestClient(create_gateway_app(root=tmp_path))
-    payload = client.get("/api/gateway/handshake").json()
-    assert set(payload) >= {"schema", "root_fp", "instance_id", "started_at",
-                            "protocol_major", "protocols", "capabilities"}
-    assert payload["schema"] == "operon.gateway/1"
-    assert payload["root_fp"].startswith("gw-")
-    assert payload["protocol_major"] == 1
-    assert payload["protocols"] == {"plan-publish": 1, "instruction": 1}
-    assert payload["capabilities"] == []
-    assert client.get("/api/gateway/health").json()["state"] == "ready"
+def test_handshake_and_health_only_publish_identity_and_actual_service_state(tmp_path):
+    app = create_gateway_app(root=tmp_path)
+    expected = {"root_fp": gateway.root_fingerprint(tmp_path), "instance_id": None, "started_at": None}
+    with TestClient(app) as client:
+        assert client.get("/api/gateway/handshake").json() == expected
+        assert client.get("/api/gateway/health").json() == {**expected, "state": "ready"}
+        app.state.draining = True
+        assert client.get("/api/gateway/health").json() == {**expected, "state": "draining"}
+    assert not gateway.state_path(tmp_path).exists()
 
 
 def test_mark_serving_publishes_one_instance_identity(tmp_path, monkeypatch):
@@ -125,8 +125,35 @@ def test_mark_serving_publishes_one_instance_identity(tmp_path, monkeypatch):
     assert handshake["instance_id"] == record["instance_id"]
     assert handshake["started_at"] is not None
     assert handshake["root_fp"] == record["root_fp"]
-    (tmp_path / "gateway.json").write_text(json.dumps(record))
-    assert gateway.status(root=tmp_path)["port"] == 12345
+    status = gateway.status(root=tmp_path)
+    assert status["port"] == 12345 and status["ready"] and status["state"] == "ready"
+    assert json.loads(gateway.state_path(tmp_path).read_text(encoding="utf-8")) == record
+    assert set(record) == {"pid", "pgid", "command", "started_at", "last_used_at", "bind_host",
+                           "port", "base_url", "instance_id", "state", "root_fp"}
+
+
+def test_registration_discards_obsolete_metadata_and_keeps_process_identity(tmp_path, monkeypatch):
+    _patch_process(monkeypatch, [])
+    path = gateway.state_path(tmp_path)
+    old = {"schema": 1, "protocol_major": 1, "protocols": {"instruction": 1},
+           "capabilities": ["unsupported"], "protocol_version": "unused"}
+    process = {"pid": 43002, "pgid": 43002, "start_token": "test-token", "command": ["example"],
+               "watchdog_pid": 43003, "watchdog_token": "watch", "started_at": 1000,
+               "tree_fp": "test-tree", "tree_root": str(tmp_path), "idle_seconds": 90}
+    path.write_text(json.dumps({**old, **process, "instance_id": "previous", "bind_host": "localhost",
+                                "port": 4321, "state": "starting"}), encoding="utf-8")
+    assert gateway.serve_address(tmp_path) == ("localhost", 4321)
+    assert not gateway.status(tmp_path)["ready"]
+    record = gateway.mark_serving(tmp_path, pid=43002, host="localhost", port=4321)
+    assert {k: record[k] for k in process} == process
+    assert record["instance_id"] and record["instance_id"] != "previous"
+    assert record["base_url"] == "http://localhost:4321"
+    assert not old.keys() & record.keys()
+    assert json.loads(path.read_text(encoding="utf-8")) == record
+    assert gateway.handshake(tmp_path) == {"root_fp": record["root_fp"], "instance_id": record["instance_id"],
+                                           "started_at": "1970-01-01T00:16:40+00:00"}
+    assert gateway.clear_serving(tmp_path, pid=43002)
+    assert not path.exists()
 
 
 def test_non_loopback_bind_is_rejected(tmp_path):
