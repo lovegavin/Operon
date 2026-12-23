@@ -140,6 +140,10 @@ def test_current_root_and_retired_paths_never_become_generic_tools(tmp_path):
     assert ("POST", "/api/execute") in current
     historical = {(row["method"], row["path"]) for row in routes if route_owner(row) == "action"}
     retired = {(row["method"], row["path"]) for row in routes if route_owner(row) == "retired"}
+    assert {("POST", "/api/jobs"), ("POST", "/api/v1/jobs"),
+            ("POST", "/api/agent/sessions/{session}/run")} <= retired
+    assert {("GET", "/api/jobs"), ("GET", "/api/v1/jobs")} <= historical
+    assert {"run.submit_job", "run.job_post"}.isdisjoint(ACTIONS)
     assert {("POST", "/api/pool/plans"), ("POST", "/api/pool/plans/{tree_fp}/{scope}/{sha}/revoke"),
             ("POST", "/api/remote/{key}/install"), ("POST", "/api/v1/remotes/{key}/install")} <= retired
     for action in [*ACTIONS.values(), *derive_route_actions()]:

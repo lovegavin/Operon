@@ -451,27 +451,10 @@ class Bridge:
                       service.validate_graph(graph, require_files=payload.get("require_files", False)))
             return {**result, "graph": graph.model_dump(mode="json")}
 
-        @app.post("/api/agent/sessions/{session}/run")
-        def run(session: str, request: Request, payload: dict):
+        @app.post("/api/agent/sessions/{session}/run", include_in_schema=False)
+        def run(session: str, request: Request):
             self.actor(request, "run")
-            snapshot = hub.get(session)
-            if payload["expected_revision"] != snapshot["revision"]:
-                raise CommandError("revision_conflict", "Canvas changed before run", 409)
-            doc = next((d for d in snapshot["workspace"]["documents"] if d["id"] == payload["document_id"]), None)
-            if doc is None:
-                raise CommandError("not_found", "Unknown document", 404)
-            application = getattr(service, 'application', None)
-            if application is None:
-                # A session run is a capsule run.  The legacy service has no
-                # capsule builder, and a bare graph must never be executed
-                # directly, so there is deliberately no execution fallback.
-                raise CommandError(
-                    "capsule_required",
-                    "Session runs need the capsule-capable application service; no direct graph execution path exists",
-                    422)
-            # jobs.submit freezes the session graph into an ephemeral capsule and
-            # dispatches that capsule; clients never execute the canvas graph.
-            return application.jobs.submit({'graph': doc['graph'], **({'request_id': payload['request_id']} if payload.get('request_id') else {})})
+            raise CommandError("capsule_required", "Save a revision with analysis.save, freeze it with analysis.build, then use analysis.run.", 410)
 
         @app.get("/api/agent/jobs/{job}")
         def job(job: str, request: Request):

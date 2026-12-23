@@ -377,18 +377,6 @@ def parser():
     events.add_argument("action", choices=["watch", "get"], default="watch", nargs="?")
     events.add_argument("--after", type=int, default=0)
     events.add_argument('--limit', type=int, default=20, help='Maximum events per page (1–100); continue at next_cursor')
-    run = commands.add_parser("run")
-    run.add_argument('file', nargs='?', type=Path, help='Workflow YAML with sidecars, graph JSON, or workflow ZIP')
-    run.add_argument('--workflow', help='Saved workflow ID')
-    run.add_argument('--expected-version', type=int)
-    run.add_argument('--request-id', help='Stable idempotency key for retrying the same submission')
-    run.add_argument('--tree', help='tree_fp to execute on; required when several trees are installed')
-    run.add_argument('--wait', action='store_true')
-    run.add_argument('--progress', action='store_true', help='Wait with status changes on stderr; stdout remains JSON')
-    run.add_argument('--timeout', type=float, default=0, help='Maximum wait seconds; 0 waits until terminal')
-    run.add_argument('--brief', action='store_true', help='Return status/receipt without the full graph and report')
-    run.add_argument("--document")
-    run.add_argument("--expected-revision", type=int)
     jobs = commands.add_parser("jobs")
     jobs.add_argument("action", choices=["list", "get", "cancel", 'logs', 'wait', 'parameters'])
     jobs.add_argument("id", nargs='?')
@@ -605,8 +593,6 @@ def execute(args):
     # (whose relative paths are intentionally anchored to the application/home).
     if args.workspace is not None:
         args.workspace = args.workspace.expanduser().resolve()
-    if args.command == 'run' and args.progress:
-        args.wait = True
     if args.command == "examples":
         from .examples.cli import run as run_examples
         return run_examples(args)
@@ -650,7 +636,7 @@ def execute(args):
             return format_workflow(args.value, check=args.check)
         graph = load_workflow(args.value)
         return {'valid': True, 'nodes': len(graph['nodes']), 'edges': len(graph['edges']), 'name': graph['name']}
-    if args.command == 'run' or args.command == 'jobs' and args.action == 'wait':
+    if args.command == 'jobs' and args.action == 'wait':
         import math
         if not math.isfinite(args.timeout) or args.timeout < 0:
             raise ValueError('timeout must be a finite non-negative number')
@@ -782,8 +768,7 @@ def execute(args):
             else:
                 storage_payload = reference(args.storage_id, args.path).model_dump(mode='json')
     graph_file = (args.value if args.command == 'workflow' and args.action not in ('list', 'get')
-                  else args.file if args.command == 'run'
-                  or args.command == 'environment' and args.action in ('check', 'prepare') else None)
+                  else args.file if args.command == 'environment' and args.action in ('check', 'prepare') else None)
     # Reject malformed/missing projects before creating a persistent service.
     graph_value = read_graph_file(graph_file) if graph_file is not None else None
     if args.command == 'environment' and args.action in ('check', 'prepare') and graph_value is None:
@@ -810,7 +795,7 @@ def execute(args):
     if (args.command == 'viewers' and args.action in ('configure', 'default')
             or args.command == 'artifacts' and args.action in ('open', 'prepare-viewer')):
         scopes.append('run')
-    if args.command == 'run' or args.command == 'jobs' and args.action == 'cancel' or args.command == 'service' and args.action == 'stop' or args.command == 'servers' and args.action in ('connect', 'install'):
+    if args.command == 'jobs' and args.action == 'cancel' or args.command == 'service' and args.action == 'stop' or args.command == 'servers' and args.action in ('connect', 'install'):
         scopes.append("run")
     if args.command == 'canvas' and args.action in ('prepare', 'cancel', 'execute'):
         scopes.append("run")
@@ -829,7 +814,7 @@ def execute(args):
         return {'instances': [{k: v for k, v in instance.items() if k != 'secret'} for instance in instances(directory)]}
     client = Client(directory, instance=args.instance, name="Operon CLI", scopes=scopes,
                     auto_start=not (args.command == 'service' and args.action == 'stop'), workspace=profile.workspace,
-                    require_api=1 if args.command in ('operators', 'workflow', 'environment', 'engine', 'jobs', 'artifacts', 'servers', 'service', 'viewers', 'routes', 'library', 'storage', 'plan', 'capabilities', 'canvas', 'browse', 'actions') or args.command == 'run' and (args.file or args.workflow) else 0)
+                    require_api=1 if args.command in ('operators', 'workflow', 'environment', 'engine', 'jobs', 'artifacts', 'servers', 'service', 'viewers', 'routes', 'library', 'storage', 'plan', 'capabilities', 'canvas', 'browse', 'actions') else 0)
     try:
         if args.command == 'actions':
             from .action_cli import execute_actions
@@ -1093,20 +1078,6 @@ def execute(args):
                         args.output.parent.mkdir(parents=True, exist_ok=True)
                         atomic_json(args.output, result)
             return result
-        if args.command == 'run' and (args.file or args.workflow):
-            if args.document or (args.file and args.workflow):
-                raise ValueError('Choose a file, a saved workflow, or a canvas document, not multiple sources')
-            payload = {'graph': graph_value} if args.file else {'workflow_id': args.workflow, 'expected_version': args.expected_version}
-            if args.request_id:
-                payload['request_id'] = args.request_id
-            if args.tree:
-                payload['tree_fp'] = args.tree
-            job = client.request('/v1/jobs', payload)
-            from .agent_views import job_view
-            view = 'brief' if args.brief else 'full'
-            return _wait_job(client, job, args.timeout, view=view, progress=args.progress) if args.wait else job_view(job, view)
-        if args.command == 'run' and not args.document:
-            raise ValueError('run requires a workflow file, --workflow, or --document with --expected-revision')
         if args.command == 'viewers':
             if args.action == 'list':
                 return client.request('/v1/viewers' + ('?refresh=true' if args.refresh else ''))
@@ -1231,13 +1202,6 @@ def execute(args):
         if args.expected_revision is None:
             raise ClientError("Edits require --expected-revision from the context snapshot", "revision_required")
         payload = {"expected_revision": args.expected_revision, "document_id": args.document}
-        if args.command == "run":
-            if args.request_id:
-                payload['request_id'] = args.request_id
-            job = client.request(f"/sessions/{session}/run", payload)
-            from .agent_views import job_view
-            view = 'brief' if args.brief else 'full'
-            return _wait_job(client, job, args.timeout, view=view, progress=args.progress) if args.wait else job_view(job, view)
         if args.action == "open":
             payload["graph"] = read_graph_file(args.file)
         elif args.action == "apply":
@@ -1305,7 +1269,7 @@ def main(argv=None):
                  or args.command == 'environment' and args.action in ('check', 'prepare'))
                     and result.get('readiness', {}).get('status') != 'ready'):
                 raise SystemExit(1)
-            if args.command == 'run' and args.wait or args.command == 'jobs' and args.action == 'wait':
+            if args.command == 'jobs' and args.action == 'wait':
                 if result.get('wait_timed_out'):
                     raise SystemExit(124)
                 if result.get('status') not in ('complete',):

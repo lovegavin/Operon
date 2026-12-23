@@ -385,10 +385,6 @@ _CURATED: list[Action] = [
       params=(P("run_id", required=True),)),
     A("run.plan_logs", "run", "GET", "/api/v1/plans/{run_id}/logs", "Read plan logs",
       params=(P("run_id", required=True), P("offset", "integer", default=0), P("limit", "integer", default=4096))),
-    A("run.submit_job", "run", "POST", "/api/v1/jobs", "Submit a workflow job",
-      params=(BODY, P("tree_fp", "string", location="body",
-                      description="Tree to execute on; required when several trees are installed")),
-      permission="run", errors=("tree_required", "tree_unknown")),
     A("run.jobs", "run", "GET", "/api/v1/jobs", "List jobs",
       params=(P("view", choices=("brief", "full"), default="brief"), P("limit", "integer", default=50))),
     A("run.job", "run", "GET", "/api/v1/jobs/{key}", "Read one job",
@@ -575,6 +571,9 @@ _HISTORY_PATHS = (
     "/api/v1/capsules", "/api/studio/capsules", "/api/studio/remote/jobs", "/api/v1/connections",
     "/api/v1/remote/capsules", "/api/v1/remote/plans", "/api/pool/plans", "/api/pool/instructions",
 )
+_RETIRED_METHODS = {
+    ("POST", "/api/jobs"), ("POST", "/api/v1/jobs"), ("POST", "/api/agent/sessions/{session}/run"),
+}
 _RETIRED_PATHS = {
     "/api/v1/remotes/{key}/install", "/api/remote/{key}/install", "/api/studio/remote/{name}/inventory",
 }
@@ -592,7 +591,8 @@ except Exception:  # pragma: no cover - first bootstrap run
 # Stale generated files must not restore an old write or override a curated read.
 ROUTE_ACTIONS: tuple[Action, ...] = tuple(
     action for action in _ROUTE_ACTIONS
-    if not any(_history_path(path) or path in _RETIRED_PATHS for path in action.http_paths)
+    if not any(_history_path(path) or path in _RETIRED_PATHS or (action.method, path) in _RETIRED_METHODS
+               for path in action.http_paths)
 )
 
 
@@ -716,10 +716,10 @@ def route_owner(row: dict[str, Any]) -> str:
     if row["file"].startswith("src/web/v0/"):
         return "root"
     path = row["path"]
+    if path in _RETIRED_PATHS or (row["method"], path) in _RETIRED_METHODS:
+        return "retired"
     if path.startswith(BRIDGE_PREFIX):
         return "bridge"
-    if path in _RETIRED_PATHS:
-        return "retired"
     if _history_path(path):
         if row["method"] == "POST" and path == "/api/pool/instructions":
             return "action"

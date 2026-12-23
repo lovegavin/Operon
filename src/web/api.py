@@ -581,9 +581,11 @@ def create_app(settings=None, *, auth_required=None, accounts=None):
                  if not job.get('execution_parent_id') and job['id'] not in child_ids]
         return sorted(local + parents, key=lambda job: job['created_at'], reverse=True)[:60]
 
-    @app.post("/api/jobs", status_code=202)
-    def run_job(graph: Graph, allow_version_mismatch: bool = False):
-        return application.jobs.launch(graph, allow_version_mismatch=allow_version_mismatch)
+    @app.post("/api/jobs", include_in_schema=False)
+    def run_job(request: Request):
+        bridge.actor(request, "run")
+        return JSONResponse({"code": "capsule_required",
+                             "message": "Save a revision with analysis.save, freeze it with analysis.build, then use analysis.run."}, status_code=410)
 
     @app.get("/api/jobs/{key}")
     def details(key: str, request: Request):

@@ -11,7 +11,7 @@ import yaml
 from fastapi import Request
 from fastapi.responses import FileResponse, Response, JSONResponse
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
 from .documents import CommandError
@@ -34,24 +34,6 @@ class ValidationRequest(GraphRequest):
 class WorkflowRequest(GraphRequest):
     workflow_id: str | None = None
     expected_version: int | None = Field(default=None, ge=1, strict=True)
-
-
-class SubmissionRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    graph: dict | None = None
-    workflow_id: str | None = None
-    expected_version: int | None = Field(default=None, ge=1, strict=True)
-    request_id: str | None = Field(default=None, min_length=1, max_length=200)
-    allow_version_mismatch: bool = False
-    tree_fp: str | None = Field(default=None, min_length=1, max_length=200)
-
-    @model_validator(mode='after')
-    def one_source(self):
-        if (self.graph is not None) == bool(self.workflow_id):
-            raise ValueError('Provide exactly one graph or workflow_id')
-        if self.workflow_id and self.expected_version is None:
-            raise ValueError('Saved workflow submission requires expected_version')
-        return self
 
 
 class EnvironmentRequest(BaseModel):
@@ -475,13 +457,10 @@ def mount_control(app, application, bridge):
             item['bindings_unresolved'] = unresolved
         return item
 
-    @app.post('/api/v1/jobs', status_code=202)
-    def submit(request: Request, payload: SubmissionRequest):
+    @app.post('/api/v1/jobs', include_in_schema=False)
+    def submit(request: Request):
         authorize(request, 'run')
-        body = payload.model_dump(exclude_none=True)
-        body['tree_fp'] = _bind_tree(payload.tree_fp)['tree_fp']
-        result = application.jobs.submit(body)
-        return {**result, 'binding_override': True} if payload.allow_version_mismatch else result
+        raise CommandError("capsule_required", "Save a revision with analysis.save, freeze it with analysis.build, then use analysis.run.", 410)
 
     @app.get('/api/v1/jobs')
     def jobs(request: Request, limit: int = 200):
@@ -1253,19 +1232,6 @@ def mount_control(app, application, bridge):
     def _fixed_root():
         root = Path(application.service.settings.root)
         return root.parent if root.name == 'data' else root
-
-    def _bind_tree(tree_fp=None):
-        """A run names the tree it executes on; no tree is "current".
-
-        With exactly one installed tree the name may be omitted; with several
-        the caller has to choose and gets ``tree_required`` plus the list.
-        """
-        from .tree_registry import TreeRegistry, TreeRegistryError
-        try:
-            return TreeRegistry(_fixed_root()).require(tree_fp)
-        except TreeRegistryError as exc:
-            raise CommandError(exc.code, str(exc), 422,
-                               getattr(exc, 'details', None) or {}) from exc
 
     @app.get('/api/v1/trees')
     def trees_list(request: Request):

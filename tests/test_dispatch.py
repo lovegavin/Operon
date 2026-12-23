@@ -109,27 +109,15 @@ def test_remote_profile_is_resolved_with_egress(root):
     assert resolved == {"kind": "remote", "profile": "peer-x", "egress": True}
 
 
-def test_cli_select_prints_tree_and_candidates(root, capsys):
-    installed = _install(root, "6.0.9", "cli-ok", slots=[(2, "2.0")])
-    code = tree_main(["--root", str(root), "select", "--slot-abi", "2", "--json"])
-    captured = capsys.readouterr()
-    assert code == 0
-    assert captured.err == ""
-    payload = json.loads(captured.out)
-    assert payload["tree_fp"] == installed["tree_fp"]
-    assert payload["slot_version"] == "2.0"
-    assert payload["candidates"][0]["tree_fp"] == installed["tree_fp"]
-
-
-def test_cli_select_failure_exits_two(root, capsys):
-    _install(root, "6.0.9", "cli-miss", slots=[(1, "1.0")])
-    code = tree_main(["--root", str(root), "select", "--slot-abi", "9"])
-    captured = capsys.readouterr()
-    assert code == 2
-    assert captured.out == ""
-    error = json.loads(captured.err)["error"]
-    assert error["code"] == "slot_abi_unavailable"
-    assert error["details"]["required_slot_abi"] == 9
+@pytest.mark.parametrize("value", ["2", "9"])
+def test_tree_cannot_select_an_interpreter(root, capsys, value):
+    _install(root, "6.0.9", "cli", slots=[(2, "2.0")])
+    with pytest.raises(SystemExit) as caught:
+        tree_main(["--root", str(root), "select", "--slot-abi", value])
+    assert caught.value.code == 2
+    assert not capsys.readouterr().out
+    assert not hasattr(tree_cli_module, "select_tree")
+    assert tree_main(["--root", str(root), "list"]) == 0
 
 
 class _Pool:

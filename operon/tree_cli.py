@@ -15,7 +15,6 @@ import shutil
 import sys
 from pathlib import Path
 
-from .dispatch import DispatchError, select_local_tree
 from .tree_registry import TreeRegistry, TreeRegistryError
 from . import processes as process_registry
 
@@ -132,12 +131,6 @@ def close(root: Path, tree: str, timeout: float = 5.0) -> dict:
     return report
 
 
-def select_tree(root: Path, slot_abi: int, slot_version: str | None = None) -> dict:
-    """Pick the local tree that serves one slot ABI (and version)."""
-    return select_local_tree(root, required_slot_abi=slot_abi,
-                             required_slot_version=slot_version)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="operon tree", description="Inspect and manage installed trees")
     parser.add_argument("--root", help="fixed root that contains versions/")
@@ -167,10 +160,6 @@ def main(argv: list[str] | None = None) -> int:
     verify_parser = sub.add_parser("verify", help="Check a tree record, directory, receipt and manifest")
     verify_parser.add_argument("tree")
     verify_parser.add_argument("--deep", action="store_true", help="Also hash every manifest file")
-    select_parser = sub.add_parser("select", help="Select the best local tree for a slot requirement")
-    select_parser.add_argument("--slot-abi", type=int, required=True, help="Slot ABI the capsule needs")
-    select_parser.add_argument("--slot-version", help="Slot version (newest installed when absent)")
-    select_parser.add_argument("--json", action="store_true", help="Print JSON (the default)")
     for _subparser in sub.choices.values():
         _subparser.add_argument("--root", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -191,14 +180,8 @@ def main(argv: list[str] | None = None) -> int:
                              source=args.source, install_uuid=args.install_uuid)
         elif args.action == "remove":
             result = remove(root, args.tree, args.confirm, force=args.force)
-        elif args.action == "select":
-            result = select_tree(root, args.slot_abi, args.slot_version)
         else:
             result = forget(root, args.tree, delete=args.delete, force=args.force)
-    except DispatchError as error:
-        print(json.dumps({"error": {"code": error.code, "message": str(error),
-                                 "details": error.details}}), file=sys.stderr)
-        return 2
     except TreeRegistryError as error:
         print(json.dumps({"error": {"code": error.code, "message": str(error)}}), file=sys.stderr)
         return 2
