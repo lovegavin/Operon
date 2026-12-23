@@ -883,6 +883,99 @@ def test_trial_downloads(env, tmp_path, monkeypatch):
     assert client.get("/downloads/..%2Fsecret").status_code >= 400
 
 
+def test_portable_downloads_list_each_available_cpu_and_stream_the_indexed_bytes(tmp_path, monkeypatch):
+    import hashlib
+    from operon.serve import create_gateway
+
+    monkeypatch.delenv("OPERON_RELEASES_DIR", raising=False)
+    releases = tmp_path / "解压版"
+    releases.mkdir()
+    names = {"operon-1.0.0-portable-" + suffix: platform for suffix, platform in [
+        ("windows-x86_64.zip", "windows"), ("linux-x86_64.tar.gz", "linux"),
+        ("macos-x86_64.tar.gz", "macos"), ("macos-arm64.tar.gz", "macos")]}
+    names["operon_table_library-1.0.0-py3-none-any.whl"] = "any"
+    names["operon_studio-1.1.0-py3-none-any.whl"] = "any"
+    for name in names:
+        (releases / name).write_bytes(name.encode("ascii"))
+    (releases / "operon-0.0.0-99-windows-x86_64.zip").write_bytes(b"old")
+    (releases / "unrelated.zip").write_bytes(b"other")
+    with TestClient(create_gateway(tmp_path / "one", releases_dir=releases)) as first:
+        rows = first.get("/api/downloads").raise_for_status().json()["files"]
+        assert {row["name"]: row["platform"] for row in rows} == names
+        html = first.get("/downloads").raise_for_status().text
+        for row in rows:
+            name = row["name"]
+            assert f'href="/downloads/{name}"' in html
+            response = first.get("/downloads/" + name).raise_for_status()
+            assert response.content == name.encode("ascii")
+            assert row["bytes"] == len(response.content)
+            assert row["sha256"] == hashlib.sha256(response.content).hexdigest()
+        assert first.get("/downloads/unrelated.zip").status_code == 404
+
+
+def test_numbered_setup_and_independent_cpu_builds_do_not_hide_portable_archives(tmp_path):
+    from operon.serve import create_gateway
+
+    directory = tmp_path / "releases"
+    directory.mkdir()
+    expected = {
+        "operon-1.0.0-34-windows-x64-setup.exe",
+        "operon-1.0.0-33-windows-x86_64.zip",
+        "operon-1.0.0-portable-windows-x86_64.zip",
+        "operon-1.0.0-portable-macos-x86_64.tar.gz",
+        "operon-1.0.1-portable-macos-arm64.tar.gz",
+    }
+    older = {
+        "operon-1.0.0-9-windows-x64-setup.exe",
+        "operon-1.0.0-9-windows-x86_64.zip",
+        "operon-1.0.0-portable-macos-arm64.tar.gz",
+    }
+    for name in expected | older:
+        (directory / name).write_bytes(b"package")
+    with TestClient(create_gateway(tmp_path / "root", releases_dir=directory)) as web:
+        rows = web.get("/api/downloads").raise_for_status().json()["files"]
+        assert {row["name"] for row in rows} == expected
+
+
+def test_downloads_reject_links_and_non_packages(tmp_path):
+    from operon.serve import create_gateway
+
+    directory = tmp_path / "releases"
+    directory.mkdir()
+    outside = tmp_path / "outside.zip"
+    outside.write_bytes(b"outside")
+    link = directory / "operon-1.0.0-portable-windows-x86_64.zip"
+    try:
+        link.symlink_to(outside)
+    except OSError as exc:
+        pytest.skip(f"Creating a file symlink requires OS support or permission ({exc.errno})")
+    with TestClient(create_gateway(tmp_path / "root", releases_dir=directory)) as web:
+        assert not web.get("/api/downloads").raise_for_status().json()["files"]
+        assert web.get("/downloads/" + link.name).status_code == 404
+
+
+def test_download_directories_belong_to_a_single_gateway(tmp_path, monkeypatch):
+    from operon.serve import create_gateway
+
+    monkeypatch.delenv("OPERON_RELEASES_DIR", raising=False)
+    name = "operon-1.0.0-34-linux-x86_64.tar.gz"
+    apps = []
+    for index in ("first", "second"):
+        directory = tmp_path / index
+        directory.mkdir()
+        (directory / name).write_bytes(index.encode())
+        (directory / name.replace("-34-", "-9-")).write_bytes(b"old")
+        apps.append(create_gateway(tmp_path / ("root-" + index), releases_dir=directory))
+    for app, index in zip(apps, ("first", "second")):
+        with TestClient(app) as client:
+            rows = client.get("/api/downloads").raise_for_status().json()["files"]
+            assert [(row["name"], row["build"]) for row in rows] == [(name, 34)]
+            assert client.get("/downloads/" + name).content == index.encode()
+    with TestClient(create_gateway(tmp_path / "third")) as other:
+        assert not other.get("/api/downloads").raise_for_status().json()["files"]
+        assert other.get("/downloads/" + name).status_code == 404
+
+
 def test_studio_shell_ids_are_defined() -> None:
     import re
 

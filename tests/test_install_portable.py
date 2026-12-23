@@ -16,6 +16,33 @@ from scripts import build_portable, portable_tables
 from test_install_wheels import check_installed_gateway, wheels
 
 
+@pytest.mark.parametrize("system,machine,target", [
+    ("linux", "x86_64", "linux-x86_64.tar.gz"),
+    ("win32", "AMD64", "windows-x86_64.zip"),
+    ("darwin", "arm64", "macos-arm64.tar.gz"),
+    ("darwin", "x86_64", "macos-x86_64.tar.gz"),
+])
+def test_archive_name_distinguishes_platform_and_cpu(system, machine, target):
+    assert build_portable.archive_target(system, machine) == target
+
+
+@pytest.mark.parametrize("system,machine", [("darwin", "unknown"), ("win32", "arm64"), ("other", "x86_64")])
+def test_unknown_archive_target_is_never_assumed_linux(system, machine):
+    with pytest.raises(ValueError):
+        build_portable.archive_target(system, machine)
+
+
+def test_build_checks_the_actual_runtime_and_rejects_a_foreign_target(tmp_path):
+    import platform
+
+    target = build_portable.archive_target(sys.platform, platform.machine())
+    command = [sys.executable, "-I", "-B"]
+    build_portable.verify_runtime(command, tmp_path, target)
+    wrong = "macos-x86_64.tar.gz" if target == "macos-arm64.tar.gz" else "macos-arm64.tar.gz"
+    with pytest.raises(ValueError, match="differs from build target"):
+        build_portable.verify_runtime(command, tmp_path, wrong)
+
+
 def test_runtime_mismatch_aborts_before_extracting(tmp_path):
     invalid = tmp_path / "broken.tar.gz"
     invalid.write_bytes(b"incomplete transfer")
@@ -237,6 +264,39 @@ for operation, args in ((install, (wheel, target)), (repair, (wheel, target)), (
     portable_tables.remove(target)
 
 
+def _download_installers(tmp_path, archive, library, record_property):
+    import socket
+    import httpx
+    from operon.serve import create_gateway
+    from test_studio_analysis_live import _serve_studio
+
+    release = archive.parent
+    shutil.copy2(library, release / library.name)
+    out = tmp_path / "下载"
+    out.mkdir()
+    app = create_gateway(tmp_path / "发布根", releases_dir=release)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        with _serve_studio(app, sock), httpx.Client(base_url=url, trust_env=False, timeout=30) as web:
+            rows = web.get("/api/downloads").raise_for_status().json()["files"]
+            assert {row["name"] for row in rows} == {archive.name, library.name}
+            page = web.get("/downloads").raise_for_status().text
+            for row in rows:
+                name = row["name"]
+                assert f'href="/downloads/{name}"' in page
+                source = archive if name == archive.name else library
+                dest = out / name
+                with web.stream("GET", "/downloads/" + name) as reply, dest.open("xb") as handle:
+                    reply.raise_for_status()
+                    for block in reply.iter_bytes():
+                        handle.write(block)
+                assert row["bytes"] == dest.stat().st_size == source.stat().st_size
+                assert row["sha256"] == build_portable.digest(dest) == build_portable.digest(source)
+            record_property("http_downloads", json.dumps(rows))
+    return out / archive.name, out / library.name
+
+
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"),
                     reason="Provide the standalone runtime archive and its upstream SHA256")
 def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
@@ -248,6 +308,11 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
     for key in ("runtime_sha256", "app_sha256", "sha256", "bytes"):
         record_property(key, report[key])
     archive = Path(report["archive"])
+    import platform
+    target = build_portable.archive_target(sys.platform, platform.machine())
+    assert report["target"] == target and archive.name.endswith("-portable-" + target)
+    record_property("target", target)
+    archive, library = _download_installers(tmp_path, archive, library, record_property)
     clean = tmp_path / "独立 安装"
     started = time.monotonic()
     if os.name == "nt":

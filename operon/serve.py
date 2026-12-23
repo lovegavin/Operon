@@ -153,14 +153,10 @@ def create_gateway(
     use one factory for both modes.
     """
 
-    if releases_dir:
-        os.environ["OPERON_RELEASES_DIR"] = str(
-            Path(releases_dir).expanduser().resolve()
-        )
     from src.web.v0 import create_app
 
     root_path = Path(root).expanduser().resolve() if root else None
-    web = create_app(root_path)
+    web = create_app(root_path, releases_dir=releases_dir)
     resolved = Path(web.state.root)
     if advertised_endpoint is not None:
         from operon.mcp_service import validate_endpoint

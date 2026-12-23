@@ -48,7 +48,14 @@ PLAN_SCHEMA = "plan/1"
 DOWNLOADS_SCHEMA = "downloads/1"
 LIBRARIES_SCHEMA = "libraries/1"
 _PLAN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.json$")
-_DOWNLOAD_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_DOWNLOAD_NAME = re.compile(
+    r"operon-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-(?:(?P<portable>portable)-|(?P<build>[0-9]+)-)?"
+    r"(?P<package>(?P<platform>windows|linux|macos)(?:-[a-z0-9_]+)*\.(?:zip|tgz|exe|tar\.gz))",
+    re.ASCII | re.IGNORECASE,
+)
+_DOWNLOAD_WHEEL = re.compile(
+    r"operon_(?P<wheel>table_library|studio)-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl"
+)
 _CAPSULE_NAME = re.compile(r"^cap1_[0-9a-f]{64}$")
 
 
@@ -188,7 +195,7 @@ def _run_local_queue(accounts, stopping):
         stopping.wait(1 if previous_error else 0.5)
 
 
-def create_app(root: Path | str | None = None) -> FastAPI:
+def create_app(root: Path | str | None = None, *, releases_dir: Path | str | None = None) -> FastAPI:
     """Build the v0 app for one root."""
     root_path = Path(root).expanduser().resolve() if root is not None else _default_root()
     accounts = Accounts(data_dir(root_path), secrets_dir(root_path))
@@ -1306,38 +1313,66 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         return _mcp_service_document(request)
 
     # -- trial release downloads --------------------------------------
+    release_root = Path(releases_dir).expanduser().resolve() if releases_dir else None
+
     def _releases_dir() -> Path | None:
+        if release_root is not None:
+            return release_root
         value = os.environ.get("OPERON_RELEASES_DIR")
         return Path(value).expanduser() if value else None
 
+    def _release_file(path: Path):
+        if len(path.name) > 128:
+            return None
+        match = _DOWNLOAD_NAME.fullmatch(path.name) or _DOWNLOAD_WHEEL.fullmatch(path.name)
+        if not match:
+            return None
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return None
+        if (not stat.S_ISREG(info.st_mode) or
+                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            return None
+        fields = match.groupdict()
+        version = tuple(int(n) for n in fields["version"].split("."))
+        platform = fields.get("platform", "any").lower()
+        family = fields.get("wheel") or fields["package"].lower()
+        return version, int(fields.get("build") or 0), platform, family, bool(fields.get("portable"))
+
     def _download_rows(directory: Path) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        for path in sorted(directory.iterdir()):
-            if not path.is_file() or path.suffix not in {".zip", ".tgz", ".exe"} and not path.name.endswith(".tar.gz"):
+        packages = [(path, meta) for path in sorted(directory.iterdir()) if (meta := _release_file(path))]
+        latest_version = {}
+        latest_build = {}
+        for _, (version, build, _platform, family, portable) in packages:
+            # Each CPU, installer format and independent wheel can ship at its own pace.
+            latest_version[family] = max(latest_version.get(family, ()), version)
+            key = family, version, portable
+            latest_build[key] = max(latest_build.get(key, 0), build)
+        rows = []
+        for path, (version, build, platform, family, portable) in packages:
+            if version != latest_version[family] or build != latest_build[family, version, portable]:
                 continue
-            lowered = path.name.lower()
-            if not lowered.startswith("operon-") or "windows" not in lowered and "linux" not in lowered:
+            try:
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    size = os.fstat(stream.fileno()).st_size
+            except FileNotFoundError:
                 continue
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            platform = "linux" if "linux" in lowered else "windows"
-            match = re.search(r"operon-0\.0\.0-(\d+)-", path.name)
-            rows.append({"name": path.name, "platform": platform, "sha256": digest, "bytes": path.stat().st_size,
-                         "build": int(match.group(1)) if match else 0})
-        if rows:
-            newest = max(row["build"] for row in rows)
-            rows = [row for row in rows if row["build"] == newest]
+            rows.append({"name": path.name, "platform": platform, "sha256": digest,
+                         "bytes": size, "build": build})
         return rows
 
     @app.get("/api/downloads")
     async def downloads() -> dict[str, Any]:
         directory = _releases_dir()
-        rows = _download_rows(directory) if directory and directory.is_dir() else []
+        rows = await run_in_threadpool(_download_rows, directory) if directory and directory.is_dir() else []
         return {"schema": DOWNLOADS_SCHEMA, "files": rows}
 
     @app.get("/downloads", response_class=HTMLResponse)
     async def downloads_page() -> str:
         directory = _releases_dir()
-        rows = _download_rows(directory) if directory and directory.is_dir() else []
+        rows = await run_in_threadpool(_download_rows, directory) if directory and directory.is_dir() else []
         cells = "".join(
             f'<tr><td><a href="/downloads/{row["name"]}">{row["name"]}</a></td>'
             f'<td>{row["platform"]}</td><td>{row["bytes"]}</td>'
@@ -1348,7 +1383,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
             "<!doctype html><meta charset='utf-8'><title>Operon trial downloads</title>"
             "<style>body{font-family:system-ui;margin:2rem}td,th{border:1px solid #ccc;padding:.4rem}"
             "code{font-size:.75rem}</style><h1>Operon 1.0.0 trial downloads</h1>"
-            "<p>Root build packages for Windows and Linux, plus the Windows .exe installer. Verify the SHA-256 after download.</p>"
+            "<p>Choose the package for your operating system and CPU. Verify its SHA-256 after download.</p>"
             "<table><tr><th>file</th><th>platform</th><th>bytes</th><th>sha256</th></tr>"
             + cells + "</table>"
         )
@@ -1356,11 +1391,9 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     @app.get("/downloads/{name}")
     async def download_file(name: str) -> FileResponse:
         directory = _releases_dir()
-        if directory is None or not _DOWNLOAD_NAME.match(name):
+        if directory is None or Path(name).name != name or not _release_file(directory / name):
             raise ApiError("download_not_found", "unknown download", status=404)
-        path = (directory / name).resolve()
-        if path.parent != directory.resolve() or not path.is_file():
-            raise ApiError("download_not_found", "unknown download", status=404)
+        path = directory / name
         return FileResponse(path, filename=name, media_type="application/octet-stream")
 
     # -- v0 shell -----------------------------------------------------

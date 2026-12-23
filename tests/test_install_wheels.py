@@ -107,7 +107,7 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
     region = "table.m49_region"
     exact = {"name": region, "version": "1.0.0"}
     launcher = Path(command[0])
-    portable = ("windows" if os.name == "nt" else "linux") if len(command) == 1 else None
+    portable = {"linux": "linux", "win32": "windows", "darwin": "macos"}[sys.platform] if len(command) == 1 else None
     prefix = launcher.parent / "python" if portable else launcher.parent.parent
     calls, states = [], []
 

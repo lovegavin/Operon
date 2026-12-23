@@ -33,15 +33,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--releases", default=None, help="directory served by /downloads (trial packages)")
     args = parser.parse_args(argv)
-    import os
-
-    if args.releases:
-        os.environ["OPERON_RELEASES_DIR"] = str(Path(args.releases).expanduser().resolve())
-
     from src.web.v0 import create_app
 
     root = Path(args.root).expanduser().resolve() if args.root else None
-    app = create_app(root)
+    app = create_app(root, releases_dir=args.releases)
     root_path = app.state.root
     port = args.port or free_port(args.host)
     url = f"http://{args.host}:{port}"

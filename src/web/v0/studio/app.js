@@ -4346,7 +4346,7 @@ function renderTableLibrary(panel, info, compact = false) {
     lines.push(L("已打包的胶囊仍可运行或查询。", "You can still run existing capsules and look up results."));
     const action = info.state === "absent" ? "install" : "repair";
     const command = ' ' + action + ' "operon_table_library-1.0.0-py3-none-any.whl"';
-    if (info.portable === "windows" || info.portable === "linux") {
+    if (["windows", "linux", "macos"].includes(info.portable)) {
       const launcher = info.portable === "windows" ? ".\\tables.cmd" : "./tables";
       lines.push(L("请主机管理员在解压目录中运行以下命令，将文件名换成独立表格库包的实际路径。完成后刷新。",
         "Ask the host administrator to run this in the unpacked folder with the actual path to the separate table wheel. Then refresh."));

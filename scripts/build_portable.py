@@ -44,16 +44,36 @@ def launcher(directory: Path, name: str, command: str) -> None:
     path.chmod(0o755)
 
 
+def archive_target(system: str, machine: str) -> str:
+    cpu = machine.lower()
+    if cpu == "amd64":
+        cpu = "x86_64"
+    if system == "darwin" and cpu in ("x86_64", "arm64"):
+        return f"macos-{cpu}.tar.gz"
+    if system == "win32" and cpu == "x86_64":
+        return "windows-x86_64.zip"
+    if system == "linux" and cpu == "x86_64":
+        return "linux-x86_64.tar.gz"
+    raise ValueError(f"unsupported native build target {system}/{machine}")
+
+
+def verify_runtime(command, directory: Path, target: str) -> None:
+    # A translated runtime can start successfully on macOS with a different CPU.
+    probe = "import json, platform, sys; print(json.dumps([sys.platform, platform.machine()]))"
+    info = subprocess.run([*command, "-c", probe], cwd=directory, capture_output=True, check=True, timeout=30)
+    runtime = archive_target(*json.loads(info.stdout))
+    if runtime != target:
+        raise ValueError(f"runtime target {runtime} differs from build target {target}")
+
+
 def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path | None = None) -> dict:
-    if sys.platform not in ("linux", "win32") or platform.machine().lower() not in ("x86_64", "amd64"):
-        raise ValueError("build on the target x86_64 Linux or Windows system")
+    target = archive_target(sys.platform, platform.machine())
     if digest(runtime) != sha256:
         raise ValueError("standalone CPython archive SHA256 mismatch")
     if not wheel.match("operon_studio-*-py3-none-any.whl") or not wheel.is_file():
         raise ValueError("expected the Operon Studio application wheel")
     out.mkdir(parents=True, exist_ok=True)
     windows = os.name == "nt"
-    target = "windows-x86_64.zip" if windows else "linux-x86_64.tar.gz"
     version = wheel.name.split("-")[1]
     archive = out / f"operon-{version}-portable-{target}"
     with tempfile.TemporaryDirectory(dir=out) as tmp:
@@ -65,6 +85,7 @@ def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path |
         if set(directory.iterdir()) != {directory / "python"} or not python.is_file():
             raise ValueError("expected python-build-standalone install_only for the target system")
         command = [python, "-I", "-B", "-X", "utf8"]
+        verify_runtime(command, directory, target)
         pip = [*command, "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir"]
         options = ["--no-index", "--find-links", str(wheelhouse.resolve())] if wheelhouse else []
         # Resolve once, then install by distribution name. Direct wheel URLs and
@@ -122,7 +143,7 @@ assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
                 bundle.add(directory, arcname="Operon",
                            filter=lambda info: None if Path(info.name).name == "__pycache__" else info)
         temp_archive.replace(archive)
-    return {"archive": str(archive), "sha256": digest(archive), "bytes": archive.stat().st_size,
+    return {"target": target, "archive": str(archive), "sha256": digest(archive), "bytes": archive.stat().st_size,
             "runtime_sha256": sha256, "app_sha256": digest(wheel)}
 
 

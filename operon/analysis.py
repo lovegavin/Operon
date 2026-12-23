@@ -225,13 +225,14 @@ def _library_file(path):
 
 def _portable():
     prefix = Path(sys.prefix)
-    if prefix.name == 'python' and sys.platform in ('win32', 'linux'):
+    system = {'win32': 'windows', 'linux': 'linux', 'darwin': 'macos'}.get(sys.platform)
+    if prefix.name == 'python' and system:
         try:
             _library_entry(prefix.parent / 'tables.py')
             _library_entry(prefix.parent / ('tables.cmd' if os.name == 'nt' else 'tables'))
         except (OSError, ValueError):
             return None
-        return 'windows' if os.name == 'nt' else 'linux'
+        return system
     return None
 
 

@@ -108,6 +108,11 @@ def first_password():
 @pytest.fixture
 def studio_chrome(monkeypatch):
     chrome = shutil.which('google-chrome') or shutil.which('chromium')
+    if not chrome and sys.platform == 'darwin':
+        candidates = (base / (name + '.app') / 'Contents/MacOS' / name
+                      for base in (Path('/Applications'), Path.home() / 'Applications')
+                      for name in ('Google Chrome', 'Chromium', 'Microsoft Edge'))
+        chrome = next((str(path) for path in candidates if path.is_file() and os.access(path, os.X_OK)), None)
     if not chrome and sys.platform == 'win32':
         chrome = shutil.which('chrome.exe') or shutil.which('msedge.exe')
         for base in ('ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'):
