@@ -6,8 +6,6 @@ const state = {
   account: null,
   catalog: [],
   selected: null,
-  libraries: [],
-  operators: [],
   graphs: [],
   capsules: [],
   plans: [],
@@ -192,8 +190,7 @@ function resetSessionView() {
   $("#command-title").textContent = "";
   $("#command-list").innerHTML = "";
   $("#command-filter").value = "";
-  state.libraries = [];
-  state.operators = [];
+  resetOperators();
   state.graphs = [];
   state.capsules = [];
   state.invalidCapsules = [];
@@ -666,199 +663,173 @@ async function uploadPlan(document, name) {
   });
 }
 
-async function loadLibraries() {
-  const select = $("#operator-library");
-  const document = await runQuery("library-installer.list");
-  state.libraries = document.libraries || [];
-  select.innerHTML = state.libraries.length
-    ? state.libraries.map((library) => {
-      const value = `${library.name}@${library.version}`;
-      return `<option value="${esc(value)}">${esc(value)}（${(library.operators || []).length} 个算子）</option>`;
-    }).join("")
-    : `<option value="">No library installed</option>`;
-  if (state.libraries.length) {
-    await loadOperators();
-  } else {
-    state.operators = [];
-    clearOperatorDetail();
-    $("#operator-list").innerHTML = `<li class="muted">${esc(L("尚未安装算子库。请先到 Libraries 页安装，再回来查看算子。", "No operator library is installed yet. Install one on the Libraries page, then come back to inspect operators."))}</li>`;
-    $("#operator-status").hidden = true;
-    clearOperatorListPager();
-  }
-}
-
+// Selectable implementations come from the same catalog as the canvas.
+// See docs/protocol/operator-library.md and docs/protocol/operator.md.
 const OPERATOR_PAGE_SIZE = 40;
-let operatorPage = 0;
-let operatorDetailRequest = 0;
-let operatorDetailSelection = null;
+const operatorView = {catalog: null, notice: null, selected: null, version: "", page: 0, request: 0};
 
-function operatorSearchText(row) {
-  return [row.id, row.title, row.entry_point, operatorCategoryLabel(operatorCategoryFor(row))]
-    .filter(Boolean).join(" ").toLowerCase();
+function resetOperators() {
+  operatorView.request++;
+  operatorView.catalog = operatorView.notice = operatorView.selected = null;
+  operatorView.page = 0;
+  operatorView.version = $("#operator-search").value = "";
+  renderOperatorList();
 }
 
-function clearOperatorDetail() {
-  operatorDetailRequest += 1;
-  operatorDetailSelection = null;
-  const detail = $("#operator-detail");
-  if (!detail) return;
-  detail.hidden = true;
-  detail.textContent = "";
+function validOperator(op) {
+  return typeof op?.name === "string" && typeof op.version === "string" && op.inputs && op.outputs &&
+    op.parameters && Object.values(op.parameters).every(p => typeof p?.type === "string" && typeof p.required === "boolean") &&
+    Array.isArray(op.environment) && Array.isArray(op.assets) &&
+    op.assets.every(asset => typeof asset?.mount === "string" && typeof asset.selector?.sha256 === "string");
+}
+
+async function loadOperators(selection = null) {
+  const epoch = state.sessionEpoch;
+  const request = ++operatorView.request;
+  operatorView.catalog = operatorView.selected = null;
+  operatorView.notice = ["正在加载算子…", "Loading operators…"];
+  operatorView.page = 0;
+  renderOperatorList();
+  try {
+    const catalog = await runQuery("analysis.discover");
+    if (request !== operatorView.request || epoch !== state.sessionEpoch) return;
+    const health = catalog.table_library;
+    if (!Array.isArray(catalog.operators) || !catalog.operators.every(validOperator) ||
+        !["absent", "incomplete", "invalid", "ready"].includes(health?.state) ||
+        ![health.operators, health.missing, health.invalid].every(Array.isArray)) {
+      throw new Error("Incomplete operator catalog");
+    }
+    operatorView.catalog = catalog;
+    operatorView.notice = null;
+    if (!catalog.operators.some(op => op.version === operatorView.version)) operatorView.version = "";
+    if (selection) {
+      const row = catalog.operators.find(op => op.name === selection.name && op.version === selection.version);
+      if (row) operatorView.selected = {row, metadata: row, description: catalog.descriptions?.[row.name]};
+    }
+  } catch (error) {
+    if (request !== operatorView.request || epoch !== state.sessionEpoch) return;
+    if (error.status === 401) return signOutLocal();
+    operatorView.notice = ["无法读取算子列表，请刷新重试。", "Could not load operators. Refresh to retry."];
+  }
+  renderOperatorList();
+}
+
+function operatorSearchText(op, descriptions) {
+  return [op.name, op.version, descriptions?.zh, descriptions?.en, ...Object.keys(op.inputs),
+    ...Object.keys(op.outputs), ...Object.keys(op.parameters), ...op.environment,
+    ...op.assets.map(asset => asset.mount)].join(" ").toLowerCase();
 }
 
 function renderOperatorList() {
-  const list = $("#operator-list");
-  const library = libraryFromSelect();
-  const term = ($("#operator-search").value || "").trim().toLowerCase();
-  const all = state.operators || [];
-  const matched = term ? all.filter((row) => operatorSearchText(row).includes(term)) : all;
+  const {catalog, notice, version, selected} = operatorView;
+  const list = $("#operator-list"), status = $("#operator-status"), picker = $("#operator-version");
+  const info = catalog?.table_library;
+  renderTableLibrary($("#operator-install"), info?.state === "ready" ? null : info);
+  const all = catalog?.operators || [];
+  const versions = [...new Set(all.map(op => op.version))];
+  picker.replaceChildren(new Option(L("所有版本", "All versions"), ""), ...versions.map(v => new Option(v, v)));
+  picker.value = version;
+  picker.disabled = !all.length;
+  const words = $("#operator-search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matched = all.filter(op => {
+    if (version && op.version !== version) return false;
+    const text = operatorSearchText(op, catalog.descriptions?.[op.name]);
+    return words.every(word => text.includes(word));
+  });
   const pages = Math.max(1, Math.ceil(matched.length / OPERATOR_PAGE_SIZE));
-  operatorPage = Math.max(0, Math.min(operatorPage, pages - 1));
-  const visible = matched.slice(operatorPage * OPERATOR_PAGE_SIZE, (operatorPage + 1) * OPERATOR_PAGE_SIZE);
-  // A detail pane for a row that the current filter/page hides is stale and
-  // must not keep presenting the previous operator as the selected one.
-  const selected = operatorDetailSelection;
-  const stillShown = selected && visible.some((row) =>
-    row.id === selected.operator && (row.library || library?.name || "") === selected.library);
-  if (selected && !stillShown) clearOperatorDetail();
-  list.innerHTML = visible.length
-    ? visible.map((row) => `
-      <li data-library="${esc(row.library || library?.name || "")}" data-operator="${esc(row.id)}">
-        ${operatorIconHtml(row)}
-        <span class="id">${esc(row.id)}</span>
-        <span class="muted">${esc(row.title || "")}</span>
-        <span class="op-category">${esc(operatorCategoryLabel(operatorCategoryFor(row)))}</span>
-        <span class="badge">${esc(row.entry_point || "")}</span>
-      </li>`).join("")
-    : `<li class="muted">${term
-      ? esc(L("没有匹配的算子。可清空搜索词或切换算子库。", "No matching operators. Clear the search or choose another library."))
-      : esc(L("该算子库没有算子。", "This library contains no operators."))}</li>`;
-  const status = $("#operator-status");
-  if (library) {
-    status.hidden = false;
-    const summaryEn = term
-      ? `${all.length} operators, ${matched.length} matching; page ${operatorPage + 1} of ${pages}`
-      : `${all.length} operators; page ${operatorPage + 1} of ${pages}`;
-    const summaryZh = term
-      ? `共 ${all.length} 个算子，匹配 ${matched.length} 个；第 ${operatorPage + 1} / ${pages} 页`
-      : `共 ${all.length} 个算子；第 ${operatorPage + 1} / ${pages} 页`;
-    status.textContent = L(summaryZh, summaryEn);
+  const page = Math.max(0, Math.min(operatorView.page, pages - 1));
+  operatorView.page = page;
+  const visible = matched.slice(page * OPERATOR_PAGE_SIZE, (page + 1) * OPERATOR_PAGE_SIZE);
+  if (selected && !visible.includes(selected.row)) operatorView.selected = null;
+  renderOperatorDetail();
+  list.innerHTML = visible.map(op => `
+    <li data-operator="${esc(op.name)}" data-version="${esc(op.version)}" role="button" tabindex="0">
+      ${operatorIconHtml({id: op.name})}
+      <span class="id">${esc(op.name)}</span>
+      <span class="muted">${esc(catalog.descriptions?.[op.name]?.[currentLanguage()])}</span>
+      <span class="badge">${esc(op.version)}</span>
+    </li>`).join("");
+  if (all.length && !matched.length) {
+    list.innerHTML = `<li class="muted">${L("没有匹配的算子，请调整搜索词或版本。",
+      "No matching operators. Try another search or version.")}</li>`;
   }
-  $("#operator-page-info").textContent = L(`第 ${operatorPage + 1} / ${pages} 页`, `Page ${operatorPage + 1} of ${pages}`);
-  $("#operator-prev").disabled = operatorPage <= 0;
-  $("#operator-next").disabled = operatorPage >= pages - 1;
+  status.hidden = !notice && !catalog;
+  status.textContent = notice ? L(...notice) : !catalog ? "" :
+    L(`共 ${all.length} 个算子，匹配 ${matched.length} 个`, `${matched.length} of ${all.length} operators`);
+  $("#operator-page-info").textContent = !matched.length ? "" :
+    L(`第 ${page + 1} / ${pages} 页`, `Page ${page + 1} of ${pages}`);
+  $("#operator-prev").disabled = page === 0;
+  $("#operator-next").disabled = page + 1 >= pages;
 }
 
-function libraryFromSelect() {
-  const raw = $("#operator-library").value;
-  if (!raw) return null;
-  const cut = raw.lastIndexOf("@");
-  return cut > 0 ? { name: raw.slice(0, cut), version: raw.slice(cut + 1) } : null;
+async function showOperator(name, version) {
+  const row = operatorView.catalog?.operators.find(op => op.name === name && op.version === version);
+  if (!row) return;
+  const epoch = state.sessionEpoch;
+  const selected = {row, notice: ["正在读取算子详情…", "Loading operator details…"]};
+  operatorView.selected = selected;
+  renderOperatorDetail();
+  try {
+    const result = await runQuery("analysis.discover", {name, version});
+    if (epoch !== state.sessionEpoch || selected !== operatorView.selected) return;
+    if (!Array.isArray(result.operators) || !result.table_library) throw new Error("Missing operator details");
+    // Another installation may have changed while this page was open.
+    if (JSON.stringify(result.table_library) !== JSON.stringify(operatorView.catalog.table_library)) {
+      return loadOperators({name, version});
+    }
+    const [op] = result.operators;
+    if (!result.operators.length) return loadOperators();
+    if (result.operators.length !== 1 || !validOperator(op) || op.name !== name || op.version !== version) {
+      throw new Error("Mismatched operator details");
+    }
+    selected.notice = null;
+    selected.metadata = op;
+    selected.description = result.descriptions?.[name];
+  } catch (error) {
+    if (epoch !== state.sessionEpoch || selected !== operatorView.selected) return;
+    if (error.status === 401) return signOutLocal();
+    if (error.code === "library_invalid") return loadOperators();
+    selected.notice = ["无法读取算子详情，请刷新重试。", "Could not read operator details. Refresh to retry."];
+  }
+  renderOperatorDetail();
 }
 
-function clearOperatorListPager() {
-  $("#operator-page-info").textContent = "";
-  $("#operator-prev").disabled = true;
-  $("#operator-next").disabled = true;
-}
-
-async function loadOperators() {
-  const library = libraryFromSelect();
-  const list = $("#operator-list");
-  const status = $("#operator-status");
-  clearOperatorDetail();
-  if (!library) {
-    state.operators = [];
-    list.innerHTML = `<li class="muted">${esc(L("请先安装算子库，再选择要查看的库。", "Install an operator library, then choose one to inspect."))}</li>`;
-    status.hidden = true;
-    clearOperatorListPager();
+function renderOperatorDetail() {
+  const selected = operatorView.selected;
+  const detail = $("#operator-detail");
+  detail.hidden = !selected;
+  if (!selected || selected.notice) {
+    detail.textContent = selected ? L(...selected.notice) : "";
     return;
   }
-  status.hidden = false;
-  status.textContent = L("正在加载算子…", "Loading operators…");
-  try {
-    const document = await runQuery("operator.list", { library: library.name });
-    state.operators = document.operators || [];
-    operatorPage = 0;
-    renderOperatorList();
-  } catch (error) {
-    state.operators = [];
-    status.textContent = `${b80ErrorBrief(error)}`;
-    list.innerHTML = `<li class="muted">${esc(L("无法读取算子列表。请检查权限或稍后重试。", "Could not load the operator list. Check permissions or try again."))}</li>`;
-    clearOperatorListPager();
-  }
-}
-
-async function showOperator(library, operator) {
-  operatorDetailSelection = { library, operator };
-  const request = ++operatorDetailRequest;
-  const detail = $("#operator-detail");
-  detail.hidden = false;
-  detail.textContent = L("正在读取算子详情…", "Loading operator details…");
-  try {
-    // operator.show takes the local operator name; the list carries the
-    // library-qualified identifier (e.g. ``operon-seed.acf``). Passing the
-    // full identifier made the backend prepend the library a second time.
-    const localName = String(operator).startsWith(`${library}.`)
-      ? String(operator).slice(String(library).length + 1)
-      : String(operator);
-    const document = await runQuery("operator.show", { library, operator: localName });
-    if (request !== operatorDetailRequest) return;
-    detail.innerHTML = operatorDetailHtml(document);
-    const raw = detail.querySelector(".operator-raw-json");
-    if (raw) raw.textContent = pretty(document);
-  } catch (error) {
-    if (request !== operatorDetailRequest) return;
-    detail.textContent = L("读取算子详情失败：", "Could not read operator details: ") + `${error.code || "error"}: ${error.message || ""}`;
-  }
-}
-
-function operatorDetailHtml(document) {
-  const schema = document.params_schema || {};
-  const properties = schema.properties || {};
-  const typeName = {
-    number: L("数值", "number"), integer: L("整数", "integer"), string: L("文本", "string"),
-    boolean: L("布尔值", "boolean"), array: L("列表", "array"), object: L("对象", "object"),
-  };
-  const comma = L("、", ", ");
-  const rows = Object.entries(properties).map(([name, spec]) => {
-    const rules = [];
-    if (spec.type) rules.push(typeName[spec.type] || spec.type);
-    if (spec.minimum !== undefined) rules.push(L("不小于 ", "at least ") + spec.minimum);
-    if (spec.maximum !== undefined) rules.push(L("不大于 ", "at most ") + spec.maximum);
-    if (spec.default !== undefined) rules.push(L("默认 ", "default ") + (typeof spec.default === "object" ? JSON.stringify(spec.default) : spec.default));
-    if (Array.isArray(spec.enum)) rules.push(L("可选 ", "one of ") + spec.enum.join(comma));
-    return `<tr><td><strong>${esc(spec.title || name)}</strong><code>${esc(name)}</code></td><td>${esc(spec.description || L("未填写说明", "No description provided"))}</td><td>${esc(rules.join(L("；", "; ")) || L("未声明约束", "No declared constraints"))}</td></tr>`;
-  }).join("");
+  const op = selected.metadata;
+  const none = L("无", "None");
+  const join = lines => lines.join(L("、", ", ")) || none;
+  const ports = obj => join(Object.entries(obj).map(([key, kind]) => `${key} · ${kind}`));
+  const rows = Object.entries(op.parameters).map(([name, spec]) => `
+    <tr><td><code>${esc(name)}</code></td><td>${esc(spec.type)}</td>
+    <td>${spec.required ? L("必填", "Required") : L("可选", "Optional")}</td></tr>`).join("");
   const params = rows
-    ? `<table class="operator-param-table"><thead><tr><th>${esc(L("参数", "Parameter"))}</th><th>${esc(L("说明", "Description"))}</th><th>${esc(L("取值规则", "Rules"))}</th></tr></thead><tbody>${rows}</tbody></table>`
-    : `<p class="muted">${esc(L("此算子没有声明参数。", "This operator declares no parameters."))}</p>`;
-  const required = (schema.required || []).join(comma) || L("无", "None");
-  const outputName = (output) => typeof output === "string"
-    ? output
-    : ((output && (output.name || output.id || output.title)) || JSON.stringify(output));
-  const outputs = Array.isArray(document.outputs) && document.outputs.length
-    ? (currentLanguage() === "zh" ? `${document.outputs.length} 项：${document.outputs.map(outputName).join(comma)}` : `${document.outputs.length}: ${document.outputs.map(outputName).join(comma)}`)
-    : L("未声明（以实际执行结果为准）", "Not declared (see actual execution results)");
-  const declaredInputs = Array.isArray(document.inputs) ? document.inputs : null;
-  const inputs = declaredInputs
-    ? (declaredInputs.length ? declaredInputs.map(outputName).join(comma) : L("未声明输入", "No declared inputs"))
-    : L("接口未提供输入清单（参见下方参数定义）", "The API returned no input list; see the parameter definitions below.");
-  return `<div class="operator-detail-view">
-    <p class="eyebrow">${esc(L("算子详情", "Operator details"))}</p>
-    <h3>${esc(document.title || document.id)}</h3>
-    <p class="muted">${esc(document.description || L("服务未返回文字说明。", "The service returned no description."))}</p>
+    ? `<table class="operator-param-table"><thead><tr><th>${L("参数", "Parameter")}</th>
+       <th>${L("类型", "Type")}</th><th>${L("是否必填", "Required")}</th></tr></thead><tbody>${rows}</tbody></table>`
+    : `<p class="muted">${L("此算子没有声明参数。", "This operator declares no parameters.")}</p>`;
+  const assets = op.assets.map(asset => `<div><dt>${esc(asset.id)}</dt><dd>${esc(asset.mount)}
+    <br>SHA-256 <code>${esc(asset.selector.sha256)}</code></dd></div>`).join("");
+  detail.innerHTML = `<div class="operator-detail-view">
+    <p class="eyebrow">${L("算子详情", "Operator details")}</p>
+    <h3>${esc(op.name)} <span class="badge">${esc(op.version)}</span></h3>
+    <p class="muted">${esc(selected.description?.[currentLanguage()])}</p>
     <dl class="operator-detail-meta">
-      <div><dt>${esc(L("算子标识", "Operator ID"))}</dt><dd>${esc(document.id || "—")}</dd></div>
-      <div><dt>${esc(L("所属算子库", "Library"))}</dt><dd>${esc(document.library || "—")} ${esc(document.library_version || "")}</dd></div>
-      <div><dt>${esc(L("入口", "Entry point"))}</dt><dd>${esc(document.entry_point || "—")}</dd></div>
-      <div><dt>${esc(L("输入", "Inputs"))}</dt><dd>${esc(inputs)}</dd></div>
-      <div><dt>${esc(L("必填参数", "Required parameters"))}</dt><dd>${esc(required)}</dd></div>
-      <div><dt>${esc(L("输出", "Outputs"))}</dt><dd>${esc(outputs)}</dd></div>
+      <div><dt>${L("输入", "Inputs")}</dt><dd>${esc(ports(op.inputs))}</dd></div>
+      <div><dt>${L("输出", "Outputs")}</dt><dd>${esc(ports(op.outputs))}</dd></div>
+      <div><dt>${L("环境要求", "Environment requirements")}</dt><dd>${esc(join(op.environment))}</dd></div>
     </dl>
-    <h4>${esc(L("参数定义", "Parameter schema"))}</h4>${params}
-    <details class="operator-raw-details"><summary>${esc(L("查看技术详情（JSON）", "View technical details (JSON)"))}</summary><pre class="operator-raw-json"></pre></details>
+    <h4>${L("参数定义", "Parameters")}</h4>${params}
+    <h4>${L("所需资产", "Required assets")}</h4>
+    ${assets ? `<dl class="operator-detail-meta">${assets}</dl>` : `<p class="muted">${none}</p>`}
+    <details class="operator-raw-details"><summary>${L("查看技术详情（JSON）", "View technical details (JSON)")}</summary><pre class="operator-raw-json"></pre></details>
   </div>`;
+  detail.querySelector(".operator-raw-json").textContent = pretty(op);
 }
 
 
@@ -4296,6 +4267,7 @@ Object.assign(I18N_ZH, {
   "Graph outputs": "图的最终输出", "Output name": "输出名称",
   "Build with these inputs": "用当前输入打包", "Open capsule in analysis": "在分析页打开胶囊",
   "My saved revisions": "我的图修订", "Graph name, ID or revision": "图名、图 ID 或修订",
+  "Implementation version": "实现版本", "Name, description, port or parameter": "算子名称、说明、端口或参数",
   "Inputs": "输入", "Nodes / connections": "节点 / 连接", "Outputs": "输出",
   "Download all outputs (JSON)": "下载全部输出（JSON）",
   "Request ID": "请求号", "Retry with the same ID": "用原请求号重试", "Dismiss retry": "放弃重试",
@@ -5648,12 +5620,7 @@ function route() {
       $("#capsule-detail").textContent = `${b80ErrorBrief(error)}`;
     });
   }
-  if (name === "operators") {
-    loadLibraries().catch((error) => {
-      $("#operator-status").hidden = false;
-      $("#operator-status").textContent = `${b80ErrorBrief(error)}`;
-    });
-  }
+  if (name === "operators") loadOperators();
   if (name !== "profile" && (state.tokenDetail?.ephemeral || state.tokenDetail?.key === "token.issuing" || !$("#token-client-config").hidden)) {
     state.tokenGeneration += 1;
     state.tokenDetail = null;
@@ -5707,6 +5674,7 @@ async function logout() {
 // that are already valid. Async callers refresh the snapshots afterwards.
 function renderLocalizedSnapshots() {
   analysisPage.renderStatus();
+  renderOperatorList();
   renderTableLibrary($("#library-tables"), localRootRow()?.table_library);
   setRemoteNotice(state.remoteNotice);
   // A language refresh invalidates any in-flight issue whose post-load work
@@ -6036,26 +6004,24 @@ function bind() {
     if (view) showPlan(view);
     if (remove) deletePlan(remove);
   });
-  $("#refresh-operators").addEventListener("click", () => {
-    loadLibraries().catch((error) => {
-      $("#operator-status").hidden = false;
-      $("#operator-status").textContent = `${b80ErrorBrief(error)}`;
-    });
+  $("#refresh-operators").addEventListener("click", () => loadOperators());
+  $("#operator-version").addEventListener("change", event => {
+    operatorView.version = event.target.value;
+    operatorView.page = 0;
+    renderOperatorList();
   });
-  $("#operator-library").addEventListener("change", () => {
-    $("#operator-search").value = "";
-    operatorPage = 0;
-    loadOperators().catch((error) => {
-      $("#operator-status").hidden = false;
-      $("#operator-status").textContent = `${b80ErrorBrief(error)}`;
-    });
+  $("#operator-search").addEventListener("input", () => { operatorView.page = 0; renderOperatorList(); });
+  $("#operator-prev").addEventListener("click", () => { operatorView.page--; renderOperatorList(); });
+  $("#operator-next").addEventListener("click", () => { operatorView.page++; renderOperatorList(); });
+  $("#operator-list").addEventListener("keydown", event => {
+    if ((event.key === "Enter" || event.key === " ") && event.target.matches("li[data-operator]")) {
+      event.preventDefault();
+      event.target.click();
+    }
   });
-  $("#operator-search").addEventListener("input", () => { operatorPage = 0; renderOperatorList(); });
-  $("#operator-prev").addEventListener("click", () => { if (operatorPage > 0) { operatorPage -= 1; renderOperatorList(); } });
-  $("#operator-next").addEventListener("click", () => { operatorPage += 1; renderOperatorList(); });
   $("#operator-list").addEventListener("click", (event) => {
     const row = event.target.closest("li[data-operator]");
-    if (row) showOperator(row.dataset.library, row.dataset.operator);
+    if (row) showOperator(row.dataset.operator, row.dataset.version);
   });
   $("#build-capsule").addEventListener("click", buildCapsule);
   $("#canvas-search").addEventListener("input", (event) => {

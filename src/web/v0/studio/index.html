@@ -301,19 +301,20 @@ operon account bootstrap</pre>
     <section id="page-operators" class="card" hidden>
       <h2>Operators</h2>
       <div class="row">
-        <label>Library
-          <select id="operator-library"><option value="">No library</option></select>
+        <label>Implementation version
+          <select id="operator-version" data-no-i18n disabled></select>
         </label>
         <button id="refresh-operators" class="ghost" type="button">Refresh</button>
       </div>
-      <p id="operator-status" class="muted" hidden></p>
+      <p id="operator-install" class="table-library-info" hidden></p>
+      <p id="operator-status" class="muted" role="status" hidden></p>
       <div class="row">
-        <label>搜索算子 <input id="operator-search" type="search" placeholder="按标识、名称或类别筛选" size="30"></label>
-        <button id="operator-prev" class="ghost" type="button">上一页</button>
+        <label>搜索算子 <input id="operator-search" type="search" placeholder="Name, description, port or parameter" size="30" autocomplete="off"></label>
+        <button id="operator-prev" class="ghost" type="button" disabled>上一页</button>
         <span id="operator-page-info" class="muted small"></span>
-        <button id="operator-next" class="ghost" type="button">下一页</button>
+        <button id="operator-next" class="ghost" type="button" disabled>下一页</button>
       </div>
-      <ul id="operator-list" class="list"><li class="muted">从上方选择一个算子库查看算子；若列表为空，请先安装算子库。</li></ul>
+      <ul id="operator-list" class="list" data-no-i18n></ul>
       <pre id="operator-detail" hidden></pre>
     </section>
 
