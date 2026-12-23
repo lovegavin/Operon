@@ -81,6 +81,7 @@ PASSWORD_ALPHABET = string.ascii_letters + string.digits + PASSWORD_SYMBOLS
 
 ROLES = ("owner", "admin", "agent")
 LEGACY_ROLES = {"user": "agent"}
+COMPUTE_COMMANDS = frozenset({"account.grant-compute", "account.revoke-compute"})
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 LOCKOUT_FAILURES = 5
@@ -871,13 +872,17 @@ class Accounts:
             "password": password if generated else None,
         }
 
-    def list(self):
+    def list(self, *, compute_root=None, only=None):
         """Public account view; never exposes hashes or recovery digests."""
-        document = self._load_accounts()
-        return [
-            self._public(document["accounts"][username])
-            for username in sorted(document["accounts"])
-        ]
+        rows = []
+        for username, account in sorted(self._load_accounts()["accounts"].items()):
+            if only is not None and username != only:
+                continue
+            row = self._public(account)
+            if compute_root is not None:
+                row["compute_granted"] = bool(self._granted_binding(account, compute_root))
+            rows.append(row)
+        return rows
 
     def disable(self, username):
         username = _clean_username(username)
@@ -1385,10 +1390,17 @@ class Accounts:
             raise AccountsError("account_disabled", "account is disabled")
         now = self._now()
         expires = now + timedelta(seconds=ELEVATED_SECONDS)
+        approval = {}
+        command, _, target = (purpose or "").partition(":")
+        if command in COMPUTE_COMMANDS and target:
+            if account.get("role") != "owner":
+                raise AccountsError("forbidden", "only the owner can approve compute access")
+            approval["compute_generation"] = self.peer_generation(target, initialize=True)
         token_id = secrets.token_hex(8)
         token = "elv." + token_id + "." + secrets.token_urlsafe(32)
         store = self._load_elevated()
         store["tokens"][token_id] = {
+            **approval,
             "token_id": token_id,
             "sub": username,
             "purpose": purpose,
@@ -1410,7 +1422,7 @@ class Accounts:
             "purpose": purpose,
         }
 
-    def consume_elevated(self, token, purpose):
+    def consume_elevated(self, token, purpose, *, compute_owner=None):
         """Consume an elevated token for exactly one privileged purpose."""
         if not isinstance(purpose, str) or not purpose.strip():
             raise AccountsError("purpose_invalid", "purpose must not be empty")
@@ -1446,6 +1458,19 @@ class Accounts:
         account = document["accounts"].get(record.get("sub"))
         if account is None or account.get("status") != "active":
             raise AccountsError("invalid_elevated", "account is not active")
+        if compute_owner is not None:
+            command, _, target = purpose.partition(":")
+            if (command not in COMPUTE_COMMANDS or bound != purpose or account["username"] != compute_owner
+                    or account.get("role") != "owner" or not record.get("compute_generation")
+                    or record["compute_generation"] != _peer_generation(document["accounts"].get(target, {}))):
+                raise AccountsError("elevated_purpose_mismatch", "need owner approval for this compute account")
+            # Concurrent CLI processes can both have read the old ticket ledger.
+            claims = self.accounts_dir / "compute-approvals"
+            _ensure_dir(claims)
+            try:
+                (claims / digest).touch(mode=0o600, exist_ok=False)
+            except FileExistsError:
+                raise AccountsError("elevated_used", "elevated token was already used") from None
         record["used_at"] = _iso(now)
         record["used_purpose"] = purpose
         self._save_elevated(store)
@@ -1454,6 +1479,8 @@ class Accounts:
             account=account["username"],
             details={"token_id": token_id, "purpose": purpose},
         )
+        if compute_owner is not None:
+            return record["compute_generation"]
         return dict(self._public(account), purpose=purpose)
 
     def list_elevated(self, username=None):
@@ -1501,6 +1528,56 @@ class Accounts:
         """Identify this active account, not a username or a creation timestamp."""
         account = self._peer_account(username, initialize=initialize)
         return _peer_generation(account)
+
+    def _grant_path(self, username):
+        # Separate files avoid rewriting other accounts' grants on each change.
+        key = hashlib.sha256(username.encode("utf-8")).hexdigest()
+        return self.accounts_dir / "compute-grants" / key
+
+    @staticmethod
+    def _compute_binding(account, root_id):
+        generation = _peer_generation(account)
+        if not generation or not root_id or account.get("status") != "active":
+            return None
+        raw = json.dumps([root_id, account["username"], generation],
+                         ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _granted_binding(self, account, root_id):
+        binding = self._compute_binding(account, root_id)
+        if not binding:
+            return None
+        try:
+            stored = self._grant_path(account["username"]).read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise AccountsError("state_corrupt", "cannot read compute grant") from error
+        return binding if stored == binding.encode("ascii") else None
+
+    def compute_binding(self, username, root_id):
+        return self._granted_binding(self._peer_account(username), root_id)
+
+    def set_compute_grant(self, username, root_id, *, granted, actor, approved_generation=None):
+        """Change only delegated compute permission, not login rights."""
+        owner = self._peer_account(actor)
+        if owner.get("role") != "owner":
+            raise AccountsError("forbidden", "only the owner can change compute grants")
+        username = _clean_username(username)
+        path = self._grant_path(username)
+        account = self._peer_account(username, initialize=granted)
+        if approved_generation is not None and approved_generation != _peer_generation(account):
+            raise AccountsError("account_changed", "compute account changed; confirm again")
+        if granted:
+            binding = self._compute_binding(account, root_id)
+            if not binding:
+                raise AccountsError("root_identity_unavailable", "compute root identity required")
+            _write_bytes(path, binding.encode("ascii"))
+        else:
+            _remove(path)
+        self._audit("compute-grant" if granted else "compute-revoke", account=username,
+                    details={"actor": owner["username"], "root_id": root_id})
+        return {"username": username, "compute_granted": granted}
 
     def _peer_account(self, username, *, initialize=False):
         username = _clean_username(username)

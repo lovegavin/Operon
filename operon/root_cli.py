@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import __version__
 from .version import build_int as _product_build
-from .accounts import DEFAULT_MCP_KEY_TTL_DAYS, Accounts, AccountsError
+from .accounts import COMPUTE_COMMANDS, DEFAULT_MCP_KEY_TTL_DAYS, Accounts, AccountsError
 from .authorization import (
     AuthorizationError,
     cli_capability,
@@ -510,6 +510,8 @@ COMMAND_TREE = """Operon root commands:
   account delete USER
   account reset USER
   account unlock USER
+  account grant-compute USER
+  account revoke-compute USER
   account password [--user USER]
   login --user USER [--password-stdin]
   logout
@@ -676,6 +678,8 @@ def _build_parser():
         ("delete", "delete an account"),
         ("reset", "reset an account password"),
         ("unlock", "clear an account lockout"),
+        ("grant-compute", "allow delegated computation on this root"),
+        ("revoke-compute", "revoke delegated computation on this root"),
     ):
         command = account_sub.add_parser(name, help=text)
         command.add_argument("username")
@@ -1115,6 +1119,8 @@ _HANDLERS = {
     ("account", "delete"): "cmd_account_delete",
     ("account", "reset"): "cmd_account_reset",
     ("account", "unlock"): "cmd_account_unlock",
+    ("account", "grant-compute"): "cmd_account_compute",
+    ("account", "revoke-compute"): "cmd_account_compute",
     ("account", "password"): "cmd_account_password",
     ("auth", "login"): "cmd_login",
     ("auth", "logout"): "cmd_logout",
@@ -1389,10 +1395,16 @@ class RootApp:
             return "none"
         return str(getattr(command, "ticket", "none") or "none")
 
-    def _consume_command_ticket(self, ticket, command_id):
+    def _consume_command_ticket(self, ticket, command_id, *, actor=None, target=None):
         """Consume the one-shot ticket the catalog requires for this command."""
 
         spec = self._command_ticket_spec(command_id)
+        if command_id in COMPUTE_COMMANDS:
+            if not actor or not target or spec != "command":
+                raise CLIError("ticket_binding_mismatch", "compute approval required", EXIT_AUTH)
+            if not ticket:
+                raise CLIError("ticket_required", "owner ticket required: --purpose %s:%s" %
+                               (command_id, target), EXIT_AUTH)
         if spec == "plan":
             # Plan-scoped tickets are consumed by the command that materialises
             # the plan (mailbox.put), not by this generic gate.
@@ -1408,6 +1420,8 @@ class RootApp:
                 EXIT_AUTH,
             )
         try:
+            if command_id in COMPUTE_COMMANDS:
+                return self.accounts.consume_elevated(ticket, command_id + ":" + target, compute_owner=actor)
             self.accounts.consume_elevated(ticket, command_id)
         except AccountsError as error:
             raise CLIError(
@@ -1487,7 +1501,12 @@ class RootApp:
                     EXIT_USAGE,
                 )
             return
-        self._consume_command_ticket(ticket, command_id)
+        if command_id in COMPUTE_COMMANDS:
+            args.approved_generation = self._consume_command_ticket(
+                ticket, command_id, actor=account["username"], target=args.username
+            )
+        else:
+            self._consume_command_ticket(ticket, command_id)
 
     # -- maintenance --------------------------------------------------
 
@@ -1951,32 +1970,48 @@ class RootApp:
         )
         return EXIT_OK
 
-    def cmd_account_list(self, args):
+    def cmd_account_compute(self, args):
+        from .root_state import root_fingerprint
+
+        _, caller = self.require_session()
+        granted = args.account_command == "grant-compute"
         try:
-            accounts = self.accounts.list()
+            root_id = self.remote_adapter.local_root_id() if granted else root_fingerprint(self.root)
+            result = self.accounts.set_compute_grant(
+                args.username, root_id, granted=granted, actor=caller["username"],
+                approved_generation=args.approved_generation,
+            )
+        except RemoteError as error:
+            raise _map_remote_error(error) from error
         except AccountsError as error:
             raise _map_accounts_error(error)
-        # An authenticated starter sees only their own account. Account
-        # management stays with the existing owner role; the owner still
-        # receives the complete directory they already manage.
-        _record, caller = self.require_session()
-        if not is_owner(caller):
-            own = str(caller.get("username") or "")
-            accounts = [
-                item for item in accounts
-                if str(item.get("username") or "") == own
-            ]
+        action = "granted" if granted else "revoked"
+        self.emit(result, "Delegated compute %s for '%s'." % (action, result["username"]))
+        return EXIT_OK
+
+    def cmd_account_list(self, args):
+        from .root_state import root_fingerprint
+
+        _, caller = self.require_session()
+        try:
+            accounts = self.accounts.list(
+                compute_root=root_fingerprint(self.root) or "",
+                only=None if is_owner(caller) else caller["username"],
+            )
+        except AccountsError as error:
+            raise _map_accounts_error(error)
         rows = [
             [
                 item.get("username", ""),
                 item.get("role", ""),
                 item.get("status", ""),
                 item.get("locked", False),
+                item["compute_granted"],
                 item.get("created_at", ""),
             ]
             for item in accounts
         ]
-        text = _table(["USERNAME", "ROLE", "STATUS", "LOCKED", "CREATED"], rows)
+        text = _table(["USERNAME", "ROLE", "STATUS", "LOCKED", "COMPUTE", "CREATED"], rows)
         self.emit({"accounts": accounts}, text)
         return EXIT_OK
 

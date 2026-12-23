@@ -28,8 +28,9 @@ def pair(tmp_path):
     accounts = Accounts(tmp_path / 'b/data', tmp_path / 'b/secrets')
     accounts.create('worker')
     token = accounts.issue_remote_session('worker')['session_token']
-    grants = {'worker': accounts.peer_generation('worker')}
-    inbox = Inbox(accounts, 'root-b', token, grants=grants)
+    accounts.create('owner', 'owner')
+    accounts.set_compute_grant('worker', 'root-b', granted=True, actor='owner')
+    inbox = Inbox(accounts, 'root-b', token)
     outbox = Outbox(workspace)
     run = outbox.prepare(build(workspace), inbox.target)
     return outbox, inbox, outbox.submission(run, inbox.target)
@@ -75,7 +76,7 @@ def test_retry_after_lost_responses_and_explicit_rerun(pair, monkeypatch):
     assert not list((peer.directory / 'cache').iterdir())
     assert not (peer.accounts.data_root / 'analysis').exists()
     for document in (request, reply, peer.status(request)):
-        assert peer.session not in json.dumps(document) and peer.grants['worker'] not in json.dumps(document)
+        assert peer.session not in json.dumps(document) and peer.accounts.peer_generation('worker') not in json.dumps(document)
 
 
 def test_concurrent_submit_and_execute_once(pair, monkeypatch):
@@ -106,25 +107,25 @@ def test_grant_lifetime_is_not_login_or_account_name(pair):
     accounts = peer.accounts
     peer.submit(req, plan)
     peer.execute(req)
-    peer.grants.clear()
+    accounts.set_compute_grant('worker', 'root-b', granted=False, actor='owner')
     for method in (peer.execute, peer.fetch, peer.cancel, peer.status):
         check('permission_denied', method, req)
     check('permission_denied', peer.submit, req, plan)
-    peer.grants['worker'] = accounts.peer_generation('worker')
+    accounts.set_compute_grant('worker', 'root-b', granted=True, actor='owner')
     accounts.revoke_remote_session(peer.session)
     with pytest.raises(AccountsError, match='revoked'):
         peer.fetch(req)
     token = accounts.issue_remote_session('worker')['session_token']
-    renewed = Inbox(accounts, 'root-b', token, grants=peer.grants)
+    renewed = Inbox(accounts, 'root-b', token)
     assert renewed.fetch(req)['request'] == req
     accounts.delete('worker')
     accounts.create('worker')
     token = accounts.issue_remote_session('worker')['session_token']
     with pytest.raises(AnalysisError) as exc:
-        Inbox(accounts, 'root-b', token, grants=peer.grants)
+        Inbox(accounts, 'root-b', token)
     assert exc.value.code == 'permission_denied'
-    peer.grants['worker'] = accounts.peer_generation('worker')
-    other = Inbox(accounts, 'root-b', token, grants=peer.grants)
+    accounts.set_compute_grant('worker', 'root-b', granted=True, actor='owner')
+    other = Inbox(accounts, 'root-b', token)
     check('target_changed', out.submission, req['run_id'], other.target)
     check('target_changed', other.fetch, req)
     check('not_found', other.fetch, dict(req, target=other.target))
@@ -179,6 +180,30 @@ def test_cancel_before_start_and_between_steps(pair, monkeypatch):
     assert not list((peer.directory / 'cache').iterdir())
 
 
+def test_revoke_from_another_instance_while_executing(pair, monkeypatch):
+    out, peer, (req, plan) = pair
+    peer.submit(req, plan)
+    admin = Accounts(peer.accounts.data_root, peer.accounts.secrets_root)
+    original = interpreter._run
+
+    def revoke(*args):
+        result = original(*args)
+        admin.set_compute_grant('worker', 'root-b', granted=False, actor='owner')
+        return result
+
+    monkeypatch.setattr(interpreter, '_run', revoke)
+    check('permission_denied', peer.execute, req)
+    check('permission_denied', peer.fetch, req)
+    assert admin.verify_remote_session(peer.session)['sub'] == 'worker'
+    assert not list((peer.directory / 'cache').iterdir())
+    admin.set_compute_grant('worker', 'root-b', granted=True, actor='owner')
+    assert peer.execute(req)['state'] == 'cancelled'
+    reply = peer.fetch(req)
+    record = reply['envelope']['record']
+    assert len(record['steps']) == 1 and 'result' not in record
+    check('cancelled', out.collect, req['run_id'], peer.target, reply)
+
+
 def test_reject_damaged_return_before_append(pair):
     out, peer, (req, plan) = pair
     peer.submit(req, plan)
@@ -217,7 +242,7 @@ args = json.loads(sys.stdin.readline())
 if not args['allow_execution']:
     interpreter.execute = unavailable
 accounts = Accounts(args['data'], args['secrets'])
-peer = Inbox(accounts, 'root-b', args['session'], grants=args['grants'])
+peer = Inbox(accounts, 'root-b', args['session'])
 if args.get('pause'):
     import os
     from operon import analysis_delegation
@@ -255,7 +280,7 @@ def test_process_restart_after_lost_ack_and_result(pair, monkeypatch):
     def invoke(method, *params, drop=False, allow_execution=False):
         payload = dict(method=method, params=params, drop=drop, allow_execution=allow_execution,
                        data=str(peer.accounts.data_root), secrets=str(peer.accounts.secrets_root),
-                       session=peer.session, grants=peer.grants)
+                       session=peer.session)
         result = subprocess.run([sys.executable, '-B', '-c', _WORKER], input=json.dumps(payload),
                                 timeout=15, capture_output=True, text=True, check=True)
         if drop:
@@ -324,7 +349,7 @@ def test_worker_exit_before_or_after_publication(pair, monkeypatch, pause):
     peer.submit(req, plan)
     payload = dict(method='execute', params=[req], pause=pause, allow_execution=True,
                    data=str(peer.accounts.data_root), secrets=str(peer.accounts.secrets_root),
-                   session=peer.session, grants=peer.grants)
+                   session=peer.session)
     cache = peer.directory / 'cache' / run
     sibling = cache.with_name('run_' + '1' * 32)
     sibling.mkdir(parents=True)

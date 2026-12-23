@@ -8,6 +8,7 @@ import os
 import shutil
 import uuid
 
+from .accounts import AccountsError
 from .analysis import AnalysisError, Workspace, _CAPSULE, _RUN, _create, _digest, _id, _publish, _read
 
 
@@ -107,10 +108,9 @@ class Outbox:
 class Inbox:
     """Local worker for an explicitly granted account. Keep incoming plans out of authoring."""
 
-    def __init__(self, accounts, root_id, session, *, grants):
+    def __init__(self, accounts, root_id, session):
         self.accounts = accounts
         self.session = session
-        self.grants = grants
         if not isinstance(root_id, str) or not root_id.strip():
             raise AnalysisError('invalid_argument', 'Verified compute root required')
         self.target = self._authorized_target(root_id)
@@ -118,19 +118,32 @@ class Inbox:
 
     def _authorized_target(self, root_id):
         user = self.accounts.verify_remote_session(self.session)['sub']
-        generation = self.accounts.peer_generation(user)
-        if not generation or self.grants.get(user) != generation:
+        binding = self.accounts.compute_binding(user, root_id)
+        if not binding:
             raise AnalysisError('permission_denied', 'No compute grant for this account')
         # Recheck the session after resolving the account generation.
         if self.accounts.verify_remote_session(self.session)['sub'] != user:
             raise AnalysisError('permission_denied', 'Peer account changed')
-        return {'root_id': root_id, 'account': user, 'binding': _digest([root_id, user, generation])}
+        return {'root_id': root_id, 'account': user, 'binding': binding}
 
-    def _paths(self, request, *, new=False):
+    def _check_access(self):
         target = self._authorized_target(self.target['root_id'])
         if target != self.target:
             raise AnalysisError('target_changed', 'Peer account changed')
-        capsule, run = _check_request(request, target)
+
+    def _cancelled(self, job):
+        if (job / 'cancel.json').exists():
+            return True
+        try:
+            self._check_access()
+        except (AccountsError, AnalysisError):
+            # Stop at the next step boundary; keep the terminal record local.
+            return True
+        return False
+
+    def _paths(self, request, *, new=False):
+        self._check_access()
+        capsule, run = _check_request(request, self.target)
         job = self.directory / 'jobs' / run
         if not new and _load(job / 'request.json') != request:
             raise AnalysisError('request_conflict', 'Run already bound to another capsule')
@@ -141,6 +154,7 @@ class Inbox:
         Workspace._verify_plan(request['capsule_id'], plan)
         if (job / 'request.json').exists():
             return self.status(request)
+        self._check_access()
         _publish(directory / 'plan.json', plan)
         # Publish the queue entry last. Only an admitted plan can become runnable.
         _create(job / 'request.json', _stored(request))
@@ -204,7 +218,7 @@ class Inbox:
             if acquired and _create(job / 'claim.json', {'action': 'execute'}):
                 cache = self.directory / 'cache' / run
                 obj = Workspace._execute(capsule, run, *verified, cache,
-                                         cancelled=lambda: (job / 'cancel.json').exists())
+                                         cancelled=lambda: self._cancelled(job))
                 _clear_cache(cache)
                 _publish(directory / 'runs' / (run + '.json'), obj)
         return self.status(request)
@@ -214,4 +228,5 @@ class Inbox:
         obj = self._terminal(request, job, directory)
         if obj is None:
             raise AnalysisError('not_found', 'Run has no published result yet')
+        self._check_access()
         return {'request': request, 'envelope': obj}

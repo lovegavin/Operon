@@ -59,7 +59,7 @@ def live_studio(tmp_path, monkeypatch, request):
     @app.post('/_observe')
     def observe(data: dict):
         observations.put(data)
-        if 'revision' in data or 'downloading' in data:
+        if 'revision' in data or 'downloading' in data or 'granted' in data:
             resume.wait(60)
 
     app.mount('/', create_app(tmp_path))
@@ -200,6 +200,27 @@ def test_one_click_group_and_recover(live_studio):
     assert '共 1 组，2 个有效值' in observed['report']
 
 
+@pytest.mark.parametrize('live_studio', ['await grants()'], indirect=True, ids=['compute-grants'])
+def test_owner_grants_and_revokes_across_live_studio_and_worker(live_studio, tmp_path):
+    from operon.analysis import AnalysisError
+    from operon.analysis_delegation import Inbox
+    from operon.root_state import root_fingerprint
+
+    observations, resume, accounts, _ = live_studio
+    session = accounts.issue_remote_session('alice')['session_token']
+    assert observations.get(timeout=45) == {'granted': True}
+    root_id = root_fingerprint(tmp_path)
+    worker = Inbox(Accounts(tmp_path / 'data', tmp_path / 'secrets'), root_id, session)
+    assert worker.target['account'] == 'alice'
+    assert accounts.compute_binding('bob', root_id) is None
+    resume.set()
+    assert observations.get(timeout=45) == {'revoked': True}
+    with pytest.raises(AnalysisError) as exc:
+        Inbox(accounts, root_id, session)
+    assert exc.value.code == 'permission_denied'
+    assert accounts.verify_remote_session(session)['sub'] == 'alice'
+
+
 DRIVER = r"""<!doctype html><meta charset="utf-8"><iframe src="/"></iframe><script>
 const observe = data => fetch('/_observe', {method:'POST', headers:{'Content-Type':'application/json'},
                                          body:JSON.stringify(data)});
@@ -213,7 +234,7 @@ async function exercise() {
   async function wait(step, ready) {
     const end = Date.now() + 15000;
     while (!ready() || field('controls').disabled) {
-      if (Date.now() > end) throw Error(step + ': ' + doc.querySelector('#login-error').textContent + field('status').textContent);
+      if (Date.now() > end) throw Error(step + ': ' + doc.querySelector('#login-error').textContent + field('status').textContent + doc.querySelector('#account-detail').textContent);
       await new Promise(resolve => setTimeout(resolve, 50));
     }
   }
@@ -254,6 +275,28 @@ async function exercise() {
     return {capsule:field('capsule').value, run:field('run-id').value,
       rows:Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent)),
       report:field('report').textContent, chart:await (await fetch(field('chart').src)).text()};
+  }
+  async function grants() {
+    check(doc.querySelector('#topbar-accounts').hidden, 'agent cannot grant');
+    await logout();
+    await login('Owner');
+    doc.querySelector('#topbar-accounts').click();
+    const button = action => doc.querySelector(`[data-account-action="${action}-compute"][data-account-name="alice"]`);
+    const confirm = async (action, next) => {
+      await wait(action, () => button(action));
+      button(action).click();
+      await wait('ticket', () => doc.querySelector('#credential-dialog').open);
+      const detail = doc.querySelector('#credential-detail').textContent;
+      check(detail.includes('alice') && detail.includes('owner'), 'ticket identifies both accounts');
+      doc.querySelector('#credential-input').value = 'Owner-Test-12345';
+      doc.querySelector('#credential-form').requestSubmit();
+      await wait(next, () => button(next));
+      check(!doc.querySelector('#credential-input').value && !button(action), 'clear ticket and refresh');
+    };
+    await confirm('grant', 'revoke');
+    await observe({granted:true});
+    await confirm('revoke', 'grant');
+    await observe({revoked:true});
   }
   async function quick() {
     input('group', '店名'); input('value', '金额'); input('csv', '');

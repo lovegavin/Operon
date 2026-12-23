@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from . import authorization, command_catalog
-from .accounts import Accounts, AccountsError
+from .accounts import COMPUTE_COMMANDS, Accounts, AccountsError
 from .paths import data_dir, secrets_dir
 from .command_catalog import ArgSpec, Catalog, CommandSpec
 
@@ -271,7 +271,7 @@ def _admin_ticket_command(
     consume or issue a ticket.  ``arguments is None`` is the schema view; a
     concrete dispatch always supplies the validated payload.
     """
-    if account is None or command.ticket != "command":
+    if account is None or command.ticket != "command" or command.id in COMPUTE_COMMANDS:
         return False
     if not authorization.is_admin(account):
         return False
@@ -338,6 +338,11 @@ def input_schema(
                 "it is consumed by this call." % command.id
             ),
         }
+        if command.id in COMPUTE_COMMANDS:
+            properties["ticket"]["description"] = (
+                f"Owner approval: operon elevated issue --purpose {command.id}:NAME "
+                "(replace NAME with the exact target account). Never request the owner's password."
+            )
         # root.update has read-only status/check forms that the root CLI
         # deliberately refuses to consume a ticket for.  Mirrored here so MCP
         # clients can inspect status without being told a ticket is mandatory.
@@ -748,7 +753,9 @@ def dispatch_tool(
             return _error(
                 "ticket_required",
                 "%s needs a one-shot ticket in the 'ticket' argument "
-                "(operon elevated issue --purpose %s)" % (command.id, command.id),
+                "(operon elevated issue --purpose %s)" % (
+                    command.id, command.id + (":NAME" if command.id in COMPUTE_COMMANDS else "")
+                ),
             )
         ticket = raw.strip()
     elif read_only_root_update:

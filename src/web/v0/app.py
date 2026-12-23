@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from operon import command_tasks, mcp_service
-from operon.accounts import Accounts
+from operon.accounts import COMPUTE_COMMANDS, Accounts
 from operon.paths import data_dir, secrets_dir, workspaces_dir
 
 from src.web.v0 import commands as bridge
@@ -309,6 +309,8 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         if not purpose:
             raise ApiError("invalid_argument", "'purpose' is required")
         if target != "local":
+            if purpose.partition(":")[0] in COMPUTE_COMMANDS:
+                raise ApiError("permission_denied", "Compute approval requires the local owner")
             # A command against another root must be confirmed with THAT root's
             # administrator password, not with the local operator's password.
             from operon.root_remote import RemoteError

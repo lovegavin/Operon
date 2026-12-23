@@ -130,7 +130,10 @@ def test_catalog_admin_full_and_agent_role_visibility(env):
     spec = command_catalog.load_catalog()
     expected = {c.id for c in spec.commands if role_allows({"role": "agent", "status": "active"}, c.roles)}
     assert {command["id"] for command in limited.json()["commands"]} == expected
-    assert len(expected) == 48
+    assert len(expected) == 57
+    grants = {"account.grant-compute", "account.revoke-compute"}
+    assert grants <= ids and not grants & expected
+    assert {"analysis.group", "analysis.export"} <= expected
     assert "graph.save" in expected and "account.create" not in expected
 
 
@@ -168,6 +171,28 @@ def test_execute_unknown_command_and_bad_argument(env):
     )
     assert bad.status_code == 400
     assert bad.json()["error"]["code"] == "invalid_argument"
+
+
+def test_compute_approval_uses_local_owner_and_exact_target(env):
+    _, accounts, client = env
+    headers = _owner_headers(client)
+    command = "account.grant-compute"
+    body = {"purpose": command + ":viewer", "password": "owner-pass-1"}
+    remote = client.post("/api/elevated", headers=headers, json=dict(body, target="other"))
+    assert remote.json()["error"]["code"] == "permission_denied"
+    ticket = client.post("/api/elevated", headers=headers, json=body).json()["ticket"]
+
+    def grant(name):
+        response = client.post("/api/execute", headers=headers, json={
+            "command": command, "args": {"name": name}, "ticket": ticket,
+        })
+        assert ticket not in response.text
+        assert accounts.peer_generation("viewer") not in response.text
+        return response.json()
+
+    assert grant("owner")["error"]["code"] == "ticket_binding_mismatch"
+    assert grant("viewer")["receipt_id"].startswith("rcp1_")
+    assert grant("viewer")["error"]["code"] == "ticket_consumed"
 
 
 def test_account_commands_require_one_shot_ticket(env):
@@ -444,8 +469,8 @@ def test_shell_is_served_and_uses_the_v0_api(env):
     for marker in ("operators", "graphs", "operator.list", "graph.show",
                    "loadAccounts", "loadTokens", "loadRootAudit", "token-show-revoked"):
         assert marker in script.text
-    # build 80 replaced the legacy English tabs with the Chinese workspace.
-    for label in ("总览", "根", "命令", "模块", "算子", "槽位", "算子库", "资产", "画布", "胶囊", "回执", "远端"):
+    assert 'href="#/analysis"' in page.text and 'href="#/remotes"' in page.text
+    for label in ("总览", "根", "命令", "模块", "算子", "槽位", "算子库", "资产", "画布", "胶囊", "回执", "计算位置"):
         assert label in page.text
 
 

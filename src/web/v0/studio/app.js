@@ -967,11 +967,16 @@ async function withTicket(command, args, run) {
   let outcome = await run(command, args);
   if (!outcome.ok && outcome.error && outcome.error.code === "ticket_required") {
     const who = state.account ? `${state.account.username} (${accountRoleLabel(String(state.account.role || "").toLowerCase())})` : "";
-    const detail = L(
+    const compute = command === "account.grant-compute" || command === "account.revoke-compute";
+    const detail = compute
+      ? L(`确认对本根账户 ${args.name} 执行“${accountActionLabel(command.split(".")[1])}”？不会开启网络服务或改变登录权限。请输入 ${who} 的密码：`,
+          `${accountActionLabel(command.split(".")[1])} for ${args.name} on this root? This does not start a service or change login rights. Enter the password for ${who}:`)
+      : L(
       `请输入本根所有者/管理员 ${who} 的密码以确认执行 ${command}：`,
       `Enter the password of this root's owner/administrator ${who} to confirm ${command}:`,
     );
-    const ticket = await requestTicket(command, detail, "local", state.account ? state.account.username : "");
+    const purpose = compute ? `${command}:${args.name}` : command;
+    const ticket = await requestTicket(purpose, detail, "local", state.account ? state.account.username : "");
     if (!ticket) {
       const cancelled = new Error("cancelled");
       cancelled.code = "cancelled";
@@ -1720,6 +1725,8 @@ function accountActionLabel(action) {
     disable: L("禁用", "Disable"),
     enable: L("启用", "Enable"),
     unlock: L("解锁", "Unlock"),
+    "grant-compute": L("授予委托计算权限", "Grant compute access"),
+    "revoke-compute": L("撤销委托计算权限", "Revoke compute access"),
     delete: L("删除", "Delete"),
   }[action] || String(action || "");
 }
@@ -1981,6 +1988,10 @@ function renderAccounts() {
     const displayState = row.locked ? "locked" : stateName;
     const buttons = [];
     if (manager) {
+      if (stateName === "active" && typeof row.compute_granted === "boolean") {
+        const action = row.compute_granted ? "revoke-compute" : "grant-compute";
+        buttons.push(`<button class="ghost" type="button" data-account-action="${action}" data-account-name="${name}">${accountActionLabel(action)}</button>`);
+      }
       buttons.push(`<button class="ghost" type="button" data-reset-password="${name}">${L("改密", "Change password")}</button>`);
       if (row.locked) buttons.push(`<button class="ghost" type="button" data-account-action="unlock" data-account-name="${name}">${L("解锁", "Unlock")}</button>`);
       if (!row.locked && stateName === "disabled") buttons.push(`<button class="ghost" type="button" data-account-action="enable" data-account-name="${name}">${L("启用", "Enable")}</button>`);
@@ -1991,7 +2002,7 @@ function renderAccounts() {
     <tr>
       <td data-no-i18n>${esc(row.username || "")}</td>
       <td>${esc(accountRoleLabel(String(row.role || "").toLowerCase()))}</td>
-      <td>${esc(accountStatusLabel(displayState))}</td>
+      <td>${esc(accountStatusLabel(displayState))}${row.compute_granted === true ? `<br>${L("已授权委托计算", "Compute access granted")}` : ""}</td>
       <td data-no-i18n>${esc(row.created_at || "")}</td>
       <td><div class="row-actions">${buttons.join(" ")}</div></td>
     </tr>`;
@@ -6482,6 +6493,7 @@ const b80ReceiptFamilyZh = {
   "run.run": "运行胶囊", "remote.login": "远端登录", "remote.connect": "远端连接",
   "remote.add": "添加远端", "remote.run": "远端运行",
       "account.create": "创建账户",
+  "account.grant-compute": "授予委托计算权限", "account.revoke-compute": "撤销委托计算权限",
   "account.delete": "删除账户", "account.disable": "禁用账户", "account.enable": "启用账户",
   "account.reset": "重置账户", "account.unlock": "解锁账户",
   "library-installer.install": "安装算子库", "library-installer.uninstall": "卸载算子库",
@@ -6500,6 +6512,7 @@ const b80ReceiptFamilyEn = {
   "run.run": "Run capsule", "remote.login": "Sign in to remote", "remote.connect": "Connect remote",
   "remote.add": "Add remote", "remote.run": "Run on remote",
       "account.create": "Create account",
+  "account.grant-compute": "Grant compute access", "account.revoke-compute": "Revoke compute access",
   "account.delete": "Delete account", "account.disable": "Disable account", "account.enable": "Enable account",
   "account.reset": "Reset account", "account.unlock": "Unlock account",
   "library-installer.install": "Install operator library", "library-installer.uninstall": "Uninstall operator library",

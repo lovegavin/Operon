@@ -145,14 +145,51 @@ def test_role_filter_uses_shared_account_policy():
     from operon.authorization import role_allows
 
     catalog = command_catalog.load_catalog()
-    for role, expected in (("owner", 99), ("admin", 80), ("agent", 57)):
+    for role, expected in (("owner", 101), ("admin", 80), ("agent", 57)):
         account = {"role": role, "status": "active"}
         specs = mcp_server.tool_definitions(account=account)
         ids = {spec.command.id for spec in specs}
         assert ids == {
             command.id for command in catalog.commands if role_allows(account, command.roles)
         }
+        grant_tools = {"account.grant-compute", "account.revoke-compute"}
+        assert ids & grant_tools == (grant_tools if role == "owner" else set())
         assert len(specs) == expected
+
+
+def test_compute_requires_owner_confirmation_for_the_current_account(tmp_path, monkeypatch):
+    from operon.root_state import root_fingerprint
+
+    root, accounts, key = _root(tmp_path)
+    accounts.create("worker")
+    grant, revoke = "account.grant-compute", "account.revoke-compute"
+    issued = _capture_elevated_issue(monkeypatch)
+
+    def call(command, ticket=None, name="worker"):
+        args = {"name": name}
+        if ticket:
+            args["ticket"] = ticket
+        result = mcp_server.dispatch_tool(root, key, command, args)
+        if ticket:
+            assert ticket not in json.dumps(result)
+        return result
+
+    for command in (grant, revoke):
+        assert call(command)["error"]["code"] == "ticket_required"
+    assert not issued
+    for purpose in (None, grant, grant + ":admin", revoke + ":worker"):
+        assert call(grant, _ticket(accounts, purpose))["error"]["code"] == "ticket_binding_mismatch"
+    stale = _ticket(accounts, grant + ":worker")
+    accounts.delete("worker")
+    accounts.create("worker")
+    assert call(grant, stale)["error"]["code"] == "ticket_binding_mismatch"
+    approved = _ticket(accounts, grant + ":worker")
+    assert call(grant, approved, "admin")["error"]["code"] == "ticket_binding_mismatch"
+    assert call(grant, approved) == {"username": "worker", "compute_granted": True}
+    assert accounts.compute_binding("worker", root_fingerprint(root))
+    assert call(grant, approved)["error"]["code"] == "ticket_consumed"
+    assert call(revoke, _ticket(accounts, revoke + ":worker"))["compute_granted"] is False
+    assert accounts.compute_binding("worker", root_fingerprint(root)) is None
 
 
 def test_schema_marks_ticket_and_file_requirements():
@@ -177,7 +214,7 @@ def test_build_server_lists_the_same_tools(tmp_path):
     account = _accounts.verify_mcp_key(key)
     expected = mcp_server.tool_definitions(account=account)
     assert account["role"] == "owner"
-    assert len(tools) == len(expected) == 99
+    assert len(tools) == len(expected) == 101
     assert {tool.name for tool in tools} == {spec.name for spec in expected}
     assert "account__create" in {tool.name for tool in tools}
     assert "mcp_token__issue" in {tool.name for tool in tools}
@@ -590,7 +627,8 @@ def test_active_admin_schema_makes_only_eligible_command_tickets_optional():
         ]
         assert eligible
         for spec in eligible:
-            assert "ticket" not in spec.input_schema.get("required", []), spec.command.id
+            human = spec.command.id in {"account.grant-compute", "account.revoke-compute"}
+            assert ("ticket" in spec.input_schema.get("required", [])) == human, spec.command.id
             assert "ticket" in spec.input_schema["properties"]
         assert "ticket" not in specs["root.update"].input_schema.get("required", [])
         assert not specs["root.update"].input_schema.get("allOf")

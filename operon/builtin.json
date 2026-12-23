@@ -446,6 +446,44 @@
       "ticket": "command"
     },
     {
+      "name": "account.grant-compute",
+      "kind": "invoke",
+      "description": "Allow this account to submit frozen plans for compute on this root. Does not enable a listener. Requires owner ticket for account.grant-compute:NAME.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.revoke-compute",
+      "kind": "invoke",
+      "description": "Revoke delegated compute access on this root without disabling login. Requires owner ticket for account.revoke-compute:NAME.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
       "name": "account.unlock",
       "kind": "invoke",
       "description": "Clear the login lockout counter for an account.",
