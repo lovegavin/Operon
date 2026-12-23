@@ -1,0 +1,349 @@
+"""Opt-in real Codex CLI conversations against a temporary Operon HTTP MCP service."""
+
+import hashlib
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from xml.etree import ElementTree
+
+import httpx
+import pytest
+
+from test_analysis_http_mcp import gateway
+
+
+CODEX = os.environ.get("OPERON_TEST_CODEX")
+WINDOWS_CODEX = os.environ.get("OPERON_TEST_WINDOWS_CODEX")
+native_client = pytest.mark.skipif(not CODEX, reason="Set OPERON_TEST_CODEX to the Codex executable")
+CSV = "门店,实收,应收\n杭州,19,20\n苏州,33,33\n杭州,25,30\n苏州,,16"
+
+
+def _settings(config):
+    return ["--disable", "apps", "-c", "mcp_servers.operon.url=" + json.dumps(config["url"]),
+            "-c", 'mcp_servers.operon.bearer_token_env_var="OPERON_TEST_BEARER"',
+            "-c", "mcp_servers.operon.required=true"]
+
+
+@contextmanager
+def _codex(config, directory):
+    """Start the installed Codex MCP client with no user settings or model dependency."""
+    home = directory / "codex"
+    home.mkdir(parents=True)
+    token = config["headers"]["Authorization"].removeprefix("Bearer ")
+    cmd = [CODEX, "app-server", "--stdio", *_settings(config)]
+    env = {**os.environ, "CODEX_HOME": str(home), "OPERON_TEST_BEARER": token}
+    with subprocess.Popen(cmd, cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, encoding="utf-8") as process:
+        incoming = queue.Queue()
+
+        def reader():
+            try:
+                for line in process.stdout:
+                    incoming.put(json.loads(line))
+            finally:
+                incoming.put(None)
+
+        worker = threading.Thread(target=reader, daemon=True)
+        worker.start()
+        sequence = 0
+
+        def request(method, params, notify=False):
+            nonlocal sequence
+            sequence += 1
+            message = {"method": method, "params": params}
+            if not notify:
+                message["id"] = sequence
+            process.stdin.write(json.dumps(message) + "\n")
+            process.stdin.flush()
+            if notify:
+                return
+            deadline = time.monotonic() + 40
+            while True:
+                try:
+                    reply = incoming.get(timeout=max(0, deadline - time.monotonic()))
+                except queue.Empty:
+                    pytest.fail("Timeout waiting for Codex " + method, pytrace=False)
+                if reply is None:
+                    pytest.fail("Codex closed during " + method, pytrace=False)
+                if reply.get("id") != sequence or "method" in reply:
+                    continue
+                if "error" in reply:
+                    raise RuntimeError(str(reply["error"]["message"]).replace(token, "[redacted]")[-500:])
+                if token in json.dumps(reply["result"]):
+                    pytest.fail("Codex returned a test credential", pytrace=False)
+                return reply["result"]
+
+        try:
+            request("initialize", {"clientInfo": {"name": "operon_test", "version": "1"},
+                                   "capabilities": {"experimentalApi": True}})
+            request("initialized", {}, notify=True)
+            thread = request("thread/start", {"ephemeral": True, "cwd": str(directory), "sandbox": "read-only"})
+            context = {"threadId": thread["thread"]["id"]}
+            inventory = request("mcpServerStatus/list", {**context, "serverName": "operon"})
+            server, = [item for item in inventory["data"] if item["name"] == "operon"]
+            assert server["httpUrl"] == config["url"]
+            tools = {spec["name"]: spec for spec in server["tools"].values()}
+
+            def call(verb, **args):
+                return request("mcpServer/tool/call", {**context, "server": "operon",
+                                                        "tool": "analysis__" + verb, "arguments": args})
+
+            yield tools, call
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+            worker.join(timeout=5)
+
+
+def _payload(reply):
+    assert not reply.get("isError"), reply
+    part, = reply["content"]
+    return json.loads(part["text"])
+
+
+def _read_groups(record):
+    assert record["status"] == "succeeded"
+    assert {step["id"]: step["status"] for step in record["steps"]} == {
+        "grouped": "succeeded", "chart": "succeeded", "summary": "succeeded"}
+    assert record["result"]["groups"] == [
+        {"group": "杭州", "count": 2, "sum": 44, "mean": 22},
+        {"group": "苏州", "count": 1, "sum": 33, "mean": 33},
+    ]
+    assert {"杭州: 22", "苏州: 33"} <= set(ElementTree.fromstring(record["result"]["chart"]).itertext())
+    assert "共 2 组，3 个有效值" in record["result"]["report"]
+    return {"capsule": record["capsule_id"], "run": record["run_id"]}
+
+
+def _failed(reply):
+    assert reply["isError"]
+    error = json.loads(reply["content"][0]["text"])["error"]
+    assert error["code"] == "step_failed"
+    assert error["details"]["status"] == "failed" and error["details"]["failed_step"] == "grouped"
+    assert "result" not in error["details"]
+    return error["details"]
+
+
+@pytest.mark.skipif(not WINDOWS_CODEX or not os.environ.get("OPERON_TEST_WINDOWS_PYTHON"),
+                    reason="Set OPERON_TEST_WINDOWS_PYTHON and OPERON_TEST_WINDOWS_CODEX from WSL")
+@pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
+def test_windows_codex_works_in_wsl_workspace(gateway):
+    config, admin, cli, key_id = gateway
+    assert sys.platform == "linux"
+    script = subprocess.check_output(["wslpath", "-w", str(Path(__file__).resolve())], text=True).strip()
+
+    def windows(settings, action):
+        # Only the temporary connection crosses stdin. Each session starts in an empty directory.
+        proc = subprocess.run([os.environ["OPERON_TEST_WINDOWS_PYTHON"], "-B", script, WINDOWS_CODEX, action],
+                              input=json.dumps(settings), encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=90)
+        if proc.returncode:
+            pytest.fail("Windows Codex " + action + " failed: " + proc.stderr[-600:], pytrace=False)
+        return json.loads(proc.stdout)
+
+    created = windows(config, "group")
+    ids = _read_groups(created)
+    issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@results")
+    admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
+    cli("mcp-token", "revoke", key_id)
+    readonly = issued["mcp_config"]["mcpServers"]["operon"]
+    recovered = windows(readonly, "recover")
+    assert recovered["record"] == created
+    cli("mcp-token", "revoke", issued["key_id"])
+    assert admin.post("/mcp", headers=readonly["headers"], json={}).status_code == 401
+    cli("logout")
+    cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    capsule, = cli("analysis", "list")["capsules"]
+    assert capsule["capsule_id"] == ids["capsule"] and capsule["runs"] == [ids["run"]]
+    assert cli("analysis", "export", "--capsule", ids["capsule"], "--run", ids["run"]) == recovered["bundle"]
+
+
+@native_client
+@pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
+def test_codex_client_calls_live_operon(gateway, tmp_path_factory, record_property):
+    config, admin, cli, key_id = gateway
+    directory = tmp_path_factory.mktemp("codex-client")
+    started = time.monotonic()
+    columns = {"group": "门店", "value": "实收"}
+    with _codex(config, directory / "首次连接") as (tools, call):
+        assert set(tools) == {"analysis__" + verb for verb in "discover group list result export".split()}
+        assert {op["name"] for op in _payload(call("discover"))["operators"]} >= {
+            "table.group", "chart.bar", "report.summary"}
+        bad = call("group", csv=CSV, group="门店", value="销售额")
+        assert bad["isError"] and "invalid_inputs" in bad["content"][0]["text"]
+        assert _payload(call("list")) == {"graphs": [], "capsules": []}
+        failure = _failed(call("group", csv=CSV.replace("19", "非数字"), **columns))
+        failed_ids = {"capsule": failure["capsule_id"], "run": failure["run_id"]}
+        result = _payload(call("group", csv=CSV, **columns))
+        ids = _read_groups(result)
+        record_property("codex_to_result_seconds", round(time.monotonic() - started, 2))
+        other = _payload(call("group", csv=CSV, group="门店", value="应收"))
+        assert other["capsule_id"] != ids["capsule"]
+        again = _payload(call("group", csv=CSV, **columns))
+        assert _read_groups(again)["capsule"] == ids["capsule"] and again["run_id"] != ids["run"]
+        assert again["result_sha256"] == result["result_sha256"]
+        history = _payload(call("list"))
+        assert len(history["capsules"]) == 3
+        assert sum(len(row["runs"]) for row in history["capsules"]) == 4
+
+    with httpx.Client(base_url=config["url"].removesuffix("/mcp"), trust_env=False) as web:
+        login = web.post("/api/auth/login", json={"account": "alice", "password": "Alice-Test-12345"})
+        web.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
+        read = web.post("/api/execute", json={"command": "analysis.result", "args": ids})
+        assert read.json()["result"] == result
+        denied = admin.post("/api/execute", json={"command": "analysis.result", "args": ids})
+        assert denied.json()["error"]["code"] == "not_found"
+        assert admin.post("/api/execute", json={"command": "analysis.list", "args": {}}).json()[
+            "result"] == {"graphs": [], "capsules": []}
+
+    issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@results")
+    readonly = issued["mcp_config"]["mcpServers"]["operon"]
+    admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
+    assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+    cli("mcp-token", "revoke", key_id)
+    with _codex(readonly, directory / "只读重连") as (tools, call):
+        assert set(tools) == {"analysis__list", "analysis__result", "analysis__export"}
+        matches = _payload(call("list", **columns))["matches"]
+        assert len(matches) == 3
+        assert {(row["capsule_id"], row["run_id"], row["status"]) for row in matches} == {
+            (ids["capsule"], ids["run"], "succeeded"), (ids["capsule"], again["run_id"], "succeeded"),
+            (failed_ids["capsule"], failed_ids["run"], "failed")}
+        assert _failed(call("result", **failed_ids)) == _failed(call("export", **failed_ids)) == failure
+        assert _payload(call("result", **ids)) == result
+        bundle = _payload(call("export", **ids))
+        assert bundle["result_sha256"] == result["result_sha256"]
+        assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
+        assert json.loads(bundle["files"]["groups.json"]["content"]) == result["result"]["groups"]
+        assert bundle["files"]["chart.svg"]["content"] == result["result"]["chart"]
+        assert bundle["files"]["report.txt"]["content"] == result["result"]["report"]
+        for name, item in bundle["files"].items():
+            data = item["content"].encode("utf-8")
+            assert len(data) == item["bytes"] and hashlib.sha256(data).hexdigest() == item["sha256"]
+        try:
+            denied = call("group", csv=CSV, **columns)
+        except RuntimeError as exc:
+            assert "analysis__group" in str(exc) and "tool" in str(exc).lower()
+        else:
+            assert denied["isError"]
+        assert _payload(call("list")) == history
+        cli("mcp-token", "revoke", issued["key_id"])
+        with pytest.raises(RuntimeError, match="401|Unauthorized"):
+            call("list")
+    assert admin.post("/mcp", headers=readonly["headers"], json={}).status_code == 401
+    cli("logout")
+    cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    assert cli("analysis", "list") == history
+    assert cli("analysis", "export", "--capsule", ids["capsule"], "--run", ids["run"]) == bundle
+
+
+def _ask(config, directory, prompt):
+    directory.mkdir()
+    token = config["headers"]["Authorization"].removeprefix("Bearer ")
+    model = os.environ["OPERON_TEST_CODEX_MODEL"]
+    cmd = [CODEX, "exec", "--json", "--ephemeral", "--ignore-user-config",
+           "--model", model,
+           "--no-read-memories", "--no-subagents", "--web-search", "disabled",
+           "--sandbox", "read-only", "--skip-git-repo-check",
+           *_settings(config), "-"]
+    started = time.monotonic()
+    result = subprocess.run(cmd, cwd=directory, env={**os.environ, "OPERON_TEST_BEARER": token},
+                            input="请只使用 Operon MCP 服务，禁止读取文件、执行命令、联网搜索或调用其他服务。\n" + prompt,
+                            capture_output=True, encoding="utf-8", errors="replace", timeout=180)
+    if token in result.stdout or token in result.stderr:
+        pytest.fail("Codex output contained a test credential", pytrace=False)
+    items = []
+    for line in result.stdout.splitlines():
+        event = json.loads(line)
+        if event["type"] == "item.completed":
+            items.append(event["item"])
+        elif event["type"] in ("error", "turn.failed"):
+            print(str(event)[:500])
+    calls = [item for item in items if item["type"] == "mcp_tool_call"]
+    print(json.dumps({"seconds": round(time.monotonic() - started, 2),
+                      "types": [i["type"] for i in items],
+                      "calls": [[i["server"], i["tool"], i["status"]] for i in calls]}, ensure_ascii=False))
+    if result.returncode:
+        pytest.fail("Codex exit %d: %s" % (result.returncode, result.stderr[-800:]), pytrace=False)
+    assert not any(i["type"] in ("command_execution", "file_change", "web_search") for i in items)
+    assert all(i["server"] == "operon" and i["status"] == "completed" for i in calls)
+    answer = [item["text"] for item in items if item["type"] == "agent_message"][-1]
+    return calls, answer
+
+
+@pytest.mark.parametrize("gateway", [("@analysis", False)], indirect=True)
+@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
+                    reason="Set OPERON_TEST_CODEX_MODEL for signed-in model calls on synthetic CSV")
+@native_client
+def test_codex_groups_and_recovers(gateway, tmp_path_factory):
+    config, admin, cli, key_id = gateway
+    work = tmp_path_factory.mktemp("client")
+    columns = {"group": "门店", "value": "实收"}
+    calls, answer = _ask(config, work / "口径不明", "请按门店汇总金额，给我笔数、合计和平均数，以及图表和报告。\n"
+                         "门店,含税金额,未税金额\n杭州,40,35\n苏州,53,50")
+    assert all(i["tool"] == "analysis__discover" for i in calls)
+    assert "含税" in answer and "未税" in answer
+    calls, answer = _ask(config, work / "新分析", "在当前工作空间按门店统计实收笔数、合计和平均，空白跳过。"
+                         "请给我图表和简短报告、胶囊号和运行号。\n" + CSV)
+    assert [(i["tool"], i["arguments"]) for i in calls if i["tool"] != "analysis__discover"] == [
+        ("analysis__group", {"csv": CSV, **columns})]
+    issued = cli("mcp-token", "issue", "--account", "alice", "--scope", "@results")
+    readonly = issued["mcp_config"]["mcpServers"]["operon"]
+    admin.post("/api/mcp-service", json={"key_id": issued["key_id"]}).raise_for_status()
+    cli("mcp-token", "revoke", key_id)
+    assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+    cli("logout")
+    cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
+    capsule, = cli("analysis", "list")["capsules"]
+    run, = capsule["runs"]
+    arguments = ["--capsule", capsule["capsule_id"], "--run", run]
+    ids = _read_groups(cli("analysis", "result", *arguments))
+    assert all(item in answer for item in (*ids.values(), "杭州", "苏州", "44", "33"))
+    cli("analysis", "group", "--csv", CSV, "--group", "门店", "--value", "应收")
+    history = cli("analysis", "list")
+    calls, answer = _ask(readonly, work / "找回", "我忘了编号，请帮我翻出之前按门店分析实收的成功结果，告诉我杭州的合计，"
+                         "并取回原来的表、图和报告，列出三个文件的名字和 SHA-256 摘要让我核对，别重跑。")
+    assert [(i["tool"], i["arguments"]) for i in calls] == [
+        ("analysis__list", columns), ("analysis__result", ids), ("analysis__export", ids)]
+    assert "44" in answer and "杭州" in answer
+    for name, file in cli("analysis", "export", *arguments)["files"].items():
+        assert name in answer and file["sha256"] in answer
+    assert cli("analysis", "list") == history
+    cli("analysis", "run", "--capsule", ids["capsule"])
+    history = cli("analysis", "list")
+    calls, answer = _ask(readonly, work / "多个候选", "上次按门店分析实收，杭州合计是多少来着？我忘了编号，不要重跑。")
+    assert [(i["tool"], i["arguments"]) for i in calls] == [("analysis__list", columns)]
+    assert any(item in answer for item in ("两", "多", "2"))
+    assert cli("analysis", "list") == history
+    cli("logout")
+    cli("login", "--user", "owner", "--password-stdin", stdin="Owner-Test-12345\n")
+    cli("mcp-token", "revoke", issued["key_id"])
+    assert admin.post("/mcp", headers=readonly["headers"], json={}).status_code == 401
+
+
+if __name__ == "__main__":
+    assert sys.platform == "win32"
+    CODEX, action = sys.argv[1:]
+    with tempfile.TemporaryDirectory() as client:
+        with _codex(json.load(sys.stdin), Path(client)) as (tools, call):
+            if action == "group":
+                assert len(tools) == 5
+                print(json.dumps(_payload(call("group", csv=CSV, group="门店", value="实收"))))
+            elif action == "recover":
+                assert set(tools) == {"analysis__list", "analysis__result", "analysis__export"}
+                match, = _payload(call("list", group="门店", value="实收"))["matches"]
+                ids = {"capsule": match["capsule_id"], "run": match["run_id"]}
+                print(json.dumps({"record": _payload(call("result", **ids)),
+                                  "bundle": _payload(call("export", **ids))}))
