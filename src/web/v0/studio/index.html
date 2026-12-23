@@ -220,6 +220,20 @@ operon account bootstrap</pre>
             <button id="analysis-run" type="button">Run locally</button>
             <button id="analysis-lookup" type="button" class="ghost">Look up result</button>
           </div>
+          <div class="row">
+            <button id="analysis-queue" type="button" class="ghost" disabled>Queue on this root</button>
+          </div>
+          <details id="analysis-queue-panel">
+            <summary>My background runs</summary>
+            <p class="small muted">The service runs queued capsules even after you sign out. Cancellation takes effect before the next step.</p>
+            <label>Background run<select id="analysis-jobs" data-no-i18n></select></label>
+            <p class="small" id="analysis-job-status" role="status" data-no-i18n></p>
+            <div class="row">
+              <button type="button" class="ghost" id="analysis-job-refresh">Refresh runs</button>
+              <button type="button" class="ghost" id="analysis-job-open" disabled>Use these IDs</button>
+              <button type="button" class="ghost danger" id="analysis-job-cancel" disabled>Cancel selected run</button>
+            </div>
+          </details>
           <label>Remote access check<select id="analysis-target" data-no-i18n disabled></select></label>
           <p class="small muted">Contacts the selected location to check access. No plan is sent or run.</p>
           <div class="row">

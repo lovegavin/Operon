@@ -4254,6 +4254,10 @@ Object.assign(I18N_ZH, {
   "CSV analysis": "CSV 分组分析", "Compare group means on this root": "在本根比较各组均值",
   "Refresh history": "刷新历史记录",
   "Request ID": "请求号", "Retry with the same ID": "用原请求号重试", "Dismiss retry": "放弃重试",
+  "Queue on this root": "在本根排队运行", "My background runs": "我的后台运行",
+  "The service runs queued capsules even after you sign out. Cancellation takes effect before the next step.": "退出登录后，本根服务仍会执行排队的胶囊。取消将在下一步开始前生效。",
+  "Background run": "后台运行", "Refresh runs": "刷新运行状态", "Use these IDs": "填入这组编号",
+  "Cancel selected run": "取消选中的运行",
   "Inputs changed. Restore the original inputs to retry with this ID.": "输入已变更。恢复原来的输入后，才能用原请求号重试。",
   "Dismissing does not cancel the request. Starting another run uses a new ID and may repeat the work.": "放弃重试不会取消原请求。再次运行会使用新请求号，可能重复计算。",
   "Find runs by the two columns in step 1": "按第 1 步的两个列名查找运行", "Matching runs": "匹配的运行",
@@ -4538,12 +4542,12 @@ const analysisPage = (() => {
   const csvText = () => importedCSV ?? field("csv").value;
   // A retry belongs to this signed-in page. Keep the exact payload (including CRLF)
   // only in memory until a definitive response, explicit dismissal or sign-out.
-  let pending;
+  let pending, jobs = [], unreadableJobs, jobNotice;
 
   function canRetry() {
     if (!pending) return false;
     const {action, args} = pending;
-    if (action === "run") return args.capsule === value("capsule");
+    if (action === "run" || action === "submit") return args.capsule === value("capsule");
     return !regionNode(graph) && args.group === value("group") && args.value === value("value") && args.csv === csvText();
   }
 
@@ -4552,11 +4556,92 @@ const analysisPage = (() => {
     field("request-id").textContent = pending?.args.request_id || "";
     field("retry").disabled = !canRetry();
     field("changed").hidden = !pending || !field("retry").disabled;
-    field("pending").textContent = !pending ? "" : pending.active
+    field("pending").textContent = !pending ? "" : pending.action === "submit"
+      ? L("排队请求尚未确认。请刷新后台运行，或用原请求号重试。",
+          "Queue request unconfirmed. Refresh background runs or retry with the same ID.")
+      : pending.active
       ? L("请求仍在处理中。稍后可刷新历史记录，或用原请求号重试。",
           "This request is still processing. Refresh history later or retry with the same ID.")
       : L("运行结果尚未确认。请刷新历史记录，或用原请求号重试。",
           "Run outcome unconfirmed. Refresh history or retry with the same ID.");
+  }
+
+  const jobLabels = {
+    queued: ["排队中", "Queued"], started: ["运行中", "Running"],
+    cancel_requested: ["已请求取消", "Cancellation requested"], cancelled: ["已取消", "Cancelled"],
+    succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"],
+  };
+
+  function validJob(item) {
+    return typeof item?.capsule_id === "string" && /^cap_[0-9a-f]{64}$/.test(item.capsule_id) &&
+      typeof item.run_id === "string" && /^run_[0-9a-f]{32}$/.test(item.run_id) &&
+      typeof item.state === "string" && Object.hasOwn(jobLabels, item.state);
+  }
+
+  function renderJobs() {
+    const select = field("jobs");
+    const selected = jobs.find(item => item.run_id === select.value);
+    for (const option of select.querySelectorAll("option")) {
+      option.text = option.value ? L(...jobLabels[option.dataset.state]) + " · " + option.value
+        : L("选择后台运行", "Choose a background run");
+    }
+    select.disabled = !jobs.length;
+    field("job-open").disabled = !selected;
+    field("job-cancel").disabled = !["queued", "started"].includes(selected?.state);
+    const lines = [];
+    if (jobNotice) lines.push(L(...jobNotice));
+    if (selected) lines.push(L(...jobLabels[selected.state]) + " · " + selected.run_id, selected.capsule_id);
+    if (unreadableJobs) lines.push(L(`另有 ${unreadableJobs} 项无法核验。`, `${unreadableJobs} other runs could not be verified.`));
+    field("job-status").textContent = lines.join("\n");
+  }
+
+  function setJobs(rows, selected, unavailable = 0) {
+    jobs = rows;
+    unreadableJobs = unavailable;
+    const select = field("jobs");
+    select.replaceChildren(new Option("", ""), ...rows.map(item => {
+      const option = new Option("", item.run_id);
+      option.dataset.state = item.state;
+      option.dataset.capsule = item.capsule_id;
+      return option;
+    }));
+    if (selected && rows.some(item => item.run_id === selected)) select.value = selected;
+    renderJobs();
+  }
+
+  function acceptJob(item) {
+    jobNotice = null;
+    const next = jobs.filter(row => row.run_id !== item.run_id);
+    setJobs([item, ...next], item.run_id, unreadableJobs);
+  }
+
+  async function queueAction(action, epoch) {
+    const run = value("jobs");
+    const selected = jobs.find(item => item.run_id === run);
+    jobNotice = null;
+    if (action === "job-open") {
+      if (!selected) return;
+      notice = null;
+      selectCapsule(selected.capsule_id);
+      field("run-id").value = run;
+      jobNotice = ["已填入编号。运行结束后可查询结果。", "IDs filled in. Look up the result when the run finishes."];
+      return;
+    }
+    if (action === "job-cancel") {
+      if (!selected || !["queued", "started"].includes(selected.state)) return;
+      const reply = await request("cancel", {run});
+      if (epoch !== state.sessionEpoch) return;
+      if (!validJob(reply) || reply.run_id !== run || reply.capsule_id !== selected.capsule_id) throw new Error("Invalid job");
+      acceptJob(reply);
+      return;
+    }
+    const data = await request("jobs");
+    if (epoch !== state.sessionEpoch) return;
+    const unavailable = data?.unavailable_count ?? 0;
+    if (!Array.isArray(data?.jobs) || !data.jobs.every(validJob) || !Number.isSafeInteger(unavailable) || unavailable < 0 ||
+        new Set(data.jobs.map(item => item.run_id)).size !== data.jobs.length) throw new Error("Invalid jobs");
+    if (!data.jobs.length && !unavailable) jobNotice = ["暂无后台运行。", "No background runs yet."];
+    setJobs([...data.jobs].reverse(), run, unavailable);
   }
 
   function refreshTargets() {
@@ -4672,6 +4757,7 @@ const analysisPage = (() => {
 
   function renderStatus() {
     renderRecovery();
+    renderJobs();
     renderOperator();
     renderFiles();
     renderPreview();
@@ -4710,7 +4796,7 @@ const analysisPage = (() => {
     field("quick").disabled = Boolean(pending) || regional || !example || field("save").disabled || !value("csv");
     field("build").disabled = !revision || !value("csv");
     field("preview").disabled = field("capsule-files").disabled = !value("capsule");
-    field("run").disabled = Boolean(pending) || !value("capsule");
+    field("queue").disabled = field("run").disabled = Boolean(pending) || !value("capsule");
     field("review").disabled = !value("capsule") || !value("target");
     field("lookup").disabled = !value("capsule") || !value("run-id");
     field("revision").textContent = revision || "—";
@@ -4731,6 +4817,9 @@ const analysisPage = (() => {
 
   function reset() {
     example = graph = notice = preview = conflict = pending = null;
+    jobNotice = null;
+    field("queue-panel").open = false;
+    setJobs([], "");
     baseRevision = "";
     regionVersion = null;
     graphNames.clear();
@@ -5002,7 +5091,7 @@ const analysisPage = (() => {
   async function perform(action) {
     if (busy || !state.token || (action === "group" && regionNode(graph))) return;
     if (action === "keep" && !conflict?.graph) return;
-    if (pending && (action === "run" || action === "group")) return;
+    if (pending && ["run", "group", "submit"].includes(action)) return;
     const retry = action === "retry";
     if (retry) {
       if (!canRetry()) return;
@@ -5015,12 +5104,17 @@ const analysisPage = (() => {
     if (["preview", "review", "load"].includes(action)) preview = null;
     if (action === "load") setFiles(null);
     const fileAction = ["library-files", "capsule-files", "link"].includes(action);
-    if (!fileAction && !["result", "preview", "review", "search", "match"].includes(action)) clearMatches();
-    notice = ["处理中…", "Working…"];
+    const jobAction = action.startsWith("job-");
+    if (!jobAction && !fileAction && !["result", "preview", "review", "search", "match"].includes(action)) clearMatches();
+    if (!jobAction) notice = ["处理中…", "Working…"];
     update();
     const capsule = value("capsule"), run = value("run-id");
     let refreshing = false, submission, confirmed = false;
     try {
+      if (jobAction) {
+        await queueAction(action, epoch);
+        return;
+      }
       if (action === "load") {
         await loadRootTargets();
         if (epoch !== state.sessionEpoch) return;
@@ -5095,7 +5189,7 @@ const analysisPage = (() => {
         }
         notice = action === "save" ? ["已保存图，未上传 CSV。", "Graph saved without the CSV."] :
           ["已打开图，CSV 未改变。打包前请核对数据。", "Graph opened. Check the unchanged CSV before building."];
-      } else if (action === "group" || action === "run") {
+      } else if (action === "group" || action === "run" || action === "submit") {
         if (action === "group") selectCapsule("");
         else {
           clearResult();
@@ -5104,13 +5198,20 @@ const analysisPage = (() => {
         if (retry) {
           submission = pending;
         } else {
-          const args = action === "run" ? {capsule} : {csv: csvText(), group: value("group"), value: value("value")};
+          const args = action === "group" ? {csv: csvText(), group: value("group"), value: value("value")} : {capsule};
           args.request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
             byte => byte.toString(16).padStart(2, "0")).join("");
           submission = {action, args};
         }
         const record = await request(action, submission.args);
         if (epoch !== state.sessionEpoch) return;
+        if (action === "submit") {
+          if (!validJob(record) || record.capsule_id !== capsule) throw new Error("Invalid job");
+          pending = notice = null;
+          acceptJob(record);
+          field("queue-panel").open = true;
+          return;
+        }
         if (record?.status !== "succeeded" || !/^[0-9a-f]{64}$/.test(record.revision) ||
             !/^run_[0-9a-f]{32}$/.test(record.run_id) || !/^cap_[0-9a-f]{64}$/.test(record.capsule_id) ||
             (action === "run" && record.capsule_id !== capsule)) throw new Error("Invalid run identity");
@@ -5177,6 +5278,13 @@ const analysisPage = (() => {
       if (epoch !== state.sessionEpoch) return;
       if (error.status === 401 || ["not_logged_in", "unauthorized", "invalid_token"].includes(error.code)) return signOutLocal();
       if (error.status === 403 || ["forbidden", "permission_denied"].includes(error.code)) pending = null;
+      if (jobAction) {
+        jobNotice = action === "job-cancel"
+          ? ["尚未确认取消。请刷新运行状态。", "Cancellation unconfirmed. Refresh runs."]
+          : ["无法核验后台运行，请刷新重试。", "Cannot verify background runs. Refresh to retry."];
+        setJobs([], "");
+        return;
+      }
       if (refreshing) {
         notice = [`${notice?.[0] || ""} 历史记录刷新失败。`, `${notice?.[1] || ""} History refresh failed.`];
         return;
@@ -5195,7 +5303,7 @@ const analysisPage = (() => {
           return;
         }
         if (!error.detail?.run_id && (!error.code || error.status >= 500 || error.status === 408 ||
-            ["request_in_progress", "analysis_io_error", "cleanup_failed", "command_failed", "internal_error"].includes(error.code))) {
+            ["request_in_progress", "analysis_io_error", "storage_error", "cleanup_failed", "command_failed", "internal_error"].includes(error.code))) {
           pending = {...submission, active: error.code === "request_in_progress"};
           notice = null;
           return;
@@ -5267,6 +5375,12 @@ const analysisPage = (() => {
       };
     }
     field("find").onclick = () => perform("find");
+    field("queue-panel").ontoggle = () => {
+      if (field("queue-panel").open) perform("job-refresh");
+    };
+    field("jobs").onchange = () => { jobNotice = null; renderJobs(); };
+    field("queue").onclick = () => perform("submit");
+    for (const id of ["job-refresh", "job-cancel", "job-open"]) field(id).onclick = () => perform(id);
     field("retry").onclick = () => perform("retry");
     field("dismiss").onclick = () => {
       if (busy || !pending) return;
