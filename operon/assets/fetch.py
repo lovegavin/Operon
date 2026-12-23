@@ -16,7 +16,8 @@ import statistics
 import threading
 import time
 import urllib.parse
-from collections import defaultdict
+from uuid import uuid4
+from collections import Counter, defaultdict
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -66,7 +67,33 @@ def _basename(url: str) -> str:
     return "".join(ch if ch.isalnum() or ch in "._-+~" else "_" for ch in name)
 
 
-def _entry_files(entry: dict[str, Any]) -> list[dict[str, Any]]:
+def _selector(entry):
+    return entry["id"], entry.get("platform", "any"), entry.get("version", "")
+
+
+def _download_layout(entries):
+    """Resolve the entire plan before slicing so partial fetches use the same paths."""
+    from ..graphs.bindings import _filename
+
+    counts = Counter(entry["id"] for entry in entries)
+    layout = {}
+    seen = set()
+    for entry in entries:
+        key = _selector(entry)
+        name = key[0] if counts[key[0]] == 1 else "@".join(key)
+        try:
+            _filename(key[0], "asset id")
+            _filename(name, "transfer directory")
+        except ValueError as exc:
+            raise AssetError("asset_path_denied", "Invalid transfer directory") from exc
+        if name.casefold() in seen:
+            raise AssetError("asset_plan_conflict", "Multiple entries share a transfer directory")
+        seen.add(name.casefold())
+        layout[key] = name
+    return layout
+
+
+def _entry_files(entry: dict[str, Any], *, layout=None) -> list[dict[str, Any]]:
     """Group alternative sources under the path of each required file."""
     files: list[dict[str, Any]] = []
     for source in [*(entry.get("sources") or []), *(entry.get("urls") or [])]:
@@ -90,7 +117,11 @@ def _entry_files(entry: dict[str, Any]) -> list[dict[str, Any]]:
                 existing["size"] = seen
             continue
         files.append({"entry": entry["id"], "path": name, "url": url,
+                      "directory": entry["id"] if layout is None else layout[_selector(entry)],
+                      "platform": entry.get("platform", "any"), "version": entry.get("version", ""),
                       "size": source.get("size"), "sha256": source.get("sha256")})
+    if len({item["path"].casefold() for item in files}) != len(files):
+        raise AssetError("asset_plan_conflict", "Multiple files share a transfer path")
     if len(files) == 1:
         for field in ("sha256", "size"):
             declared = entry.get(field)
@@ -106,12 +137,13 @@ def _file_target(destination: Path, item: dict[str, Any]) -> Path:
 
     try:
         _filename(item["entry"], "asset id")
+        _filename(item.get("directory", item["entry"]), "transfer directory")
         _filename(item["path"], "asset filename")
     except ValueError as exc:
         raise AssetError("asset_path_denied", "Invalid asset destination") from exc
     if item["entry"].casefold().startswith(".fetch-") or item["path"].casefold() == ".fetch-chunks":
         raise AssetError("asset_path_denied", "Reserved transfer filename")
-    parent = destination / item["entry"]
+    parent = destination / item.get("directory", item["entry"])
     AssetStore._check_directory(parent)
     target = parent / item["path"]
     if (target.is_symlink() or target.resolve() != target.absolute()
@@ -556,7 +588,8 @@ def _append_sample(state: dict[str, Any], total: int) -> None:
     try:
         path = Path(state.get("_state_path", "")).with_name(".fetch-samples.jsonl")
         with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"t": int(time.time()), "bytes": int(total)}) + "\n")
+            handle.write(json.dumps({"t": int(time.time()), "bytes": int(total),
+                                     "transfer": state["transfer"]}) + "\n")
     except OSError:
         pass
 
@@ -643,11 +676,13 @@ def _load_state(dest: Path, plan: dict) -> dict:
     return state
 
 
-def _plan_files(entries: list[dict], dest: Path) -> list[dict]:
+def _plan_files(entries: list[dict], dest: Path, *, layout=None) -> list[dict]:
+    if layout is None:
+        layout = _download_layout(entries)
     items = []
     targets = set()
     for entry in entries:
-        files = _entry_files(entry)
+        files = _entry_files(entry, layout=layout)
         if not files:
             raise AssetError("asset_source_missing", f"{entry['id']}: no download source")
         for item in files:
@@ -760,8 +795,6 @@ def _chunked(item: dict, part: Path, count: int, workers: int, client: httpx.Cli
 
 def _link(item: dict, record: dict) -> dict:
     """Publish a duplicate atomically, including when repairing a broken alias."""
-    from uuid import uuid4
-
     src = Path(record["target"])
     target = Path(item["target"])
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -783,6 +816,32 @@ def _link(item: dict, record: dict) -> dict:
         tmp.unlink(missing_ok=True)
 
 
+def _pooled_sources(group: list[dict]) -> dict:
+    if len(group) == 1:
+        return group[0]
+    # A pooled URL must still identify the member and mirror that provided it.
+    origins = {}
+    for item in group:
+        for index, url in enumerate((item["url"], *item.get("mirrors", ()))):
+            origins.setdefault(url, {"entry": item["entry"], "platform": item["platform"],
+                                     "version": item["version"], "path": item["path"], "source": index})
+    return {**group[0], "mirrors": list(origins)[1:], "origins": list(origins.values())}
+
+
+def _discard_finished_parts(item: dict, count: int, on_progress) -> None:
+    # Called under the destination lock, after a verified replacement. Never sweep
+    # a directory; a different target may still need its own interrupted copy.
+    for url in (item["url"], *item.get("mirrors", ())):
+        for chunks in {1, count}:
+            try:
+                part = _stage({**item, "url": url}, chunks)
+                _chunk_progress_path(part).unlink(missing_ok=True)
+                part.unlink(missing_ok=True)
+            except (AssetError, OSError):
+                if on_progress:
+                    on_progress({"event": "cleanup_failed", "entry": item["entry"], "path": item["path"]})
+
+
 def _transfer(item: dict, client: httpx.Client, *, sparse: bool, workers: int, resume: bool,
               live: dict, on_progress, skipped: list[str], attempts: list[dict]) -> dict:
     size = int(item.get("size") or 0)
@@ -790,7 +849,8 @@ def _transfer(item: dict, client: httpx.Client, *, sparse: bool, workers: int, r
     count = _chunk_count(size, minimum) if sparse else 1
     error = AssetError("asset_source_skipped", "All sources were excluded")
     for index, url in enumerate([item["url"], *item.get("mirrors", [])]):
-        row = {"source": index, "status": "failed"}
+        origin = item["origins"][index] if "origins" in item else {"source": index}
+        row = {**origin, "status": "failed"}
         attempts.append(row)
         if _host_skipped(url, skipped):
             row["status"] = "skipped"
@@ -810,7 +870,7 @@ def _transfer(item: dict, client: httpx.Client, *, sparse: bool, workers: int, r
                     _download_one(selected, part, client=client, live=live, on_progress=on_progress)
                 result = _assemble(selected, part)
                 row["status"] = "downloaded"
-                ledger.unlink(missing_ok=True)
+                _discard_finished_parts(item, count, on_progress)
                 return result
             except AssetError as exc:
                 error = exc
@@ -841,7 +901,8 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
         if max_entries < 1:
             raise AssetError("asset_plan_invalid", "Expected a positive entry count")
         selected = selected[:max_entries]
-    items = _plan_files(selected, dest)
+    layout = _download_layout(entries)
+    items = _plan_files(selected, dest, layout=layout)
     if not items:
         raise AssetError("asset_plan_empty", "No downloadable files selected")
     lock = dest / ".fetch-lock"
@@ -874,7 +935,7 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
             for entry in entries:
                 if entry in selected:
                     continue
-                for other in _entry_files(entry):
+                for other in _entry_files(entry, layout=layout):
                     key = _payload_key(other)
                     if key not in pending or key in available:
                         continue
@@ -886,8 +947,7 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
         for key, group in pending.items():
             if key in available:
                 continue
-            urls = dict.fromkeys(url for member in group for url in [member["url"], *member.get("mirrors", [])])
-            queue.append({**group[0], "mirrors": list(urls)[1:]})
+            queue.append(_pooled_sources(group))
         declared = sum(int(item.get("size") or 0) for item in queue)
         result = {"action": "library_fetch_assets", "dest": str(dest), "plan_id": plan.get("plan_id"),
                   "entries": len(selected), "files_total": len(items), "files_pending": len(queue),
@@ -915,6 +975,8 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
         for item in group:
             records[item["target"]] = {**item, "status": "pending"}
     state.pop("result", None)
+    state.pop("samples", None)
+    state["transfer"] = uuid4().hex
 
     def save() -> None:
         state["updated_at"] = _now()
@@ -923,7 +985,7 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
     def failure(item: dict, error: Exception, attempts: list) -> None:
         message = str(error)
         result["failed"] += 1
-        result["errors"].append(f"{item['entry']}/{item['path']}: {message}")
+        result["errors"].append(f"{item['directory']}/{item['path']}: {message}")
         records[item["target"]] = {**item, "status": "failed", "error": message, "attempts": attempts}
         if on_progress:
             on_progress({"event": "failed", **item, "error": message})
@@ -954,7 +1016,7 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
         sparse = _sparse_supported(dest)
         stop = threading.Event()
         live = {"bytes": partial}
-        state_for_samples = {"_state_path": str(path), "files": dict(records)}
+        state_for_samples = {"_state_path": str(path), "transfer": state["transfer"], "files": dict(records)}
         sampler = threading.Thread(target=_sampler, args=(state_for_samples, stop, live), daemon=True)
         with httpx.Client(verify=verify, timeout=timeout, trust_env=False, follow_redirects=True,
                           headers={"Accept-Encoding": "identity"}, event_hooks={"request": [guard]}) as client:
@@ -993,7 +1055,8 @@ def _run_transfers(items, pending, available, queue, dest, state, result, concur
     result["done"] = result["failed"] == 0 and all(records[item["target"]]["status"] == "done" for item in items)
     result["verified"] = result["done"] and all(item.get("sha256") for item in items)
     result["transfers"] = [
-        {"entry": item["entry"], "path": item["path"], "attempts": records[item["target"]].get("attempts", [])}
+        {"entry": item["entry"], "path": item["path"], "platform": item["platform"],
+         "version": item["version"], "attempts": records[item["target"]].get("attempts", [])}
         for item in queue
     ]
     result["skipped_hosts"] = sum(

@@ -584,13 +584,14 @@ def _strict_install_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
 
 def _plan_with_fetched_sources(document: dict, destination: Path) -> dict:
     """Check every file against the original selection before publishing any entry."""
-    from .fetch import _entry_files, _file_target
+    from .fetch import _download_layout, _entry_files, _file_target
     from .plan import finalize_plan_edit
 
     destination = destination.resolve()
     entries = []
+    layout = _download_layout(document["entries"])
     for entry in document["entries"]:
-        files = _entry_files(entry)
+        files = _entry_files(entry, layout=layout)
         if not files:
             raise AssetError("asset_source_missing", f"{entry['id']}: no downloadable files")
         sources = []
@@ -732,7 +733,8 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
             check = verify_entry(store, entry)
             if check["state"] == STATUS_READY:
                 skipped.append({"id": entry["id"], "version": entry["version"],
-                                "path": str(target), "mode": "existing", "sha256": check["content_sha256"]})
+                                "platform": entry["platform"], "path": str(target), "mode": "existing",
+                                "sha256": check["content_sha256"]})
                 status, detail = "skipped", "existing"
             else:
                 status, detail = "failed", "asset_install_target_exists"
@@ -754,7 +756,8 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                        detail=error.code)
                 continue
             installed.append({"id": entry["id"], "version": entry["version"],
-                              "path": str(path), "mode": actual_mode, "sha256": digest, "size": size})
+                              "platform": entry["platform"], "path": str(path), "mode": actual_mode,
+                              "sha256": digest, "size": size})
             report(phase="entry_done", index=position, total=len(selected),
                    id=entry["id"], version=entry.get("version"), status="installed", detail=actual_mode)
             continue
@@ -789,7 +792,7 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                 if check["state"] != STATUS_READY:
                     raise _fail(check["reason"], "asset_signature_invalid")
                 installed.append({"id": entry["id"], "version": entry["version"],
-                                  "path": str(path), "mode": actual_mode,
+                                  "platform": entry["platform"], "path": str(path), "mode": actual_mode,
                                   "sha256": check["content_sha256"], "size": _local_source_size(path)})
                 placed = True
                 break

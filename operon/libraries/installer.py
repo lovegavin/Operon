@@ -874,7 +874,7 @@ def verify_library_assets(
     import hashlib
 
     from ..assets.errors import AssetError
-    from ..assets.fetch import _entry_files, _file_target
+    from ..assets.fetch import _download_layout, _entry_files, _file_target
 
     document, name, selected, path = _find_deploy_plan(
         root, library=library, version=version, plan=plan
@@ -890,9 +890,13 @@ def verify_library_assets(
     length_expected = 0
     length_checked = 0
     digest_expected = 0
+    try:
+        layout = _download_layout(entries)
+    except AssetError as error:
+        raise LibraryError(error.code, str(error), "plan") from error
     for entry in entries:
         try:
-            files = _entry_files(entry)
+            files = _entry_files(entry, layout=layout)
         except AssetError as error:
             raise LibraryError(error.code, str(error), "plan") from error
         if not files:
@@ -915,6 +919,8 @@ def verify_library_assets(
                 digest_expected += 1
             row = {
                 "id": entry.get("id"),
+                "platform": entry["platform"],
+                "version": entry["version"],
                 "path": relative,
                 "status": "ok",
                 "target": str(target),
@@ -976,24 +982,31 @@ def verify_library_assets(
     }
 
 def _read_samples(destination: Path, state: dict) -> list[dict[str, int]]:
-    """Load progress samples from the sidecar, falling back to old state rows."""
-    rows: list[dict[str, int]] = []
-    sidecar = destination / ".fetch-samples.jsonl"
-    if sidecar.is_file():
+    """Use samples from the current transfer, ignoring incomplete writes."""
+    from collections import deque
+
+    def valid(row):
+        return (isinstance(row, dict) and type(row.get("t")) is int and 0 <= row["t"] < 2**34
+                and type(row.get("bytes")) is int and 0 <= row["bytes"] < 2**63)
+
+    transfer = state.get("transfer")
+    if isinstance(transfer, str) and transfer:
+        recent = deque(maxlen=31)
         try:
-            for line in sidecar.read_text(encoding="utf-8").splitlines():
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(row.get("t"), int) and isinstance(row.get("bytes"), int):
-                    rows.append({"t": row["t"], "bytes": row["bytes"]})
+            with (destination / ".fetch-samples.jsonl").open("rb") as sidecar:
+                for line in sidecar:
+                    try:
+                        row = json.loads(line)
+                    except (ValueError, RecursionError):
+                        continue
+                    if valid(row) and row.get("transfer") == transfer:
+                        recent.append({"t": row["t"], "bytes": row["bytes"]})
         except OSError:
-            rows = []
-    if not rows:
-        rows = [row for row in state.get("samples") or []
-                if isinstance(row, dict) and isinstance(row.get("t"), int)
-                and isinstance(row.get("bytes"), int)]
+            return []
+        rows = list(recent)
+    else:
+        samples = state.get("samples")
+        rows = [row for row in samples if valid(row)] if isinstance(samples, list) else []
     rows.sort(key=lambda row: row["t"])
     return rows
 

@@ -286,8 +286,48 @@ def test_equal_pins_pool_alternatives_without_masking_failures(tmp_path, local_m
     result = fetch_assets(plan, dest, on_progress=observer)
     assert result["done"] and result["fetched"] == result["linked"] == 1
     assert calls == ["/a/rates", "/b/rates"]
+    transfer, = result["transfers"]
+    assert [(row["entry"], row["source"], row["status"]) for row in transfer["attempts"]] == [
+        ("a", 0, "failed"), ("b", 0, "downloaded")]
+    assert transfer["attempts"] == _state(dest)[(dest / "a/rates").as_posix()]["attempts"]
     assert (dest / "a/rates").samefile(dest / "b/rates")
     assert (dest / "a/rates").read_bytes() == b"USD"
+
+
+def test_completed_mirror_discards_only_its_own_interrupted_parts(tmp_path, local_mirror):
+    mirror, data, calls = local_mirror
+    block = 1024 * 1024
+    raw = b"a" * (3 * block)
+
+    def interrupt(handler):
+        start = handler.headers.get("Range")
+        offset = int(start[6:-1]) if start else None
+        _serve(handler, raw[offset or 0:], start=offset, total=len(raw), disconnect=True)
+
+    data.update({"/first.csv": interrupt, "/a/second.csv": interrupt, "/b/second.csv": raw})
+    _, plan = _save(tmp_path, _entry("other", ("/first.csv", raw), base=mirror),
+                    _entry("items", ("/a/second.csv", raw), ("/b/second.csv", raw), base=mirror))
+    dest = tmp_path / "dest"
+    assert not fetch_assets(plan, dest, only=["other"])["done"]
+    parts = dest / ".fetch-parts"
+    kept, = parts.glob("*.part")
+    assert kept.stat().st_size == 2 * block
+    result = fetch_assets(plan, dest, only=["items"])
+    assert result["verified"]
+    assert calls == ["/first.csv"] * 2 + ["/a/second.csv"] * 2 + ["/b/second.csv"]
+    assert list(parts.glob("*.part")) == [kept]
+    assert kept.read_bytes() == raw[:2 * block]
+
+
+def test_qualified_directory_cannot_alias_another_id_even_on_partial_fetch(tmp_path, local_mirror):
+    mirror, _, calls = local_mirror
+    original = _entry("data", ("/prices.csv", b"one"), base=mirror)
+    other = {**original, "platform": "win-x64"}
+    ambiguous = _entry("DATA@WIN-X64@1", ("/other.csv", b"two"), base=mirror)
+    _, plan = _save(tmp_path, original, other, ambiguous)
+    with pytest.raises(AssetError, match="asset_plan_conflict"):
+        fetch_assets(plan, tmp_path / "new", max_entries=1)
+    assert not calls and not (tmp_path / "new").exists()
 
 
 def test_two_fetch_commands_share_only_complete_files(tmp_path, local_mirror):
@@ -307,3 +347,59 @@ def test_two_fetch_commands_share_only_complete_files(tmp_path, local_mirror):
         reports = list(pool.map(run, range(2)))
     assert all(report["verified"] for report in reports)
     assert sorted(report["fetched"] for report in reports) == [0, 1] and calls == ["/rates"]
+
+
+def test_identical_filenames_by_platform_and_version_can_all_be_deployed(tmp_path, local_mirror):
+    mirror, data, calls = local_mirror
+    cases = [("win-x64", "1"), ("win-x64", "2"), ("linux-x64", "1"), ("darwin-arm64", "1"), ("any", "1")]
+    payloads = {}
+    entries = []
+    for platform, version in cases:
+        raw = (platform + "," + version).encode()
+        url = f"/{platform}/{version}/prices.csv"
+        data[url] = payloads[platform, version] = raw
+        entries.append({**_entry("rates", (url, raw), base=mirror), "platform": platform, "version": version})
+    plan_path, plan = _save(tmp_path, *entries)
+    dest, root = tmp_path / "下载", tmp_path / "管理员"
+    assert fetch_assets(plan, dest, max_entries=1)["verified"]
+    assert fetch_status(root, plan=str(plan_path), dest=dest)["files_verified"] == 1
+    assert fetch_assets(plan, dest, only=["rates"])["verified"]
+    assert sorted(calls) == sorted(data)
+    status = fetch_status(root, plan=str(plan_path), dest=dest)
+    assert status["files_verified"] == status["files_expected"] == len(cases)
+    verified = verify_library_assets(root, plan=str(plan_path), dest=dest)
+    assert verified["verified"]
+    sources = {(row["platform"], row["version"]): Path(row["target"]) for row in verified["results"]}
+    assert {key: value.read_bytes() for key, value in sources.items()} == payloads
+    calls.clear()
+    result = deploy_assets(root, plan=str(plan_path), fetched_dir=dest, mode="link")
+    assert not calls and not result["skipped"] and result["plan_id"] == plan["plan_id"]
+    assert len(result["installed"]) == len(cases)
+    for row in result["installed"]:
+        assert Path(row["path"]).samefile(sources[row["platform"], row["version"]])
+    repeat = deploy_assets(root, plan=str(plan_path), fetched_dir=dest, mode="link")
+    assert not repeat["installed"] and len(repeat["skipped"]) == len(cases) and not calls
+    assert {(row["platform"], row["version"]) for row in repeat["skipped"]} == set(cases)
+    assert json.loads(plan_path.read_bytes()) == plan
+
+
+def test_progress_samples_belong_to_one_transfer_only(tmp_path, local_mirror):
+    mirror, data, calls = local_mirror
+    data.update({"/a.csv": b"USD", "/b.csv": b"CNY"})
+    path, first = _save(tmp_path, _entry("first", ("/a.csv", b"USD"), base=mirror))
+    dest = tmp_path / "all"
+    assert fetch_assets(first, dest)["verified"]
+    sidecar = dest / ".fetch-samples.jsonl"
+    old = json.loads(sidecar.read_bytes().splitlines()[0])
+    old.update(t=1, bytes=0)
+    sidecar.write_text(json.dumps(old) + "\n")
+    path, revised = _save(tmp_path, _entry("second", ("/b.csv", b"CNY"), base=mirror))
+    assert fetch_assets(revised, dest)["verified"]
+    latest = json.loads(sidecar.read_bytes().splitlines()[-1])
+    assert fetch_status(tmp_path, plan=str(path), dest=dest)["bytes_per_second"] is None
+    with sidecar.open("ab") as f:
+        f.write(b'null\n3\n[]\n\xff\n{"t":true,"bytes":1}\n')
+    assert fetch_status(tmp_path, plan=str(path), dest=dest)["files_verified"] == 1
+    assert fetch_assets(revised, dest, resume=False)["verified"]
+    assert json.loads(sidecar.read_bytes().splitlines()[-1])["transfer"] != latest["transfer"]
+    assert calls == ["/a.csv", "/b.csv", "/b.csv"]
