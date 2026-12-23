@@ -81,7 +81,9 @@ PASSWORD_ALPHABET = string.ascii_letters + string.digits + PASSWORD_SYMBOLS
 
 ROLES = ("owner", "admin", "agent")
 LEGACY_ROLES = {"user": "agent"}
-COMPUTE_COMMANDS = frozenset({"account.grant-compute", "account.revoke-compute"})
+SET_COMPUTE_LIMITS = "account.set-compute-limits"
+LIMIT_FIELDS = ("max_plan_bytes", "max_runs", "max_running", "step_budget")
+COMPUTE_COMMANDS = frozenset({"account.grant-compute", "account.revoke-compute", SET_COMPUTE_LIMITS})
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 LOCKOUT_FAILURES = 5
@@ -262,6 +264,20 @@ def _clean_scope(scope):
             raise AccountsError("scope_invalid", "scope pattern %r is not valid" % part)
         cleaned.append(part)
     return ",".join(cleaned)
+
+
+def _validate_compute_limits(limits):
+    if (not isinstance(limits, dict) or limits.keys() != set(LIMIT_FIELDS)
+            or any(type(v) is not int or not 0 <= v < 2**53 for v in limits.values())):
+        raise AccountsError("invalid_argument", "expected four nonnegative integer limits")
+
+
+def compute_limit_target(username, limits):
+    """Bind the exact target and four decimal counts in one owner approval."""
+    if not isinstance(username, str) or not USERNAME_PATTERN.fullmatch(username):
+        raise AccountsError("invalid_argument", "expected an account name")
+    _validate_compute_limits(limits)
+    return ":".join([username, *(str(limits[field]) for field in LIMIT_FIELDS)])
 
 
 def _peer_generation(account):
@@ -880,7 +896,7 @@ class Accounts:
             "password": password if generated else None,
         }
 
-    def list(self, *, compute_root=None, only=None):
+    def list(self, *, compute_root=None, only=None, include_limits=False):
         """Public account view; never exposes hashes or recovery digests."""
         rows = []
         for username, account in sorted(self._load_accounts()["accounts"].items()):
@@ -888,7 +904,18 @@ class Accounts:
                 continue
             row = self._public(account)
             if compute_root is not None:
-                row["compute_granted"] = bool(self._granted_binding(account, compute_root))
+                binding = self._granted_binding(account, compute_root)
+                row["compute_granted"] = bool(binding)
+                if include_limits:
+                    row["compute_limits"] = None
+                    if binding:
+                        try:
+                            row["compute_limits"] = self._compute_limits(binding)
+                        except AccountsError as error:
+                            if error.code != "state_corrupt":
+                                raise
+                            # A single damaged allocation must not block owner revocation.
+                            row["compute_limits_error"] = error.code
             rows.append(row)
         return rows
 
@@ -1379,7 +1406,7 @@ class Accounts:
         return rows
 
     # -- elevated tokens ----------------------------------------------
-    def issue_elevated(self, username, purpose=None):
+    def issue_elevated(self, username, purpose=None, *, compute_root=None):
         """Issue a single-use elevated token valid for at most ten minutes.
 
         ``purpose`` binds the token to one privileged operation. When omitted,
@@ -1400,9 +1427,21 @@ class Accounts:
         expires = now + timedelta(seconds=ELEVATED_SECONDS)
         approval = {}
         command, _, target = (purpose or "").partition(":")
-        if command in COMPUTE_COMMANDS and target:
+        if command in COMPUTE_COMMANDS and (target or command == SET_COMPUTE_LIMITS):
             if account.get("role") != "owner":
                 raise AccountsError("forbidden", "only the owner can approve compute access")
+            if command == SET_COMPUTE_LIMITS:
+                name, *values = target.split(":")
+                if (not USERNAME_PATTERN.fullmatch(name) or len(values) != len(LIMIT_FIELDS)
+                        or not all(re.fullmatch("0|[1-9][0-9]{0,15}", value)
+                                   and int(value) < 2**53 for value in values)):
+                    raise AccountsError("purpose_invalid", "expected an account and four exact compute limits")
+                target = name
+                grant = self._grant_identity(target)
+                if not grant or (compute_root is not None
+                                 and self.compute_binding(target, compute_root) != grant.partition(":")[0]):
+                    raise AccountsError("permission_denied", "a compute grant is required")
+                approval["compute_grant"] = grant
             approval["compute_generation"] = self.peer_generation(target, initialize=True)
         token_id = secrets.token_hex(8)
         token = "elv." + token_id + "." + secrets.token_urlsafe(32)
@@ -1446,6 +1485,8 @@ class Accounts:
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         if not hmac.compare_digest(str(record.get("sha256", "")), digest):
             raise AccountsError("invalid_elevated", "elevated token is not valid")
+        if record.get("revoked"):
+            raise AccountsError("invalid_elevated", "elevated token was revoked")
         if record.get("used_at"):
             raise AccountsError("elevated_used", "elevated token was already used")
         now = self._now()
@@ -1468,6 +1509,11 @@ class Accounts:
             raise AccountsError("invalid_elevated", "account is not active")
         if compute_owner is not None:
             command, _, target = purpose.partition(":")
+            if command == SET_COMPUTE_LIMITS:
+                target = target.partition(":")[0]
+                if (not record.get("compute_grant")
+                        or record["compute_grant"] != self._grant_identity(target)):
+                    raise AccountsError("elevated_purpose_mismatch", "compute grant changed; confirm again")
             if (command not in COMPUTE_COMMANDS or bound != purpose or account["username"] != compute_owner
                     or account.get("role") != "owner" or not record.get("compute_generation")
                     or record["compute_generation"] != _peer_generation(document["accounts"].get(target, {}))):
@@ -1488,6 +1534,8 @@ class Accounts:
             details={"token_id": token_id, "purpose": purpose},
         )
         if compute_owner is not None:
+            if command == SET_COMPUTE_LIMITS:
+                return record["compute_grant"]
             return record["compute_generation"]
         return dict(self._public(account), purpose=purpose)
 
@@ -1551,17 +1599,23 @@ class Accounts:
                          ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
-    def _granted_binding(self, account, root_id):
-        binding = self._compute_binding(account, root_id)
-        if not binding:
-            return None
+    def _grant_identity(self, username):
         try:
-            stored = self._grant_path(account["username"]).read_bytes()
+            stored = self._grant_path(username).read_bytes()
         except FileNotFoundError:
             return None
         except OSError as error:
             raise AccountsError("state_corrupt", "cannot read compute grant") from error
-        return binding if stored == binding.encode("ascii") else None
+        if not re.fullmatch(b"[0-9a-f]{64}(:[0-9a-f]{32})?", stored):
+            return None
+        return stored.decode("ascii")
+
+    def _granted_binding(self, account, root_id):
+        binding = self._compute_binding(account, root_id)
+        if not binding:
+            return None
+        grant = self._grant_identity(account["username"])
+        return binding if grant and grant.partition(":")[0] == binding else None
 
     def compute_binding(self, username, root_id):
         return self._granted_binding(self._peer_account(username), root_id)
@@ -1584,7 +1638,8 @@ class Accounts:
                 if not self._granted_binding(account, root_id):
                     # Renewed grants require an explicit allocation, even for the same account.
                     _remove(self._limits_path(binding))
-                _write_bytes(path, binding.encode("ascii"))
+                    # A revoked and reissued grant cannot reuse an outstanding limit ticket.
+                    _write_bytes(path, (binding + ":" + secrets.token_hex(16)).encode("ascii"))
         else:
             _remove(path)
         self._audit("compute-grant" if granted else "compute-revoke", account=username,
@@ -1603,10 +1658,7 @@ class Accounts:
 
     @staticmethod
     def _limits_bytes(binding, limits):
-        keys = {"max_plan_bytes", "max_runs", "max_running", "step_budget"}
-        if (not isinstance(limits, dict) or limits.keys() != keys
-                or any(type(v) is not int or not 0 <= v < 2**53 for v in limits.values())):
-            raise AccountsError("invalid_argument", "expected four nonnegative integer limits")
+        _validate_compute_limits(limits)
         body = {"binding": binding, "limits": limits}
         digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
         return json.dumps({**body, "sha256": digest}, sort_keys=True).encode()
@@ -1626,7 +1678,7 @@ class Accounts:
         except (AccountsError, OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
             raise AccountsError("state_corrupt", "cannot verify compute limits") from exc
 
-    def set_compute_limits(self, username, root_id, *, actor, binding, limits):
+    def set_compute_limits(self, username, root_id, *, actor, binding, limits, approved_grant=None):
         """Allocate local storage, run count, parallelism and operator steps for a granted account."""
         username = _clean_username(username)
         owner = self._peer_account(actor)
@@ -1636,7 +1688,8 @@ class Accounts:
             current = self.compute_binding(username, root_id)
             if current is None:
                 raise AccountsError("permission_denied", "a compute grant is required")
-            if current != binding:
+            if (current != binding
+                    or (approved_grant is not None and self._grant_identity(username) != approved_grant)):
                 raise AccountsError("account_changed", "compute account changed; confirm again")
             payload = self._limits_bytes(binding, limits)
             _write_bytes(self._limits_path(binding), payload)

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from operon import command_tasks, root_cli
+from operon.accounts import SET_COMPUTE_LIMITS, AccountsError, compute_limit_target
 from operon.command_catalog import CommandSpec, load_catalog
 from operon.paths import data_dir
 from operon.receipts import ReceiptStore
@@ -133,6 +134,11 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
     unknown = sorted(set(args) - allowed)
     if unknown:
         raise ApiError("invalid_argument", f"unknown argument(s): {', '.join(unknown)}")
+    if spec.id == SET_COMPUTE_LIMITS:
+        try:
+            compute_limit_target(args.get("name"), {k: v for k, v in args.items() if k != "name"})
+        except AccountsError as error:
+            raise ApiError(error.code, str(error)) from error
     argv: list[str] = []
     for arg in spec.args:
         if arg.name == "json":

@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from operon import command_tasks, mcp_service
-from operon.accounts import COMPUTE_COMMANDS, Accounts
+from operon.accounts import COMPUTE_COMMANDS, SET_COMPUTE_LIMITS, Accounts
 from operon.paths import data_dir, secrets_dir, workspaces_dir
 
 from src.web.v0 import commands as bridge
@@ -330,7 +330,12 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         else:
             try:
                 accounts.verify_password(principal.username, password)
-                issued = accounts.issue_elevated(principal.username, purpose)
+                options = {}
+                if purpose.partition(":")[0] == SET_COMPUTE_LIMITS:
+                    from operon.root_state import root_fingerprint
+
+                    options["compute_root"] = root_fingerprint(root_path) or ""
+                issued = accounts.issue_elevated(principal.username, purpose, **options)
             except Exception as error:
                 code = str(getattr(error, "code", "") or "invalid_credentials")
                 raise ApiError(code, str(error)) from error

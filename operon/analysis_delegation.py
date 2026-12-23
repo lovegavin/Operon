@@ -142,13 +142,14 @@ class Inbox:
         if target != self.target:
             raise AnalysisError('target_changed', 'Peer account changed')
 
-    def _snapshot(self):
+    @staticmethod
+    def _snapshot(base, target, terminal):
         # Rebuild occupancy from the same durable records used for retries and recovery.
         # A plan can outlive a failed queue publication. Count its bytes exactly once.
         usage = dict(stored_plan_bytes=0, accepted_runs=0, running=0, queued=0,
                      reserved_steps=0, recorded_steps=0, interrupted_steps=0)
         plans, results = {}, set()
-        for directory in _entries(self.directory / 'capsules'):
+        for directory in _entries(base / 'capsules'):
             if directory.is_symlink() or not _CAPSULE.fullmatch(directory.name):
                 raise AnalysisError('integrity_error', 'Unexpected incoming capsule directory')
             capsule = directory.name
@@ -161,7 +162,7 @@ class Inbox:
             graph, _, operators = Workspace._verify_plan(capsule, plan)
             plans[capsule] = graph, operators
             usage['stored_plan_bytes'] += len(_encode(plan))
-        for job in _entries(self.directory / 'jobs'):
+        for job in _entries(base / 'jobs'):
             if job.is_symlink() or not _RUN.fullmatch(job.name):
                 raise AnalysisError('integrity_error', 'Unexpected incoming job directory')
             path = job / 'request.json'
@@ -170,7 +171,7 @@ class Inbox:
                 # A crash before the final link never published a runnable request.
                 continue
             request = _load(path)
-            capsule, run = _check_request(request, self.target)
+            capsule, run = _check_request(request, target)
             if run != job.name or capsule not in plans:
                 raise AnalysisError('integrity_error', 'Invalid compute queue identity')
             usage['accepted_runs'] += 1
@@ -181,9 +182,12 @@ class Inbox:
                 usage['reserved_steps'] += steps
                 continue
             results.discard((capsule, run))
-            directory = self.directory / 'capsules' / capsule
-            obj = self._terminal(request, job, directory, verified=(graph, operators))
+            directory = base / 'capsules' / capsule
+            obj = terminal(request, job, directory, verified=(graph, operators))
             if obj is None:
+                if _read(job / 'claim.json') == {'action': 'cancel'}:
+                    # Cancellation won before execution, even if its record is still pending.
+                    continue
                 usage['running'] += 1
                 usage['reserved_steps'] += steps
             elif obj['record'].get('error', {}).get('code') == 'worker_interrupted':
@@ -206,14 +210,14 @@ class Inbox:
         """Count retained plans, all accepted requests and execution steps, without pricing."""
         self._check_access()
         with self._allocation() as limits:
-            usage, _ = self._snapshot()
+            usage, _ = self._snapshot(self.directory, self.target, self._terminal)
             self._check_access()
             return {'limits': limits, 'usage': usage, 'cost': None}
 
     def _reserve(self, limits, *, plan=None, steps=0, starting=False):
         if limits is None:
             raise AnalysisError('quota_unavailable', 'The owner must allocate compute resources')
-        usage, plans = self._snapshot()
+        usage, plans = self._snapshot(self.directory, self.target, self._terminal)
         if plan is not None:
             usage['accepted_runs'] += 1
             if plan['capsule_id'] not in plans:
@@ -342,3 +346,46 @@ class Inbox:
             raise AnalysisError('not_found', 'Run has no published result yet')
         self._check_access()
         return {'request': request, 'envelope': obj}
+
+
+def _published(request, job, directory, *, verified):
+    """Read an existing outcome without probing worker locks or recovering a claim."""
+    capsule, run = request['capsule_id'], request['run_id']
+    claim = _read(job / 'claim.json')
+    if claim not in ({'action': 'cancel'}, {'action': 'execute'}):
+        raise AnalysisError('integrity_error', 'Unknown worker claim')
+    path = directory / 'runs' / (run + '.json')
+    if not path.exists():
+        # Keep a full reservation until the worker or normal recovery publishes its outcome.
+        return None
+    obj = _read(path)
+    record = Workspace._verify_record(capsule, run, *verified, obj)
+    if claim['action'] == 'cancel' and (record.get('error', {}).get('code') != 'cancelled' or record['steps']):
+        raise AnalysisError('integrity_error', 'Inconsistent cancellation record')
+    return obj
+
+
+def compute_usage(accounts, root_id, username):
+    """Read only the authenticated account's counters, never starting recovery or creating a lock."""
+    try:
+        binding = accounts.compute_binding(username, root_id)
+        result = {'username': username, 'compute_granted': bool(binding), 'limits': None, 'usage': None,
+                  'exceeded': None, 'cost': None, 'analysis_submission': False}
+        if not binding:
+            return result
+        target = {'root_id': root_id, 'account': username, 'binding': binding}
+        limits = accounts._compute_limits(binding)
+        usage, _ = Inbox._snapshot(accounts.data_root / 'incoming' / binding, target, _published)
+        if accounts.compute_binding(username, root_id) != binding or accounts._compute_limits(binding) != limits:
+            raise AnalysisError('target_changed', 'Compute allocation changed')
+    except (AnalysisError, AccountsError, OSError) as exc:
+        raise AnalysisError('usage_unavailable', 'Cannot verify the current compute allocation') from exc
+    result.update(limits=limits, usage=usage)
+    if limits is not None:
+        counts = {
+            'max_plan_bytes': usage['stored_plan_bytes'], 'max_runs': usage['accepted_runs'],
+            'max_running': usage['running'],
+            'step_budget': usage['recorded_steps'] + usage['interrupted_steps'] + usage['reserved_steps'],
+        }
+        result['exceeded'] = [key for key, value in counts.items() if value > limits[key]]
+    return result

@@ -499,7 +499,7 @@
     {
       "name": "account.list",
       "kind": "query",
-      "description": "List accounts and their status.",
+      "description": "List account status. Owners can also review configured compute limits.",
       "args": [
         {
           "name": "json",
@@ -633,6 +633,68 @@
           "type": "string",
           "required": true,
           "description": "Account name."
+        }
+      ],
+      "roles": [
+        "owner"
+      ],
+      "mutates": true,
+      "requires_receipt": true,
+      "ticket": "command"
+    },
+    {
+      "name": "account.compute-usage",
+      "kind": "query",
+      "description": "Show only the signed-in account's compute limits, usage and exceeded limits on this root. Cost is unknown. Network submission is unavailable.",
+      "args": [],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
+      "name": "account.set-compute-limits",
+      "kind": "invoke",
+      "description": "Set all four nonnegative limits for a granted account. Requires owner approval for account.set-compute-limits:NAME:MAX_PLAN_BYTES:MAX_RUNS:MAX_RUNNING:STEP_BUDGET. Cost is unknown. Network submission remains unavailable.",
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "positional": true,
+          "required": true,
+          "description": "Granted account name."
+        },
+        {
+          "name": "max_plan_bytes",
+          "flag": "--max-plan-bytes",
+          "type": "integer",
+          "required": true,
+          "description": "Maximum retained bytes of distinct frozen plans."
+        },
+        {
+          "name": "max_runs",
+          "flag": "--max-runs",
+          "type": "integer",
+          "required": true,
+          "description": "Maximum total accepted runs, including cancellations."
+        },
+        {
+          "name": "max_running",
+          "flag": "--max-running",
+          "type": "integer",
+          "required": true,
+          "description": "Maximum concurrent executions."
+        },
+        {
+          "name": "step_budget",
+          "flag": "--step-budget",
+          "type": "integer",
+          "required": true,
+          "description": "Total executable steps, including steps reserved for pending runs."
         }
       ],
       "roles": [

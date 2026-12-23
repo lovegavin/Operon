@@ -145,14 +145,14 @@ def test_role_filter_uses_shared_account_policy():
     from operon.authorization import role_allows
 
     catalog = command_catalog.load_catalog()
-    for role, expected in (("owner", 106), ("admin", 85), ("agent", 61)):
+    for role, expected in (("owner", 108), ("admin", 86), ("agent", 62)):
         account = {"role": role, "status": "active"}
         specs = mcp_server.tool_definitions(account=account)
         ids = {spec.command.id for spec in specs}
         assert ids == {
             command.id for command in catalog.commands if role_allows(account, command.roles)
         }
-        grant_tools = {"account.grant-compute", "account.revoke-compute"}
+        grant_tools = {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
         assert ids & grant_tools == (grant_tools if role == "owner" else set())
         assert "analysis.assets" in ids and ("analysis.link" in ids) == (role != "agent")
         assert len(specs) == expected
@@ -215,7 +215,7 @@ def test_build_server_lists_the_same_tools(tmp_path):
     account = _accounts.verify_mcp_key(key)
     expected = mcp_server.tool_definitions(account=account)
     assert account["role"] == "owner"
-    assert len(tools) == len(expected) == 106
+    assert len(tools) == len(expected) == 108
     assert {tool.name for tool in tools} == {spec.name for spec in expected}
     assert "account__create" in {tool.name for tool in tools}
     assert "mcp_token__issue" in {tool.name for tool in tools}
@@ -628,7 +628,7 @@ def test_active_admin_schema_makes_only_eligible_command_tickets_optional():
         ]
         assert eligible
         for spec in eligible:
-            human = spec.command.id in {"account.grant-compute", "account.revoke-compute"}
+            human = spec.command.id in {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
             assert ("ticket" in spec.input_schema.get("required", [])) == human, spec.command.id
             assert "ticket" in spec.input_schema["properties"]
         assert "ticket" not in specs["root.update"].input_schema.get("required", [])

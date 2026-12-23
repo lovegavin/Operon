@@ -39,7 +39,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from . import authorization, command_catalog
-from .accounts import COMPUTE_COMMANDS, Accounts, AccountsError
+from .accounts import (COMPUTE_COMMANDS, LIMIT_FIELDS, SET_COMPUTE_LIMITS, Accounts, AccountsError,
+                       compute_limit_target)
 from .paths import data_dir, secrets_dir
 from .command_catalog import ArgSpec, Catalog, CommandSpec
 
@@ -87,7 +88,7 @@ INSTRUCTIONS = (
     "key's account and role decide what runs. Commands that need a human ticket "
     "take a 'ticket' argument issued by 'operon elevated issue --purpose <command>'. "
     "Active admin/owner sessions automatically receive a server-side one-shot "
-    "ticket for ordinary command-ticket writes; compute grants and revocations require "
+    "ticket for ordinary command-ticket writes. Compute access and limit changes require "
     "owner approval, and plan tickets still need a human ticket."
 )
 
@@ -282,7 +283,7 @@ def _admin_ticket_command(
 
 
 def _redact_ticket(value: Any, ticket: str) -> Any:
-    """Remove the server-issued ticket from CLI text/results before returning."""
+    """Remove approval credentials from CLI text and results before returning."""
     if isinstance(value, str):
         return value.replace(ticket, "[redacted]")
     if isinstance(value, list):
@@ -295,6 +296,12 @@ def _redact_ticket(value: Any, ticket: str) -> Any:
             for key, item in value.items()
         }
     return value
+
+
+def _ticket_purpose(command_id: str) -> str:
+    if command_id == SET_COMPUTE_LIMITS:
+        return ":".join((command_id, "NAME", *(field.upper() for field in LIMIT_FIELDS)))
+    return command_id + (":NAME" if command_id in COMPUTE_COMMANDS else "")
 
 
 def input_schema(
@@ -319,6 +326,8 @@ def input_schema(
                 and not _scope_allows(account.get("scope"), "analysis.result")):
             continue
         properties[arg.name] = _argument_schema(arg)
+        if command.id == SET_COMPUTE_LIMITS and arg.name in LIMIT_FIELDS:
+            properties[arg.name].update(minimum=0, maximum=2**53 - 1)
         if arg.required:
             required.append(arg.name)
     for name in _credential_inputs(command):
@@ -346,8 +355,8 @@ def input_schema(
         }
         if command.id in COMPUTE_COMMANDS:
             properties["ticket"]["description"] = (
-                f"Owner approval: operon elevated issue --purpose {command.id}:NAME "
-                "(replace NAME with the exact target account). Never request the owner's password."
+                f"Owner approval: operon elevated issue --purpose {_ticket_purpose(command.id)} "
+                "(use the exact account and values). Never request the owner's password."
             )
         # root.update has read-only status/check forms that the root CLI
         # deliberately refuses to consume a ticket for.  Mirrored here so MCP
@@ -440,8 +449,8 @@ def _scope_allows(scope, command_id):
     # Existing analysis.* keys must not gain network access via a combined query.
     if command_id == "analysis.review" and not _scope_allows(scope, "remote.check"):
         return False
-    # An existing analysis wildcard must not grant shared asset library writes.
-    if command_id == "analysis.link":
+    # Existing family wildcards do not gain shared asset or allocation writes.
+    if command_id in ("analysis.link", SET_COMPUTE_LIMITS):
         return any(part.strip() in ("*", command_id) for part in str(scope or "*").split(","))
     for part in str(scope or "*").split(","):
         pattern = part.strip()
@@ -467,6 +476,11 @@ def _argument_names(command: CommandSpec) -> set[str]:
 
 def _build_arguments(command: CommandSpec, arguments: Mapping[str, Any]) -> list[str]:
     """Translate validated JSON arguments into CLI tokens."""
+    if command.id == SET_COMPUTE_LIMITS:
+        try:
+            compute_limit_target(arguments.get("name"), {k: v for k, v in arguments.items() if k != "name"})
+        except AccountsError as error:
+            raise ToolError("invalid_arguments", str(error)) from error
     tail: list[str] = []
     file_argument = _file_argument(command)
     if file_argument is not None:
@@ -632,7 +646,7 @@ def _run_cli(
 ) -> dict[str, Any]:
     """Run one command through the root CLI and return its JSON reply.
 
-    ``ticket_secret`` is the server-issued one-shot ticket, when present.  It
+    ``ticket_secret`` is the protected one-shot ticket, when present.  It
     is scrubbed from raw captures before decoding/clipping, because a complete
     ticket cut at ``MAX_RESULT_BYTES`` can no longer be matched after clipping.
     """
@@ -734,6 +748,9 @@ def dispatch_tool(
             {"roles": list(command.roles)},
         )
     payload = dict(arguments or {})
+    if (command.id == "elevated.issue"
+            and str(payload.get("purpose") or "").strip().partition(":")[0] in COMPUTE_COMMANDS):
+        return _error("permission_denied", "Compute changes require independent owner approval outside MCP")
     if command.id == "analysis.list" and payload and not _scope_allows(scope, "analysis.result"):
         return _error("scope_denied", "Filtered history also requires analysis.result")
     unknown = sorted(set(payload) - _argument_names(command))
@@ -772,7 +789,7 @@ def dispatch_tool(
                 "ticket_required",
                 "%s needs a one-shot ticket in the 'ticket' argument "
                 "(operon elevated issue --purpose %s)" % (
-                    command.id, command.id + (":NAME" if command.id in COMPUTE_COMMANDS else "")
+                    command.id, _ticket_purpose(command.id)
                 ),
             )
         ticket = raw.strip()
@@ -798,9 +815,12 @@ def dispatch_tool(
             return _error(_TICKET_ERRORS.get(exc.code, exc.code), str(exc))
         ticket = str(issued["token"])
         issued_ticket_id = str(issued["token_id"])
+    if ticket is not None and command.id in COMPUTE_COMMANDS and not ticket.startswith("elv."):
+        return _error("ticket_unknown", "Invalid compute approval")
     if ticket is not None:
         # The root CLI catalog gate consumes the ticket exactly once.
         tail = [*tail, "--ticket", ticket]
+    scrub_ticket = ticket if issued_ticket_id is not None or command.id in COMPUTE_COMMANDS else None
     session = accounts.issue_local_session(
         str(account.get("username")), source="mcp", channel="mcp"
     )
@@ -808,11 +828,9 @@ def dispatch_tool(
         cli_options: dict[str, Any] = {}
         if stdin_text is not None:
             cli_options["stdin_text"] = stdin_text
-        if issued_ticket_id is not None and ticket is not None:
-            # The server-issued ticket must be scrubbed from raw CLI output
-            # before _run_cli decodes or clips it; a clipped prefix can no
-            # longer be matched by the post-dispatch scrub below.
-            cli_options["ticket_secret"] = ticket
+        if scrub_ticket:
+            # Scrub before clipping so partial credentials never reach the client.
+            cli_options["ticket_secret"] = scrub_ticket
         result = _run_cli(
             root_path, session["token"], command, tail, **cli_options
         )
@@ -821,10 +839,8 @@ def dispatch_tool(
             accounts.logout(session["token"])
         except Exception:
             pass
-    if issued_ticket_id is not None and ticket is not None:
-        # The server-issued ticket is internal even if a lower layer echoes
-        # argv or stderr; scrub the exact value from the returned payload.
-        result = _redact_ticket(result, ticket)
+    if scrub_ticket:
+        result = _redact_ticket(result, scrub_ticket)
     details: dict[str, Any] = {
         "command": command.id,
         "role": role,

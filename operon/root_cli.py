@@ -25,7 +25,8 @@ from pathlib import Path
 
 from . import __version__
 from .version import build_int as _product_build
-from .accounts import COMPUTE_COMMANDS, DEFAULT_MCP_KEY_TTL_DAYS, Accounts, AccountsError
+from .accounts import (COMPUTE_COMMANDS, DEFAULT_MCP_KEY_TTL_DAYS, LIMIT_FIELDS, SET_COMPUTE_LIMITS,
+                       Accounts, AccountsError, compute_limit_target)
 from .authorization import (
     AuthorizationError,
     cli_capability,
@@ -517,6 +518,8 @@ COMMAND_TREE = """Operon root commands:
   account unlock USER
   account grant-compute USER
   account revoke-compute USER
+  account compute-usage
+  account set-compute-limits USER --max-plan-bytes BYTES --max-runs N --max-running N --step-budget N
   account password [--user USER]
   login --user USER [--password-stdin]
   logout
@@ -710,6 +713,12 @@ def _build_parser():
     ):
         command = account_sub.add_parser(name, help=text)
         command.add_argument("username")
+    account_sub.add_parser("compute-usage", help="show current user's compute allocation and usage")
+    limits = account_sub.add_parser("set-compute-limits", help="set a granted account's compute limits",
+                                   allow_abbrev=False)
+    limits.add_argument("username")
+    for field in LIMIT_FIELDS:
+        limits.add_argument("--" + field.replace("_", "-"), required=True, type=int)
     password = account_sub.add_parser("password", help="change a password")
     password.add_argument("--user", default=None, help="account (default: current session)")
     password.add_argument("--old", action="store_true", help="read the current password from stdin")
@@ -1152,6 +1161,8 @@ _HANDLERS = {
     ("account", "unlock"): "cmd_account_unlock",
     ("account", "grant-compute"): "cmd_account_compute",
     ("account", "revoke-compute"): "cmd_account_compute",
+    ("account", "compute-usage"): "cmd_compute_usage",
+    ("account", "set-compute-limits"): "cmd_set_compute_limits",
     ("account", "password"): "cmd_account_password",
     ("auth", "login"): "cmd_login",
     ("auth", "logout"): "cmd_logout",
@@ -1533,7 +1544,13 @@ class RootApp:
                     EXIT_USAGE,
                 )
             return
-        if command_id in COMPUTE_COMMANDS:
+        if command_id == SET_COMPUTE_LIMITS:
+            args.limits = {field: getattr(args, field) for field in LIMIT_FIELDS}
+            target = compute_limit_target(args.username, args.limits)
+            args.approved_grant = self._consume_command_ticket(
+                ticket, command_id, actor=account["username"], target=target
+            )
+        elif command_id in COMPUTE_COMMANDS:
             args.approved_generation = self._consume_command_ticket(
                 ticket, command_id, actor=account["username"], target=args.username
             )
@@ -2021,6 +2038,41 @@ class RootApp:
         self.emit(result, "Delegated compute %s for '%s'." % (action, result["username"]))
         return EXIT_OK
 
+    def cmd_compute_usage(self, args):
+        from .analysis import AnalysisError
+        from .analysis_delegation import compute_usage
+        from .root_state import root_fingerprint
+
+        _, caller = self.require_session()
+        try:
+            result = compute_usage(self.accounts, root_fingerprint(self.root), caller["username"])
+        except AnalysisError as error:
+            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+        if not result["compute_granted"]:
+            text = "No compute grant"
+        elif result["limits"] is None:
+            text = "Compute granted. No allocation configured"
+        else:
+            text = "Compute granted. Limits exceeded: " + (", ".join(result["exceeded"]) or "none")
+        for key in ("limits", "usage"):
+            for name, value in (result[key] or {}).items():
+                text += f"\n{name}: {value}"
+        self.emit(result, text + "\nCost unknown. Network submission unavailable.")
+        return EXIT_OK
+
+    def cmd_set_compute_limits(self, args):
+        from .root_state import root_fingerprint
+
+        _, caller = self.require_session()
+        grant = args.approved_grant
+        result = self.accounts.set_compute_limits(
+            args.username, root_fingerprint(self.root), actor=caller["username"],
+            binding=grant.partition(":")[0], limits=args.limits, approved_grant=grant,
+        )
+        result.update(cost=None, analysis_submission=False)
+        self.emit(result, f"Set limits for '{args.username}'. Cost unknown. Network submission unavailable.")
+        return EXIT_OK
+
     def cmd_account_list(self, args):
         from .root_state import root_fingerprint
 
@@ -2029,6 +2081,7 @@ class RootApp:
             accounts = self.accounts.list(
                 compute_root=root_fingerprint(self.root) or "",
                 only=None if is_owner(caller) else caller["username"],
+                include_limits=is_owner(caller),
             )
         except AccountsError as error:
             raise _map_accounts_error(error)
@@ -2157,7 +2210,12 @@ class RootApp:
         )
         try:
             self.accounts.verify_password(account["username"], password)
-            issued = self.accounts.issue_elevated(account["username"], args.purpose)
+            options = {}
+            if (args.purpose or "").strip().partition(":")[0] == SET_COMPUTE_LIMITS:
+                from .root_state import root_fingerprint
+
+                options["compute_root"] = root_fingerprint(self.root) or ""
+            issued = self.accounts.issue_elevated(account["username"], args.purpose, **options)
         except AccountsError as error:
             raise _map_accounts_error(error)
         self.emit(
@@ -5267,6 +5325,7 @@ _READ_ONLY_COMMANDS = frozenset(
     {
         "help",
         "account.list",
+        "account.compute-usage",
         "asset.list",
         "asset.status",
         "capsule.list",
