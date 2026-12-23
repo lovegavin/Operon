@@ -257,6 +257,8 @@ def local_mirror(tmp_path, monkeypatch):
         def do_GET(self):
             calls.append(self.path)
             raw = content[self.path]
+            if callable(raw):
+                return raw(self)
             self.send_response(200)
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()

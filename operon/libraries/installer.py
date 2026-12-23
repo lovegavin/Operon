@@ -763,7 +763,9 @@ def fetch_library_assets(
             on_progress=on_progress,
         )
     except AssetError as error:
-        raise LibraryError(getattr(error, "code", "asset_fetch_failed"), str(error), "plan") from error
+        raise LibraryError(error.code, str(error), "plan") from error
+    except OSError as error:
+        raise LibraryError("asset_fetch_failed", str(error), "dest") from error
     result.update(library=name, library_version=selected, plan_path=str(path))
     return result
 
@@ -1008,68 +1010,43 @@ def fetch_status(
     document, name, selected, path = _find_deploy_plan(
         root, library=library, version=version, plan=plan
     )
-    destination = Path(dest) if dest else Path(root) / "asset-files"
+    from ..assets.errors import AssetError
+    from ..assets.fetch import _intact, _load_state, _partial_bytes, _plan_files, _private_file
+
+    destination = (Path(dest) if dest else Path(root) / "asset-files").resolve()
     state_path = destination / ".fetch-state.json"
-    state: dict = {}
-    if state_path.is_file():
-        try:
-            state = json.loads(state_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            state = {}
-    files = state.get("files") or {}
-    done = [row for row in files.values() if row.get("status") == "done"]
-    failed = [row for row in files.values() if row.get("status") == "failed"]
-    partial = [row for row in files.values() if row.get("status") not in ("done", "failed")]
-    from ..assets.fetch import _basename, ledger_covered
-
-    plan_targets: list[tuple[str, dict, int]] = []
-    seen_targets: set[str] = set()
-    for entry in document.get("entries") or []:
-        entry_id = str(entry.get("id") or "")
-        for source in entry.get("sources") or []:
-            if not isinstance(source, dict) or not source.get("url"):
+    bytes_done = covered_files = partial_files = declared = verified = 0
+    failed = []
+    try:
+        state = _load_state(destination, document)
+        _private_file(destination / ".fetch-samples.jsonl")
+        files = state.get("files", {})
+        items = _plan_files(document.get("entries") or [], destination)
+        expected = len(items)
+        for item in items:
+            declared += item.get("size") or 0
+            record = files.get(item["target"])
+            if not isinstance(record, dict):
                 continue
-            target = destination / entry_id / (
-                source.get("path") or _basename(source["url"]))
-            key = target.as_posix()
-            if key in seen_targets:
+            if _intact(item, record):
+                covered_files += 1
+                verified += int(bool(item.get("sha256")))
+                bytes_done += record["bytes"]
                 continue
-            seen_targets.add(key)
-            plan_targets.append((entry_id, source, int(
-                source.get("size") or entry.get("size") or 0)))
-    expected = len(plan_targets)
-    declared = sum(
-        int(source.get("size") or 0)
-        for entry in document.get("entries") or []
-        for source in entry.get("sources") or []
-        if source.get("url")
-    )
-    done_paths = {str(row.get("target") or "") for row in done}
-    done_paths |= {str(path) for path, row in files.items()
-                   if isinstance(row, dict) and row.get("status") == "done"}
-    state_partial_paths = {
-        str(path) for path, row in files.items()
-        if isinstance(row, dict) and row.get("status") not in ("done", "failed")}
-
-    bytes_done = 0
-    covered_files = 0
-    partial_files = 0
-    for entry_id, source, declared_bytes in plan_targets:
-        target = destination / entry_id / (
-            source.get("path") or _basename(source["url"]))
-        if target.as_posix() in done_paths:
-            covered = declared_bytes
-        else:
-            covered = ledger_covered(target, declared_bytes)
-        if declared_bytes > 0 and covered >= declared_bytes:
-            covered_files += 1
-            bytes_done += declared_bytes
-        elif covered or target.as_posix() in state_partial_paths:
-            partial_files += 1
-            bytes_done += min(covered, declared_bytes)
+            if record.get("status") == "done":
+                failed.append({"path": item["path"], "error": "Missing or changed after download"})
+                continue
+            if record.get("status") == "failed":
+                failed.append({"path": item["path"], "error": record.get("error")})
+            covered = _partial_bytes(item)
+            if covered or record.get("status") == "partial":
+                partial_files += 1
+                bytes_done += covered
+    except AssetError as error:
+        raise LibraryError(error.code, str(error), "plan") from error
     rate = None
     eta = None
-    samples = _read_samples(destination, state)
+    samples = _read_samples(destination, state) if state else []
     if len(samples) >= 2:
         # Average over the recent window instead of a single delta: coverage is
         # updated in 8 MiB sub-range steps, so minute samples are bursty.
@@ -1098,6 +1075,7 @@ def fetch_status(
         "updated_at": state.get("updated_at"),
         "files_expected": expected,
         "files_done": covered_files,
+        "files_verified": verified,
         "files_partial": partial_files,
         "files_failed": len(failed),
         "bytes_done": bytes_done,

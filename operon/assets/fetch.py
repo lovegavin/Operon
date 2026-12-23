@@ -1,17 +1,7 @@
-"""Materialise an ``asset-plan/1`` into a directory tree (``fetch-assets``).
+"""Acquire the files of a library asset plan (docs/protocol/asset-plan.md).
 
-``deploy-assets`` treats an entry's ``sources`` as mirrors of one payload and
-stores a single content-addressed blob.  Library asset plans generated from
-``resources.json`` use the other convention: every source is a *file* the
-operator needs before it runs.  This module fetches all of them into
-``<dest>/<entry_id>/<file>``, resuming partial payloads and recording the
-observed size and sha256 of every completed file in ``<dest>/.fetch-state.json``.
-
-Large files (>= 64 MiB) are downloaded as parallel byte-range chunks written
-directly into the final file at their offsets, so an interrupted multi-gigabyte
-transfer never needs a second on-disk copy.  Chunk completion is tracked in
-``.fetch-chunks/<file>.json``; throughput samples live in
-``<dest>/.fetch-samples.jsonl`` so ``fetch-status`` can report rate and ETA.
+Transfer into private staging files. Publish only complete files matching
+the declared lengths and digests. The ledger is a hint for resuming transfers.
 """
 
 from __future__ import annotations
@@ -20,18 +10,24 @@ import hashlib
 import json
 import os
 import shutil
+import ssl
+import stat
 import statistics
 import threading
 import time
 import urllib.parse
 from collections import defaultdict
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 import httpx
 
+from ..engine.fs import FileLock, atomic_json
 from .errors import AssetError
+from .materialize import _file_sha256
+from .store import AssetStore
 from .manifest import check_artifact_fields
 
 CHUNK = 1024 * 1024
@@ -53,11 +49,15 @@ def _replace_with_retry(src: Path, dst: Path, attempts: int = 6) -> None:
             time.sleep(1.0 * (i + 1))
 
 
-def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    _replace_with_retry(tmp, path)
+def _private_file(path: Path) -> None:
+    """Refuse to write bookkeeping or partial data through an existing link."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise AssetError("asset_path_denied", f"Not a private transfer file: {path.name}")
 
 
 def _basename(url: str) -> str:
@@ -67,34 +67,26 @@ def _basename(url: str) -> str:
 
 
 def _entry_files(entry: dict[str, Any]) -> list[dict[str, Any]]:
-    """Expand an entry's sources into payload files.
-
-    A repeated basename is treated as the *same payload* (a mirror): the plan
-    promises the same data on every source, and operators must not be billed
-    twice for one file.  Equality is then checked at transfer time: a mirror
-    whose observed Content-Length disagrees with the declared size is skipped
-    with ``asset_source_size_mismatch`` instead of being downloaded.  Sources
-    that are genuinely different archives use different names (or the
-    ``different_size`` note keeps the discrepancy visible in the state).
-    """
+    """Group alternative sources under the path of each required file."""
     files: list[dict[str, Any]] = []
-    for source in entry.get("sources") or entry.get("urls") or []:
+    for source in [*(entry.get("sources") or []), *(entry.get("urls") or [])]:
         url = source.get("url")
         if not url:
             continue
         name = source.get("path") or _basename(url)
         existing = next((f for f in files if f["path"] == name), None)
         if existing is not None:
-            existing.setdefault("mirrors", []).append(url)
+            if url != existing["url"] and url not in existing.get("mirrors", []):
+                existing.setdefault("mirrors", []).append(url)
             declared, seen = existing.get("size"), source.get("size")
-            if declared and seen and declared != seen:
+            if declared is not None and seen is not None and declared != seen:
                 existing["mirror_size_mismatch"] = True
             if (existing.get("sha256") and source.get("sha256")
                     and existing["sha256"] != source["sha256"]):
                 raise AssetError("asset_plan_conflict", "Mirrors disagree on the file digest")
             if not existing.get("sha256") and source.get("sha256"):
                 existing["sha256"] = source.get("sha256")
-            if not declared and seen:
+            if declared is None and seen is not None:
                 existing["size"] = seen
             continue
         files.append({"entry": entry["id"], "path": name, "url": url,
@@ -111,110 +103,71 @@ def _entry_files(entry: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _file_target(destination: Path, item: dict[str, Any]) -> Path:
     from ..graphs.bindings import _filename
-    from .store import AssetStore
 
     try:
         _filename(item["entry"], "asset id")
         _filename(item["path"], "asset filename")
     except ValueError as exc:
         raise AssetError("asset_path_denied", "Invalid asset destination") from exc
+    if item["entry"].casefold().startswith(".fetch-") or item["path"].casefold() == ".fetch-chunks":
+        raise AssetError("asset_path_denied", "Reserved transfer filename")
     parent = destination / item["entry"]
     AssetStore._check_directory(parent)
     target = parent / item["path"]
-    if target.is_symlink() or target.resolve() != target.absolute():
+    if (target.is_symlink() or target.resolve() != target.absolute()
+            or (target.exists() and not target.is_file())):
         raise AssetError("asset_path_denied", "Unexpected link in asset destination")
     return target
 
 
-def _probe_size(client: httpx.Client, url: str) -> int | None:
-    """Return the served payload length without downloading the payload."""
-    try:
-        response = client.get(url, headers={"Range": "bytes=0-0"}, timeout=30.0)
-        if response.status_code == 206:
-            total = response.headers.get("content-range", "").split("/")[-1]
-            if total.isdigit():
-                return int(total)
-        if response.status_code == 200 and response.headers.get("content-length"):
-            return int(response.headers["content-length"])
-    except httpx.HTTPError:
-        return None
-    return None
-
-
-def _public_state(state: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in state.items() if not key.startswith("_")}
-
-
-# ---------------------------------------------------------------------------
-# single-stream files
-
-
-def _download_one(item: dict[str, Any], target: Path, *, state: dict[str, Any],
-                  lock: threading.Lock, client: httpx.Client,
+def _download_one(item: dict[str, Any], part: Path, *, client: httpx.Client,
                   on_progress: Callable[[dict[str, Any]], None] | None,
-                  live: dict[str, int], _fresh: bool = False,
-                  url: str | None = None) -> dict[str, Any]:
-    part = target.with_suffix(target.suffix + ".part")
-    declared = int(item.get("size") or 0)
+                  live: dict[str, int]) -> None:
+    declared = item.get("size")
     have = part.stat().st_size if part.exists() else 0
-    if declared and have >= declared:
-        have = declared
-    if _fresh:
+    if declared is not None and have >= declared:
         have = 0
-    headers = {"Range": f"bytes={have}-"} if have else {}
-    digest = hashlib.sha256()
-    if have:
-        with part.open("rb") as existing:
-            for piece in iter(lambda: existing.read(CHUNK), b""):
-                digest.update(piece)
-    got = have
-    started = time.time()
-    last_progress = started
-    try:
-        with client.stream("GET", url or item["url"], headers=headers) as response:
-            if have and response.status_code == 200:
-                have = 0
-                digest = hashlib.sha256()
-                got = 0
-            response.raise_for_status()
-            mode = "ab" if have else "wb"
-            with part.open(mode) as handle:
-                for piece in response.iter_bytes(CHUNK):
-                    if not piece:
-                        continue
-                    handle.write(piece)
-                    digest.update(piece)
-                    got += len(piece)
-                    with lock:
-                        live["bytes"] = live.get("bytes", 0) + len(piece)
-                    last_progress = time.time()
-                    if last_progress - started > 86400:
-                        break
-                    if on_progress and got % (64 * CHUNK) < CHUNK:
-                        on_progress({"event": "bytes", **item, "bytes_done": got})
-    except httpx.HTTPError as error:
-        if "416" in str(error) and not _fresh:
-            part.unlink(missing_ok=True)
-            return _download_one(item, target, state=state, lock=lock, client=client,
-                                 on_progress=on_progress, live=live, _fresh=True)
-        if part.exists() and got == 0:
-            part.unlink(missing_ok=True)
-        raise AssetError("asset_unreachable", f"{item['url']}: {error}") from error
-    if time.time() - last_progress > STALL_TIMEOUT:
-        raise AssetError("asset_fetch_stalled", f"no bytes for {STALL_TIMEOUT:.0f}s: {item['url']}")
-    _replace_with_retry(part, target)
-    record = {**item, "status": "done", "bytes": got, "sha256": digest.hexdigest(),
-              "seconds": round(time.time() - started, 1),
-              "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    if declared and got != declared:
-        record["size_declared"] = declared
-        record["size_mismatch"] = True
-    with lock:
-        state["files"][str(target.as_posix())] = record
-        state["updated_at"] = record["finished_at"]
-        _record_sample(state, live)
-        _atomic_write(Path(state["_state_path"]), _public_state(state))
-    return record
+    for attempt in range(2):
+        headers = {"Range": f"bytes={have}-"} if have else {}
+        try:
+            with client.stream("GET", item["url"], headers=headers) as response:
+                if have and response.status_code == 416:
+                    if attempt:
+                        raise AssetError("asset_range_invalid", "Continuation refused")
+                    have = 0
+                    continue
+                response.raise_for_status()
+                length = response.headers.get("content-length", "")
+                if response.status_code == 200:
+                    have = 0
+                elif response.status_code == 206 and have:
+                    span = response.headers.get("content-range", "")
+                    total = span.rsplit("/", 1)[-1]
+                    if (not total.isdigit() or int(total) <= have
+                            or span != f"bytes {have}-{int(total) - 1}/{total}"
+                            or declared not in (None, int(total))):
+                        raise AssetError("asset_range_invalid", "Wrong continuation range")
+                    declared = int(total)
+                else:
+                    raise AssetError("asset_range_invalid", "Unexpected partial response")
+                if length.isdigit() and declared not in (None, have + int(length)):
+                    raise AssetError("asset_size_mismatch", "Unexpected payload length")
+                with part.open("ab" if have else "wb") as stream:
+                    for piece in response.iter_bytes(CHUNK):
+                        have += len(piece)
+                        if declared is not None and have > declared:
+                            raise AssetError("asset_size_mismatch", "Payload exceeds declared length")
+                        stream.write(piece)
+                        live["bytes"] += len(piece)
+                        if on_progress and have % (64 * CHUNK) < CHUNK:
+                            on_progress({"event": "bytes", **item, "bytes_done": have})
+                if declared is not None and declared != have:
+                    raise AssetError("asset_size_mismatch", "Incomplete payload")
+                return
+        except httpx.TransportError:
+            if attempt:
+                raise
+            have = part.stat().st_size if part.exists() else 0
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +225,7 @@ def _load_chunk_progress(target: Path, total: int) -> tuple[set[int], dict[int, 
             elif isinstance(value, dict):
                 parts[int(index)] = {int(part): int(offset) for part, offset in value.items()}
         return done, parts
-    except (OSError, ValueError, json.JSONDecodeError):
+    except (OSError, ValueError, TypeError, AttributeError):
         return set(), {}
 
 
@@ -281,7 +234,7 @@ def _covered_chunk_bytes(done: set[int], parts: dict[int, dict[int, int]],
     """Bytes covered by completed chunks and per-sub-range offsets."""
     if total <= 0:
         return 0
-    count = _chunk_count(total)
+    count = _chunk_count(total, max(4, int(os.environ.get("OPERON_FETCH_CHUNK_MIN", CHUNK_MIN))))
     step = (total + count - 1) // count
     covered = 0
     for index in range(count):
@@ -292,14 +245,14 @@ def _covered_chunk_bytes(done: set[int], parts: dict[int, dict[int, int]],
             covered += span
             continue
         chunk_parts = parts.get(index) or {}
-        piece = min(8, span // (8 * CHUNK) or 1)
+        piece = max(1, min(int(os.environ.get("OPERON_FETCH_SUBRANGES", "8")), span // (8 * CHUNK) or 1))
         sub = (span + piece - 1) // piece
         for part in range(piece):
             seg_begin = begin + part * sub
             seg_end = min(finish, seg_begin + sub - 1)
             offset = chunk_parts.get(part)
             if offset is None:
-                break
+                continue
             if offset == -1:
                 covered += seg_end - seg_begin + 1
             else:
@@ -325,7 +278,7 @@ def _resumable_chunk_progress(target: Path, total: int) -> tuple[set[int], dict[
     progress and refetch the chunks rather than looping forever.
     """
     done, parts = _load_chunk_progress(target, total)
-    count = _chunk_count(total)
+    count = _chunk_count(total, max(4, int(os.environ.get("OPERON_FETCH_CHUNK_MIN", CHUNK_MIN))))
     if count > 0 and len(done) == count and done == set(range(count)):
         try:
             actual = target.stat().st_size
@@ -344,7 +297,7 @@ def _save_chunk_progress(target: Path, total: int, done: set[int],
                "parts": {str(index): {str(part): int(offset)
                                        for part, offset in sorted(value.items())}
                          for index, value in (parts or {}).items() if value}}
-    _atomic_write(path, payload)
+    atomic_json(path, payload)
 
 
 _SPARSE_SUPPORTED: dict[tuple[str, int], bool] = {}
@@ -437,12 +390,7 @@ def _sparse_supported(destination: Path) -> bool:
 
 
 def _ensure_chunk_file(target: Path, total: int) -> None:
-    """Create an empty target file; never preallocate (NTFS allocates on truncate).
-
-    Chunks seek to their byte offset inside the final file, so an interrupted
-    multi-gigabyte transfer never needs a second on-disk copy.  Only the regions
-    that were actually written allocate clusters.
-    """
+    """Create a sparse staging file without allocating its unwritten regions."""
     if total <= 0:
         return
     if not target.exists():
@@ -459,12 +407,7 @@ def _download_chunk(item: dict[str, Any], target: Path, index: int, start: int, 
                     parts_done: dict[int, int] | None = None,
                     on_part: Callable[[int], None] | None = None,
                     on_part_progress: Callable[[int, int], None] | None = None) -> None:
-    """Fetch one chunk range using several parallel sub-range connections.
-
-    Source hosts throttle per connection (EBI serves ~0.08 MB/s per stream), so
-    splitting a 6 GiB chunk into 8 sub-ranges multiplies the connection budget
-    without changing the chunk geometry used by the resumable ledger.
-    """
+    """Fetch one chunk range using several parallel sub-range connections."""
     url = url or item["url"]
     _ensure_chunk_file(target, total)
     size = end - start + 1
@@ -561,6 +504,8 @@ def _download_chunk(item: dict[str, Any], target: Path, index: int, start: int, 
                 return
             except (AssetError, httpx.HTTPError) as error:
                 last = error
+                if isinstance(error, AssetError) or attempt == 2:
+                    break
                 begin = int((parts_done or {}).get(part, 0)) + start + part * step
                 time.sleep(min(10.0, 2.0 * (attempt + 1)))
         errors.append(last or AssetError("asset_fetch_failed", url))
@@ -574,34 +519,24 @@ def _download_chunk(item: dict[str, Any], target: Path, index: int, start: int, 
         raise errors[0]
 
 
-def _assemble(item: dict[str, Any], total: int, *, state: dict[str, Any],
-              lock: threading.Lock, live: dict[str, int],
-              on_progress: Callable[[dict[str, Any]], None] | None) -> dict[str, Any]:
+def _assemble(item: dict[str, Any], part: Path) -> dict[str, Any]:
+    """Check the completed staged file before replacing any existing target."""
+    got = part.stat().st_size
+    if item.get("size") not in (None, got):
+        raise AssetError("asset_size_mismatch", f"{item['path']}: unexpected length")
+    digest = _file_sha256(part)
+    if item.get("sha256") and item["sha256"] != digest:
+        raise AssetError("asset_signature_invalid", f"{item['path']}: unexpected digest")
     target = Path(item["target"])
-    got = target.stat().st_size if target.exists() else 0
-    if total and got != total:
-        raise AssetError("asset_size_mismatch", f"{item['path']}: got {got}, declared {total}")
-    digest = hashlib.sha256()
-    with target.open("rb") as handle:
-        while True:
-            piece = handle.read(CHUNK)
-            if not piece:
-                break
-            digest.update(piece)
-    _chunk_progress_path(target).unlink(missing_ok=True)
-    record = {**item, "status": "done", "bytes": got, "sha256": digest.hexdigest(),
-              "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    if item.get("size") and got != int(item["size"]):
-        record["size_declared"] = int(item["size"])
-        record["size_mismatch"] = True
-    with lock:
-        state["files"][str(target.as_posix())] = record
-        state["updated_at"] = record["finished_at"]
-        _record_sample(state, live)
-        _atomic_write(Path(state["_state_path"]), _public_state(state))
-    if on_progress:
-        on_progress({"event": "file", **item})
-    return record
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _file_target(target.parent.parent, item)
+    previous = _chunk_progress_path(target)
+    AssetStore._check_directory(previous.parent)
+    _private_file(previous)
+    previous.unlink(missing_ok=True)
+    _replace_with_retry(part, target)
+    return {**item, "status": "done", "bytes": got, "sha256": digest,
+            "verified": bool(item.get("sha256")), "finished_at": _now()}
 
 
 # ---------------------------------------------------------------------------
@@ -628,17 +563,6 @@ def _append_sample(state: dict[str, Any], total: int) -> None:
 
 def _record_sample(state: dict[str, Any], live: dict[str, int] | None = None) -> None:
     _append_sample(state, _state_bytes(state, live))
-
-
-def _disk_bytes(dest: Path) -> int:
-    total = 0
-    for path in dest.rglob("*"):
-        try:
-            if path.is_file():
-                total += path.stat().st_size
-        except OSError:
-            continue
-    return total
 
 
 def _progress_bytes(state: dict[str, Any], live: dict[str, int] | None,
@@ -675,15 +599,11 @@ def _progress_bytes(state: dict[str, Any], live: dict[str, int] | None,
     return total + int((live or {}).get("bytes") or 0)
 
 
-def _sampler(state: dict[str, Any], stop: threading.Event, live: dict[str, int],
-             dest: Path) -> None:
+def _sampler(state: dict, stop: threading.Event, live: dict) -> None:
+    # Use a fixed starting count. Live already includes each resumed chunk's
+    # new bytes, so adding the changing ledger here would double count them.
     while not stop.wait(60.0):
-        try:
-            # Progress comes from the chunk ledger, not from ``st_size``:
-            # sparse in-progress files have huge apparent sizes.
-            _append_sample(state, _progress_bytes(state, live, dest))
-        except Exception:  # noqa: BLE001 - a sampler must never kill the loop
-            continue
+        _record_sample(state, live)
 
 
 def estimate_rate(samples: Iterable[dict[str, Any]], *, window: int = 30) -> float:
@@ -705,388 +625,379 @@ def estimate_rate(samples: Iterable[dict[str, Any]], *, window: int = 30) -> flo
 # entry point
 
 
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _load_state(dest: Path, plan: dict) -> dict:
+    path = dest / ".fetch-state.json"
+    _private_file(path)
+    try:
+        state = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    if (not isinstance(state, dict) or not isinstance(state.get("files"), dict)
+            or state.get("plan_id") != plan.get("plan_id")
+            or state.get("content_sha256") != plan.get("content_sha256")):
+        return {}
+    return state
+
+
+def _plan_files(entries: list[dict], dest: Path) -> list[dict]:
+    items = []
+    targets = set()
+    for entry in entries:
+        files = _entry_files(entry)
+        if not files:
+            raise AssetError("asset_source_missing", f"{entry['id']}: no download source")
+        for item in files:
+            target = _file_target(dest, item)
+            key = target.as_posix().casefold()
+            if key in targets:
+                raise AssetError("asset_plan_conflict", "Multiple files share a transfer path")
+            targets.add(key)
+            if item.get("mirror_size_mismatch"):
+                raise AssetError("asset_plan_conflict", "Mirrors disagree on the file length")
+            items.append({**item, "target": target.as_posix()})
+    return items
+
+
+def _payload_key(item: dict) -> tuple:
+    # Without a pin only the very same source selection may share a download.
+    if item.get("sha256"):
+        return ("sha256", item["sha256"], item.get("size"))
+    return ("urls", item["url"], tuple(item.get("mirrors", [])), item.get("size"))
+
+
+def _intact(item: dict, record: dict) -> bool:
+    if not isinstance(record, dict) or record.get("status") != "done":
+        return False
+    if not item.get("sha256") and record.get("url") not in [item["url"], *item.get("mirrors", [])]:
+        return False
+    target = Path(item["target"])
+    try:
+        if not target.is_file() or target.stat().st_size != record.get("bytes"):
+            return False
+        if item.get("size") not in (None, record["bytes"]):
+            return False
+        digest = record.get("sha256")
+        return bool(digest and item.get("sha256") in (None, digest) and _file_sha256(target) == digest)
+    except OSError:
+        return False
+
+
+def _stage(item: dict, chunks: int) -> Path:
+    target = Path(item["target"])
+    directory = target.parent.parent / ".fetch-parts"
+    AssetStore._check_directory(directory)
+    AssetStore._check_directory(directory / ".fetch-chunks")
+    identity = [item["target"], item["url"], item.get("sha256"), item.get("size"),
+                chunks, os.environ.get("OPERON_FETCH_SUBRANGES", "8")]
+    key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    part = directory / (key + ".part")
+    _private_file(part)
+    _private_file(_chunk_progress_path(part))
+    return part
+
+
+def _partial_bytes(item: dict) -> int:
+    total = item.get("size") or 0
+    minimum = max(4, int(os.environ.get("OPERON_FETCH_CHUNK_MIN", CHUNK_MIN)))
+    count = _chunk_count(total, minimum)
+    progress = 0
+    for url in (item["url"], *item.get("mirrors", [])):
+        selected = {**item, "url": url}
+        part = _stage(selected, 1)
+        if part.is_file():
+            progress = max(progress, part.stat().st_size)
+        if count > 1:
+            part = _stage(selected, count)
+            if part.is_file():
+                progress = max(progress, ledger_covered(part, total))
+    return min(progress, total) if total else progress
+
+
+def _chunked(item: dict, part: Path, count: int, workers: int, client: httpx.Client,
+             live: dict, on_progress) -> None:
+    total = item["size"]
+    guard = threading.Lock()
+    done, parts = _resumable_chunk_progress(part, total) if part.is_file() else (set(), {})
+    _ensure_chunk_file(part, total)
+    step = (total + count - 1) // count
+    last_save = 0.0
+
+    def download(index: int) -> None:
+        with guard:
+            offsets = parts.setdefault(index, {})
+
+        def progress(number: int, offset: int = -1) -> None:
+            nonlocal last_save
+            with guard:
+                offsets[number] = offset
+                if offset == -1 or time.monotonic() - last_save > 2:
+                    _save_chunk_progress(part, total, done, parts)
+                    last_save = time.monotonic()
+
+        begin = index * step
+        try:
+            _download_chunk(item, part, index, begin, min(total - 1, begin + step - 1),
+                            client=client, total=total, live=live, on_progress=on_progress,
+                            parts_done=offsets, on_part=progress, on_part_progress=progress)
+        except Exception:
+            with guard:
+                _save_chunk_progress(part, total, done, parts)
+            raise
+        with guard:
+            done.add(index)
+            parts.pop(index, None)
+            _save_chunk_progress(part, total, done, parts)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(download, i) for i in range(count) if i not in done]
+        for future in as_completed(futures):
+            future.result()
+
+
+def _link(item: dict, record: dict) -> dict:
+    """Publish a duplicate atomically, including when repairing a broken alias."""
+    from uuid import uuid4
+
+    src = Path(record["target"])
+    target = Path(item["target"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _file_target(target.parent.parent, item)
+    tmp = target.parent / (".fetch-" + uuid4().hex)
+    try:
+        try:
+            os.link(src, tmp)
+        except OSError:
+            with src.open("rb") as reader, tmp.open("xb") as writer:
+                shutil.copyfileobj(reader, writer)
+            mode = "copy_of"
+        else:
+            mode = "hardlink_of"
+        result = _assemble({**item, "sha256": record["sha256"]}, tmp)
+        result.update(verified=bool(item.get("sha256")), **{mode: src.as_posix()})
+        return result
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _transfer(item: dict, client: httpx.Client, *, sparse: bool, workers: int, resume: bool,
+              live: dict, on_progress, skipped: list[str], attempts: list[dict]) -> dict:
+    size = int(item.get("size") or 0)
+    minimum = max(4, int(os.environ.get("OPERON_FETCH_CHUNK_MIN", CHUNK_MIN)))
+    count = _chunk_count(size, minimum) if sparse else 1
+    error = AssetError("asset_source_skipped", "All sources were excluded")
+    for index, url in enumerate([item["url"], *item.get("mirrors", [])]):
+        row = {"source": index, "status": "failed"}
+        attempts.append(row)
+        if _host_skipped(url, skipped):
+            row["status"] = "skipped"
+            continue
+        selected = {**item, "url": url}
+        for chunks in ([count, 1] if count > 1 else [1]):
+            part = _stage(selected, chunks)
+            ledger = _chunk_progress_path(part)
+            part.parent.mkdir(parents=True, exist_ok=True)
+            if not resume:
+                part.unlink(missing_ok=True)
+                ledger.unlink(missing_ok=True)
+            try:
+                if chunks > 1:
+                    _chunked(selected, part, chunks, workers, client, live, on_progress)
+                else:
+                    _download_one(selected, part, client=client, live=live, on_progress=on_progress)
+                result = _assemble(selected, part)
+                row["status"] = "downloaded"
+                ledger.unlink(missing_ok=True)
+                return result
+            except AssetError as exc:
+                error = exc
+                ledger.unlink(missing_ok=True)
+                part.unlink(missing_ok=True)
+                if chunks > 1 and exc.code == "asset_range_invalid":
+                    # Servers without byte ranges can still serve the complete payload.
+                    continue
+            except httpx.HTTPError as exc:
+                error = AssetError("asset_unreachable", type(exc).__name__)
+            row.update(status="failed", code=error.code)
+            break
+    raise error
+
+
 def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
                  resume: bool = True, dry_run: bool = False,
                  only: Iterable[str] | None = None, max_entries: int | None = None,
                  on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     check_artifact_fields(plan)
     dest = Path(dest).resolve()
-    dest.mkdir(parents=True, exist_ok=True)
-    state_path = dest / ".fetch-state.json"
     entries = list(plan.get("entries") or [])
-    wanted = {str(item) for item in only or ()}
-    if wanted:
-        entries = [entry for entry in entries if entry.get("id") in wanted]
-    if max_entries:
-        entries = entries[: int(max_entries)]
-
-    pending: list[dict[str, Any]] = []
-    for entry in entries:
-        for item in _entry_files(entry):
-            pending.append({**item, "target": (dest / entry["id"] / item["path"]).as_posix()})
-
-    state: dict[str, Any] = {"schema": STATE_SCHEMA, "plan_id": plan.get("plan_id"),
-                             "dest": str(dest),
-                             "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                             "updated_at": None, "files": {}, "_state_path": str(state_path)}
-    if resume and state_path.exists():
-        try:
-            state["files"] = json.loads(state_path.read_text(encoding="utf-8")).get("files") or {}
-        except (OSError, json.JSONDecodeError):
-            state["files"] = {}
-
-    live: dict[str, int] = {"bytes": 0}
-    _record_sample(state, live)
-    _atomic_write(state_path, _public_state(state))
-    stop_sampler = threading.Event()
-    threading.Thread(target=_sampler, args=(state, stop_sampler, live, dest), daemon=True).start()
-
-    queue: list[dict[str, Any]] = []
-    for item in pending:
-        target = Path(item["target"])
-        record = state["files"].get(str(target.as_posix()))
-        if record and record.get("status") == "done" and target.exists():
-            continue
-        queue.append(item)
-
-    # Identical payloads (same basename and declared size) are downloaded once
-    # and hardlinked into the other targets: several library entries ship the
-    # same checkpoint under different ids.
-    aliases: dict[tuple[str, int], list[dict[str, Any]]] = {}
-    unique: list[dict[str, Any]] = []
-    for item in queue:
-        key = (Path(item["target"]).name, int(item.get("size") or 0))
-        if key in aliases and key[1] > 0:
-            aliases[key].append(item)
-        else:
-            aliases.setdefault(key, [item])
-            unique.append(item)
-    queue = unique
-    # Link payloads that were already fetched under another entry id (same
-    # basename + declared size) instead of downloading them a second time.
-    done_by_key: dict[tuple[str, int], Path] = {}
-    for path_key, record in state["files"].items():
-        if record.get("status") != "done":
-            continue
-        path = Path(path_key)
-        if not path.exists():
-            continue
-        done_by_key[(path.name, int(record.get("size") or 0))] = path
-    prelinked: list[tuple[Path, Path, dict[str, Any]]] = []
-    remaining: list[dict[str, Any]] = []
-    for item in queue:
-        key = (Path(item["target"]).name, int(item.get("size") or 0))
-        source = done_by_key.get(key)
-        dest_path = Path(item["target"])
-        if source is not None and key[1] > 0 and not dest_path.exists():
-            dest_path.parent.mkdir(parents=True, exist_ok=True)
+    wanted = set(only or ())
+    if wanted - {item["id"] for item in entries}:
+        raise AssetError("asset_source_missing", "Unknown entry in transfer selection")
+    selected = [entry for entry in entries if not wanted or entry["id"] in wanted]
+    if max_entries is not None:
+        if max_entries < 1:
+            raise AssetError("asset_plan_invalid", "Expected a positive entry count")
+        selected = selected[:max_entries]
+    items = _plan_files(selected, dest)
+    if not items:
+        raise AssetError("asset_plan_empty", "No downloadable files selected")
+    lock = dest / ".fetch-lock"
+    _private_file(lock)
+    _private_file(dest / ".fetch-samples.jsonl")
+    def notify(event: dict) -> None:
+        if on_progress is not None:
             try:
-                os.link(source, dest_path)
-            except OSError:
-                remaining.append(item)
+                on_progress(event)
+            except Exception:
+                # Progress consumers cannot change the transfer outcome.
+                pass
+
+    with nullcontext() if dry_run else FileLock(lock, timeout=30):
+        state = _load_state(dest, plan)
+        records = state.setdefault("files", {})
+        state.update(schema=STATE_SCHEMA, plan_id=plan.get("plan_id"), dest=str(dest),
+                     content_sha256=plan.get("content_sha256"), started_at=_now())
+        available = {}
+        pending = defaultdict(list)
+        for item in items:
+            key = _payload_key(item)
+            previous = records.get(item["target"])
+            if resume and _intact(item, previous):
+                available[key] = {**previous, "target": item["target"]}
             else:
-                prelinked.append((dest_path, source, item))
-        else:
-            remaining.append(item)
-    queue = remaining
-    declared = sum(int(item.get("size") or 0) for item in queue)
-    result: dict[str, Any] = {"action": "library_fetch_assets", "dest": str(dest),
-                              "plan_id": plan.get("plan_id"), "entries": len(entries),
-                              "files_total": len(pending), "files_pending": len(queue),
-                              "bytes_pending": declared, "skipped": len(pending) - len(queue),
-                              "fetched": 0, "failed": 0, "errors": [], "done": False}
-    if dry_run or not queue:
-        stop_sampler.set()
-        result["done"] = dry_run or result["failed"] == 0
+                pending[key].append(item)
+        if resume and len(selected) < len(entries):
+            # Consider only current plan paths, never arbitrary paths from the ledger.
+            for entry in entries:
+                if entry in selected:
+                    continue
+                for other in _entry_files(entry):
+                    key = _payload_key(other)
+                    if key not in pending or key in available:
+                        continue
+                    target = _file_target(dest, other).as_posix()
+                    previous = records.get(target)
+                    if _intact({**other, "target": target}, previous):
+                        available[key] = {**previous, "target": target}
+        queue = []
+        for key, group in pending.items():
+            if key in available:
+                continue
+            urls = dict.fromkeys(url for member in group for url in [member["url"], *member.get("mirrors", [])])
+            queue.append({**group[0], "mirrors": list(urls)[1:]})
+        declared = sum(int(item.get("size") or 0) for item in queue)
+        result = {"action": "library_fetch_assets", "dest": str(dest), "plan_id": plan.get("plan_id"),
+                  "entries": len(selected), "files_total": len(items), "files_pending": len(queue),
+                  "bytes_pending": declared, "skipped": len(items) - len(queue), "linked": 0,
+                  "fetched": 0, "failed": 0, "errors": [], "done": dry_run, "dry_run": dry_run}
+        if dry_run:
+            return result
+        _run_transfers(items, pending, available, queue, dest, state, result,
+                       max(1, concurrency), resume, notify)
         return result
 
-    try:
+
+def _run_transfers(items, pending, available, queue, dest, state, result, concurrency, resume, on_progress):
+    path = dest / ".fetch-state.json"
+    records = state["files"]
+    result["state_file"] = str(path)
+    skipped = _host_skip_list()
+    if queue:
         free = shutil.disk_usage(dest).free
-    except OSError:
-        free = None
-    # Space still needed: a partially written target already occupies its
-    # bytes, so only the remainder of each file has to fit.
-    needed = 0
-    for item in queue:
-        want = int(item.get("size") or 0)
-        have = Path(item["target"]).stat().st_size if Path(item["target"]).exists() else 0
-        needed += max(0, want - min(want, have))
-    # A partially written target already occupies bytes that ``free`` no
-    # longer counts, so the conservative check below only needs the physical
-    # floor; the precise remainder is reported as ``bytes_pending``.  A
-    # 25 GiB floor keeps the destination usable while long transfers run.
-    floor = DISK_MARGIN + 25 * 1024**3
-    if free is not None and free < floor:
-        raise AssetError("asset_disk_full",
-                         f"destination needs {needed} bytes, free {free}, floor {floor}")
+        partial = sum(_partial_bytes(item) for item in queue) if resume else 0
+        required = max(0, result["bytes_pending"] - partial) + DISK_MARGIN
+        if free < required:
+            raise AssetError("asset_disk_full", f"Need {required} bytes including reserve, free {free}")
+    for group in pending.values():
+        for item in group:
+            records[item["target"]] = {**item, "status": "pending"}
+    state.pop("result", None)
 
-    queue.sort(key=lambda item: int(item.get("size") or 0))
+    def save() -> None:
+        state["updated_at"] = _now()
+        atomic_json(path, state)
 
-    # A host that is throttling or blocking this network (EBI answered
-    # ConnectTimeout after a burst of parallel connections) starves the whole
-    # queue: every retry is another new connection that keeps the block alive.
-    # Operators can temporarily exclude hosts; the chunk ledger is untouched,
-    # so resuming later simply continues where the transfer stopped.
-    skip_hosts = _host_skip_list()
-    if skip_hosts:
-        kept = [item for item in queue
-                if not _host_skipped(item.get("url") or "", skip_hosts)]
-        result["skipped_hosts"] = len(queue) - len(kept)
-        queue = kept
-        if not queue:
-            result["done"] = False
-            result["note"] = "all queued files belong to skipped hosts"
-            return result
-    lock = threading.Lock()
-    if prelinked:
-        for dest_path, source, item in prelinked:
-            record = {**item, "status": "done", "bytes": source.stat().st_size,
-                      "sha256": "", "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                      "hardlink_of": str(source)}
-            state["files"][dest_path.as_posix()] = record
-        state["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        _atomic_write(state_path, _public_state(state))
-    timeout = httpx.Timeout(connect=20.0, read=STALL_TIMEOUT, write=30.0, pool=30.0)
-    subranges = max(1, int(os.environ.get("OPERON_FETCH_SUBRANGES", 8)))
-    limits = httpx.Limits(max_connections=max(4, concurrency) * subranges,
-                          max_keepalive_connections=max(4, concurrency) * 2)
-    client = httpx.Client(trust_env=False, follow_redirects=True, timeout=timeout, limits=limits)
-    chunk_min = int(os.environ.get("OPERON_FETCH_CHUNK_MIN", CHUNK_MIN))
-
-    plans: dict[str, dict[str, Any]] = {}
-    tasks: list[tuple[str, Any]] = []
-    for item in queue:
-        size = int(item.get("size") or 0)
-        target = Path(item["target"])
-        count = (_chunk_count(size, chunk_min)
-                 if _sparse_supported(dest) else 1)
-        if count <= 1:
-            tasks.append(("file", item))
-            continue
-        key = target.as_posix()
-        done_chunks, chunk_parts = _resumable_chunk_progress(target, size)
-        plans[key] = {"item": item, "total": size, "chunks": count, "done": 0,
-                      "errors": [], "lock": threading.Lock(),
-                      "chunk_done": set(done_chunks), "chunk_parts": chunk_parts}
-        _ensure_chunk_file(target, size)
-        step = (size + count - 1) // count
-        for i in range(count):
-            begin = i * step
-            finish = min(size - 1, begin + step - 1)
-            if i in done_chunks:
-                plans[key]["done"] += 1
-                continue
-            tasks.append(("chunk", (key, i, begin, finish)))
-        if plans[key]["done"] == count:
-            _assemble(item, size, state=state, lock=lock, live=live, on_progress=on_progress)
-            result["fetched"] += 1
-            plans.pop(key, None)
-
-    # Interleave work across files: submitting every chunk of the first file
-    # before the second one starves the large archives behind it, because the
-    # executor start order follows list order.  Round-robin keeps every file
-    # advancing on the shared connection budget.
-    grouped: dict[str, list[tuple[str, Any]]] = {}
-    order: list[str] = []
-    for task in tasks:
-        key = task[1][0] if task[0] == "chunk" else "__file__:" + str(task[1].get("target"))
-        if key not in grouped:
-            grouped[key] = []
-            order.append(key)
-        grouped[key].append(task)
-    interleaved: list[tuple[str, Any]] = []
-    while any(grouped.values()):
-        for key in order:
-            if grouped[key]:
-                interleaved.append(grouped[key].pop(0))
-    tasks = interleaved
-
-    def _host(task: tuple[str, Any]) -> str:
-        kind, payload = task
-        item = payload if kind == "file" else plans[payload[0]]["item"]
-        return urllib.parse.urlsplit(item.get("url") or "").netloc
-
-    buckets: dict[str, list[tuple[str, Any]]] = defaultdict(list)
-    for task in tasks:
-        buckets[_host(task)].append(task)
-    tasks = []
-    while any(buckets.values()):
-        for host in list(buckets):
-            if buckets[host]:
-                tasks.append(buckets[host].pop(0))
-            if not buckets[host]:
-                del buckets[host]
-
-    def _link_aliases(record: dict[str, Any]) -> None:
-        key = (Path(record["target"]).name, int(record.get("size") or 0))
-        src = Path(record["target"])
-        for other in aliases.get(key, []):
-            if other["target"] == record["target"] or int(other.get("size") or 0) <= 0:
-                continue
-            dst = Path(other["target"])
-            if dst.exists():
-                continue
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                os.link(src, dst)
-            except OSError:
-                continue
-            linked = {**other, "status": "done", "bytes": record.get("bytes"),
-                      "sha256": record.get("sha256"),
-                      "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                      "hardlink_of": str(src)}
-            with lock:
-                state["files"][dst.as_posix()] = linked
-                state["updated_at"] = linked["finished_at"]
-                _atomic_write(Path(state["_state_path"]), _public_state(state))
-
-    def _record_file(item: dict[str, Any]) -> None:
-        result["fetched"] += 1
-        _link_aliases(item)
-        if on_progress:
-            on_progress({"event": "done", **item, "fetched": result["fetched"],
-                         "total": len(queue)})
-
-    def _record_failure(item: dict[str, Any], error: str) -> None:
+    def failure(item: dict, error: Exception, attempts: list) -> None:
+        message = str(error)
         result["failed"] += 1
-        result["errors"].append(f"{item['entry']}/{item['path']}: {error}")
+        result["errors"].append(f"{item['entry']}/{item['path']}: {message}")
+        records[item["target"]] = {**item, "status": "failed", "error": message, "attempts": attempts}
         if on_progress:
-            on_progress({"event": "failed", **item, "error": error})
+            on_progress({"event": "failed", **item, "error": message})
 
-    def worker(item: dict[str, Any]) -> dict[str, Any]:
-        target = Path(item["target"])
-        target.parent.mkdir(parents=True, exist_ok=True)
-        declared = int(item.get("size") or 0)
-        mirrors = list(item.get("mirrors") or [])
-        candidates = [item["url"]] + mirrors
-        last_error: Exception | None = None
-        for index, url in enumerate(candidates):
-            if index:
-                declared = int(item.get("size") or 0)
-                probed = _probe_size(client, url) if declared else None
-                if declared and probed and probed != declared:
-                    last_error = AssetError(
-                        "asset_source_size_mismatch",
-                        f"{url}: served {probed} bytes, plan declares {declared}")
-                    continue
-            attempt_item = dict(item)
-            attempt_item["url"] = url
-            for attempt in range(2 if index == 0 else 1):
-                try:
-                    result = _download_one(attempt_item, target, state=state, lock=lock,
-                                           client=client, on_progress=on_progress, live=live)
-                    if index:
-                        with lock:
-                            record = state["files"].get(target.as_posix())
-                            if record is not None:
-                                record["url"] = url
-                    return result
-                except AssetError as error:
-                    last_error = error
-                    time.sleep(min(10.0, 3.0 * (attempt + 1)))
-        raise last_error or AssetError("asset_fetch_failed", item["url"])
-
-    def chunk_worker(key: str, index: int, begin: int, finish: int) -> None:
-        plan = plans[key]
-        item = plan["item"]
-        target = Path(item["target"])
-        parts = plan["chunk_parts"].setdefault(index, {})
-
-        def _save() -> None:
-            _save_chunk_progress(target, plan["total"], plan["chunk_done"],
-                                 plan["chunk_parts"])
-
-        def _on_part(part: int) -> None:
-            with plan["lock"]:
-                parts[part] = -1
-                _save()
-
-        def _on_part_progress(part: int, offset: int) -> None:
-            with plan["lock"]:
-                parts[part] = int(offset)
-                now = time.monotonic()
-                if now - plan.get("last_save", 0.0) >= 2.0:
-                    plan["last_save"] = now
-                    _save()
-        try:
-            last: Exception | None = None
-            for attempt in range(3):
-                try:
-                    _download_chunk(item, target, index, begin, finish, client=client,
-                                    total=plan["total"], live=live, on_progress=on_progress,
-                                    parts_done=parts, on_part=_on_part,
-                                    on_part_progress=_on_part_progress)
-                    last = None
-                    break
-                except (AssetError, httpx.HTTPError) as error:
-                    last = error
-                    time.sleep(min(15.0, 4.0 * (attempt + 1)))
-            if last is not None:
-                # A throttled or blocked host may still be reachable through a
-                # mirror declared on the same entry: retry the chunk there
-                # before reporting the file.
-                for mirror in item.get("mirrors") or []:
-                    try:
-                        _download_chunk(item, target, index, begin, finish, client=client,
-                                        total=plan["total"], live=live,
-                                        on_progress=on_progress, url=mirror,
-                                        parts_done=parts, on_part=_on_part,
-                                    on_part_progress=_on_part_progress)
-                        last = None
-                        break
-                    except (AssetError, httpx.HTTPError) as error:
-                        last = error
-                if last is not None:
-                    with plan["lock"]:
-                        plan["errors"].append(str(last))
-                    return
-            with plan["lock"]:
-                plan["chunk_done"].add(index)
-                plan["chunk_parts"].pop(index, None)
-                plan["done"] += 1
-                _save_chunk_progress(target, plan["total"], plan["chunk_done"],
-                                     plan["chunk_parts"])
-                finished = plan["done"] == plan["chunks"] and not plan["errors"]
-            if finished:
-                record = _assemble(item, plan["total"], state=state, lock=lock,
-                                   live=live, on_progress=on_progress)
-                _record_file(record)
-        except Exception as error:  # noqa: BLE001 - reported per file
-            with plan["lock"]:
-                plan["errors"].append(str(error))
-
-    def run(task: tuple[str, Any]) -> None:
-        kind, payload = task
-        if kind == "file":
+    def publish_aliases(source: dict, group: list) -> None:
+        for item in group:
             try:
-                _record_file(worker(payload))
-            except Exception as error:  # noqa: BLE001 - reported per file
-                _record_failure(payload, str(error))
-        else:
-            chunk_worker(*payload)
+                linked = _link(item, source)
+            except (OSError, AssetError) as exc:
+                failure(item, exc, [])
+            else:
+                result["linked"] += 1
+                records[item["target"]] = linked
 
-    try:
-        with ThreadPoolExecutor(max_workers=max(1, int(concurrency))) as pool:
-            futures = [pool.submit(run, task) for task in tasks]
-            for future in as_completed(futures):
-                try:
-                    future.result()
-                except Exception as error:  # noqa: BLE001 - already reported
-                    result["errors"].append(str(error))
-        for plan in plans.values():
-            # ``_assemble`` runs after the last chunk marks itself done, so a
-            # failure there must also be reported rather than silently turning
-            # into fetched==0, failed==0.
-            if plan["errors"]:
-                _record_failure(plan["item"], plan["errors"][0])
-    finally:
-        stop_sampler.set()
-        client.close()
+    for key, group in pending.items():
+        if key in available:
+            publish_aliases(available[key], group)
+    save()
+    if queue:
+        def guard(request: httpx.Request) -> None:
+            if request.url.scheme != "https" or _host_skipped(str(request.url), skipped):
+                raise AssetError("asset_url_rejected", "Expected an allowed HTTPS source")
 
-    state["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    state["result"] = {key: result[key] for key in
-                       ("fetched", "failed", "files_pending", "bytes_pending")}
-    _atomic_write(state_path, _public_state(state))
-    result["state_file"] = str(state_path)
-    result["done"] = result["failed"] == 0 and result["fetched"] == len(queue)
-    return result
+        bundle = os.environ.get("OPERON_ASSET_CA_BUNDLE")
+        verify = ssl.create_default_context(cafile=bundle) if bundle else True
+        timeout = httpx.Timeout(connect=20.0, read=STALL_TIMEOUT, write=30.0, pool=30.0)
+        workers = min(len(queue), concurrency)
+        sparse = _sparse_supported(dest)
+        stop = threading.Event()
+        live = {"bytes": partial}
+        state_for_samples = {"_state_path": str(path), "files": dict(records)}
+        sampler = threading.Thread(target=_sampler, args=(state_for_samples, stop, live), daemon=True)
+        with httpx.Client(verify=verify, timeout=timeout, trust_env=False, follow_redirects=True,
+                          headers={"Accept-Encoding": "identity"}, event_hooks={"request": [guard]}) as client:
+            _record_sample(state_for_samples, live)
+            sampler.start()
+            try:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = {}
+                    for item in sorted(queue, key=lambda row: row.get("size") or 0):
+                        attempts = []
+                        task = pool.submit(_transfer, item, client, sparse=sparse,
+                                           workers=max(1, concurrency // workers), resume=resume, live=live,
+                                           on_progress=on_progress, skipped=skipped, attempts=attempts)
+                        futures[task] = (item, attempts)
+                    for task in as_completed(futures):
+                        item, attempts = futures[task]
+                        group = pending[_payload_key(item)]
+                        try:
+                            record = task.result()
+                        except Exception as error:
+                            for member in group:
+                                failure(member, error, attempts if member is group[0] else [])
+                        else:
+                            record["attempts"] = attempts
+                            records[item["target"]] = record
+                            result["fetched"] += 1
+                            publish_aliases(record, group[1:])
+                            if on_progress:
+                                on_progress({"event": "done", **record, "fetched": result["fetched"],
+                                             "total": len(queue)})
+                        save()
+            finally:
+                stop.set()
+                sampler.join()
+                _record_sample(state_for_samples, live)
+    result["done"] = result["failed"] == 0 and all(records[item["target"]]["status"] == "done" for item in items)
+    result["verified"] = result["done"] and all(item.get("sha256") for item in items)
+    result["transfers"] = [
+        {"entry": item["entry"], "path": item["path"], "attempts": records[item["target"]].get("attempts", [])}
+        for item in queue
+    ]
+    result["skipped_hosts"] = sum(
+        attempt.get("status") == "skipped"
+        for item in queue for attempt in records[item["target"]].get("attempts", []))
+    state["result"] = {key: result[key] for key in ("fetched", "failed", "files_pending", "bytes_pending")}
+    save()

@@ -3013,7 +3013,7 @@ class RootApp:
             result.get("failed", 0),
         )
         self.emit(payload, text)
-        return 0
+        return EXIT_OK if result["done"] else EXIT_TARGET
 
     def cmd_library_installer_verify_assets(self, args):
         from .libraries import LibraryError, verify_library_assets
@@ -3033,7 +3033,7 @@ class RootApp:
         payload.update(result)
         counts = result.get("counts") or {}
         text = (
-            "verified %d files: %d ok, %d missing, %d size mismatch, %d digest mismatch (%s)"
+            "checked %d files: %d ok, %d missing, %d size mismatch, %d digest mismatch (%s)"
             % (
                 result.get("files", 0),
                 counts.get("ok", 0),
@@ -3043,8 +3043,10 @@ class RootApp:
                 result.get("dest"),
             )
         )
+        if not result["verified"]:
+            text += " (verification incomplete)"
         self.emit(payload, text)
-        return 0
+        return EXIT_OK if result["verified"] else EXIT_TARGET
 
     def cmd_library_installer_search(self, args):
         from .libraries import LibraryError, search_library_asset

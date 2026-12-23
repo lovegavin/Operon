@@ -812,9 +812,14 @@ def test_fetch_status_reads_durable_state(tmp_path: Path) -> None:
     install_library(root, Path(build_library_wheel(source)))
     dest = tmp_path / "fetched"
     dest.mkdir()
+    import hashlib
+    (dest / "one").mkdir()
+    (dest / "one/a.bin").write_bytes(b"data")
     state = {
+        "plan_id": plan["plan_id"],
         "files": {
-            str((dest / "one" / "a.bin").as_posix()): {"status": "done", "bytes": 4, "path": "a.bin"},
+            (dest / "one/a.bin").as_posix(): {"status": "done", "bytes": 4, "path": "a.bin",
+                "sha256": hashlib.sha256(b"data").hexdigest(), "url": "https://e.invalid/a.bin"},
             str((dest / "two" / "b.bin").as_posix()): {"status": "partial", "bytes": 3, "path": "b.bin"},
         },
         "updated_at": "2026-12-13T01:02:03Z",
@@ -829,6 +834,9 @@ def test_fetch_status_reads_durable_state(tmp_path: Path) -> None:
     assert result["remaining_bytes"] == 10
     assert result["bytes_per_second"] is not None
     assert result["eta_seconds"] == 9000
+    assert result["files_verified"] == 0
+    (dest / "one/a.bin").unlink()
+    assert fetch_status(root, library=NAME, version=VERSION, dest=dest)["files_done"] == 0
 
 
 def test_deploy_assets_uses_fetched_files(tmp_path: Path) -> None:
