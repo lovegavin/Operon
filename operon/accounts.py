@@ -239,12 +239,20 @@ def _remove(path):
         pass
 
 
-def _clean_scope(scope):
-    """Normalise a comma separated command scope such as ``account.*,run.run``."""
+_RESULTS_SCOPE = "analysis.list,analysis.result,analysis.export"
+_SCOPE_PRESETS = {
+    "@results": _RESULTS_SCOPE,
+    "@analysis": "analysis.discover,analysis.group," + _RESULTS_SCOPE,
+}
 
-    text = str(scope if scope is not None else "*").strip()
+
+def _clean_scope(scope):
+    """Expand whole presets at issuance so later changes cannot extend existing keys."""
+    text = str(scope if scope is not None else "").strip()
     if not text:
-        return "*"
+        raise AccountsError("scope_invalid", "specify a scope or use * for all permitted commands")
+    if text in _SCOPE_PRESETS:
+        return _SCOPE_PRESETS[text]
     parts = [part.strip() for part in text.split(",")]
     cleaned = []
     for part in parts:

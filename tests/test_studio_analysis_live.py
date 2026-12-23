@@ -255,12 +255,35 @@ def test_studio_assistant_config_group_revoke_and_recover(live_studio):
     run = asyncio.run(asyncio.wait_for(analyze(), timeout=30))
     assert run['result']['groups'] == [{'group': 'North', 'count': 2, 'sum': 12, 'mean': 6}]
     resume.set()
+    readonly = observations.get(timeout=45)
+    assert 'config' in readonly, readonly.get('error')
+    reader = readonly.pop('config')['mcpServers']['operon']
+    assert reader['url'] == config['url']
+    assert httpx.post(config['url'], headers=config['headers'], json={}, trust_env=False).status_code == 401
+
+    async def recover():
+        async with httpx.AsyncClient(headers=reader['headers'], trust_env=False) as client:
+            async with streamable_http_client(reader['url'], http_client=client) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    assert {t.name for t in (await session.list_tools()).tools} == {
+                        'analysis__list', 'analysis__result', 'analysis__export'}
+                    found = await session.call_tool('analysis__list', {'group': 'region', 'value': 'sales'})
+                    match, = json.loads(found.content[0].text)['matches']
+                    ids = {'capsule': match['capsule_id'], 'run': match['run_id']}
+                    result = await session.call_tool('analysis__result', ids)
+                    assert json.loads(result.content[0].text) == run
+                    bundle = await session.call_tool('analysis__export', ids)
+                    assert json.loads(bundle.content[0].text)['result_sha256'] == run['result_sha256']
+
+    asyncio.run(asyncio.wait_for(recover(), timeout=30))
+    resume.set()
     observed = observations.get(timeout=45)
     assert observed == {'capsule': run['capsule_id'], 'run': run['run_id'],
                         'rows': [['North', '2', '12', '6']], 'report': run['result']['report'],
                         'chart': run['result']['chart']}
     assert not accounts.list_mcp_keys()
-    assert httpx.post(config['url'], headers=config['headers'], json={}, trust_env=False).status_code == 401
+    assert httpx.post(reader['url'], headers=reader['headers'], json={}, trust_env=False).status_code == 401
 
 
 @pytest.mark.parametrize('live_studio', ['await grants()'], indirect=True, ids=['compute-grants'])
@@ -493,19 +516,35 @@ async function exercise() {
     await wait('service', () => el('mcp-service-url').textContent === location.origin + '/mcp');
     check(el('token-preset').value === 'analysis' && el('token-scope').disabled &&
           el('token-expires').value === '7d', 'restricted default');
-    el('token-account').value = 'alice'; el('token-issue').click();
-    const activate = el('token-activate'), text = el('token-client-config-text');
-    await wait('issue', () => !activate.hidden && text.textContent);
-    const config = JSON.parse(text.textContent), id = activate.dataset.keyId;
-    check(!el('token-example').hidden && !el('token-copy-config').disabled, 'assistant instructions');
-    activate.click();
-    await wait('enable', () => activate.hidden && el('mcp-service-state').textContent.includes(id));
-    check(text.textContent && !el('token-client-config').hidden, 'still copyable');
-    await observe({config});
-    doc.defaultView.confirm = message => message.includes(id);
-    doc.querySelector(`[data-revoke="${id}"]`).click();
-    await wait('revoke', () => !doc.querySelector('[data-revoke]') && !el('mcp-service-state').textContent.includes(id));
-    check(!text.textContent && el('token-client-config').hidden && !doc.querySelector('.profile-token-badge'), 'clear configuration');
+    for (const readOnly of [false, true]) {
+      if (readOnly) {
+        const preset = el('token-preset');
+        preset.value = 'custom'; preset.dispatchEvent(new Event('change'));
+        check(!el('token-scope').disabled && el('token-analysis-note').hidden && el('token-results-note').hidden, 'custom');
+        el('token-scope').value = '*';
+        preset.value = 'results'; preset.dispatchEvent(new Event('change'));
+        check(el('token-scope').disabled && el('token-analysis-note').hidden && !el('token-results-note').hidden, 'read only');
+        for (const [lang, expected] of [['zh','不能运行分析'], ['en','Cannot run analyses']]) {
+          el('lang').value = lang; el('lang').dispatchEvent(new Event('change', {bubbles:true}));
+          await wait(lang, () => el('token-results-note').textContent.includes(expected));
+          check(preset.value === 'results', 'language preserves scope');
+        }
+      }
+      el('token-account').value = 'alice'; el('token-issue').click();
+      const activate = el('token-activate'), text = el('token-client-config-text');
+      await wait('issue', () => !activate.hidden && text.textContent);
+      const config = JSON.parse(text.textContent), id = activate.dataset.keyId;
+      check(el('token-example').hidden === readOnly && el('token-results-example').hidden !== readOnly &&
+            !el('token-copy-config').disabled, 'assistant instructions');
+      activate.click();
+      await wait('enable', () => activate.hidden && el('mcp-service-state').textContent.includes(id));
+      check(text.textContent && !el('token-client-config').hidden, 'still copyable');
+      await observe({config});
+      doc.defaultView.confirm = message => message.includes(id);
+      doc.querySelector(`[data-revoke="${id}"]`).click();
+      await wait('revoke', () => !doc.querySelector('[data-revoke]') && !el('mcp-service-state').textContent.includes(id));
+      check(!text.textContent && el('token-client-config').hidden && !doc.querySelector('.profile-token-badge'), 'clear configuration');
+    }
     await logout(); await login('Alice', false, true);
     doc.querySelector('a[href="#/analysis"]').click();
     await wait('recover', () => options('capsules').length);

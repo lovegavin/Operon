@@ -139,7 +139,7 @@ async def read_on_windows(config):
 
 
 @pytest.mark.skipif(not os.environ.get('OPERON_TEST_WINDOWS_PYTHON'), reason='opt-in Windows client from WSL')
-@pytest.mark.parametrize('gateway', [READ_SCOPE], indirect=True)
+@pytest.mark.parametrize('gateway', ['@results'], indirect=True)
 def test_windows_client_reads_linux_run_after_reconnect(gateway):
     config, _, cli, key_id = gateway
     assert sys.platform == 'linux'

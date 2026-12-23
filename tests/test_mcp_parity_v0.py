@@ -46,6 +46,30 @@ def test_owner_can_issue_list_revoke_mcp_tokens_from_mcp(tmp_path: Path, monkeyp
     assert after["error"]["code"] == "unauthorized"
 
 
+def test_analysis_presets_grant_only_explicit_tools_at_issue(tmp_path: Path):
+    root, accounts, owner_key = _root(tmp_path)
+    spec = next(t for t in mcp_server.tool_definitions() if t.command.id == 'mcp-token.issue')
+    description = mcp_server.input_schema(spec.command)['properties']['scope']['description']
+    read = 'analysis.list,analysis.result,analysis.export'
+    for preset, expected in (('@results', read), ('@analysis', 'analysis.discover,analysis.group,' + read)):
+        assert preset in description
+        args = {'account': 'admin', 'scope': preset, 'expires': '7d'}
+        issued = mcp_server.dispatch_tool(root, owner_key, 'mcp-token.issue', args)
+        assert issued['scope'] == expected
+        assert accounts.verify_mcp_key(issued['key'])['scope'] == expected
+        denied = ['analysis.run', 'analysis.review', 'remote.check', 'mcp-token.issue']
+        if preset == '@results':
+            denied.append('analysis.group')
+        for command in denied:
+            reply = mcp_server.dispatch_tool(root, issued['key'], command, {})
+            assert reply['error']['code'] == 'scope_denied'
+    before = accounts.list_mcp_keys()
+    for invalid in ('@result', '@results,*', '   '):
+        reply = mcp_server.dispatch_tool(root, owner_key, 'mcp-token.issue', dict(args, scope=invalid))
+        assert 'error' in reply
+    assert accounts.list_mcp_keys() == before
+
+
 def test_agent_uses_shared_role_policy_and_cannot_manage_tokens(tmp_path: Path):
     root, accounts, _owner_key = _root(tmp_path)
     accounts.create("agent1", role="agent", password="AgentTestPass!12345")

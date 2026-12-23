@@ -1533,7 +1533,7 @@
           "flag": "--scope",
           "type": "string",
           "required": true,
-          "description": "Granted scope."
+          "description": "Use @results to list, read and export this account's analysis results, or @analysis to also discover and run CSV grouping locally. Use either preset alone, or provide comma-separated command patterns."
         },
         {
           "name": "expires",

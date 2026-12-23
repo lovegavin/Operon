@@ -525,7 +525,7 @@ COMMAND_TREE = """Operon root commands:
   elevated issue [--purpose PURPOSE] [--password-stdin]
   elevated list
   elevated revoke TICKET_ID
-  mcp-token issue --account USER [--scope SCOPE] [--expires 7d]
+  mcp-token issue --account USER [--scope @results|@analysis|SCOPE] [--expires 7d]
   mcp-token list [--user USER] [--all]
   mcp-token revoke KEY_ID
   module list
@@ -752,7 +752,9 @@ def _build_parser():
     mcp_issue.add_argument(
         "--scope",
         default="*",
-        help="comma separated command scope, for example 'account.*,run.run'",
+        help="@results (list, read and export this account's analysis results), "
+             "@analysis (also discover and run local CSV grouping), or comma-separated "
+             "command patterns; default: * (all commands allowed by the role)",
     )
     mcp_issue.add_argument(
         "--expires", default="7d", help="key lifetime: 7d, 12h, 30m, 3600, or never"

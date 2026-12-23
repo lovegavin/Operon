@@ -2199,13 +2199,12 @@ function renderTokenDetail() {
   detail.textContent = text;
 }
 
-const ANALYSIS_SCOPE = "analysis.discover,analysis.group,analysis.list,analysis.result,analysis.export";
-
 function syncTokenPreset() {
-  const custom = $("#token-preset").value === "custom";
+  const preset = $("#token-preset").value;
   const scope = $("#token-scope");
-  scope.hidden = scope.disabled = !custom;
-  $("#token-analysis-note").hidden = custom;
+  scope.hidden = scope.disabled = preset !== "custom";
+  $("#token-analysis-note").hidden = preset !== "analysis";
+  $("#token-results-note").hidden = preset !== "results";
 }
 
 function renderTokenRows() {
@@ -2498,6 +2497,7 @@ function hideMcpClientConfig() {
   activate.hidden = true;
   delete activate.dataset.keyId;
   $("#token-example").hidden = true;
+  $("#token-results-example").hidden = true;
   const card = $("#token-client-config");
   const text = $("#token-client-config-text");
   const copy = $("#token-copy-config");
@@ -2552,7 +2552,8 @@ async function copyMcpClientConfig() {
 async function issueToken() {
   if (!canManageAccounts()) { syncTokenOwnerGate(); return; }
   const account = $("#token-account").value.trim();
-  const scope = $("#token-preset").value === "custom" ? $("#token-scope").value.trim() : ANALYSIS_SCOPE;
+  const preset = $("#token-preset").value;
+  const scope = preset === "custom" ? $("#token-scope").value.trim() : `@${preset}`;
   const expires = $("#token-expires").value;
   if (!account || !scope || !expires) {
     state.tokenDetail = { key: "token.incomplete" };
@@ -2584,7 +2585,8 @@ async function issueToken() {
     await loadTokens();
     if (!tokenOperationCurrent(op, epoch) || generation !== state.tokenGeneration) return;
     renderMcpClientConfig(issued.key, issued.mcp_config);
-    $("#token-example").hidden = issued.scope !== ANALYSIS_SCOPE;
+    $("#token-example").hidden = scope !== "@analysis";
+    $("#token-results-example").hidden = scope !== "@results";
     const activate = $("#token-activate");
     if (issued.key_id && state.mcpService?.capability?.selectable && !state.mcpServiceError) {
       activate.dataset.keyId = issued.key_id;
@@ -3968,6 +3970,9 @@ Object.assign(I18N_ZH, {
   "Access": "权限",
   "Scope": "权限范围",
   "CSV analysis assistant": "CSV 分析助手",
+  "Read-only results assistant": "只读结果助手",
+  "Can search this account’s entire analysis history, read results and export them. Cannot run analyses or use remote or admin tools.": "可查询此账户的全部分析历史，读取并导出结果。不能运行分析，也不能使用远程或管理工具。",
+  "Try in your assistant: Find my sales results grouped by region. If several runs match, ask me which one to open.": "可以对助手说：找出我按地区分组的销售额分析结果。如果有多次运行，请先问我要打开哪一次。",
   "Custom scope": "自定义权限",
   "Enable this token for MCP": "启用此令牌作为 MCP 服务令牌",
   "Allows CSV grouping in this workspace and access to this account’s analysis history, results and exports. No remote or admin tools. Use a dedicated account for separate history.": "允许在当前工作空间按组统计 CSV，查看此账户的分析历史、读取和导出结果。不能使用远程或管理工具。若需隔离历史，请使用专用账户。",
