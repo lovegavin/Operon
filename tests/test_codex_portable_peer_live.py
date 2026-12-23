@@ -116,6 +116,143 @@ def _login(web, account, password):
     web.headers["Authorization"] = "Bearer " + reply.raise_for_status().json()["token"]
 
 
+def _exercise_downloads():
+    """Run with the installed Python on the dedicated peer. Only synthetic CSV data."""
+    import hashlib
+    import json
+    import os
+    import ssl
+    import subprocess
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from pathlib import Path
+
+    from operon.assets.plan import finalize_plan
+    from operon.root_maintenance import tls_rotate
+
+    def sha(raw):
+        return hashlib.sha256(raw).hexdigest()
+
+    entries = {"/us/rates.csv": b"USD", "/copy/rates.csv": b"USD",
+               "/cn/rates.csv": b"CNY", "/fees.csv": b"2.00"}
+    served = dict(entries)
+    calls = []
+    evidence = []
+    folder = Path("sources").resolve()
+    folder.mkdir(mode=0o700)
+    tls_rotate(folder)
+    tls = folder / "tls"
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tls / "server.pem", tls / "server.key")
+
+    class Source(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path not in served:
+                self.send_error(404)
+                return
+            calls.append(self.path)
+            body = served[self.path]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    def download(name, files, *, success=True):
+        path = folder / (name + ".json")
+        dest = folder / name
+        rows = []
+        for key, routes in files.items():
+            sources = [{"kind": "https", "url": base + route, "size": len(entries[route]),
+                        "sha256": sha(entries[route])} for route in routes]
+            rows.append({"id": key, "version": "1", "platform": "any", "kind": "resource",
+                         "unpack": "none", "sources": sources})
+        doc = finalize_plan({"schema": "asset-plan/1", "entries": rows,
+                             "source": {"type": "library", "name": "summary"}})
+        path.write_text(json.dumps(doc))
+        reply = subprocess.run(["Operon/operon", "--json", "library-installer", "fetch-assets",
+                                "--plan", str(path), "--dest", str(dest)], timeout=30,
+                               env={**os.environ, "OPERON_ASSET_CA_BUNDLE": str(tls / "ca.pem")},
+                               capture_output=True)
+        assert (reply.returncode == 0) == success
+        data = json.loads(reply.stdout)
+        assert data["verified"] == data["done"] == success
+        return dest, data
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Source) as server:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        base = f"https://127.0.0.1:{server.server_port}"
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            for index, (route, body) in enumerate(entries.items()):
+                calls.clear()
+                dest, report = download(f"cold{index}", {"only": [route]})
+                assert calls == [route] and report["fetched"] == 1
+                raw = (dest / "only" / Path(route).name).read_bytes()
+                assert raw == body
+                evidence.append({"path": route, "sha256": sha(raw), "bytes": len(raw)})
+            served["/us/rates.csv"] = b"bad"
+            dest, report = download("wrong", {"only": ["/us/rates.csv"]}, success=False)
+            assert report["failed"] == 1 and not (dest / "only/rates.csv").exists()
+            calls.clear()
+            dest, report = download("all", {"west": ["/us/rates.csv", "/copy/rates.csv"],
+                                            "east": ["/cn/rates.csv", "/fees.csv"]})
+            assert sorted(calls) == sorted(entries) and report["fetched"] == 3
+            assert (dest / "west/rates.csv").read_bytes() == b"USD"
+            assert (dest / "east/rates.csv").read_bytes() == b"CNY"
+            assert (dest / "east/fees.csv").read_bytes() == b"2.00"
+            print(json.dumps({"files": evidence, "transfers": report["transfers"], "plan": report["plan_id"]}))
+        finally:
+            server.shutdown()
+            worker.join(timeout=10)
+
+
+def _check_downloads(peer, passwords, record_property):
+    import inspect
+
+    cli = peer.cli
+    cli("login", "--user", "supplier", "--password-stdin", stdin=passwords["supplier"] + "\n")
+    try:
+        code = inspect.getsource(_exercise_downloads) + "\n_exercise_downloads()\n"
+        raw = peer.shell("Operon/python/bin/python3 -I -B -", stdin=code, label="remote HTTPS transfers")
+        proof = json.loads(raw.stdout)
+        assert len(proof["files"]) == 4
+        west, = [t for t in proof["transfers"] if t["entry"] == "west"]
+        assert [row["status"] for row in west["attempts"]] == ["failed", "downloaded"]
+        plan = ("--plan", "sources/all.json")
+        files = (*plan, "--dest", "sources/all")
+        status = cli("library-installer", "fetch-status", *files)
+        assert status["files_verified"] == status["files_expected"] == 3
+        assert status["bytes_declared"] == status["bytes_done"] == 10
+        assert cli("library-installer", "verify-assets", *files)["verified"]
+
+        def approve():
+            ticket = cli("elevated", "issue", "--purpose", "library-installer.deploy-assets",
+                         "--password-stdin", stdin=passwords["supplier"] + "\n")
+            return cli("library-installer", "deploy-assets", *plan, "--fetched-dir", "sources/all",
+                       "--mode", "link", ticket=ticket["token"])
+
+        result = approve()
+        assert result["plan_id"] == proof["plan"] and not result["unverified"]
+        assert result["network_downloads"] == 0 and result["bytes_installed"] == 10
+        assert sorted(item["id"] for item in result["installed"]) == ["east", "west"]
+        for item in result["installed"]:
+            target = shlex.quote(item["path"])
+            for name in (["rates.csv", "fees.csv"] if item["id"] == "east" else ["rates.csv"]):
+                source = "sources/all/" + item["id"] + "/" + name
+                peer.shell(f"if test -d {target}; then test {target}/{name} -ef {source}; "
+                           f"else test {target} -ef {source}; fi", label="linked download")
+        repeat = approve()
+        assert len(repeat["skipped"]) == 2 and not repeat["installed"]
+        proof.update(linked=3, reused=2, bytes=status["bytes_done"])
+        record_property("remote_https", json.dumps(proof))
+    finally:
+        cli("logout")
+
+
 @native_client
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA), reason="Explicit dedicated peer and portable build required")
 def test_codex_installed_peer_full_library(tmp_path, record_property, request):
@@ -228,3 +365,4 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request):
         "plan": plan["plan_id"], "receipt": task["receipt_id"], "capsule": capsule,
         "failed": error["details"]["run_id"], "run": run, "rerun": rerun["run_id"],
         "files": {k: v["sha256"] for k, v in bundle["files"].items()}}))
+    _check_downloads(peer, passwords, record_property)
