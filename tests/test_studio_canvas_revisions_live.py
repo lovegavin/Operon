@@ -182,10 +182,10 @@ FIRST_SAVE = r"""
   check(!field('conflict').hidden && field('keep').disabled, 'other session created the graph');
   await click('compare');
   check(field('comparison').textContent.includes('预算') && field('csv').value === csv, 'review without editing');
-  await observe({current:field('newer').textContent});
+  await observe({lease:'review', current:field('newer').textContent});
   await click('keep');
   check(field('conflict').hidden && field('csv').value === csv && field('value').value === '实收', 'keep draft');
-  await observe({revision:field('revision').textContent, attempts});
+  await observe({kept:field('revision').textContent, attempts});
 """
 
 
@@ -195,14 +195,14 @@ def test_first_save_in_csv_editor_reviews_a_concurrent_creation(other_client):
     graph = api('discover')['example']['graph']
     first = api('save', graph=_json(_column(graph, '预算')))
     resume.set()
-    assert observations.get(timeout=35) == {'current': first['revision']}
+    assert observations.get(timeout=35) == {'lease': 'review', 'current': first['revision']}
     listing = api('list')
     assert not listing['capsules'] and len(listing['graphs']) == 1
     assert listing['graphs'][0]['revision'] == first['revision']
     resume.set()
     result = observations.get(timeout=35)
     assert result.get('attempts') == [{'create': True}, {'base': first['revision']}], result
-    assert api('show', revision=result['revision'])['graph'] == _column(first['graph'], '实收')
+    assert api('show', revision=result['kept'])['graph'] == _column(first['graph'], '实收')
     assert api('show', revision=first['revision']) == first
     assert not api('list')['capsules']
 
