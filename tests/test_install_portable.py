@@ -264,9 +264,11 @@ for operation, args in ((install, (wheel, target)), (repair, (wheel, target)), (
     portable_tables.remove(target)
 
 
-def _download_installers(tmp_path, archive, library, record_property):
+def _download_installers(tmp_path, archive, library, reference, record_property):
     import socket
+    import ssl
     import httpx
+    from operon.root_maintenance import tls_rotate
     from operon.serve import create_gateway
     from test_studio_analysis_live import _serve_studio
 
@@ -274,18 +276,27 @@ def _download_installers(tmp_path, archive, library, record_property):
     shutil.copy2(library, release / library.name)
     out = tmp_path / "下载"
     out.mkdir()
-    app = create_gateway(tmp_path / "发布根", releases_dir=release)
+    root = tmp_path / "发布根"
+    tls_rotate(root / "data")
+    tls = root / "data/tls"
+    verify = ssl.create_default_context(cafile=str(tls / "ca.pem"))
+    app = create_gateway(root, releases_dir=release)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        with _serve_studio(app, sock), httpx.Client(base_url=url, trust_env=False, timeout=30) as web:
+        url = f"https://127.0.0.1:{sock.getsockname()[1]}"
+        with (_serve_studio(app, sock, ssl_certfile=str(tls / "server.pem"), ssl_keyfile=str(tls / "server.key")),
+              httpx.Client(base_url=url, verify=verify, trust_env=False, timeout=30) as web):
+            with pytest.raises(httpx.ConnectError):
+                httpx.get(url + "/downloads", trust_env=False, timeout=10)
             rows = web.get("/api/downloads").raise_for_status().json()["files"]
-            assert {row["name"] for row in rows} == {archive.name, library.name}
+            names = {archive.name, library.name, reference["name"]}
+            assert {row["name"] for row in rows} == names
+            assert {**reference, "platform": "any", "build": 0} in rows
             page = web.get("/downloads").raise_for_status().text
             for row in rows:
                 name = row["name"]
                 assert f'href="/downloads/{name}"' in page
-                source = archive if name == archive.name else library
+                source = release / name
                 dest = out / name
                 with web.stream("GET", "/downloads/" + name) as reply, dest.open("xb") as handle:
                     reply.raise_for_status()
@@ -294,7 +305,8 @@ def _download_installers(tmp_path, archive, library, record_property):
                 assert row["bytes"] == dest.stat().st_size == source.stat().st_size
                 assert row["sha256"] == build_portable.digest(dest) == build_portable.digest(source)
             record_property("http_downloads", json.dumps(rows))
-    return out / archive.name, out / library.name
+            record_property("verified_tls", True)
+    return out / archive.name, out / library.name, out / reference["name"]
 
 
 @pytest.mark.skipif(not os.getenv("OPERON_TEST_PORTABLE_RUNTIME"),
@@ -304,7 +316,8 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
     runtime = Path(os.environ["OPERON_TEST_PORTABLE_RUNTIME"])
     digest = os.environ["OPERON_TEST_PORTABLE_SHA256"]
     offline = os.getenv("OPERON_TEST_PORTABLE_WHEELHOUSE")
-    report = build_portable.build(runtime, digest, app, tmp_path / "dist", Path(offline) if offline else None)
+    report = build_portable.build(runtime, digest, app, tmp_path / "dist", Path(offline) if offline else None,
+                                  include_table_data=True)
     for key in ("runtime_sha256", "app_sha256", "sha256", "bytes"):
         record_property(key, report[key])
     archive = Path(report["archive"])
@@ -312,7 +325,7 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
     target = build_portable.archive_target(sys.platform, platform.machine())
     assert report["target"] == target and archive.name.endswith("-portable-" + target)
     record_property("target", target)
-    archive, library = _download_installers(tmp_path, archive, library, record_property)
+    archive, library, reference = _download_installers(tmp_path, archive, library, report["table_data"], record_property)
     clean = tmp_path / "独立 安装"
     started = time.monotonic()
     if os.name == "nt":
@@ -354,7 +367,7 @@ def test_unpacked_studio_without_host_python(wheels, tmp_path, record_property):
         subprocess.run([tables, *args], cwd=tmp_path, env=env, check=True, timeout=30)
 
     check_installed_gateway([operon], env, tmp_path, stage, directory / "workspace", record_property,
-                            lambda: manage("install", library), lambda: manage("remove"))
+                            lambda: manage("install", library), lambda: manage("remove"), reference=reference)
     assert (directory / "workspace/data").is_dir()
     if os.name != "nt":
         from operon.root_remote import _ssh_remote_command

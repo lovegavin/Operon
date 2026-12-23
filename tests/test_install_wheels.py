@@ -202,7 +202,8 @@ def _codex_table_library_cycle(command, env, tmp_path, stage, cli, web, install,
     record_property("codex_library_seconds", round(time.monotonic() - started, 2))
 
 
-def check_installed_gateway(command, env, tmp_path, stage, root, record_property, install, remove):
+def check_installed_gateway(command, env, tmp_path, stage, root, record_property, install, remove, *,
+                            reference=ROOT / "assets/tables/m49-regions.csv"):
     from test_analysis_http_mcp import connect
 
     def cli(*args, stdin=""):
@@ -304,8 +305,13 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
     assert cli("analysis", "discover")["operators"] == []
     source = root / "data/workspaces/alice/地区 素材.csv"
     source.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / "assets/tables/m49-regions.csv", source)
     digest = missing["selector"]["sha256"]
+    import hashlib
+
+    assert hashlib.sha256(reference.read_bytes()).hexdigest() == digest
+    shutil.copyfile(reference, source)
+    assert not reference.samefile(source)
+    previous = reference.stat().st_mtime_ns
     linked = cli("analysis", "link", "--capsule", capsule, "--sources",
                  json.dumps({digest: source.name}, ensure_ascii=False))
     assert linked["files"][0]["sha256"] == digest
@@ -314,6 +320,12 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
     assert cli("analysis", "assets", "--capsule", capsule)["files"][0]["verified"] is True
     regions = cli("analysis", "run", "--capsule", capsule)
     assert [row["group"] for row in regions["result"]["groups"]] == ["Africa", "Asia"]
+    assert hashlib.sha256(reference.read_bytes()).hexdigest() == digest and reference.stat().st_mtime_ns == previous
+    record_property("linked_reference", json.dumps({
+        "name": reference.name, "bytes": reference.stat().st_size, "sha256": digest,
+        "capsule": capsule, "run": regions["run_id"], "result_sha256": regions["result_sha256"],
+        "downloaded": reference.parent == tmp_path / "下载", "independent": True,
+    }))
     replay = cli("analysis", "run", "--capsule", ids["capsule"])
     assert replay["run_id"] != ids["run"] and replay["result"] == result["result"]
     export = cli("analysis", "export", "--capsule", ids["capsule"], "--run", ids["run"])

@@ -1,0 +1,197 @@
+"""Independent table file distribution. See docs/protocol/asset-library.md."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from operon import analysis
+from operon.serve import create_gateway
+from test_studio_analysis_live import live_studio, studio_chrome
+
+
+REFERENCE = Path(__file__).parents[1] / 'assets/tables/m49-regions.csv'
+NAME = REFERENCE.name
+
+
+@pytest.fixture
+def release(tmp_path, monkeypatch):
+    folder = tmp_path / '独立 下载'
+    folder.mkdir()
+    monkeypatch.delenv('OPERON_RELEASES_DIR', raising=False)
+    root = tmp_path / 'host'
+    with TestClient(create_gateway(root, releases_dir=folder)) as client:
+        yield client, folder
+
+
+def listing(client):
+    return client.get('/api/downloads').raise_for_status().json()['files']
+
+
+def test_index_separates_the_declared_reference_from_the_two_packages(release, monkeypatch):
+    client, folder = release
+    operator, = analysis.discover(name='table.m49_region')['operators']
+    item, = operator['assets']
+    assert NAME == item['mount']
+    selector = item['selector']
+    content = REFERENCE.read_bytes()
+    assert selector['min_bytes'] == selector['max_bytes'] == len(content)
+    assert selector['sha256'] == hashlib.sha256(content).hexdigest()
+    packages = ['operon-1.0.0-portable-linux-x86_64.tar.gz', 'operon_table_library-1.0.0-py3-none-any.whl']
+    for name in packages:
+        (folder / name).write_bytes(name.encode())
+    assert [row['name'] for row in listing(client)] == packages
+    assert client.get('/downloads/' + NAME).status_code == 404
+    (folder / NAME).write_bytes(content)
+    # A distribution host need not have a locally installed operator or asset library.
+    monkeypatch.setattr(analysis, 'TABLES', folder / 'missing')
+    result = {row['name']: row for row in listing(client)}
+    assert set(result) == {*packages, NAME}
+    assert result[NAME] == {'name': NAME, 'bytes': len(content), 'platform': 'any',
+                            'sha256': selector['sha256'], 'build': 0}
+    page = client.get('/downloads?lang=zh').raise_for_status().text
+    assert f'href="/downloads/{NAME}"' in page and selector['sha256'] in page
+    assert 'table.m49_region' in page and 'M49' in page and '独立' in page
+    assert 'lang="zh-CN"' in page and 'href="?lang=en"' in page
+    assert client.get('/downloads', headers={'Accept-Language': 'zh-Hans,zh;q=0.9'}).text == page
+    english = client.get('/downloads?lang=en', headers={'Accept-Language': 'zh-CN'}).text
+    assert 'lang="en"' in english and 'href="?lang=zh"' in english
+    assert 'table.m49_region' in english and 'M49 region lookup' in english and 'Trial downloads' in english
+    assert '大区对照表' not in english and f'href="/downloads/{NAME}"' in english
+    assert client.get('/downloads', headers={'Accept-Language': 'en-US,zh;q=0.8'}).text == english
+    reply = client.get('/downloads/' + NAME).raise_for_status()
+    assert reply.content == content and int(reply.headers['content-length']) == len(content)
+    assert reply.headers['content-type'] == 'application/octet-stream'
+    assert 'attachment' in reply.headers['content-disposition'] and NAME in reply.headers['content-disposition']
+    assert set(p.name for p in folder.iterdir()) == {*packages, NAME}
+
+
+@pytest.mark.parametrize('case', ['wrong-name', 'wrong-bytes', 'too-long', 'missing', 'directory', 'hardlink', 'link'])
+def test_reference_download_is_rechecked_before_each_read(release, case, tmp_path):
+    from test_analysis_sync_recovery import directory_link
+
+    client, folder = release
+    content = REFERENCE.read_bytes()
+    path = folder / NAME
+    path.write_bytes(content)
+    assert [row['name'] for row in listing(client)] == [NAME]
+    path.unlink()
+    if case == 'wrong-name':
+        path = folder / 'personal.csv'
+        path.write_bytes(content)
+    elif case == 'wrong-bytes':
+        path.write_bytes(b'!' + content[1:])
+    elif case == 'too-long':
+        path.write_bytes(content + b'!')
+    elif case == 'directory':
+        path.mkdir()
+    elif case == 'hardlink':
+        source = tmp_path / 'existing.csv'
+        source.write_bytes(content)
+        os.link(source, path)
+    elif case == 'link':
+        directory_link(path, tmp_path)
+    reply = client.get('/downloads/' + path.name)
+    assert reply.status_code == 404 and content not in reply.content
+    assert not listing(client)
+    assert '/downloads/' + path.name not in client.get('/downloads').text
+    assert client.get('/downloads/' + NAME).status_code == 404
+
+
+def test_reference_is_never_discovered_in_private_storage(tmp_path, monkeypatch):
+    monkeypatch.delenv('OPERON_RELEASES_DIR', raising=False)
+    for directory in [tmp_path, tmp_path / 'data/workspaces/owner', tmp_path / 'data/assets']:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / NAME).write_bytes(REFERENCE.read_bytes())
+    with TestClient(create_gateway(tmp_path)) as web:
+        assert not listing(web)
+        assert web.get('/downloads/' + NAME).status_code == 404
+
+
+def test_optional_build_file_is_separate_reusable_and_never_overwritten(tmp_path):
+    from scripts import build_portable
+
+    out = tmp_path / "发布"
+    out.mkdir()
+    metadata = build_portable.publish_table_data(out)
+    dest = out / NAME
+    assert metadata == {"name": NAME, "bytes": len(REFERENCE.read_bytes()), "sha256": build_portable.digest(REFERENCE)}
+    assert dest.read_bytes() == REFERENCE.read_bytes() and not dest.samefile(REFERENCE)
+    before = dest.stat().st_mtime_ns
+    assert build_portable.publish_table_data(out) == metadata
+    assert dest.stat().st_mtime_ns == before
+    dest.write_bytes(b"my file")
+    with pytest.raises(FileExistsError):
+        build_portable.publish_table_data(out)
+    assert dest.read_bytes() == b"my file"
+    assert list(out.iterdir()) == [dest]
+
+
+def test_build_rejects_a_changed_distribution_source_before_publication(tmp_path, monkeypatch):
+    from scripts import build_portable
+
+    out = tmp_path / "out"
+    out.mkdir()
+    source = tmp_path / "assets/tables" / NAME
+    source.parent.mkdir(parents=True)
+    source.write_bytes(REFERENCE.read_bytes().replace(b"Africa", b"AFRICA"))
+    operator = Path("library/tables/table.m49_region/operator.json")
+    (tmp_path / operator).parent.mkdir(parents=True)
+    (tmp_path / operator).write_bytes((build_portable.ROOT / operator).read_bytes())
+    monkeypatch.setattr(build_portable, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match="table"):
+        build_portable.publish_table_data(out)
+    assert not list(out.iterdir())
+
+
+@pytest.fixture
+def published(tmp_path, monkeypatch):
+    from scripts import build_portable
+
+    folder = tmp_path / "发布"
+    folder.mkdir()
+    entry = build_portable.publish_table_data(folder)
+    monkeypatch.setenv("OPERON_RELEASES_DIR", str(folder))
+    return entry
+
+
+_PICK = """
+  const releasePage = document.createElement('iframe');
+  releasePage.height = '900';
+  const mounted = new Promise(ok => releasePage.onload = ok);
+  releasePage.src = '/downloads';
+  document.body.append(releasePage);
+  await mounted;
+  const view = releasePage.contentDocument;
+  const widths = [];
+  for (const width of [1280, 390, 320]) {
+    releasePage.width = String(width);
+    const root = view.documentElement;
+    check(root.scrollWidth === root.clientWidth && root.clientWidth === width, 'layout ' + width);
+    widths.push(root.clientWidth);
+  }
+  const link = view.querySelector('a[href="/downloads/m49-regions.csv"]');
+  check(link && link.getBoundingClientRect().height > 0, 'download link');
+  const digest = link.closest('li').querySelector('code').textContent;
+  link.click();
+  await observe({digest, widths});
+"""
+
+
+@pytest.mark.parametrize("live_studio", [_PICK], indirect=True, ids=["data-file"])
+def test_browser_downloads_the_verified_bytes(published, live_studio, tmp_path, record_property):
+    import time
+
+    observations, _, accounts, _ = live_studio
+    reply = observations.get(timeout=30)
+    assert reply == {"digest": published["sha256"], "widths": [1280, 390, 320]}
+    downloaded = tmp_path / "Downloads" / published["name"]
+    deadline = time.monotonic() + 15
+    while not downloaded.is_file() and time.monotonic() < deadline:
+        time.sleep(.05)
+    assert downloaded.read_bytes() == REFERENCE.read_bytes()
+    assert not (accounts.data_root / "assets/blobs").exists()
+    record_property("browser_download", json.dumps({**published, "widths": reply["widths"]}))

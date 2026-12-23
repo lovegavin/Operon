@@ -34,6 +34,7 @@ from operon.accounts import COMPUTE_COMMANDS, DEPLOY_ASSETS, SET_COMPUTE_LIMITS,
 from operon.paths import data_dir, secrets_dir
 
 from src.web.v0 import commands as bridge
+from src.web.v0 import downloads as release_downloads
 from src.web.v0 import receipts as receipt_views
 from src.web.v0 import status as status_views
 from src.web.v0.auth import Principal, authenticate, can_execute, is_query, logout
@@ -48,14 +49,6 @@ PLAN_SCHEMA = "plan/1"
 DOWNLOADS_SCHEMA = "downloads/1"
 LIBRARIES_SCHEMA = "libraries/1"
 _PLAN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.json$")
-_DOWNLOAD_NAME = re.compile(
-    r"operon-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-(?:(?P<portable>portable)-|(?P<build>[0-9]+)-)?"
-    r"(?P<package>(?P<platform>windows|linux|macos)(?:-[a-z0-9_]+)*\.(?:zip|tgz|exe|tar\.gz))",
-    re.ASCII | re.IGNORECASE,
-)
-_DOWNLOAD_WHEEL = re.compile(
-    r"operon_(?P<wheel>table_library|studio)-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl"
-)
 _CAPSULE_NAME = re.compile(r"^cap1_[0-9a-f]{64}$")
 
 
@@ -1321,80 +1314,34 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         value = os.environ.get("OPERON_RELEASES_DIR")
         return Path(value).expanduser() if value else None
 
-    def _release_file(path: Path):
-        if len(path.name) > 128:
-            return None
-        match = _DOWNLOAD_NAME.fullmatch(path.name) or _DOWNLOAD_WHEEL.fullmatch(path.name)
-        if not match:
-            return None
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            return None
-        if (not stat.S_ISREG(info.st_mode) or
-                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-            return None
-        fields = match.groupdict()
-        version = tuple(int(n) for n in fields["version"].split("."))
-        platform = fields.get("platform", "any").lower()
-        family = fields.get("wheel") or fields["package"].lower()
-        return version, int(fields.get("build") or 0), platform, family, bool(fields.get("portable"))
-
-    def _download_rows(directory: Path) -> list[dict[str, Any]]:
-        packages = [(path, meta) for path in sorted(directory.iterdir()) if (meta := _release_file(path))]
-        latest_version = {}
-        latest_build = {}
-        for _, (version, build, _platform, family, portable) in packages:
-            # Each CPU, installer format and independent wheel can ship at its own pace.
-            latest_version[family] = max(latest_version.get(family, ()), version)
-            key = family, version, portable
-            latest_build[key] = max(latest_build.get(key, 0), build)
-        rows = []
-        for path, (version, build, platform, family, portable) in packages:
-            if version != latest_version[family] or build != latest_build[family, version, portable]:
-                continue
-            try:
-                with path.open("rb") as stream:
-                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                    size = os.fstat(stream.fileno()).st_size
-            except FileNotFoundError:
-                continue
-            rows.append({"name": path.name, "platform": platform, "sha256": digest,
-                         "bytes": size, "build": build})
-        return rows
-
     @app.get("/api/downloads")
     async def downloads() -> dict[str, Any]:
         directory = _releases_dir()
-        rows = await run_in_threadpool(_download_rows, directory) if directory and directory.is_dir() else []
+        rows = await run_in_threadpool(release_downloads.index, directory) if directory and directory.is_dir() else []
         return {"schema": DOWNLOADS_SCHEMA, "files": rows}
 
     @app.get("/downloads", response_class=HTMLResponse)
-    async def downloads_page() -> str:
-        directory = _releases_dir()
-        rows = await run_in_threadpool(_download_rows, directory) if directory and directory.is_dir() else []
-        cells = "".join(
-            f'<tr><td><a href="/downloads/{row["name"]}">{row["name"]}</a></td>'
-            f'<td>{row["platform"]}</td><td>{row["bytes"]}</td>'
-            f'<td><code>{row["sha256"]}</code></td></tr>'
-            for row in rows
-        )
-        return (
-            "<!doctype html><meta charset='utf-8'><title>Operon trial downloads</title>"
-            "<style>body{font-family:system-ui;margin:2rem}td,th{border:1px solid #ccc;padding:.4rem}"
-            "code{font-size:.75rem}</style><h1>Operon 1.0.0 trial downloads</h1>"
-            "<p>Choose the package for your operating system and CPU. Verify its SHA-256 after download.</p>"
-            "<table><tr><th>file</th><th>platform</th><th>bytes</th><th>sha256</th></tr>"
-            + cells + "</table>"
-        )
+    async def downloads_page(request: Request, lang: str = "") -> HTMLResponse:
+        rows = (await downloads())["files"]
+        preferred = request.headers.get("accept-language", "").lower().strip()
+        zh = lang == "zh" or (lang != "en" and preferred.partition(",")[0].split(";")[0].split("-")[0] == "zh")
+        page = release_downloads.page(rows, status_views.PRODUCT_VERSION, zh=zh)
+        return HTMLResponse(page, headers={"Vary": "Accept-Language", "Cache-Control": "no-store"})
 
     @app.get("/downloads/{name}")
-    async def download_file(name: str) -> FileResponse:
+    async def download_file(name: str) -> Response:
         directory = _releases_dir()
-        if directory is None or Path(name).name != name or not _release_file(directory / name):
-            raise ApiError("download_not_found", "unknown download", status=404)
-        path = directory / name
-        return FileResponse(path, filename=name, media_type="application/octet-stream")
+        if directory is not None and Path(name).name == name:
+            if name == release_downloads.REGION_FILE:
+                content = await run_in_threadpool(release_downloads.region_file, directory)
+                if content is not None:
+                    return Response(content, media_type="application/octet-stream", headers={
+                        "Content-Disposition": f'attachment; filename="{name}"',
+                        "Cache-Control": "no-store",
+                    })
+            elif release_downloads.package(directory / name):
+                return FileResponse(directory / name, filename=name, media_type="application/octet-stream")
+        raise ApiError("download_not_found", "unknown download", status=404)
 
     # -- v0 shell -----------------------------------------------------
     # Mounted last so every /api route above wins; html=True serves

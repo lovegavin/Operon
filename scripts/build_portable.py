@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -22,6 +23,37 @@ ROOT = Path(__file__).resolve().parents[1]
 def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def publish_table_data(out: Path) -> dict:
+    """Publish the independent file for docs/protocol/asset-library.md beside the application."""
+    operator = ROOT / "library/tables/table.m49_region/operator.json"
+    asset, = json.loads(operator.read_bytes())["assets"]
+    name, selector = "m49-regions.csv", asset["selector"]
+    path = ROOT / "assets/tables" / name
+
+    def ordinary(path):
+        info = path.lstat()
+        return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+    if name != asset["mount"] or not ordinary(path):
+        raise ValueError("expected an independent table data file")
+    with path.open("rb") as stream:
+        payload = stream.read(selector["max_bytes"] + 1)
+    sha = hashlib.sha256(payload).hexdigest()
+    if sha != selector["sha256"] or not selector["min_bytes"] <= len(payload) <= selector["max_bytes"]:
+        raise ValueError("table data does not match the operator declaration")
+    dest = out / name
+    with tempfile.TemporaryDirectory(dir=out) as stage:
+        candidate = Path(stage) / name
+        candidate.write_bytes(payload)
+        try:
+            os.link(candidate, dest)
+        except FileExistsError:
+            if not ordinary(dest) or dest.stat().st_size != len(payload) or dest.read_bytes() != payload:
+                raise
+    return {"name": name, "bytes": len(payload), "sha256": sha}
 
 
 def launcher(directory: Path, name: str, command: str) -> None:
@@ -66,7 +98,8 @@ def verify_runtime(command, directory: Path, target: str) -> None:
         raise ValueError(f"runtime target {runtime} differs from build target {target}")
 
 
-def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path | None = None) -> dict:
+def build(runtime: Path, sha256: str, wheel: Path, out: Path, wheelhouse: Path | None = None,
+          *, include_table_data: bool = False) -> dict:
     target = archive_target(sys.platform, platform.machine())
     if digest(runtime) != sha256:
         raise ValueError("standalone CPython archive SHA256 mismatch")
@@ -142,9 +175,10 @@ assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
             with tarfile.open(temp_archive, "w:gz", compresslevel=3) as bundle:
                 bundle.add(directory, arcname="Operon",
                            filter=lambda info: None if Path(info.name).name == "__pycache__" else info)
+        extra = {"table_data": publish_table_data(out)} if include_table_data else {}
         temp_archive.replace(archive)
     return {"target": target, "archive": str(archive), "sha256": digest(archive), "bytes": archive.stat().st_size,
-            "runtime_sha256": sha256, "app_sha256": digest(wheel)}
+            "runtime_sha256": sha256, "app_sha256": digest(wheel), **extra}
 
 
 if __name__ == "__main__":
@@ -153,5 +187,7 @@ if __name__ == "__main__":
     parser.add_argument("--sha256", required=True, help="published digest of the standalone runtime archive")
     parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--wheelhouse", type=Path, help="resolve dependencies offline from this directory")
+    parser.add_argument("--include-table-data", action="store_true",
+                        help="publish the verified M49 file separately beside the archive")
     parser.add_argument("--out", type=Path, required=True)
     print(json.dumps(build(**vars(parser.parse_args()))))
