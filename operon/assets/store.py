@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .errors import AssetError
-from .manifest import check_artifact_fields, strict_loads
+from .manifest import PLATFORMS, check_artifact_fields, strict_loads
 
 INDEX_SCHEMA = "asset-index/1"
 _SUBDIRS = {"dependency-set": "dependencies", "resource": "resources"}
@@ -45,7 +45,22 @@ class AssetStore:
         check_artifact_fields(entry)
         if not isinstance(kind, str) or kind not in _SUBDIRS:
             raise _fail(f"unknown asset kind {kind!r}", "asset_schema_invalid")
-        return self.root / _SUBDIRS[kind] / f"{entry['id']}-{entry['version']}"
+        for field in ("id", "version"):
+            value = entry.get(field)
+            if (not isinstance(value, str) or not value or value in (".", "..")
+                    or any(c in value for c in ("/", chr(92), ":", chr(0)))):
+                raise _fail(f"invalid asset {field}", "asset_schema_invalid")
+        directory = self.root / _SUBDIRS[kind]
+        if directory.is_symlink() or directory.resolve().parent != self.root.resolve():
+            raise _fail("unexpected asset directory", "asset_link_escape")
+        platform = entry.get("platform", "any")
+        if not isinstance(platform, str) or platform not in PLATFORMS:
+            raise _fail("unknown asset platform", "asset_schema_invalid")
+        if platform != "any":
+            directory = directory / platform
+            if directory.is_symlink() or directory.resolve().parent != directory.parent.resolve():
+                raise _fail("unexpected platform directory", "asset_link_escape")
+        return directory / f"{entry['id']}-{entry['version']}"
 
     # -- quota ----------------------------------------------------------
     def precheck(self, entries: Iterable[Mapping[str, Any]], reserve: int = 0, inodes: int = 0) -> None:
@@ -192,6 +207,8 @@ class AssetStore:
         root = Path(path)
         for item in [root, *root.rglob("*")]:
             try:
+                if item.is_symlink() or (item.is_file() and item.stat().st_nlink > 1):
+                    continue
                 mode = item.stat().st_mode
                 if os.name == "nt":
                     item.chmod(mode | stat.S_IREAD)
@@ -204,7 +221,7 @@ class AssetStore:
     def assert_readonly(path: str | os.PathLike[str]) -> None:
         root = Path(path)
         for item in [root, *root.rglob("*")]:
-            if os.name == "nt":
+            if item.is_symlink() or os.name == "nt":
                 continue  # the Windows attribute is advisory; ACLs are verified in M2.5
             if item.stat().st_mode & 0o222:
                 raise _fail(f"{item} is writable", "asset_readonly")

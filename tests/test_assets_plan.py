@@ -9,6 +9,8 @@ import stat
 from datetime import datetime, timedelta, timezone
 
 import pytest
+
+from asset_payloads import install_zips, pinned_zip
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from operon.assets.canonical import canonical_bytes
@@ -257,7 +259,9 @@ def test_operator_plan_carries_urls_and_prepares_without_manifest(tmp_path):
     from operon.assets.plan import prepare_authored_plan
     from operon.assets.store import AssetStore
 
-    plan = _author_plan()
+    from operon.assets.plan import build_operator_plan
+
+    plan = build_operator_plan("pkg.demo", [pinned_zip(_author_plan()["entries"][0])])
     assert validate_plan(plan)["source"] == {"type": "operator", "operator": "pkg.demo"}
     assert plan["manifest"] is None
     published = publish_plan(tmp_path, plan)
@@ -273,6 +277,8 @@ def test_operator_plan_carries_urls_and_prepares_without_manifest(tmp_path):
     entry_dir.mkdir(parents=True)
     assert prepare_authored_plan(plan, tmp_path)["status"] == STATUS_MISSING
     (entry_dir / "payload.bin").write_bytes(b"x")
+    assert prepare_authored_plan(plan, tmp_path)["status"] == STATUS_MISSING
+    install_zips(tmp_path, AssetStore(tmp_path), plan["entries"])
     assert prepare_authored_plan(plan, tmp_path)["status"] == STATUS_READY
 
 
@@ -353,10 +359,10 @@ def test_list_plans_ignores_non_plan_json_files(tmp_path):
     assert [item["plan_id"] for item in list_plans(tmp_path)] == [plan["plan_id"]]
 
 
-def test_prepare_requires_non_empty_entry_directories(tmp_path):
+def test_prepare_requires_verified_indexed_artifacts(tmp_path):
     from operon.assets.store import AssetStore
 
-    manifest, _ = _manifest(_entries())
+    manifest, _ = _manifest([pinned_zip(e) for e in _entries()])
     plan = _plan(manifest)
     store = AssetStore(tmp_path)
     for entry in plan["entries"]:
@@ -368,6 +374,8 @@ def test_prepare_requires_non_empty_entry_directories(tmp_path):
 
     for entry in plan["entries"]:
         (store.entry_path(entry) / "payload.bin").write_bytes(b"x")
+    assert prepare_plan(plan, manifest, store_root=tmp_path)["status"] == STATUS_MISSING
+    install_zips(tmp_path, store, plan["entries"])
     assert prepare_plan(plan, manifest, store_root=tmp_path)["status"] == STATUS_READY
 
 

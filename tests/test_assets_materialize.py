@@ -147,3 +147,36 @@ def test_disk_full_leaves_no_partial_tree(store, tmp_path, monkeypatch):
     leftovers = [item for item in store.root.iterdir() if item.name.startswith(".")]
     assert leftovers == []
     assert not (store.root / "resources" / "tool-1.0.0").exists()
+
+
+@pytest.mark.parametrize("changes", [{"sha256": "0" * 64}, {"size": 1}])
+def test_check_archive_before_unpacking_and_registering(store, tmp_path, changes, monkeypatch):
+    raw = _zip(tmp_path)
+    entry = _entry(raw, **changes)
+    monkeypatch.setattr(materialize_module, "extract", lambda *a, **kw: pytest.fail("unexpected extraction"))
+    with pytest.raises(AssetError) as rejected:
+        materialize(entry, tmp_path / "tool.zip", store, index=store.index)
+    assert rejected.value.code == "asset_signature_invalid"
+    assert not store.entry_path(entry).exists() and not store.index.path.exists()
+
+
+def test_failed_replacement_restores_readonly_tree_and_index(store, tmp_path, monkeypatch):
+    raw = _zip(tmp_path, members={"data/rows": b"original"})
+    entry = _entry(raw)
+    target = materialize(entry, tmp_path / "tool.zip", store, index=store.index)
+    mode, before = target.stat().st_mode, store.index.path.read_bytes()
+    updated = _zip(tmp_path, members={"data/rows": b"updated"})
+    replace = os.replace
+
+    def interrupted(src, dst):
+        if dst == target and src.name == "tree":
+            raise OSError(errno.ENOSPC, "disk full")
+        return replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(AssetError) as rejected:
+        materialize(_entry(updated), tmp_path / "tool.zip", store, index=store.index, force=True)
+    assert rejected.value.code == "asset_quota_exceeded"
+    assert (target / "data/rows").read_bytes() == b"original"
+    assert target.stat().st_mode == mode and store.index.path.read_bytes() == before
+    assert not list(store.root.glob(".tool-*"))

@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+
+from asset_payloads import install_zips, pinned_zip
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from operon.assets.canonical import canonical_bytes
@@ -86,8 +88,8 @@ def _run(*args, cwd=None):
 
 def test_cli_build_publish_list_show_prepare_remove(tmp_path):
     entries = [
-        _entry("dependency-set", "numpy-wheel"),
-        _entry("resource", "weights-a"),
+        pinned_zip(_entry("dependency-set", "numpy-wheel")),
+        pinned_zip(_entry("resource", "weights-a")),
     ]
     manifest = tmp_path / "manifest.json"
     keyring = _write_manifest(manifest, entries)
@@ -140,6 +142,10 @@ def test_cli_build_publish_list_show_prepare_remove(tmp_path):
 
     for entry in plan["entries"]:
         (store_view.entry_path(entry) / "payload.bin").write_bytes(b"x")
+    bogus = _run("assets", "plan", "prepare", plan["plan_id"], "--store", str(store),
+                 "--manifest", str(manifest), "--keyring", str(keyring), "--check")
+    assert bogus.returncode == 3 and json.loads(bogus.stdout)["status"] == "plan_missing"
+    install_zips(tmp_path, store_view, plan["entries"])
     ready = _run("assets", "plan", "prepare", plan["plan_id"], "--store", str(store),
                  "--manifest", str(manifest), "--keyring", str(keyring),
                  "--from-capsule", str(capsule), "--check")
@@ -203,12 +209,7 @@ def test_cli_verify_catalog_reports_legacy_drift(tmp_path):
 def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_path):
     from operon.assets.plan import build_operator_plan
 
-    sha = _sha("pkg.demo:weights-a")
-    plan = build_operator_plan("pkg.demo", [{
-        "id": "weights-a", "version": "1.0.0", "kind": "resource", "platform": "any",
-        "sha256": sha, "size": 5, "unpack": "zip",
-        "urls": [{"url": "https://example.invalid/weights-a.zip", "sha256": sha, "size": 5}],
-    }])
+    plan = build_operator_plan("pkg.demo", [pinned_zip(_entry("resource", "weights-a"))])
     capsule = tmp_path / "capsule"
     target = capsule / "operators" / "pkg.demo" / "asset-plan.json"
     target.parent.mkdir(parents=True)
@@ -240,10 +241,10 @@ def test_cli_imports_capsule_operator_plans_and_prepares_without_manifest(tmp_pa
     (entry_dir / "payload.bin").write_bytes(b"x")
     from operon.assets.materialize import tree_sha256
 
-    AssetStore(store).register(
-        {"kind": "resource", "id": "weights-a", "version": "1.0.0",
-         "platform": "any", "sha256": sha, "size": 5, "unpack": "zip"},
-        tree_sha256(entry_dir))
+    AssetStore(store).register(plan["entries"][0], tree_sha256(entry_dir))
+    bogus = _run("assets", "plan", "prepare", plan_id, "--store", str(store), "--check")
+    assert bogus.returncode == 3 and json.loads(bogus.stdout)["status"] == "plan_entry_mismatch"
+    install_zips(tmp_path, AssetStore(store), plan["entries"])
     ready = _run("assets", "plan", "prepare", plan_id, "--store", str(store), "--check")
     assert ready.returncode == 0, ready.stderr
     assert json.loads(ready.stdout)["status"] == "plan_ready"

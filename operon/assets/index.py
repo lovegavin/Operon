@@ -26,7 +26,9 @@ class AssetIndex:
         if not self.path.exists():
             return {"schema": INDEX_SCHEMA, "updated_at": None, "entries": {}}
         document = strict_loads(self.path.read_text(encoding="utf-8"))
-        if document.get("schema") != INDEX_SCHEMA or not isinstance(document.get("entries"), dict):
+        if (not isinstance(document, dict) or document.get("schema") != INDEX_SCHEMA
+                or not isinstance(document.get("entries"), dict)
+                or not all(isinstance(entry, dict) for entry in document["entries"].values())):
             raise AssetError("asset_index_invalid", "asset index is corrupt")
         return document
 
@@ -41,6 +43,12 @@ class AssetIndex:
 
     def register(self, entry: Mapping[str, Any], path: Path, tree_sha256: str | None,
                  metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        from .plan import _exclusive
+
+        with _exclusive(self.root):
+            return self._register(entry, path, tree_sha256, metadata)
+
+    def _register(self, entry, path, tree_sha256, metadata):
         document = self.load()
         key = f"{entry['kind']}:{entry['id']}:{entry['version']}:{entry.get('platform', 'any')}"
         previous = document["entries"].get(key) or {}

@@ -153,6 +153,21 @@ def test_upload_check_fetch_check_roundtrip(remote: RemoteService, tmp_path: Pat
     assert receipt["receipt"]["status"] == "completed"
     assert receipt["kind"] == "assets"
 
+    # Identical bytes under a different selector do not satisfy this request.
+    other = _plan(sha256=digest, size=payload.stat().st_size, entry_id="second")
+    _call(remote, "upload_plan", plan=other)
+    check = _call(remote, "check_assets", plan_id=other["plan_id"])
+    assert not check["verified"] and check["missing"][0]["reason"] == "missing"
+    original = payload.read_bytes()
+    payload.write_bytes(b"x" * len(original))
+    check = _call(remote, "check_assets", plan_id=uploaded["plan_id"])
+    assert not check["verified"] and check["missing"][0]["reason"] == "digest_mismatch"
+    assert _call(remote, "fetch_assets", plan_id=uploaded["plan_id"])["status"] == "failed"
+    payload.write_bytes(original)
+    assert _call(remote, "check_assets", plan_id=uploaded["plan_id"])["verified"]
+    again = _call(remote, "fetch_assets", plan_id=uploaded["plan_id"])
+    assert again["status"] == "completed" and not again["downloaded"]
+
 
 def test_plan_without_digest_reports_unverified(remote: RemoteService) -> None:
     uploaded = _call(remote, "upload_plan", plan=_plan(sha256=None))

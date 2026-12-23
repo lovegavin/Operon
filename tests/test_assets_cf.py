@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import copy
 import errno
+import hashlib
 import inspect
 import json
 import os
@@ -104,6 +105,11 @@ def _zip(path, members):
     return path
 
 
+def _pinned(archive, **options):
+    return _entry(size=archive.stat().st_size, sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
+                  **options)
+
+
 def _store(tmp_path, **kwargs):
     return AssetStore(tmp_path / "assets", **kwargs)
 
@@ -151,7 +157,7 @@ def test_cf8_declared_archive_pth_is_untrusted(tmp_path):
     archive = _zip(tmp_path / "demo.zip", {"lib/evil.pth": b"import os\n"})
     store = _store(tmp_path)
     with pytest.raises(AssetError) as info:
-        materialize(_entry(), archive, store)
+        materialize(_pinned(archive), archive, store)
     assert info.value.code == _code(fixture["expected"])
     assert not store.entry_path(_entry()).exists()
 
@@ -178,7 +184,7 @@ def test_cf10_revoked_key_is_unknown_but_valid_control_passes():
 def test_cf11_link_target_outside_store_is_rejected(tmp_path):
     fixture = _spec("CF-11")
     archive = _zip(tmp_path / "demo.zip", {"demo/payload.bin": b"data"})
-    entry = _entry(
+    entry = _pinned(archive,
         links=[
             {
                 "path": "demo/link",
@@ -197,7 +203,7 @@ def test_cf12_download_exceeding_quota_is_rejected(tmp_path):
     archive = _zip(tmp_path / "demo.zip", {"payload.bin": b"data"})
     store = _store(tmp_path, quota_bytes=1)
     with pytest.raises(AssetError) as info:
-        materialize(_entry(), archive, store)
+        materialize(_pinned(archive), archive, store)
     assert info.value.code == _code(fixture["expected"])
     assert not store.entry_path(_entry()).exists()
 
@@ -266,7 +272,7 @@ def test_cf19_sitecustomize_in_archive_is_untrusted(tmp_path):
     archive = _zip(tmp_path / "demo.zip", {"sitecustomize.py": b"import os\n"})
     store = _store(tmp_path)
     with pytest.raises(AssetError) as info:
-        materialize(_entry(), archive, store)
+        materialize(_pinned(archive), archive, store)
     assert info.value.code == _code(fixture["expected"])
 
 
@@ -396,6 +402,6 @@ def test_cf22_unpacked_filename_cannot_escape_the_stage(tmp_path):
     archive.write_bytes(b"data")
     store = _store(tmp_path)
     with pytest.raises(AssetError):
-        materialize(_entry(unpack="none", filename="../escape"), archive, store)
+        materialize(_pinned(archive, unpack="none", filename="../escape"), archive, store)
     assert not (store.root / "escape").exists()
     assert not store.entry_path(_entry(unpack="none", filename="../escape")).exists()

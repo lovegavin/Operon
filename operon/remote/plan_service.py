@@ -28,8 +28,8 @@ from typing import Any, Callable, Mapping
 
 from operon.assets.errors import AssetError
 from operon.assets.install import install_plan
-from operon.assets.materialize import tree_sha256
-from operon.assets.plan import load_plan, validate_plan
+from operon.assets.integrity import verify_entry
+from operon.assets.plan import STATUS_MISSING, STATUS_READY, load_plan, validate_plan
 from operon.assets.store import AssetStore
 from operon.capsule.errors import (
     CAPSULE_ARCHIVE_INVALID,
@@ -65,14 +65,6 @@ def _now() -> str:
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _canonical(value: Any) -> bytes:
@@ -134,38 +126,14 @@ def _failed_entries(error: AssetError) -> list[dict]:
 
 
 def _verify_entry(store: AssetStore, entry: Mapping[str, Any]) -> tuple[bool, str, Path]:
-    """Check one plan entry against this workspace's asset store.
-
-    Entries without a recorded digest can never be verified: they are the
-    pre-download rows a plan publishes before any bytes exist.
-    """
-
-    sha256 = entry.get("sha256")
-    record = store.lookup(sha256) if sha256 else None
-    raw_path = (record or {}).get("path") if isinstance(record, Mapping) else None
-    path = Path(str(raw_path)) if raw_path else store.entry_path(entry)
-    if not sha256:
-        return False, "unverified", path
-    if not path.exists():
-        return False, "missing", path
-    stored = ""
-    if isinstance(record, Mapping):
-        stored = str(record.get("tree_sha256") or record.get("sha256") or "")
-    if stored == sha256:
+    if not entry.get("sha256"):
+        return False, "unverified", store.entry_path(entry)
+    check = verify_entry(store, entry)
+    path = Path(check["path"])
+    if check["state"] == STATUS_READY:
         return True, "", path
-    if path.is_file():
-        try:
-            if _file_sha256(path) == sha256:
-                return True, "", path
-        except OSError:
-            return False, "missing", path
-    elif path.is_dir():
-        try:
-            if tree_sha256(path) == sha256:
-                return True, "", path
-        except OSError:
-            return False, "missing", path
-    return False, "digest_mismatch", path
+    reason = "missing" if check["state"] == STATUS_MISSING or not path.exists() else "digest_mismatch"
+    return False, reason, path
 
 
 def _entry_payload(entry: Mapping[str, Any], path: Path) -> dict:

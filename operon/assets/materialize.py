@@ -12,6 +12,7 @@ import hashlib
 import os
 import posixpath
 import shutil
+import stat
 import tarfile
 import tempfile
 import zipfile
@@ -147,11 +148,45 @@ def tree_sha256(root: str | os.PathLike[str]) -> str:
     for item in sorted(p for p in base.rglob("*")):
         rel = item.relative_to(base).as_posix()
         if item.is_dir():
+            if item.is_symlink():
+                raise _fail(f"cannot verify linked directory {rel}", "asset_link_invalid")
             digest.update(f"d {rel}\n".encode())
         else:
+            if not item.is_file():
+                raise _fail(f"not a regular file: {rel}", "asset_link_invalid")
             file_digest = _file_sha256(item)
             digest.update(f"f {rel} {file_digest}\n".encode())
     return digest.hexdigest()
+
+
+def publish_staged(staged: Path, target: Path, force: bool) -> None:
+    """Replace a verified store entry from a private staging directory."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    previous = None
+    mode = None
+    if target.exists() or target.is_symlink():
+        if not force:
+            raise _fail(f"{target} already materialized", "asset_install_target_exists")
+        previous = staged.parent / "previous"
+        # Moving a directory across parents on POSIX updates its '..' entry.
+        if os.name != "nt" and not target.is_symlink() and target.is_dir():
+            mode = stat.S_IMODE(target.stat().st_mode)
+            target.chmod(mode | stat.S_IWUSR)
+    try:
+        if previous is not None:
+            os.replace(target, previous)
+        os.replace(staged, target)
+    except BaseException:
+        if previous is not None and (previous.exists() or previous.is_symlink()):
+            os.replace(previous, target)
+        if mode is not None:
+            target.chmod(mode)
+        raise
+    if previous is not None and previous.is_dir() and not previous.is_symlink():
+        # The store owns its read-only directories, never the linked source files.
+        for root, _, _ in os.walk(previous, followlinks=False):
+            directory = Path(root)
+            directory.chmod(directory.stat().st_mode | stat.S_IWUSR)
 
 
 def materialize(
@@ -160,13 +195,14 @@ def materialize(
     store: AssetStore,
     *,
     index: Any | None = None,
+    force: bool = False,
     limit: int = MAX_DECODED,
 ) -> Path:
     """Extract, verify and atomically install one manifest entry."""
 
     store.precheck([entry])
     target = store.entry_path(entry)
-    if target.exists():
+    if not force and (target.exists() or target.is_symlink()):
         raise _fail(f"{target} already materialized")
     archive_path = Path(archive)
     if not archive_path.is_file():
@@ -176,35 +212,39 @@ def materialize(
             "download and verify it before materialising",
         )
     store.root.mkdir(parents=True, exist_ok=True)
-    stage = Path(tempfile.mkdtemp(prefix=f".{entry['id']}-", dir=store.root))
     try:
-        unpack = entry.get("unpack", "none")
-        if unpack == "none":
-            name = str(entry.get("filename") or f"{entry['id']}-{entry['version']}.bin")
-            stage_file = stage / Path(name)
-            resolved = stage_file.resolve()
-            if stage.resolve() not in resolved.parents and resolved != stage.resolve():
-                raise _fail(f"unpacked filename {name!r} escapes the entry", "asset_uv_forbidden")
-            stage_file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(archive, stage_file)
-        else:
-            extract(archive, stage, unpack, limit=limit)
-        AssetStore.ensure_clean(stage, exec_bits=entry.get("exec_bits", ()))
-        for link in entry.get("links", ()):
-            _materialize_link(stage, link, store_root=store.root)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(stage, target)
+        with tempfile.TemporaryDirectory(prefix=f".{entry['id']}-", dir=store.root) as folder:
+            stage = Path(folder) / "tree"
+            stage.mkdir()
+            unpack = entry.get("unpack", "none")
+            if unpack == "none":
+                name = str(entry.get("filename") or f"{entry['id']}-{entry['version']}.bin")
+                snapshot = stage / name
+                if stage.resolve() not in snapshot.resolve().parents:
+                    raise _fail(f"unpacked filename {name!r} escapes the entry", "asset_uv_forbidden")
+                snapshot.parent.mkdir(parents=True, exist_ok=True)
+            else:
+                snapshot = Path(folder) / "source"
+            shutil.copyfile(archive_path, snapshot)
+            size = snapshot.stat().st_size
+            raw_digest = _file_sha256(snapshot)
+            if ((entry.get("size") and entry["size"] != size)
+                    or (entry.get("sha256") and entry["sha256"] != raw_digest)):
+                raise _fail("artifact size or digest differs from the plan", "asset_signature_invalid")
+            if unpack != "none":
+                extract(snapshot, stage, unpack, limit=limit)
+            for link in entry.get("links", ()):
+                _materialize_link(stage, link, store_root=store.root)
+            AssetStore.ensure_clean(stage, exec_bits=entry.get("exec_bits", ()))
+            digest = tree_sha256(stage)
+            publish_staged(stage, target, force)
     except OSError as error:
-        shutil.rmtree(stage, ignore_errors=True)
         raise _os_error(error) from error
-    except Exception:
-        shutil.rmtree(stage, ignore_errors=True)
-        raise
     AssetStore.mark_readonly(target)
     AssetStore.assert_readonly(target)
-    digest = tree_sha256(target)
     if index is not None:
-        index.register(entry, target, tree_sha256=digest)
+        index.register({**entry, "sha256": raw_digest, "size": size}, target, tree_sha256=digest,
+                       metadata={"actual_mode": "materialize", "unpack": unpack, "content_sha256": digest})
     return target
 
 

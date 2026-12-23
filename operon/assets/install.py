@@ -16,7 +16,6 @@ stable across installs.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -27,22 +26,15 @@ from typing import Any, Mapping
 
 from .download import Downloader
 from .errors import AssetError
-from .materialize import materialize, tree_sha256
-from .plan import source_kind, validate_plan
+from .integrity import verify_entry
+from .materialize import _file_sha256, materialize, publish_staged, tree_sha256
+from .plan import STATUS_READY, source_kind, validate_plan
 from .store import AssetStore
 
 TRANSPORT_TYPES = {"rsync", "scp", "git"}
 MODES = ("auto", "link", "copy")
 READINESS_SCHEMA = "asset-readiness/1"
 READINESS_DIR = "readiness"
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _timestamp() -> str:
@@ -122,6 +114,17 @@ def _same_tree(left: Path, right: Path) -> bool:
         return False
 
 
+def _pinned_entry(entry, source):
+    result = dict(entry)
+    for field in ("sha256", "size"):
+        value = source.get(field)
+        if value:
+            if entry.get(field) and entry[field] != value:
+                raise _fail(f"{entry['id']}: source {field} differs from plan", "asset_signature_invalid")
+            result[field] = value
+    return result
+
+
 def _install_local(entry: Mapping[str, Any], store: AssetStore,
                    source: Mapping[str, Any], base_dir: Path,
                    force: bool = False, mode: str = "auto") -> tuple[Path, str, str]:
@@ -129,54 +132,46 @@ def _install_local(entry: Mapping[str, Any], store: AssetStore,
     origin = (raw if raw.is_absolute() else base_dir / raw).resolve()
     if not origin.exists():
         raise _fail(f"local source is missing: {origin}", "asset_source_missing")
-    digest = source.get("sha256") or entry.get("sha256")
-    if digest and origin.is_file():
-        actual = _file_sha256(origin)
-        if actual != digest:
-            raise AssetError("asset_signature_invalid",
-                             f"{entry['id']}: local source digest does not match the plan")
+    pinned = _pinned_entry(entry, source)
     target = store.entry_path(entry)
-    if target.exists() or target.is_symlink():
-        if not force:
-            return target, "existing", str(origin)
-        if target.is_symlink() or target.is_file():
-            target.unlink()
-        else:
-            shutil.rmtree(target)
-    actual_mode = _link(origin, target, directory=origin.is_dir(), mode=mode)
-    if actual_mode in ("symlink", "hardlink"):
-        try:
-            matches = os.path.samefile(target, origin)
-        except OSError:
-            matches = False
-        if matches and origin.is_dir() and actual_mode == "hardlink":
-            matches = _same_tree(target, origin)
-        if not matches:
-            try:
-                if target.is_symlink() or target.is_file():
-                    target.unlink()
-                elif target.is_dir():
-                    shutil.rmtree(target, ignore_errors=True)
-            except OSError:
-                pass
-            raise _fail(f"linked entry does not resolve to its source: {target}",
-                        "asset_link_mismatch")
-    if actual_mode not in ("symlink",):
+    if not origin.is_file() and not origin.is_dir():
+        raise _fail("a regular file or directory is required", "asset_kind_mismatch")
+    if origin.is_relative_to(target.absolute()) or target.absolute().is_relative_to(origin):
+        raise _fail("the source and installation must be separate", "asset_link_invalid")
+    if entry.get("unpack", "none") != "none":
+        materialize(pinned, origin, store, index=store.index, force=force)
+        return target, "materialize", str(origin)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".install-", dir=target.parent) as folder:
+        staged = Path(folder) / "item"
+        actual_mode = _link(origin, staged, directory=origin.is_dir(), mode=mode)
+        if actual_mode in ("symlink", "hardlink"):
+            matches = (_same_tree(staged, origin) if origin.is_dir() and actual_mode == "hardlink"
+                       else os.path.samefile(staged, origin))
+            if not matches:
+                raise _fail(f"linked entry does not resolve to its source: {target}", "asset_link_mismatch")
+        AssetStore.ensure_clean(staged)
+        actual = tree_sha256(staged) if staged.is_dir() else _file_sha256(staged)
+        size = _local_source_size(staged)
+        if ((pinned.get("sha256") and actual != pinned["sha256"])
+                or (pinned.get("size") and size != pinned["size"])):
+            raise _fail(f"{entry['id']}: local source differs from plan", "asset_signature_invalid")
+        publish_staged(staged, target, force)
+    if actual_mode == "copy":
         AssetStore.mark_readonly(target)
-        AssetStore.ensure_clean(target)
+    store.register({**entry, "sha256": actual, "size": size}, tree_sha256=actual,
+                   metadata={"actual_mode": actual_mode, "link_target": str(origin),
+                             "source_type": "local", "content_sha256": actual})
     return target, actual_mode, str(origin)
 
 
 def _install_http(entry: Mapping[str, Any], store: AssetStore, source: Mapping[str, Any],
                   *, manifest: Mapping[str, Any] | None,
                   downloader: Downloader,
-                  allow_unverified: bool = False,
+                  force: bool = False,
                   digests: dict[str, str] | None = None) -> Path:
-    download_entry = dict(entry)
-    declared = source.get("sha256") or entry.get("sha256")
-    download_entry["sha256"] = declared
-    if source.get("size") is not None:
-        download_entry["size"] = source["size"]
+    download_entry = _pinned_entry(entry, source)
+    declared = download_entry.get("sha256")
     # A plan may omit sha256 and size entirely: the stream is then capped only
     # by the downloader budget and the observed digest/size are recorded.
     store.root.mkdir(parents=True, exist_ok=True)
@@ -184,10 +179,9 @@ def _install_http(entry: Mapping[str, Any], store: AssetStore, source: Mapping[s
         archive = Path(temporary) / f"{entry['id']}-{entry['version']}"
         downloader.download(download_entry, archive, manifest=manifest, url=source["url"],
                             unverified=not declared)
-        recorded = getattr(downloader, "last_digest", "")
-        if not declared and recorded and digests is not None:
-            digests[source["url"]] = recorded
-        materialize(entry, archive, store, index=store.index)
+        materialize(download_entry, archive, store, index=store.index, force=force)
+        if not declared and digests is not None:
+            digests[source["url"]] = _file_sha256(archive)
     return store.entry_path(entry)
 
 
@@ -282,14 +276,10 @@ def _install_file_set(entry: Mapping[str, Any], store: AssetStore,
     if not groups:
         raise _fail(f"{entry['id']} declares no installable file", "asset_source_missing")
     target = store.entry_path(entry)
-    if (target.exists() or target.is_symlink()) and not force:
-        if (target.is_dir() and not target.is_symlink()
-                and all((target / name).is_file() for name in groups)):
-            return target, "existing", str(target)
-        raise _fail(f"install target already exists: {target}",
-                    "asset_install_target_exists")
     chosen: dict[str, Path] = {}
     for name, sources in groups.items():
+        if name in (".", "..") or Path(name).name != name or chr(92) in name:
+            raise _fail("invalid file set name", "asset_schema_invalid")
         ranked = _rank_sources(entry, sources, base, transport, manifest)
         failure: dict[str, Any] | None = None
         for source, probed in ranked:
@@ -306,7 +296,8 @@ def _install_file_set(entry: Mapping[str, Any], store: AssetStore,
                 digest = source.get("sha256")
                 if digest is None and len(groups) == 1:
                     digest = entry.get("sha256")
-                if digest and _file_sha256(origin) != digest:
+                if ((digest and _file_sha256(origin) != digest)
+                        or (source.get("size") and origin.stat().st_size != source["size"])):
                     raise AssetError("asset_signature_invalid",
                                      f"{entry['id']}/{name}: local source digest does not match the plan")
                 chosen[name] = origin
@@ -320,32 +311,25 @@ def _install_file_set(entry: Mapping[str, Any], store: AssetStore,
                         (failure or {}).get("code") or "asset_source_missing")
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{entry['id']}-", dir=target.parent))
-    try:
+    with tempfile.TemporaryDirectory(prefix=".files-", dir=target.parent) as folder:
+        staging = Path(folder) / "files"
+        staging.mkdir()
         used_modes: set[str] = set()
         for name, origin in chosen.items():
             staged = staging / name
-            staged.parent.mkdir(parents=True, exist_ok=True)
-            used = _link(origin, staged, directory=False, mode=mode)
-            used_modes.add(used)
-            if used != "symlink":
-                try:
-                    os.chmod(staged, 0o444)
-                except OSError:
-                    pass
-        if target.exists() or target.is_symlink():
-            if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target)
-            else:
-                target.unlink()
-        os.replace(staging, target)
-        staging = None
-    finally:
-        if staging is not None and staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-    if used_modes != {"symlink"}:
-        AssetStore.mark_readonly(target)
-        AssetStore.ensure_clean(target)
+            used_modes.add(_link(origin, staged, directory=False, mode=mode))
+        AssetStore.ensure_clean(staging)
+        for name, alternatives in groups.items():
+            member = staging / name
+            digest, length = _file_sha256(member), member.stat().st_size
+            if not any(s.get("sha256") in (None, digest) and s.get("size") in (None, 0, length)
+                       for s in alternatives):
+                raise _fail(f"{name} changed during installation", "asset_signature_invalid")
+        if ((entry.get("sha256") and tree_sha256(staging) != entry["sha256"])
+                or (entry.get("size") and _local_source_size(staging) != entry["size"])):
+            raise _fail("file set differs from plan", "asset_signature_invalid")
+        publish_staged(staging, target, force)
+    AssetStore.mark_readonly(target)
     actual_mode = next(iter(used_modes)) if len(used_modes) == 1 else ",".join(sorted(used_modes))
     return target, actual_mode, ",".join(str(path) for path in chosen.values())
 
@@ -488,7 +472,7 @@ def record_readiness(store_root: str | os.PathLike[str], plan: Mapping[str, Any]
 
     entries = []
     skipped = [item for item in result.get("skipped") or ()
-               if item.get("code") != "asset_over_max_bytes"]
+               if item.get("mode") == "existing"]
     for item in list(result.get("installed") or ()) + skipped:
         entries.append({"id": item.get("id"), "version": item.get("version"),
                         "path": item.get("path"), "mode": item.get("mode"),
@@ -533,7 +517,7 @@ def readiness_report(plan: Mapping[str, Any],
         "store": str(store_root),
         "entries": prepared["entries"],
         "needs_assets": prepared["needs_assets"],
-        "readiness": load_readiness(store_root, plan["plan_id"]),
+        "readiness": prepared.get("readiness"),
     }
 
 
@@ -693,6 +677,20 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
     for position, entry in enumerate(selected, start=1):
         report(phase="entry_start", index=position, total=len(selected),
                id=entry["id"], version=entry.get("version"))
+        target = store.entry_path(entry)
+        if not force and (target.exists() or target.is_symlink()):
+            check = verify_entry(store, entry)
+            if check["state"] == STATUS_READY:
+                skipped.append({"id": entry["id"], "version": entry["version"],
+                                "path": str(target), "mode": "existing", "sha256": check["content_sha256"]})
+                status, detail = "skipped", "existing"
+            else:
+                status, detail = "failed", "asset_install_target_exists"
+                failures.append({"id": entry["id"], "errors": [
+                    {"type": "store", "code": detail, "message": check["reason"]}]})
+            report(phase="entry_done", index=position, total=len(selected),
+                   id=entry["id"], version=entry.get("version"), status=status, detail=detail)
+            continue
         if file_set and len(_file_set_sources(entry)) > 1:
             try:
                 path, actual_mode, origin_summary = _install_file_set(
@@ -705,25 +703,15 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                        id=entry["id"], version=entry.get("version"), status="failed",
                        detail=error.code)
                 continue
-            if actual_mode == "existing":
-                skipped.append({"id": entry["id"], "version": entry["version"],
-                                "path": str(path), "mode": actual_mode})
-            else:
-                digest = tree_sha256(path)
-                store.register(entry, tree_sha256=digest,
-                               metadata={"actual_mode": actual_mode,
-                                         "link_target": origin_summary,
-                                         "source_type": "local",
-                                         "content_sha256": digest,
-                                         "layout": "files"})
-                installed.append({"id": entry["id"], "version": entry["version"],
-                                  "path": str(path), "mode": actual_mode,
-                                  "sha256": digest,
-                                  "size": _local_source_size(path)})
+            digest = tree_sha256(path)
+            size = _local_source_size(path)
+            store.register({**entry, "size": size}, tree_sha256=digest,
+                           metadata={"actual_mode": actual_mode, "link_target": origin_summary,
+                                     "source_type": "local", "content_sha256": digest, "layout": "files"})
+            installed.append({"id": entry["id"], "version": entry["version"],
+                              "path": str(path), "mode": actual_mode, "sha256": digest, "size": size})
             report(phase="entry_done", index=position, total=len(selected),
-                   id=entry["id"], version=entry.get("version"),
-                   status="skipped" if actual_mode == "existing" else "installed",
-                   detail=actual_mode)
+                   id=entry["id"], version=entry.get("version"), status="installed", detail=actual_mode)
             continue
         sources = _entry_sources(entry)
         if not sources:
@@ -742,43 +730,22 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                 continue
             try:
                 if kind == "local":
-                    path, actual_mode, origin = _install_local(
+                    path, actual_mode, _ = _install_local(
                         entry, store, source, base, force=force, mode=mode)
-                    if actual_mode == "existing":
-                        skipped.append({"id": entry["id"], "version": entry["version"],
-                                        "path": str(path), "mode": actual_mode})
-                    else:
-                        digest = (tree_sha256(path) if path.is_dir()
-                                  else _file_sha256(path))
-                        store.register(entry, tree_sha256=digest,
-                                       metadata={"actual_mode": actual_mode,
-                                                 "link_target": origin,
-                                                 "source_type": "local",
-                                                 "content_sha256": digest})
-                        installed.append({"id": entry["id"], "version": entry["version"],
-                                          "path": str(path), "mode": actual_mode,
-                                          "sha256": digest,
-                                          "size": _local_source_size(path)})
                 elif kind in ("http", "https"):
                     path = _install_http(entry, store, source, manifest=manifest,
-                                         downloader=transport,
-                                         allow_unverified=True,
-                                         digests=recorded_digests)
+                                         downloader=transport, force=force, digests=recorded_digests)
+                    actual_mode = "materialize"
                     network_downloads += 1
-                    digest = (tree_sha256(path) if path.is_dir()
-                              else _file_sha256(path))
-                    store.register(entry, tree_sha256=digest,
-                                   metadata={"actual_mode": "materialize",
-                                             "link_target": "",
-                                             "source_type": "http",
-                                             "content_sha256": digest})
-                    installed.append({"id": entry["id"], "version": entry["version"],
-                                      "path": str(path), "mode": "materialize",
-                                      "sha256": digest,
-                                      "size": _local_source_size(path)})
-                else:  # pragma: no cover - validation rejects unknown types
+                else:
                     errors.append({"type": kind, "code": "transport_unavailable"})
                     continue
+                check = verify_entry(store, entry)
+                if check["state"] != STATUS_READY:
+                    raise _fail(check["reason"], "asset_signature_invalid")
+                installed.append({"id": entry["id"], "version": entry["version"],
+                                  "path": str(path), "mode": actual_mode,
+                                  "sha256": check["content_sha256"], "size": _local_source_size(path)})
                 placed = True
                 break
             except AssetError as error:
@@ -792,11 +759,8 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                    id=entry["id"], version=entry.get("version"), status="failed",
                    detail=errors[0].get("code", "asset_install_failed") if errors else "asset_install_failed")
         else:
-            was_skipped = any(item.get("id") == entry["id"] for item in skipped)
             report(phase="entry_done", index=position, total=len(selected),
-                   id=entry["id"], version=entry.get("version"),
-                   status="skipped" if was_skipped else "installed",
-                   detail="existing" if was_skipped else "installed")
+                   id=entry["id"], version=entry.get("version"), status="installed", detail="installed")
     if failures:
         codes = {item["code"] for failure in failures for item in failure["errors"]}
         if codes == {"transport_unavailable"}:

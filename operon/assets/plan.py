@@ -1240,22 +1240,19 @@ def remove_plan(assets_root: str | os.PathLike[str], plan_id: str) -> bool:
 # ---------------------------------------------------------------------------
 # Preparation (read-only check; never downloads)
 # ---------------------------------------------------------------------------
-def _installed_path(store_root: str | os.PathLike[str],
-                    entry: Mapping[str, Any]) -> tuple[bool, Path]:
-    """Return whether an entry is installed and the path that proves it."""
-
+def _check_installations(root, entries):
+    from .integrity import verify_entry
     from .store import AssetStore
 
-    path = AssetStore(store_root).entry_path(entry)
-    if not path.is_dir():
-        return False, path
-    try:
-        for child in path.rglob("*"):
-            if child.is_file():
-                return True, path
-    except OSError:
-        return False, path
-    return False, path
+    store = AssetStore(root)
+    records = store.load_index()["entries"]
+    return [verify_entry(store, entry, records) for entry in entries]
+
+
+def _check_status(checks):
+    states = {check["state"] for check in checks}
+    return next((status for status in (STATUS_STALE, STATUS_MISMATCH, STATUS_TRANSPORT, STATUS_MISSING)
+                 if status in states), STATUS_READY)
 
 
 def prepare_plan(plan: Mapping[str, Any], manifest: AssetManifest,
@@ -1271,39 +1268,30 @@ def prepare_plan(plan: Mapping[str, Any], manifest: AssetManifest,
             return {"status": STATUS_STALE, "reason": "manifest sequence moved backwards",
                     "needs_assets": [entry["id"] for entry in plan["entries"]]}
     checks = []
-    mismatched = []
-    missing = []
+    selected = []
+    positions = []
     for entry in plan["entries"]:
         try:
             current = select_entry(manifest, entry["id"], entry["platform"])
         except AssetError as exc:
             checks.append({"id": entry["id"], "state": STATUS_MISMATCH, "reason": str(exc)})
-            mismatched.append(entry["id"])
             continue
         expected = _selector(current)
         selector = {key: entry[key] for key in expected}
         if expected != selector:
             fields = sorted(key for key in selector if expected.get(key) != selector[key])
             checks.append({"id": entry["id"], "state": STATUS_MISMATCH, "fields": fields})
-            mismatched.append(entry["id"])
             continue
-        if store_root is not None:
-            installed, path = _installed_path(store_root, current)
-            if not installed:
-                checks.append({"id": entry["id"], "state": STATUS_MISSING,
-                               "path": str(path)})
-                missing.append(entry["id"])
-                continue
+        positions.append(len(checks))
+        selected.append(current)
         checks.append({"id": entry["id"], "state": STATUS_READY})
-    if mismatched:
-        status = STATUS_MISMATCH
-    elif missing:
-        status = STATUS_MISSING
-    else:
-        status = STATUS_READY
+    if store_root is not None:
+        for i, result in zip(positions, _check_installations(store_root, selected)):
+            checks[i] = result
+    status = _check_status(checks)
     result = {"status": status, "manifest": {"key_id": document.get("key_id"),
                                              "seq": _seq_of(manifest)},
-              "entries": checks, "needs_assets": mismatched + missing}
+              "entries": checks, "needs_assets": [r["id"] for r in checks if r["state"] != STATUS_READY]}
     if status != STATUS_READY:
         result["hint"] = ("upload the capsule's operator plans: "
                           "operon assets plan import --from-capsule <capsule_dir> --store <assets_root>")
@@ -1322,26 +1310,24 @@ def prepare_authored_plan(plan: Mapping[str, Any],
     if plan["source"]["type"] not in ("operator", "library"):
         raise _fail("authored preparation requires an operator or library plan", "asset_plan_authored")
     checks = []
-    missing = []
+    installed = _check_installations(store_root, plan["entries"]) if store_root is not None else []
     unaddressed = []
-    for entry in plan["entries"]:
+    for index, entry in enumerate(plan["entries"]):
         urls = entry.get("urls") or []
         record: dict[str, Any] = {"id": entry["id"], "platform": entry["platform"],
-                                  "sha256": entry["sha256"],
+                                  "sha256": entry.get("sha256"),
                                   "urls": [url["url"] for url in urls]}
         if not urls:
             unaddressed.append(entry["id"])
             record["state"] = "no_urls"
-        if store_root is not None:
-            installed, _ = _installed_path(store_root, entry)
-            record["installed"] = installed
-            if not installed:
-                missing.append(entry["id"])
+        if installed:
+            check = installed[index]
+            record.update(check, installed=check["state"] == STATUS_READY)
         checks.append(record)
-    status = STATUS_MISSING if missing else STATUS_READY
+    status = _check_status(installed)
     result: dict[str, Any] = {"status": status, "source": plan["source"]["type"],
-                              "entries": checks, "needs_assets": missing,
-                              "unaddressed": unaddressed}
+                              "entries": checks, "unaddressed": unaddressed,
+                              "needs_assets": [r["id"] for r in installed if r["state"] != STATUS_READY]}
     if status != STATUS_READY:
         result["hint"] = ("upload the capsule's operator plans: "
                           "operon assets plan import --from-capsule <capsule_dir> --store <assets_root>")
@@ -1351,96 +1337,24 @@ def prepare_authored_plan(plan: Mapping[str, Any],
 
 def prepare_store_plan(plan: Mapping[str, Any],
                        store_root: str | os.PathLike[str]) -> dict[str, Any]:
-    """Check a plan against the bytes the store actually holds.
-
-    Unlike the legacy directory probe this verifies the index record, the
-    on-disk path, file digests and tree digests; a plan whose only addresses
-    are rsync/scp/git is reported as transport_unavailable instead of
-    pretending it could be installed here.
-    """
-
+    """Verify every installed artifact before reporting it ready."""
     plan = validate_plan(plan)
-    from .materialize import tree_sha256
-    from .store import AssetStore
-
-    store = AssetStore(store_root)
-    records = store.load_index()["entries"]
-    checks: list[dict[str, Any]] = []
-    missing: list[str] = []
-    mismatch: list[str] = []
-    stale: list[str] = []
-    transport: list[str] = []
-    for entry in plan["entries"]:
-        key = "{}:{}:{}:{}".format(entry["kind"], entry["id"], entry["version"],
-                                    entry.get("platform", "any"))
-        record = records.get(key)
-        sources = entry.get("sources") or []
-        if not sources and entry.get("urls"):
-            sources = [{"kind": "http", "url": item["url"]} for item in entry["urls"]]
-        usable = [item for item in sources if source_kind(item) in ("local", "http", "https")]
-        if entry.get("sources") is not None and not usable:
-            transport.append(entry["id"])
-            checks.append({"id": entry["id"], "state": STATUS_TRANSPORT})
-            continue
-        if record is None:
-            missing.append(entry["id"])
-            checks.append({"id": entry["id"], "state": STATUS_MISSING})
-            continue
-        path = Path(record.get("path") or "")
-        expected = entry.get("sha256")
-        recorded = record.get("sha256")
-        if (expected and recorded and expected != recorded) or (
-                entry.get("unpack") == "none" and path.is_dir()
-                and record.get("layout") != "files"):
-            mismatch.append(entry["id"])
-            checks.append({"id": entry["id"], "state": STATUS_MISMATCH,
-                           "reason": "store record does not match the plan entry",
-                           "path": str(path)})
-            continue
-        if not path.exists():
-            stale.append(entry["id"])
-            checks.append({"id": entry["id"], "state": STATUS_STALE,
-                           "reason": "indexed path is gone", "path": str(path)})
-            continue
-        if entry.get("sha256") and path.is_file():
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            if digest != entry["sha256"]:
-                stale.append(entry["id"])
-                checks.append({"id": entry["id"], "state": STATUS_STALE,
-                               "reason": "file digest changed", "path": str(path)})
-                continue
-        if path.is_dir():
-            recorded = record.get("tree_sha256")
-            if recorded:
-                digest = tree_sha256(path)
-                if digest != recorded:
-                    stale.append(entry["id"])
-                    checks.append({"id": entry["id"], "state": STATUS_STALE,
-                                   "reason": "tree digest changed", "path": str(path)})
-                    continue
-        checks.append({"id": entry["id"], "state": STATUS_READY, "path": str(path)})
-    if stale:
-        status = STATUS_STALE
-    elif mismatch:
-        status = STATUS_MISMATCH
-    elif transport:
-        status = STATUS_TRANSPORT
-    elif missing:
-        status = STATUS_MISSING
-    else:
-        status = STATUS_READY
+    checks = _check_installations(store_root, plan["entries"])
+    for entry, check in zip(plan["entries"], checks):
+        sources = entry.get("sources")
+        if sources is not None and not any(source_kind(s) in ("local", "http", "https") for s in sources):
+            if check["state"] == STATUS_MISSING:
+                check.update(state=STATUS_TRANSPORT, reason="no supported source")
+    status = _check_status(checks)
     result = {"status": status, "source": plan["source"].get("type"),
               "store": str(store_root), "entries": checks,
-              "needs_assets": stale + mismatch + missing + transport}
+              "needs_assets": [r["id"] for r in checks if r["state"] != STATUS_READY]}
     if status != STATUS_READY:
         result["hint"] = "install the missing bytes with: operon assets install <plan_id> --store <root>"
-    try:
-        from .install import load_readiness
-        readiness = load_readiness(store_root, plan["plan_id"])
-    except Exception:
-        readiness = None
+    from .install import load_readiness
+    readiness = load_readiness(store_root, plan["plan_id"])
     if readiness is not None:
-        result["readiness"] = readiness
+        result["readiness"] = {**readiness, "ready": status == STATUS_READY}
     return result
 
 
