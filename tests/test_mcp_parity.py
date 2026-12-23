@@ -1,311 +1,297 @@
-"""Parity guard: every frontend API method must reach a tool, or say why it cannot.
+"""Compare the running Studio HTTP catalog and MCP SDK against the CLI routes."""
 
-`frontend/src/api.ts` is the desktop HTTP surface. `operon/mcp_server.py` is the agent
-surface. This module keeps the two in step: each method is mapped to the MCP tool that
-reaches the same route, and a small allowlist records the methods that are deliberately
-not exposed to agents, each with its reason.
+import asyncio
+import json
 
-The route comparison is intentionally coarse - it pins the route family each tool calls
-(``/api/agent`` mirror, or the ``/v1`` control plane) and leaves exact payload pinning to
-``tests/test_parity_control_plane.py``.
-"""
+import pytest
+from fastapi.testclient import TestClient
+from mcp.shared.memory import create_connected_server_and_client_session
 
-from __future__ import annotations
+from operon import command_catalog, mcp_server, module_cli, root_cli
+from operon.accounts import Accounts
+from src.web.v0 import commands, create_app
 
-import ast
-import pathlib
-import re
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-API_SOURCE = ROOT / 'frontend' / 'src' / 'api.ts'
-SERVER_SOURCE = ROOT / 'operon' / 'mcp_server.py'
-
-# api.ts exported the surface as one object literal; keep this pinned so a silent parser
-# drift cannot shrink the audit.
-EXPECTED_API_METHODS = 111
-
-# method -> (MCP tool, route tokens the tool must still call)
-PARITY: dict[str, tuple[str, tuple[str, ...]]] = {
-    'catalogIfChanged': ('operon_catalog', ('/catalog',)),
-    'inspectScript': ('operon_script_inspect', ('/v1/scripts/inspect',)),
-    'extractScript': ('operon_script_extract', ('/v1/scripts/extract',)),
-    'publishScript': ('operon_script_publish', ('/v1/scripts/publish',)),
-    'operatorSource': ('operon_operator_source', ('/v1/operators/', '/source')),
-    'prepareEnvironment': ('operon_workflow_prepare_environment',
-                           ('/v1/workflows/prepare-environment',)),
-    'checkEnvironment': ('operon_workflow_check_environment',
-                         ('/v1/workflows/check-environment',)),
-    'environments': ('operon_environments', ('/v1/environments',)),
-    'prepareEnvironments': ('operon_environments_prepare', ('/environments/prepare',)),
-    'remoteEnvironmentRetry': ('operon_environment_retry', ('/environments/', '/retry')),
-    'retryEnvironment': ('operon_environment_retry', ('/environments/', '/retry')),
-    'environmentLog': ('operon_environment_log', ('/environments/', '/log')),
-    'cancelEnvironment': ('operon_environments_cancel', ('/environments/', '/cancel')),
-    'version': ('operon_version', ('/v1/version',)),
-    'pool': ('operon_pool_status', ('/pool',)),
-    'stopPool': ('operon_pool_stop', ('/pool/stop',)),
-    'remotePoolStop': ('operon_remote_pool_stop', ('/v1/remotes/', '/pool/stop')),
-    'remoteEnvironments': ('operon_environments', ('/v1/remotes/', '/environments')),
-    'remotePrepareEnvironments': ('operon_environments_prepare',
-                                  ('/v1/remotes/', '/environments/prepare')),
-    'remoteEnvironmentDependencyDownload': ('operon_environment_dependency_install',
-                                            ('/environments/', '/dependencies/download')),
-    'remoteCancelEnvironment': ('operon_environments_cancel', ('/environments/', '/cancel')),
-    'remoteEnvironmentLog': ('operon_environment_log', ('/environments/', '/log')),
-    'remoteResources': ('operon_resources', ('/v1/remotes/', '/resources')),
-    'remoteLinkResource': ('operon_resource_link', ('/resources/', '/link')),
-    'remoteUnlinkResource': ('operon_resource_unlink', ('/resources/', '/link')),
-    'savePreferences': ('operon_preferences_save', ('/v1/preferences',)),
-    'viewers': ('operon_viewers', ('/v1/viewers',)),
-    'configureViewer': ('operon_viewer_configure', ('/v1/viewers/', '/configure')),
-    'defaultViewer': ('operon_viewer_default', ('/v1/viewers/default',)),
-    'artifactViewers': ('operon_viewer', ('/viewers',)),
-    'openViewer': ('operon_viewer', ('/open-viewer',)),
-    'prepareViewer': ('operon_viewer_prepare', ('/prepare-viewer',)),
-    'executionPlan': ('operon_execution_plan', ('/v1/execution/plan',)),
-    'executionResources': ('operon_execution_resources', ('/v1/execution/resources',)),
-    'nodes': ('operon_nodes', ('/v1/nodes',)),
-    'remoteStatus': ('operon_remote_status', ('/v1/remotes/summary',)),
-    'saveRemote': ('operon_remote_save', ('/v1/remotes',)),
-    'connectRemote': ('operon_remote_connect', ('/v1/remotes/', '/connect')),
-    'installRemote': ('operon_remote_install', ('/v1/remotes/', '/install')),
-    'refreshRemote': ('operon_remote_refresh', ('/v1/remotes/', '/refresh')),
-    'checkRemoteLibrary': ('operon_remote_library_check', ('/v1/remotes/', '/library/check')),
-    'installRemoteLibrary': ('operon_remote_library_install',
-                             ('/v1/remotes/', '/library/install')),
-    'remoteLibraryStatus': ('operon_remote_library_status', ('/v1/remotes/', '/library/status')),
-    'remoteLibraryPlan': ('operon_remote_library_plan', ('/v1/remotes/', '/library/plan')),
-    'syncRemoteLibrary': ('operon_remote_library_sync', ('/v1/remotes/', '/library/sync')),
-    'remoteSetup': ('operon_remote_install_status', ('/v1/remotes/', '/setup')),
-    'trustRemote': ('operon_remote_trust', ('/v1/remotes/', '/trust')),
-    'disconnectRemote': ('operon_remote_disconnect', ('/v1/remotes/', '/disconnect')),
-    'removeRemote': ('operon_remote_remove', ('/v1/remotes/', '/remove')),
-    'browsePath': ('operon_browse', ('/browse',)),
-    'browseRemote': ('operon_browse', ('/v1/remotes/', '/browse')),
-    'sourceRemote': ('operon_remote_source', ('/v1/remotes/', '/source')),
-    'largeResources': ('operon_resources', ('/v1/large-resources',)),
-    'largeResourceLink': ('operon_resource_link', ('/large-resources/', '/link')),
-    'largeResourceUnlink': ('operon_resource_unlink', ('/large-resources/', '/link')),
-    'largeResourceDownload': ('operon_resource_download', ('/large-resources/', '/download')),
-    'remoteResourceDownload': ('operon_resource_download',
-                               ('/v1/remotes/', '/resources/', '/download')),
-    'largeResourceCancel': ('operon_resource_cancel', ('/large-resources/', '/cancel')),
-    'remoteResourceCancel': ('operon_resource_cancel',
-                             ('/v1/remotes/', '/resources/', '/cancel')),
-    'preferences': ('operon_preferences_save', ('/v1/preferences',)),
-    'environmentDependencyDownload': ('operon_environment_dependency_install',
-                                      ('/environments/', '/dependencies/download')),
-    'storageRoots': ('operon_storage_roots', ('/v1/storage/roots',)),
-    'browseStorage': ('operon_storage_browse', ('/v1/storage/browse',)),
-    'statStorage': ('operon_storage_stat', ('/v1/storage/stat',)),
-    'previewStorage': ('operon_storage_preview', ('/v1/storage/preview',)),
-    'closeStorageBrowse': ('operon_storage_close', ('/v1/storage/browse/close',)),
-    'plugins': ('operon_plugins', ('/plugins',)),
-    'refreshPlugins': ('operon_plugins_refresh', ('/v1/plugins/refresh',)),
-    'repairDependencies': ('operon_plugins_dependencies', ('/v1/plugins/dependencies',)),
-    'removePlugin': ('operon_plugins_remove', ('/v1/plugins/remove',)),
-    'managePlugin': ('operon_plugins_manage', ('/v1/plugins/manage',)),
-    'installPlugin': ('operon_plugin_install', ('/plugins/install',)),
-    'libraries': ('operon_library_list', ('/v1/libraries',)),
-    'installLibrary': ('operon_library_install', ('/v1/libraries/install',)),
-    'deleteLibrary': ('operon_library_remove', ('/v1/libraries/',)),
-    'routeCollections': ('operon_route_collections', ('/v1/route-collections',)),
-    'deleteRouteCollection': ('operon_route_collection_remove', ('/v1/route-collections/',)),
-    'catalog': ('operon_catalog', ('/catalog',)),
-    'workspace': ('operon_workspace', ('/v1/workspace',)),
-    'saveWorkspace': ('operon_workspace_save', ('/v1/workspace',)),
-    'workflows': ('operon_workflows', ('/v1/workflows',)),
-    'workflow': ('operon_workflows', ('/v1/workflows',)),
-    'prepareWorkflow': ('operon_workflow_prepare', ('/v1/workflows/prepare',)),
-    'exportWorkflow': ('operon_workflow_export', ('/v1/workflows/export',)),
-    'importWorkflow': ('operon_workflow_import', ('/v1/workflows/import',)),
-    'saveWorkflow': ('operon_workflow_save', ('/v1/workflows',)),
-    'importRouteArchive': ('operon_routes_import_archive', ('/v1/routes/import-archive',)),
-    'importRouteCollection': ('operon_routes_import', ('/v1/routes/import-collection',)),
-    'routes': ('operon_routes', ('/v1/routes',)),
-    'libraryState': ('operon_library_state', ('/v1/library/state',)),
-    'manageLibrary': ('operon_library_manage', ('/v1/library/manage',)),
-    'registerRoutes': ('operon_routes_register', ('/v1/routes/register',)),
-    'validate': ('operon_validate', ('/validate',)),
-    'contracts': ('operon_contracts', ('/v1/contracts',)),
-    'export': ('operon_graph_export', ('/v1/graphs/export',)),
-    'import': ('operon_graph_import', ('/v1/graphs/import',)),
-    'run': ('operon_submit', ('/v1/jobs',)),
-    'history': ('operon_jobs', ('/v1/jobs',)),
-    'job': ('operon_job', ('/v1/jobs/',)),
-    'cancel': ('operon_cancel', ('/v1/jobs/', '/cancel')),
-    'preview': ('operon_artifacts', ('/v1/jobs/', '/preview')),
-    'step': ('operon_job_export', ('/v1/jobs/', '/exports/')),
+# Pin both names and counts independently of the adapters. A deletion or rename
+# shared by the HTTP and MCP catalog loaders must still fail the audit.
+COMMANDS = {
+    'analysis': 'assets build discover export group link list preview result review run save show',
+    'account': ('bootstrap compute-usage create delete disable enable grant-compute list password '
+                'recover reset revoke-compute set-compute-limits unlock'),
+    'auth': 'login logout profile',
+    'root': 'audit backup gc mode restore shared-mount status targets tls uninstall update',
+    'host': 'run serve service status',
+    'elevated': 'issue list revoke',
+    'remote': 'add check connect list login remove run show use',
+    'receipt': 'ls show wait',
+    'mailbox': 'ls put',
+    'operator': 'list readers show',
+    'module': 'describe help list pages',
+    'mcp-token': 'issue list revoke',
+    'version': 'version',
+    'asset': 'add list remove resolve status',
+    'capsule': 'build export import list remove verify',
+    'env': 'resolve status',
+    'graph': 'delete list save show',
+    'library-build': 'build',
+    'library-installer': 'deploy-assets fetch-assets fetch-status install list search uninstall verify-assets',
+    'run': 'cancel journal resume run status',
+    'slot-build': 'build',
+    'slot-installer': 'install list uninstall',
 }
+IDS = {f'{family}.{verb}' for family, verbs in COMMANDS.items() for verb in verbs.split()}
+COUNTS = {'owner': 108, 'admin': 86, 'agent': 62}
 
-# Methods that must not become MCP tools. Every entry needs its reason: the audit fails
-# when a reason is missing, so a new method cannot be waved through without an argument.
-ALLOWLIST: dict[str, str] = {
-    # reason: the generic /api/agent passthrough IS the MCP transport; exposing it as a
-    # tool would let an agent call arbitrary bridge routes and bypass the tool contracts.
-    'agent': 'Generic bridge passthrough; the MCP transport already is that channel.',
-    # reason: bootstrap hands the browser a studio token and remembers it in module state;
-    # MCP authenticates with the bridge token from /api/agent/connect and has no SPA session.
-    'bootstrap': 'SPA session bootstrap that stores X-Studio-Token; MCP connects via the bridge.',
-    'invalidRoutes': 'Desktop registry diagnostics; agents validate their own generated graphs.',
-    # reason: the helper only joins the configured base URL with a path and sends nothing.
-    'url': 'Pure base+path string helper; it performs no HTTP request.',
-    # reason: these three upload browser File objects (multipart, blob chunks, per-batch
-    # accounting). Agents create the same workspace files with operon_task plus
-    # operon_write_text / operon_write_binary, so no binary upload tool is needed.
-    'upload': 'Browser File upload choreography; agents use operon_write_binary instead.',
-    'uploadFiles': 'Browser batch upload choreography; agents use operon_write_binary instead.',
-    'uploadReference': 'Browser File upload choreography; agents use operon_write_binary instead.',
-    # reason: opens the plugin folder in the desktop file manager; there is no HTTP route
-    # behind it and an agent cannot observe a GUI side effect.
-    'openPluginFolder': 'Desktop file-manager affordance with no HTTP route behind it.',
-    # reason: polls a legacy async plugin handle; the bridge and /v1 plugin routes are
-    # synchronous and already return the terminal state, so there is nothing to poll.
-    'pluginOperation': 'Polls a legacy async UI handle; bridge and /v1 plugin calls are synchronous.',
+# The general bridge and the separately registered convenience endpoints.
+PARITY = {
+    'GET /api/catalog': IDS,
+    'POST /api/execute': IDS,
+    'POST /api/auth/login': {'auth.login'},
+    'POST /api/auth/logout': {'auth.logout'},
+    'POST /api/elevated': {'elevated.issue'},
+    'GET /api/status': {'root.status'},
+    'POST /api/tasks': {'library-installer.deploy-assets', 'capsule.build', 'run.run', 'remote.run'},
+    'GET /api/libraries': {'library-installer.list'},
+    'POST /api/libraries/uninstall': {'library-installer.uninstall'},
+    'GET /api/receipts': {'receipt.ls'},
+    'GET /api/receipts/{receipt_id}': {'receipt.show'},
 }
-
-API_KEY = re.compile(r'^  ([A-Za-z_][A-Za-z0-9_]*)\s*:')
-CALL = {'request', 'download'}
-
-
-def api_methods() -> list[str]:
-    """Return the method names declared in the exported ``api`` object literal."""
-    text = API_SOURCE.read_text(encoding='utf-8')
-    start = text.index('export const api = {')
-    names: list[str] = []
-    for line in text[start:].splitlines()[1:]:
-        if line.startswith('}'):
-            break
-        match = API_KEY.match(line)
-        if match:
-            names.append(match.group(1))
-    return names
-
-
-def local_assignments(function: ast.AST) -> dict[str, list[ast.AST]]:
-    """Collect simple local assignments so paths built through variables stay visible."""
-    found: dict[str, list[ast.AST]] = {}
-    for node in ast.walk(function):
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    found.setdefault(target.id, []).append(node.value)
-        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
-            found.setdefault(node.target.id, []).append(node.value)
-    return found
-
-
-def route_shape(node: ast.AST, assignments: dict[str, list[ast.AST]] | None = None,
-                seen: frozenset[str] = frozenset()) -> str:
-    """Join the string constants of a path expression, following local variables."""
-    assignments = assignments or {}
-    parts: list[tuple[int, int, str]] = []
-    for child in ast.walk(node):
-        if isinstance(child, ast.Name) and child.id in assignments and child.id not in seen:
-            for value in assignments[child.id]:
-                parts.append((getattr(value, 'lineno', 0), getattr(value, 'col_offset', 0),
-                              route_shape(value, assignments, seen | {child.id})))
-        elif isinstance(child, ast.Constant) and isinstance(child.value, str):
-            parts.append((getattr(child, 'lineno', 0), getattr(child, 'col_offset', 0),
-                          child.value))
-    return '|'.join(value for _, _, value in sorted(parts))
-
-
-def mcp_tools() -> dict[str, dict[str, object]]:
-    """Return every ``@server.tool()`` function with its parameters, docstring and routes."""
-    tree = ast.parse(SERVER_SOURCE.read_text(encoding='utf-8'))
-    tools: dict[str, dict[str, object]] = {}
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        declares = False
-        for decorator in node.decorator_list:
-            if (isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute)
-                    and decorator.func.attr == 'tool'):
-                declares = True
-        if not declares:
-            continue
-        assignments = local_assignments(node)
-        routes: list[str] = []
-        for child in ast.walk(node):
-            if not isinstance(child, ast.Call):
-                continue
-            if not isinstance(child.func, ast.Attribute) or child.func.attr not in CALL:
-                continue
-            if not isinstance(child.func.value, ast.Name) or child.func.value.id != 'client':
-                continue
-            if child.args:
-                routes.append(route_shape(child.args[0], assignments))
-        tools[node.name] = {
-            'params': [arg.arg for arg in node.args.args if arg.arg != 'self'],
-            'doc': (ast.get_docstring(node) or '').strip(),
-            'routes': routes,
-        }
-    return tools
-
-
-def test_api_method_count_is_pinned() -> None:
-    names = api_methods()
-    assert len(names) == EXPECTED_API_METHODS, (
-        f'api.ts declares {len(names)} methods, expected {EXPECTED_API_METHODS}. '
-        'Update PARITY/ALLOWLIST together with this pin.')
-    assert len(set(names)) == len(names), 'api.ts declares a duplicate method name'
-
-
-def test_every_api_method_is_classified() -> None:
-    names = set(api_methods())
-    classified = set(PARITY) | set(ALLOWLIST)
-    assert not names - classified, f'unmapped api methods: {sorted(names - classified)}'
-    assert not classified - names, f'stale entries, not in api.ts: {sorted(classified - names)}'
-
-
-def test_every_mapped_tool_exists() -> None:
-    tools = mcp_tools()
-    missing = sorted({tool for tool, _ in PARITY.values()} - set(tools))
-    assert not missing, f'MCP tools missing from operon/mcp_server.py: {missing}'
-
-
-def test_every_mapped_tool_calls_its_route() -> None:
-    tools = mcp_tools()
-    problems = []
-    for method, (tool, tokens) in sorted(PARITY.items()):
-        routes = '||'.join(tools[tool]['routes'])  # type: ignore[arg-type]
-        absent = [token for token in tokens if token not in routes]
-        if absent:
-            problems.append(f'{method} -> {tool} no longer calls {absent} (routes: {routes})')
-    assert not problems, '\n'.join(problems)
-
-
-def test_every_mapped_tool_is_documented() -> None:
-    tools = mcp_tools()
-    undocumented = sorted(tool for tool, _ in PARITY.values() if not tools[tool]['doc'])
-    assert not undocumented, f'MCP tools without a docstring: {undocumented}'
-
-
-# Tools that work on the profile collection rather than on one profile: listing and
-# creating do not address a server, so they take no profile_id.
-PROFILE_FREE_TOOLS = {
-    # reason: lists profiles (optionally with full status); no single profile is addressed.
-    'operon_remote_status',
-    # reason: saves the profile document given in the call; the profile is the payload.
-    'operon_remote_save',
+ALLOWLIST = {
+    'GET /health': 'Liveness probe used before a command session exists.',
+    'GET /ready': 'Startup and binding information for the local launcher.',
+    'GET /api/bootstrap': 'Anonymous browser bootstrap and installation state.',
+    'GET /api/tasks': 'Studio background task handles belong to the browser task queue.',
+    'GET /api/tasks/{task_id}': 'Browser task progress is distinct from a published run record.',
+    'GET /api/capsules/{capsule_id}': 'Studio detailed view of the visible native capsule document.',
+    'POST /api/packages/stage': 'Upload a package from a browser before its install command.',
+    'POST /api/plans': 'Upload a browser plan file to the Studio staging area.',
+    'GET /api/plans': 'List files in the Studio plan staging area.',
+    'GET /api/plans/{name}': 'Inspect a file previously uploaded through Studio.',
+    'DELETE /api/plans/{name}': 'Remove a browser upload from Studio staging.',
+    'GET /api/asset-plans': 'List asset plan documents for the Studio plan editor.',
+    'GET /api/asset-files': 'Populate the Studio asset file picker.',
+    'POST /api/asset-plans/save': 'Save the edited asset plan document in Studio.',
+    'POST /api/asset-plans/delete': 'Remove a document managed by the Studio asset plan editor.',
+    'GET /api/receipts/{receipt_id}/console': 'Stream the Studio console for one selected receipt.',
+    'GET /api/mcp-service': 'Gateway key selection belongs to the management interface.',
+    'POST /api/mcp-service': 'The active MCP client cannot switch its own gateway identity.',
+    'GET /api/downloads': 'Browser index of downloadable release files.',
+    'GET /downloads': 'HTML launcher download page.',
+    'GET /downloads/{name}': 'Binary release file delivered directly to a browser.',
 }
 
 
-def test_remote_tools_take_a_profile_id() -> None:
-    tools = mcp_tools()
-    problems = []
-    for method, (tool, tokens) in sorted(PARITY.items()):
-        if tool in PROFILE_FREE_TOOLS:
-            continue
-        if not any(token.startswith(('/v1/remotes/', '/v1/remotes')) for token in tokens):
-            continue
-        params = tools[tool]['params']
-        if 'profile_id' not in params:  # type: ignore[operator]
-            problems.append(f'{method} -> {tool} handles a remote route but takes {params}')
-    assert not problems, '\n'.join(problems)
+def _tool(command_id):
+    return command_id.replace('.', '__').replace('-', '_')
 
 
-def test_allowlisted_methods_bring_a_reason() -> None:
-    thin = sorted(method for method, reason in ALLOWLIST.items() if len(reason.strip()) < 20)
-    assert not thin, f'allowlist entries need a real reason: {thin}'
+@pytest.fixture(scope='module')
+def surfaces(tmp_path_factory):
+    root = tmp_path_factory.mktemp('parity')
+    accounts = Accounts(root / 'data', root / 'secrets')
+
+    async def tools(key):
+        async with create_connected_server_and_client_session(mcp_server.build_server(root, key)) as session:
+            return (await session.list_tools()).tools
+
+    results = {}
+    with TestClient(create_app(root)) as client:
+        for role in COUNTS:
+            password = role + '-Test-12345'
+            accounts.create(role, role, password=password)
+            login = client.post('/api/auth/login', json={'account': role, 'password': password})
+            token = login.raise_for_status().json()['token']
+            response = client.get('/api/catalog', headers={'Authorization': 'Bearer ' + token})
+            catalog = response.raise_for_status().json()['commands']
+            key = accounts.issue_mcp_key(role)['key']
+            listed = asyncio.run(tools(key))
+            assert len(listed) == len(catalog) == COUNTS[role]
+            results[role] = ({entry['id']: entry for entry in catalog}, {item.name: item for item in listed})
+    return results
+
+
+def test_api_method_count_is_pinned(surfaces):
+    assert len(IDS) == 108
+    for role, (http, mcp) in surfaces.items():
+        assert len(http) == len(mcp) == COUNTS[role]
+    assert set(surfaces['owner'][0]) == IDS
+
+
+def test_every_api_method_is_classified(tmp_path):
+    routes = [f'{method} {route.path}' for route in create_app(tmp_path).routes
+              if route.name != 'openapi' for method in getattr(route, 'methods', ())]
+    assert len(routes) == len(set(routes)) == 32
+    assert set(routes) == PARITY.keys() | ALLOWLIST.keys()
+    assert not PARITY.keys() & ALLOWLIST.keys()
+    for route, command_ids in PARITY.items():
+        assert command_ids and command_ids <= IDS, route
+
+
+def _check_arguments(row, schema):
+    props = schema['properties']
+    required = set(schema.get('required', []))
+    secrets = {
+        'account.password': {'old_password', 'new_password'},
+        'account.recover': {'new_password'},
+        'auth.login': {'password'},
+        'remote.login': {'password'},
+        'elevated.issue': {'password'},
+    }.get(row['id'], set())
+    assert {key for key, field in props.items() if field.get('writeOnly')} == secrets
+    for key in secrets:
+        assert props[key]['type'] == 'string'
+        assert (key in required) == (row['id'] != 'account.recover')
+    for arg in row['args']:
+        key = arg['name']
+        if key in {'old', 'new', 'password_stdin'}:
+            assert key not in props and secrets
+            continue
+        if key == 'file':
+            key = arg['flag'][2:].replace('-', '_')
+        field = props[key]
+        assert (key in required) == arg['required'], (row['id'], key)
+        if arg['repeatable']:
+            assert field['type'] == 'array'
+            field = field['items']
+        assert field['type'] == arg['type'] and field.get('enum') == arg['enum'], (row['id'], key)
+
+
+def test_every_mapped_tool_exists(surfaces):
+    owner = surfaces['owner'][0]
+    for role, (http, mcp) in surfaces.items():
+        expected = {name for name, row in owner.items() if role == 'owner' or role in row['roles']}
+        assert http.keys() == expected
+        assert mcp.keys() == {_tool(name) for name in expected}
+        for name, row in http.items():
+            assert row == owner[name] and row['to_ui']
+            assert row['requires_receipt'] == row['mutates'] == (row['kind'] == 'invoke')
+            assert row['ticket'] in ('none', 'command', 'plan')
+            schema = mcp[_tool(name)].inputSchema
+            assert schema['additionalProperties'] is False
+            _check_arguments(row, schema)
+            assert ('ticket' in schema['properties']) == (row['ticket'] != 'none')
+            if row['ticket'] != 'none':
+                required = row['ticket'] == 'plan' or name in {
+                    'account.grant-compute', 'account.revoke-compute', 'account.set-compute-limits'}
+                assert ('ticket' in schema.get('required', [])) == required, name
+
+
+def _value(arg):
+    if arg['enum']:
+        return arg['enum'][0]
+    if arg['repeatable']:
+        return ['item-one', 'item-two']
+    return {'integer': 4, 'number': 2.5, 'string': 'demo_' + arg['name'], 'boolean': True}[arg['type']]
+
+
+def test_every_mapped_tool_calls_its_route(surfaces, tmp_path):
+    """Parse all declared fields without running destructive commands or opening listeners."""
+    http, mcp = surfaces['owner']
+    parser = root_cli._build_parser()
+    catalog = command_catalog.load_catalog()
+    plan = tmp_path / 'example.json'
+    plan.write_text('{}', encoding='utf-8')
+    for name, row in http.items():
+        spec = catalog.by_id(name)
+        family, verb = name.split('.')
+        assert mcp_server._cli_target(spec) == (family, verb)
+        assert (row['family'], row['verb']) == (family, '' if name == 'version.version' else verb)
+        args = {item['name']: _value(item) for item in row['args']}
+        if spec.file_flag:
+            args['file'] = str(plan)
+        tool_args = dict(args)
+        if spec.file_flag:
+            tool_args[spec.file_flag[2:].replace('-', '_')] = tool_args.pop('file')
+        for prompt in ('old', 'new', 'password_stdin'):
+            tool_args.pop(prompt, None)
+        schema = mcp[_tool(name)].inputSchema
+        public = {k for k, v in schema['properties'].items() if k != 'ticket' and not v.get('writeOnly')}
+        if 'json' in public:
+            # HTTP always requests JSON. MCP also accepts the CLI's global switch.
+            assert schema['properties']['json']['type'] == 'boolean'
+            tool_args['json'] = True
+        assert tool_args.keys() == public, name
+        tails = [commands.argv_for(spec, args), mcp_server._build_arguments(spec, tool_args)]
+        if family not in root_cli.FAMILY_MODULES:
+            words = [family] if name == 'version.version' else [family, verb]
+            for arg in row['args']:
+                for other in (arg['enum'] or [])[1:]:
+                    # The argument parser must accept every advertised choice.
+                    parser.parse_args(words + commands.argv_for(spec, {**args, arg['name']: other}))
+        for tail in tails:
+            _, _, _, _, tail = root_cli._split_globals(tail)
+            if family == 'run':
+                assert verb in root_cli._RUN_V0_VERBS
+                assert root_cli._parse_run_flags(tail) == {arg.flag: args[arg.name] for arg in spec.args}
+            elif family in root_cli.FAMILY_MODULES:
+                assert root_cli._family_module(family, verb) == family
+                _, manifest = module_cli.resolve_module(tmp_path, family)
+                cmd = module_cli.resolve_command(manifest, verb)
+                assert module_cli.build_payload(cmd, tail) == {k: v for k, v in args.items() if k != 'file'}
+            else:
+                parsed = parser.parse_args(words + tail)
+                actual = getattr(parsed, family.replace('-', '_') + '_command', None)
+                assert (parsed.command, actual) == (family, row['verb'] or None)
+                if name != 'host.serve':  # CLI startup is handled before RootApp.run.
+                    handler = root_cli._HANDLERS[(family, actual)]
+                    assert callable(getattr(root_cli.RootApp, handler)), name
+
+
+def test_every_mapped_tool_is_documented(surfaces):
+    for http, mcp in surfaces.values():
+        for name, row in http.items():
+            tool = mcp[_tool(name)]
+            assert row['summary'].strip()
+            assert tool.description == f"{row['summary']} (command {name})"
+            for key, value in tool.inputSchema['properties'].items():
+                assert value.get('description', '').strip(), (name, key)
+
+
+def test_remote_tools_take_a_profile_id(surfaces):
+    http, mcp = surfaces['owner']
+    for name in {key for key in http if key.startswith('remote.')} | {'analysis.review'}:
+        schema = mcp[_tool(name)].inputSchema
+        if name == 'remote.list':
+            assert not schema.get('required') and 'name' not in schema['properties']
+            continue
+        fields = {'target', 'expected_root_id', 'expected_account'} if name == 'analysis.review' else {'name'}
+        assert fields <= set(schema['required']), name
+        assert fields <= {arg['name'] for arg in http[name]['args'] if arg['required']}
+        assert all(schema['properties'][field]['type'] == 'string' for field in fields)
+
+
+def test_allowlisted_methods_bring_a_reason():
+    assert all(len(reason.strip()) >= 20 for reason in ALLOWLIST.values())
+    assert len(set(ALLOWLIST.values())) == len(ALLOWLIST)
+
+
+def test_invalid_catalog_arguments_rejected_before_invocation(tmp_path):
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    accounts.create('owner', 'owner')
+    key = accounts.issue_mcp_key('owner')['key']
+    token = accounts.issue_local_session('owner', source='local', channel='cli')['token']
+    bad = {'account.create': {'name': 'invalid', 'role': 'owner'},
+           'receipt.show': {'id': 'example', 'remote': 'lab'},
+           'root.audit': {'bundle': True}}
+
+    async def exercise():
+        async with create_connected_server_and_client_session(mcp_server.build_server(tmp_path, key)) as session:
+            for name, args in bad.items():
+                assert (await session.call_tool(_tool(name), args)).isError
+            result = await session.call_tool('root__audit', {'limit': 2, 'verify': True})
+            assert not result.isError
+            body = json.loads(result.content[0].text)
+            assert len(body['entries']) == 2 and body['verified'] == {'ok': True, 'entries': body['total']}
+            assert 'bundle' not in body
+            refused = await session.call_tool('host__serve', {})
+            assert refused.isError and 'invalid_arguments' in refused.content[0].text
+
+    asyncio.run(exercise())
+    with TestClient(create_app(tmp_path)) as client:
+        for name, args in bad.items():
+            reply = client.post('/api/execute', headers={'Authorization': 'Bearer ' + token},
+                                json={'command': name, 'args': args})
+            assert reply.status_code == 400 and reply.json()['error']['code'] == 'invalid_argument'
+    assert accounts.list_elevated() == []
+    assert [row['username'] for row in accounts.list()] == ['owner']
+    assert not (tmp_path / 'data' / 'receipts').exists()

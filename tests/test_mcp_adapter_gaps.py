@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from operon.application import Application
 from operon import environment_install
 from operon.headless import create_headless_app
+from operon.user_config import UserConfig
 from src.web.service import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,11 +45,18 @@ def test_local_prepare_accepts_dependencies_and_repair_route(tmp_path, monkeypat
                         code_root=ROOT)
     app = create_headless_app(settings)
     with TestClient(app, base_url='http://127.0.0.1') as client:
-        reply = client.post('/api/agent/connect',
-                            headers={'X-Operon-Bridge': app.state.bridge.secret},
-                            json={'name': 'environment-gap-test',
-                                  'scopes': ['context', 'plugins']})
+        def connect():
+            return client.post('/api/agent/connect',
+                               headers={'X-Operon-Bridge': app.state.bridge.secret},
+                               json={'name': 'environment-gap-test', 'scopes': ['context', 'plugins']})
+
+        denied = connect()
+        assert denied.status_code == 403 and denied.json()['code'] == 'auth_scope_forbidden'
+        assert denied.json()['details'] == {'forbidden': ['plugins'], 'allowed': ['context', 'edit']}
+        UserConfig(tmp_path / '.studio').update(lambda cfg: cfg.update(agent_scopes=['plugins']))
+        reply = connect()
         assert reply.status_code == 200, reply.text
+        assert reply.json()['scopes'] == ['context', 'plugins']
         headers = {'Authorization': 'Bearer ' + reply.json()['token']}
         prepared = client.post('/api/v1/environments/prepare', headers=headers,
                                json={'names': ['__not_declared__'], 'dependencies': True})

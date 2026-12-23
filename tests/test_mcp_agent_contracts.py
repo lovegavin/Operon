@@ -7,18 +7,22 @@ and an ambiguous canvas name.
 """
 import asyncio
 import json
+import shlex
+import sys
 from types import SimpleNamespace
 
 import pytest
+from mcp.shared.memory import create_connected_server_and_client_session
+
+from operon.accounts import Accounts
+from operon.mcp_server import build_server
 
 
-def tool_json(server, name, arguments):
-    result = asyncio.run(server.call_tool(name, arguments))
-    # Newer MCP versions return (content, structured); older ones only content.
-    if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], dict) and 'result' in result[1]:
-        return result[1]['result']
-    blocks = result[0] if isinstance(result, tuple) else result
-    return json.loads(''.join(getattr(block, 'text', '') for block in blocks))
+async def tool_json(session, tool_name, **args):
+    reply = await session.call_tool(tool_name, args)
+    assert not reply.isError, reply.content
+    part, = reply.content
+    return json.loads(part.text)
 
 
 def descriptor(key, kind='operator', category='Statistics', title=None, summary=''):
@@ -34,45 +38,90 @@ def docs_with(tmp_path, monkeypatch, items):
     return OperatorDocs(SimpleNamespace(directory=tmp_path, state=lambda: {'generation': 'g'}))
 
 
-def test_sessions_always_return_an_items_envelope():
-    pytest.importorskip('mcp.server.fastmcp')
-    from operon.mcp_server import create_server
-    rows = [{'id': 'one'}, {'id': 'two'}]
-    server = create_server(SimpleNamespace(sessions=lambda: rows))
-    assert tool_json(server, 'operon_sessions', {}) == {'items': rows, 'total': 2}
+def test_remote_sessions_always_return_a_profiles_envelope(tmp_path):
+    """The current remote session collection has one profiles array, even when empty."""
+    from operon.root_remote import RemoteAdapter
 
-    # A client that already wraps the transport must not be wrapped twice.
-    wrapped = create_server(SimpleNamespace(sessions=lambda: {'items': rows, 'total': 2}))
-    assert tool_json(wrapped, 'operon_sessions', {}) == {'items': rows, 'total': 2}
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    accounts.create('owner', 'owner')
+    accounts.create('alice', 'agent')
+    accounts.create('bob', 'agent')
+    peer = tmp_path / 'peer workspace'
+    remote = Accounts(peer / 'data', peer / 'secrets')
+    password = 'Worker-Test-12345'
+    remote.create('supervisor', 'owner')
+    remote.create('worker', 'agent', password=password)
+    command = shlex.join([sys.executable, '-B', '-m', 'operon.root_cli', '--root', str(peer), '__remote-exec'])
 
-    empty = create_server(SimpleNamespace(sessions=lambda: []))
-    assert tool_json(empty, 'operon_sessions', {}) == {'items': [], 'total': 0}
+    async def journey():
+        controller = RemoteAdapter(tmp_path, tmp_path / 'data', actor='owner')
+        key = accounts.issue_mcp_key('alice', scope='remote.list,remote.login,remote.show')['key']
+        async with create_connected_server_and_client_session(build_server(tmp_path, key)) as session:
+            assert await tool_json(session, 'remote__list') == {'profiles': []}
+            for name in ('east', 'west'):
+                controller.add(name, 'loopback', exec=command)
+                saved = await tool_json(session, 'remote__login', name=name, username='worker', password=password)
+                assert saved['account'] == 'worker' and saved['expires_at']
+            listed = await tool_json(session, 'remote__list')
+            assert set(listed) == {'profiles'} and len(listed['profiles']) == 2
+            assert {p['name'] for p in listed['profiles']} == {'east', 'west'}
+            for row in listed['profiles']:
+                assert row == await tool_json(session, 'remote__show', name=row['name'])
+                assert row['logged_in'] is True and row['account'] == 'worker'
+                assert row['accounts'] == {'worker': {'account': 'worker', 'expires_at': row['session_expires_at']}}
+                assert row['next_action'] == 'remote.check'
+            assert all(s not in json.dumps(listed) for s in (password, 'session_token', 'rses1_', 'actor_sessions', key))
+        async with create_connected_server_and_client_session(build_server(tmp_path, key)) as session:
+            assert await tool_json(session, 'remote__list') == listed
+        other = accounts.issue_mcp_key('bob', scope='remote.list')['key']
+        async with create_connected_server_and_client_session(build_server(tmp_path, other)) as session:
+            profiles = await tool_json(session, 'remote__list')
+            assert len(profiles['profiles']) == 2
+            for row in profiles['profiles']:
+                assert not row['logged_in'] and row['accounts'] == {} and row['next_action'] == 'remote.login'
+
+    asyncio.run(journey())
 
 
-def test_workflows_default_to_labels_and_keep_the_full_view_reachable():
-    pytest.importorskip('mcp.server.fastmcp')
-    from operon.mcp_server import create_server
-    calls = []
+def test_graph_revisions_list_labels_and_allow_exact_readback(tmp_path):
+    """Listing is brief. A graph's full definition is fetched by its exact revision."""
+    accounts = Accounts(tmp_path / 'data', tmp_path / 'secrets')
+    accounts.create('owner', 'owner')
+    accounts.create('alice', 'agent')
+    key = accounts.issue_mcp_key('alice', scope='analysis.discover,analysis.save,analysis.list,analysis.show')['key']
 
-    def request(*args, **kwargs):
-        calls.append((args, kwargs))
-        return []
+    async def journey():
+        async with create_connected_server_and_client_session(build_server(tmp_path, key)) as session:
+            assert await tool_json(session, 'analysis__list') == {'graphs': [], 'capsules': []}
+            graph = (await tool_json(session, 'analysis__discover'))['example']['graph']
+            graph['name'] = '收入 1 / 蓝组'
+            first = await tool_json(session, 'analysis__save', graph=json.dumps(graph))
+            graph['nodes'][0]['params']['value'] = 'second_amount'
+            second = await tool_json(session, 'analysis__save', graph=json.dumps(graph),
+                                     base_revision=first['revision'])
+            assert first['revision'] != second['revision']
+            listing = await tool_json(session, 'analysis__list')
+            assert set(listing) == {'graphs', 'capsules'} and listing['capsules'] == []
+            assert sorted(listing['graphs'], key=lambda item: item['current']) == [
+                {'graph_id': graph['graph_id'], 'name': graph['name'], 'revision': item['revision'], 'current': current}
+                for item, current in ((first, False), (second, True))]
+            assert 'second_amount' not in json.dumps(listing)
+            assert len(json.dumps(listing)) < len(json.dumps([first, second])) // 2
+            for item in (first, second):
+                assert await tool_json(session, 'analysis__show', revision=item['revision']) == item
+            for invalid in ({'view': 'full'}, {'view': 'nonsense'}, {'workflow_id': 'ambiguous'}):
+                reply = await session.call_tool('analysis__list', invalid)
+                assert reply.isError and 'second_amount' not in reply.content[0].text
+            assert await tool_json(session, 'analysis__list') == listing
+        scoped = accounts.issue_mcp_key('alice', scope='analysis.list')['key']
+        async with create_connected_server_and_client_session(build_server(tmp_path, scoped)) as session:
+            tool, = (await session.list_tools()).tools
+            assert tool.name == 'analysis__list' and not tool.inputSchema['properties']
+            assert await tool_json(session, 'analysis__list') == listing
+            denied = await session.call_tool('analysis__show', {'revision': second['revision']})
+            assert denied.isError and 'second_amount' not in denied.content[0].text
 
-    server = create_server(SimpleNamespace(request=request))
-    assert tool_json(server, 'operon_workflows', {}) == {'items': [], 'total': 0}
-    assert calls[-1] == (('/v1/workflows?view=brief',), {})
-
-    asyncio.run(server.call_tool('operon_workflows', {'view': 'full'}))
-    assert calls[-1] == (('/v1/workflows?view=full',), {})
-
-    before = len(calls)
-    with pytest.raises(Exception) as error:
-        asyncio.run(server.call_tool('operon_workflows', {'view': 'nonsense'}))
-    assert 'invalid_view' in str(error.value)
-    assert len(calls) == before
-
-    asyncio.run(server.call_tool('operon_workflows', {'workflow_id': 'w 1'}))
-    assert calls[-1] == (('/v1/workflows/w%201',), {})
+    asyncio.run(journey())
 
 
 def test_brief_workflow_projection_drops_stored_contracts():
