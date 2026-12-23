@@ -1,14 +1,7 @@
-"""Guard the optional MCP SDK version that the agent transport runs on.
+"""Check the MCP SDK used by the Studio gateway and stdio server.
 
-The MCP server is built on :class:`mcp.server.fastmcp.FastMCP`.  The SDK is an
-optional dependency of Operon (``mcp>=1.20,<2``) and different host installs
-can carry different 1.x builds.  Route/ABI guarantees in the capsule protocol
-say nothing about third-party SDK API drift, so the transport checks the SDK at
-startup and reports a structured ``mcp_sdk_incompatible`` error instead of
-failing later with an opaque missing-content-type error.
-
-Operators never import this module or the MCP SDK; operator dependencies are
-declared per environment lock and installed into the operator environment.
+The gateway depends on the low-level server API even before a key is selected.
+Report a structured ``mcp_sdk_incompatible`` error for incomplete installations.
 """
 
 from __future__ import annotations

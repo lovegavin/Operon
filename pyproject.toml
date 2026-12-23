@@ -9,11 +9,12 @@ description = "Operon: typed bioinformatics workflows, desktop canvas and agent 
 readme = "README.md"
 license = {file = "LICENSE"}
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26", "PyYAML>=6.0", "psutil>=5.9", "pydantic>=2.7", "jsonschema>=4.23,<5", "cryptography>=42", "packaging>=24", "fastapi>=0.115", "uvicorn>=0.30", "httpx>=0.27", "paramiko>=3.5,<5"]
+dependencies = ["numpy>=1.26", "PyYAML>=6.0", "psutil>=5.9", "pydantic>=2.7", "jsonschema>=4.23,<5", "cryptography>=42", "packaging>=24", "fastapi>=0.115", "uvicorn>=0.30", "httpx>=0.27", "paramiko>=3.5,<5", "mcp>=1.20,<2"]
 
 [project.optional-dependencies]
 analysis = ["pandas>=2.0", "scipy>=1.11", "statsmodels>=0.14", "matplotlib>=3.8"]
-agent = ["mcp>=1.20,<2"]
+# The combined Studio gateway imports the MCP SDK even before a key is selected.
+agent = []
 cluster = ["psycopg[binary]==3.3.9", "psycopg-pool==3.3.3"]
 dev = ["pytest>=8", "build>=1.2", "setuptools>=69"]
 
@@ -24,7 +25,8 @@ operon = "operon.entry:main"
 include = ["operon*", "src*"]
 
 [tool.setuptools.package-data]
-"operon" = ["bundled_history.json", "guides/*.md", "viewers.json", "contracts/schemas/*.json", "module_manifests/*/*/module.json"]
+"operon" = ["builtin.json", "bundled_history.json", "capabilities/index.json", "guides/*.md", "viewers.json", "contracts/schemas/*.json", "module_manifests/*/*/module.json", "module_manifests/*/*/ui.json"]
+"src.web.v0" = ["studio/index.html", "studio/app.js", "studio/style.css"]
 "operon_sdk" = ["schemas/*.json"]
 "operon.cluster" = ["migrations/*.sql"]
 

@@ -26,7 +26,8 @@ class TableOperatorTests(unittest.TestCase):
             'chart.bar': ({'groups': 'json'}, {'svg': 'text'}, {}),
             'report.summary': ({'groups': 'json'}, {'report': 'text'}, {}),
         }
-        self.assertEqual({p.name for p in LIBRARY.iterdir()}, set(specs))
+        self.assertEqual({p.name for p in LIBRARY.iterdir()}, set(specs) | {'pyproject.toml'})
+        self.assertTrue((LIBRARY / 'pyproject.toml').is_file())
         for name, (inputs, outputs, parameters) in specs.items():
             directory = LIBRARY / name
             self.assertEqual({p.name for p in directory.iterdir()}, {'operator.json', 'operator.py'})
