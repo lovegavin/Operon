@@ -12,6 +12,7 @@ earlier mailbox kernel stay readable.
 from __future__ import annotations
 
 import copy
+import errno
 import hashlib
 import json
 import os
@@ -170,6 +171,7 @@ class ReceiptStore:
         self.data_root = Path(data_root)
         self.root = self.data_root / "receipts"
         self.index_path = self.root / "index.json"
+        self.lock_path = self.root / "index.lock"
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     @contextmanager
@@ -183,19 +185,40 @@ class ReceiptStore:
             _capture.reset(marker)
 
     @contextmanager
-    def _append_lock(self):
-        # Separate CLI processes and gateway calls open independent ReceiptStores.
-        self._ensure_dir(self.root)
-        with (self.root / "index.lock").open("a+b") as lock:
+    def index_lock(self, *, readonly=False):
+        """Coordinate index replacement across processes and Windows file readers."""
+        if readonly:
+            if os.name != "nt":
+                yield
+                return
+            try:
+                handle = self.lock_path.open("rb")
+            except FileNotFoundError:
+                # Reading an empty or older store must not create a directory or lock.
+                yield
+                return
+        else:
+            self._ensure_dir(self.root)
+            handle = self.lock_path.open("a+b")
+        with handle:
             if os.name == "nt":
                 import msvcrt
 
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+                # LK_LOCK sleeps a second per collision and gives up after ten attempts.
+                handle.seek(0)
+                deadline = time.monotonic() + 10
+                while True:
+                    try:
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError as error:
+                        if error.errno not in (errno.EACCES, errno.EAGAIN) or time.monotonic() >= deadline:
+                            raise ReceiptError("receipt_io_error", "cannot lock receipt index") from error
+                        time.sleep(0.005)
             else:
                 import fcntl
 
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                fcntl.flock(handle, fcntl.LOCK_EX)
             yield
 
     # -- writing ------------------------------------------------------
@@ -285,8 +308,8 @@ class ReceiptStore:
                 )
             document.update(copy.deepcopy(extra))
 
-        with self._append_lock():
-            entries = self._read_index()
+        with self.index_lock():
+            entries = self._load_index()
             if seq is None:
                 seq = self._next_seq(entries)
             document["seq"] = seq
@@ -361,6 +384,10 @@ class ReceiptStore:
     # -- reading ------------------------------------------------------
 
     def _read_index(self):
+        with self.index_lock(readonly=True):
+            return self._load_index()
+
+    def _load_index(self):
         if not self.index_path.is_file():
             return []
         try:

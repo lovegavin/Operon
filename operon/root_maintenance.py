@@ -15,8 +15,11 @@ import shutil
 import sys
 import tempfile
 import time
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from .receipts import ReceiptStore
 
 SCHEMA_SHARED = "shared-mounts/1"
 SCHEMA_BACKUP = "backup/1"
@@ -113,6 +116,24 @@ def _retention_days(value):
     return days
 
 
+def _prune_receipt_index(store):
+    """Remove only rows whose receipts are gone, while the root's index lock is held."""
+    entries = _read_json(store.index_path, [])
+    if not isinstance(entries, list) or not entries:
+        return
+    surviving = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        command = str(item.get("command") or "")
+        family = command.partition(".")[0] or str(item.get("kind") or "")
+        identifier = str(item.get("receipt_id") or item.get("id") or "")
+        if family and identifier and (store.root / family / (identifier + ".json")).is_file():
+            surviving.append(item)
+    if len(surviving) != len(entries):
+        _write_json(store.index_path, surviving)
+
+
 def gc(data, retention_days=None):
     """Remove files older than the retention window and prune receipt rows."""
     data = Path(data)
@@ -121,50 +142,38 @@ def gc(data, retention_days=None):
     removed_files = 0
     removed_bytes = 0
     pruned_receipts = 0
-    roots = [data / "runs", data / "console", data / "receipts"]
+    store = ReceiptStore(data)
+    roots = [data / "runs", data / "console", store.root]
     for root in roots:
         if not root.is_dir():
             continue
-        for path in sorted(root.rglob("*")):
-            if not path.is_file():
-                continue
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            if stat.st_mtime >= cutoff:
-                continue
-            try:
-                size = stat.st_size
-                path.unlink()
-            except OSError:
-                continue
-            removed_files += 1
-            removed_bytes += size
-            if root.name == "receipts" and path.parent.name != "receipts":
-                pruned_receipts += 1
-    index_path = data / "receipts" / "index.json"
-    entries = _read_json(index_path, [])
-    if isinstance(entries, list) and entries:
-        surviving = []
-        for item in entries:
-            if not isinstance(item, dict):
-                continue
-            kind = str(item.get("kind") or "")
-            identifier = str(item.get("id") or "")
-            candidate = data / "receipts" / kind / (identifier + ".json")
-            if kind and identifier and candidate.is_file():
-                surviving.append(item)
-        _write_json(index_path, surviving)
-    for root in roots:
-        if not root.is_dir():
-            continue
-        for directory in sorted(root.rglob("*"), reverse=True):
-            if directory.is_dir():
+        with store.index_lock() if root == store.root else nullcontext():
+            for path in sorted(root.rglob("*")):
+                if path in (store.index_path, store.lock_path) or not path.is_file():
+                    continue
                 try:
-                    directory.rmdir()
+                    stat = path.stat()
                 except OSError:
-                    pass
+                    continue
+                if stat.st_mtime >= cutoff:
+                    continue
+                try:
+                    size = stat.st_size
+                    path.unlink()
+                except OSError:
+                    continue
+                removed_files += 1
+                removed_bytes += size
+                if root == store.root and path.parent != store.root:
+                    pruned_receipts += 1
+            if root == store.root:
+                _prune_receipt_index(store)
+            for directory in sorted(root.rglob("*"), reverse=True):
+                if directory.is_dir():
+                    try:
+                        directory.rmdir()
+                    except OSError:
+                        pass
     return {
         "retention_days": days,
         "removed_files": removed_files,

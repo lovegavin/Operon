@@ -25,7 +25,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .receipts import ReceiptStore, iso_utc as _receipt_iso_utc
+from .receipts import ReceiptError, ReceiptStore, iso_utc as _receipt_iso_utc
 
 ENVELOPE_VERSION = "envelope/1"
 RECEIPT_VERSION = "receipt/1"
@@ -559,27 +559,10 @@ class Mailbox:
 
     # -- receipts
     def _read_index(self):
-        path = self.receipt_root / "index.json"
-        if not path.is_file():
-            return []
         try:
-            with open(path, "r", encoding="utf-8") as handle:
-                document = json.load(handle)
-        except (OSError, ValueError):
+            return self.receipts_store._read_index()
+        except (OSError, ReceiptError):
             return []
-        return document if isinstance(document, list) else []
-
-    def _append_index(self, receipt):
-        with self._lock:
-            entries = self._read_index()
-            present = any(
-                isinstance(item, dict) and item.get("id") == receipt["id"]
-                for item in entries
-            )
-            if not present:
-                entries.append(receipt)
-            self._ensure_dir(self.receipt_root)
-            self._write_json(self.receipt_root / "index.json", entries)
 
     def _receipt_dirs(self):
         if not self.receipt_root.is_dir():
