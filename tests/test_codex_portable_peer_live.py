@@ -1057,11 +1057,14 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
         {"group": "北", "count": 2, "sum": 4, "mean": 2},
         {"group": "南,区", "count": 1, "sum": 9, "mean": 9}]
     from test_analysis_queue import snapshot
-    from test_cli_output_files import verify_saved
+    from test_cli_output_files import resume_delivery
 
     folder = tmp_path / "远程 交付" / "北与南"
-    summary = workspace("export", *flags, "--output-dir", str(folder))
-    hashes = verify_saved(summary, folder, bundle)
+    args = ("workspace", "export", "--target", "lab", "--expected-root-id", profile["root_id"],
+            "--expected-account", "worker", *flags, "--output-dir", str(folder))
+    summary, recovered = resume_delivery(initiator, tmp_path / "paused", folder, "chart.svg", args, bundle)
+    hashes = recovered["files"]
+    record_property("ssh_cli_resume", json.dumps(recovered))
     stamps = snapshot(folder)
     assert workspace("export", *flags, "--output-dir", str(folder)) == summary
     assert snapshot(folder) == stamps

@@ -188,15 +188,16 @@ def _read(workspace, path):
             verify()
 
 
-def _stage(folder, parent):
+def _stage(folder, parent, name=None):
     # Linux can publish an anonymous file by descriptor, without a second link.
-    if hasattr(os, 'O_TMPFILE') and os.path.isdir('/proc/self/fd'):
+    if name is None and hasattr(os, 'O_TMPFILE') and os.path.isdir('/proc/self/fd'):
         try:
             return os.open('.', os.O_TMPFILE | os.O_WRONLY, 0o600, dir_fd=parent), None
         except OSError as error:
             if error.errno not in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL):
                 raise
-    name = '.' + uuid.uuid4().hex + '.tmp'
+    if name is None:
+        name = '.' + uuid.uuid4().hex + '.tmp'
     if os.name == 'nt':
         import _winapi
         import msvcrt
@@ -211,45 +212,53 @@ def _stage(folder, parent):
     return os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=parent), name
 
 
-@contextmanager
-def _prepare_file(folder, parent, verify, name, data):
+def _write_staged(stream, temp, data):
+    if stream.write(data) != len(data):
+        raise OSError
+    stream.flush()
+    os.fsync(stream.fileno())
+    staged = os.fstat(stream.fileno())
+    if (not _plain(staged) or not stat.S_ISREG(staged.st_mode) or staged.st_size != len(data)
+            or staged.st_nlink != int(temp is not None)):
+        raise AnalysisError('input_changed', 'Staged file changed')
+    return staged
+
+
+def _move_staged(folder, parent, verify, temp, staged, name):
+    verify()
+    current = _lstat(folder / temp, parent)
+    if not _regular(current) or not os.path.samestat(staged, current):
+        raise AnalysisError('input_changed', 'Staged file changed')
+    if os.name == 'nt':
+        os.rename(io_path(folder / temp), io_path(folder / name))  # Refuses an existing destination.
+    else:
+        os.link(temp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+        os.unlink(temp, dir_fd=parent)
+    _check_published(folder, parent, staged, name)
+
+
+def _check_published(folder, parent, staged, name):
+    if os.name != 'nt':
+        os.fsync(parent)
+    final = _lstat(folder / name, parent)
+    if not _regular(final) or not os.path.samestat(staged, final):
+        raise AnalysisError('input_changed', 'Published file changed')
+
+
+def _publish_csv(folder, parent, verify, name, data):
     descriptor, temp = _stage(folder, parent)
     original = None
     try:
         with os.fdopen(descriptor, 'wb') as stream:
             original = os.fstat(descriptor)
-            if stream.write(data) != len(data):
-                raise OSError
-            stream.flush()
-            os.fsync(descriptor)
-            staged = os.fstat(descriptor)
-            if (not _plain(staged) or not stat.S_ISREG(staged.st_mode) or staged.st_size != len(data)
-                    or staged.st_nlink != int(temp is not None)):
-                raise AnalysisError('input_changed', 'Staged file changed')
-
-            def publish():
-                nonlocal temp
+            staged = _write_staged(stream, temp, data)
+            if temp is None:
                 verify()
-                if temp is None:
-                    os.link('/proc/self/fd/' + str(descriptor), name, dst_dir_fd=parent, follow_symlinks=True)
-                else:
-                    stream.close()
-                    current = _lstat(folder / temp, parent)
-                    if not _regular(current) or not os.path.samestat(staged, current):
-                        raise AnalysisError('input_changed', 'Staged file changed')
-                    if os.name == 'nt':
-                        os.rename(temp, io_path(folder / name))  # Refuses an existing destination.
-                    else:
-                        os.link(temp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
-                        os.unlink(temp, dir_fd=parent)
-                    temp = None
-                if os.name != 'nt':
-                    os.fsync(parent)
-                final = _lstat(folder / name, parent)
-                if not _regular(final) or not os.path.samestat(staged, final):
-                    raise AnalysisError('input_changed', 'Published file changed')
-
-            yield staged, publish
+                os.link('/proc/self/fd/' + str(descriptor), name, dst_dir_fd=parent, follow_symlinks=True)
+                _check_published(folder, parent, staged, name)
+                return
+        _move_staged(folder, parent, verify, temp, staged, name)
+        temp = None
     finally:
         if temp is not None and original is not None:
             try:
@@ -280,8 +289,7 @@ def import_csv(workspace: Workspace, path: str, csv: str) -> dict:
             _lstat(folder / parts[-1], parent)
         except FileNotFoundError:
             try:
-                with _prepare_file(folder, parent, verify, parts[-1], data) as (_, publish):
-                    publish()
+                _publish_csv(folder, parent, verify, parts[-1], data)
             except FileExistsError:
                 pass  # Another importer published first. Compare against its complete file.
         try:

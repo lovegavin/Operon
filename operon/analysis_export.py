@@ -2,11 +2,13 @@
 
 import hashlib
 import os
-from contextlib import ExitStack
+import re
+import stat
+from contextlib import contextmanager
 from pathlib import Path
 
-from .analysis import AnalysisError
-from .analysis_files import _lstat, _open, _pinned_directory, _prepare_file, _regular
+from .analysis import AnalysisError, _digest
+from .analysis_files import _lstat, _move_staged, _open, _pinned_directory, _regular, _stage, _write_staged
 from .bytecode import io_path
 
 
@@ -36,56 +38,150 @@ def _conflict():
     return AnalysisError('output_conflict', 'Existing files differ or are incomplete. Choose another directory.')
 
 
-def _matches(path, parent, data):
+def _matches(path, parent, data, *, pending=None):
     try:
         before = _lstat(path, parent)
     except FileNotFoundError:
+        return None
+
+    def valid(info):
+        if _regular(info):
+            return True
+        # POSIX publication may have stopped between link and unlink. Only the exact
+        # two names for this export can share an inode. Other hard links are conflicts.
+        if os.name == 'posix' and pending and stat.S_ISREG(info.st_mode) and info.st_nlink == 2:
+            try:
+                return os.path.samestat(info, _lstat(path.parent / pending, parent))
+            except FileNotFoundError:
+                pass
         return False
-    if not _regular(before) or before.st_size != len(data):
+
+    if not valid(before) or before.st_size != len(data):
         raise _conflict()
     with os.fdopen(_open(path, parent, folder=False), 'rb') as stream:
         opened = os.fstat(stream.fileno())
-        if (not _regular(opened) or not os.path.samestat(before, opened)
+        if (not valid(opened) or not os.path.samestat(before, opened)
                 or stream.read(len(data) + 1) != data):
             raise _conflict()
-        after = _lstat(path, parent)
-        if not _regular(after) or not os.path.samestat(opened, after):
+        # Compare timestamps through the same handle. Windows path and handle
+        # queries can give different ctime values after a rename.
+        after = os.fstat(stream.fileno())
+        if (not valid(after) or not os.path.samestat(after, _lstat(path, parent)) or after.st_size != len(data)
+                or opened.st_mtime_ns != after.st_mtime_ns or opened.st_ctime_ns != after.st_ctime_ns):
             raise _conflict()
-    return True
+    return opened
 
 
-def _save(folder, parent, verify, files):
-    # Competing exports use the same first name and create each file exclusively.
-    existing = [_matches(folder / name, parent, data) for name, data in files.items()]
-    if all(existing):
-        return
-    if any(existing):
+@contextmanager
+def _delivery_lock(parent, location):
+    busy = AnalysisError('output_conflict', 'Another export is saving here. Retry after it finishes.')
+    if os.name == 'nt':
+        from .windows_mutex import try_mutex
+
+        with try_mutex('Global\\OperonExport-' + _digest(location)) as acquired:
+            if not acquired:
+                raise busy
+            yield
+    else:
+        import fcntl
+
+        try:
+            fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise busy from None
+        try:
+            yield
+        finally:
+            fcntl.flock(parent, fcntl.LOCK_UN)
+
+
+def _inspect(folder, parent, files, pending):
+    # Never mix in another interrupted delivery, even before the first visible result.
+    with os.scandir(io_path(folder) if os.name == 'nt' else parent) as entries:
+        pattern = re.compile(r'\.operon-[0-9a-f]{64}-(.+)\.tmp')
+        staged = {e.name for e in entries if (match := pattern.fullmatch(e.name)) and match[1] in files}
+    if staged.difference(pending.values()):
         raise _conflict()
-    published = {}
-    try:
-        with ExitStack() as stack:
-            ready = {name: stack.enter_context(_prepare_file(folder, parent, verify, name, data))
-                     for name, data in files.items()}
-            for name, (staged, publish) in ready.items():
-                published[name] = staged
-                publish()
-            verify()
-            if not all(_matches(folder / name, parent, data) for name, data in files.items()):
+    existing, prior = {}, {}
+    for name, data in files.items():
+        info = _matches(folder / name, parent, data, pending=pending[name])
+        if info:
+            if info.st_nlink == 1 and pending[name] in staged:
                 raise _conflict()
-    except BaseException:
-        # A file can be replaced or edited in place after publication. Leave either alone.
-        for name, info in published.items():
-            path = folder / name
+            existing[name] = info
+        elif pending[name] in staged:
+            prior[name] = _matches(folder / pending[name], parent, data)
+            if prior[name] is None:
+                raise _conflict()
+    # Once any result is visible, the complete remainder must already have been staged.
+    if existing and len(existing) + len(prior) != len(files):
+        raise _conflict()
+    return existing, prior
+
+
+def _rollback(folder, parent, files, pending, created):
+    # Only remove the same bytes and inode created here. Leave edits and replacements alone.
+    for name, original in created.items():
+        # If link succeeded but unlink failed, remove the visible name first.
+        for path in (folder / name, folder / pending[name]):
             try:
-                if not _matches(path, parent, files[name]) or not os.path.samestat(info, _lstat(path, parent)):
+                other = pending[name] if path.name == name else None
+                current = _matches(path, parent, files[name], pending=other)
+                if not current or not os.path.samestat(original, current):
                     continue
                 if os.name == 'nt':
                     os.unlink(io_path(path))
                 else:
-                    os.unlink(name, dir_fd=parent)
+                    os.unlink(path.name, dir_fd=parent)
             except (AnalysisError, OSError):
                 continue
-        raise
+
+
+def _finish_link(folder, parent, verify, name, data, temp, existing):
+    verify()
+    pair = _matches(folder / name, parent, data, pending=temp)
+    if not pair or pair.st_nlink != 2 or not os.path.samestat(existing, pair):
+        raise _conflict()
+    os.unlink(temp, dir_fd=parent)
+    os.fsync(parent)
+
+
+def _save(folder, parent, verify, files, identity):
+    info = os.fstat(parent)
+    location = (info.st_dev, info.st_ino)
+    key = _digest([identity, *location])
+    pending = {name: f'.operon-{key}-{name}.tmp' for name in files}
+    with _delivery_lock(parent, location):
+        existing, prior = _inspect(folder, parent, files, pending)
+        created = {}
+        try:
+            for name, data in files.items():
+                if name in existing or name in prior:
+                    continue
+                descriptor, temp = _stage(folder, parent, pending[name])
+                with os.fdopen(descriptor, 'wb') as stream:
+                    created[name] = os.fstat(descriptor)
+                    _write_staged(stream, temp, data)
+            if os.name == 'posix' and created:
+                os.fsync(parent)
+            for name, data in files.items():
+                temp = pending[name]
+                if name in existing:
+                    if existing[name].st_nlink == 2:
+                        _finish_link(folder, parent, verify, name, data, temp, existing[name])
+                    continue
+                staged = _matches(folder / temp, parent, data)
+                if not staged or not os.path.samestat(prior.get(name) or created[name], staged):
+                    raise _conflict()
+                _move_staged(folder, parent, verify, temp, staged, name)
+            verify()
+            if not all(_matches(folder / name, parent, data) for name, data in files.items()):
+                raise _conflict()
+        except BaseException:
+            # Keep a resumed set retryable, including any newly staged remainder.
+            if not prior:
+                _rollback(folder, parent, files, pending, created)
+            raise
 
 
 def save_export(bundle, directory, *, named, protected):
@@ -102,7 +198,7 @@ def save_export(bundle, directory, *, named, protected):
         if any(dest.is_relative_to(path) for path in reserved):
             raise AnalysisError('invalid_output_dir', 'Choose a directory outside root data and secrets')
         with _pinned_directory(Path(dest.anchor), dest.parts[1:], create=True, protected=reserved) as handles:
-            _save(*handles, files)
+            _save(*handles, files, [bundle['capsule_id'], bundle['run_id'], bundle['result_sha256'], summary])
     except FileExistsError:
         raise _conflict() from None
     except (OSError, RuntimeError, ValueError, AnalysisError) as error:

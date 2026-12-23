@@ -4,7 +4,7 @@ import hashlib
 import io
 import json
 import os
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 
 import pytest
@@ -194,7 +194,7 @@ def test_recheck_artifact_names_types_and_bytes_before_writing(analysts, tmp_pat
 
 @pytest.mark.parametrize('case', ['flush', 'late-winner', 'replace-first', 'edit-first'])
 def test_mid_save_error_rolls_back_only_this_invocations_own_files(analysts, tmp_path, monkeypatch, case):
-    import stat
+    from operon import analysis_export
 
     alice, _ = analysts
     ids = _make(alice)
@@ -202,18 +202,18 @@ def test_mid_save_error_rolls_back_only_this_invocations_own_files(analysts, tmp
     directory.mkdir()
     other = directory / 'notes.csv'
     other.write_bytes(b'keep')
-    sync = os.fsync
+    write = analysis_export._write_staged
     writes = []
 
-    def interrupt(fd):
-        if stat.S_ISREG(os.fstat(fd).st_mode):
-            writes.append(fd)
-            assert not any((directory / name).exists() for name in ('groups.json', 'chart.svg', 'report.txt'))
-            if len(writes) == 2 and case == 'flush':
-                raise OSError('simulated partial write')
-            if len(writes) == 3 and case == 'late-winner':
-                (directory / 'chart.svg').write_bytes(b'another user')
-        sync(fd)
+    def interrupt(stream, temp, data):
+        writes.append(temp)
+        assert not any((directory / name).exists() for name in ('groups.json', 'chart.svg', 'report.txt'))
+        info = write(stream, temp, data)
+        if len(writes) == 2 and case == 'flush':
+            raise OSError('simulated flush failure')
+        if len(writes) == 3 and case == 'late-winner':
+            (directory / 'chart.svg').write_bytes(b'another user')
+        return info
 
     from operon import analysis_files
     original = analysis_files._lstat
@@ -230,7 +230,7 @@ def test_mid_save_error_rolls_back_only_this_invocations_own_files(analysts, tmp
         return original(path, parent)
 
     monkeypatch.setattr(analysis_files, '_lstat', interrupt_read)
-    monkeypatch.setattr(os, 'fsync', interrupt)
+    monkeypatch.setattr(analysis_export, '_write_staged', interrupt)
     expected = 'output_conflict' if case in ('late-winner', 'edit-first') else 'output_unavailable'
     alice.cli('export', **ids, output_dir=str(directory), error=expected)
     assert len(writes) == (2 if case == 'flush' else 3)
@@ -282,7 +282,7 @@ def test_partial_matching_set_is_never_mixed_with_other_files(analysts, tmp_path
 
 
 def test_output_parent_is_pinned_during_save(analysts, tmp_path, monkeypatch):
-    import stat
+    from operon import analysis_export
 
     alice, _ = analysts
     ids = _make(alice)
@@ -290,13 +290,13 @@ def test_output_parent_is_pinned_during_save(analysts, tmp_path, monkeypatch):
     moved = tmp_path / 'moved'
     foreign = tmp_path / 'foreign'
     foreign.mkdir()
-    sync = os.fsync
+    write = analysis_export._write_staged
     attempted = []
 
-    def move(fd):
-        sync(fd)
-        if attempted or not stat.S_ISREG(os.fstat(fd).st_mode):
-            return
+    def move(stream, temp, data):
+        info = write(stream, temp, data)
+        if attempted:
+            return info
         attempted.append(True)
         if os.name == 'nt':
             with pytest.raises(PermissionError):
@@ -304,8 +304,9 @@ def test_output_parent_is_pinned_during_save(analysts, tmp_path, monkeypatch):
         else:
             folder.rename(moved)
             directory_link(folder, foreign)
+        return info
 
-    monkeypatch.setattr(os, 'fsync', move)
+    monkeypatch.setattr(analysis_export, '_write_staged', move)
     if os.name == 'nt':
         verify_saved(alice.cli('export', **ids, output_dir=str(folder)), folder, alice.cli('export', **ids))
     else:
@@ -338,3 +339,326 @@ def test_concurrent_cli_processes_save_one_whole_export(analysts, tmp_path):
     (receipt, winner), = done
     verify_saved(receipt, dest, alice.cli('export', **winner))
     assert {p.name for p in dest.iterdir()} == {'chart.svg', 'groups.json', 'report.txt'}
+
+
+# Stop after a real exclusive publication and before CLI output. The process
+# is killed by its parent, so Python context manager cleanup cannot run.
+_PAUSE_EXPORT = """
+from operon import analysis_export, analysis_files, entry
+from pathlib import Path
+import os, sys, time
+
+marker, folder, stage, *args = sys.argv[1:]
+def stall():
+    Path(marker).touch()
+    time.sleep(90)
+
+original = analysis_files._lstat
+def pause(path, fd):
+    state = original(path, fd)
+    if path.name == stage and path.parent == Path(folder):
+        stall()
+    return state
+
+write, link = analysis_export._write_staged, os.link
+def flushed(stream, temp, data):
+    info = write(stream, temp, data)
+    if stage == 'flushed' and Path(temp).name.endswith('-groups.json.tmp'):
+        stall()
+    return info
+
+def linked(src, dst, **kwargs):
+    link(src, dst, **kwargs)
+    if stage == 'linked' and dst == 'groups.json':
+        stall()
+
+analysis_files._lstat = pause
+analysis_export._write_staged, os.link = flushed, linked
+sys.exit(entry.main(args))
+"""
+
+
+@contextmanager
+def _paused_export(marker, folder, stage, args, *, prefix, env=None, cwd=None):
+    import subprocess
+    import time
+
+    cmd = [*prefix, '-c', _PAUSE_EXPORT, str(marker), str(folder), stage, *args]
+    assert not marker.exists()
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                          env=env, cwd=cwd) as process:
+        try:
+            deadline = time.monotonic() + 60
+            while not marker.exists():
+                assert process.poll() is None and time.monotonic() < deadline
+                time.sleep(.02)
+            yield
+        finally:
+            if process.poll() is None:
+                process.kill()
+            output, _ = process.communicate(timeout=15)
+        assert process.returncode and not output
+
+
+def resume_delivery(app, marker, directory, stage, args, reference):
+    """Kill the installed CLI after real publication and retry with the normal launcher."""
+    assert '--output-dir' in args and str(directory) in args
+    command = ['--root', str(app.root), '--json', *args]
+    prefix = app.host[:app.host.index('-m')]
+    before = snapshot(directory)
+    with _paused_export(marker, directory, stage, command, prefix=prefix, cwd=app.cwd, env=app.env):
+        pass
+    names = ['outputs.json'] if stage == 'outputs.json' else ['groups.json', 'chart.svg', 'report.txt']
+    visible = names[:names.index(stage) + 1]
+    saved = {p: row for p, row in snapshot(directory).items() if p.name in reference['files']}
+    assert set(saved) == {Path(name) for name in visible}
+    assert len(list(directory.glob('.operon-*.tmp'))) == len(names) - len(visible)
+    for name, (_, content) in saved.items():
+        assert content == reference['files'][name.name]['content'].encode('utf-8')
+    summary = app.call(*args)
+    hashes = verify_saved(summary, directory, reference)
+    after = snapshot(directory)
+    assert all(after[p] == row for p, row in {**before, **saved}.items())
+    assert set(after) == set(before) | {Path(name) for name in names}
+    return summary, {'run': reference['run_id'], 'files': hashes, 'published': visible,
+                     'timestamps_unchanged': True}
+
+
+def _export_args(root, ids, directory, stage):
+    extra = ['--format', 'json'] if stage == 'outputs.json' else []
+    return ['--root', str(root), '--json', 'analysis', 'export', '--capsule', ids['capsule'],
+            '--run', ids['run'], '--output-dir', str(directory), *extra]
+
+
+def _crash_export(tmp_path, ids, directory, stage):
+    import sys
+
+    args = _export_args(tmp_path, ids, directory, stage)
+    with _paused_export(tmp_path / ('paused-' + stage), directory, stage, args, prefix=[sys.executable, '-B']):
+        pass
+    return args
+
+
+@pytest.mark.parametrize('stage', ['groups.json', 'chart.svg', 'report.txt', 'outputs.json'])
+def test_interrupted_export_resumes_only_its_own_verified_bytes(analysts, tmp_path, stage, record_property):
+    import subprocess
+    import sys
+    from test_root_targets_visibility import _login
+
+    alice, _ = analysts
+    ids = _make(alice)
+    _login(tmp_path, 'alice', 'alice-Test-12345')
+    special = {'format': 'json'} if stage == 'outputs.json' else {}
+    expected = alice.cli('export', **ids, **special)
+    folder = tmp_path / '中断后的结果'
+    folder.mkdir()
+    (folder / 'my notes').write_bytes(b'do not touch')
+    before = snapshot(tmp_path / 'data/analysis')
+    args = _crash_export(tmp_path, ids, folder, stage)
+    unfinished = {k: v for k, v in snapshot(folder).items() if k.name in expected['files']}
+    assert Path(stage) in unfinished
+    order = ('outputs.json',) if special else ('groups.json', 'chart.svg', 'report.txt')
+    assert set(unfinished) == {Path(s) for s in order[:order.index(stage) + 1]}
+    proc = subprocess.run([sys.executable, '-B', '-m', 'operon.entry', *args], capture_output=True, timeout=20)
+    assert proc.returncode == 0, proc.stderr
+    hashes = verify_saved(json.loads(proc.stdout), folder, expected)
+    assert set(p.name for p in folder.iterdir()) == {'my notes', *hashes}
+    after = snapshot(folder)
+    assert (folder / 'my notes').read_bytes() == b'do not touch'
+    assert all(after[k] == v for k, v in unfinished.items())
+    assert snapshot(tmp_path / 'data/analysis') == before
+    record_property('interrupted_' + stage, json.dumps({'published': len(unfinished), 'files': hashes,
+                                                        'run': ids['run'], 'capsule': ids['capsule']}))
+
+
+@pytest.mark.parametrize('stage', ['flushed', pytest.param('linked', marks=pytest.mark.skipif(
+    os.name != 'posix', reason='Windows rename has no two-link interval'))])
+def test_retry_after_a_flushed_staging_file_or_interrupted_link(analysts, tmp_path, stage):
+    from test_root_targets_visibility import _login
+
+    alice, _ = analysts
+    ids = _make(alice)
+    _login(tmp_path, 'alice', 'alice-Test-12345')
+    expected = alice.cli('export', **ids)
+    folder = tmp_path / '早期恢复'
+    _crash_export(tmp_path, ids, folder, stage)
+    pending = list(folder.glob('.operon-*.tmp'))
+    if stage == 'linked':
+        assert len(pending) == 3 and (folder / 'groups.json').stat().st_nlink == 2
+    else:
+        assert len(pending) == 1 and not (folder / 'groups.json').exists()
+    verify_saved(alice.cli('export', **ids, output_dir=str(folder)), folder, expected)
+    assert set(p.name for p in folder.iterdir()) == set(expected['files'])
+
+
+@pytest.mark.parametrize('case', ['different-run', 'moved', 'tampered', 'changed', 'link', 'missing', 'foreign-link'])
+def test_wrong_run_directory_or_modified_staging_never_adopted(analysts, tmp_path, case):
+    import shutil
+    from test_root_targets_visibility import _login
+
+    alice, _ = analysts
+    ids = _make(alice)
+    _login(tmp_path, 'alice', 'alice-Test-12345')
+    folder = tmp_path / '恢复边界'
+    _crash_export(tmp_path, ids, folder, 'groups.json')
+    pending, = folder.glob('.operon-*-report.txt.tmp')
+    foreign = tmp_path / 'foreign'
+    foreign.mkdir()
+    if case == 'different-run':
+        ids = _args(alice.cli('run', capsule=ids['capsule']))
+    elif case == 'moved':
+        folder = shutil.copytree(folder, tmp_path / 'another')
+    elif case == 'changed':
+        (folder / 'groups.json').write_bytes(b'manual')
+    elif case == 'tampered':
+        pending.write_bytes(b'!' + pending.read_bytes()[1:])
+    elif case == 'foreign-link':
+        os.link(folder / 'groups.json', foreign / 'copy')
+    else:
+        pending.rename(foreign / 'original')
+        if case == 'link':
+            directory_link(pending, foreign)
+    before, other = snapshot(folder), snapshot(foreign)
+    alice.cli('export', **ids, output_dir=str(folder), error='output_conflict')
+    assert snapshot(folder) == before and snapshot(foreign) == other
+    assert not (folder / 'chart.svg').exists()
+
+
+@pytest.mark.parametrize('case', ['truncated', 'different-run', 'copied'])
+def test_first_stage_never_resumes_incomplete_bytes_or_another_delivery(analysts, tmp_path, case):
+    import shutil
+    from test_root_targets_visibility import _login
+
+    alice, _ = analysts
+    ids = _make(alice)
+    _login(tmp_path, 'alice', 'alice-Test-12345')
+    folder = tmp_path / '中途'
+    _crash_export(tmp_path, ids, folder, 'flushed')
+    pending, = folder.iterdir()
+    if case == 'truncated':
+        pending.write_bytes(pending.read_bytes()[:5])
+    elif case == 'different-run':
+        ids = _args(alice.cli('run', capsule=ids['capsule']))
+    else:
+        folder = shutil.copytree(folder, tmp_path / 'copy')
+    before = snapshot(folder)
+    alice.cli('export', **ids, output_dir=str(folder), error='output_conflict')
+    assert snapshot(folder) == before
+    fresh = tmp_path / '重新导出'
+    verify_saved(alice.cli('export', **ids, output_dir=str(fresh)), fresh, alice.cli('export', **ids))
+
+
+@pytest.mark.parametrize('stage', ['flushed', 'groups.json'])
+def test_resume_remains_retryable_if_publication_fails_again(analysts, tmp_path, monkeypatch, stage):
+    from test_root_targets_visibility import _login
+
+    alice, _ = analysts
+    ids = _make(alice)
+    _login(tmp_path, 'alice', 'alice-Test-12345')
+    folder = tmp_path / '连续中断'
+    _crash_export(tmp_path, ids, folder, stage)
+    original = snapshot(folder)
+    action = 'rename' if os.name == 'nt' else 'link'
+    publish = getattr(os, action)
+    attempts = []
+
+    def interrupt(src, dst, **kwargs):
+        if Path(dst).name == 'report.txt':
+            attempts.append(True)
+            raise OSError('publication interrupted')
+        publish(src, dst, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, action, interrupt)
+        alice.cli('export', **ids, output_dir=str(folder), error='output_unavailable')
+    assert attempts == [True]
+    expected = alice.cli('export', **ids)
+    verify_saved(alice.cli('export', **ids, output_dir=str(folder)), folder, expected)
+    assert set(p.name for p in folder.iterdir()) == set(expected['files'])
+    assert all(snapshot(folder)[name] == original[name] for name in original if name.name in expected['files'])
+
+
+@pytest.mark.parametrize('stage', ['flushed', 'groups.json'])
+def test_other_client_cannot_take_the_live_writers_staging_files(analysts, tmp_path, stage):
+    import sys
+    from test_root_targets_visibility import _login
+
+    alice, _ = analysts
+    ids = _make(alice)
+    _login(tmp_path, 'alice', 'alice-Test-12345')
+    folder = tmp_path / '活跃导出'
+    args = _export_args(tmp_path, ids, folder, stage)
+    with _paused_export(tmp_path / 'paused', folder, stage, args, prefix=[sys.executable, '-B']):
+        names = set(p.name for p in folder.iterdir())
+        alice.cli('export', **ids, output_dir=str(folder), error='output_conflict')
+        assert set(p.name for p in folder.iterdir()) == names
+        other = tmp_path / '另一目录'
+        verify_saved(alice.cli('export', **ids, output_dir=str(other)), other, alice.cli('export', **ids))
+    verify_saved(alice.cli('export', **ids, output_dir=str(folder)), folder, alice.cli('export', **ids))
+    assert set(p.name for p in folder.iterdir()) == {'groups.json', 'chart.svg', 'report.txt'}
+
+
+def test_recheck_prior_staging_bytes_before_publication(analysts, tmp_path, monkeypatch):
+    from operon import analysis_export
+    from test_root_targets_visibility import _login
+
+    alice, _ = analysts
+    ids = _make(alice)
+    _login(tmp_path, 'alice', 'alice-Test-12345')
+    folder = tmp_path / '发布前'
+    _crash_export(tmp_path, ids, folder, 'flushed')
+    first, = folder.iterdir()
+    changed = b'!' + first.read_bytes()[1:]
+    write = analysis_export._write_staged
+
+    def edit(stream, temp, data):
+        info = write(stream, temp, data)
+        first.write_bytes(changed)
+        return info
+
+    monkeypatch.setattr(analysis_export, '_write_staged', edit)
+    alice.cli('export', **ids, output_dir=str(folder), error='output_conflict')
+    assert first.read_bytes() == changed and not (folder / 'groups.json').exists()
+
+
+def test_only_one_client_completes_recovery_after_another_interruption(analysts, tmp_path):
+    import sys
+    from test_root_targets_visibility import _login
+
+    alice, _ = analysts
+    ids = _make(alice)
+    _login(tmp_path, 'alice', 'alice-Test-12345')
+    directory = tmp_path / '接手恢复'
+    args = _crash_export(tmp_path, ids, directory, 'groups.json')
+    first = snapshot(directory)[Path('groups.json')]
+    with _paused_export(tmp_path / 'resuming', directory, 'chart.svg', args, prefix=[sys.executable, '-B']):
+        before = snapshot(directory)
+        alice.cli('export', **ids, output_dir=str(directory), error='output_conflict')
+        assert snapshot(directory) == before and not (directory / 'report.txt').exists()
+    bundle = alice.cli('export', **ids)
+    verify_saved(alice.cli('export', **ids, output_dir=str(directory)), directory, bundle)
+    assert snapshot(directory)[Path('groups.json')] == first
+    assert set(p.name for p in directory.iterdir()) == set(bundle['files'])
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='Windows publishes by rename')
+def test_error_while_detaching_second_name_does_not_strand_a_partial_set(analysts, tmp_path, monkeypatch):
+    alice, _ = analysts
+    ids = _make(alice)
+    folder = tmp_path / '短暂错误'
+    events = []
+    unlink = os.unlink
+
+    def fail_once(path, **kwargs):
+        if not events and str(path).endswith('-groups.json.tmp'):
+            events.append(True)
+            raise OSError('temporary failure')
+        unlink(path, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'unlink', fail_once)
+        alice.cli('export', **ids, output_dir=str(folder), error='output_unavailable')
+    assert events
+    bundle = alice.cli('export', **ids)
+    verify_saved(alice.cli('export', **ids, output_dir=str(folder)), folder, bundle)
+    assert set(p.name for p in folder.iterdir()) == set(bundle['files'])

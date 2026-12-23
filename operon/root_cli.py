@@ -652,7 +652,9 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     def add_output_dir(action):
         if local_output:
             action.add_argument("--output-dir", metavar="DIR",
-                                help="save verified files in a local directory, reusing identical sets only")
+                                help="save verified files in a local directory. Repeat the same command "
+                                     "to resume intact files after interruption. If files conflict, "
+                                     "choose another directory. Existing files are never overwritten.")
 
     class CommandParser(argparse.ArgumentParser):
         # Subparsers inherit this class. Route usage and parse errors to the same caller.
