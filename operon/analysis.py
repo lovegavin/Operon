@@ -733,7 +733,10 @@ class Workspace:
                     current[graph['graph_id']] = self._current_revision(graph['graph_id'])
                 graphs.append({'revision': path.stem, 'graph_id': graph['graph_id'],
                                'current': current[graph['graph_id']] == path.stem,
-                               'name': graph.get('name', graph['graph_id'])})
+                               'name': graph.get('name', graph['graph_id']),
+                               'node_count': len(graph['nodes']),
+                               'edge_count': sum(len(node['inputs']) for node in graph['nodes']),
+                               'input_count': len(graph['inputs']), 'output_count': len(graph['outputs'])})
         for path in sorted(self.capsules.glob('cap_*/plan.json')):
             capsule = path.parent.name
             if _CAPSULE.fullmatch(capsule):

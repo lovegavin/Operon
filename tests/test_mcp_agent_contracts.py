@@ -103,7 +103,8 @@ def test_graph_revisions_list_labels_and_allow_exact_readback(tmp_path):
             listing = await tool_json(session, 'analysis__list')
             assert set(listing) == {'graphs', 'capsules'} and listing['capsules'] == []
             assert sorted(listing['graphs'], key=lambda item: item['current']) == [
-                {'graph_id': graph['graph_id'], 'name': graph['name'], 'revision': item['revision'], 'current': current}
+                {'graph_id': graph['graph_id'], 'name': graph['name'], 'revision': item['revision'], 'current': current,
+                 'node_count': 3, 'edge_count': 3, 'input_count': 1, 'output_count': 3}
                 for item, current in ((first, False), (second, True))]
             assert 'second_amount' not in json.dumps(listing)
             assert len(json.dumps(listing)) < len(json.dumps([first, second])) // 2

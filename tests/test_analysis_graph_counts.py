@@ -1,0 +1,78 @@
+"""Graph summaries for docs/protocol/graph.md across the account's entry points."""
+
+import json
+
+import pytest
+
+from operon import analysis
+from test_analysis_http_mcp import gateway
+from test_analysis_surfaces import analysts
+from test_codex_mcp_live import _codex, _payload, native_client
+from test_graph_bindings import catalog, graph
+
+
+def _expand(draft):
+    draft['inputs']['other'] = {'type': 'text', 'file': '第二表.csv'}
+    draft['nodes'].append({**draft['nodes'][0], 'id': 'other', 'inputs': {'csv': 'input.other'}})
+    draft['outputs'] = {'first': 'grouped.groups', 'second': 'other.groups'}
+
+
+def _expected(first, second):
+    return [
+        {'graph_id': first['graph']['graph_id'], 'name': first['graph']['name'],
+         'revision': first['revision'], 'current': False, 'node_count': 3,
+         'edge_count': 3, 'input_count': 1, 'output_count': 3},
+        {'graph_id': second['graph']['graph_id'], 'name': second['graph']['name'],
+         'revision': second['revision'], 'current': True, 'node_count': 4,
+         'edge_count': 4, 'input_count': 2, 'output_count': 2},
+    ]
+
+
+def test_counts_follow_saved_revision_without_library_or_graph_details(analysts, monkeypatch):
+    alice, bob = analysts
+    draft = alice.http('discover')['example']['graph']
+    first = alice.cli('save', graph=json.dumps(draft))
+    _expand(draft)
+    second = alice.mcp('save', graph=json.dumps(draft), base_revision=first['revision'])
+    monkeypatch.setattr(analysis, '_catalog', lambda: pytest.fail('unexpected catalog access'))
+    for read, other in ((alice.cli, bob.cli), (alice.http, bob.http), (alice.mcp, bob.mcp)):
+        listing = read('list')
+        assert sorted(listing['graphs'], key=lambda row: row['current']) == _expected(first, second)
+        assert listing['capsules'] == []
+        assert read('show', revision=first['revision']) == first
+        assert read('show', revision=second['revision']) == second
+        assert other('list') == {'graphs': [], 'capsules': []}
+
+
+def test_count_each_connected_input_port_even_with_a_shared_source(tmp_path, monkeypatch, graph, catalog):
+    workspace = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
+    monkeypatch.setattr(analysis, '_graph_catalog', lambda _: {k: (v, '') for k, v in catalog.items()})
+    graph['nodes'][0]['inputs']['right'] = 'b.rows'
+    graph['outputs']['alias'] = graph['outputs']['merged']
+    del graph['name']
+    saved = workspace.save(json.dumps(graph))
+    row, = workspace.list()['graphs']
+    # Three readers use one raw input. Two merge ports share a reader's output.
+    assert row == {'graph_id': graph['graph_id'], 'name': graph['graph_id'],
+                   'revision': saved['revision'], 'current': True, 'node_count': 4,
+                   'edge_count': 5, 'input_count': 1, 'output_count': 3}
+
+
+@native_client
+@pytest.mark.parametrize('gateway', [('analysis.discover,analysis.save,analysis.list', False)], indirect=True)
+def test_codex_lists_counts_without_access_to_show(gateway, tmp_path):
+    config, owner, cli, key_id = gateway
+    with _codex(config, tmp_path / '画布') as (tools, call):
+        assert set(tools) == {'analysis__discover', 'analysis__save', 'analysis__list'}
+        draft = _payload(call('discover'))['example']['graph']
+        first = _payload(call('save', graph=json.dumps(draft)))
+        _expand(draft)
+        second = _payload(call('save', graph=json.dumps(draft), base_revision=first['revision']))
+        listing = _payload(call('list'))
+        assert sorted(listing['graphs'], key=lambda row: row['current']) == _expected(first, second)
+    cli('mcp-token', 'revoke', key_id)
+    assert owner.post('/mcp', headers=config['headers'], json={}).status_code == 401
+    assert owner.post('/api/execute', json={'command': 'analysis.list', 'args': {}}).json()['result']['graphs'] == []
+    cli('logout')
+    cli('login', '--user', 'alice', '--password-stdin', stdin='Alice-Test-12345\n')
+    assert cli('analysis', 'list') == listing
