@@ -4,12 +4,10 @@
 # Usage (from the WSL checkout):
 #   bash scripts/build_release.sh <build-number> <new-output-dir-inside-repo> [log-dir]
 #
-# Use a build number greater than 80. The earlier build80 helper and the
-# build80 artifacts stay intact for historical reproduction; this helper never
-# writes into an existing non-empty output directory.
+# Use a build number greater than 80 and an empty output directory.
 #
-# Requires Linux/WSL python3 plus Windows Python reachable as `python.exe`
-# through WSL interop (the Windows setup builder needs Windows pywin32 and csc).
+# Requires the dev build dependencies on Linux and Windows Python with csc
+# reachable through WSL interop.
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 3 ]]; then
@@ -37,6 +35,25 @@ if [[ -n "$(find "$OUT" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
   echo "error: output directory is not empty: $OUT (use a new output directory)" >&2
   exit 2
 fi
+# Check the inputs before producing any archives or checksum files.
+missing=0
+for required in build/python-runtime-linux/bin/python3 build/python-runtime/python.exe \
+                "build/desktop/Operon Studio.exe" library/tables/pyproject.toml; do
+  if [[ ! -f "$required" || ! -s "$required" ]]; then
+    echo "error: missing or empty build input: $required" >&2
+    missing=1
+  fi
+done
+if [[ -f build/python-runtime-linux/bin/python3 && ! -x build/python-runtime-linux/bin/python3 ]]; then
+  echo "error: build/python-runtime-linux/bin/python3 is not executable" >&2
+  missing=1
+fi
+if ! command -v python.exe >/dev/null 2>&1; then
+  echo "error: python.exe not reachable through WSL interop" >&2
+  missing=1
+fi
+if (( missing )); then exit 1; fi
+
 LOG_DIR="${2:-$OUT-logs}"
 mkdir -p "$LOG_DIR"
 LOG_DIR="$(cd "$LOG_DIR" && pwd -P)"
@@ -75,6 +92,17 @@ echo "=== source snapshot (before build) ==="
 echo "snapshot_before_at=$(date -Is)"
 write_snapshot > "$SNAP.before"
 
+echo "=== separate table library wheel ==="
+python3 - "$OUT" <<'PYTHON'
+from pathlib import Path
+import sys
+from scripts.build_windows_setup import build_table_wheel, check_runtime_tree
+
+check_runtime_tree(Path("build/python-runtime-linux"))
+check_runtime_tree(Path("build/python-runtime"))
+print("wheel:", build_table_wheel(Path(sys.argv[1])))
+PYTHON
+
 echo "=== package_release (root zip) ==="
 python3 scripts/package_release.py --build "$BUILD" --output-dir "$OUT"
 python3 scripts/package_release.py --check "$OUT/operon-1.0.0-$BUILD.zip"
@@ -84,44 +112,13 @@ python3 scripts/package_studio.py --build "$BUILD" --output-dir "$OUT"
 
 echo "=== build_platform_packages (Linux tar + Windows payload zip) ==="
 python3 scripts/build_platform_packages.py --build "$BUILD" --release-dir "$OUT" \
-  --linux-runtime build/python-runtime-linux --docs docs/user \
+  --linux-runtime build/python-runtime-linux --docs "" \
   --studio "$OUT/studio-1.0.0-$BUILD.zip"
 
-echo "=== seed library wheel ==="
-python3 - "$OUT" <<'PY'
-import sys
-from operon.libraries.package import build_library_wheel
-
-print("wheel:", build_library_wheel("library/seed", out=sys.argv[1]))
-PY
-
-echo "=== python reference slot ==="
-python3 - "$OUT" <<'PY'
-import sys
-from pathlib import Path
-from operon.slots.package import build_slot_package
-
-out = Path(sys.argv[1])
-print("slot:", build_slot_package("slots/python", out=out, force=True))
-PY
-
-echo "=== build_windows_setup (Windows Python 3.12 via WSL interop) ==="
-if ! command -v python.exe >/dev/null 2>&1; then
-  echo "error: python.exe not reachable through WSL interop; cannot build the setup exe" >&2
-  exit 1
-fi
-# Pass paths relative to the UNC working directory: absolute \\wsl.localhost
-# arguments are mangled by Windows Python's WSL argv handling. build_windows_setup
-# reads the two sibling packages from the release directory and copies them here.
+echo "=== build_windows_setup (Windows Python via WSL interop) ==="
+# Pass paths relative to the UNC working directory for Windows Python.
 python.exe scripts/build_windows_setup.py \
   --release "$REL_OUT/operon-1.0.0-$BUILD.zip" --build "$BUILD" --out "$REL_OUT"
-
-# The setup builder copies the two external packages into packages/ from the
-# release directory. Keep the canonical build-79-style layout: the packages
-# live only under packages/, not as duplicate top-level files.
-echo "=== canonical package layout ==="
-rm -f -- "$OUT/operon_library-operon-seed-1.0.0-py3-none-any.whl" \
-  "$OUT/python-1.0.0.opslot"
 
 echo "=== SHA256SUMS ==="
 (
@@ -131,8 +128,7 @@ echo "=== SHA256SUMS ==="
     "operon-1.0.0-$BUILD-windows-x64-setup.exe" \
     "operon-1.0.0-$BUILD-windows-x86_64.zip" \
     "operon-1.0.0-$BUILD.zip" \
-    packages/operon_library-operon-seed-1.0.0-py3-none-any.whl \
-    packages/python-1.0.0.opslot \
+    packages/operon_table_library-1.0.0-py3-none-any.whl \
     "studio-1.0.0-$BUILD.zip" > SHA256SUMS
   sha256sum -c SHA256SUMS
 ) | tee "$LOG_DIR/sha256sum-check.log"

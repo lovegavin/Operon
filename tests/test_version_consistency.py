@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,8 +47,33 @@ def test_one_product_version_everywhere():
     desktop = _text(ROOT / "desktop" / "v0" / "OperonStudio.Desktop.csproj")
     assert f"<Version>{version.PRODUCT}</Version>" in desktop
 
-    seed = json.loads(_text(ROOT / "library" / "seed" / "library.json"))
-    assert seed["library"]["version"] == version.PRODUCT
+
+def test_release_scripts_track_the_standalone_table_distribution(tmp_path):
+    project = Path("library/tables/pyproject.toml")
+    table = tomllib.loads(_text(ROOT / project))["project"]
+    assert table["name"] == "operon-table-library"
+    wheel = f"operon_table_library-{table['version']}-py3-none-any.whl"
+    scripts = ("scripts/build_windows_setup.py", "scripts/build_release.sh")
+    for name in scripts:
+        text = _text(ROOT / name)
+        assert wheel in text
+        assert "operon_library-operon-seed" not in text
+        assert "build_slot_package" not in text
+    (tmp_path / project).parent.mkdir(parents=True)
+    (tmp_path / project).write_text(
+        '[project]\nname = "operon-table-library"\nversion = "2.5.3"\n', encoding="utf-8"
+    )
+    (tmp_path / "scripts").mkdir()
+    guard = _guard_module()
+    for name in scripts:
+        shutil.copyfile(ROOT / name, tmp_path / name)
+    _, problems = guard.check(tmp_path)
+    assert all(any(name in issue and "operon_table_library-2.5.3" in issue for issue in problems) for name in scripts)
+    for name in scripts:
+        (tmp_path / name).write_text(_text(tmp_path / name).replace(wheel, wheel.replace(table["version"], "2.5.3")),
+                                     encoding="utf-8")
+    _, problems = guard.check(tmp_path)
+    assert not any("library/tables" in issue or any(name in issue for name in scripts) for issue in problems)
 
 
 def test_version_consistency_script_passes():
@@ -135,7 +161,8 @@ def test_strict_roots_come_from_pyproject(tmp_path):
     guard = _guard_module()
     configured = guard._strict_roots(ROOT)
     assert "operon_sdk" in configured and "operon" in configured
-    assert "scripts" in configured
+    assert {"scripts", "library/tables"} <= set(configured)
+    assert not {"slots/python", "library/seed"}.intersection(configured)
     text = _text(ROOT / "pyproject.toml")
     assert "[tool.operon-version-guard]" in text
     assert 'roots = ["operon", "operon_sdk", "src"' in text
@@ -174,10 +201,9 @@ def test_strict_exemptions_are_explicit_and_narrow(tmp_path):
         guard._strict_exemptions(tmp_path)
 
 
-def test_ui_rehearsal_uses_current_wheel_and_explicit_release_source():
+def test_ui_rehearsal_uses_explicit_release_source():
     demo = _text(ROOT / "scripts" / "demo_trial.ps1")
     driver = _text(ROOT / "scripts" / "run_ui_e2e.py")
-    assert "operon_library-operon-seed-1.0.0-py3-none-any.whl" in demo
     assert "0.0.0" not in demo
     assert "Copy-Item -LiteralPath $releaseWheel -Destination $wheel -Force" in demo
     assert "[Parameter(Mandatory = $true)]" in demo

@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
 from operon import version as product_version  # noqa: E402
 
 _STALE = re.compile(r"(?<![\d.])0\.0\.0(?![\d.])")
-_DEFAULT_STRICT_DIRS = ("operon", "src", "scripts/windows_setup", "library/seed")
+_DEFAULT_STRICT_DIRS = ("operon", "src", "scripts/windows_setup", "library/tables")
 
 _STRICT_SUFFIXES = {
     ".py", ".js", ".mjs", ".ts", ".tsx", ".html", ".css", ".json", ".md",
@@ -143,6 +143,20 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
             "scripts/package_studio.py must not declare its own VERSION literal")
     sources.append(("scripts/package_studio.py", "operon.version.PRODUCT"))
 
+    # The separate library has its own distribution version. See docs/protocol/operator-library.md.
+    table_project = root / "library/tables/pyproject.toml"
+    try:
+        table = tomllib.loads(_read(table_project)).get("project", {})
+        if not isinstance(table, dict):
+            table = {}
+    except tomllib.TOMLDecodeError:
+        table = {}
+    table_version = table.get("version")
+    if (table.get("name") != "operon-table-library" or not isinstance(table_version, str)
+            or not re.fullmatch(r"\d+\.\d+\.\d+", table_version)):
+        problems.append("library/tables/pyproject.toml must declare the version of operon-table-library")
+    table_wheel = f"operon_table_library-{table_version}-py3-none-any.whl"
+
     required_literals = {
         "scripts/build_platform_packages.py": [
             f"operon-{expected}-", f"studio-{expected}-",
@@ -152,14 +166,14 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
         "scripts/build_windows_setup.py": [
             f'operon-{expected}-", "studio-{expected}-',
             f"operon-{expected}-{{build}}-windows-x64-setup.exe",
-            f"operon_library-operon-seed-{expected}-py3-none-any.whl",
+            table_wheel,
         ],
         "scripts/build_release.sh": [
             f"operon-{expected}-$BUILD.zip", f"studio-{expected}-$BUILD.zip",
             f"operon-{expected}-$BUILD-linux-x86_64.tar.gz",
             f"operon-{expected}-$BUILD-windows-x64-setup.exe",
             f"operon-{expected}-$BUILD-windows-x86_64.zip",
-            f"operon_library-operon-seed-{expected}-py3-none-any.whl",
+            table_wheel,
         ],
         "scripts/install_server.py": [f'PRODUCT = "{expected}"'],
         "scripts/install.ps1": [f"Operon {expected}"],
@@ -168,16 +182,9 @@ def check(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
         text = _read(root / relative)
         missing = [needle for needle in needles if needle not in text]
         if missing:
-            problems.append(f"{relative} no longer carries the {expected} packaging literal(s): {missing}")
+            problems.append(f"{relative} is missing packaging literal(s): {missing}")
         else:
             sources.append((relative, expected))
-
-    try:
-        seed = json.loads(_read(root / "library" / "seed" / "library.json"))
-        seed_version = (seed.get("library") or {}).get("version") if isinstance(seed, dict) else None
-    except ValueError:
-        seed_version = None
-    same("library/seed/library.json", seed_version)
 
     return sources, problems
 

@@ -1,152 +1,153 @@
-"""Build the Operon Windows setup executable.
+"""Build Windows Setup with its own runtime and a separate table library wheel."""
 
-The setup exe embeds one release ZIP as a resource and, when run, extracts it
-to a temporary directory and delegates to ``scripts/install_server.py``.  The
-GUI self-elevates; ``--silent --install-root PATH`` runs without a window (used
-by the release smoke tests).
-"""
 from __future__ import annotations
 
 import argparse
-import os
-import shutil
-import sys
-import struct
-import subprocess
-import zipfile
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts import portable_tables
+from scripts.package_release import check_release
 
 CSC = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
+TABLE_WHEEL = "operon_table_library-1.0.0-py3-none-any.whl"
+
+
+def _require_file(path: Path) -> None:
+    if not path.is_file() or not path.stat().st_size:
+        raise ValueError(f"missing or empty build input: {path}")
+
+
+def _check_table_wheel(wheel: Path) -> None:
+    _require_file(wheel)
+    content = portable_tables._verified(wheel)
+    if set(content) != portable_tables.layout(portable_tables.ALL):
+        raise ValueError("the release needs the complete table library")
+    info = TABLE_WHEEL.removesuffix("-py3-none-any.whl") + ".dist-info"
+    _check_archive(wheel, {f"{info}/{name}" for name in ("METADATA", "WHEEL", "RECORD")})
+
+
+def build_table_wheel(out_dir: Path) -> Path:
+    """Build offline in a clean copy so stale build files cannot enter the wheel."""
+    packages = out_dir / "packages"
+    if packages.exists():
+        raise ValueError(f"expected a fresh output directory: {packages}")
+    with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+        source = shutil.copytree(ROOT / "library/tables", Path(tmp) / "tables",
+                                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", "build"))
+        dist = Path(tmp).resolve() / "dist"
+        subprocess.run([sys.executable, "-m", "build", "--no-isolation", "--wheel", "--outdir", dist],
+                       cwd=source, check=True, timeout=120)
+        wheel = dist / TABLE_WHEEL
+        _check_table_wheel(wheel)
+        packages.mkdir()
+        wheel.rename(packages / TABLE_WHEEL)
+    return packages / TABLE_WHEEL
+
+
+def check_runtime_tree(runtime: Path) -> None:
+    # docs/protocol/README.md excludes installable interpreters.
+    for item in runtime.rglob("*"):
+        if item.name.lower().endswith(".opslot"):
+            raise ValueError(f"unexpected package in runtime: {item}")
+
+
+def _check_archive(path: Path, required: set[str]) -> None:
+    _require_file(path)
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        if any(name.lower().endswith((".opslot", ".whl")) for name in names):
+            raise ValueError(f"unexpected package in archive: {path}")
+        if archive.testzip() is not None:
+            raise ValueError(f"cannot read all archive members: {path}")
+        for member in sorted(required):
+            if names.count(member) != 1 or not archive.getinfo(member).file_size:
+                raise ValueError(f"missing, empty or duplicate {member} in {path}")
+
+
+def _compile(staging: Path, source: str, target: Path, *options: str) -> None:
+    shutil.copyfile(ROOT / "scripts/windows_setup" / source, staging / source)
+    icon = ["/win32icon:operon.ico"] if (staging / "operon.ico").is_file() else []
+    command = [str(CSC), "/nologo", "/target:winexe", f"/out:{target.relative_to(staging)}",
+               "/r:System.Windows.Forms.dll", *icon, *options, source]
+    result = subprocess.run(command, cwd=staging, capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(f"{source} compilation failed: {result.stdout}\n{result.stderr}")
+    _require_file(target)
 
 
 def build(release_zip: Path, out_dir: Path, build: int) -> Path:
-    here = Path(__file__).resolve().parent / "windows_setup"
-    staging = out_dir / f".setup-stage-{build}"
-    if staging.is_dir():
-        shutil.rmtree(staging)
-    staging.mkdir(parents=True)
-    bundle = staging / "payload"
-    bundle.mkdir()
-    shutil.copyfile(release_zip, bundle / release_zip.name)
+    if release_zip.name != f"operon-1.0.0-{build}.zip":
+        raise ValueError("expected the release archive for this build")
     studio = release_zip.with_name(release_zip.name.replace("operon-1.0.0-", "studio-1.0.0-"))
-    if studio.is_file():
-        shutil.copyfile(studio, bundle / studio.name)
-    runtime = here.parent.parent / "build" / "python-runtime"
-    if runtime.is_dir() and (runtime / "python.exe").is_file():
-        shutil.copytree(runtime, bundle / "python-runtime")
-    docs = here.parent.parent / "docs" / "user"
-    for name in ("TRIAL-GUIDE-1.0.0.md", "QUICKSTART-ZH-1.0.0.md"):
-        guide = docs / name
-        if guide.is_file():
-            (bundle / "docs" / "user").mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(guide, bundle / "docs" / "user" / guide.name)
-    desktop = here.parent.parent / "build" / "desktop" / "Operon Studio.exe"
-    if desktop.is_file():
-        (bundle / "desktop").mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(desktop, bundle / "desktop" / "Operon Studio.exe")
-    else:
-        print("warning: build/desktop/Operon Studio.exe is missing; the setup "
-              "will install without the desktop launcher", flush=True)
-    icon = here.parent.parent / "assets" / "branding" / "operon.ico"
-    staged_icon = staging / "operon.ico"
-    if icon.is_file():
-        shutil.copyfile(icon, staged_icon)
-    source_cs = here / "Uninstaller.cs"
-    uninstaller_out = bundle / "Operon-uninstall.exe"
-    if sys.platform == "win32":
-        compile_target = uninstaller_out
-        compile_source = source_cs
-    else:
-        compile_source = Path("D:/opuninst-source-Uninstaller.cs")
-        shutil.copyfile(source_cs, compile_source)
-        compile_target = Path("D:/opuninst-target.exe")
-    uninstaller_icon = ["/win32icon:" + str(staged_icon).replace("/", "\\")] if staged_icon.is_file() else []
-    compiled = subprocess.run([
-        str(CSC), "/nologo", "/target:winexe",
-        "/out:" + str(compile_target).replace("/", "\\"),
-        "/r:System.Windows.Forms.dll",
-        *uninstaller_icon,
-        str(compile_source).replace("/", "\\"),
-    ], capture_output=True, text=True)
-    if compiled.returncode != 0:
-        raise SystemExit("uninstaller build failed: " + compiled.stdout + compiled.stderr)
-    if sys.platform != "win32":
-        shutil.copyfile(compile_target, uninstaller_out)
-    payload = staging / "payload.zip"
-    with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED) as archive:
-        for item in sorted(bundle.rglob("*")):
-            if item.is_file():
-                archive.write(item, item.relative_to(bundle).as_posix())
-    shutil.rmtree(bundle)
-    shutil.copyfile(here / "Setup.cs", staging / "Setup.cs")
+    runtime = ROOT / "build/python-runtime"
+    desktop = ROOT / "build/desktop/Operon Studio.exe"
+    wheel = release_zip.parent / "packages" / TABLE_WHEEL
+    _check_archive(release_zip, {"scripts/install_server.py", "operon/capsules/interpreter.py"})
+    if check_release(release_zip)["build"] != build:
+        raise ValueError("release manifest build mismatch")
+    _check_archive(studio, {"index.html", "app.js", "style.css"})
+    _check_table_wheel(wheel)
+    _require_file(runtime / "python.exe")
+    _require_file(desktop)
+    _require_file(CSC)
     target = out_dir / f"operon-1.0.0-{build}-windows-x64-setup.exe"
-    # csc.exe is a Windows binary; WSL paths (\\wsl.localhost\...) are not
-    # readable by it.  Stage on a Windows-visible drive when running on Linux.
-    if sys.platform == "win32":
-        stage_for_csc, out_for_csc = staging, target
-    else:
-        stage_for_csc = Path(f"D:/opsetup-stage-{build}")
-        if stage_for_csc.exists():
-            shutil.rmtree(stage_for_csc)
-        shutil.copytree(staging, stage_for_csc)
-        out_for_csc = Path(f"D:/opsetup-target-{build}.exe")
-    def win_path(path):
-        return str(path).replace("/", "\\")
-    setup_icon = ["/win32icon:" + win_path(stage_for_csc / "operon.ico")] if (stage_for_csc / "operon.ico").is_file() else []
-    command = [
-        str(CSC), "/nologo", "/target:winexe",
-        f"/out:{win_path(out_for_csc)}",
-        *setup_icon,
-        f"/resource:{win_path(stage_for_csc / 'payload.zip')},payload.zip",
-        "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
-        "/r:System.IO.Compression.FileSystem.dll",
-        win_path(stage_for_csc / "Setup.cs"),
-    ]
-    result = subprocess.run(command, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise SystemExit(f"csc failed: {result.stdout}\n{result.stderr}")
-    if sys.platform != "win32":
-        shutil.copyfile(out_for_csc, target)
-        shutil.rmtree(stage_for_csc, ignore_errors=True)
-    while staging.exists():
-        try:
-            shutil.rmtree(staging)
-            break
-        except OSError:
-            import time
-            time.sleep(0.2)
+    packages = out_dir / "packages"
+    same_dir = out_dir.resolve() == release_zip.parent.resolve()
+    if out_dir.is_dir() and any(item.name.lower().endswith((".opslot", ".whl")) for item in out_dir.iterdir()):
+        raise ValueError(f"unexpected package in output directory: {out_dir}")
+    if target.exists() or (packages.exists() and
+                           (not same_dir or {p.name for p in packages.iterdir()} != {TABLE_WHEEL})):
+        raise ValueError(f"unexpected existing build output: {out_dir}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Keep csc inputs local to Windows even for a checkout on a WSL UNC path.
+    with tempfile.TemporaryDirectory() as temp:
+        staging = Path(temp)
+        bundle = staging / "payload"
+        bundle.mkdir()
+        for archive in (release_zip, studio):
+            shutil.copyfile(archive, bundle / archive.name)
+        shutil.copytree(runtime, bundle / "python-runtime")
+        check_runtime_tree(bundle / "python-runtime")
+        (bundle / "desktop").mkdir()
+        shutil.copyfile(desktop, bundle / "desktop" / desktop.name)
+        icon = ROOT / "assets/branding/operon.ico"
+        if icon.is_file():
+            shutil.copyfile(icon, staging / "operon.ico")
+        _compile(staging, "Uninstaller.cs", bundle / "Operon-uninstall.exe")
+        with zipfile.ZipFile(staging / "payload.zip", "w", zipfile.ZIP_DEFLATED) as payload:
+            for item in sorted(bundle.rglob("*")):
+                if item.is_file():
+                    payload.write(item, item.relative_to(bundle).as_posix())
+        _compile(staging, "Setup.cs", staging / target.name, "/resource:payload.zip,payload.zip",
+                 "/r:System.Drawing.dll", "/r:System.IO.Compression.FileSystem.dll")
+        if not same_dir:
+            packages.mkdir()
+            shutil.copyfile(wheel, packages / TABLE_WHEEL)
+        shutil.copyfile(staging / target.name, target)
     return target
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--release", required=True)
+    parser.add_argument("--release", type=Path, required=True)
     parser.add_argument("--build", type=int, required=True)
-    parser.add_argument("--out", default=".release")
+    parser.add_argument("--out", type=Path, default=Path(".release"))
     args = parser.parse_args()
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    target = build(Path(args.release), out, args.build)
-    source_dir = Path(args.release).resolve().parent
-    packages = out / "packages"
-    if packages.is_dir():
-        shutil.rmtree(packages)
-    packages.mkdir(parents=True)
-    packaged = []
-    wheel = source_dir / "operon_library-operon-seed-1.0.0-py3-none-any.whl"
-    if wheel.is_file():
-        shutil.copyfile(wheel, packages / wheel.name)
-        packaged.append(wheel.name)
-    else:
-        print("warning: no operator library wheel in release directory", flush=True)
-    for slot_package in sorted(source_dir.glob("*.opslot")):
-        shutil.copyfile(slot_package, packages / slot_package.name)
-        packaged.append(slot_package.name)
-    if not any(item.endswith(".opslot") for item in packaged):
-        print("warning: no slot package (.opslot); run scripts/build_reference_slot.py", flush=True)
-    print("external packages:", packages)
-    for name in packaged:
-        print(" ", packages / name)
+    try:
+        target = build(args.release, args.out, args.build)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+        parser.error(str(error))
+    print("external package:", args.out / "packages" / TABLE_WHEEL)
     print(target, target.stat().st_size)
 
 
