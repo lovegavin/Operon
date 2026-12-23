@@ -1,202 +1,163 @@
-"""Capsule HTTP routes go through InstructionService: plan pinning, auto-publish.
+"""Legacy CLI and HTTP access only historical metadata, per docs/protocol/README.md."""
 
-The capsule API never picks a tree and never calls the dispatcher directly; it
-publishes a short-lived plan owned by the selected tree and issues one
-instruction, so the peer/remote path is the same as any other instruction.
-"""
-
-from __future__ import annotations
-
+import argparse
+import hashlib
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+import pytest
 
-from operon.capsule.service import CapsuleService
-from operon.instruction import InstructionService
-from operon.plan_store import PlanStore
-from operon.tree_registry import TreeRegistry, compute_tree_fp, machine_id, tree_name
-
-LIBRARY_CHECK = lambda operators: {"ok": True, "detail": "test library", "missing": []}  # noqa: E731
-ACTOR = {"X-Studio-Token": "studio-token"}
-
-
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="")
+from operon.capsule import cli
+from operon.capsule.errors import CapsuleError
+from operon.capsule.identity import make_identity, write_identity
+from operon.remote.runtime import RemoteJobLedger
+from src.web.capsule_api import mount_capsules
+from src.web.remote_capsule_api import mount_remote_capsules
 
 
-def make_source(root: Path) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    _write(root / "graph.json", json.dumps({"nodes": [{"id": "load", "operator": "acf.read"}]}))
-    _write(root / "operators" / "acf" / "operator.json", json.dumps({"id": "acf.read"}))
-    _write(root / "operators" / "acf" / "main.py", "VALUE = 1\n")
-    _write(root / "params" / "load" / "parameters.json", "{}")
-    _write(root / "inputs" / "load" / "sample.json", '{"value": 1}\n')
-    _write(root / "environment.lock.json", "{}")
-    _write(root / "slots.json", json.dumps([{"slot_abi": "cpu", "slot_version": "1.0.0"}]))
-    return root
+CAP = "cap1_" + "a" * 64
+HEADERS = {"x-studio-token": "test"}
+BASE = "/api/v1"
+LOCAL = BASE + "/capsules"
+REMOTE = BASE + "/remote/capsules"
 
 
-def install_tree(root: Path, version: str = "7.0.0", uuid_value: str = "capsule-api",
-                 slots=(("cpu", "1.0.0"),)) -> str:
-    tree_fp = compute_tree_fp(machine_id(root), uuid_value)
-    path = root / "versions" / tree_name(version, tree_fp)
-    path.mkdir(parents=True, exist_ok=True)
-    declared = []
-    for abi, slot_version in slots:
-        (path / "slots" / str(abi) / slot_version).mkdir(parents=True, exist_ok=True)
-        declared.append({"slot_abi": abi, "slot_version": slot_version})
-    (path / "ecosystem.json").write_text(json.dumps({"slots": declared}), encoding="utf-8")
-    TreeRegistry(root).add(version, "a" * 64, uuid_value, tree_fp=tree_fp)
-    return tree_fp
+def _snapshot(root):
+    return {path.relative_to(root): (path.stat().st_mtime_ns, path.read_bytes() if path.is_file() else None)
+            for path in root.rglob("*")}
 
 
-class Recorder:
-    def __init__(self, answer=None):
-        self.calls = []
-        self.answer = answer if answer is not None else {"run_id": "run-1", "status": "finished",
-                                                         "tree_fp": "", "result_ref": "runs/run-1"}
-
-    def __call__(self, tree, request):
-        self.calls.append((tree, request))
-        return dict(self.answer)
-
-
-@pytest.fixture()
-def store(tmp_path):
-    return CapsuleService(tmp_path / "capsules", created_by="tester", library_check=LIBRARY_CHECK)
-
-
-def build_capsule(store, tmp_path):
-    return store.build(make_source(tmp_path / "source"))["capsule_id"]
+@pytest.fixture
+def history(tmp_path):
+    store = tmp_path / "capsules"
+    identity = make_identity(CAP, "a" * 64, created_at="2026-12-10", created_by="sensitive")
+    write_identity(store, identity)
+    plan = store / CAP / "plan"
+    plan.mkdir()
+    (plan / "manifest.json").write_text(json.dumps({"steps": [{"operator": "test"}],
+                                                   "required_slots": ["sensitive"]}), encoding="utf-8")
+    (plan / "asset-plan.json").write_text('{"file": "sensitive"}', encoding="utf-8")
+    ledger = RemoteJobLedger(tmp_path / "jobs.json")
+    ledger.upsert(connection="one", job_id="job-1", capsule_id=CAP, status="pulled", payload="sensitive")
+    ledger.upsert(connection="two", job_id="job-1", capsule_id="other", status="failed", note="sensitive")
+    return store, ledger
 
 
-def make_app(tmp_path, capsules, instructions):
-    from src.web.capsule_api import mount_capsules
+@pytest.fixture
+def http(tmp_path):
+    def actor(request, scope):
+        assert scope == "context"
+        if request.headers.get("x-studio-token") != "test":
+            raise HTTPException(403)
+        return "user"
 
+    def no_contact(*args, **kwargs):
+        pytest.fail("Unexpected dispatch or network call")
+
+    manager = SimpleNamespace(state={"profiles": {"one": {"password": "sensitive"}}}, connections={},
+                              connect=no_contact, call=no_contact, status=no_contact)
+    plugins = SimpleNamespace(state=lambda: {"descriptors": [{"id": "test"}]})
+    service = SimpleNamespace(root=tmp_path, directory=tmp_path, remotes=manager, plugins=plugins)
+    application = SimpleNamespace(service=service, instructions=SimpleNamespace(issue=no_contact))
     app = FastAPI()
-    application = SimpleNamespace(
-        service=SimpleNamespace(root=tmp_path, directory=tmp_path,
-                                plugins=SimpleNamespace(state=lambda: {
-                                    "descriptors": [{"id": "acf.read", "kind": "operator"}],
-                                    "packages": []})),
-        capsules=capsules,
-        instructions=instructions,
-    )
-    bridge = SimpleNamespace(actor=lambda request, scope: "tester")
+    app.state.remote_runtime = SimpleNamespace(ledger=RemoteJobLedger(tmp_path / "jobs.json"))
+    bridge = SimpleNamespace(actor=actor)
     mount_capsules(app, application, bridge)
-    return app
+    mount_remote_capsules(app, application, bridge)
+    with TestClient(app) as client:
+        yield client
 
 
-def client(tmp_path, store, instructions):
-    return TestClient(make_app(tmp_path, store, instructions))
+@pytest.mark.parametrize("action", [
+    "pack", "build", "run", "repack", "export", "import", "accept", "reject", "remove",
+])
+def test_cli_discards_retired_commands_before_constructing_any_service(tmp_path, action):
+    parser = argparse.ArgumentParser()
+    cli.capsule_parser(parser.add_subparsers())
+    with pytest.raises(SystemExit):
+        parser.parse_args(["capsule", action, "source", "--slot-version", "1"])
+    for remote in (True, False):
+        with pytest.raises(SystemExit, match="read-only"):
+            cli.execute_capsule(SimpleNamespace(capsule_action=action, store=tmp_path / "missing",
+                                                capsule_id=CAP, execute=True, remote=remote, slot_version="1"))
+    assert not list(tmp_path.iterdir())
 
 
-def run_body(**extra):
-    return {"execute": False, **extra}
+@pytest.mark.parametrize("url", [
+    LOCAL, LOCAL + "/import", LOCAL + "/" + CAP + "/run", LOCAL + "/" + CAP + "/repack",
+    LOCAL + "/" + CAP + "/accept", LOCAL + "/" + CAP + "/reject", LOCAL + "/" + CAP + "/export",
+    REMOTE, REMOTE + "/" + CAP + "/fetch", BASE + "/remote/plans", BASE + "/remote/plans/id/download",
+    BASE + "/connections/one/reconnect", BASE + "/connections/one/connect",
+])
+def test_removed_writes_do_not_prepare_a_plan_or_contact_a_peer(tmp_path, http, history, url):
+    before = _snapshot(tmp_path)
+    for data in ({}, {"source": "sensitive", "slot_version": "1", "execute": False},
+                 {"source": CAP, "mode": "remote", "target": "peer", "connection": "one",
+                  "execute": True, "plan_id": "old", "plan": {"slots": []}}):
+        reply = http.post(url, headers=HEADERS, json=data)
+        assert reply.status_code in (404, 405)
+        assert "sensitive" not in reply.text
+    assert _snapshot(tmp_path) == before
 
 
-def run_plan_body(store, capsule_id):
-    """The body the gateway publishes: the capsule's own slot requirements."""
-    manifest = store.inspect(capsule_id)["manifest"]
-    return {"capsule_id": capsule_id, "slots": list(manifest.get("slots") or [])}
+def test_authorized_history_never_exports_imports_deletes_or_discloses_files(tmp_path, history, http):
+    store, ledger = history
+    archive = store / "sample.capsule"
+    archive.write_text("sensitive", encoding="utf-8")
+    before = _snapshot(tmp_path)
+
+    def read(url):
+        assert http.get(url).status_code == 403
+        reply = http.get(url, headers=HEADERS)
+        assert reply.status_code == 200
+        assert not any(word in reply.text for word in ("sensitive", "slot", "schema", "password", "path"))
+        return reply.json()
+
+    def execute(action, capsule=CAP):
+        return cli.execute_capsule(SimpleNamespace(capsule_action=action, store=store, capsule_id=capsule))
+
+    assert read(LOCAL)["capsules"] == execute("list")
+    url = LOCAL + "/" + CAP
+    item = read(url)
+    assert item["capsule_id"] == CAP and item["runnable"] is False
+    assert item == read(url + "/open") == read(url + "/identity") == execute("open") == execute("show")
+    assert read(url + "/library")["result"]["ok"]
+    plan = (store / CAP / "plan/asset-plan.json").read_bytes()
+    assert read(url + "/asset-plan") == execute("asset-plan") == {
+        "capsule_id": CAP, "bytes": len(plan), "sha256": hashlib.sha256(plan).hexdigest()}
+    with pytest.raises(CapsuleError):
+        execute("open", str(archive))
+    assert http.get(LOCAL + "/sample.capsule/open", headers=HEADERS).status_code == 422
+    assert http.get(url + "/archive", headers=HEADERS).status_code == 404
+    assert http.delete(url, headers=HEADERS).status_code == 405
+    assert read(BASE + "/connections") == [{"profile": {"id": "one"}, "connected": False}]
+    for suffix in ("", "/receipt"):
+        path = REMOTE + "/job-1" + suffix
+        assert read(path + "?connection=one")["capsule_id"] == CAP
+        assert read(path + "?connection=two")["status"] == "failed"
+        for query in ("", "?connection=missing"):
+            assert http.get(path + query, headers=HEADERS).status_code == 404
+    assert _snapshot(tmp_path) == before
 
 
-# -- run --------------------------------------------------------------------
-
-def test_run_without_plan_publishes_one_and_issues(tmp_path, store):
-    tree_fp = install_tree(tmp_path)
-    capsule_id = build_capsule(store, tmp_path)
-    recorder = Recorder(answer={"run_id": "run-1", "status": "finished",
-                                "tree_fp": tree_fp, "result_ref": "runs/run-1"})
-    instructions = InstructionService(tmp_path, dispatch_fn=recorder)
-    response = client(tmp_path, store, instructions).post(
-        f"/api/v1/capsules/{capsule_id}/run", json=run_body())
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["run_id"] == "run-1"
-    assert body["instruction_id"].startswith("ins-")
-    assert body["result_ref"] == "runs/run-1"
-    plans = PlanStore(tmp_path).list(scope="capsule-run")
-    assert len(plans) == 1
-    assert plans[0]["payload"]["capsule_id"] == capsule_id
-    tree, request = recorder.calls[0]
-    assert request["op"] == "capsule.run"
-    assert request["payload"]["capsule_id"] == capsule_id
-    assert request["plan"]["plan_id"] == plans[0]["plan_id"]
+def test_reads_do_not_create_a_store_or_quarantine_broken_history(tmp_path, http):
+    (tmp_path / "jobs.json").write_text("invalid", encoding="utf-8")
+    before = _snapshot(tmp_path)
+    assert http.get(LOCAL, headers=HEADERS).json() == {"capsules": []}
+    assert http.get(LOCAL + "/" + CAP, headers=HEADERS).status_code == 404
+    assert http.get(REMOTE + "/job-1?connection=one", headers=HEADERS).status_code == 404
+    assert _snapshot(tmp_path) == before
 
 
-def test_run_with_plan_pins_the_published_sha(tmp_path, store):
-    tree_fp = install_tree(tmp_path)
-    capsule_id = build_capsule(store, tmp_path)
-    record = PlanStore(tmp_path).publish(
-        tree_fp, "capsule-run", run_plan_body(store, capsule_id),
-        created_by=tree_fp)
-    recorder = Recorder(answer={"run_id": "run-pinned", "status": "finished",
-                                "tree_fp": tree_fp, "result_ref": "runs/run-pinned"})
-    response = client(tmp_path, store, InstructionService(tmp_path, dispatch_fn=recorder)).post(
-        f"/api/v1/capsules/{capsule_id}/run",
-        json=run_body(plan_id=record["plan_id"], plan_sha256=record["plan_sha256"]))
-    assert response.status_code == 200, response.text
-    assert response.json()["run_id"] == "run-pinned"
-    assert recorder.calls[0][1]["plan"]["plan_id"] == record["plan_id"]
-    assert len(PlanStore(tmp_path).list(scope="capsule-run")) == 1
-
-
-def test_run_with_a_wrong_sha_is_refused(tmp_path, store):
-    tree_fp = install_tree(tmp_path)
-    capsule_id = build_capsule(store, tmp_path)
-    record = PlanStore(tmp_path).publish(
-        tree_fp, "capsule-run", run_plan_body(store, capsule_id), created_by=tree_fp)
-    response = client(tmp_path, store, InstructionService(tmp_path, dispatch_fn=Recorder())).post(
-        f"/api/v1/capsules/{capsule_id}/run",
-        json=run_body(plan_id=record["plan_id"], plan_sha256="0" * 64))
-    assert response.status_code == 409, response.text
-    assert response.json()["code"] == "plan_sha_mismatch"
-
-
-def test_run_never_calls_the_dispatcher_directly(tmp_path, store, monkeypatch):
-    install_tree(tmp_path)
-    capsule_id = build_capsule(store, tmp_path)
-    rec = Recorder()
-
-    def refuse(*args, **kwargs):
-        raise AssertionError("the capsule API must not call dispatch_capsule directly")
-
-    monkeypatch.setattr("operon.dispatch.dispatch_capsule", refuse)
-    response = client(tmp_path, store, InstructionService(tmp_path, dispatch_fn=rec)).post(
-        f"/api/v1/capsules/{capsule_id}/run", json=run_body())
-    assert response.status_code == 200, response.text
-
-
-# -- pack -------------------------------------------------------------------
-
-def test_pack_pins_the_slot_version(tmp_path, store):
-    tree_fp = install_tree(tmp_path, slots=[("cpu", "1.0.0")])
-    recorder = Recorder(answer={"capsule_id": "cap-packed", "tree_fp": tree_fp,
-                                "slot_abi": "cpu", "slot_version": "1.0.0"})
-    response = client(tmp_path, store, InstructionService(tmp_path, pack_fn=recorder)).post(
-        "/api/v1/capsules", json={"source": str(make_source(tmp_path / "source2")),
-                                  "slot_version": "1.0.0"})
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["built"] is True
-    assert body["instruction_id"].startswith("ins-")
-    assert recorder.calls[0][1]["payload"]["source"] == str(tmp_path / "source2")
-    plans = PlanStore(tmp_path).list(scope="capsule-init")
-    assert plans and plans[0]["payload"]["slot_version"] == "1.0.0"
-
-
-def test_pack_refuses_a_tree(tmp_path, store):
-    install_tree(tmp_path)
-    response = client(tmp_path, store, InstructionService(tmp_path, pack_fn=Recorder())).post(
-        "/api/v1/capsules", json={"source": str(make_source(tmp_path / "source3")),
-                                  "tree": "whatever"})
-    assert response.status_code == 422, response.text
-    body = response.json()
-    assert body["code"] == "instruction_invalid"
-    assert body["field"] == "tree"
+@pytest.mark.parametrize("filename", ["identity.json", "plan/asset-plan.json", "jobs.json"])
+def test_linked_history_never_returns_other_file_contents(history, http, tmp_path, filename):
+    store, ledger = history
+    target = ledger.path if filename == "jobs.json" else store / CAP / filename
+    (tmp_path / "private").hardlink_to(target)
+    before = _snapshot(tmp_path)
+    url = REMOTE + "/job-1?connection=one" if target == ledger.path else LOCAL + "/" + CAP + "/asset-plan"
+    reply = http.get(url, headers=HEADERS)
+    assert reply.status_code == 404 and "sensitive" not in reply.text
+    assert _snapshot(tmp_path) == before
