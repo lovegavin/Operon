@@ -3096,10 +3096,13 @@ class RootApp:
     def cmd_library_installer_deploy_assets(self, args):
         from .libraries import LibraryError, deploy_assets
 
+        session = self.load_session()
+        account = self.accounts.verify(session["token"]) if session else None
         try:
             result = deploy_assets(
                 Path(self.data),
                 fetched_dir=args.fetched_dir,
+                account=account,
                 library=args.library,
                 version=args.version,
                 plan=args.plan,
@@ -3816,6 +3819,7 @@ class RootApp:
             return deploy_assets(
                 Path(self.data),
                 plan=str(path),
+                account=record,
                 fetched_dir=fetched_dir or None,
                 mode=mode,
                 max_bytes=params.get("max_bytes"),

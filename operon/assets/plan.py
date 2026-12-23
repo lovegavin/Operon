@@ -235,6 +235,16 @@ def _document(manifest: AssetManifest, entries: list[dict[str, Any]], platform: 
     }
 
 
+def _entry_bytes(entries):
+    sizes = []
+    for entry in entries if isinstance(entries, list) else ():
+        size = entry.get("size", 0) if isinstance(entry, Mapping) else 0
+        if type(size) is not int or size < 0:
+            raise _fail("entry size must be a non-negative integer")
+        sizes.append(size)
+    return sum(sizes)
+
+
 def finalize_plan(document: Mapping[str, Any], created_at: str | None = None, *,
                   require_complete: bool = True,
                   data_root: str | os.PathLike[str] | None = None,
@@ -261,11 +271,8 @@ def finalize_plan(document: Mapping[str, Any], created_at: str | None = None, *,
         )
     body = {key: value for key, value in document.items()
             if key not in ("plan_id", "created_at", "origin", "content_sha256")}
-    sizes = [int(entry.get("size") or 0)
-             for entry in body.get("entries") or ()
-             if isinstance(entry, Mapping)]
     if "bytes_total" not in body:
-        body["bytes_total"] = sum(sizes)
+        body["bytes_total"] = _entry_bytes(body.get("entries"))
     body["plan_id"] = _digest(body)
     body["created_at"] = created_at or _timestamp()
     return validate_plan(body, require_complete=require_complete)
@@ -285,6 +292,10 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
 
     check_artifact_fields(document)
     check_artifact_fields(existing)
+    if (any(isinstance(p.get("source"), Mapping) and "files" in p["source"] for p in (document, existing))
+            and (document.get("source") != existing.get("source")
+                 or document.get("capsule_id") != existing.get("capsule_id"))):
+        raise _fail("An edit cannot change the declared file requirements")
     if document.get("operators") != existing.get("operators"):
         raise _fail("An edit cannot reassign operator asset references")
     from . import resolver
@@ -298,10 +309,7 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
         raise _fail("plan_id cannot be changed while editing a saved plan",
                     "asset_plan_id_mismatch")
     candidate = dict(document)
-    entries = candidate.get("entries") if isinstance(candidate.get("entries"), list) else []
-    candidate["bytes_total"] = sum(
-        int(entry.get("size") or 0) for entry in entries if isinstance(entry, dict)
-    )
+    candidate["bytes_total"] = _entry_bytes(candidate.get("entries"))
     checked = finalize_plan(candidate, created_at=existing.get("created_at"),
                             require_complete=require_complete)
     checked["content_sha256"] = checked["plan_id"]
@@ -966,19 +974,20 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
     check_artifact_fields(plan)
     operator_plan = source["type"] == "operator"
     library_plan = source["type"] == "library"
+    selected_files = "files" in source
     if operator_plan and (not isinstance(source.get("operator"), str) or not source["operator"]):
         raise _fail("operator plan must name its operator")
     manifest = plan.get("manifest")
     if manifest is not None:
         _check_manifest_record(manifest)
-    elif not (operator_plan or library_plan):
+    elif not (operator_plan or library_plan or selected_files):
         raise _fail("plan must record manifest.key_id and manifest.seq")
     entries = plan.get("entries")
-    if not isinstance(entries, list) or (not entries and not (library_plan or operator_plan)):
+    if not isinstance(entries, list) or (not entries and not (library_plan or operator_plan or selected_files)):
         raise _fail("plan entries must be a non-empty list")
     operators = plan.get("operators")
     if operators is not None:
-        if not library_plan or not isinstance(operators, Mapping):
+        if not (library_plan or selected_files) or not isinstance(operators, Mapping):
             raise _fail("only a library plan records operators")
         for name, keys in operators.items():
             if not isinstance(name, str) or not name:
@@ -991,6 +1000,8 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
         if not isinstance(entry, Mapping):
             raise _fail("plan entry must be an object")
         required = {"id", "version", "kind", "platform", "unpack"}
+        if selected_files:
+            required.add("placement")
         if not set(entry) <= required | {"sha256", "size", "urls", "sources", "requires"}:
             raise _fail("plan entry carries unknown fields")
         if not required <= set(entry):
@@ -1008,7 +1019,7 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
         if entry.get("sha256") is not None:
             _hex(entry["sha256"], "entry sha256")
         size = entry.get("size", 0)
-        if not isinstance(size, int) or size < 0:
+        if type(size) is not int or size < 0:
             raise _fail("entry size must be a non-negative integer")
         if entry.get("urls") is not None:
             _validate_urls(entry["urls"], entry)
@@ -1030,8 +1041,12 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
         for name, references in operators.items():
             if set(references) - selectors:
                 raise _fail(f"{name} refers to a missing asset", "asset_plan_incomplete")
+    if selected_files:
+        from .local_files import validate_selection
+
+        validate_selection(plan)
     declared_total = plan.get("bytes_total")
-    if declared_total is not None and declared_total != total:
+    if declared_total is not None and (type(declared_total) is not int or declared_total != total):
         raise _fail("bytes_total does not match the entries")
     requires = plan.get("requires")
     if requires is not None:
@@ -1146,6 +1161,15 @@ def publish_plan(assets_root: str | os.PathLike[str], plan: Mapping[str, Any], *
     with _exclusive(root):
         directory.mkdir(parents=True, exist_ok=True)
         target = directory / _published_name(plan, record)
+        if "files" in plan["source"]:
+            # An uploaded selection may already exist under the full identifier.
+            for candidate in (directory / (plan["plan_id"] + ".json"), target):
+                if candidate.is_file():
+                    existing = load_plan(candidate)
+                    if any(existing.get(field) != plan.get(field)
+                           for field in ("plan_id", "created_by", "operators", "source", "capsule_id")):
+                        raise _fail("Saved selection does not match its origin", "asset_plan_exists")
+                    return candidate
         if target.is_file():
             try:
                 existing = load_plan(target)
@@ -1258,6 +1282,8 @@ def _check_status(checks):
 def prepare_plan(plan: Mapping[str, Any], manifest: AssetManifest,
                  store_root: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     plan = validate_plan(plan)
+    if "files" in plan["source"]:
+        raise _fail("Local file selections do not use an external manifest")
     document = _document_of(manifest)
     recorded = plan.get("manifest")
     if isinstance(recorded, Mapping):
@@ -1307,6 +1333,10 @@ def prepare_authored_plan(plan: Mapping[str, Any],
     """
 
     plan = validate_plan(plan)
+    if "files" in plan["source"]:
+        if store_root is None:
+            raise _fail("Choose the installed file library to check")
+        return prepare_store_plan(plan, store_root)
     if plan["source"]["type"] not in ("operator", "library"):
         raise _fail("authored preparation requires an operator or library plan", "asset_plan_authored")
     checks = []
@@ -1339,7 +1369,12 @@ def prepare_store_plan(plan: Mapping[str, Any],
                        store_root: str | os.PathLike[str]) -> dict[str, Any]:
     """Verify every installed artifact before reporting it ready."""
     plan = validate_plan(plan)
-    checks = _check_installations(store_root, plan["entries"])
+    if "files" in plan["source"]:
+        from .local_files import verify_selection
+
+        checks = verify_selection(Path(store_root), plan)
+    else:
+        checks = _check_installations(store_root, plan["entries"])
     for entry, check in zip(plan["entries"], checks):
         sources = entry.get("sources")
         if sources is not None and not any(source_kind(s) in ("local", "http", "https") for s in sources):
@@ -1350,7 +1385,9 @@ def prepare_store_plan(plan: Mapping[str, Any],
               "store": str(store_root), "entries": checks,
               "needs_assets": [r["id"] for r in checks if r["state"] != STATUS_READY]}
     if status != STATUS_READY:
-        result["hint"] = "install the missing bytes with: operon assets install <plan_id> --store <root>"
+        result["hint"] = ("Request administrator deployment of the selected workspace files"
+                          if "files" in plan["source"] else
+                          "install the missing bytes with: operon assets install <plan_id> --store <root>")
     from .install import load_readiness
     readiness = load_readiness(store_root, plan["plan_id"])
     if readiness is not None:
@@ -1643,6 +1680,11 @@ def _prepare_assets(args) -> dict[str, Any]:
 
     store = _store_root(args)
     plan = _load_plan_for_store(store, _plan_reference(args))
+    if "files" in plan["source"]:
+        if getattr(args, "manifest", None) or getattr(args, "from_capsule", None):
+            raise _fail("Local file selections already contain their frozen requirements")
+        if store.name != "assets":
+            store = store / "assets"
     manifest = None
     if getattr(args, "manifest", None) is not None:
         keyring = load_keyring(Path(args.keyring).read_text(encoding="utf-8"))
@@ -1652,7 +1694,7 @@ def _prepare_assets(args) -> dict[str, Any]:
         from .install import install_plan
         applied = install_plan(plan, store, manifest=manifest, base_dir=Path.cwd())
     if getattr(args, "manifest", None) is None:
-        if plan["source"]["type"] not in ("operator", "library"):
+        if plan["source"]["type"] not in ("operator", "library") and "files" not in plan["source"]:
             raise _fail("a capsule plan needs --manifest", "asset_manifest_required")
         result = prepare_store_plan(plan, store)
         result["check"] = bool(getattr(args, "check", False))

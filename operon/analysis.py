@@ -534,6 +534,23 @@ class Workspace:
     def _verified(self, capsule):
         return self._plan(capsule)[1]
 
+    def asset_plan(self, creator, *, capsule=None, names=None, version=None):
+        if capsule is not None:
+            if names or version is not None:
+                raise AnalysisError('invalid_argument', 'Select a library or a frozen capsule')
+            operators = self._verified(capsule)[2]
+        else:
+            catalog = _catalog()
+            if not names or len(names) != len(set(names)):
+                raise AnalysisError('invalid_argument', 'Select distinct installed operators')
+            for name in names:
+                catalog.check(name)
+            operators = {key: row for key, row in catalog.items()
+                         if key[0] in names and (version is None or key[1] == version)}
+            if len(operators) != len(names) or {key[0] for key in operators} != set(names):
+                raise AnalysisError('operator_not_found', 'Selected operator or implementation is unavailable')
+        return local_files.selection(operators, creator, capsule=capsule)
+
     def _requirements(self, capsule):
         if capsule is None:
             operators = _catalog()

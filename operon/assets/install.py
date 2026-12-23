@@ -605,6 +605,8 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
         file_set = False
     else:
         plan = validate_plan(plan)
+        if "files" in plan["source"]:
+            raise AssetError("permission_denied", "Deploy these files through the authenticated root")
 
     def report(**event: Any) -> None:
         # Progress reporting is an observer. A broken observer must never turn

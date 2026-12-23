@@ -171,7 +171,8 @@ def test_every_mapped_tool_exists(surfaces):
             assert ('ticket' in schema['properties']) == (row['ticket'] != 'none')
             if row['ticket'] != 'none':
                 required = row['ticket'] == 'plan' or name in {
-                    'account.grant-compute', 'account.revoke-compute', 'account.set-compute-limits'}
+                    'account.grant-compute', 'account.revoke-compute', 'account.set-compute-limits',
+                    'library-installer.deploy-assets'}
                 assert ('ticket' in schema.get('required', [])) == required, name
 
 

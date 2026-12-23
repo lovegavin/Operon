@@ -265,6 +265,9 @@ def _is_read_only_root_update(
     return not (supplied.get("apply") or supplied.get("rollback"))
 
 
+_EXTERNAL_APPROVAL = COMPUTE_COMMANDS | {"library-installer.deploy-assets"}
+
+
 def _admin_ticket_command(
     command: CommandSpec,
     account: Mapping[str, Any] | None,
@@ -277,7 +280,7 @@ def _admin_ticket_command(
     consume or issue a ticket.  ``arguments is None`` is the schema view; a
     concrete dispatch always supplies the validated payload.
     """
-    if account is None or command.ticket != "command" or command.id in COMPUTE_COMMANDS:
+    if account is None or command.ticket != "command" or command.id in _EXTERNAL_APPROVAL:
         return False
     if not authorization.is_admin(account):
         return False
@@ -762,8 +765,8 @@ def dispatch_tool(
         )
     payload = dict(arguments or {})
     if (command.id == "elevated.issue"
-            and str(payload.get("purpose") or "").strip().partition(":")[0] in COMPUTE_COMMANDS):
-        return _error("permission_denied", "Compute changes require independent owner approval outside MCP")
+            and str(payload.get("purpose") or "").strip().partition(":")[0] in _EXTERNAL_APPROVAL):
+        return _error("permission_denied", "This operation requires independent approval outside MCP")
     if command.id == "analysis.list" and payload and not _scope_allows(scope, "analysis.result"):
         return _error("scope_denied", "Filtered history also requires analysis.result")
     unknown = sorted(set(payload) - _argument_names(command))
@@ -828,12 +831,12 @@ def dispatch_tool(
             return _error(_TICKET_ERRORS.get(exc.code, exc.code), str(exc))
         ticket = str(issued["token"])
         issued_ticket_id = str(issued["token_id"])
-    if ticket is not None and command.id in COMPUTE_COMMANDS and not ticket.startswith("elv."):
-        return _error("ticket_unknown", "Invalid compute approval")
+    if ticket is not None and command.id in _EXTERNAL_APPROVAL and not ticket.startswith("elv."):
+        return _error("ticket_unknown", "Invalid approval")
     if ticket is not None:
         # The root CLI catalog gate consumes the ticket exactly once.
         tail = [*tail, "--ticket", ticket]
-    scrub_ticket = ticket if issued_ticket_id is not None or command.id in COMPUTE_COMMANDS else None
+    scrub_ticket = ticket if issued_ticket_id is not None or command.id in _EXTERNAL_APPROVAL else None
     session = accounts.issue_local_session(
         str(account.get("username")), source="mcp", channel="mcp"
     )
@@ -860,6 +863,12 @@ def dispatch_tool(
         if (current.get("role") != role or current.get("created_at") != account.get("created_at")
                 or not _scope_allows(str(current.get("scope") or "*"), command.id)):
             return _error("permission_denied", "Receipt access changed while waiting")
+    if command.id in {"asset.resolve", "asset.list", "asset.status"} and isinstance(result, dict):
+        result.pop("mailbox", None)
+        detail = (result.get("receipt") or {}).get("detail")
+        if isinstance(detail, dict):
+            for field in ("console_path", "plan_path", "plans_root", "assets_root"):
+                detail.pop(field, None)
     if scrub_ticket:
         result = _redact_ticket(result, scrub_ticket)
     details: dict[str, Any] = {

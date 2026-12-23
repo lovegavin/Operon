@@ -944,7 +944,7 @@ async function loadRootTargets() {
   return state.rootTargets;
 }
 
-async function withTicket(command, args, run) {
+async function withTicket(command, args, run, selection) {
   const epoch = state.sessionEpoch;
   let outcome = await run(command, args);
   if (!outcome.ok && outcome.error && outcome.error.code === "ticket_required") {
@@ -966,6 +966,12 @@ async function withTicket(command, args, run) {
       detail = L(`核对本根账户 ${args.name} 的计算额度。`, `Review compute limits for ${args.name} on this root.`) +
         " " + formatLimits(args) + " " +
         L(`降低额度可能中止运行。请输入 ${who} 的密码。`, `Lower limits may stop active runs. Enter the password for ${who}.`);
+    }
+    if (command === "library-installer.deploy-assets" && hasDeclaredFiles(selection)) {
+      const files = selection.entries.map(entry => entry.sources[0].path + " (SHA-256 " + entry.sha256 + ")");
+      detail = L("从你的工作区硬链接以下文件到本根共享资产库，已核验的文件将复用。修改源文件也会影响共享副本。",
+                 "Hardlink these workspace files into this root's shared asset library, reusing verified files. Changes to a source affect its shared copy.") +
+        " " + files.join(" · ") + " " + detail;
     }
     const ticket = await requestTicket(purpose, detail, "local", state.account ? state.account.username : "");
     if (epoch !== state.sessionEpoch) throw new Error("Session changed");
@@ -6858,9 +6864,18 @@ async function loadAssetPlanOperators() {
   host.innerHTML = `<p class="asset-empty small">${esc(L("正在读取该算子库的算子清单…", "Loading operators for this library…"))}</p>`;
   renderAssetOperatorCount();
   try {
-    const result = await runQuery("operator.list", { library });
-    if (epoch !== state.sessionEpoch) return;
-    const operators = result.operators || [];
+    let operators;
+    if (library === "tables") {
+      const catalog = await runQuery("analysis.discover");
+      operators = catalog.operators.filter(validOperator).map(op => ({
+        id: op.name, version: op.version,
+        title: op.version + " · " + (catalog.descriptions?.[op.name]?.[currentLanguage()] || op.name),
+      }));
+    } else {
+      const result = await runQuery("operator.list", { library });
+      operators = result.operators || [];
+    }
+    if (epoch !== state.sessionEpoch || select.value !== library) return;
     state.assetOperators = operators;
     if (!operators.length) {
       host.innerHTML = `<p class="asset-empty small">${esc(L("该算子库没有可选算子。", "This operator library has no available operators."))}</p>`;
@@ -6878,7 +6893,7 @@ async function loadAssetPlanOperators() {
     if (toggle) toggle.disabled = false;
     filterAssetOperators();
   } catch (error) {
-    if (epoch !== state.sessionEpoch) return;
+    if (epoch !== state.sessionEpoch || select.value !== library) return;
     state.assetOperators = [];
     host.innerHTML = `<p class="asset-empty small error">无法读取算子清单：${esc(assetErrorText(error))}</p>`;
     renderAssetOperatorCount();
@@ -6893,7 +6908,12 @@ async function loadAssets() {
   let libraryError = null;
   try {
     const document = await runQuery("library-installer.list");
-    libraries = document.libraries || [];
+    libraries = (document.libraries || []).filter(row => row.name !== "tables");
+    const tables = document.table_library;
+    if (tables?.operators?.length) libraries.unshift({name: "tables", operators: tables.operators});
+    if (tables?.state === "invalid" || tables?.state === "incomplete") {
+      libraryError = new Error(L("表格算子库不完整，仅可选择已验证的算子", "Only verified table operators are available"));
+    }
   } catch (error) { libraryError = error; }
   if (epoch !== state.sessionEpoch) return;
   state.assetLibraries = libraries;
@@ -6926,8 +6946,9 @@ async function loadAssets() {
   let capsules = [];
   let capsuleError = null;
   try {
-    const document = await runQuery("capsule.list");
-    capsules = document.capsules || [];
+    const listing = await runQuery("analysis.list");
+    const steps = new Map(listing.graphs.map(row => [row.revision, row.node_count]));
+    capsules = listing.capsules.map(row => ({...row, step_count: steps.get(row.revision)}));
   } catch (error) { capsuleError = error; }
   if (epoch !== state.sessionEpoch) return;
   if (capsuleSelect) {
@@ -6935,8 +6956,8 @@ async function loadAssets() {
     else if (!capsules.length) capsuleSelect.innerHTML = `<option value="">${esc(L("没有可用的本根胶囊", "No local capsules available"))}</option>`;
     else capsuleSelect.innerHTML = capsules.map((row) => {
       const id = row.capsule_id || row.id || "";
-      const steps = Number(row.step_count || 0);
-      return `<option value="${esc(id)}">${esc(id)} · ${steps} ${esc(L("步", "steps"))}</option>`;
+      const steps = Number.isInteger(row.step_count) ? " · " + row.step_count + " " + L("步", "steps") : "";
+      return `<option value="${esc(id)}">${esc(id + steps)}</option>`;
     }).join("");
   }
   if (libraryError) assetStatus(`读取本根算子库失败：${assetErrorText(libraryError)}，请稍后刷新或检查权限。`, true);
@@ -6974,7 +6995,12 @@ async function resolveLibraryAssetPlan() {
   const label = button ? button.textContent : "";
   if (button) { button.dataset.idleLabel = label; button.disabled = true; button.textContent = "正在提取…"; }
   try {
-    const outcome = await executeCommand("asset.resolve", { library, operators: selected.join(","), save: true });
+    const args = { library, operators: selected.join(","), save: true };
+    if (library === "tables") {
+      const versions = new Set(state.assetOperators.filter(op => selected.includes(op.id)).map(op => op.version));
+      if (versions.size === 1) args.version = [...versions][0];
+    }
+    const outcome = await executeCommand("asset.resolve", args);
     if (epoch !== state.sessionEpoch) return;
     const result = (outcome && outcome.result) || {};
     if (!outcome || !outcome.ok || !result.plan_path) {
@@ -7041,12 +7067,12 @@ async function resolveCapsuleAssetPlan() {
   }
 }
 
-async function submitAssetDeploy(planPath, feedback) {
+async function submitAssetDeploy(planPath, feedback, selection) {
   const epoch = state.sessionEpoch;
   if (!targetRootCanAdmin("local")) { feedback(targetAdminDenialText("local"), true); return null; }
   try {
     feedback("正在提交本根部署任务…");
-    const outcome = await taskWithTicket("library-installer.deploy-assets", { plan: planPath });
+    const outcome = await withTicket("library-installer.deploy-assets", { plan: planPath }, submitTask, selection);
     if (epoch !== state.sessionEpoch) return;
     if (outcome && outcome.ok) {
       const task = outcome.task || {};
@@ -7060,7 +7086,8 @@ async function submitAssetDeploy(planPath, feedback) {
     return outcome;
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
-    feedback(`部署任务未提交：${assetErrorText(error)}`, true);
+    if (error.code === "cancelled") feedback(L("已取消部署，未提交任务。", "Deployment cancelled. No task submitted."));
+    else feedback(`部署任务未提交：${assetErrorText(error)}`, true);
     return null;
   }
 }
@@ -7087,7 +7114,7 @@ async function deployPlanDocument(plan, feedback) {
       throw Object.assign(new Error(error.message || String(error)), { code: error.code || "plan_upload_failed" });
     }
     if (!material || !material.path) throw Object.assign(new Error("服务未返回部署材料路径"), { code: "plan_upload_failed" });
-    return await submitAssetDeploy(material.path, feedback);
+    return await submitAssetDeploy(material.path, feedback, plan);
   } catch (error) {
     if (epoch !== state.sessionEpoch) return;
     feedback(`部署未提交：${assetErrorText(error)}`, true);
@@ -7113,6 +7140,10 @@ function assetPlanStatus(text, error) {
   el.classList.toggle("error", Boolean(error));
   el.textContent = text;
 }
+function hasDeclaredFiles(plan) {
+  return Array.isArray(plan?.source?.files);
+}
+
 function assetPlanIsLibrary(plan) {
   return Boolean(plan && (plan.operators || plan.source) && !plan.requirements_sha256 && !plan.capsule_id);
 }
@@ -7152,7 +7183,7 @@ function buildAssetDepRows(plan, opMap, libName) {
     const shortKey = String(key).split(".").pop();
     const op = (opMap && (opMap.get(key) || opMap.get(shortKey))) || {};
     const fullName = op.id || (libName && !String(key).includes(".") ? `${libName}.${key}` : String(key));
-    const libVersion = originVersion || op.library_version || fallbackVersion || L("未标注版本", "Unspecified version");
+    const libVersion = plan.source?.implementations?.[key] || originVersion || op.library_version || fallbackVersion || L("未标注版本", "Unspecified version");
     const lib = libName || op.library || "算子库";
     return {
       index,
@@ -7169,7 +7200,11 @@ function buildAssetDepRows(plan, opMap, libName) {
 
 async function prepareAssetDepRows() {
   const plan = state.editingAssetPlan;
-  if (!plan || !state.editingAssetPlanIsLibrary) { state.assetDepRows = []; return; }
+  if (!plan || (!state.editingAssetPlanIsLibrary && !hasDeclaredFiles(plan))) { state.assetDepRows = []; return; }
+  if (hasDeclaredFiles(plan)) {
+    state.assetDepRows = buildAssetDepRows(plan, new Map(), "tables");
+    return;
+  }
   const libName = assetPlanLibraryName(plan);
   const opMap = new Map();
   if (libName) {
@@ -7200,7 +7235,7 @@ function renderAssetDependencies() {
   const foot = $("#asset-deps-foot");
   const editor = $("#asset-dep-editor");
   if (!count || !meta || !filter || !versionFilter || !toggle || !list || !empty || !foot) return;
-  if (!state.editingAssetPlanIsLibrary) {
+  if (!state.editingAssetPlanIsLibrary && !hasDeclaredFiles(plan)) {
     count.textContent = "0 条";
     meta.textContent = "胶囊个人计划不记录算子依赖";
     filter.disabled = true;
@@ -7309,7 +7344,7 @@ function closeAssetDepEditor() {
 
 function assetEntrySourceInfo(entry) {
   const sources = Array.isArray(entry && entry.sources) ? entry.sources.filter((item) => item && typeof item === "object") : [];
-  const urls = Array.isArray(entry && entry.urls) ? entry.urls.filter(Boolean) : [];
+  const urls = Array.isArray(entry && entry.urls) ? entry.urls.map(item => typeof item === "string" ? item : item?.url).filter(Boolean) : [];
   if (sources.length) {
     const first = sources[0];
     const kind = String(first.kind || first.type || "");
@@ -7337,12 +7372,21 @@ function renderAssetResources() {
   const empty = $("#asset-res-empty");
   if (empty) {
     empty.hidden = entries.length > 0;
-    empty.textContent = "当前计划没有资源条目。点击下方“添加资源条目”创建，或从上方按算子库 / 胶囊重新提取。";
+    empty.textContent = hasDeclaredFiles(plan) ? L("所选算子无需外部文件。", "No external files required.") :
+      "当前计划没有资源条目。点击下方“添加资源条目”创建，或从上方按算子库 / 胶囊重新提取。";
   }
   host.innerHTML = entries.map((entry, index) => {
     const label = entry.id || entry.requirement_id || "未命名资源";
     if (state.assetEditingResource === index && state.assetResourceDraft) {
       const draft = state.assetResourceDraft;
+      if (hasDeclaredFiles(plan)) {
+        return `<div class="asset-resource-row is-editing" data-resource-index="${index}"><div class="asset-resource-edit">
+          <label class="asset-control"><strong>${esc(label)}</strong> · ${esc(L("管理员工作区内的相对路径", "Relative path in the administrator's workspace"))}
+          <input id="asset-rs-path" value="${esc(draft.path)}" spellcheck="false"></label>
+          <p class="asset-edit-hint muted small">${esc(L("部署时核对 SHA-256，再将文件硬链接到本根资产库。", "Deployment verifies SHA-256 before linking the file to the local asset library."))}</p>
+          <div class="asset-inline-actions"><button type="button" data-asset-resource-apply="${index}">${esc(L("应用", "Apply"))}</button>
+          <button type="button" class="ghost" data-asset-resource-cancel="${index}">${esc(L("取消", "Cancel"))}</button></div></div></div>`;
+      }
       const kindOptions = ["https", "http", "rsync", "scp", "git"].map((kind) => `<option value="${kind}"${draft.kind === kind ? " selected" : ""}>${esc(ASSET_SOURCE_LABELS[kind] || kind)}</option>`).join("");
       const localOptions = ["link", "hardlink", "copy"].map((mode) => `<option value="${mode}"${(draft.localMode || "link") === mode ? " selected" : ""}>${esc(ASSET_LOCAL_MODE_LABELS[mode] || mode)}</option>`).join("");
       return `<div class="asset-resource-row is-editing" data-resource-index="${index}"><div class="asset-resource-edit"><div class="asset-resource-edit-head"><strong>编辑资源：${esc(label)}</strong><span class="asset-chip">${esc(assetKindLabel(entry.kind))}</span></div><div class="asset-modebar" role="radiogroup" aria-label="来源方式"><label class="asset-mode-option"><input type="radio" name="asset-resource-mode" value="source"${draft.mode === "source" ? " checked" : ""}> 下载源</label><label class="asset-mode-option"><input type="radio" name="asset-resource-mode" value="link"${draft.mode === "link" ? " checked" : ""}> 链接到本根已有资源</label></div><div class="asset-edit-source-fields"${draft.mode === "source" ? "" : " hidden"}><div class="asset-edit-grid"><label class="asset-control">下载方式 <select id="asset-rs-kind">${kindOptions}</select></label><label class="asset-control asset-grow">下载地址（每行一个）<textarea id="asset-rs-urls" rows="2" spellcheck="false" placeholder="https://example.org/resource.tar.gz">${esc(draft.urlsText || "")}</textarea></label></div></div><div class="asset-edit-link-fields"${draft.mode === "link" ? "" : " hidden"}><div class="asset-edit-grid"><label class="asset-control asset-grow">已有资源的绝对路径 <input id="asset-rs-path" value="${esc(draft.path || "")}" placeholder="/本根上的绝对路径" spellcheck="false"></label><label class="asset-control">链接方式 <select id="asset-rs-local-mode">${localOptions}</select></label></div></div><p class="asset-edit-hint muted small">${state.editingAssetPlanIsLibrary ? "保存后会按新来源校验并部署；下载源地址不会自动抓取。" : "胶囊个人计划的资源只能链接到本根工作区内的已有文件或文件夹。"}</p><div class="asset-inline-actions"><button type="button" data-asset-resource-apply="${index}">应用</button><button type="button" class="ghost" data-asset-resource-cancel="${index}">取消</button></div></div><div class="asset-resource-actions"><span class="asset-editing-tag">编辑中</span></div></div>`;
@@ -7358,7 +7402,7 @@ function renderAssetResources() {
       sourceHtml = '<span class="asset-tag asset-tag-missing">未设置来源</span><span class="muted small">点击右侧“编辑”设置下载源或链接路径。</span>';
     }
     const facts = [];
-    if (entry.version) facts.push(`<span class="asset-chip">版本 ${esc(entry.version)}</span>`);
+    if (entry.version && !hasDeclaredFiles(plan)) facts.push(`<span class="asset-chip">版本 ${esc(entry.version)}</span>`);
     if (entry.mount) facts.push(`<span class="asset-chip">挂载 ${esc(entry.mount)}</span>`);
     if (entry.platform && entry.platform !== "any") facts.push(`<span class="asset-chip">平台 ${esc(entry.platform)}</span>`);
     if (entry.unpack && entry.unpack !== "none") facts.push(`<span class="asset-chip">解包 ${esc(entry.unpack)}</span>`);
@@ -7408,7 +7452,10 @@ function renderAssetPlanEditor() {
   }
   const note = $("#asset-editor-note");
   if (note) {
-    note.textContent = state.editingAssetPlanIsLibrary
+    note.textContent = hasDeclaredFiles(plan)
+      ? L("算子所需文件和摘要已固定。部署时，管理员从自己的工作区按相对路径提供文件。本根已核验的文件可直接复用。",
+          "Required files and digests are fixed. Deployment links relative paths from the administrator's workspace and reuses verified files.")
+      : state.editingAssetPlanIsLibrary
       ? "此计划由本根算子库合并生成：上段依赖列出算子完整名称与所属库版本，下段资源可逐条修改下载源或链接。保存时由服务端校验并写回计划文件。"
       : "这是胶囊资产解析计划：资源可逐条改为链接到本根工作区内的已有文件或文件夹，保存后由服务端重新解析并校验路径。";
   }
@@ -7501,7 +7548,7 @@ function renderSavedAssetPlanRows() {
     const badge = isLibrary ? "算子库计划" : "胶囊解析计划";
     const owner = assetPlanOwnerName(plan) || "未记录";
     const canManage = assetPlanRowCanManage(plan, target);
-    const canDeploy = canManage && rootIsAdmin;
+    const canDeploy = canManage && rootIsAdmin && (!hasDeclaredFiles(plan) || entries > 0);
     const completeness = assetPlanCompletenessBits(plan);
     const meta = [];
     meta.push(`作者/归属 ${owner}`);
@@ -7513,7 +7560,8 @@ function renderSavedAssetPlanRows() {
     const accessBadge = `<span class="asset-badge ${canManage ? "is-editable" : "is-readonly"}">${canManage ? "可编辑" : "只读"}</span>`;
     const completeBadge = completeness ? `<span class="asset-badge ${completeness.ok ? "is-complete" : "is-gap"}">${esc(completeness.text)}</span>` : "";
     const editTitle = canManage ? "打开计划并编辑" : "只读：仅计划所有者本人或本根的管理员可以编辑";
-    const runTitle = !canManage ? editTitle : (rootIsAdmin ? "保存并部署到本根" : targetAdminDenialText(target));
+    const runTitle = !canManage ? editTitle : !rootIsAdmin ? targetAdminDenialText(target)
+      : canDeploy ? "保存并部署到本根" : L("无需部署外部文件。", "No external files to deploy.");
     return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main"><div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage ? "" : " disabled"} title="${esc(editTitle)}">编辑</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${canDeploy ? "" : " disabled"} title="${esc(runTitle)}">保存并部署</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled"} title="${esc(editTitle)}">删除</button></div></div>`;
   }).join("");
 }
@@ -7610,9 +7658,12 @@ function setAssetEditorBusy(busy) {
   for (const selector of ["#asset-plan-save", "#asset-plan-run", "#asset-plan-add-entry"]) {
     const button = $(selector);
     if (!button) continue;
-    const allowed = selector === "#asset-plan-run" ? canDeploy : canEdit;
+    const fixed = hasDeclaredFiles(state.editingAssetPlan);
+    const allowed = selector === "#asset-plan-run" ? canDeploy && (!fixed || state.editingAssetPlan.entries.length > 0)
+      : canEdit && !(selector === "#asset-plan-add-entry" && fixed);
     button.disabled = Boolean(busy) || !allowed;
-    if (selector === "#asset-plan-run") button.title = canDeploy ? "保存并部署到本根" : targetAdminDenialText(target);
+    if (selector === "#asset-plan-run") button.title = !canDeploy ? targetAdminDenialText(target)
+      : allowed ? "保存并部署到本根" : L("无需部署外部文件。", "No external files to deploy.");
   }
 }
 
@@ -7673,8 +7724,19 @@ function applyAssetResourceEditor(index) {
   const label = entry.id || entry.requirement_id || "未命名资源";
   if (draft.mode === "link") {
     const path = String(draft.path || "").trim();
+    if (hasDeclaredFiles(plan)) {
+      if (!path || path.includes(String.fromCharCode(92)) || path.includes(":") ||
+          path.split("/").some(part => !part || part === "." || part === "..")) {
+        assetPlanStatus(L("请填写管理员工作区内的相对路径。", "Enter a relative workspace path."), true);
+        return;
+      }
+      entry.sources = [{kind: "local", path, mode: "hardlink"}];
+      cancelAssetResourceEditor();
+      assetPlanStatus(L("已更新文件路径，请保存计划。", "File path updated. Save the plan to keep it."));
+      return;
+    }
     if (!path) {
-      assetPlanStatus("请填写已有资源的绝对路径，或点击“”浏览选择。", true);
+      assetPlanStatus("请填写已有资源的绝对路径。", true);
       return;
     }
     if (!/^(\/|[A-Za-z]:[\\/])/.test(path)) {

@@ -212,7 +212,7 @@ def check_selector(selector: Mapping[str, Any], size: int, media_type: str) -> N
         raise BlobStoreError("asset_mismatch", "file does not match the size or media type requirement")
 
 
-def supply(data: str | Path, selector: Mapping[str, Any], writer: BinaryIO | None) -> None:
+def supply(data: str | Path, selector: Mapping[str, Any], writer: BinaryIO | None) -> int:
     """Verify exactly the bytes supplied to the root, per docs/protocol/asset-library.md."""
     sha = _digest(selector["sha256"])
     try:
@@ -236,6 +236,7 @@ def supply(data: str | Path, selector: Mapping[str, Any], writer: BinaryIO | Non
                     raise BlobStoreError("asset_unavailable", "incomplete asset write: " + sha)
         if size != record["size"] or digest.hexdigest() != sha:
             raise BlobStoreError("asset_store_corrupt", "asset digest mismatch: " + sha)
+        return size
     except (OSError, RuntimeError) as exc:
         raise BlobStoreError("asset_unavailable", "cannot supply local asset: " + sha) from exc
 

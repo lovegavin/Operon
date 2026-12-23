@@ -833,6 +833,7 @@ def deploy_assets(
     dry_run: bool = False,
     record_sha256: bool = True,
     fetched_dir: str | Path | None = None,
+    account=None,
     on_progress=None,
 ) -> dict:
     """Materialise one library's asset plan into the asset store.
@@ -851,23 +852,33 @@ def deploy_assets(
     document, name, selected, path = _find_deploy_plan(
         root, library=library, version=version, plan=plan
     )
-    if fetched_dir is not None:
-        document = _plan_with_fetched_sources(document, Path(fetched_dir))
     store_root = Path(store) if store else Path(root) / "assets"
+    selected_files = isinstance(document.get("source"), dict) and "files" in document["source"]
+    if selected_files:
+        if (store is not None or fetched_dir is not None or mode not in ("link", "auto") or force):
+            raise LibraryError("invalid_argument", "Use the root's shared library and hardlinks", "plan")
+    elif fetched_dir is not None:
+        document = _plan_with_fetched_sources(document, Path(fetched_dir))
     try:
-        result = install_plan(
-            document,
-            store_root,
-            force=force,
-            mode=mode,
-            dry_run=dry_run,
-            max_bytes=max_bytes,
-            budget_bytes=budget_bytes,
-            record_sha256=record_sha256,
-            base_dir=Path(path).resolve().parent if path is not None else None,
-            file_set=(document.get("source") or {}).get("type") == "library",
-            on_progress=on_progress,
-        )
+        if selected_files:
+            from ..assets.local_files import deploy_selection
+
+            result = deploy_selection(Path(root), account, document, dry_run=dry_run,
+                                      max_bytes=max_bytes, budget_bytes=budget_bytes)
+        else:
+            result = install_plan(
+                document,
+                store_root,
+                force=force,
+                mode=mode,
+                dry_run=dry_run,
+                max_bytes=max_bytes,
+                budget_bytes=budget_bytes,
+                record_sha256=record_sha256,
+                base_dir=Path(path).resolve().parent if path is not None else None,
+                file_set=(document.get("source") or {}).get("type") == "library",
+                on_progress=on_progress,
+            )
     except AssetError as error:
         raise LibraryError(getattr(error, "code", "asset_install_failed"), str(error), "plan") from error
     payload = dict(result)

@@ -559,6 +559,39 @@ def _asset_remove(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     return success("asset", "remove", **removed)
 
 
+def _table_asset_plan(ctx, payload, *, names=None, capsule=None):
+    from .analysis import AnalysisError, Workspace
+    from .assets.plan import finalize_plan, load_plan, publish_plan
+
+    try:
+        persist = payload.get("save", False)
+        if type(persist) is not bool:
+            raise AssetError("invalid_plan", "Expected a boolean save flag")
+        access = _asset_access(ctx)
+        workspace = Workspace(ctx["data"], {"username": access.username, "role": access.role,
+                                            "created_at": access.created_at})
+        document = workspace.asset_plan({"username": access.username}, capsule=capsule, names=names,
+                                        version=payload.get("version"))
+        detail = {}
+        if persist:
+            current = _asset_access(ctx, create=True)
+            if current.created_at != access.created_at:
+                raise AssetError("permission_denied", "Account changed during extraction")
+            document = finalize_plan({**document, "created_by": current.creator()})
+            origin = {"kind": "capsule", "name": capsule} if capsule else {"kind": "library", "name": "tables"}
+            path = publish_plan(ctx["data"], document, origin=origin, publisher=access.username)
+            document = load_plan(path)
+            if document["created_by"] != current.creator():
+                raise AssetError("permission_denied", "This selection belongs to another account")
+            detail["plan_path"] = str(path)
+        return success("asset", "resolve", plan=document, plan_id=document["plan_id"],
+                       entries=document["entries"], unresolved=[], **detail)
+    except (AssetError, AnalysisError) as error:
+        return failure("asset", "resolve", error.code, "Cannot extract the selected file requirements")
+    except OSError:
+        return failure("asset", "resolve", "asset_plan_save_failed", "Cannot store the selected plan")
+
+
 def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     """Resolve an ``asset-requirements/1`` document into an ``asset-plan/1``."""
     from .assets import requirements as requirement_lib
@@ -570,6 +603,15 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         return failure("asset", "resolve", "not_logged_in",
                        "asset resolve needs a logged in account")
     library_name = payload.get("library")
+    capsule_id = payload.get("capsule")
+    if (library_name is not None and capsule_id is not None
+            or (library_name is not None or capsule_id is not None)
+            and (payload.get("requirements") is not None or payload.get("schema") == requirement_lib.SCHEMA_ID)):
+        return failure("asset", "resolve", "invalid_plan", "Select exactly one source")
+    if isinstance(capsule_id, str) and capsule_id.startswith("cap_"):
+        if payload.get("operators") is not None:
+            return failure("asset", "resolve", "invalid_plan", "A frozen capsule selects its own operators")
+        return _table_asset_plan(ctx, payload, capsule=capsule_id)
     if library_name is not None:
         if not isinstance(library_name, str) or not library_name.strip():
             raise _Invalid("invalid_plan", "plan.library must be a library name")
@@ -582,16 +624,16 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
                 if item.strip()
             ]
         elif isinstance(requested_operators, (list, tuple)):
-            selected = [
-                str(item).strip()
-                for item in requested_operators
-                if str(item).strip()
-            ]
+            if not all(isinstance(item, str) and item.strip() for item in requested_operators):
+                raise _Invalid("invalid_plan", "Expected operator names")
+            selected = [item.strip() for item in requested_operators]
         else:
             selected = []
         if not selected:
             return failure("asset", "resolve", "invalid_plan",
                            "library asset resolution needs at least one operator")
+        if library_name == "tables":
+            return _table_asset_plan(ctx, payload, names=selected)
         from .assets import plan as plan_lib
         from .libraries.installer import _parse_version, _scan_libraries
         from .libraries.package import WHEEL_DIST
@@ -648,7 +690,6 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         if plan_path is not None:
             result["plan_path"] = str(plan_path)
         return result
-    capsule_id = payload.get("capsule")
     if capsule_id is not None and not isinstance(capsule_id, str):
         raise _Invalid("invalid_plan", "plan.capsule must be a capsule id")
     if not _ctx_admin(ctx):

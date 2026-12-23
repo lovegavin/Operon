@@ -165,3 +165,149 @@ def test_upload_and_delayed_response_after_login(tmp_path, live_studio, record_p
         assert doc["created_by"]["account_created_at"]
         assert doc["plan_id"] in observed["saved" if doc["source"]["name"] == "first" else "late"]
     record_property("asset_upload", json.dumps(observed, ensure_ascii=False))
+
+
+EXTRACT = r"""
+  const q = selector => doc.querySelector(selector);
+  const el = name => doc.getElementById('asset-' + name);
+  const choose = async (name, value) => {
+    field(name).value = value;
+    field(name).dispatchEvent(new Event('change', {bubbles:true}));
+    await wait(name, () => true);
+  };
+  const assets = async total => {
+    q('#nav a[href="#/assets"]').click();
+    await wait('asset list', () => !q('#page-assets').hidden &&
+      el('saved-count').textContent.includes(total + ' ') && el('plan-library').value === 'tables');
+  };
+  const switchTo = async user => {
+    await logout();
+    doc.defaultView.location.hash = '#/analysis';
+    await login(user);
+  };
+  await choose('mode','m49');
+  input('csv','大区,金额\n142,4\n002,3\n142,8\n');
+  input('group','大区'); input('value','金额');
+  const revision = await save();
+  await click('build');
+  const capsule = field('capsule').value;
+  await click('run');
+  const failed = field('run-id').value;
+  check(failed && field('result').hidden, 'initial failure');
+  await assets(0);
+  check(el('plan-capsule').value === capsule && el('plan-capsule').selectedOptions[0].text.includes('4 '),
+        'own frozen graph');
+  const selector = el('operators').querySelector('input[value="table.m49_region"]');
+  check(selector && el('operators').querySelectorAll('input').length === 4, 'actual catalog');
+  selector.click();
+  el('resolve-library').click();
+  await wait('library plan', () => !el('resolve-library').disabled);
+  check(!el('plan-editor').hidden && el('saved-count').textContent.includes('1 ') &&
+        el('resources-list').innerText.includes('m49-regions.csv'), el('status').textContent);
+  const library = q('.asset-plan-row').dataset.planId;
+  check(el('plan-run').disabled && el('plan-add-entry').disabled, 'locked pins');
+  el('resolve-capsule').click();
+  await wait('capsule plan', () => !el('resolve-capsule').disabled);
+  const other = [...doc.querySelectorAll('.asset-plan-row')].find(row => row.dataset.planId !== library);
+  check(other && el('saved-count').textContent.includes('2 ') &&
+        el('editor-title').textContent.includes(other.dataset.planId), el('status').textContent);
+  const plan = other.dataset.planId;
+  check(doc.querySelectorAll('[data-asset-dep-view]').length === 4 && el('plan-run').disabled,
+        'all frozen operators');
+  await switchTo('Bob');
+  await assets(0);
+  check(!el('plan-capsule').value && !el('saved-rows').querySelector('button'), 'no shared capsule');
+  await switchTo('Owner');
+  await assets(2);
+  check(!el('plan-capsule').value, 'administrator gets plans, not raw inputs');
+  q('[data-plan-id="' + plan + '"] [data-asset-plan-action="edit"]').click();
+  await wait('admin editor', () => !el('plan-editor').hidden && !el('plan-run').disabled);
+  q('[data-asset-resource-edit="0"]').click();
+  check(!el('rs-urls'), 'local file only');
+  el('rs-path').value = '../bad.csv';
+  q('[data-asset-resource-apply="0"]').click();
+  check(el('plan-edit-status').classList.contains('error'), 'invalid relative path');
+  el('rs-path').value = '基础数据/大区.csv';
+  q('[data-asset-resource-apply="0"]').click();
+  el('plan-run').click();
+  await wait('human confirmation', () => q('#credential-dialog').open ||
+             el('plan-edit-status').classList.contains('error'));
+  check(q('#credential-dialog').open, el('plan-edit-status').textContent);
+  const detail = q('#credential-detail').textContent;
+  check(detail.includes('基础数据/大区.csv') && /SHA-256 [a-f0-9]{64}/.test(detail), 'confirm source and digest');
+  q('#credential-cancel').click();
+  await wait('cancel', () => !el('plan-run').disabled);
+  check(el('plan-edit-status').textContent.includes('已取消部署'), 'cancelled without submission');
+  el('plan-run').click();
+  await wait('repeat confirmation', () => q('#credential-dialog').open);
+  q('#credential-input').value = 'Owner-Test-12345';
+  q('#credential-confirm').click();
+  const message = () => el('plan-edit-status').textContent;
+  await wait('deployment', () => !el('plan-run').disabled);
+  const task = message().match(/task1_[0-9a-f]{16}/)?.[0];
+  check(task, message());
+  await observe({revision, capsule, task, plan, library, failed});
+  await switchTo('Alice');
+  input('group', '大区'); input('value','金额');
+  await click('find');
+  await choose('matches',failed);
+  await click('open-match');
+  check(field('capsule').value === capsule, 'resume same capsule');
+  await click('capsule-files');
+  check(!field('file-list').textContent.includes('asset_not_found'), 'recheck installation');
+  await click('run');
+  const success = await result();
+  check(success.run !== failed && success.capsule === capsule, 'fresh run');
+  for (const kind of ['groups','chart','report']) field('download-' + kind).click();
+  await observe(success);
+"""
+
+
+@pytest.mark.parametrize("live_studio", [EXTRACT], indirect=True, ids=["asset-extraction"])
+def test_extract_from_library_and_capsule_approve_deployment_then_recover(live_studio, tmp_path, record_property):
+    import time
+    from pathlib import Path
+
+    from operon import command_tasks
+    from operon.analysis import AnalysisError, Workspace
+    from operon.assets.plan import list_plans, prepare_store_plan
+    from test_studio_analysis_live import verify_exports, wait_for_downloads
+
+    observations, resume, accounts, url = live_studio
+    data = tmp_path / "data"
+    source = data / "workspaces/owner/基础数据/大区.csv"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes((Path(__file__).parents[1] / "assets/tables/m49-regions.csv").read_bytes())
+    first = observations.get(timeout=60)
+    assert "task" in first, first
+    deadline = time.monotonic() + 18
+    while time.monotonic() < deadline:
+        task = command_tasks.read(data, first["task"])
+        if task and task["state"] in command_tasks.TERMINAL:
+            break
+        time.sleep(.05)
+    assert task["state"] == "succeeded" and task["receipt_id"], task
+    assert len(command_tasks.list_tasks(data)) == 1
+    plans = {doc["plan_id"]: doc for doc in list_plans(data)}
+    assert set(plans) == {first["plan"], first["library"]}
+    assert list(plans[first["library"]]["operators"]) == ["table.m49_region"]
+    saved = plans[first["plan"]]
+    assert saved["created_by"]["username"] == "alice" and saved["capsule_id"] == first["capsule"]
+    assert saved["entries"][0]["sources"][0]["path"] == "基础数据/大区.csv"
+    assert prepare_store_plan(saved, data / "assets")["status"] == "plan_ready"
+    assert (data / "assets/blobs" / saved["entries"][0]["sha256"]).samefile(source)
+    workspace = Workspace(data, accounts.list(only="alice")[0])
+    with pytest.raises(AnalysisError) as failure:
+        workspace.result(first["capsule"], first["failed"])
+    assert failure.value.code == "environment_failed" and failure.value.details["failed_step"] is None
+    path = workspace.capsules / first["capsule"] / "runs" / (first["failed"] + ".json")
+    failed = json.loads(path.read_bytes())["record"]
+    assert failed["status"] == "failed" and not failed.get("result")
+    assert failed["error"]["code"] == "environment_failed" and failed["steps"] == []
+    resume.set()
+    observed = observations.get(timeout=35)
+    assert observed.get("rows") == [["Africa", "1", "3", "3"], ["Asia", "2", "12", "6"]], observed
+    listing = verify_exports(tmp_path, accounts, url, observed, wait_for_downloads(tmp_path))
+    capsule, = listing["capsules"]
+    assert set(capsule["runs"]) == {first["failed"], observed["run"]}
+    record_property("extraction", json.dumps({**first, "run": observed["run"], "receipt": task["receipt_id"]}))

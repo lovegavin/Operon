@@ -630,7 +630,8 @@ def test_active_admin_schema_makes_only_eligible_command_tickets_optional():
         ]
         assert eligible
         for spec in eligible:
-            human = spec.command.id in {"account.grant-compute", "account.revoke-compute", "account.set-compute-limits"}
+            human = spec.command.id in {"account.grant-compute", "account.revoke-compute",
+                                        "account.set-compute-limits", "library-installer.deploy-assets"}
             assert ("ticket" in spec.input_schema.get("required", [])) == human, spec.command.id
             assert "ticket" in spec.input_schema["properties"]
         assert "ticket" not in specs["root.update"].input_schema.get("required", [])
