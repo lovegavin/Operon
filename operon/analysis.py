@@ -10,6 +10,8 @@ import json
 import os
 import re
 import shutil
+import stat
+import sys
 import tempfile
 import uuid
 from contextlib import contextmanager
@@ -198,23 +200,101 @@ _DESCRIPTIONS = {
 }
 
 
-def _catalog():
-    operators = {}
-    for name in _DESCRIPTIONS:
-        directory = TABLES / name
-        if not directory.exists():
-            continue
+def _library_entry(path, *, directory=False, optional=False):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if optional:
+            return False
+        raise
+    expected = stat.S_ISDIR if directory else stat.S_ISREG
+    if (not expected(info.st_mode)
+            or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError('unexpected table library entry')
+    return True
+
+
+def _library_file(path):
+    _library_entry(path)
+    with path.open('rb') as stream:
+        data = stream.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise ValueError('oversized table library member')
+    return data.decode('utf-8')
+
+
+def _portable():
+    prefix = Path(sys.prefix)
+    if prefix.name == 'python' and sys.platform in ('win32', 'linux'):
         try:
-            metadata = json.loads((directory / 'operator.json').read_bytes(), object_pairs_hook=_unique)
-            source = (directory / 'operator.py').read_bytes().decode('utf-8')
-            key = (name, metadata['version'])
-            interpreter.check_trusted({key: (metadata, source)})
+            _library_entry(prefix.parent / 'tables.py')
+            _library_entry(prefix.parent / ('tables.cmd' if os.name == 'nt' else 'tables'))
+        except (OSError, ValueError):
+            return None
+        return 'windows' if os.name == 'nt' else 'linux'
+    return None
+
+
+class _Catalog(dict):
+    """A single observation of the installed tables for docs/protocol/operator-library.md."""
+
+    def __init__(self):
+        super().__init__()
+        self.missing = []
+        self.invalid = []
+        try:
+            _library_entry(TABLES.parent, directory=True)
+            _library_entry(TABLES, directory=True)
         except FileNotFoundError:
-            continue
-        except (OSError, TypeError, KeyError, ValueError, RecursionError) as exc:
-            raise AnalysisError('library_invalid', f'Cannot verify installed operator {name}') from exc
-        operators[key] = (metadata, source)
-    return operators
+            self.state = 'absent'
+            self.missing = [name for name in _DESCRIPTIONS if name != _REGION]
+            return
+        except (OSError, ValueError):
+            self.state = 'invalid'
+            self.invalid = list(_DESCRIPTIONS)
+            return
+        for name in _DESCRIPTIONS:
+            directory = TABLES / name
+            try:
+                # The standalone three-operator library has no M49 directory.
+                if not _library_entry(directory, directory=True, optional=name == _REGION):
+                    continue
+                metadata = json.loads(_library_file(directory / 'operator.json'), object_pairs_hook=_unique)
+                source = _library_file(directory / 'operator.py')
+                key = (name, metadata['version'])
+                interpreter.check_trusted({key: (metadata, source)})
+            except FileNotFoundError:
+                self.missing.append(name)
+            except (OSError, TypeError, KeyError, ValueError, RecursionError):
+                self.invalid.append(name)
+            else:
+                self[key] = (metadata, source)
+        self.state = 'invalid' if self.invalid else 'incomplete' if self.missing else 'ready'
+
+    def check(self, name):
+        if name in self.invalid:
+            raise AnalysisError('library_invalid', f'Cannot verify installed operator {name}')
+
+    def public(self):
+        return {'state': self.state, 'operators': [key for key, _ in self],
+                'missing': self.missing, 'invalid': self.invalid, 'portable': _portable()}
+
+
+def _catalog():
+    return _Catalog()
+
+
+def table_library():
+    return _catalog().public()
+
+
+def _graph_catalog(graph):
+    catalog = _catalog()
+    if isinstance(graph.get('nodes'), list):
+        for node in graph['nodes']:
+            if isinstance(node, dict) and isinstance(node.get('operator'), dict):
+                catalog.check(node['operator'].get('name'))
+    return dict(catalog)
 
 
 def _group_graph(group, value):
@@ -248,6 +328,7 @@ def discover(query=None, name=None, version=None):
             raise AnalysisError('invalid_argument', f'Expected a nonempty {field}')
     words = (query or '').casefold().split()
     catalog = _catalog()
+    catalog.check(name)
     operators, descriptions = [], {}
     for (key, implementation), (meta, _) in catalog.items():
         if (name is not None and key != name) or (version is not None and implementation != version):
@@ -270,7 +351,7 @@ def discover(query=None, name=None, version=None):
     if required <= catalog.keys() and any(key in descriptions for key, _ in required):
         example = {'graph': graph, 'inputs': {'csv': sample}}
     return {'operators': operators, 'descriptions': descriptions, 'target': 'local',
-            'max_inputs_json_bytes': _MAX_INPUT, 'example': example}
+            'max_inputs_json_bytes': _MAX_INPUT, 'example': example, 'table_library': catalog.public()}
 
 
 def _id(pattern, value):
@@ -397,7 +478,7 @@ class Workspace:
 
     def save(self, graph, base_revision=None):
         obj = _parse(graph, _MAX_GRAPH, 'invalid_graph')
-        catalog = _catalog()
+        catalog = _graph_catalog(obj)
         try:
             if isinstance(obj.get('nodes'), list) and len(obj['nodes']) > 16:
                 raise ValueError('At most 16 nodes per local analysis')
@@ -429,7 +510,7 @@ class Workspace:
         graph = self.show(revision)['graph']
         raw = _parse(inputs, _MAX_INPUT, 'invalid_inputs')
         try:
-            plan = frozen.freeze(graph, raw, _catalog())
+            plan = frozen.freeze(graph, raw, _graph_catalog(graph))
         except ValueError as exc:
             raise AnalysisError('build_failed', str(exc)) from exc
         capsule = plan['capsule_id']
@@ -444,7 +525,12 @@ class Workspace:
         return self._plan(capsule)[1]
 
     def _requirements(self, capsule):
-        operators = _catalog() if capsule is None else self._verified(capsule)[2]
+        if capsule is None:
+            operators = _catalog()
+            if operators.invalid:
+                operators.check(operators.invalid[0])
+        else:
+            operators = self._verified(capsule)[2]
         try:
             return local_files.requirements(operators)
         except AssetError as exc:
