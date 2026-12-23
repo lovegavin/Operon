@@ -244,6 +244,7 @@ function resetSessionView() {
   canvasState.filter = "";
   state.capsuleGraphLoading = false;
   state.capsuleGraphError = "";
+  resetCapsulePage();
   b80ReceiptView.family = "all";
   b80ReceiptView.page = 1;
   b80ReceiptView.families = [];
@@ -851,9 +852,7 @@ function canReviewAt(row) {
 }
 
 function canRunAt(row) {
-  if (row.selectable !== true) return false;
-  if (row.local === true) return row.state === "local";
-  return row.channel === "loopback" && canReviewAt(row);
+  return row.local === true && row.selectable === true && row.state === "local";
 }
 
 function selectedRunTarget() {
@@ -892,33 +891,20 @@ function refreshRunCapsules() {
   // inventory is read or copied into this selector.
   const rows = Array.isArray(state.capsules) ? state.capsules : [];
   select.innerHTML = `<option value="">${esc(rows.length ? L("选择胶囊", "Select a capsule") : L("没有可用的胶囊", "No capsules available"))}</option>` + rows.map((row) => {
-    const id = row.capsule_id || row.id || "";
-    const owner = b80RecordOwnerName(row.owner) || b80RecordOwnerName(row.created_by);
-    return `<option value="${esc(id)}">${esc(id)}${owner ? ` · ${esc(owner)}` : ""} (${esc(String(row.step_count ?? row.steps ?? ""))} ${L("步", "steps")})</option>`;
+    const id = row.capsule_id;
+    return `<option value="${esc(id)}">${esc(id)} · ${row.runs.length} ${L("次运行", "runs")}</option>`;
   }).join("");
   if (previous && Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
 }
 
 function refreshRunComputeNodes() {
-  const select = $("#run-compute-node");
-  if (!select) return;
-  const previous = select.value;
   const root = selectedRunTarget();
-  $("#run-capsule-start").disabled = runCapsuleInFlight || !root || !$("#run-capsule").value;
+  $("#run-capsule-start").disabled = runCapsuleInFlight || state.capsuleGraphLoading || !root || !$("#run-capsule").value;
   const note = $("#run-hint");
-  note.hidden = Boolean(root?.local);
+  note.hidden = false;
   note.textContent = state.targetsError ? b80ErrorBrief(state.targetsError)
     : !root ? L("请选择可用的计算位置。缺少位置？请检查配置和登录状态。", "Choose an available compute location. If it is missing, check its configuration and sign-in.")
-    : root.local ? "" : delegationNotice(root);
-  const nodes = (root && Array.isArray(root.compute_nodes)) ? root.compute_nodes : [];
-  select.innerHTML = `<option value="">${esc(L("自动 — 最佳节点", "Auto — best node"))}</option>` +
-    nodes.filter((node) => node && node.name).map((node) => {
-      const score = typeof node.score === "number" ? ` (${node.score})` : "";
-      return `<option value="${esc(node.name)}">${esc(node.name + score)}</option>`;
-    }).join("");
-  select.disabled = nodes.length === 0;
-  select.closest("label").hidden = select.disabled;
-  if (previous && Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
+    : L("在本根运行。结果和后台任务可在分析页查看。", "Run on this root. View results and background jobs in analysis.");
 }
 
 function refreshRootSelectors() {
@@ -1250,417 +1236,322 @@ async function deployAssets() {
   }
 }
 
-async function buildCapsule() {
-  const output = $("#capsule-result") || $("#capsule-detail");
-  output.hidden = false;
-  const graphId = (($("#capsule-graph") || {}).value) || "";
-  if (!graphId) {
-    output.textContent = L("请先选择一个已保存的图，或保存当前画布后再构建胶囊。", "Choose a saved graph first, or save the canvas and then build the capsule.");
-    return;
-  }
-  output.textContent = L("正在本根提交打包任务…", "Submitting local build task…");
+const capsulePage = {
+  load: 0, detail: 0, choice: 0, building: false, revision: "", inputs: new Map(), verified: null,
+};
+
+function resetCapsulePage() {
+  capsulePage.load++;
+  capsulePage.detail++;
+  capsulePage.choice++;
+  capsulePage.building = runCapsuleInFlight = false;
+  capsulePage.inputs.clear();
+  capsulePage.revision = "";
+  capsulePage.verified = null;
+  for (const id of ["capsule-graph", "capsule-graph-candidates", "capsule-graph-count", "capsule-inputs",
+    "run-capsule", "run-target", "capsule-scope-note", "run-hint"]) $("#" + id).textContent = "";
+  $("#capsule-inputs").disabled = false;
+  $("#capsule-graph-picker").inert = false;
+  $("#build-capsule").disabled = $("#run-capsule-start").disabled = true;
+}
+
+function refreshBuildButton() {
+  const {revision, inputs, building} = capsulePage;
+  $("#build-capsule").disabled = building || state.capsuleGraphLoading || !revision ||
+    revision !== $("#capsule-graph").value || !inputs.size ||
+    Array.from(inputs.values()).some(item => item.read || !item.value.trim() || item.value.includes("\0"));
+}
+
+function renderCapsuleInput(item) {
+  item.pickerLabel.textContent = L("选择 UTF-8 文件", "Choose a UTF-8 file");
+  item.textLabel.textContent = L("输入文本", "Input text");
+  item.error.textContent = item.read ? L("正在读取…", "Reading…") :
+    item.failed ? L("请重新选择 1 MiB 以内的非空 UTF-8 文件。", "Choose a nonempty UTF-8 file up to 1 MiB.") : "";
+}
+
+async function readCapsuleFile(item, file) {
+  if (!file) return;
+  const read = item.read = {};
+  const current = () => capsulePage.inputs.get(item.key) === item && item.read === read;
+  item.value = item.area.value = "";
+  item.failed = false;
+  renderCapsuleInput(item);
+  $("#capsule-result").textContent = "";
+  refreshBuildButton();
   try {
-    const outcome = await taskWithTicket("capsule.build", { graph: graphId });
-    if (outcome.ok) {
-      const task = outcome.task || {};
-      output.textContent = JSON.stringify(outcome, null, 2);
-      await refreshReceipts().catch(() => {});
-      location.hash = "#/receipts";
-      if (task.task_id) showTask(task.task_id);
-      return;
+    const text = await readGraphInput(file, 1024 * 1024);
+    if (!current()) return;
+    item.value = item.area.value = text;
+  } catch {
+    if (current()) item.failed = true;
+  } finally {
+    if (current()) {
+      item.read = null;
+      renderCapsuleInput(item);
+      refreshBuildButton();
     }
-    const error = outcome.error || { code: "command_failed", message: "capsule build failed" };
-    output.textContent = `${b80ErrorBrief(error)}`;
-  } catch (error) {
-    output.textContent = `${b80ErrorBrief(error)}`;
   }
 }
 
-/* Local capsule pool. Graph candidates come from local graph.list only. */
-
-function capsuleRecordOwner(row) {
-  if (!row || typeof row !== "object") return "";
-  return b80RecordOwnerName(row.owner) || b80RecordOwnerName(row.created_by) || b80RecordOwnerName(row.account) || "";
+function clearCapsuleChoice() {
+  capsulePage.choice++;
+  capsulePage.inputs.clear();
+  capsulePage.revision = "";
+  $("#capsule-inputs").replaceChildren();
+  $("#capsule-result").textContent = "";
+  $("#capsule-result").hidden = true;
+  refreshBuildButton();
 }
 
-/* graph.list returns latest_revision; graph.show returns revision. */
-function capsuleGraphRevision(row) {
-  if (!row) return null;
-  const value = row.revision !== undefined && row.revision !== null ? row.revision : row.latest_revision;
-  return value === undefined || value === null || value === "" ? null : value;
+async function chooseCapsuleGraph(revision) {
+  if (capsulePage.building) return;
+  const row = state.graphs.find(row => row.revision === revision);
+  if (!row || (capsulePage.revision && capsulePage.revision === revision)) return;
+  clearCapsuleChoice();
+  $("#capsule-graph").value = revision;
+  renderCapsuleGraphPicker();
+  const choice = capsulePage.choice;
+  const result = $("#capsule-result");
+  result.hidden = false;
+  result.textContent = L("正在读取修订…", "Loading revision…");
+  try {
+    const selected = await runQuery("analysis.show", {revision});
+    if (choice !== capsulePage.choice) return;
+    const graph = selected.graph;
+    if (selected.revision !== revision || graph.graph_id !== row.graph_id ||
+        Object.keys(graph.inputs).length !== row.input_count) throw new Error("Invalid revision");
+    const host = $("#capsule-inputs");
+    for (const [key, input] of Object.entries(graph.inputs)) {
+      const wrap = document.createElement("div");
+      wrap.className = "field";
+      wrap.setAttribute("data-no-i18n", "");
+      wrap.innerHTML = `<strong data-no-i18n>${esc(key)} · ${esc(input.file)}</strong>
+        <label><span></span><input type="file" data-capsule-file="${esc(key)}"></label>
+        <label><span></span><textarea rows="4" spellcheck="false" autocomplete="off"
+          data-capsule-input="${esc(key)}"></textarea></label><small class="error-text" role="status"></small>`;
+      const area = wrap.querySelector("textarea");
+      const picker = wrap.querySelector("input");
+      const [pickerLabel, textLabel] = wrap.querySelectorAll("label span");
+      const item = {key, area, pickerLabel, textLabel, error:wrap.querySelector("small"), read:null, value:""};
+      renderCapsuleInput(item);
+      capsulePage.inputs.set(key, item);
+      picker.onchange = () => readCapsuleFile(item, picker.files[0]);
+      area.oninput = () => {
+        item.read = null;
+        item.failed = false;
+        picker.value = item.error.textContent = result.textContent = "";
+        item.value = area.value;
+        refreshBuildButton();
+      };
+      host.appendChild(wrap);
+    }
+    capsulePage.revision = revision;
+    result.textContent = "";
+    result.hidden = true;
+    refreshBuildButton();
+  } catch (error) {
+    if (choice !== capsulePage.choice) return;
+    result.textContent = b80ErrorBrief(error);
+  }
+}
+
+async function buildCapsule() {
+  const {revision, inputs} = capsulePage;
+  if ($("#build-capsule").disabled || capsulePage.building || !revision) return;
+  const output = $("#capsule-result");
+  const epoch = state.sessionEpoch;
+  const active = () => epoch === state.sessionEpoch;
+  const lock = value => {
+    capsulePage.building = $("#capsule-inputs").disabled = $("#capsule-graph-picker").inert = value;
+    refreshBuildButton();
+  };
+  lock(true);
+  output.hidden = false;
+  output.textContent = L("正在打包…", "Building…");
+  try {
+    const raw = Array.from(inputs, ([key, item]) => [key, item.value]);
+    const capsule = await freezeStudioGraph(revision, raw);
+    if (!active()) return;
+    output.textContent = L("已打包，尚未运行。", "Capsule built. No run started.") + " " + capsule;
+    await loadCapsules();
+    if (!active()) return;
+    if (state.capsules.some(row => row.capsule_id === capsule)) {
+      $("#run-capsule").value = capsule;
+      refreshRunComputeNodes();
+    }
+  } catch (error) {
+    if (active()) output.textContent = b80ErrorBrief(error);
+  } finally {
+    if (active()) lock(false);
+  }
 }
 
 function renderCapsuleGraphPicker() {
   const select = $("#capsule-graph");
-  const context = $("#capsule-graph-context");
   const input = $("#capsule-graph-search");
-  const clear = $("#capsule-graph-clear");
-  const count = $("#capsule-graph-count");
-  const list = $("#capsule-graph-candidates");
-  const note = $("#capsule-graph-source-note");
-  if (!select || !context || !input || !clear || !count || !list || !note) return;
-
-  context.textContent = L(
-    "当前构建位置：本根。图从本根当前账户可见的已保存 graph 池选择，胶囊在本根构建。",
-    "Current build location: This root. Pick from saved graphs visible to this account on this root; the capsule is built here.",
-  );
-  context.classList.remove("error");
-
-  const allGraphs = Array.isArray(state.graphs) ? state.graphs : [];
-  const previous = select.value || "";
-  select.innerHTML = `<option value="">${esc(L("未选择图", "No graph"))}</option>` + allGraphs.map((row) => {
-    const id = String(row.graph_id || row.id || "");
-    const name = row.name ? String(row.name) : "";
-    const revisionValue = capsuleGraphRevision(row);
-    const rev = revisionValue === null ? "" : ` r${revisionValue}`;
-    const label = id + (name && name !== id ? ` — ${name}` : "") + rev;
-    return `<option value="${esc(id)}">${esc(label)}</option>`;
-  }).join("");
-  if (previous && Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
-
-  const query = String(input.value || "").trim();
-  const needle = query.toLowerCase();
-  const visible = allGraphs.filter((row) => {
-    if (!needle) return true;
-    const id = String(row.graph_id || row.id || "");
-    const name = String(row.name || "");
-    const revisionValue = capsuleGraphRevision(row);
-    const revision = revisionValue === null ? "" : `r${revisionValue} ${revisionValue}`;
-    return `${id} ${name} ${revision}`.toLowerCase().includes(needle);
-  });
-
+  const previous = select.value;
+  const graphs = state.graphs;
+  select.replaceChildren(new Option("—", ""), ...graphs.map(row => new Option(row.name, row.revision)));
+  if (graphs.some(row => row.revision === previous)) select.value = previous;
+  const query = input.value.trim().toLowerCase();
+  const visible = graphs.filter(row => [row.name, row.graph_id, row.revision].some(text => text.toLowerCase().includes(query)));
+  const selected = graphs.find(row => row.revision === select.value);
+  $("#capsule-graph-context").textContent = L("本根只列出你保存的修订。切换修订会清空当前输入。",
+    "Only your saved revisions on this root appear here. Changing revisions clears your inputs.");
   input.placeholder = L("按图标识、名称或修订筛选…", "Filter by graph id, name or revision…");
-  input.setAttribute("aria-label", L("搜索本根当前账户可见的图", "Search graphs visible to this account on this root"));
-  const searchLabel = $("#capsule-graph-search-label");
-  if (searchLabel) searchLabel.textContent = L("搜索本根可见图", "Search visible graphs on this root");
-  clear.textContent = L("清除搜索", "Clear search");
-  clear.hidden = !query;
-
-  let countText = "";
-  const selectedId = select.value ? `${L("已选图", "Selected graph")}: ${select.value}` : L("尚未选择图", "No graph selected");
-  if (state.capsuleGraphLoading) {
-    countText = L("正在读取本根可见图…", "Loading visible graphs on this root…");
-  } else if (state.capsuleGraphError) {
-    countText = L(`读取图列表失败：${state.capsuleGraphError}`, `Could not load graphs: ${state.capsuleGraphError}`);
-  } else {
-    countText = query
-      ? L(`显示 ${visible.length} / ${allGraphs.length} 个本根可见图 · 搜索“${query}” · ${selectedId}`, `Showing ${visible.length} of ${allGraphs.length} visible graphs on this root · search "${query}" · ${selectedId}`)
-      : L(`本根可见图 ${allGraphs.length} 个 · ${selectedId}`, `${allGraphs.length} visible graphs on this root · ${selectedId}`);
+  $("#capsule-graph-search-label").textContent = L("搜索本根可见图", "Search visible graphs on this root");
+  $("#capsule-graph-clear").textContent = L("清除搜索", "Clear search");
+  $("#capsule-graph-clear").hidden = !query;
+  $("#capsule-graph-count").textContent = state.capsuleGraphLoading ? L("正在读取…", "Loading…") :
+    state.capsuleGraphError || L(`显示 ${visible.length} / ${graphs.length} 条修订`, `Showing ${visible.length} of ${graphs.length} revisions`) +
+      (selected ? " · " + selected.graph_id + " · " + selected.revision : "");
+  const list = $("#capsule-graph-candidates");
+  list.innerHTML = visible.map(row => {
+    const active = row.revision === select.value;
+    return `<button type="button" class="capsule-graph-choice${active ? " selected" : ""}"
+      data-capsule-graph-choice="${esc(row.revision)}" aria-pressed="${active}">
+      <span class="capsule-graph-choice-id">${esc(row.graph_id)}</span>
+      <span class="capsule-graph-choice-name">${esc(row.name)}</span>
+      <span class="capsule-graph-choice-meta" title="${esc(row.revision)}">${row.current ? L("最新", "Current") : L("修订", "Revision")}
+        · ${esc(row.revision.slice(0,12))} · ${row.input_count} ${L("个输入", "inputs")}</span></button>`;
+  }).join("");
+  if (!visible.length && !state.capsuleGraphLoading && !state.capsuleGraphError) {
+    list.textContent = query ? L("无匹配修订。", "No matching revisions.") :
+      L("请先在画布保存图，再刷新。", "Save a graph in Canvas, then refresh.");
   }
-  count.textContent = countText;
-
-  let empty = "";
-  if (state.capsuleGraphLoading) {
-    empty = L("正在读取本根当前账户可见的已保存图…", "Loading saved graphs visible to this account on this root…");
-  } else if (state.capsuleGraphError) {
-    empty = L(`读取图列表失败：${state.capsuleGraphError}。可点击“刷新”重试；不会展示不可见或虚构的图。`, `Could not load graphs: ${state.capsuleGraphError}. Use Refresh to retry; no hidden or fabricated graphs are listed.`);
-  } else if (!allGraphs.length) {
-    empty = L("本根当前账户还没有可见的已保存图。请先在画布保存图，再刷新。", "This account has no visible saved graphs on this root yet. Save a graph in Canvas, then refresh.");
-  } else if (!visible.length) {
-    empty = L(`没有与“${query}”匹配的本根可见图。请清除搜索或修改关键词。`, `No visible graphs on this root match "${query}". Clear the search or change it.`);
-  }
-  if (empty) {
-    list.innerHTML = `<div class="capsule-graph-empty muted" role="status">${esc(empty)}</div>`;
-  } else {
-    list.innerHTML = visible.map((row) => {
-      const id = String(row.graph_id || row.id || "");
-      const name = row.name ? String(row.name) : "";
-      const revisionValue = capsuleGraphRevision(row);
-      const revision = revisionValue === null ? "—" : `r${revisionValue}`;
-      const active = select.value === id;
-      return `<button type="button" class="capsule-graph-choice${active ? " selected" : ""}" data-capsule-graph-choice="${esc(id)}" aria-pressed="${active ? "true" : "false"}">` +
-        `<span class="capsule-graph-choice-id">${esc(id)}</span>` +
-        (name && name !== id ? `<span class="capsule-graph-choice-name">${esc(name)}</span>` : "") +
-        `<span class="capsule-graph-choice-meta">${esc(L(`本根可见 · 修订 ${revision}`, `Visible on this root · revision ${revision}`))}</span>` +
-        `</button>`;
-    }).join("");
-  }
-  note.textContent = L(
-    "图来源：只读本根 graph.list 返回的当前账户可见图；选中的图只在本根构建。",
-    "Graph source: only graphs visible to this account from this root's graph.list response; the selected graph is built on this root only.",
-  );
-}
-
-async function loadCapsuleGraphs() {
-  state.capsuleGraphLoading = true;
-  state.capsuleGraphError = "";
-  renderCapsuleGraphPicker();
-  try {
-    const listing = await runQuery("graph.list");
-    state.graphs = Array.isArray(listing && listing.graphs) ? listing.graphs : [];
-  } catch (error) {
-    state.graphs = [];
-    state.capsuleGraphError = `${(error && error.code) || "error"}: ${(error && error.message) || String(error)}`;
-  } finally {
-    state.capsuleGraphLoading = false;
-  }
-  renderCapsuleGraphPicker();
+  $("#capsule-graph-source-note").textContent = L("选择文件和编辑文本时数据留在浏览器内。点击打包后将发送到本根，合计不超过 1 MiB，含 JSON。",
+    "Files and edits stay in the browser until you build on this root. The total limit is 1 MiB including JSON.");
+  refreshBuildButton();
 }
 
 function renderCapsulePool() {
-  const rows = Array.isArray(state.capsules) ? state.capsules : [];
-  const isAdmin = targetRootCanAdmin("local");
-  const scopeNote = $("#capsule-scope-note");
-  if (scopeNote) {
-    scopeNote.textContent = isAdmin
-      ? L("本根所有者/管理员视图：显示本根全部账户的胶囊；打开、运行与删除仍由服务端按权限校验。", "Owner/admin view for this root: showing capsules for all accounts on this root; opening, running and deleting remain subject to server-side permission checks.")
-      : L("当前账户视图：只显示当前账户在本根可见的胶囊；其他账户的胶囊不可见。", "This account's view: only capsules visible to your account on this root are shown; other accounts' capsules are not visible.");
-  }
+  const graphs = new Map(state.graphs.map(row => [row.revision, row]));
+  $("#capsule-scope-note").textContent = L("只列出当前账户在本根的胶囊和运行。校验不会运行或发送计划。",
+    "Only this account’s capsules and runs on this root are listed. Verification does not run or send a plan.");
   const body = $("#capsule-rows");
-  if (!body) return;
-  body.innerHTML = rows.map((row) => {
-    const id = row.capsule_id || row.id || "";
-    const owner = capsuleRecordOwner(row) || "—";
-    return `<tr><td>${esc(id)}</td><td>${esc((row.graph && row.graph.name) || row.graph_id || "")}</td>` +
-      `<td>${esc(String(row.step_count === undefined ? (row.steps === undefined ? "" : row.steps) : row.step_count))}</td>` +
-      `<td>${esc(row.created_at || "")}</td>` +
-      `<td>${esc(owner)}</td>` +
-      `<td><button class="ghost" type="button" data-capsule="${esc(id)}">${esc(L("校验", "Verify"))}</button> ` +
-      `<button class="ghost" type="button" data-capsule-remove="${esc(id)}">${esc(L("删除", "Delete"))}</button></td></tr>`;
-  }).join("") + (Array.isArray(state.invalidCapsules) ? state.invalidCapsules : []).map((row) => {
-    const id = row.capsule_id || row.id || "";
-    const owner = capsuleRecordOwner(row) || "—";
-    const reason = [row.code, row.message].filter(Boolean).join(": ") || L("无法读取胶囊记录", "The capsule record cannot be read");
-    return `<tr class="capsule-invalid-record"><td>${esc(id)}</td><td colspan="3"><span class="pill bad">${esc(L("记录不可读", "Unreadable record"))}</span> <span class="muted small">${esc(reason)}</span></td>` +
-      `<td>${esc(owner)}</td><td>—</td></tr>`;
-  }).join("") || `<tr><td colspan="6" class="muted">${esc(isAdmin
-    ? L("本根还没有胶囊。可在上方构建胶囊，或刷新重试。", "No capsules in this root yet. Build one above or refresh to retry.")
-    : L("当前账户在本根还没有可见胶囊。可在上方构建胶囊，或刷新重试。", "This account has no visible capsules on this root yet. Build one above or refresh to retry."))}</td></tr>`;
+  body.innerHTML = state.capsules.map(({capsule_id:id, revision, runs}) => {
+    const graph = graphs.get(revision);
+    return `<tr><td><code>${esc(id)}</code></td><td>${esc(graph?.name ?? "—")}</td>
+      <td>${graph?.node_count ?? "—"}</td><td><code title="${esc(revision)}">${esc(revision.slice(0,12))}</code></td>
+      <td>${runs.length}</td><td>
+      <button type="button" class="ghost" data-capsule="${esc(id)}">${L("校验", "Verify")}</button>
+      <button type="button" class="ghost" data-capsule-open="${esc(id)}">${L("打开分析", "Open in analysis")}</button>
+      </td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="muted">${esc(state.capsuleGraphError ||
+    (state.capsuleGraphLoading ? L("正在读取…", "Loading…") : L("还没有胶囊。", "No capsules yet.")))}</td></tr>`;
 }
 
-async function loadCapsules() {
-  const epoch = state.sessionEpoch;
-  await loadCapsuleGraphs();
-  if (epoch !== state.sessionEpoch) return;
-  const body = await runQuery("capsule.list");
-  if (epoch !== state.sessionEpoch) return;
-  state.capsules = Array.isArray(body && body.capsules) ? body.capsules : [];
-  state.invalidCapsules = Array.isArray(body && body.invalid_capsules) ? body.invalid_capsules : [];
-  renderCapsulePool();
-  refreshRunCapsules();
-  refreshRunComputeNodes();
-}
-
-async function loadCapsulesPage() {
-  // The run capsule selector reads root targets, so warm that cache before
-  // the first capsule list render.  Arriving directly on #/capsules must not
-  // require pressing Refresh to populate the local root.
-  await loadRootTargets();
-  await loadCapsules();
-}
-
-const CAPSULE_CHECK_ZH = {
-  "schema and fields": "结构与字段",
-  "capsule_id recomputes": "胶囊标识重算一致",
-  "graph_sha256 present": "图摘要存在",
-  "steps topologically ordered": "步骤拓扑有序",
-  "slot protocols union matches": "槽位协议并集一致",
-  "slot_protocols union matches": "槽位协议并集一致",
-  "asset requirements valid": "资源需求有效",
-  "local capability preflight": "本地能力预检",
-  "slot protocols available": "槽位协议可用",
-  "operators installed": "算子已安装",
-  "parameters validate": "参数校验通过",
-  "resources within ceilings": "资源在上限内",
-  "environment lock digest": "环境锁摘要",
-  "slot alternatives": "槽位候选",
-};
-
-function capsuleCheckLabel(name, index) {
-  return CAPSULE_CHECK_ZH[String(name || "")] || (currentLanguage() === "zh" ? `完整性检查 ${index + 1}` : `Integrity check ${index + 1}`);
+function renderVerifiedCapsule() {
+  const data = capsulePage.verified;
+  if (!data) return;
+  const output = $("#capsule-detail");
+  output.hidden = false;
+  const {capsule_id:id, revision, inputs, plan_bytes, operators} = data;
+  output.innerHTML = `<div class="capsule-detail-head"><strong>${L("冻结计划通过校验", "Frozen plan verified")}</strong></div>
+    <div class="capsule-detail-meta"><div>${L("胶囊", "Capsule")}<code>${esc(id)}</code></div>
+    <div>${L("修订", "Revision")}<code>${esc(revision)}</code></div>
+    <div>${L("计划大小", "Plan size")}<code>${plan_bytes} B</code></div></div>
+    <h4>${L("原始输入", "Raw inputs")}</h4>
+    ${inputs.map(input => `<p><code data-no-i18n>${esc(input.id)}</code> · ${input.bytes} B</p>`).join("")}
+    <h4>${L("冻结算子", "Frozen operators")}</h4>
+    ${operators.map(op => `<p><code>${esc(op.name)} · ${esc(op.version)}</code></p>`).join("")}
+    <p class="muted">${L("可在分析页检查所需资产和查询运行结果。",
+      "Open in analysis to check required assets or look up runs.")}</p>`;
 }
 
 async function verifyCapsule(id) {
+  const row = state.capsules.find(item => item.capsule_id === id);
+  if (!row) return;
   const output = $("#capsule-detail");
-  if (!output || !id) return;
+  const detail = ++capsulePage.detail;
+  capsulePage.verified = null;
   output.hidden = false;
-  output.dataset.capsuleRoot = "local";
-  output.dataset.capsuleId = String(id);
-  output.setAttribute("aria-busy", "true");
-  output.textContent = L("正在校验胶囊并读取实际步骤…", "Verifying capsule and loading its actual steps…");
+  output.textContent = L("正在校验冻结计划…", "Verifying frozen plan…");
   try {
-    const [verification, detail] = await Promise.all([
-      runQuery("capsule.verify", { id }),
-      api(`/api/capsules/${encodeURIComponent(id)}`),
-    ]);
-    const capsule = (detail && detail.capsule) || {};
-    const steps = Array.isArray(capsule.steps) ? capsule.steps : [];
-    const checks = Array.isArray(verification && verification.checks) ? verification.checks : [];
-    const passed = verification && verification.ok === true;
-    const graph = capsule.graph || {};
-    const creator = typeof capsule.created_by === "object" && capsule.created_by !== null
-      ? (capsule.created_by.username || "") : (capsule.created_by || "");
-    const listed = (state.capsules || []).find((row) => String(row.capsule_id || row.id || "") === String(id)) || {};
-    const owner = b80RecordOwnerName(capsule.owner) || b80RecordOwnerName(listed.owner) || b80RecordOwnerName(capsule.created_by) || creator;
-    const checkHtml = checks.length ? checks.map((check, index) => {
-      const label = capsuleCheckLabel(check.name, index);
-      const skipped = Boolean(check.skipped);
-      const outcome = skipped ? L("未验证", "not verified")
-        : (check.ok === false ? L("未通过", "failed") : L("通过", "passed"));
-      const detailText = typeof check.skipped === "string" ? b80CheckDetail(check.skipped, true)
-        : (check.skipped ? L("未提供所需上下文", "required context is not available") : b80CheckDetail(check.message));
-      return `<li class="capsule-check ${skipped ? "skipped" : (check.ok === false ? "bad" : "ok")}">` +
-        `<span class="capsule-check-mark" aria-hidden="true">${skipped ? "–" : (check.ok === false ? "×" : "✓")}</span>` +
-        `<span>${esc(label)}</span><span class="muted small">${esc(outcome + (detailText ? " · " + detailText : ""))}</span></li>`;
-    }).join("") : `<li class="muted">${esc(L("运行上下文不可用，未返回校验项。", "Verification returned no checks."))}</li>`;
-    const stepHtml = steps.map((step, index) => {
-      const operator = typeof step.operator === "object" && step.operator !== null ? step.operator : {};
-      const slot = typeof step.slot === "object" && step.slot !== null ? step.slot : {};
-      const inputs = Array.isArray(step.inputs) ? step.inputs : [];
-      const outputs = Array.isArray(step.outputs) ? step.outputs : [];
-      const inputText = inputs.length ? inputs.map((item) => typeof item === "string" ? item
-        : [item.from, item.to || item.input].filter(Boolean).join(" → ") || item.name || JSON.stringify(item)).join(", ") : "—";
-      const outputText = outputs.length ? outputs.map((item) => item.name || item).join(", ") : "—";
-      const slotText = [slot.name, slot.protocol === undefined ? "" : `协议 ${slot.protocol}`].filter(Boolean).join(" · ") || "—";
-      const parameters = JSON.stringify(step.params === undefined ? {} : step.params);
-      return `<tr><td><strong>${esc(String((step.index === undefined ? index : step.index) + 1))}</strong><div class="muted small">${esc(step.id || `stage${index + 1}`)}</div></td>` +
-        `<td><code>${esc((operator.name || step.operator_id || "—"))}</code><div class="muted small">${esc([operator.library, operator.version].filter(Boolean).join(" · ") || "—")}</div></td>` +
-        `<td>${esc(slotText)}</td><td><code class="capsule-param">${esc(parameters)}</code></td>` +
-        `<td>${esc(inputText)}</td><td>${esc(outputText)}</td></tr>`;
-    }).join("");
-    output.innerHTML = `<div class="capsule-detail-head"><div><span class="eyebrow">${esc(L("胶囊校验", "CAPSULE VERIFICATION"))}</span>` +
-      `<h3>${esc(graph.name || capsule.graph_id || id)}</h3></div>` +
-      `<span class="pill ${passed ? "ok" : "bad"}">${esc(passed ? L("校验通过", "Verified") : L("校验未通过", "Not verified"))}</span></div>` +
-      `<div class="capsule-detail-meta"><div><span class="muted small">${esc(L("胶囊标识", "Capsule id"))}</span><code>${esc(capsule.capsule_id || id)}</code></div>` +
-      `<div><span class="muted small">${esc(L("图版本", "Graph revision"))}</span><span>r${esc(String(graph.revision ?? "—"))}</span></div>` +
-      `<div><span class="muted small">${esc(L("实际步骤", "Actual steps"))}</span><strong>${esc(String(steps.length))}</strong></div>` +
-      `<div><span class="muted small">${esc(L("所有者", "Owner"))}</span><span>${esc(owner || "—")}</span></div>` +
-      `<div><span class="muted small">${esc(L("创建时间", "Created at"))}</span><span>${esc(capsule.created_at || "—")}</span></div></div>` +
-      `<h4>${esc(L("完整性校验", "Integrity checks"))}</h4><ul class="capsule-checks">${checkHtml}</ul>` +
-      `<h4>${esc(L("实际执行步骤", "Actual execution steps"))} <span class="muted small">${esc(String(steps.length))} ${esc(L("步", "steps"))}</span></h4>` +
-      `<div class="ledger-wrap capsule-steps-wrap"><table class="ledger-table capsule-step-table"><thead><tr>` +
-      `<th>${esc(L("步骤", "Step"))}</th><th>${esc(L("算子", "Operator"))}</th><th>${esc(L("执行槽位", "Slot"))}</th>` +
-      `<th>${esc(L("参数", "Parameters"))}</th><th>${esc(L("输入", "Inputs"))}</th><th>${esc(L("输出", "Outputs"))}</th></tr></thead>` +
-      `<tbody>${stepHtml || `<tr><td colspan="6" class="muted">${esc(L("该胶囊没有步骤。", "This capsule has no steps."))}</td></tr>`}</tbody></table></div>`;
-    output.dataset.capsuleRoot = "local";
-    output.dataset.capsuleId = String(id);
-    output.removeAttribute("aria-busy");
+    const data = await runQuery("analysis.preview", {capsule:id});
+    if (detail !== capsulePage.detail) return;
+    if (data.capsule_id !== id || data.revision !== row.revision || data.sent !== false ||
+        !Number.isInteger(data.plan_bytes) || !data.inputs.every(input => Number.isInteger(input.bytes)) ||
+        !data.operators.length) throw new Error("Invalid capsule preview");
+    capsulePage.verified = data;
+    renderVerifiedCapsule();
   } catch (error) {
-    output.removeAttribute("aria-busy");
-    output.dataset.capsuleRoot = "local";
-    output.dataset.capsuleId = String(id);
-    output.innerHTML = `<div class="capsule-detail-head"><span class="pill bad">${esc(L("校验未完成", "Verification failed"))}</span></div>` +
-      `<p class="error-text">${esc((error && error.code ? error.code + " · " : "") + (error && error.message || L("未知错误", "Unknown error")))}</p>`;
+    if (detail === capsulePage.detail) output.textContent = b80ErrorBrief(error);
   }
 }
 
-let capsuleRemoveInFlight = false;
-
-async function removeCapsule(id) {
-  const output = $("#capsule-detail");
-  if (!id || capsuleRemoveInFlight) return;
-  const confirmed = window.confirm(L(
-    `确认从本根删除胶囊 ${id}？\n只会移除胶囊及其索引；运行、回执、结果与审计记录会保留。`,
-    `Delete capsule ${id} from this root?\nOnly the capsule and its index are removed; runs, receipts, results and audit records remain.`,
-  ));
-  if (!confirmed) return;
-  capsuleRemoveInFlight = true;
-  if (output) {
-    output.hidden = false;
-    output.dataset.capsuleRoot = "local";
-    output.dataset.capsuleId = String(id);
-    output.setAttribute("aria-busy", "true");
-    output.textContent = L("正在删除胶囊…", "Deleting capsule…");
-  }
-  let removed = false;
+async function loadCapsules() {
+  const load = ++capsulePage.load;
+  capsulePage.detail++;
+  capsulePage.verified = null;
+  $("#capsule-detail").textContent = "";
+  $("#capsule-detail").hidden = true;
+  state.capsuleGraphError = "";
+  state.capsuleGraphLoading = true;
+  renderCapsuleGraphPicker();
+  refreshRunComputeNodes();
   try {
-    await runQuery("capsule.remove", { id });
-    removed = true;
-    await loadCapsules();
-    if (output && String(output.dataset.capsuleId || "") === String(id)) {
-      output.hidden = true;
-      output.textContent = "";
-      delete output.dataset.capsuleRoot;
-      delete output.dataset.capsuleId;
-      output.removeAttribute("aria-busy");
-    }
+    const listing = await runQuery("analysis.list");
+    if (load !== capsulePage.load) return;
+    if (!validGraphRows(listing.graphs) || !Array.isArray(listing.capsules) ||
+        !listing.capsules.every(row => /^cap_[a-f0-9]{64}$/.test(row.capsule_id) &&
+          /^[a-f0-9]{64}$/.test(row.revision) && Array.isArray(row.runs))) throw new Error("Invalid capsule list");
+    state.graphs = sortGraphRows(listing.graphs);
+    state.capsules = listing.capsules;
+    if (capsulePage.revision && !state.graphs.some(row => row.revision === capsulePage.revision)) clearCapsuleChoice();
   } catch (error) {
-    if (output) {
-      output.hidden = false;
-      output.dataset.capsuleRoot = "local";
-      output.dataset.capsuleId = String(id);
-      output.removeAttribute("aria-busy");
-      output.innerHTML = `<div class="capsule-detail-head"><span class="pill bad">${esc(removed
-        ? L("删除已生效，但列表刷新失败", "Deleted, but refreshing the list failed")
-        : L("删除未完成", "Deletion failed"))}</span></div>` +
-        `<p class="error-text">${esc((error && error.code ? error.code + " · " : "") + (error && error.message || L("未知错误", "Unknown error")))}</p>`;
-    }
+    if (load !== capsulePage.load) return;
+    state.capsules = [];
+    state.capsuleGraphError = b80ErrorBrief(error);
   } finally {
-    capsuleRemoveInFlight = false;
+    if (load === capsulePage.load) {
+      state.capsuleGraphLoading = false;
+      renderCapsuleGraphPicker();
+      renderCapsulePool();
+      refreshRunCapsules();
+      refreshRunComputeNodes();
+    }
   }
+}
+
+async function loadCapsulesPage() {
+  const epoch = state.sessionEpoch;
+  await loadRootTargets();
+  if (state.sessionEpoch === epoch) await loadCapsules();
+}
+
+function openCapsuleAnalysis(id, start = false) {
+  const status = $("#run-status");
+  if (!state.capsules.some(row => row.capsule_id === id)) return;
+  status.hidden = analysisPage.useCapsule(id, start);
+  status.textContent = status.hidden ? "" : L("请先在分析页处理待确认的请求。", "Resolve the pending request in analysis first.");
 }
 
 async function runCapsule() {
-  if (runCapsuleInFlight) return;
+  const button = $("#run-capsule-start");
+  if (runCapsuleInFlight || button.disabled) return;
   runCapsuleInFlight = true;
-  const startButton = $("#run-capsule-start");
-  if (startButton) startButton.disabled = true;
-  try {
-    await runCapsuleOnce();
-  } finally {
-    runCapsuleInFlight = false;
-    refreshRunComputeNodes();
-  }
-}
-
-function delegationNotice(row) {
-  const target = `${runTargetLabel(row)} · ${row.root_id}`;
-  return L(`委托给 ${target}：将外发胶囊计划（包括清单、参数及其中的原始输入和算子源码）和发起账号。请确认这些内容允许外发。费用和配额未知，请先向执行方确认。`,
-    `Delegate to ${target}: the capsule plan (manifest, parameters, any raw inputs and operator source) and initiating account will leave this workspace. Confirm you may share them. Costs and quotas are unknown; check with the executor first.`);
-}
-
-async function runCapsuleOnce() {
+  button.disabled = true;
   const status = $("#run-status");
-  const output = $("#run-result");
-  status.hidden = false;
-  output.hidden = true;
-  const capsuleId = $("#run-capsule").value;
-  if (!capsuleId) { status.textContent = L("请选择一个胶囊。", "Choose a capsule first."); return; }
   const epoch = state.sessionEpoch;
   const target = $("#run-target").selectedOptions[0]?.dataset.identity;
-  const computeNode = $("#run-compute-node").value;
-  status.textContent = L("正在核对计算位置…", "Checking compute location…");
-  const snapshot = await loadRootTargets();
-  if (epoch !== state.sessionEpoch) return;
-  const row = selectedRunTarget();
-  if (!snapshot || !target || !row || target !== $("#run-target").selectedOptions[0]?.dataset.identity
-      || capsuleId !== $("#run-capsule").value || computeNode !== $("#run-compute-node").value) {
-    status.textContent = L("位置、账号或运行选项已变更或不可用，请重新选择。未提交任务。", "Location, account or run options changed or are unavailable. Choose again. Nothing was submitted.");
-    return;
-  }
-  if (!row.local && !window.confirm(`${delegationNotice(row)}\n${L(`同意外发并运行胶囊 ${capsuleId}？`, `Send and run capsule ${capsuleId}?`)}`)) {
-    status.textContent = L("已取消，未发送数据。", "Cancelled. No data sent.");
-    return;
-  }
-  const args = { capsule: capsuleId };
-  if (computeNode) args.compute_node = computeNode;
-  let command = "run.run";
-  if (!row.local) {
-    command = "remote.run";
-    args.name = row.target;
-    args.expected_root_id = row.root_id;
-    args.expected_account = row.account;
-  }
-  status.textContent = L(`正在执行位置 ${row.target || "local"} 上提交运行任务…`, `Submitting run task at ${row.target || "local"} …`);
+  const id = $("#run-capsule").value;
   try {
-    const outcome = await taskWithTicket(command, args);
+    const snapshot = await loadRootTargets();
     if (epoch !== state.sessionEpoch) return;
-    output.hidden = false;
-    output.textContent = pretty(outcome);
-    if (outcome.ok) {
-      const task = outcome.task || {};
-      status.textContent = L(`已提交后台任务 ${task.task_id || ""}，请在回执页查看进度。`, `Submitted background task ${task.task_id || ""}; follow progress on the Receipts page.`);
-      await refreshReceipts().catch(() => {});
-      if (epoch !== state.sessionEpoch) return;
-      location.hash = "#/receipts";
-      if (task.task_id) showTask(task.task_id);
-    } else {
-      const error = outcome.error || { code: "command_failed", message: "run failed" };
-      status.textContent = `${b80ErrorBrief(error)}`;
+    if (!snapshot || !target || !selectedRunTarget()?.local || target !== $("#run-target").selectedOptions[0]?.dataset.identity ||
+        !id || id !== $("#run-capsule").value || state.capsuleGraphLoading || $("#page-capsules").hidden) {
+      status.hidden = false;
+      status.textContent = L("位置、账号或运行选项已变更或不可用，请重新选择。未提交任务。",
+        "Location, account or run options changed or are unavailable. Choose again. No task was submitted.");
+      return;
     }
-  } catch (error) {
-    if (epoch !== state.sessionEpoch) return;
-    status.textContent = `${b80ErrorBrief(error)}`;
+    openCapsuleAnalysis(id, true);
+  } finally {
+    if (state.sessionEpoch === epoch) {
+      runCapsuleInFlight = false;
+      refreshRunComputeNodes();
+    }
   }
 }
 
@@ -3435,6 +3326,17 @@ function renderCanvasSavedGraphs() {
   </tr>`).join("");
 }
 
+function validGraphRows(rows) {
+  return Array.isArray(rows) && rows.every(row =>
+    typeof row.name === "string" && typeof row.graph_id === "string" && /^[0-9a-f]{64}$/.test(row.revision) &&
+    Number.isInteger(row.node_count) && Number.isInteger(row.edge_count) &&
+    Number.isInteger(row.input_count) && Number.isInteger(row.output_count));
+}
+
+function sortGraphRows(rows) {
+  return rows.sort((a,b) => a.graph_id.localeCompare(b.graph_id) || Number(b.current) - Number(a.current));
+}
+
 async function refreshCanvasGraphPool() {
   const epoch = state.sessionEpoch;
   const request = ++canvasState.request;
@@ -3442,12 +3344,10 @@ async function refreshCanvasGraphPool() {
   try {
     const listing = await runQuery("analysis.list");
     if (!active()) return;
-    if (!Array.isArray(listing.graphs) || !listing.graphs.every(row =>
-        /^[0-9a-f]{64}$/.test(row.revision) && Number.isInteger(row.node_count) &&
-        Number.isInteger(row.edge_count) && Number.isInteger(row.input_count) && Number.isInteger(row.output_count))) {
+    if (!validGraphRows(listing.graphs)) {
       throw new Error(L("修订列表不完整。", "Incomplete revision list."));
     }
-    canvasGraphPool.rows = listing.graphs.sort((a,b) => a.graph_id.localeCompare(b.graph_id) || Number(b.current) - Number(a.current));
+    canvasGraphPool.rows = sortGraphRows(listing.graphs);
     canvasGraphPool.loaded = true;
     canvasGraphPool.error = "";
   } catch (error) {
@@ -3719,6 +3619,13 @@ function canvasDiscardBuild() {
   canvasStatus("内容已更改，请重新打包。", "Content changed. Build the capsule again.");
 }
 
+async function readGraphInput(file, limit) {
+  if (file.size > limit) throw new Error("File too large");
+  const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer());
+  if (!text.trim() || text.includes("\0")) throw new Error("Invalid input");
+  return text;
+}
+
 async function canvasReadFile(node, file) {
   if (!file) return;
   const {reads, values} = canvasState;
@@ -3729,10 +3636,8 @@ async function canvasReadFile(node, file) {
   canvasDiscardBuild();
   canvasSyncActions();
   try {
-    if (file.size > canvasState.inputLimit) throw new Error();
-    const value = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer());
+    const value = await readGraphInput(file, canvasState.inputLimit);
     if (reads.get(node.key) !== token) return;
-    if (!value.trim() || value.includes("\0")) throw new Error();
     values.set(node.inputRef, value);
     canvasStatus("已在浏览器读取，打包时才会发送。", "Read locally. Building sends this input.");
   } catch {
@@ -4053,20 +3958,25 @@ function loadCanvasSavedGraph(revision) {
   });
 }
 
+async function freezeStudioGraph(revision, entries, limit = 1024 * 1024) {
+  const inputs = JSON.stringify(Object.fromEntries(entries));
+  if (new TextEncoder().encode(inputs).length > limit) {
+    throw new Error(L("所有输入合计超过 1 MiB，含 JSON。", "Total input exceeds 1 MiB including JSON."));
+  }
+  const plan = await runQuery("analysis.build", {revision, inputs});
+  if (plan.revision !== revision || !/^cap_[a-f0-9]{64}$/.test(plan.capsule_id)) throw new Error("Invalid capsule");
+  return plan.capsule_id;
+}
+
 function buildCanvas() {
   if ($("#canvas-build").disabled) return;
   return canvasOperation(async current => {
     const revision = canvasState.saved.revision;
-    const inputs = JSON.stringify(Object.fromEntries(canvasState.nodes.filter(node => node.raw)
-      .map(node => [node.title, canvasState.values.get(node.inputRef)])));
-    if (new TextEncoder().encode(inputs).length > canvasState.inputLimit) {
-      throw new Error(L("所有输入合计超过 1 MiB，含 JSON。", "Total input exceeds 1 MiB including JSON."));
-    }
-    const plan = await runQuery("analysis.build", {revision, inputs});
+    const inputs = canvasState.nodes.filter(node => node.raw).map(node => [node.title, canvasState.values.get(node.inputRef)]);
+    const id = await freezeStudioGraph(revision, inputs, canvasState.inputLimit);
     if (!current()) return;
-    if (plan.revision !== revision || !/^cap_[a-f0-9]{64}$/.test(plan.capsule_id)) throw new Error("Invalid capsule");
-    canvasState.capsule = plan.capsule_id;
-    canvasResult(plan.capsule_id);
+    canvasState.capsule = id;
+    canvasResult(id);
     canvasStatus("已打包。可前往分析页核验和运行。", "Capsule built. Open it in analysis to check and run.");
   });
 }
@@ -4195,6 +4105,7 @@ Object.assign(I18N_ZH, {"Manage accounts": "管理账户", "Endpoint: ·": "端�
 const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\slot.opslot": "槽位包完整路径（.opslot）", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Slot bindings: python=1,align=1": "槽位绑定：python=1,align=1", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};
 /* build80 v3 — English translations for the Chinese-primary Studio chrome. */
 const I18N_EN = {
+  "运行次数": "Runs", "步骤": "Steps",
   "CSV 分组分析": "CSV analysis","计算位置": "Compute locations", "Python 环境依赖（每行一个要求，可留空）": "Python environment requirements (one per line; may be empty)", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "完整依赖清单：每条显示算子完整名称与所属算子库版本。可搜索、按版本筛选、折叠；点击右侧“编辑”可查看并调整该算子的 Python 环境依赖。": "Full dependency list: each row shows the operator's full name and the operator library version it belongs to. You can search, filter by version, and collapse it; click “Edit” on the right to view and adjust this operator's Python environment dependencies.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "应用依赖修改": "Apply dependency changes", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "槽位": "Slots", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "读取获取循环的持久状态并离线检查已下载资源文件。算子库在“算子库”页安装，槽位在“槽位”页安装。": "Read the fetch loop's durable state and check downloaded resource files offline. Install operator libraries on the Libraries page and slots on the Slots page.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
 Object.assign(I18N_ZH, {
   "Access": "权限",
@@ -5548,19 +5459,22 @@ const analysisPage = (() => {
       };
     }
   }
-  function useCapsule(id) {
+  function useCapsule(id, start = false) {
     if (!id || busy || pending) return false;
     clearMatches();
     selectCapsule(id);
     notice = null;
     update();
-    location.hash = "#/analysis";
+    if (start) {
+      history.pushState(null, "", "#/analysis");
+      route(() => perform("run"));
+    } else location.hash = "#/analysis";
     return true;
   }
   return {bind, reset, renderStatus, refreshTargets, useCapsule, load: () => perform("load")};
 })();
 
-function route() {
+function route(onAnalysis) {
   const page = (location.hash || "#/overview").slice(2);
   const names = ["overview", "analysis", "canvas", "commands", "modules", "plans", "operators", "slots", "libraries", "profile", "accounts", "root", "capsules", "remotes", "assets", "receipts"];
   let name = names.includes(page) ? page : "overview";
@@ -5593,7 +5507,10 @@ function route() {
   }
   if (name !== "receipts" && b80ReceiptId) b80ClearReceiptDetail();
   if (name === "overview") { refreshStatus(); loadRootTargets(); }
-  if (name === "analysis" && state.token) analysisPage.load();
+  if (name === "analysis" && state.token) {
+    if (typeof onAnalysis === "function") onAnalysis();
+    else analysisPage.load();
+  }
   if (name === "canvas") initCanvas().catch((error) => canvasResult(`${b80ErrorBrief(error)}`));
   if (name === "receipts") refreshReceipts();
   if (name === "modules") loadModules().catch((error) => {
@@ -5822,11 +5739,7 @@ function bind() {
   $("#capsule-rows").addEventListener("click", (event) => {
     const target = event.target && event.target.closest ? event.target.closest("button") : null;
     if (!target) return;
-    const removeId = target.getAttribute("data-capsule-remove");
-    if (removeId) {
-      removeCapsule(removeId);
-      return;
-    }
+    if (target.dataset.capsuleOpen) return openCapsuleAnalysis(target.dataset.capsuleOpen);
     const id = target.getAttribute("data-capsule");
     if (id) verifyCapsule(id);
   });
@@ -5874,6 +5787,9 @@ function bind() {
       applyLanguage();
       renderLocalizedSnapshots();
       if (typeof refreshCanvasStatus === "function") refreshCanvasStatus();
+      renderCapsulePool();
+      renderVerifiedCapsule();
+      for (const item of capsulePage.inputs.values()) renderCapsuleInput(item);
       // Dynamic canvas labels built with L() need a re-render to switch back too.
       if (typeof renderCanvasSavedGraphs === "function") renderCanvasSavedGraphs();
       if (typeof renderCanvasPalette === "function") renderCanvasPalette();
@@ -5928,14 +5844,11 @@ function bind() {
   watchLanguageChanges();
 
 
-  $("#run-target").addEventListener("change", () => {
-    $("#run-compute-node").value = "";
-    refreshRunComputeNodes();
-  });
+  $("#run-target").addEventListener("change", refreshRunComputeNodes);
   if ($("#run-capsule")) $("#run-capsule").addEventListener("change", () => refreshRunComputeNodes());
   if ($("#run-capsule-start")) $("#run-capsule-start").addEventListener("click", () => runCapsule());
   if ($("#refresh-runs")) $("#refresh-runs").addEventListener("click", () => {
-    loadRootTargets().then(() => loadCapsules()).catch((error) => {
+    loadCapsulesPage().catch((error) => {
       $("#run-status").hidden = false;
       $("#run-status").textContent = `${b80ErrorBrief(error)}`;
     });
@@ -6452,7 +6365,6 @@ async function loadAssets() {
   try {
     const document = await runQuery("capsule.list");
     capsules = document.capsules || [];
-    state.capsules = capsules;
   } catch (error) { capsuleError = error; }
   if (capsuleSelect) {
     if (capsuleError) capsuleSelect.innerHTML = `<option value="">${esc(L("无法读取本根胶囊", "Could not read local capsules"))}</option>`;
@@ -8518,10 +8430,7 @@ for (const [en, zh] of Object.entries(I18N_ZH)) {
   if (graphCandidates) graphCandidates.addEventListener("click", (event) => {
     const button = event.target && event.target.closest ? event.target.closest("button[data-capsule-graph-choice]") : null;
     if (!button || !graphCandidates.contains(button)) return;
-    const select = $("#capsule-graph");
-    if (!select) return;
-    select.value = button.dataset.capsuleGraphChoice || "";
-    renderCapsuleGraphPicker();
+    chooseCapsuleGraph(button.dataset.capsuleGraphChoice);
   });
 })();
 

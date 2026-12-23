@@ -1596,6 +1596,12 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 }
 
 /* build88 — V2-49 root-aware graph picker and V2-50 selected-root capsule pool. */
+#capsule-inputs:empty { display: none; }
+#capsule-inputs { border: 0; padding: 0; margin: 14px 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+#capsule-inputs .field { min-width: 0; overflow-wrap: anywhere; }
+#capsule-inputs label { display: grid; gap: 4px; }
+#capsule-inputs textarea, #capsule-inputs input { width: 100%; min-width: 0; }
+#capsule-rows code, #capsule-graph-count { overflow-wrap: anywhere; }
 .capsule-graph-picker {
   margin: 12px 0 14px;
   padding: 14px 16px;

@@ -39,8 +39,9 @@ def test_canvas_pool_uses_account_revision_counts_without_opening_each_graph() -
     assert 'await runQuery("analysis.list")' in body
     assert body.count("runQuery(") == 1
     assert "graph.show" not in body and "analysis.show" not in body
+    assert "validGraphRows(listing.graphs)" in body
     for field in ("node_count", "edge_count", "input_count", "output_count"):
-        assert f"Number.isInteger(row.{field})" in body
+        assert f"Number.isInteger(row.{field})" in _function("validGraphRows")
         assert f"row.{field}" in _function("renderCanvasSavedGraphs")
     assert "state.sessionEpoch" in body and "catch (error)" in body
     assert 'runQuery("analysis.show", {revision})' in _function("loadCanvasSavedGraph")

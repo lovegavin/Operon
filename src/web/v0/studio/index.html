@@ -611,8 +611,9 @@ operon account bootstrap</pre>
         <div id="capsule-graph-candidates" class="capsule-graph-candidates" role="listbox" aria-label="Saved graphs visible to this account on this root"></div>
         <p id="capsule-graph-source-note" class="muted small"></p>
       </div>
+      <fieldset id="capsule-inputs"></fieldset>
       <div class="row">
-        <button id="build-capsule" type="button">Build capsule</button>
+        <button id="build-capsule" type="button" disabled>Build capsule</button>
         <button id="refresh-capsules" class="ghost" type="button">Refresh</button>
       </div>
       <p id="capsule-build-hint" class="muted small" hidden></p>
@@ -622,7 +623,7 @@ operon account bootstrap</pre>
         <p id="capsule-scope-note" class="muted small" data-no-i18n></p>
         <div class="ledger-wrap">
           <table class="ledger-table">
-            <thead><tr><th>胶囊</th><th>Graph</th><th>Steps</th><th>创建时间</th><th>所有者 / 执行端</th><th>操作</th></tr></thead>
+            <thead><tr><th>胶囊</th><th>Graph</th><th>步骤</th><th>修订</th><th>运行次数</th><th>操作</th></tr></thead>
             <tbody id="capsule-rows" data-no-i18n></tbody>
           </table>
         </div>
@@ -639,7 +640,6 @@ operon account bootstrap</pre>
       <div class="row">
         <label>Capsule <select id="run-capsule"><option value="">No capsule available</option></select></label>
         <label>Run on <select id="run-target" data-no-i18n></select></label>
-        <label>Compute node <select id="run-compute-node"><option value="">Auto — best node</option></select></label>
       </div>
       <div class="row">
         <button id="run-capsule-start" type="button" disabled>Run capsule</button>

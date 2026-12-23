@@ -1,8 +1,4 @@
-"""Focused contracts for the local-only Studio capsule and management UI.
-
-The final permission model (build91) keeps all management on the local root.
-Remote records remain visible only as execution destinations of remote.run.
-"""
+"""Account-scoped frozen plans in Studio. See docs/protocol/capsule.md."""
 from pathlib import Path
 import re
 
@@ -43,20 +39,19 @@ def test_capsule_picker_reads_only_local_graphs_and_filters():
     for token in ('state.graphs', 'data-capsule-graph-choice', 'aria-pressed', 'input.value', '本根'):
         assert token in body, token
     assert 'remote.' not in body
-    assert 'graph.list' in _function_prefix('loadCapsuleGraphs')
+    assert 'runQuery("analysis.list")' in _function_prefix('loadCapsules')
+    assert 'runQuery("analysis.show", {revision})' in _function_prefix('chooseCapsuleGraph')
+    assert 'data-capsule-graph-choice="${esc(row.revision)}"' in body
+    assert 'freezeStudioGraph(revision, raw)' in _function_prefix('buildCapsule')
     assert 'Search visible graphs on this root' in HTML
     assert '搜索本根可见图' in APP
 
 
-def test_capsule_pool_has_truthful_admin_and_ordinary_account_labels():
+def test_admin_and_ordinary_accounts_both_use_personal_analysis_history():
     body = _function_prefix("renderCapsulePool")
-    assert 'targetRootCanAdmin("local")' in body
-    assert '本根所有者/管理员视图' in body
-    assert '当前账户视图' in body
-    assert 'Owner/admin view for this root' in body
-    assert "This account's view" in body
-    assert 'remote.' not in body
-    assert '仅当前账户' not in body
+    assert 'targetRootCanAdmin' not in body and 'remote.' not in body
+    assert '只列出当前账户' in body and 'Only this account' in body
+    assert 'graphs.get(revision)' in body and 'runs.length' in body
 
 
 def test_remote_management_is_removed_but_execution_selector_remains():
@@ -66,9 +61,11 @@ def test_remote_management_is_removed_but_execution_selector_remains():
         'remote.uninstall-library', 'remote.inventory', 'remote.show',
     ):
         assert token not in APP, token
-    # The exported entry point delegates to the guarded single-flight body.
-    run_body = _function_prefix("runCapsule") + _function_prefix("runCapsuleOnce")
-    assert 'run-target' in run_body and 'remote.run' in run_body
+    run_body = _function_prefix("runCapsule")
+    assert 'run-target' in run_body and 'selectedRunTarget()?.local' in run_body
+    assert 'runCapsuleInFlight' in run_body and 'openCapsuleAnalysis(id, true)' in run_body
+    assert 'remote.run' not in run_body and 'run.run' not in run_body
+    assert 'row.local === true' in _function_prefix('canRunAt')
     assert 'capsule-build-target' not in APP
     # The remote connection page survives; management targets do not.
     assert 'remote.list' in APP and 'remote.add' in APP
@@ -103,17 +100,11 @@ def test_remote_task_copy_no_longer_claims_all_accounts_or_fake_sharing():
     assert '旧根' not in HTML
 
 
-def test_capsule_pool_remove_is_confirmed_and_refreshes_after_success():
-    body = _function_prefix("removeCapsule")
-    assert 'runQuery("capsule.remove", { id })' in body
-    assert 'window.confirm' in body
-    assert 'await loadCapsules()' in body
-    assert '胶囊及其索引' in body
-    assert 'runs, receipts, results and audit records remain' in body
-    assert 'removed' in body and '刷新失败' in body
-
+def test_capsule_pool_never_deletes_a_different_store_and_verifies_by_frozen_id():
     render = _function_prefix("renderCapsulePool")
-    assert 'data-capsule-remove=' in render
-    assert 'L("删除", "Delete")' in render
-    assert 'const removeId = target.getAttribute("data-capsule-remove");' in APP
-    assert 'removeCapsule(removeId);' in APP
+    assert 'data-capsule-remove' not in APP and 'runQuery("capsule.remove"' not in APP
+    assert 'data-capsule-open=' in render and 'data-capsule=' in render
+    body = _function_prefix("verifyCapsule")
+    assert 'runQuery("analysis.preview", {capsule:id})' in body
+    assert 'data.capsule_id !== id' in body and 'data.revision !== row.revision' in body
+    assert 'data.sent !== false' in body and 'detail !== capsulePage.detail' in body

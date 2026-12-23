@@ -40,7 +40,7 @@ const workspace = {name:"studio", target:"studio", channel:"https", state:"works
   workspace_url:"https://lab.example:8443/", selectable:false, identity_verified:false};
 const targets = [local, peer, workspace, {...workspace, name:"invalid", workspace_url:"javascript:alert(1)"}, ...["expired", "unverified", "unsupported", "sign_in_required"].map(state =>
   ({target:state, name:state, state, local:false, selectable:false, identity_verified:["expired", "sign_in_required"].includes(state)}))];
-const tasks = [], queries = [], confirmations = [];
+const tasks = [], queries = [], confirmations = [], capsule = "cap_" + "a".repeat(64);
 let allow = false;
 let access = {name:"cluster", root_id:"executor", account:"Bob", signed_in:true,
   analysis_submission:false, compute_granted:false, plan_sent:false, quota:null, cost:null};
@@ -53,7 +53,7 @@ window.fetch = async (url, options) => {
     return {ok:true, json:async () => ({ok:false, error:{code:"remote_session_revoked"}})};
   }
   const result = ({"remote.check":access, "auth.profile":{username:"Alice",role:"user"}, "root.targets":{targets},
-    "capsule.list":{capsules:[{capsule_id:"frozen",step_count:1}]}})[body.command] || {};
+    "analysis.list":{graphs:[],capsules:[{capsule_id:capsule, revision:"b".repeat(64), runs:[]}]}})[body.command] || {};
   const snapshot = structuredClone({ok:true, result});
   return {ok:true, json:async () => snapshot};
 };
@@ -160,54 +160,37 @@ async function verify() {
   choose("#remote-channel", "ssh");
   check(!$("#remote-ssh").hidden && $("#remote-service").hidden && $("#remote-status").hidden, "return to SSH");
   location.hash = "#/capsules";
-  await until(() => !$("#page-capsules").hidden && $("#run-capsule option[value=frozen]"), "capsules page");
+  await until(() => !$("#page-capsules").hidden && $("#run-capsule option[value=" + capsule + "]"), "capsules page");
   const target = $("#run-target"), start = $("#run-capsule-start");
   check(!$("#page-capsules").hidden && !target.value && start.disabled, "explicit choice");
   check(Array.from(target.options, o => o.value).join() === ",local", "SSH sign-in cannot receive a run");
-  choose("#run-capsule", "frozen");
+  choose("#run-capsule", capsule);
   choose("#run-target", "cluster");
   start.click();
   check(!target.value && start.disabled && !tasks.length && !confirmations.length, "no SSH submission or fallback");
   peer.channel = "loopback";
+  const listed = () => queries.filter(q => q.command === "analysis.list").length;
+  const before = listed();
   $("#refresh-runs").click();
-  await until(() => target.options.length === 3, "local loopback authorized for the fixture");
-  check(Array.from(target.options, o => o.value).join() === ",local,cluster", "unavailable target");
-  choose("#run-capsule", "frozen");
+  await until(() => listed() > before, "refresh");
+  check(Array.from(target.options, o => o.value).join() === ",local", "no delegation through a loopback profile");
   choose("#run-target", "cluster");
-  check(!start.disabled && $("#run-hint").innerText.includes("manifest"), "delegation notice");
   start.click();
-  await until(() => !start.disabled, "cancellation");
-  check(!tasks.length && confirmations.length === 1 && ["executor", "Bob", "parameters", "raw inputs", "operator source", "quotas", "frozen"]
-    .every(text => confirmations[0].includes(text)), "cancel delegation");
-  allow = true;
+  check(!target.value && start.disabled && !tasks.length && !confirmations.length, "no remote fallback");
   for (const key of ["root_id", "account", "session_expires_at"]) {
-    peer[key] = key === "session_expires_at" ? "2099-01-02T00:00:00Z" : peer[key] + "2";
+    choose("#run-target", "local");
+    await until(() => !start.disabled, "ready on local root");
+    local[key] = key === "session_expires_at" ? "2099-01-02T00:00:00Z" : local[key] + "2";
     start.click();
     await until(() => !target.value, "reset " + key);
-    check(!tasks.length && !target.value && start.disabled && confirmations.length === 1, "stale " + key);
-    choose("#run-target", "cluster");
+    check(!tasks.length && start.disabled && !confirmations.length, "stale " + key);
   }
-  peer.selectable = false;
-  start.click();
-  await until(() => !target.value && target.options.length === 2, "lost access");
-  check(start.disabled && !tasks.length && confirmations.length === 1, "no fallback to local");
-  peer.selectable = true;
-  $("#refresh-runs").click();
-  await until(() => target.options.length === 3, "regained access");
-  choose("#run-target", "cluster");
-  start.click();
-  start.click();
-  await until(() => !$("#page-receipts").hidden, "remote receipt");
-  check(tasks.length === 1 && tasks[0].command === "remote.run" && tasks[0].args.name === "cluster" &&
-    tasks[0].args.expected_root_id === peer.root_id && tasks[0].args.expected_account === peer.account &&
-    tasks[0].args.capsule === "frozen" && location.hash === "#/receipts", "bound remote run");
-  location.hash = "#/capsules";
-  await until(() => !$("#page-capsules").hidden, "back to capsules");
   choose("#run-target", "local");
+  local.selectable = false;
   start.click();
-  await until(() => !$("#page-receipts").hidden, "local receipt");
-  check(tasks.length === 2 && tasks[1].command === "run.run" && confirmations.length === 2 &&
-    Object.keys(tasks[1].args).join() === "capsule", "local-only arguments");
+  await until(() => !target.value && target.options.length === 1, "lost access");
+  check(start.disabled && !tasks.length && !queries.some(q => ["analysis.run", "analysis.submit", "remote.run"].includes(q.command)),
+    "no execution if identity or authorization changed");
 }
 window.addEventListener("load", () => verify().then(() => {
   document.body.textContent = "locations passed";
