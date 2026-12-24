@@ -472,7 +472,7 @@ def _scope_allows(scope, command_id):
         return False
     # Keep new file, queue and sign-out permissions out of existing family wildcards.
     if command_id.startswith("workspace.") or command_id in (
-            "analysis.link", "analysis.stage-file", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
+            "analysis.link", "analysis.stage-file", "analysis.verify-assets", SET_COMPUTE_LIMITS, "analysis.submit", "analysis.jobs",
             "analysis.status", "analysis.cancel", "analysis.import-csv", "analysis.files",
             "analysis.inspect", "analysis.build-files", "remote.logout"):
         return any(part.strip() in ("*", command_id) for part in str(scope or "*").split(","))
@@ -870,14 +870,16 @@ def dispatch_tool(
             accounts.logout(session["token"])
         except Exception:
             pass
-    if command.id == "receipt.wait":
+    if command.id in ("receipt.wait", "analysis.verify-assets"):
         try:
             current = accounts.verify_mcp_key(str(token or ""))
         except AccountsError:
             return _error("unauthorized", "MCP token is no longer active")
         if (current.get("role") != role or current.get("created_at") != account.get("created_at")
                 or not _scope_allows(str(current.get("scope") or "*"), command.id)):
-            return _error("permission_denied", "Receipt access changed while waiting")
+            message = ("Receipt access changed while waiting" if command.id == "receipt.wait"
+                       else "Asset access changed during verification")
+            return _error("permission_denied", message)
     if command.id in {"asset.resolve", "asset.list", "asset.status"} and isinstance(result, dict):
         result.pop("mailbox", None)
         detail = (result.get("receipt") or {}).get("detail")

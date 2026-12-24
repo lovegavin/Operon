@@ -62,6 +62,35 @@
       "ticket": "none"
     },
     {
+      "name": "analysis.verify-assets",
+      "kind": "query",
+      "description": "Check the installed bytes for a saved plan on this root. Use a matching pair from asset.list verification_refs. Returns one result per artifact, including measured bytes and SHA-256 on success. No downloads, deployment, workspace reads or execution. A missing or unconfirmed artifact is not verified.",
+      "args": [
+        {
+          "name": "plan_id",
+          "flag": "--plan-id",
+          "type": "string",
+          "required": true,
+          "description": "The full 64-character ID of a saved library or capsule asset plan. Never send a file path."
+        },
+        {
+          "name": "content_sha256",
+          "flag": "--content-sha256",
+          "type": "string",
+          "required": true,
+          "description": "Current SHA-256 from the same verification_refs item. If the plan changed, review the edits before checking again."
+        }
+      ],
+      "roles": [
+        "owner",
+        "admin",
+        "agent"
+      ],
+      "mutates": false,
+      "requires_receipt": false,
+      "ticket": "none"
+    },
+    {
       "name": "analysis.stage-file",
       "kind": "invoke",
       "description": "Administrator only. With explicit permission, save a verified 68-byte M49 reference in your workspace on this root. Only the published reference is accepted. Reuses an identical source and never overwrites a file. Linking or deploying needs a separate decision.",
@@ -1418,7 +1447,7 @@
       "name": "asset.list",
       "owner": "asset",
       "kind": "query",
-      "description": "List stored assets and asset plans.",
+      "description": "List stored assets and visible saved plans. Each verification_refs pair identifies one saved plan and its current contents for analysis.verify-assets. Listing alone does not check installed bytes.",
       "args": [
         {
           "name": "plans",

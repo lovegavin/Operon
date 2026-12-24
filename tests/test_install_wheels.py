@@ -296,6 +296,11 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
     revision = cli("analysis", "save", "--graph", json.dumps(example["graph"]))["revision"]
     capsule = cli("analysis", "build", "--revision", revision, "--inputs",
                   json.dumps(example["inputs"]))["capsule_id"]
+    selected = cli("asset", "resolve", "--capsule", capsule, "--save")["receipt"]["detail"]["plan"]
+    verification, = cli("asset", "list")["receipt"]["detail"]["verification_refs"]
+    assert verification["plan_id"] == selected["plan_id"]
+    inspect = ("analysis", "verify-assets", "--plan-id", verification["plan_id"],
+               "--content-sha256", verification["content_sha256"])
     missing, = cli("analysis", "assets", "--capsule", capsule)["files"]
     assert missing["verified"] is False and missing["mount"] == "m49-regions.csv"
     failed = subprocess.run([*command, "--json", "analysis", "run", "--capsule", capsule],
@@ -320,6 +325,8 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
             initial = source.stat().st_mtime_ns
     assert source.stat().st_mtime_ns == initial
     assert source.read_bytes() == reference.read_bytes() and not reference.samefile(source)
+    prior = cli(*inspect)
+    assert prior["verified_count"] == 0 and prior["entries"][0]["state"] == "missing"
     previous = reference.stat().st_mtime_ns
     linked = cli("analysis", "link", "--capsule", capsule, "--sources",
                  json.dumps({digest: source.name}, ensure_ascii=False))
@@ -327,6 +334,11 @@ def check_installed_gateway(command, env, tmp_path, stage, root, record_property
     assert source.samefile(root / "data/assets/blobs" / digest)
     source.unlink()
     assert cli("analysis", "assets", "--capsule", capsule)["files"][0]["verified"] is True
+    installed = cli(*inspect)
+    checked, = installed["entries"]
+    assert installed["verified_count"] == 1 and checked["state"] == "verified"
+    assert checked["sha256"] == digest and checked["bytes"] == reference.stat().st_size
+    record_property("installed_verification", json.dumps([prior, installed]))
     regions = cli("analysis", "run", "--capsule", capsule)
     assert [row["group"] for row in regions["result"]["groups"]] == ["Africa", "Asia"]
     assert hashlib.sha256(reference.read_bytes()).hexdigest() == digest and reference.stat().st_mtime_ns == previous

@@ -48,7 +48,7 @@ def _approved_task(admin, path, password="Owner-Test-12345"):
 
 
 @native_client
-@pytest.mark.parametrize("gateway", [("analysis.*,asset.resolve,asset.list", False)], indirect=True)
+@pytest.mark.parametrize("gateway", [("analysis.*,analysis.verify-assets,asset.resolve,asset.list", False)], indirect=True)
 def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tmp_path_factory, record_property):
     config, admin, cli, key_id = gateway
     started = time.monotonic()
@@ -89,11 +89,19 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
         assert full["entries"] == frozen["entries"]
         ids = {library["plan_id"], frozen["plan_id"], full["plan_id"]}
         assert len(ids) == 3 and frozen["capsule_id"] == capsule
-        assert set(_detail(call("list"), tmp_path)["plans"]) == {identifier + ".json" for identifier in ids}
+        listed = _detail(call("list"), tmp_path)
+        assert set(listed["plans"]) == {identifier + ".json" for identifier in ids}
+        assert {ref["plan_id"] for ref in listed["verification_refs"]} == ids
+        keys, = [ref for ref in listed["verification_refs"] if ref["plan_id"] == full["plan_id"]]
         assert library["entries"] == frozen["entries"] and len(frozen["operators"]) == 4
         assert list(library["operators"]) == [name] and "私有样本" not in str(frozen)
         assert {p["plan_id"] for p in list_plans(data)} == ids
         assert not (data / "assets/blobs").exists()
+    with _codex(config, client / "供给前核对") as (tools, call):
+        assert "analysis__verify_assets" in tools
+        before = _payload(call("verify_assets", **keys))
+        assert before["entry_count"] == 1 and before["verified_count"] == 0
+        assert before["entries"][0]["state"] == "missing"
     entry, = frozen["entries"]
     digest = entry["sha256"]
     assert json.loads(plan_path(data, frozen["plan_id"]).read_bytes()) == frozen
@@ -119,6 +127,17 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
     assert task["result"]["installed"][0]["sha256"] == digest
     assert (data / entry["placement"]).samefile(source)
     with _codex(config, client / "恢复") as (_, call):
+        checked = _payload(call("verify_assets", **keys))
+        assert checked["verified_count"] == 1 and checked["entries"][0]["sha256"] == digest
+        assert checked["entries"][0]["bytes"] == len(source.read_bytes())
+        raw = source.read_bytes()
+        try:
+            source.write_bytes(b"!" + raw[1:])
+            changed = _payload(call("verify_assets", **keys))
+            assert changed["verified_count"] == 0 and changed["entries"][0]["state"] == "changed"
+        finally:
+            source.write_bytes(raw)
+        assert _payload(call("verify_assets", **keys)) == checked
         assert _payload(call("assets", capsule=capsule))["files"][0]["verified"]
         record = _payload(call("run", capsule=capsule))
         run = record["run_id"]
@@ -151,6 +170,9 @@ def test_codex_extracts_provisions_and_reconnects_readonly(gateway, tmp_path, tm
     cli("logout")
     cli("login", "--user", "alice", "--password-stdin", stdin="Alice-Test-12345\n")
     assert cli("analysis", "export", "--capsule", capsule, "--run", run) == bundle
+    assert cli("analysis", "verify-assets", "--plan-id", keys["plan_id"],
+               "--content-sha256", keys["content_sha256"]) == checked
+    record_property("codex_verified", json.dumps([before, checked, changed, checked]))
     record_property("provision", json.dumps({
         "capsule": capsule, "plan": full["plan_id"], "operators": names, "artifacts": sorted(requirements), "failed": failed_id, "run": run,
         "receipt": task["receipt_id"], "seconds": round(time.monotonic() - started, 2),

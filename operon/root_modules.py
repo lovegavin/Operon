@@ -482,15 +482,14 @@ def _asset_access(ctx, *, create=False):
         raise AssetError(error.code, str(error)) from None
 
 
-def _visible_plan_names(ctx):
+def _visible_plans(ctx):
     from .assets import plan as plan_lib
 
     documents = plan_lib.list_plans(ctx["data"])
     if not documents:
         return []
     access = None if _ctx_admin(ctx) else _asset_access(ctx)
-    return [doc["plan_id"] + ".json" for doc in documents
-            if access is None or access.allows(doc)]
+    return [doc for doc in documents if access is None or access.allows(doc)]
 
 
 def _materialized_asset_rows(data: Path) -> list[dict[str, Any]]:
@@ -502,7 +501,7 @@ def _asset_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     data = ctx["data"]
     assets = len(_entry_names(data / "assets"))
     try:
-        plans = len(_visible_plan_names(ctx))
+        plans = len(_visible_plans(ctx))
         store = blob_store.summary(data)
         materialized = _materialized_asset_rows(data)
     except blob_store.BlobStoreError as error:
@@ -522,7 +521,11 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     data = ctx["data"]
     assets = _entry_names(data / "assets") if _ctx_admin(ctx) else []
     try:
-        plans = _visible_plan_names(ctx)
+        from .assets.inspection import reference
+
+        documents = _visible_plans(ctx)
+        plans = [doc["plan_id"] + ".json" for doc in documents]
+        refs = [reference(doc) for doc in documents if not doc["plan_id"].startswith("asp1_")]
         stored = blob_store.list_assets(data)
         materialized = _materialized_asset_rows(data)
         if not _ctx_admin(ctx):
@@ -534,7 +537,8 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
         return failure("asset", "list", error.code, error.message)
     except AssetError as error:
         return failure("asset", "list", getattr(error, "code", "asset_index_invalid"), str(error))
-    return success("asset", "list", plans=plans, assets=assets, store=stored, materialized=materialized)
+    return success("asset", "list", plans=plans, verification_refs=refs, assets=assets,
+                   store=stored, materialized=materialized)
 
 
 def _asset_add(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:

@@ -505,6 +505,7 @@ COMMAND_TREE = """Operon root commands:
   version [--json]
   analysis discover [--query TERMS] [--name OPERATOR] [--version VERSION]
   analysis assets [--capsule ID]
+  analysis verify-assets --plan-id ID --content-sha256 SHA256  (read installed bytes for a saved plan)
   analysis stage-file --path RELATIVE.csv --sha256 SHA256 --csv-stdin  (admin prepares M49 before linking)
   analysis link --sources JSON [--capsule ID]
   analysis group (--csv TEXT | --csv-stdin) --group COLUMN --value COLUMN [--request-id ID]
@@ -1177,6 +1178,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
 _ANALYSIS_ARGS = {
     "discover": ("query", "name", "version"),
     "assets": ("capsule",),
+    "verify-assets": ("plan_id", "content_sha256"),
     "stage-file": ("path", "sha256", "csv"),
     "link": ("sources", "capsule"),
     "group": ("csv", "group", "value", "request_id"),
@@ -3430,7 +3432,20 @@ class RootApp:
                     fields["csv"] = csv
                 else:
                     fields["inputs"] = json.dumps({"csv": csv}, ensure_ascii=False, separators=(",", ":"))
-            if verb == "stage-file":
+            if verb == "verify-assets":
+                from . import root_state
+                from .assets import inspection, saved
+
+                def current_access():
+                    current, actor = self.require_session()
+                    if (current["token"] != session["token"] or actor["username"] != workspace.username
+                            or actor["created_at"] != workspace.created_at or actor["role"] != account["role"]
+                            or actor.get("locked") or actor.get("status") != "active"):
+                        raise CLIError("not_logged_in", "Local session changed. Sign in again.", EXIT_AUTH)
+                    return saved.PlanAccess(self.accounts, actor, root_state.root_fingerprint(self.root) or "")
+
+                payload = inspection.verify(self.data, authorize=current_access, **fields)
+            elif verb == "stage-file":
                 from .table_data import stage
 
                 def authorize():

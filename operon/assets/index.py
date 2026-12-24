@@ -25,7 +25,11 @@ class AssetIndex:
     def load(self) -> dict[str, Any]:
         if not self.path.exists():
             return {"schema": INDEX_SCHEMA, "updated_at": None, "entries": {}}
-        document = strict_loads(self.path.read_text(encoding="utf-8"))
+        return self.decode(self.path.read_bytes())
+
+    @staticmethod
+    def decode(raw: bytes) -> dict[str, Any]:
+        document = strict_loads(raw)
         if (not isinstance(document, dict) or document.get("schema") != INDEX_SCHEMA
                 or not isinstance(document.get("entries"), dict)
                 or not all(isinstance(entry, dict) for entry in document["entries"].values())):

@@ -519,7 +519,7 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
         passwords[account] = cli("account", "create", account, "--role", role, ticket=ticket["token"])
     with peer.gateway() as (web, root):
         _login(web, "owner", owner)
-        issued = cli("mcp-token", "issue", "--account", "analyst", "--scope", "analysis.*,asset.resolve,asset.list")
+        issued = cli("mcp-token", "issue", "--account", "analyst", "--scope", "analysis.*,analysis.verify-assets,asset.resolve,asset.list")
         config = issued["mcp_config"]["mcpServers"]["operon"]
         try:
             assert config["url"] == str(web.base_url.join("/mcp"))
@@ -547,6 +547,12 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 assert files == {item["id"]: item for item in plan["source"]["files"]}
                 entry, = plan["entries"]
                 assert entry["id"] == "m49_regions" and entry["size"] == 68
+                keys, = _detail(invoke("list"), root)["verification_refs"]
+                assert keys["plan_id"] == plan["plan_id"]
+            with _codex(config, tmp_path / "远端查缺") as (tools, call):
+                assert "analysis__verify_assets" in tools
+                before = _payload(call("verify_assets", **keys))
+                assert before["verified_count"] == 0 and before["entries"][0]["state"] == "missing"
             with httpx.Client(base_url=web.base_url, timeout=30, trust_env=False) as admin:
                 _login(admin, "analyst", passwords["analyst"])
                 submission = {"command": "library-installer.deploy-assets", "args": {"plan": plan["plan_id"]}}
@@ -561,6 +567,8 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 source = "Operon/workspace/data/workspaces/supplier/m49-regions.csv"
                 _prepare_file(peer, web, admin, entry, supply, tmp_path / "独立文件准备", record_property)
                 assert re.fullmatch("[0-9a-f]{64}", entry["sha256"])
+                query = {"command": "analysis.verify-assets", "args": keys}
+                assert admin.post("/api/execute", json=query).raise_for_status().json()["result"] == before
                 target = "Operon/workspace/data/assets/blobs/" + entry["sha256"]
                 if supply == "codex":
                     supplied, receipt = _deploy_from_codex(
@@ -580,10 +588,14 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
                 assert not repeat["result"]["installed"] and len(repeat["result"]["skipped"]) == 1
                 assert repeat["receipt_id"] != receipt
                 assert repeat["result"]["skipped"][0]["sha256"] == entry["sha256"]
+                checked = admin.post("/api/execute", json=query).raise_for_status().json()["result"]
+                assert checked["verified_count"] == 1 and checked["entries"][0]["bytes"] == 68
+                assert checked["entries"][0]["sha256"] == entry["sha256"]
                 admin.post("/api/auth/logout", json={}).raise_for_status()
             peer.shell("Operon/tables remove", label="remove independent library")
             with _codex(config, tmp_path / "供给后复核") as (_, call):
                 assert not _payload(call("discover"))["operators"]
+                assert _payload(call("verify_assets", **keys)) == checked
                 verified, = _payload(call("assets", capsule=capsule))["files"]
                 assert verified["verified"] and verified["selector"]["sha256"] == entry["sha256"]
                 failed_again = call("run", capsule=capsule, request_id="before-supply")
@@ -625,6 +637,9 @@ def test_codex_installed_peer_full_library(tmp_path, record_property, request, s
     cli("logout")
     cli("login", "--user", "analyst", "--password-stdin", stdin=passwords["analyst"] + "\n")
     try:
+        assert cli("analysis", "verify-assets", "--plan-id", keys["plan_id"],
+                   "--content-sha256", keys["content_sha256"]) == checked
+        record_property("peer_verified", json.dumps([before, checked]))
         assert cli("analysis", "result", "--capsule", capsule, "--run", run) == result
         assert cli("analysis", "export", "--capsule", capsule, "--run", run) == bundle
     finally:

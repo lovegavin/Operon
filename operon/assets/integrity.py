@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .errors import AssetError
-from .materialize import _file_sha256, tree_sha256
+from .materialize import _file_sha256, _measure_file, measure_tree
 from .plan import STATUS_MISMATCH, STATUS_MISSING, STATUS_READY, STATUS_STALE
 from .store import AssetStore
 
@@ -24,7 +24,15 @@ def _source_matches(entry, digest, size):
     )
 
 
-def _check_bytes(path, entry, record):
+def _declared(entry, digest, size):
+    if entry.get("sha256") == digest:
+        return True
+    sources = entry.get("sources") or entry.get("urls") or ()
+    return any(source.get("sha256") == digest and source.get("size") in (None, 0, size)
+               for source in sources)
+
+
+def _check_bytes(path, entry, record, observed, observe):
     digest = record.get("sha256")
     size = record.get("size")
     if (not isinstance(digest, str) or len(digest) != 64 or not set(digest) <= set("0123456789abcdef")
@@ -38,17 +46,24 @@ def _check_bytes(path, entry, record):
         origin = record.get("link_target")
         if record.get("actual_mode") != "symlink" or not origin or path.resolve() != Path(origin).resolve():
             return STATUS_STALE, "asset link changed"
+    if observe is not None:
+        observe(path)
+        if path.is_symlink():
+            observe(path.resolve())
+    pinned = _declared(entry, digest, size)
     if path.is_file():
         if (entry.get("unpack", "none") != "none" or record.get("layout") == "files"
                 or record.get("actual_mode") == "materialize"):
             return STATUS_MISMATCH, "expected a directory"
-        actual = _file_sha256(path)
-        if actual != digest or path.stat().st_size != size:
+        actual, length = _measure_file(path)
+        form = "file"
+        if actual != digest or length != size or path.stat().st_size != size:
             return STATUS_STALE, "file digest or size changed"
     elif path.is_dir():
         if not record.get("tree_sha256"):
             return STATUS_MISMATCH, "missing installed tree digest"
-        actual = tree_sha256(path)
+        actual, length = measure_tree(path, observe=observe)
+        form = "tree"
         if actual != record["tree_sha256"]:
             return STATUS_STALE, "tree digest changed"
         unpack = entry.get("unpack", "none")
@@ -66,34 +81,44 @@ def _check_bytes(path, entry, record):
 
             groups = _file_set_sources(entry)
             if (set(groups) != {p.name for p in path.iterdir()} or record["sha256"] != actual
-                    or sum(p.stat().st_size for p in path.iterdir()) != size):
+                    or length != size):
                 return STATUS_MISMATCH, "file set layout differs from the plan"
+            members_pinned = bool(groups)
             for name, alternatives in groups.items():
                 member = path / name
-                if (not member.is_file() or not _source_matches(
-                        {"sources": alternatives}, _file_sha256(member), member.stat().st_size)):
+                if not member.is_file():
                     return STATUS_MISMATCH, "installed file differs from the plan"
+                member_hash, member_size = _measure_file(member)
+                selection = {"sources": alternatives}
+                if not _source_matches(selection, member_hash, member_size):
+                    return STATUS_MISMATCH, "installed file differs from the plan"
+                members_pinned &= _declared(selection, member_hash, member_size)
+            pinned = entry.get("sha256") == actual or members_pinned
             if entry.get("size") and entry["size"] != size:
                 return STATUS_MISMATCH, "file set size differs from the plan"
             if entry.get("sha256") and entry["sha256"] != actual:
                 return STATUS_MISMATCH, "installed file set differs from the plan"
-        elif (unpack != "none" or actual != digest
-              or sum(p.stat().st_size for p in path.rglob("*") if p.is_file()) != size):
+        elif unpack != "none" or actual != digest or length != size:
             return STATUS_MISMATCH, "unverified directory layout"
     else:
         return STATUS_STALE, "no readable artifact"
     if record.get("content_sha256", actual) != actual:
         return STATUS_STALE, "installed content changed"
+    observed.update(artifact_type=form, sha256=actual, bytes=length, pinned=pinned)
+    if record.get("actual_mode") == "materialize":
+        observed.update(recorded_source_bytes=size, recorded_source_sha256=digest)
     return STATUS_READY, ""
 
 
-def verify_entry(store: AssetStore, entry: Mapping[str, Any], records=None) -> dict[str, Any]:
+def verify_entry(store: AssetStore, entry: Mapping[str, Any], records=None, *, observe=None) -> dict[str, Any]:
     """Look up the exact selector, then verify only its own store location."""
+    observed = {}
     path = store.entry_path(entry)
     selector = (entry["kind"], entry["id"], entry["version"], entry.get("platform", "any"))
     if records is None:
         records = store.load_index()["entries"]
     record = records.get(":".join(selector))
+    unreadable = False
     if record is None:
         state, reason = STATUS_MISSING, "not registered in this store"
     elif (not isinstance(record, Mapping)
@@ -103,12 +128,17 @@ def verify_entry(store: AssetStore, entry: Mapping[str, Any], records=None) -> d
         state, reason = STATUS_MISMATCH, "index selector or path differs from the store layout"
     else:
         try:
-            state, reason = _check_bytes(path, entry, record)
+            state, reason = _check_bytes(path, entry, record, observed, observe)
         except (OSError, RuntimeError, ValueError, TypeError, AssetError):
             state, reason = STATUS_STALE, "cannot verify installed bytes"
+            unreadable = True
     result = {"id": entry["id"], "state": state, "path": str(path)}
     if reason:
         result["reason"] = reason
+        if unreadable and observe is not None:
+            result["unreadable"] = True
     else:
-        result["content_sha256"] = record.get("tree_sha256") if path.is_dir() else record["sha256"]
+        result["content_sha256"] = observed["sha256"]
+        if observe is not None:
+            result["observed"] = observed
     return result

@@ -130,24 +130,36 @@ def _os_error(error: OSError) -> AssetError:
     return AssetError("asset_archive_invalid", str(error))
 
 
-def _file_sha256(path: Path) -> str:
-    """Hash a file without loading it entirely into memory."""
-
+def _measure_file(path: Path) -> tuple[str, int]:
     digest = hashlib.sha256()
+    size = 0
     with path.open("rb") as handle:
         while True:
             chunk = handle.read(1024 * 1024)
             if not chunk:
                 break
             digest.update(chunk)
-    return digest.hexdigest()
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _file_sha256(path: Path) -> str:
+    return _measure_file(path)[0]
 
 
 def tree_sha256(root: str | os.PathLike[str]) -> str:
+    return measure_tree(root)[0]
+
+
+def measure_tree(root: str | os.PathLike[str], *, observe=None) -> tuple[str, int]:
+    """Measure installed contents separately from the original package."""
     digest = hashlib.sha256()
+    size = 0
     base = Path(root)
     for item in sorted(p for p in base.rglob("*")):
         rel = item.relative_to(base).as_posix()
+        if observe is not None:
+            observe(item)
         if item.is_dir():
             if item.is_symlink():
                 raise _fail(f"cannot verify linked directory {rel}", "asset_link_invalid")
@@ -155,9 +167,10 @@ def tree_sha256(root: str | os.PathLike[str]) -> str:
         else:
             if not item.is_file():
                 raise _fail(f"not a regular file: {rel}", "asset_link_invalid")
-            file_digest = _file_sha256(item)
+            file_digest, length = _measure_file(item)
+            size += length
             digest.update(f"f {rel} {file_digest}\n".encode())
-    return digest.hexdigest()
+    return digest.hexdigest(), size
 
 
 @contextmanager

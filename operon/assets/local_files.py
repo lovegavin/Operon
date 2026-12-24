@@ -247,7 +247,7 @@ def deploy_selection(data, account, document, *, dry_run, max_bytes, budget_byte
     return result
 
 
-def verify_selection(store, document):
+def verify_selection(store, document, *, measure=False):
     from .plan import STATUS_MISMATCH, STATUS_MISSING, STATUS_READY, STATUS_STALE
 
     checks = []
@@ -256,7 +256,10 @@ def verify_selection(store, document):
         try:
             if store.name != resolver.ASSET_DIR:
                 raise blob_store.BlobStoreError("asset_not_found", "Expected the root's installed file library")
-            blob_store.supply(store.parent, item["selector"], None)
+            size = blob_store.supply(store.parent, item["selector"], None)
+            if measure:
+                check["observed"] = {"bytes": size, "sha256": item["selector"]["sha256"],
+                                     "artifact_type": "file", "pinned": True}
         except blob_store.BlobStoreError as error:
             state = {"asset_not_found": STATUS_MISSING, "asset_mismatch": STATUS_MISMATCH}
             check.update(state=state.get(error.code, STATUS_STALE), reason=error.code)
