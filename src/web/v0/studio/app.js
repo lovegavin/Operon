@@ -130,10 +130,14 @@ function setConnection(ok, text) {
 }
 
 function canManageAccounts() {
-  // Account creation/reset/disable/unlock remain owner-only commands. Other
-  // signed-in accounts may still open the page to inspect their own row.
+  // Only the owner manages the full roster. Other accounts can see their own row.
   const role = String(state.account && state.account.role || "").toLowerCase();
   return role === "owner";
+}
+
+function canUnlockByName() {
+  return Boolean(state.token && state.account?.role === "admin" &&
+    state.catalog.some(item => item.id === "account.unlock" && item.ticket === "command"));
 }
 
 function canAccessAdminPages() {
@@ -141,18 +145,11 @@ function canAccessAdminPages() {
 }
 
 function syncAccountNav() {
-  const allowed = Boolean(state.account);
-  for (const selector of ["#nav-accounts", "#menu-accounts"]) {
-    const link = $(selector);
-    if (link) link.hidden = !allowed;
-  }
-  // Account administration is an owner-only entry point.  Keep it visible in
-  // the top bar and the profile menu as soon as an owner signs in.
   const owner = canManageAccounts();
-  for (const selector of ["#menu-accounts", "#topbar-accounts"]) {
-    const link = $(selector);
-    if (link) link.hidden = !owner;
-  }
+  const menu = $("#menu-accounts");
+  $("#topbar-accounts").hidden = !owner;
+  menu.hidden = !owner && !canUnlockByName();
+  menu.textContent = owner ? L("管理账户", "Manage accounts") : menu.hidden ? "" : L("解锁账户", "Unlock account");
   const adminPages = canAccessAdminPages();
   for (const link of document.querySelectorAll("#nav a")) {
     const href = link.getAttribute("href");
@@ -441,6 +438,7 @@ async function refreshCatalog() {
     const document = await api("/api/catalog");
     if (epoch !== state.sessionEpoch) return;
     state.catalog = document.commands || [];
+    syncAccountNav();
     renderCatalog();
   } catch (_) { /* surface through status pill */ }
 }
@@ -885,6 +883,15 @@ async function withTicket(command, args, run, selection) {
       `Enter the password of this root's owner/administrator ${who} to confirm ${command}:`,
     );
     let purpose = compute ? `${command}:${args.name}` : command;
+    if (command === "account.unlock") {
+      detail = L(`确认解锁本根账户 ${args.name}？密码和启用状态保持不变。请输入 ${who} 的密码。`,
+        `Unlock ${args.name} on this root? The password and activation status will stay the same. Enter the password for ${who}.`);
+    }
+    if (command === "account.create") {
+      const role = accountRoleLabel(args.role);
+      detail = L(`确认创建账户 ${args.name}（${role}）？请输入 ${who} 的密码。`,
+        `Create the account ${args.name} (${role})? Enter the password for ${who}.`);
+    }
     if (command === "account.set-compute-limits") {
       const values = limitFields.map(key => args[key]);
       if (!values.every(validLimit)) throw new Error(L("请输入有效的额度。", "Enter valid limits."));
@@ -1691,7 +1698,10 @@ function noticeText(spec) {
     case "profile.mismatch": return L("两次输入的新密码不一致。", "The new passwords do not match.");
     case "profile.changing": return L("正在修改密码…", "changing password…");
     case "account.actionLoading": return L(`正在${accountActionLabel(p.action)}账户 ${p.name}…`, `${accountActionLabel(p.action)} ${p.name} ...`);
-    case "account.actionDone": return L(`已${accountActionLabel(p.action)}账户：${p.name}`, `${accountActionLabel(p.action)} account: ${p.name}`);
+    case "account.actionDone": return p.action === "unlock"
+      ? L(`已解锁账户 ${p.name}。`, `Unlocked account ${p.name}.`)
+      : L(`已${accountActionLabel(p.action)}账户：${p.name}`, `${accountActionLabel(p.action)} account: ${p.name}`);
+    case "account.unlockFailed": return L("无法确认解锁结果。请核对账户名和授权后重试。", "Unlock not confirmed. Check the account name and your access before retrying.");
     case "account.invalidLimits": return L("请输入非负整数。", "Enter nonnegative whole numbers.");
     case "account.limitsUpdated": return L(`已更新 ${p.name} 的额度。`, `Updated limits for ${p.name}. `) + formatLimits(p);
     case "account.creating": return L("正在创建…", "creating…");
@@ -1767,6 +1777,10 @@ function resetAccountAuthorityView() {
   if (createForm) createForm.hidden = true;
   const actionHead = $("#page-accounts thead th:last-child");
   if (actionHead) actionHead.hidden = true;
+  resetAccountDraft();
+  $("#account-unlock-name").value = "";
+  $("#account-unlock-form").hidden = true;
+  $("#account-unlock-name").disabled = $("#account-unlock").disabled = true;
 }
 
 function syncAccountOwnerGate() {
@@ -1775,8 +1789,9 @@ function syncAccountOwnerGate() {
   renderAccounts();
 }
 
-function accountOperationCurrent(op, epoch) {
-  return op === state.accountOpSeq && epoch === state.sessionEpoch && canManageAccounts();
+function accountOperationCurrent(op, epoch, action) {
+  return op === state.accountOpSeq && epoch === state.sessionEpoch &&
+    (canManageAccounts() || (action === "unlock" && canUnlockByName()));
 }
 
 const limitFields = ["max_plan_bytes", "max_runs", "max_running", "step_budget"];
@@ -2042,11 +2057,38 @@ function accountStatusLabel(status) {
   return { active: L("正常", "Active"), disabled: L("已禁用", "Disabled"), locked: L("已锁定", "Locked") }[status] || L("未知", "Unknown");
 }
 
+function resetAccountDraft() {
+  $("#account-name").value = "";
+  $("#account-role").value = "agent";
+  $("#account-role-note").hidden = true;
+  $("#account-role-note").textContent = "";
+  $("#account-name").disabled = $("#account-role").disabled = $("#account-create").disabled = true;
+}
+
+function renderAccountForms() {
+  const owner = canManageAccounts();
+  const note = $("#account-role-note");
+  $("#account-create-form").hidden = !owner;
+  const creating = state.accountDetail?.key === "account.creating";
+  $("#account-name").disabled = $("#account-role").disabled = $("#account-create").disabled = !owner || creating;
+  note.hidden = !owner || $("#account-role").value !== "admin";
+  note.textContent = note.hidden ? "" : L(
+    "所有者可以自行维护本根。需要请他人安装算子库、部署资产或解锁账户时，再添加管理员。只有所有者能创建账户、重置密码和分配计算额度。",
+    "The owner can maintain this root. Add an administrator to let someone else install libraries, deploy assets or unlock accounts. Only the owner can create accounts, reset passwords and set compute limits.");
+  const byName = canUnlockByName();
+  const busy = state.accountDetail?.key === "account.actionLoading" && state.accountDetail.params.action === "unlock";
+  $("#account-unlock-form").hidden = !byName;
+  $("#account-unlock-name").disabled = $("#account-unlock").disabled = !byName || busy;
+  $("#account-unlock-label").textContent = byName ? L(
+    "这里只显示你自己的账户。输入要解锁的账户名。",
+    "Only your account is listed. Enter the account name to unlock.") : "";
+  $("#account-unlock").textContent = byName ? accountActionLabel("unlock") : "";
+}
+
 function renderAccounts() {
   const manager = canManageAccounts();
   const status = $("#account-status");
-  const createForm = $("#account-create-form");
-  if (createForm) createForm.hidden = !manager;
+  renderAccountForms();
   const actionHead = $("#page-accounts thead th:last-child");
   if (actionHead) actionHead.hidden = !manager;
   const listError = state.accountListError;
@@ -2077,7 +2119,7 @@ function renderAccounts() {
     const role = String(row.role || "").toLowerCase();
     const stateName = String(row.status || "").toLowerCase();
     // account.list exposes a separate locked flag while status stays active.
-    // Lock must win over the persistent status until an owner unlocks it.
+    // Lock takes precedence until it expires or an authorized account clears it.
     // Keep this outside the manager branch: read-only account rows still render.
     const displayState = row.locked ? "locked" : stateName;
     const buttons = [];
@@ -2101,7 +2143,7 @@ function renderAccounts() {
       <td>${esc(accountRoleLabel(role))}</td>
       <td>${esc(accountStatusLabel(displayState))}${row.compute_granted === true ? `<br>${L("已授权委托计算", "Compute access granted")}` : ""}</td>
       <td data-no-i18n>${esc(row.created_at || "")}</td>
-      <td><div class="row-actions">${buttons.join(" ")}</div></td>
+      ${manager ? `<td><div class="row-actions">${buttons.join(" ")}</div></td>` : ""}
     </tr>`;
   }).join("");
 }
@@ -2123,7 +2165,8 @@ async function loadAccounts(keepDraft = false) {
   if (seq !== state.accountsLoadSeq || epoch !== state.sessionEpoch) return;
   const name = $("#limits-user").textContent;
   const previous = grantedUser(name);
-  state.accounts = result.accounts || [];
+  const rows = result.accounts || [];
+  state.accounts = canManageAccounts() ? rows : rows.filter(row => row.username === state.account?.username);
   state.accountsLoaded = true;
   state.accountListError = null;
   if (name) {
@@ -2136,16 +2179,25 @@ async function loadAccounts(keepDraft = false) {
 }
 
 async function accountAction(action, name) {
-  if (!canManageAccounts()) { syncAccountOwnerGate(); return; }
-  const actionLabel = accountActionLabel(action);
+  const unlock = action === "unlock";
+  if (!canManageAccounts() && !(unlock && canUnlockByName())) { syncAccountOwnerGate(); return; }
+  if (unlock && state.accountDetail?.key === "account.actionLoading") return;
   if (action === "delete" && !window.confirm(L(`确定删除账户 ${name} 吗？`, `Delete account ${name}?`))) return;
   const op = ++state.accountOpSeq;
   const epoch = state.sessionEpoch;
   state.accountDetail = { key: "account.actionLoading", params: { action, name } };
   renderAccountDetail();
+  if (unlock) renderAccountForms();
   try {
     const outcome = await commandWithTicket("account." + action, { name });
-    if (!accountOperationCurrent(op, epoch)) return;
+    if (!accountOperationCurrent(op, epoch, action)) return;
+    if (unlock) {
+      if (!outcome.ok || outcome.result?.action !== "unlocked" ||
+          outcome.result.account?.username !== name || outcome.result.account.locked !== false) {
+        throw new Error("Unconfirmed account unlock");
+      }
+      $("#account-unlock-name").value = "";
+    }
     if (!outcome.ok) {
       state.accountDetail = errorNotice(outcome.error || { code: "error", message: "account action failed" });
       renderAccountDetail();
@@ -2159,20 +2211,26 @@ async function accountAction(action, name) {
     }
     await loadAccounts();
   } catch (error) {
-    if (!accountOperationCurrent(op, epoch)) return;
-    state.accountDetail = errorNotice(error);
+    if (!accountOperationCurrent(op, epoch, action)) return;
+    if (error?.code === "cancelled") state.accountDetail = null;
+    else if (unlock) state.accountDetail = {key: "account.unlockFailed"};
+    else state.accountDetail = errorNotice(error);
     renderAccountDetail();
+  } finally {
+    if (unlock && accountOperationCurrent(op, epoch, action)) renderAccountForms();
   }
 }
 
 async function createAccount() {
   if (!canManageAccounts()) { syncAccountOwnerGate(); return; }
+  if (state.accountDetail?.key === "account.creating") return;
   const name = $("#account-name").value.trim();
   if (!name) return;
   const role = $("#account-role").value;
   const op = ++state.accountOpSeq;
   const epoch = state.sessionEpoch;
   state.accountDetail = { key: "account.creating" };
+  renderAccountForms();
   renderAccountDetail();
   try {
     const document = await commandWithTicket("account.create", { name, role });
@@ -2197,12 +2255,14 @@ async function createAccount() {
       detail.hidden = false;
       detail.textContent = lines.join("\n");
     }
-    $("#account-name").value = "";
+    resetAccountDraft();
     await loadAccounts();
   } catch (error) {
     if (!accountOperationCurrent(op, epoch)) return;
-    state.accountDetail = errorNotice(error);
+    state.accountDetail = error?.code === "cancelled" ? null : errorNotice(error);
     renderAccountDetail();
+  } finally {
+    if (accountOperationCurrent(op, epoch)) renderAccountForms();
   }
 }
 
@@ -4152,9 +4212,9 @@ Object.assign(I18N_ZH, {
   "Retrieve the grouped table, chart and report only when you need them.": "需要查看时再取回分组表格、图表和报告。",
   "Retrieve results": "取回分组结果",
   "Add a shared location": "添加共享位置",
-  "To create the first administrator, run these commands in order on the machine hosting this workspace.": "请在运行此工作空间服务的机器上依次执行以下命令，创建首个管理员账号。",
+  "To create the owner account for this root, run these commands on the machine hosting the workspace. The owner can also manage libraries and assets.": "请在运行此工作空间服务的机器上依次执行以下命令，创建本根的所有者账户。所有者也能管理算子库和资产。",
   "If the service uses a custom root, add --root and the same path after operon in both commands.": "如果服务使用自定义根目录，请在两条命令的 operon 后都加上 --root 和与服务相同的路径。",
-  "Store the recovery secret securely. Sign in as admin with the one-time password.": "请妥善保存恢复密钥，并使用一次性初始密码登录 admin 账号。",
+  "Store the recovery secret securely. Sign in as admin with the one-time password. Here admin is the owner’s default username.": "请妥善保存恢复密钥，用一次性初始密码登录。admin 是所有者的默认账户名。",
   "If operon is not on PATH, run the commands from the extracted folder using .\\operon.cmd in PowerShell or ./operon on Linux.": "如果 operon 不在 PATH 中，请进入解压目录执行命令。在 PowerShell 中将 operon 换成 .\\operon.cmd，在 Linux 中换成 ./operon。",
   "HTTPS workspace": "HTTPS 工作空间",
   "Service address": "服务地址",
@@ -6322,6 +6382,13 @@ function route(onAnalysis) {
   }
   if (name === "accounts") {
     loadAccounts().catch(() => {});
+  } else if (state.accountDetail?.ephemeral ||
+             ["account.creating", "account.resetting"].includes(state.accountDetail?.key)) {
+    // A one-time password, including a pending reply, belongs to this visit.
+    state.accountOpSeq += 1;
+    state.accountDetail = null;
+    renderAccountDetail();
+    renderAccountForms();
   }
   if (name === "root") {
     refreshRoot().catch((error) => {
@@ -6361,6 +6428,7 @@ async function logout() {
 // every localized label in the same turn as the chrome, without clearing rows
 // that are already valid. Async callers refresh the snapshots afterwards.
 function renderLocalizedSnapshots() {
+  syncAccountNav();
   renderDeployment();
   analysisPage.renderStatus();
   // Keep the live file inputs and any unsaved path edits intact.
@@ -6533,7 +6601,16 @@ function bind() {
     loadAccounts().catch(() => {});
   });
   $("#profile-password-form").addEventListener("submit", changePassword);
-  $("#account-create").addEventListener("click", createAccount);
+  $("#account-role").addEventListener("change", renderAccountForms);
+  $("#account-create-form").addEventListener("submit", event => {
+    event.preventDefault();
+    createAccount();
+  });
+  $("#account-unlock-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const name = $("#account-unlock-name").value.trim();
+    if (name && !$("#account-unlock").disabled && canUnlockByName()) accountAction("unlock", name);
+  });
   $("#compute-limits").addEventListener("submit", setLimits);
   $("#limits-cancel").addEventListener("click", closeLimits);
   $("#profile-usage").addEventListener("click", checkComputeUsage);

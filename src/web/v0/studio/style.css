@@ -1233,6 +1233,8 @@ nav#nav a.active { color: var(--accent); background: var(--accent-soft); border-
 #profile-usage { margin-top: 12px; }
 #profile-usage-result { margin-top: 10px; white-space: pre-line; overflow-wrap: anywhere; }
 #page-accounts td { overflow-wrap: anywhere; }
+#account-role-note, #account-unlock-label { flex-basis: 100%; margin: 0; }
+#account-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
 #page-accounts .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 #page-accounts button { height: auto; min-height: 36px; max-width: 100%; padding-block: 6px; }
 @media (max-width: 760px) {

@@ -550,12 +550,12 @@ const setCopyLanguage = (lang) => {
   try {
     for (const lang of ["zh", "en"]) {
       setCopyLanguage(lang);
-      for (const role of ["owner"]) {
+      for (const role of ["admin", "agent"]) {
         const where = `createAccount ${lang}/${role}`;
-        const actor = actors[role];
+        const actor = actors.owner;
         const label = labels[lang][role];
         const username = `receipt-${role}`;
-        state.account = { username: actor, role };
+        state.account = { username: actor, role: "owner" };
         el("#account-name").value = username;
         el("#account-role").value = role;
         const executeBefore = executeRequests.length;
@@ -568,11 +568,12 @@ const setCopyLanguage = (lang) => {
         await creating;
         await settle();
         const expectedPrompt = lang === "zh"
-          ? `请输入本根所有者/管理员 ${actor} (${label}) 的密码以确认执行 account.create：`
-          : `Enter the password of this root's owner/administrator ${actor} (${label}) to confirm account.create:`;
+          ? `确认创建账户 ${username}（${label}）？请输入 ${actor} (${labels[lang].owner}) 的密码。`
+          : `Create the account ${username} (${label})? Enter the password for ${actor} (${labels[lang].owner}).`;
         const expectedReceipt = lang === "zh"
           ? `已创建账户：${username}（${label}）\n随机密码：Temp-${role}-Pass-99\n请立即保存，该密码只显示这一次。`
           : `Created account: ${username} (${label})\nPassword: Temp-${role}-Pass-99\nStore it now; it is not shown again.`;
+        assert.equal(el("#account-role").value, "agent", `${where}: reset the role for the next account`);
         assert.equal(prompts.length, promptBefore + 1, `${where}: one confirmation prompt`);
         assert.equal(prompts[promptBefore], expectedPrompt, `${where}: localized confirmation prompt`);
         assert.equal(prompts[promptBefore].includes(`(${role})`), false, `${where}: prompt must not show raw role`);

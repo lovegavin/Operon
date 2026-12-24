@@ -737,8 +737,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     account = subparsers.add_parser("account", help="manage local accounts")
     account_sub = account.add_subparsers(dest="account_command", metavar="<action>")
     account_sub.required = True
-    bootstrap = account_sub.add_parser("bootstrap", help="create the first administrator")
-    bootstrap.add_argument("--user", default="admin", help="administrator name (default: admin)")
+    bootstrap = account_sub.add_parser("bootstrap", help="create the owner account for this root")
+    bootstrap.add_argument("--user", default="admin", help="owner username (default: admin)")
     bootstrap.add_argument(
         "--token-file",
         nargs="?",
@@ -775,7 +775,8 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     create.add_argument("username")
     create.add_argument(
         "--role", choices=("admin", "agent", "user"), default="agent",
-        help="agent (read-only) or admin; user is accepted as the legacy name of agent",
+        help="agent for analysis (default), admin for delegated maintenance. "
+             "The owner can already do both. 'user' is an alias for 'agent'.",
     )
     for name, text in (
         ("disable", "disable an account"),
@@ -2003,7 +2004,7 @@ class RootApp:
         except AccountsError as error:
             raise _map_accounts_error(error)
         account = result["account"]
-        self._print_new_password(account, result["password"], "Created administrator")
+        self._print_new_password(account, result["password"], "Created owner")
         if self.json_output:
             self._error("recovery secret: %s" % result["recovery_secret"])
         else:

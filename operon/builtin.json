@@ -1085,7 +1085,7 @@
           "flag": "--user",
           "type": "string",
           "required": false,
-          "description": "Initial administrator name (root CLI default: admin)."
+          "description": "Username for the root owner. The CLI default is admin."
         },
         {
           "name": "recovery_file",
@@ -1107,7 +1107,7 @@
     {
       "name": "account.create",
       "kind": "invoke",
-      "description": "Create an account with the requested role.",
+      "description": "Only the owner can create accounts. Choose agent for analysis or admin for delegated maintenance, including installing libraries and deploying assets.",
       "args": [
         {
           "name": "name",

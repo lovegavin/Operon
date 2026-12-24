@@ -39,7 +39,7 @@
       <div class="profile-menu-row"><span>Current identity</span><strong id="menu-identity"></strong></div>
       <div class="profile-menu-sep"></div>
       <a id="menu-profile" href="#/profile" role="menuitem">Profile</a>
-      <a id="menu-accounts" href="#/accounts" role="menuitem" hidden>Manage accounts</a>
+      <a id="menu-accounts" href="#/accounts" role="menuitem" data-no-i18n hidden></a>
       <div class="profile-menu-sep"></div>
       <button id="logout" type="button" class="ghost profile-menu-signout">Sign out</button>
     </div>
@@ -58,11 +58,11 @@
     </div>
     <h1>Sign in</h1>
     <div id="bootstrap-hint" class="muted" hidden>
-      <p>To create the first administrator, run these commands in order on the machine hosting this workspace.</p>
+      <p>To create the owner account for this root, run these commands on the machine hosting the workspace. The owner can also manage libraries and assets.</p>
       <p>If the service uses a custom root, add --root and the same path after operon in both commands.</p>
       <pre>operon account bootstrap-token
 operon account bootstrap</pre>
-      <p>Store the recovery secret securely. Sign in as admin with the one-time password.</p>
+      <p>Store the recovery secret securely. Sign in as admin with the one-time password. Here admin is the owner’s default username.</p>
       <p>If operon is not on PATH, run the commands from the extracted folder using .\operon.cmd in PowerShell or ./operon on Linux.</p>
     </div>
     <form id="login-form">
@@ -471,12 +471,18 @@ operon account bootstrap</pre>
           <button id="limits-cancel" class="ghost" type="button">Cancel</button>
         </div>
       </form>
-      <form id="account-create-form" class="row">
-        <input id="account-name" placeholder="account name" required>
-        <select id="account-role"><option value="agent">普通用户</option><option value="admin">管理员</option></select>
-        <button type="button" id="account-create" class="ghost">Create</button>
+      <form id="account-create-form" class="row" hidden>
+        <input id="account-name" placeholder="account name" aria-label="Account name" autocomplete="off" required>
+        <select id="account-role" aria-label="Role" aria-describedby="account-role-note"><option value="agent">普通用户</option><option value="admin">管理员</option></select>
+        <button type="submit" id="account-create" class="ghost">Create</button>
+        <p id="account-role-note" class="muted small" role="status" data-no-i18n hidden></p>
       </form>
-      <pre id="account-detail" hidden></pre>
+      <form id="account-unlock-form" class="row" data-no-i18n hidden>
+        <label id="account-unlock-label" for="account-unlock-name"></label>
+        <input id="account-unlock-name" autocomplete="off" required maxlength="64" spellcheck="false" disabled>
+        <button type="submit" id="account-unlock" class="ghost" disabled></button>
+      </form>
+      <pre id="account-detail" role="status" data-no-i18n hidden></pre>
     </section>
     <section id="page-libraries" class="card" hidden>
       <h2>Libraries</h2>

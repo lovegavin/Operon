@@ -286,8 +286,8 @@ def test_studio_first_owner_follows_setup_commands_and_signs_in(live_studio, fir
     setup = observations.get(timeout=30)
     commands = ['operon account bootstrap-token', 'operon account bootstrap']
     assert setup.get('commands') == commands, setup
-    assert all(word in setup['zh'] for word in ('管理员', '--root', '恢复密钥', 'admin', '初始密码'))
-    assert all(word in setup['en'] for word in ('administrator', '--root', 'recovery secret', 'admin', 'one-time password'))
+    assert all(word in setup['zh'] for word in ('所有者', '--root', '恢复密钥', 'admin', '默认账户名', '初始密码'))
+    assert all(word in setup['en'] for word in ('owner', '--root', 'recovery secret', 'admin', 'default username', 'one-time password'))
     for lang in ('zh', 'en'):
         assert all(word in setup[lang] for word in ('PATH', 'PowerShell', r'.\operon.cmd', 'Linux', './operon'))
     assert all(str(tmp_path) not in setup[lang] for lang in ('zh', 'en'))
@@ -905,7 +905,7 @@ async function exercise() {
   }
   async function firstLogin() {
     const hint = doc.querySelector('#bootstrap-hint');
-    await wait('first administrator instructions', () => !hint.hidden && hint.textContent.includes('bootstrap'));
+    await wait('first owner instructions', () => !hint.hidden && hint.textContent.includes('bootstrap'));
     const zh = hint.innerText, picker = doc.querySelector('#login-lang');
     check(picker?.value === 'zh' && picker.getClientRects().length, 'login language picker');
     picker.value = 'en';
