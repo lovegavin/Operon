@@ -231,9 +231,21 @@ function assertNoEnglishLabels(value, label) {
     assert.ok(!value.includes(word), `${label} still contains English label "${word}"`);
   }
 }
+function assertAccountActions(accounts, where) {
+  const rows = accounts.split("</tr>");
+  const owner = rows.find(row => row.includes(">owner-root<"));
+  const peer = rows.find(row => row.includes(">peer-dana<"));
+  assert.ok(owner && peer, `${where}: account rows`);
+  assert.ok(owner.includes('data-reset-password="owner-root"'), `${where}: owner password action`);
+  for (const action of ["delete", "disable"]) {
+    assert.ok(!owner.includes(`data-account-action="${action}"`), `${where}: owner cannot ${action}`);
+    assert.ok(peer.includes(`data-account-action="${action}"`), `${where}: peer can be managed`);
+  }
+}
 function assertOwnerChinese(where) {
   const profile = el("#profile-rows").innerHTML;
   const accounts = el("#account-rows").innerHTML;
+  assertAccountActions(accounts, where);
   const tokens = el("#token-rows").innerHTML;
   const mcpState = el("#mcp-service-state").textContent;
   const tokenStatus = el("#token-status").textContent;
@@ -258,6 +270,7 @@ function assertOwnerChinese(where) {
 function assertOwnerEnglish(where) {
   const profile = el("#profile-rows").innerHTML;
   const accounts = el("#account-rows").innerHTML;
+  assertAccountActions(accounts, where);
   const tokens = el("#token-rows").innerHTML;
   const mcpState = el("#mcp-service-state").textContent;
   assert.ok(profile.includes(">Username<") && profile.includes(">Owner<") && profile.includes(">Active<") && profile.includes(">Locked<") && profile.includes(">no<"), `${where}: English profile labels`);
@@ -283,6 +296,7 @@ function assertNoPending() {
 const PROFILE_OWNER = { username: "owner-root", role: "owner", status: "active", locked: false, created_at: "2026-01-02T03:04:05Z", expires_at: "2099-01-02T03:04:05Z" };
 const ACCOUNTS = [
   { username: "owner-root", role: "owner", status: "active", locked: false, created_at: "2026-01-02T03:04:05Z" },
+  { username: "peer-dana", role: "agent", status: "active", locked: false, created_at: "2026-01-03T03:04:05Z" },
   { username: "ops-agent", role: "agent", status: "active", locked: true, created_at: "2026-02-03T04:05:06Z" },
   { username: "admin-mira", role: "admin", status: "disabled", locked: false, created_at: "2026-03-04T05:06:07Z" },
 ];

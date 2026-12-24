@@ -399,3 +399,14 @@ def test_sessions_slide_on_idle_but_expire_at_the_absolute_limit(accounts, clock
         assert accounts.verify(token)["username"] == "admin"
     clock.advance(hours=8)
     assert_code(lambda: accounts.verify(token), "invalid_token")
+
+
+def test_owner_protection_depends_on_role_not_username(accounts):
+    owner = bootstrap(accounts)["account"]
+    assert owner["username"] == "admin" and owner["role"] == "owner"
+    accounts.create("owner", "agent")
+    for action in (accounts.disable, accounts.delete):
+        assert_code(lambda: action("admin"), "owner_immutable")
+        action("owner")
+        assert accounts.list(only="admin") == [owner]
+    assert accounts.list(only="owner") == []

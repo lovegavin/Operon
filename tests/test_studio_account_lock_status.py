@@ -35,7 +35,7 @@ def test_locked_flag_overrides_active_status_for_every_account_row() -> None:
     # A compute grant adds a second line to the cell. The effective state stays first.
     assert '<td>${esc(accountStatusLabel(displayState))}${row.compute_granted === true ?' in renderer
     assert 'if (!row.locked && stateName === "disabled") buttons.push' in renderer
-    assert 'else if (!row.locked && stateName === "active") buttons.push' in renderer
+    assert 'else if (role !== "owner" && !row.locked && stateName === "active") buttons.push' in renderer
 
 
 def test_status_translations_cover_effective_locked_state() -> None:
@@ -61,7 +61,9 @@ LOCKED_ROWS = r"""
   };
   const snapshots = [];
   win.frameElement.height = 900;
-  const accountRow = () => [...doc.querySelectorAll('#account-rows tr')].find(row => row.cells[0].innerText === 'alice');
+  const accountRow = (name = 'alice') => [...doc.querySelectorAll('#account-rows tr')].find(row => row.cells[0].innerText === name);
+  const actions = name => [...accountRow(name).querySelectorAll('[data-account-action]')].map(button => button.dataset.accountAction);
+  const permissions = [];
   for (const user of ['alice', 'owner']) {
     if (user === 'alice') {
       win.location.hash = '#/accounts';
@@ -87,6 +89,14 @@ LOCKED_ROWS = r"""
             'no active or disabled actions');
       check(member ? !row.querySelector('button') : row.querySelector('[data-account-action=unlock]'),
             'unlock control only for owner');
+      if (!member) {
+        const owner = actions('owner'), bob = actions('bob');
+        check(accountRow('owner').querySelector('[data-reset-password=owner]') &&
+              owner.includes('grant-compute'), 'retain password and compute controls');
+        check(!owner.includes('delete') && !owner.includes('disable'), 'owner cannot be deleted or disabled');
+        check(bob.includes('delete') && bob.includes('disable'), 'ordinary account remains manageable');
+        permissions.push({lang, owner, bob});
+      }
       for (const width of [320, 540, 800, 1240]) {
         win.frameElement.width = width;
         const root = doc.documentElement;
@@ -94,7 +104,7 @@ LOCKED_ROWS = r"""
       }
     }
   }
-  await observe({snapshots});
+  await observe({snapshots, permissions});
 """
 
 
@@ -103,5 +113,7 @@ def test_chrome_shows_temporary_lock_and_compute_grant_together(live_studio, rec
     seen = live_studio[0].get(timeout=45)
     assert not seen.get("error"), seen
     assert len(seen["snapshots"]) == 16
+    assert [row["lang"] for row in seen["permissions"]] == ["zh", "en"]
+    record_property("account_actions", json.dumps(seen["permissions"]))
     record_property("locked_rows", json.dumps(seen["snapshots"]))
     assert not [row for row in seen["snapshots"] if row[3] != row[4]]

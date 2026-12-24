@@ -2146,6 +2146,7 @@ function renderAccounts() {
   }
   $("#account-rows").innerHTML = state.accounts.map((row) => {
     const name = esc(row.username || "");
+    const role = String(row.role || "").toLowerCase();
     const stateName = String(row.status || "").toLowerCase();
     // account.list exposes a separate locked flag while status stays active.
     // Lock must win over the persistent status until an owner unlocks it.
@@ -2163,13 +2164,13 @@ function renderAccounts() {
       buttons.push(`<button class="ghost" type="button" data-reset-password="${name}">${L("改密", "Change password")}</button>`);
       if (row.locked) buttons.push(`<button class="ghost" type="button" data-account-action="unlock" data-account-name="${name}">${L("解锁", "Unlock")}</button>`);
       if (!row.locked && stateName === "disabled") buttons.push(`<button class="ghost" type="button" data-account-action="enable" data-account-name="${name}">${L("启用", "Enable")}</button>`);
-      else if (!row.locked && stateName === "active") buttons.push(`<button class="ghost" type="button" data-account-action="disable" data-account-name="${name}">${L("禁用", "Disable")}</button>`);
-      buttons.push(`<button class="ghost danger" type="button" data-account-action="delete" data-account-name="${name}">${L("删除", "Delete")}</button>`);
+      else if (role !== "owner" && !row.locked && stateName === "active") buttons.push(`<button class="ghost" type="button" data-account-action="disable" data-account-name="${name}">${L("禁用", "Disable")}</button>`);
+      if (role !== "owner") buttons.push(`<button class="ghost danger" type="button" data-account-action="delete" data-account-name="${name}">${L("删除", "Delete")}</button>`);
     }
     return `
     <tr>
       <td data-no-i18n>${esc(row.username || "")}</td>
-      <td>${esc(accountRoleLabel(String(row.role || "").toLowerCase()))}</td>
+      <td>${esc(accountRoleLabel(role))}</td>
       <td>${esc(accountStatusLabel(displayState))}${row.compute_granted === true ? `<br>${L("已授权委托计算", "Compute access granted")}` : ""}</td>
       <td data-no-i18n>${esc(row.created_at || "")}</td>
       <td><div class="row-actions">${buttons.join(" ")}</div></td>
