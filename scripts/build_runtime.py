@@ -25,11 +25,11 @@ def windows_descriptors(manifest):
             if 'windows' in supported_systems(d) and not d.get('resources', {}).get('environment')]
 
 
-def runtime_requirements(project, manifest, mode='management'):
+def runtime_requirements(project, manifest, mode='management', *, build_requires):
     """Do not make a library update silently enlarge the application runtime."""
     if mode not in {'management', 'analysis'}:
         raise ValueError('Unknown runtime mode: ' + mode)
-    specs = set(project['dependencies'] + project['optional-dependencies']['agent'] + ['build>=1.2', 'setuptools>=69'])
+    specs = set(project['dependencies'] + project['optional-dependencies']['agent'] + ['build>=1.2'] + build_requires)
     recipe = Path(__file__).resolve().parents[1] / 'requirements-runtime.txt'
     if recipe.is_file():
         for line in recipe.read_text(encoding='utf-8').splitlines():
@@ -77,12 +77,14 @@ def build_runtime(source, destination, root, *, wheelhouse=None, offline=False, 
                 csv.writer(stream).writerows(rows)
     python = destination / 'python.exe'
     subprocess.run([python, '-I', '-m', 'ensurepip', '--upgrade'], check=True)
-    project = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))['project']
+    config = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
     if with_library_seed or mode == 'analysis':
         manifest = json.loads((root / 'library/seed/operon/builtin_packages.json').read_text(encoding='utf-8'))
     else:
         manifest = {'packages': []}
-    specs, descriptors = runtime_requirements(project, manifest, mode)
+    specs, descriptors = runtime_requirements(
+        config['project'], manifest, mode, build_requires=config['build-system']['requires'],
+    )
     requested = destination / 'operon-requirements.txt'
     requested.write_text('\n'.join(specs) + '\n', encoding='utf-8')
     wheel_options = ['--find-links', str(Path(wheelhouse).resolve())] if wheelhouse else []

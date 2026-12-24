@@ -1,6 +1,7 @@
 """Wheel installation and replay for docs/protocol/operator-library.md."""
 
 import asyncio
+from email.parser import BytesParser
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,17 @@ def test_default_requirements_match_the_installed_gateway():
     assert SDK_RANGE_TEXT in project["dependencies"]
 
 
+def test_offline_builders_include_studio_build_requirements():
+    from scripts.build_runtime import runtime_requirements
+
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    backend = config["build-system"]["requires"]
+    project = config["project"]
+    specs, _ = runtime_requirements(project, {"packages": []}, build_requires=backend)
+    assert set(backend) <= set(specs)
+    assert set(backend) <= set(project["optional-dependencies"]["dev"])
+
+
 @pytest.fixture(scope="module")
 def wheels(tmp_path_factory):
     pytest.importorskip("build", reason="Install the dev extra to build wheels")
@@ -35,7 +47,7 @@ def wheels(tmp_path_factory):
     dist = stage / "dist"
     for name in ("pyproject.toml", "README.md", "LICENSE", "NOTICE"):
         shutil.copy2(ROOT / name, stage / name)
-    for name in ("operon", "operon_sdk", "operon_library_builder", "src", "library/tables"):
+    for name in ("THIRD_PARTY_NOTICES", "operon", "operon_sdk", "operon_library_builder", "src", "library/tables"):
         shutil.copytree(ROOT / name, stage / name,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "build", "*.egg-info"))
     for source in (stage, stage / "library/tables"):
@@ -44,6 +56,21 @@ def wheels(tmp_path_factory):
     app, = dist.glob("operon_studio-*.whl")
     library, = dist.glob("operon_table_library-*.whl")
     return app, library, stage
+
+
+def test_studio_wheel_preserves_attribution(wheels):
+    app, _, _ = wheels
+    notices = [path for path in (ROOT / "THIRD_PARTY_NOTICES").rglob("*") if path.is_file()]
+    assert notices
+    expected = sorted(["LICENSE", "NOTICE", *(path.relative_to(ROOT).as_posix() for path in notices)])
+    with zipfile.ZipFile(app) as bundle:
+        metadata, = (name for name in bundle.namelist() if name.endswith(".dist-info/METADATA"))
+        headers = BytesParser().parsebytes(bundle.read(metadata), headersonly=True)
+        assert sorted(headers.get_all("License-File", [])) == expected
+        prefix = metadata.removesuffix("METADATA") + "licenses/"
+        assert sorted(name.removeprefix(prefix) for name in bundle.namelist() if name.startswith(prefix)) == expected
+        for name in expected:
+            assert bundle.read(prefix + name) == (ROOT / name).read_bytes()
 
 
 def test_wheel_resources_are_complete_and_separate(wheels):
