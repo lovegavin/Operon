@@ -554,6 +554,69 @@ def test_studio_unfinished_request_does_not_survive_revocation(live_studio, tmp_
     assert len(saved['runs']) == 1
 
 
+@pytest.mark.parametrize('live_studio', [r"""
+  input('group', '部门'); input('value', '实收');
+  input('csv', '部门,预算,实收\n甲,90,2\n乙,70,3\n甲,60,8\n');
+  await click('quick');
+  const original = await result(), image = field('chart'), link = field('download-chart');
+  const url = link.href, lateError = image.onerror, status = field('status').textContent;
+  const win = doc.defaultView, broken = win.URL.createObjectURL(new win.Blob(['broken'], {type:'image/svg+xml'}));
+  // Fail only the browser preview. The verified download must remain usable.
+  let failed = false;
+  image.addEventListener('error', event => { failed = event.isTrusted; }, {once:true});
+  try {
+    image.srcset = broken;
+    await wait('native image error', () => failed);
+  } finally {
+    image.removeAttribute('srcset');
+    win.URL.revokeObjectURL(broken);
+  }
+  const warning = field('chart-error'), messages = {};
+  check(warning?.checkVisibility() && !image.checkVisibility() && !image.hasAttribute('src') &&
+        field('status').textContent === status, 'explain unavailable grouped chart without failing run');
+  for (const [lang, text] of [['en','table above'], ['zh','上方表格']]) {
+    const picker = doc.querySelector('#lang');
+    picker.value = lang; picker.dispatchEvent(new Event('change', {bubbles:true}));
+    messages[lang] = warning.innerText;
+    check(messages[lang].includes(text) && messages[lang].includes('SVG'), 'chart fallback ' + lang);
+  }
+  const rows = Array.from(field('rows').rows, row => Array.from(row.cells, cell => cell.textContent));
+  check(field('rows').checkVisibility() && JSON.stringify(rows) === JSON.stringify(original.rows) &&
+        field('report').textContent === original.report && link.href === url && link.checkVisibility(),
+        'keep table, report and original download');
+  for (const name of ['groups','chart','report']) field('download-' + name).click();
+  await observe({downloading:true});
+  await click('lookup');
+  const restored = await result(), next = link.href;
+  lateError();
+  check(JSON.stringify(restored) === JSON.stringify(original) && warning.hidden && image.checkVisibility() &&
+        image.naturalWidth > 0 && image.src === next && next !== url &&
+        await fetch(url).then(() => false, () => true), 'recover by lookup and ignore old image error');
+  const afterLogout = image.onerror;
+  await logout();
+  afterLogout();
+  check(warning.hidden && !image.hasAttribute('src') && !image.onerror &&
+        await fetch(next).then(() => false, () => true), 'clear preview and revoke download on logout');
+  await observe({...original, messages});
+"""], indirect=True, ids=['grouped-chart'])
+def test_grouped_chart_error_preserves_verified_export(live_studio, tmp_path, record_property):
+    observations, resume, accounts, url = live_studio
+    download = observations.get(timeout=45)
+    assert download == {'downloading': True}, download
+    files = wait_for_downloads(tmp_path)
+    resume.set()
+    seen = observations.get(timeout=45)
+    assert 'error' not in seen, seen
+    assert seen['rows'] == [['乙', '1', '3', '3'], ['甲', '2', '10', '5']]
+    history = verify_exports(tmp_path, accounts, url, seen, files)
+    capsule, = history['capsules']
+    assert capsule['capsule_id'] == seen['capsule'] and capsule['runs'] == [seen['run']]
+    record_property('grouped_chart_recovery', json.dumps({
+        'capsule': seen['capsule'], 'run': seen['run'], 'messages': seen['messages'],
+        'downloads': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files.iterdir() if p.is_file()},
+    }))
+
+
 @pytest.mark.parametrize('live_studio', ['await quick()'], indirect=True, ids=['quick'])
 def test_one_click_group_and_recover(live_studio):
     observations, _, _, _ = live_studio

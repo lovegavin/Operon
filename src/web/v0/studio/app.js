@@ -4547,6 +4547,7 @@ Object.assign(I18N_ZH, {
   "Result revision": "结果修订",
   "View SVG source": "查看 SVG 原文",
   "Chart preview unavailable. Values are shown below.": "图表暂时无法显示，下方列出了各组数值。",
+  "Chart preview unavailable. See the table above or download the SVG.": "图表暂时无法显示。请查看上方表格或下载 SVG。",
   "Run steps": "运行步骤", "Execution step": "执行步骤", "Output port": "输出端口",
   "View the operator versions and outputs recorded for this run. Intermediate outputs may include input data.": "可查看本次运行实际使用的算子版本和各步输出。中间输出可能包含输入数据。",
   "Recorded SHA-256 digests": "记录中的 SHA-256 摘要", "All step outputs": "本步全部输出",
@@ -4940,7 +4941,10 @@ function clearGroupedFiles(field) {
   field("result").hidden = true;
   field("rows").replaceChildren();
   field("report").textContent = "";
-  field("chart").removeAttribute("src");
+  const image = field("chart");
+  image.onerror = null;
+  image.removeAttribute("src");
+  image.hidden = field("chart-error").hidden = true;
   for (const link of field("result").querySelectorAll("a[href]")) {
     URL.revokeObjectURL(link.href);
     link.removeAttribute("href");
@@ -4975,7 +4979,19 @@ async function showGroupedFiles(record, field, current) {
     ["report", report, "text/plain"], ["chart", chart, "image/svg+xml"]]) {
     field(`download-${name}`).href = URL.createObjectURL(new Blob([content], {type: `${type};charset=utf-8`}));
   }
-  field("chart").src = field("download-chart").href;
+  const image = field("chart"), url = field("download-chart").href;
+  const error = field("chart-error");
+  error.hidden = true;
+  image.onerror = () => {
+    if (image.src !== url || field("download-chart").href !== url) return;
+    // The verified download still owns this URL until the result is cleared.
+    image.onerror = null;
+    image.removeAttribute("src");
+    image.hidden = true;
+    error.hidden = false;
+  };
+  image.src = url;
+  image.hidden = false;
   field("result").hidden = false;
   return {groups, chart, report};
 }
