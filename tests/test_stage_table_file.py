@@ -266,3 +266,158 @@ def test_disk_full_is_reported_without_leaving_a_partial_reference(site, monkeyp
         assert not reply["ok"] and reply["error"]["code"] == "asset_disk_full"
     assert not [p for p in (accounts.data_root / "workspaces").rglob("*") if p.is_file()]
     assert post(client, headers).raise_for_status().json()["result"] == {**RECEIPT, "created": True}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows named mutex at first workspace publication")
+def test_parallel_windows_source_waits_before_resolving_new_directories(site, monkeypatch, record_property):
+    from threading import Event
+    from operon.table_data import stage
+
+    accounts, _, register = site
+    account, _ = register("BuildAdmin")
+    first, second, entered, release = Event(), Event(), Event(), Event()
+    original = Accounts.workspace_directory
+    workspace = analysis.Workspace(accounts.data_root, account)
+
+    def resolving(*args, **kwargs):
+        if not first.is_set():
+            first.set()
+            assert release.wait(10)
+        else:
+            entered.set()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(Accounts, "workspace_directory", staticmethod(resolving))
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        writer = workers.submit(stage, workspace, authorize=lambda: None, **FIELDS)
+        assert first.wait(10)
+        reader = workers.submit(stage, workspace, authorize=second.set, **FIELDS)
+        try:
+            assert second.wait(10)
+            assert not entered.wait(0.3), "workspace resolution raced directory creation"
+        finally:
+            release.set()
+        assert writer.result(timeout=10) == {**RECEIPT, "created": True}
+        assert reader.result(timeout=10) == {**RECEIPT, "created": False}
+        assert entered.is_set()
+    record_property("first_folder", json.dumps({"created": 1, "reused": 1, "serialized": True}))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows sharing violations during readback")
+@pytest.mark.parametrize("keep_busy", [False, True])
+def test_windows_sharing_violation_only_retries_verification(site, monkeypatch, keep_busy):
+    from operon.table_data import stage
+
+    accounts, _, register = site
+    account, _ = register("BuildAdmin")
+    workspace = analysis.Workspace(accounts.data_root, account)
+    opened, written = [], []
+    open_file, publish = analysis_files._open, analysis_files._publish_csv
+
+    def busy(path, parent, **opts):
+        if not opts["folder"]:
+            opened.append(path)
+            if keep_busy or len(opened) == 1:
+                raise PermissionError(13, "file temporarily busy", str(path), 32)
+        return open_file(path, parent, **opts)
+
+    def publish_once(*args, **kwargs):
+        written.append(1)
+        return publish(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis_files, "_open", busy)
+        patch.setattr(analysis_files, "_publish_csv", publish_once)
+        if keep_busy:
+            with pytest.raises(analysis.AnalysisError) as caught:
+                stage(workspace, **FIELDS, authorize=lambda: None)
+            assert caught.value.code == "asset_source_conflict"
+        else:
+            assert stage(workspace, **FIELDS, authorize=lambda: None) == {**RECEIPT, "created": True}
+    assert written == [1] and 2 <= len(opened) <= 10
+    assert stage(workspace, **FIELDS, authorize=lambda: None) == {**RECEIPT, "created": False}
+    path = Accounts.workspace_directory(accounts.data_root, "BuildAdmin") / PATH
+    assert path.read_bytes() == RAW and list(path.parent.iterdir()) == [path]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows workspace mutex shared by independent processes")
+def test_other_process_cannot_enter_or_keep_a_workspace_after_logout(site, monkeypatch, record_property):
+    import subprocess
+    import sys
+    from threading import Event
+    from operon import table_data, windows_mutex
+
+    accounts, client, register = site
+    user, headers = register("BuildAdmin")
+    workspace = analysis.Workspace(accounts.data_root, user)
+    child = subprocess.Popen(
+        [sys.executable, "-c", """
+import sys, time
+from pathlib import Path
+from operon.table_data import _workspace_guard
+with _workspace_guard(Path(sys.argv[1])):
+    print("held", flush=True)
+    time.sleep(45)
+""", str(workspace.data)], stdout=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    mutex = windows_mutex.try_mutex
+    waiting = Event()
+
+    def signal(name, *, timeout_ms):
+        waiting.set()
+        return mutex(name, timeout_ms=timeout_ms)
+
+    try:
+        assert child.stdout.readline().strip() == "held"
+        with monkeypatch.context() as patch:
+            patch.setattr(windows_mutex, "try_mutex", lambda name, *, timeout_ms: mutex(name, timeout_ms=30))
+            with pytest.raises(analysis.AnalysisError) as error:
+                table_data.stage(workspace, **FIELDS, authorize=lambda: None)
+            assert error.value.code == "asset_source_conflict"
+            assert not (workspace.data / "workspaces").exists()
+        monkeypatch.setattr(windows_mutex, "try_mutex", signal)
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            result = workers.submit(post, client, headers)
+            try:
+                assert waiting.wait(10)
+                accounts.logout(headers["Authorization"].split()[1])
+            finally:
+                child.terminate()
+                child.communicate(timeout=10)
+            reply = result.result(timeout=10)
+            assert reply.status_code == 401 or not reply.raise_for_status().json()["ok"]
+        assert not (workspace.data / "workspaces").exists()
+        assert table_data.stage(workspace, **FIELDS, authorize=lambda: None) == {**RECEIPT, "created": True}
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.communicate(timeout=10)
+    record_property("process_wait", json.dumps({"timeout": True, "logout": True, "released": True}))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows sharing violation distinct from denied access")
+@pytest.mark.parametrize("change", ["edited", "denied"])
+def test_windows_verification_preserves_changes_and_refuses_denied_reads(site, monkeypatch, change):
+    from operon.table_data import stage
+
+    accounts, _, register = site
+    account, _ = register()
+    workspace = analysis.Workspace(accounts.data_root, account)
+    opened = []
+    open_file = analysis_files._open
+
+    def refused(path, parent, **options):
+        if not options["folder"]:
+            opened.append(path)
+            if change == "denied":
+                raise PermissionError(13, "access denied", str(path), 5)
+            if len(opened) == 1:
+                path.write_bytes(b"!" + RAW[1:])
+                raise PermissionError(13, "file temporarily busy", str(path), 32)
+        return open_file(path, parent, **options)
+
+    monkeypatch.setattr(analysis_files, "_open", refused)
+    with pytest.raises(analysis.AnalysisError) as error:
+        stage(workspace, authorize=lambda: None, **FIELDS)
+    assert error.value.code == "asset_source_conflict"
+    assert len(opened) == (1 if change == "denied" else 2)
+    assert opened[0].read_bytes() == (RAW if change == "denied" else b"!" + RAW[1:])

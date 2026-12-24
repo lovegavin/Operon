@@ -1,10 +1,10 @@
-"""Nonblocking Windows named mutex shared by short filesystem operations."""
+"""Windows named mutex for short filesystem operations. Nonblocking by default."""
 
 from contextlib import contextmanager
 
 
 @contextmanager
-def try_mutex(name):
+def try_mutex(name, *, timeout_ms=0):
     import ctypes
     from ctypes import wintypes
     api = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -19,7 +19,7 @@ def try_mutex(name):
         raise ctypes.WinError(ctypes.get_last_error())
     acquired = False
     try:
-        status = api.WaitForSingleObject(handle, 0)
+        status = api.WaitForSingleObject(handle, timeout_ms)
         acquired = status in (0, 0x80)  # acquired or abandoned
         if status == 0xFFFFFFFF:
             raise ctypes.WinError(ctypes.get_last_error())

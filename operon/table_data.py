@@ -3,6 +3,8 @@
 import hashlib
 import os
 import stat
+import time
+from contextlib import contextmanager
 
 from . import analysis_files as files
 from .accounts import Accounts, AccountsError
@@ -60,6 +62,33 @@ def read_reference(path, parent=None, *, data=None):
         return content
 
 
+@contextmanager
+def _workspace_guard(data):
+    if os.name != "nt":
+        yield
+        return
+    from .windows_mutex import try_mutex
+
+    # The first writer can create several shared ancestors. Serialize before
+    # resolving the workspace, not just at the final rename.
+    info = files._lstat(data, None)
+    with try_mutex(f"Global\\OperonTableSource-{info.st_dev:x}-{info.st_ino:x}", timeout_ms=15000) as acquired:
+        if not acquired:
+            raise AnalysisError("asset_source_conflict", "The workspace is busy. Retry with the same file.")
+        yield
+
+
+def _read_staged(path, fd, data):
+    for attempt in range(6):
+        try:
+            return read_reference(path, fd, data=data)
+        except PermissionError as error:
+            # Only retry a Windows sharing violation. Never repeat publication.
+            if os.name != "nt" or getattr(error, "winerror", None) != 32 or attempt == 5:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+
+
 def stage(workspace: Workspace, *, path: str, sha256: str, csv: str, authorize) -> dict:
     """Stage a checked source in the approving account. Linking is a separate operation."""
     if not workspace.admin:
@@ -78,31 +107,10 @@ def stage(workspace: Workspace, *, path: str, sha256: str, csv: str, authorize) 
 
     authorize()
     try:
-        base = Accounts.workspace_directory(workspace.data, workspace.username, created_at=workspace.created_at)
-        directories = (*base.relative_to(workspace.data).parts, *parts[:-1])
-        with files._pinned_directory(workspace.data, directories, create=True) as (folder, fd, verify):
-            if os.name == "posix":
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX)
-
-            def confirm():
+        with _workspace_guard(workspace.data):
+            if os.name == "nt":
                 authorize()
-                verify()
-
-            created = False
-            destination = folder / parts[-1]
-            try:
-                files._lstat(destination, fd)
-            except FileNotFoundError:
-                try:
-                    files._publish_csv(folder, fd, confirm, parts[-1], content)
-                    created = True
-                except FileExistsError:
-                    pass  # Recheck the winner without opening anything for writing.
-            if read_reference(destination, fd, data=workspace.data) != content:
-                raise AnalysisError("asset_source_conflict", "Choose another path. Existing file unchanged")
-            confirm()
-            return {"path": path, "bytes": len(content), "sha256": sha256, "created": created}
+            return _save_source(workspace, parts, path, content, sha256, authorize)
     except AnalysisError as error:
         if error.code not in ("input_unavailable", "input_changed"):
             raise
@@ -112,3 +120,32 @@ def stage(workspace: Workspace, *, path: str, sha256: str, csv: str, authorize) 
     except (AccountsError, RuntimeError, ValueError):
         pass
     raise AnalysisError("asset_source_conflict", "Check the workspace path, permissions and available space")
+
+
+def _save_source(workspace, parts, path, content, sha256, authorize):
+    base = Accounts.workspace_directory(workspace.data, workspace.username, created_at=workspace.created_at)
+    directories = (*base.relative_to(workspace.data).parts, *parts[:-1])
+    with files._pinned_directory(workspace.data, directories, create=True) as (folder, fd, verify):
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            authorize()
+
+        def confirm():
+            authorize()
+            verify()
+
+        created = False
+        destination = folder / parts[-1]
+        try:
+            files._lstat(destination, fd)
+        except FileNotFoundError:
+            try:
+                files._publish_csv(folder, fd, confirm, parts[-1], content)
+                created = True
+            except FileExistsError:
+                pass  # Recheck the winner without opening anything for writing.
+        if _read_staged(destination, fd, workspace.data) != content:
+            raise AnalysisError("asset_source_conflict", "Choose another path. Existing file unchanged")
+        confirm()
+        return {"path": path, "bytes": len(content), "sha256": sha256, "created": created}
