@@ -266,8 +266,15 @@ if args.get('pause'):
         if path.parent.name == 'runs':
             stop()
 
+    def after_staging(path, obj):
+        publish(path, obj)
+        if path.suffix == '.pending':
+            stop()
+
     if args['pause'] == 'step':
         interpreter._run = after_step
+    elif args['pause'] == 'staged':
+        analysis._publish = after_staging
     else:
         analysis_delegation._publish = after_publish
 reply = getattr(peer, args['method'])(*args['params'])
@@ -345,7 +352,7 @@ def test_failure_is_retrievable_but_not_exportable(pair):
     assert not list((peer.directory / 'cache').iterdir())
 
 
-@pytest.mark.parametrize('pause', ['step', 'published'])
+@pytest.mark.parametrize('pause', ['step', 'staged', 'published'])
 def test_worker_exit_before_or_after_publication(pair, monkeypatch, pause):
     out, peer, (req, plan) = pair
     run, capsule = req['run_id'], req['capsule_id']
@@ -371,6 +378,12 @@ def test_worker_exit_before_or_after_publication(pair, monkeypatch, pause):
                 assert peer.cancel(req)['state'] == 'cancel_requested'
                 check('not_found', peer.fetch, req)
                 assert any(cache.iterdir())
+            elif pause == 'staged':
+                pending = peer.directory / 'running' / (run + '.pending')
+                before = {'request': req, 'envelope': analysis._read(pending)['outcome']}
+                assert peer.status(req)['state'] == 'started'
+                check('not_found', peer.fetch, req)
+                assert pending.exists() and cache.exists()
             else:
                 assert peer.status(req)['state'] == 'succeeded'
                 before = peer.fetch(req)
@@ -385,6 +398,7 @@ def test_worker_exit_before_or_after_publication(pair, monkeypatch, pause):
     # The first fetch after a crash must work without a prior status request.
     reply = peer.fetch(req)
     assert not cache.exists() and marker.read_bytes() == b'other run'
+    assert not list((peer.directory / 'running').glob('*.pending'))
     expected = 'failed' if pause == 'step' else 'succeeded'
     assert peer.submit(req, plan)['state'] == peer.execute(req)['state'] == expected
     assert peer.cancel(req)['state'] == expected
@@ -425,3 +439,200 @@ def test_cleanup_failure_during_cancellation(pair, monkeypatch, completed):
     check('cancellation_cleanup_failed', out.collect, req['run_id'], peer.target, reply)
     check('cancellation_cleanup_failed', out.workspace.export, req['capsule_id'], req['run_id'])
     assert not list((peer.directory / 'cache').iterdir())
+
+
+def test_unwritable_run_destination_does_not_claim_or_start(pair, monkeypatch):
+    _, peer, (req, plan) = pair
+    peer.submit(req, plan)
+    runs = peer.directory / 'capsules' / req['capsule_id'] / 'runs'
+    runs.mkdir(exist_ok=True)
+    job = peer.directory / 'jobs' / req['run_id']
+    original = analysis.tempfile.NamedTemporaryFile
+
+    def deny(*args, **kwargs):
+        if kwargs.get('dir') == runs:
+            raise PermissionError('result directory unavailable')
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis.tempfile, 'NamedTemporaryFile', deny)
+        patch.setattr(interpreter, '_prepare', lambda *args: pytest.fail('unexpected preparation'))
+        with pytest.raises(PermissionError):
+            peer.execute(req)
+    assert not (job / 'claim.json').exists()
+    assert peer.status(req)['state'] == 'queued'
+    assert peer.usage()['usage']['queued'] == 1
+    assert peer.execute(req)['state'] == 'succeeded'
+
+
+@pytest.mark.parametrize('first', ['fetch', 'status', 'submit', 'execute', 'usage'])
+@pytest.mark.parametrize('bad_input', [False, True])
+def test_recover_delegated_outcome_without_replaying_or_changing_usage(
+        pair, monkeypatch, first, bad_input, record_property):
+    from operon import analysis_delegation as delegation
+
+    out, peer, (req, plan) = pair
+    if bad_input:
+        cid = build(out.workspace, 'group,value\nA,bad\n')
+        req, plan = out.submission(out.prepare(cid, peer.target), peer.target)
+    cid, run = req['capsule_id'], req['run_id']
+    peer.submit(req, plan)
+    directory = peer.directory / 'capsules' / cid
+    path = directory / 'runs' / (run + '.json')
+    before = (directory / 'plan.json').read_bytes()
+    original = delegation._publish
+    outcomes = []
+
+    def unavailable(target, obj):
+        if target == path:
+            outcomes.append(deepcopy(obj))
+            raise OSError('result publication unavailable')
+        original(target, obj)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(delegation, '_publish', unavailable)
+        with pytest.raises(OSError):
+            peer.execute(req)
+    expected, = outcomes
+    assert not path.exists() and not (peer.directory / 'cache' / run).exists()
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('replayed run'))
+    peer = Inbox(peer.accounts, peer.target['root_id'], peer.session)
+    budget = delegation.compute_usage(peer.accounts, peer.target['root_id'], 'worker')['usage']
+    assert not path.exists() and budget['running'] == 1 and budget['reserved_steps'] == 3
+    assert budget['interrupted_steps'] == budget['recorded_steps'] == 0
+    {'fetch': lambda: peer.fetch(req), 'status': lambda: peer.status(req),
+     'execute': lambda: peer.execute(req), 'submit': lambda: peer.submit(req, plan),
+     'usage': peer.usage}[first]()
+    assert path.read_bytes() == analysis._encode(expected)
+    assert not list(peer.directory.rglob('*.pending'))
+    assert peer.submit(req, plan)['state'] == peer.execute(req)['state'] == expected['record']['status']
+    reply = peer.fetch(req)
+    assert reply['envelope'] == expected
+    if bad_input:
+        check('step_failed', out.collect, run, peer.target, reply)
+        check('step_failed', out.workspace.export, cid, run)
+    else:
+        assert out.collect(run, peer.target, reply) == expected['record']
+    usage = peer.usage()['usage']
+    assert usage['accepted_runs'] == 1 and usage['recorded_steps'] == len(expected['record']['steps'])
+    assert usage['running'] == usage['interrupted_steps'] == usage['reserved_steps'] == 0
+    assert (directory / 'plan.json').read_bytes() == before
+    assert (out.workspace.capsules / cid / 'runs' / path.name).read_bytes() == path.read_bytes()
+    record_property('incoming_recovery', json.dumps(dict(
+        first=first, status=expected['record']['status'], capsule=cid, run=run,
+        before=budget, after=usage, record_sha256=expected['sha256'], plan_sha256=analysis._digest(plan))))
+
+
+def test_pending_incoming_outcome_requires_claim_plan_and_matching_publication(pair, monkeypatch):
+    from operon import analysis_delegation as delegation
+
+    _, peer, (req, plan) = pair
+    run, cid = req['run_id'], req['capsule_id']
+    peer.submit(req, plan)
+    directory = peer.directory / 'capsules' / cid
+    path = directory / 'runs' / (run + '.json')
+    job = peer.directory / 'jobs' / run
+    claim = job / 'claim.json'
+    original = delegation._publish
+
+    def deny(target, obj):
+        if target == path:
+            raise OSError('cannot publish')
+        original(target, obj)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(delegation, '_publish', deny)
+        with pytest.raises(OSError):
+            peer.execute(req)
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('replayed run'))
+    pending = peer.directory / 'running' / (run + '.pending')
+    data = pending.read_bytes()
+    outcome = analysis._read(pending)['outcome']
+    old_claim = claim.read_bytes()
+    claim.unlink()
+    for action in (peer.status, peer.fetch, peer.execute, peer.cancel):
+        check('integrity_error', action, req)
+    check('integrity_error', peer.usage)
+    job.rename(peer.directory / 'hidden')
+    check('integrity_error', peer.usage)
+    (peer.directory / 'hidden').rename(job)
+    claim.write_bytes(analysis._encode({'action': 'cancel'}))
+    check('integrity_error', peer.status, req)
+    claim.write_bytes(old_claim)
+    assert pending.read_bytes() == data
+    (directory / 'plan.json').write_bytes(b'{}')
+    check('invalid_plan', peer.fetch, req)
+    (directory / 'plan.json').write_bytes(analysis._encode(plan))
+    for owner, update in [('0' * 64, {}), (analysis._digest(req), {'run_id': 'run_' + '1' * 32}),
+                          (analysis._digest(req), {'steps': []})]:
+        altered = {**outcome['record'], **update}
+        obj = {'record': altered, 'sha256': analysis._digest(altered)}
+        wrong = analysis._encode({'outcome': obj, 'sha256': analysis._digest([owner, obj])})
+        pending.write_bytes(wrong)
+        check('integrity_error', peer.status, req)
+        check('integrity_error', peer.submit, req, plan)
+        assert not path.exists() and pending.read_bytes() == wrong
+    pending.write_bytes(data)
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(b'{}')
+    check('integrity_error', peer.fetch, req)
+    check('usage_unavailable', delegation.compute_usage, peer.accounts, peer.target['root_id'], 'worker')
+    assert path.read_bytes() == b'{}' and pending.read_bytes() == data
+    path.unlink()
+    assert peer.fetch(req)['envelope'] == outcome
+    assert path.read_bytes() == analysis._encode(outcome) and not pending.exists()
+
+
+def test_temporary_storage_error_still_publishes_delegated_outcome(pair, monkeypatch):
+    _, peer, (req, plan) = pair
+    peer.submit(req, plan)
+    link = analysis.os.link
+    observed = []
+
+    def deny(source, destination, *args, **kwargs):
+        if destination.suffix == '.pending':
+            observed.append(analysis._read(source)['outcome'])
+            raise OSError('pending write failed')
+        return link(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(analysis.os, 'link', deny)
+    assert peer.execute(req)['state'] == 'succeeded'
+    assert observed == [peer.fetch(req)['envelope']]
+    assert not (peer.directory / 'cache' / req['run_id']).exists()
+
+
+def test_collect_rejects_unencodable_or_locally_conflicting_return_before_publication(pair):
+    out, peer, (req, plan) = pair
+    run, cid = req['run_id'], req['capsule_id']
+    peer.submit(req, plan)
+    peer.execute(req)
+    reply = peer.fetch(req)
+    path = out.workspace.capsules / cid / 'runs' / (run + '.json')
+    for invalid in (float('inf'), '\ud800', object()):
+        broken = deepcopy(reply)
+        broken['envelope']['record']['result'] = invalid
+        check('integrity_error', out.collect, run, peer.target, broken)
+        assert not path.exists()
+    pending = out.workspace._staging(run)
+    analysis._publish(pending, {'outcome': {}})
+    for _ in range(2):
+        check('integrity_error', out.collect, run, peer.target, reply)
+        assert not path.exists() and analysis._read(pending) == {'outcome': {}}
+    pending.unlink()
+    assert out.collect(run, peer.target, reply) == out.workspace.result(cid, run)
+
+
+def test_cancellation_can_win_while_destination_is_checked(pair, monkeypatch):
+    _, peer, (req, plan) = pair
+    peer.submit(req, plan)
+    check_destination = peer._runs._check_destination
+
+    def cancel_first(path):
+        assert peer.cancel(req)['state'] == 'cancelled'
+        check_destination(path)
+
+    monkeypatch.setattr(peer._runs, '_check_destination', cancel_first)
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('unexpected execution'))
+    assert peer.execute(req)['state'] == 'cancelled'
+    assert peer.fetch(req)['envelope']['record']['steps'] == []
+    assert peer.usage()['usage']['recorded_steps'] == 0

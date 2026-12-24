@@ -7,8 +7,8 @@ import uuid
 
 from .accounts import AccountsError
 from .assets.plan import _exclusive as _asset_writer
-from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _create, _digest, _encode, _id, _publish,
-                       _read, _retire_cache, _run_cache, _worker_lease)
+from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _RunStorage, _create, _digest,
+                       _encode, _id, _local_paths, _publish, _read, _retire_cache, _run_cache, _worker_lease)
 
 
 def _entries(directory):
@@ -38,7 +38,8 @@ def _check_claim(base, request):
         return
     cache = _run_cache(base / 'cache' / run, _digest(request))
     result = base / 'capsules' / request['capsule_id'] / 'runs' / (run + '.json')
-    if (cache.exists() or result.exists()) and not claim.exists():
+    pending = _RunStorage(base)._staging(run)
+    if (cache.exists() or result.exists() or pending.exists()) and not claim.exists():
         raise AnalysisError('integrity_error', 'Missing worker claim for existing execution')
 
 
@@ -92,8 +93,16 @@ class Outbox:
         capsule = request['capsule_id']
         graph, _, operators = self.workspace._verified(capsule)
         obj = reply['envelope']
-        record = self.workspace._verify_record(capsule, run, graph, operators, obj)
-        _publish(self.workspace.capsules / capsule / 'runs' / (run + '.json'), obj)
+        try:
+            record = self.workspace._verify_record(capsule, run, graph, operators, obj)
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise AnalysisError('integrity_error', 'Invalid delegated outcome') from exc
+        # A locally staged record belongs to a different execution, even for the same capsule.
+        if self.workspace._staging(run).exists():
+            raise AnalysisError('integrity_error', 'Run already has a local pending record')
+        path = self.workspace.capsules / capsule / 'runs' / (run + '.json')
+        _local_paths(path.parent, path)
+        _publish(path, obj)
         return self.workspace._outcome(record)
 
 
@@ -107,6 +116,7 @@ class Inbox:
             raise AnalysisError('invalid_argument', 'Verified compute root required')
         self.target = self._authorized_target(root_id)
         self.directory = accounts.data_root / 'incoming' / self.target['binding']
+        self._runs = _RunStorage(self.directory)
 
     def _authorized_target(self, root_id):
         user = self.accounts.verify_remote_session(self.session)['sub']
@@ -130,6 +140,7 @@ class Inbox:
         usage = dict(stored_plan_bytes=0, accepted_runs=0, running=0, queued=0,
                      reserved_steps=0, recorded_steps=0, interrupted_steps=0)
         plans, results = {}, set()
+        pending = {item.stem for item in _entries(base / 'running') if item.suffix == '.pending'}
         for directory in _entries(base / 'capsules'):
             if directory.is_symlink() or not _CAPSULE.fullmatch(directory.name):
                 raise AnalysisError('integrity_error', 'Unexpected incoming capsule directory')
@@ -163,6 +174,7 @@ class Inbox:
                 usage['queued'] += 1
                 usage['reserved_steps'] += steps
                 continue
+            pending.discard(run)
             results.discard((capsule, run))
             directory = base / 'capsules' / capsule
             obj = terminal(request, job, directory, verified=(graph, operators))
@@ -177,7 +189,7 @@ class Inbox:
                 usage['interrupted_steps'] += steps
             else:
                 usage['recorded_steps'] += len(obj['record']['steps'])
-        if results:
+        if results or pending:
             raise AnalysisError('integrity_error', 'Run records without matching claimed requests')
         return usage, plans
 
@@ -271,34 +283,39 @@ class Inbox:
     def _terminal(self, request, job, directory, *, verified=None):
         capsule, run = request['capsule_id'], request['run_id']
         path = directory / 'runs' / (run + '.json')
-        claim = _read(job / 'claim.json')
-        if claim == {'action': 'cancel'}:
-            error = {'code': 'cancelled', 'message': 'Cancelled before execution'}
-        elif claim == {'action': 'execute'}:
-            error = None
-            if not path.exists():
-                with _worker_lease(job) as acquired:
-                    # Publication can race the first check. Never replay a claimed run.
-                    if not path.exists():
-                        if not acquired:
-                            return None
-                        _retire_cache(self.directory / 'cache' / run, _digest(request))
-                        error = {'code': 'worker_interrupted',
-                                 'message': 'Worker exited without a published result; execution progress unknown'}
-        else:
-            raise AnalysisError('integrity_error', 'Unknown worker claim')
+        pending = self._runs._staging(run)
+        _local_paths(directory, path.parent, path)
         if verified is None:
             graph, _, operators = Workspace._verify_plan(capsule, _read(directory / 'plan.json'))
-        else:
-            graph, operators = verified
-        if error:
-            # The claim is immutable; concurrent recovery publishes identical bytes.
-            record = {'capsule_id': capsule, 'run_id': run, 'revision': _digest(graph),
-                      'status': 'failed', 'steps': [], 'error': error}
-            _publish(path, {'record': record, 'sha256': _digest(record)})
-        obj = _read(path)
-        Workspace._verify_record(capsule, run, graph, operators, obj)
-        return obj
+            verified = graph, operators
+        claim = _read(job / 'claim.json')
+        if claim == {'action': 'cancel'}:
+            if pending.exists():
+                raise AnalysisError('integrity_error', 'Cancelled claim has an execution outcome')
+            if not path.exists():
+                error = {'code': 'cancelled', 'message': 'Cancelled before execution'}
+                record = {'capsule_id': capsule, 'run_id': run, 'revision': _digest(verified[0]),
+                          'status': 'failed', 'steps': [], 'error': error}
+                _publish(path, {'record': record, 'sha256': _digest(record)})
+        elif claim == {'action': 'execute'} and (not path.exists() or pending.exists()):
+            with _worker_lease(job) as acquired:
+                if acquired:
+                    # A claimed run is never replayed. Recover only its verified outcome.
+                    binding = _digest(request)
+                    cache = self.directory / 'cache' / run
+                    if pending.exists():
+                        obj = self._runs._pending_outcome(pending, binding)
+                        Workspace._verify_record(capsule, run, *verified, obj)
+                        _retire_cache(cache, binding)
+                        if not path.exists():
+                            _publish(path, obj)
+                        elif _encode(_read(path)) != _encode(obj):
+                            raise AnalysisError('integrity_error', 'Published and pending run records disagree')
+                        pending.unlink()
+                    elif not path.exists():
+                        _retire_cache(cache, binding)
+                        Workspace._interrupted(path, capsule, run, _digest(verified[0]))
+        return _published(request, job, directory, verified=verified)
 
     def cancel(self, request):
         job, _ = self._paths(request)
@@ -318,12 +335,23 @@ class Inbox:
                 environment = _run_cache(cache, binding, fresh=True)
                 with self._allocation() as limits:
                     self._reserve(limits, starting=True)
+                    try:
+                        self._runs._check_destination(directory / 'runs' / (run + '.json'))
+                    except (AnalysisError, OSError):
+                        # Cancellation may have won while the execution claim was still open.
+                        if (job / 'claim.json').exists():
+                            return self.status(request)
+                        raise
                     if not _create(job / 'claim.json', {'action': 'execute'}):
                         return self.status(request)
                 obj = Workspace._execute(capsule, run, *verified, environment, data=self.accounts.data_root,
                                          cancelled=lambda: self._cancelled(job, limits))
-                _retire_cache(cache, binding)
-                _publish(directory / 'runs' / (run + '.json'), obj)
+                pending = self._runs._stage(cache, binding, obj)
+                path = directory / 'runs' / (run + '.json')
+                _local_paths(directory, path.parent, path)
+                _publish(path, obj)
+                if pending is not None:
+                    pending.unlink()
         return self.status(request)
 
     def fetch(self, request):
@@ -342,10 +370,25 @@ def _published(request, job, directory, *, verified):
     if claim not in ({'action': 'cancel'}, {'action': 'execute'}):
         raise AnalysisError('integrity_error', 'Unknown worker claim')
     path = directory / 'runs' / (run + '.json')
+    _local_paths(directory, path.parent, path)
+    storage = _RunStorage(directory.parent.parent)
+    pending = storage._staging(run)
+    if claim['action'] == 'cancel' and pending.exists():
+        raise AnalysisError('integrity_error', 'Cancelled claim has an execution outcome')
     if not path.exists():
         # Keep a full reservation until the worker or normal recovery publishes its outcome.
         return None
     obj = _read(path)
+    if pending.exists():
+        try:
+            outcome = storage._pending_outcome(pending, _digest(request))
+        except AnalysisError as exc:
+            # The publishing worker may have just retired its temporary copy.
+            if exc.code != 'not_found':
+                raise
+        else:
+            if _encode(outcome) != _encode(obj):
+                raise AnalysisError('integrity_error', 'Published and pending run records disagree')
     record = Workspace._verify_record(capsule, run, *verified, obj)
     if claim['action'] == 'cancel' and (record.get('error', {}).get('code') != 'cancelled' or record['steps']):
         raise AnalysisError('integrity_error', 'Inconsistent cancellation record')

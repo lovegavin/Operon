@@ -595,7 +595,54 @@ def _check_table_columns(graph, catalog):
                 raise ValueError(f"{node['id']}.params: select distinct nonempty group and value columns")
 
 
-class Workspace:
+class _RunStorage:
+    """Run records and temporary outcomes are private to one account binding."""
+
+    def __init__(self, base):
+        self.base = base
+        self.capsules = base / 'capsules'
+
+    def _staging(self, run):
+        path = self.base / 'running' / (_id(_RUN, run) + '.pending')
+        _local_paths(self.base.parent, self.base, path.parent, path)
+        return path
+
+    def _check_destination(self, result):
+        directory = result.parent
+        _local_paths(self.base.parent, self.base, self.capsules, directory.parent, directory, result)
+        staged = self._staging(result.stem)
+        if result.exists() or staged.exists():
+            raise AnalysisError('integrity_error', 'Run identity already exists')
+        # Probe with the same user as _create before claiming or starting this run.
+        for target in (directory, staged.parent):
+            with tempfile.NamedTemporaryFile(dir=target if target.exists() else target.parent):
+                pass
+
+    def _stage(self, cache, binding, obj):
+        # Keep the completed outcome separate from the disposable environment until publication.
+        try:
+            path = self._staging(cache.name)
+            _publish(path, {'outcome': obj, 'sha256': _digest([binding, obj])})
+        except OSError:
+            # A failed temporary write must not discard a completed result if runs is writable.
+            if self._staging(cache.name).exists():
+                raise
+            return None
+        finally:
+            _retire_cache(cache, binding)
+        return path
+
+    @staticmethod
+    def _pending_outcome(path, binding):
+        saved = _read(path)
+        obj = saved.get('outcome')
+        if (not isinstance(obj, dict)
+                or saved != {'outcome': obj, 'sha256': _digest([binding, obj])}):
+            raise AnalysisError('integrity_error', 'Damaged pending run record')
+        return obj
+
+
+class Workspace(_RunStorage):
     def __init__(self, data: Path, account: dict):
         # Bind the verified account incarnation, not a user-controlled path or a reusable name.
         if not account.get('username') or not account.get('created_at'):
@@ -604,9 +651,8 @@ class Workspace:
         self.username = account['username']
         self.created_at = account['created_at']
         self.admin = is_admin(account)
-        self.base = data / 'analysis' / _digest([account['username'], account['created_at']])
+        super().__init__(data / 'analysis' / _digest([account['username'], account['created_at']]))
         self.graphs = self.base / 'graphs'
-        self.capsules = self.base / 'capsules'
 
     def group(self, csv, group, value, request_id=None):
         """Run the standard local graph with the supplied CSV, never sample data."""
@@ -829,42 +875,8 @@ class Workspace:
         _local_paths(self.base.parent, self.base, marker.parent, marker)
         return marker
 
-    def _staging(self, run):
-        path = self.base / 'running' / (_id(_RUN, run) + '.pending')
-        _local_paths(self.base.parent, self.base, path.parent, path)
-        return path
-
-    def _check_destination(self, result):
-        directory = result.parent
-        _local_paths(self.base.parent, self.base, self.capsules, directory.parent, directory, result)
-        staged = self._staging(result.stem)
-        if result.exists() or staged.exists():
-            raise AnalysisError('integrity_error', 'Run identity already exists')
-        # Probe with the same user as _create before claiming or starting this run.
-        for target in (directory, staged.parent):
-            with tempfile.NamedTemporaryFile(dir=target if target.exists() else target.parent):
-                pass
-
-    def _stage(self, cache, binding, obj):
-        # Keep the completed outcome separate from the disposable environment until publication.
-        try:
-            path = self._staging(cache.name)
-            _publish(path, {'outcome': obj, 'sha256': _digest([binding, obj])})
-        except OSError:
-            # A failed temporary write must not discard a completed result if runs is writable.
-            if self._staging(cache.name).exists():
-                raise
-            return None
-        finally:
-            _retire_cache(cache, binding)
-        return path
-
     def _staged(self, path, binding, capsule, run, revision, *, expected=()):
-        saved = _read(path)
-        obj = saved.get('outcome')
-        if (not isinstance(obj, dict)
-                or saved != {'outcome': obj, 'sha256': _digest([binding, obj])}):
-            raise AnalysisError('integrity_error', 'Damaged pending run record')
+        obj = self._pending_outcome(path, binding)
         if obj not in expected:
             graph, _, operators = self._verified(capsule)
             record = self._verify_record(capsule, run, graph, operators, obj)
