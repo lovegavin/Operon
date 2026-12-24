@@ -32,7 +32,8 @@ def test_logout_closes_asset_editor_and_clears_v2_account_caches() -> None:
         'state.capsules = [];',
         'state.invalidCapsules = [];',
         'state.capsuleGraphError = "";',
-        'b80ReceiptView.family = "all";',
+        "resetHistoryView();",
+        "resetFetchView();",
         '"#asset-saved-rows"',
         '"#asset-editor-title"',
         '"#asset-dep-editor-selector"',
@@ -40,6 +41,15 @@ def test_logout_closes_asset_editor_and_clears_v2_account_caches() -> None:
         '"#asset-upload-file"',
     ):
         assert token in body, f"resetSessionView must clear account-scoped UI state: {token}"
+
+
+def test_logout_resets_receipt_filters_and_visible_history() -> None:
+    studio = Path(__file__).resolve().parent.parent / "src" / "web" / "v0" / "studio"
+    js = (studio / "app.js").read_text(encoding="utf-8")
+    helper = js.split("function resetHistoryView() {", 1)[1].split("\n}", 1)[0]
+    for token in ('b80ReceiptView.family = "all";', 'b80ReceiptView.page = 1;', 'b80ReceiptItems = [];',
+                  'b80Tasks = [];', '"#receipt-rows"', '"#receipt-detail"', '"#task-detail"'):
+        assert token in helper, token
 
 
 def test_operator_pagination_size_is_defined_for_rendering() -> None:

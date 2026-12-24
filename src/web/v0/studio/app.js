@@ -21,6 +21,7 @@ const state = {
   targetsError: null,
   assetPlan: null,
   assetMessages: new Map(),
+  fetchRead: null,
   assetSavedNoticeSeq: 0,
   // Last raw server snapshots. Language switches re-render these in place
   // instead of waiting for a refetch (old translated rows must not linger).
@@ -178,6 +179,7 @@ function resetSessionView() {
   // clear its DOM and every capability flag before another principal signs in.
   state.sessionEpoch += 1;
   resetDeployment();
+  resetFetchView();
   if ($("#credential-dialog").open) $("#credential-cancel").click();
   analysisPage.reset();
   sshWorkspace.reset();
@@ -304,7 +306,7 @@ function resetSessionView() {
     "#asset-editor-title", "#asset-plan-edit-summary", "#asset-editor-kind",
     "#asset-editor-note", "#asset-editor-access", "#asset-dep-editor-title",
     "#asset-dep-editor-meta", "#asset-dep-editor-selector",
-    "#asset-saved-summary",
+    "#asset-saved-summary", "#asset-saved-access-note",
     "#token-status", "#mcp-service-state", "#mcp-service-url",
   ]) {
     const node = $(selector);
@@ -4102,10 +4104,24 @@ Object.assign(I18N_ZH, {"Manage accounts": "管理账户", "Endpoint: ·": "端�
 const I18N_PLACEHOLDERS = {"remote root": "远端根目录", "Current password": "当前密码（初始密码）", "New password": "新密码", "Confirm new password": "确认新密码", "filter catalog": "筛选命令", "version (empty = all)": "版本（空 = 全部）", "one-shot ticket": "一次性票据", "account name": "账号名", "one-shot ticket for account.create": "account.create 的一次性票据", "scope (e.g. root.read)": "范围（如 root.read）", "expires (7d or ISO date)": "有效期（7d 或 ISO 日期）", "Search operators": "搜索算子", "Select a graph, or paste a graph/1 document here.": "选择图，或粘贴 graph/1 文档。", "latest": "最新", "default": "默认", "unlimited": "不限", "account": "账号", "name": "名称", "data/asset-files": "data/asset-files", "D:\\path\\to\\library.whl": "算子库包完整路径（.whl）", "Search readers and operators": "搜索读取器或算子", "filter operators": "筛选算子", "peer": "对端名称", "Environment lock file (optional)": "环境锁文件（可选）", "host": "主机", "user": "用户", "path": "路径", "local command": "本地命令"};
 /* build80 v3 — English translations for the Chinese-primary Studio chrome. */
 const I18N_EN = {
-  "列出当前账户在本根工作空间的胶囊。提取时从冻结计划读取算子声明，保存后由本根管理员部署。": "Choose one of your capsules on this root. Operon reads the operator declarations from its frozen plan. Once you save the asset plan, an administrator on this root can deploy it.",
-  "读取获取记录并离线检查已下载的文件。": "Read the fetch history and check downloaded files offline.",
+  "从算子库或胶囊提取资产计划，也可以上传已有计划。保存后可核验本根已安装的文件。": "Extract an asset plan from a library or capsule, or upload an existing plan. Once saved, check the files installed on this root.",
+  "选择已安装的算子库，勾选需要的算子。提取时只保存计划。": "Choose an installed library and select its operators. Extraction saves the plan without deploying it.",
+  "选择你在本根工作空间的胶囊，从冻结的算子声明提取资产需求。": "Choose a capsule in your workspace to read asset requirements from its frozen operator declarations.",
+  "“清单完整”表示已列出全部资源。打开计划，核验本根已安装的资产。": "“All entries listed” means the plan names every resource. Open the plan to verify the assets installed on this root.",
+  "上传 JSON 文件即可创建自己的计划。更新已有计划需要原作者、所有者或管理员权限，作者和计划编号保持不变。": "Upload a JSON file to create a plan under your account. Only the original author, root owner or an administrator can update it. The author and plan ID stay the same.",
+  "下载记录与文件核验": "Download history and file checks",
+  "选择算子库版本，查看下载记录或离线核对目录中的文件。已部署的资产可在上方已保存的计划中核验。": "Choose a library version to view its download history or check files offline. To check installed assets, open a saved plan above.",
+  "算子库与版本": "Library and version",
+  "下载目录": "Download folder",
+  "查看下载记录": "View download history",
+  "核验全部文件": "Verify all files",
+  "查看原始报告（JSON）": "View original report (JSON)",
+  "逐件核验明细": "File verification details",
+  "按文件名或资源编号筛选": "Filter by file name or resource ID",
+  "仅显示未核实的文件": "Show unverified files only",
+  "显示更多文件": "Show more files",
   "运行次数": "Runs", "步骤": "Steps",
-  "CSV 分组分析": "CSV analysis","计算位置": "Compute locations", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "列出当前账户在本根可见的胶囊（本根所有者/管理员可见全部账户的胶囊）。任何已登录账户都可以提取；提取只生成并保存计划，不会自动部署。": "Lists capsules visible to the current account in this root (this root's owners/admins can see capsules from all accounts). Any signed-in account can extract; extraction only creates and saves a plan and does not deploy automatically.", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。": "Only lists operator libraries installed in this root. Any signed-in account can select operators and extract an asset plan; extraction only creates and saves the plan and does not deploy automatically.", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "可按名称搜索或按算子库版本筛选。点击查看按钮可核对该算子所需的资产，资源来源可在下方编辑。": "Search by name or filter by library version. Select View to inspect the assets for each operator. Edit sources in the resources section below.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "已获取文件与资源状态": "Fetched files and resource status", "关闭详情": "Close details", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "新的": "new", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "校验文件": "Verify files", "根": "Root", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "获取状态": "Fetch status", "获取目录": "Fetch directory", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的 can_manage 为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/admin can view and manage all accounts' plans. Visible means editable — an admin may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's can_manage. Only this root's owner/admin may order deployment/completion.", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "下列": "The following ", "选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传": "Choose a JSON plan file and upload it to this root's account plan pool. Any signed-in account may upload", "本根当前账户可见": "visible to the current account on this root", "资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。": " asset plans; the server records you as the author. If the plan file carries an already existing plan ID, you must be the original author or an owner/admin of this root. Admins may edit other users' plans while the original author and plan ID remain unchanged.", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者/管理员（owner/admin）可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner/admin can view and manage plans for all accounts on this root. Only this root's owner/admin may order deployment/completion.", "“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。": "“Manifest complete” only means every resource entry in the plan has been resolved; it does not mean this root has installed or prepared them. Whether deployment is allowed still depends on this root's admin status.", "上传计划到本根": "Upload plan to this root", "从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。": "Extract an asset plan from an operator library or capsule installed on this root, or upload an existing plan to this root. Any signed-in account may extract and save its own asset plans; this root's owner or administrator can view and manage plans for all accounts on this root. Only this root's owner/administrator may order deployment/completion.", "普通用户": "Standard user", "管理员": "Administrator", "的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": " asset plans, ordinary accounts see only their own; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion.", "下列本根当前账户可见的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。": "Among asset plans visible to the current account on this root, ordinary accounts see only their own plans; this root's owner/administrator can view and manage plans for all accounts. Visible means editable — an administrator may open and modify another user's plan while the original author and plan ID remain unchanged; editability is determined by the server's permission check. Only this root's owner/administrator may order deployment/completion."};
+  "CSV 分组分析": "CSV analysis","计算位置": "Compute locations", "上一级": "Parent folder", "上一页": "Previous", "上段": "Dependencies", "下一页": "Next", "下段": "Resources", "从上方选择一个算子库查看算子；若列表为空，请先安装算子库。": "Choose an operator library above to view its operators. If the list is empty, install an operator library first.", "从算子库提取资产计划": "Extract asset plan from library", "从胶囊提取资产计划": "Extract asset plan from capsule", "从这里开始": "Start here", "任务与实时步骤": "Tasks and live steps", "使用此路径": "Use this path", "依赖": "Dependencies", "保存并部署": "Save and deploy", "保存计划": "Save plan", "修订": "Revision", "全部可见账户": "All visible accounts", "全部回执 →": "All receipts →", "全部版本": "All versions", "关闭": "Close", "关闭编辑": "Close editor", "创建时间": "Created", "刷新列表": "Refresh list", "刷新图列表": "Refresh graph list", "刷新记录": "Refresh records", "取消": "Cancel", "确认": "Confirm", "可见性": "Visibility", "名称 / 图 ID": "Name / Graph ID", "后台任务": "Background tasks", "命令": "Commands", "命令回执": "Command receipts", "回执": "Receipts", "图池 · 普通账户仅本人；本根所有者/管理员可见全部账户": "Graph pool · ordinary accounts see their own only; this root's owners/admins see all accounts", "在统一命令目录中查找操作": "Find operations in the unified command catalog", "可按名称搜索或按算子库版本筛选。点击查看按钮可核对该算子所需的资产，资源来源可在下方编辑。": "Search by name or filter by library version. Select View to inspect the assets for each operator. Edit sources in the resources section below.", "已保存的图": "Saved graphs", "已保存的资产计划": "Saved asset plans", "已签发的回执": "Issued receipts", "关闭详情": "Close details", "当前账户可见": "visible to this account", "总览": "Overview", "所有者": "Owner", "所有者 / 执行端": "Owner / executor", "所有者 / 权限": "Owner / permissions", "打包与运行胶囊": "Build and run capsules", "打开路径": "Open path", "执行记录": "Execution records", "把工作交给另一台机器": "Hand work to another machine", "折叠依赖": "Collapse dependencies", "折叠清单": "Collapse list", "按本根算子库提取": "Extract from this root's libraries", "按本根胶囊提取": "Extract from this root's capsules", "按编号载入": "Load by ID", "按计划编号载入": "Load by plan ID", "提交时间": "Submitted", "搜索依赖": "Search dependencies", "搜索算子": "Search operators", "操作": "Actions", "文件 / 文件夹条目": "File / folder entries", "时间": "Time", "最近任务": "Recent tasks", "最近运行": "Last run", "本根": "This root", "构建图": "Build a graph", "查看根": "View root", "根": "Root", "模块": "Modules", "正在读取…": "Loading…", "正在读取已保存的图…": "Loading saved graphs…", "正在读取已安装算子库…": "Loading installed libraries…", "正在读取本根胶囊…": "Loading this root's capsules…", "步骤 / 未解析资源": "Steps / unresolved resources", "每页": "Per page", "清空选择": "Clear selection", "点击一行查看结构化详情": "Click a row to view structured details", "版本": "Version", "状态": "Status", "画布": "Canvas", "第 0 / 0 页": "Page 0 / 0", "筛选算子": "Filter operators", "筛选结果全选": "Select all filtered", "简体中文": "Simplified Chinese", "算子": "Operators", "算子库": "Operator libraries", "类型": "Type", "继续工作": "Continue working", "胶囊": "Capsules", "节点 / 连接": "Nodes / edges", "计划文件（.json）": "Plan file (.json)", "计划编辑": "Plan editor", "让计算在正确的位置发生。这里是当前根的状态、入口和最近活动。": "Let computation happen in the right place. Here is the current root's status, entry points, and recent activity.", "账户": "Accounts", "资产": "Assets", "资产工作台": "Asset workbench", "资源": "Resources", "运行命令": "Run commands", "这里显示当前账户可见的执行记录。普通账户只看到自己的任务与回执；本根所有者/管理员可查看本根全部账户的记录。打开任务即可查看实际执行到哪一步。": "This page shows execution records visible to the current account. Ordinary accounts only see their own tasks and receipts; this root's owners/admins can view records for all accounts on this root. Open a task to see how far execution actually got.", "远端": "Remotes", "连接算子，保存可复用的计算图": "Connect operators to save reusable computation graphs", "选择已有实体资源": "Choose an existing resource", "＋ 添加资源条目": "＋ Add resource entry", "回执类型": "Receipt type", "搜索已保存的图": "Search saved graphs", "胶囊列表筛选": "Capsule list filters", "按标识、名称或类别筛选": "Filter by ID, name, or category", "搜索依赖名称、库名或标题": "Search dependency names, library names, or titles", "搜索图名、图 ID、所有者": "Search graph name, graph ID, or owner", "筛选算子名称或标题": "Filter operator names or titles", "输入计划编号": "Enter plan ID", "查询与执行只表示命令类别（只读查询或会改变状态的执行），不是安全等级；危险操作仍需相应权限和一次性票据。": "Query and invoke only indicate whether a command reads or changes state; they are not security levels. Dangerous operations still require the appropriate permission and a one-time ticket.", "03 · 按本根查询计划": "03 · Query plans on this root", "连接远端根": "Connect remote root", "选择匹配的根，查看实时进度": "Choose a matching root and view live progress", "每条资源右侧的“编辑”可在下载源与本根已有路径之间切换；链接可手填本机绝对路径。保存仍以服务端的路径校验与权限检查为准。": "The “Edit” button beside each resource switches between a download source and a path already on this root; a link may be a manually entered absolute path on this machine. Saving remains subject to server-side path validation and permission checks.", "上传资产计划到本根": "Upload asset plan to this root", "上传计划到本根": "Upload plan to this root", "普通用户": "Standard user", "管理员": "Administrator"};
 Object.assign(I18N_ZH, {
   "Access": "权限",
   "Scope": "权限范围",
@@ -6350,6 +6366,7 @@ function renderLocalizedSnapshots() {
   // Keep the live file inputs and any unsaved path edits intact.
   if (!$("#page-assets").hidden || state.editingAssetPlan || state.assetMessages.size) {
     for (const [element, words] of state.assetMessages) element.textContent = L(...words);
+    renderFetchFiles();
     localizeAssetChoices();
     renderSavedAssetPlanRows();
     renderAssetPlanLabels();
@@ -6494,16 +6511,17 @@ function bind() {
       }
     }
   });
-  $("#fetch-status-btn").addEventListener("click", () => loadFetchStatus().catch((error) => {
-    const summary = $("#fetch-summary");
-    summary.hidden = false;
-    summary.textContent = `${b80ErrorBrief(error)}`;
-  }));
-  $("#verify-assets-btn").addEventListener("click", () => verifyFetchedAssets().catch((error) => {
-    const summary = $("#fetch-summary");
-    summary.hidden = false;
-    summary.textContent = `${b80ErrorBrief(error)}`;
-  }));
+  $("#fetch-status-btn").addEventListener("click", () => readFetchedAssets("fetch-status"));
+  $("#verify-assets-btn").addEventListener("click", () => readFetchedAssets("verify-assets"));
+  $("#fetch-library").addEventListener("change", clearFetchReport);
+  $("#fetch-dest").addEventListener("input", clearFetchReport);
+  $("#fetch-files").addEventListener("toggle", renderFetchFiles);
+  $("#fetch-filter").addEventListener("input", filterFetchFiles);
+  $("#fetch-problems").addEventListener("change", filterFetchFiles);
+  $("#fetch-more").addEventListener("click", () => {
+    if (state.fetchFiles) state.fetchFiles.limit += 50;
+    renderFetchFiles();
+  });
   $("#capsule-rows").addEventListener("click", (event) => {
     const target = event.target && event.target.closest ? event.target.closest("button") : null;
     if (!target) return;
@@ -6828,59 +6846,251 @@ async function main() {
 }
 
 // -- fetched asset files (fetch-status / verify-assets, read only) ----------
-function fetchDestArg() {
+function syncFetchButtons() {
+  const ready = Boolean(state.token && $("#fetch-library").value);
+  $("#fetch-status-btn").disabled = !ready || state.fetchRead?.action === "fetch-status";
+  $("#verify-assets-btn").disabled = !ready || state.fetchRead?.action === "verify-assets";
+  $("#fetch-summary").setAttribute("aria-busy", String(Boolean(state.fetchRead)));
+}
+
+function clearFetchFiles() {
+  state.fetchFiles = null;
+  $("#fetch-files").open = false;
+  $("#fetch-files").hidden = true;
+  $("#fetch-filter").value = "";
+  $("#fetch-problems").checked = false;
+  $("#fetch-tally").textContent = "";
+  $("#fetch-rows").replaceChildren();
+  $("#fetch-more").hidden = true;
+}
+
+function renderFetchFiles() {
+  const view = state.fetchFiles;
+  if (!view || !$("#fetch-files").open) return;
+  const query = $("#fetch-filter").value.toLowerCase().trim();
+  const problems = $("#fetch-problems").checked;
+  const filtered = view.rows.filter(({file, reason}) =>
+    (!problems || reason) && (!query || file.toLowerCase().includes(query)));
+  const shown = filtered.slice(0, view.limit);
+  $("#fetch-tally").textContent = L(`显示 ${shown.length} / ${filtered.length} 项`,
+    `Showing ${shown.length} of ${filtered.length}`);
+  $("#fetch-more").hidden = filtered.length <= shown.length;
+  const list = $("#fetch-rows");
+  list.replaceChildren();
+  for (const {file, reason, row} of shown) {
+    const li = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = file + " · " + (reason ? L(...reason) : L("已核实", "Verified"));
+    title.classList.toggle("error", Boolean(reason));
+    li.appendChild(title);
+    if (row.status !== "no_source") {
+      const declared = row.expected_bytes == null ? "" : row.expected_bytes + " B · ";
+      const actual = row.bytes == null ? "" : row.bytes + " B · ";
+      const digest = document.createElement("code");
+      digest.textContent = L("声明 ", "Expected ") + declared + (row.sha256 || L("未声明摘要", "No declared digest")) +
+        "\n" + L("实测 ", "Observed ") + actual + (row.observed_sha256 || L("未核对摘要", "Digest not checked"));
+      li.appendChild(digest);
+    }
+    list.appendChild(li);
+  }
+}
+
+function filterFetchFiles() {
+  if (state.fetchFiles) state.fetchFiles.limit = 50;
+  renderFetchFiles();
+}
+
+function clearFetchReport() {
+  state.fetchRead = null;
+  clearFetchFiles();
+  const note = $("#fetch-summary");
+  assetMessage(note, "");
+  note.hidden = true;
+  note.classList.remove("error", "success");
+  $("#fetch-raw").open = false;
+  $("#fetch-raw").hidden = true;
+  $("#fetch-result").hidden = true;
+  $("#fetch-result").textContent = "";
+  syncFetchButtons();
+}
+
+function setFetchLibraries(libraries, failed = false) {
+  const select = $("#fetch-library");
+  const prior = select.value;
+  const hint = $("#fetch-hint");
+  const rows = libraries.filter(row => row.name && row.version);
+  for (const option of select.children) state.assetMessages.delete(option);
+  select.replaceChildren();
+  if (rows.length > 1) {
+    const choice = new Option("", "");
+    choice.disabled = true;
+    select.add(choice);
+    assetMessage(choice, ["请选择算子库与版本", "Choose a library and version"]);
+  }
+  for (const row of rows) {
+    const option = new Option(row.name + " · " + row.version, JSON.stringify([row.name, row.version, row.digest]));
+    select.add(option);
+  }
+  select.value = rows.length === 1 ? select.children[0].value : prior;
+  if (rows.length > 1 && !select.value) select.value = "";
+  $("#fetch-controls").hidden = !rows.length;
+  hint.hidden = Boolean(rows.length);
+  assetMessage(hint, rows.length ? "" : failed
+    ? ["无法读取算子库列表。请刷新后再试。", "Could not load the library list. Refresh and try again."]
+    : ["本根没有可查询下载记录的算子库。要核验本地链接文件，请打开上方已保存的计划。",
+      "No installed library here supports download history. Open a saved plan above to verify linked files."]);
+  if (prior !== select.value || !rows.length) clearFetchReport();
+  else syncFetchButtons();
+}
+
+function resetFetchView() {
+  $("#fetch-dest").value = "";
+  $(".asset-fetched").open = false;
+  setFetchLibraries([]);
+  assetMessage($("#fetch-hint"), "");
+  $("#fetch-hint").hidden = true;
+}
+
+function fetchCount(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function downloadHistory(report) {
+  const {files_done: done, files_expected: total, files_verified: verified, files_partial: partial,
+    files_failed: failed, bytes_done: bytes, failures} = report;
+  if (report.action !== "library_assets_status" ||
+      ![done, total, verified, partial, failed, bytes].every(fetchCount) ||
+      verified > done || done + Math.max(partial, failed) > total ||
+      !Array.isArray(failures) || failures.length !== failed) return null;
+  return {error: failed > 0, words: [
+    `下载记录中完成 ${done} / ${total} 个文件，${verified} 个已核对声明摘要，${partial} 个未下载完，${failed} 个失败。已下载 ${bytes} 字节。`,
+    `Download history shows ${done} / ${total} files complete, ${verified} with matching declared digests, ${partial} partial and ${failed} failed. Downloaded ${bytes} bytes.`
+  ]};
+}
+
+function downloadVerification(report) {
+  const {files, counts, results, failures, digest_expected, digest_checked, verified} = report;
+  if (report.action !== "library_assets_verify" || !fetchCount(files) || files !== report.files_total ||
+      !counts || !Array.isArray(results) || !Array.isArray(failures) ||
+      !fetchCount(counts.no_source) || results.length !== files + counts.no_source) return null;
+
+  // See docs/protocol/asset-library.md. A structural match alone cannot confirm a file.
+  const tally = {ok: 0, missing: 0, size_mismatch: 0, digest_mismatch: 0, no_source: 0};
+  const reasons = {
+    missing: ["文件缺失", "Missing file"], no_source: ["缺少下载来源", "No download source"],
+    size_mismatch: ["大小不符", "Size mismatch"], digest_mismatch: ["摘要不符", "Digest mismatch"],
+    unpinned: ["未声明摘要", "No declared digest"], unchecked: ["未核对摘要", "Digest not checked"]
+  };
+  let expected = 0, checked = 0, bytes = 0;
+  const rows = [];
+  const targets = new Set();
+  for (const row of results) {
+    if (!row || !Object.hasOwn(tally, row.status) || typeof row.id !== "string" || !row.id) return null;
+    tally[row.status]++;
+    let reason = row.status;
+    if (row.status !== "no_source") {
+      if (!row.path || typeof row.path !== "string" || !row.target || typeof row.target !== "string" ||
+          targets.has(row.target) || (row.expected_bytes !== null && !fetchCount(row.expected_bytes)) ||
+          (row.sha256 !== null && !assetDigest(row.sha256)) ||
+          (row.observed_sha256 !== null && !assetDigest(row.observed_sha256))) return null;
+      targets.add(row.target);
+      if (row.sha256) expected++;
+      if (row.observed_sha256) checked++;
+      if (row.status === "missing") {
+        if (row.bytes !== null || row.observed_sha256 !== null) return null;
+      } else {
+        if (!fetchCount(row.bytes) || (!row.sha256 && row.observed_sha256)) return null;
+        bytes += row.bytes;
+        const wrongSize = row.mirror_size_mismatch || (row.expected_bytes !== null && row.bytes !== row.expected_bytes);
+        const wrongDigest = row.observed_sha256 && row.observed_sha256 !== row.sha256;
+        if (row.status !== (wrongDigest ? "digest_mismatch" : wrongSize ? "size_mismatch" : "ok")) return null;
+        if (row.status === "ok") reason = !row.sha256 ? "unpinned" : !row.observed_sha256 ? "unchecked" : "";
+      }
+    }
+    rows.push({row, file: [row.id, row.path].filter(Boolean).join(" · "), reason: reasons[reason]});
+  }
+  const issues = rows.filter(item => item.reason);
+  const complete = files > 0 && !issues.length;
+  if (Object.keys(tally).some(key => tally[key] !== counts[key]) || failures.length !== results.length - tally.ok ||
+      expected !== digest_expected || checked !== digest_checked || report.digest_unchecked !== expected - checked ||
+      report.bytes_seen !== bytes || verified !== complete) return null;
+  const words = complete
+    ? [`摘要核验通过 ${checked} / ${files} 个文件。`, `Verified digests for ${checked} / ${files} files.`]
+    : [`未能核实全部文件。已核对摘要 ${checked} / ${files}，其中 ${expected} 个声明了摘要。`,
+      `Verification incomplete. Checked digests for ${checked} / ${files} files. Declared digests for ${expected}.`];
+  for (const {file, reason} of issues.slice(0, 5)) {
+    words[0] += "\n" + file + " · " + reason[0];
+    words[1] += "\n" + file + " · " + reason[1];
+  }
+  if (issues.length > 5) {
+    words[0] += `\n另有 ${issues.length - 5} 项，请查看原始报告。`;
+    words[1] += `\nSee the original report for ${issues.length - 5} more issues.`;
+  }
+  return {words, rows, error: !complete};
+}
+
+function fetchProblem(code) {
+  if (code === "asset_plan_missing") return ["此版本未附下载计划。请选择其他版本或打开已保存的计划。",
+    "This version has no download plan. Choose another version or open a saved plan."];
+  if (code === "library_not_installed") return ["该版本已卸载。请刷新算子库列表。", "This version has been removed. Refresh the library list."];
+  if (["permission_denied", "unauthorized", "forbidden", "not_logged_in"].includes(code)) {
+    return ["请重新登录并核对访问权限。", "Sign in again and check your access."];
+  }
+  if (code === "asset_source_missing") return ["计划缺少下载来源。请查看已保存的计划。", "A download source is missing. Review the saved plan."];
+  return ["无法确认下载文件的检查结果。请核对目录和连接后重试。",
+    "No file check result was confirmed. Check the folder and connection, then try again."];
+}
+
+async function readFetchedAssets(action) {
+  const verify = action === "verify-assets";
+  const choice = $("#fetch-library").value;
+  if (!state.token || !choice || state.fetchRead?.action === action) return;
+  const [library, version] = JSON.parse(choice);
   const dest = $("#fetch-dest").value.trim();
-  return dest ? { dest } : {};
-}
-
-async function loadFetchStatus() {
-  const out = $("#fetch-result");
-  const summary = $("#fetch-summary");
-  summary.hidden = false;
-  summary.textContent = L("正在读取下载状态…", "reading fetch state…");
-  let result;
+  const args = dest ? {library, version, dest} : {library, version};
+  clearFetchReport();
+  const request = state.fetchRead = {action, epoch: state.sessionEpoch};
+  const current = () => state.fetchRead === request && request.epoch === state.sessionEpoch;
+  const note = $("#fetch-summary");
+  syncFetchButtons();
+  note.hidden = false;
+  assetMessage(note, verify ? ["正在核对全部下载文件的摘要…", "Checking digests for all downloaded files…"]
+    : ["正在读取下载记录…", "Reading download history…"]);
   try {
-    result = await runQuery("library-installer.fetch-status", fetchDestArg());
+    // Incomplete verification returns the per-file report with a nonzero exit code.
+    const reply = await api("/api/execute", {
+      method: "POST", body: JSON.stringify({command: "library-installer." + action, args})
+    });
+    if (!current()) return;
+    const report = reply.result;
+    const matches = report?.library === library && report.library_version === version && report.dest &&
+      typeof report.dest === "string" && assetDigest(report.plan_id);
+    const incomplete = verify && report?.verified === false;
+    const validExit = incomplete ? reply.ok === false && reply.exit_code === 4
+      : reply.ok === true && reply.exit_code === 0 && !reply.error;
+    const summary = matches && validExit && (verify ? downloadVerification(report) : downloadHistory(report));
+    if (!summary) throw reply.error || new Error();
+    if (summary.rows?.length) {
+      state.fetchFiles = {rows: summary.rows, limit: 50};
+      $("#fetch-files").hidden = false;
+    }
+    assetMessage(note, summary.words);
+    note.classList.toggle("error", summary.error);
+    note.classList.toggle("success", verify && !summary.error);
+    $("#fetch-result").textContent = pretty(report);
+    $("#fetch-result").hidden = false;
+    $("#fetch-raw").hidden = false;
   } catch (error) {
-    summary.textContent = L("读取下载状态失败：", "fetch status failed: ") + `${b80ErrorBrief(error)}`;
-    out.hidden = true;
-    return;
+    if (!current()) return;
+    assetMessage(note, fetchProblem(error?.code));
+    note.classList.add("error");
+  } finally {
+    if (current()) {
+      state.fetchRead = null;
+      if (choice !== $("#fetch-library").value || dest !== $("#fetch-dest").value.trim()) clearFetchReport();
+      else syncFetchButtons();
+    }
   }
-  const tail = result.remaining_bytes != null
-    ? L(`, 剩余 ${result.remaining_bytes} 字节`, `, ${result.remaining_bytes} bytes remaining`) : "";
-  summary.textContent = L(
-    `${result.files_done || 0}/${result.files_expected || 0} 个文件完成，` +
-    `${result.files_partial || 0} 个部分，${result.files_failed || 0} 个失败，` +
-    `已落盘 ${result.bytes_done || 0} 字节`,
-    `${result.files_done || 0}/${result.files_expected || 0} files done, ` +
-    `${result.files_partial || 0} partial, ${result.files_failed || 0} failed, ` +
-    `${result.bytes_done || 0} bytes on disk`) + tail;
-  out.hidden = false;
-  out.textContent = JSON.stringify(result, null, 2);
-}
-
-async function verifyFetchedAssets() {
-  const out = $("#fetch-result");
-  const summary = $("#fetch-summary");
-  summary.hidden = false;
-  summary.textContent = L("正在校验已下载文件…", "checking fetched files…");
-  const args = Object.assign({ "digest-limit": 8 }, fetchDestArg());
-  let result;
-  try {
-    result = await runQuery("library-installer.verify-assets", args);
-  } catch (error) {
-    summary.textContent = L("校验失败：", "verify failed: ") + `${b80ErrorBrief(error)}`;
-    out.hidden = true;
-    return;
-  }
-  const counts = result.counts || {};
-  summary.textContent = L(
-    `${counts.ok || 0} 个通过，${counts.missing || 0} 个缺失，` +
-    `${counts.size_mismatch || 0} 个大小不符，${counts.digest_mismatch || 0} 个摘要不符`,
-    `${counts.ok || 0} ok, ${counts.missing || 0} missing, ` +
-    `${counts.size_mismatch || 0} size mismatch, ${counts.digest_mismatch || 0} digest mismatch`);
-  out.hidden = false;
-  out.textContent = JSON.stringify(result, null, 2);
 }
 
 
@@ -6900,17 +7110,9 @@ function targetRootRow(target) {
   return (state.rootTargets || []).find((row) => String(row.target || (row.local ? "local" : "")) === wanted) || null;
 }
 function targetRootCanAdmin(target) {
-  const wanted = target || "local";
-  const row = targetRootRow(wanted);
-  if (row) {
-    if (row.admin === true) return true;
-    // Local root admin status comes from the signed-in local account. A
-    // local-root admin does NOT become an administrator of a remote root.
-    if (row.local) return Boolean(state.account && ["owner", "admin"].includes(state.account.role));
-    return false;
-  }
-  if (!target || target === "local") return Boolean(state.account && ["owner", "admin"].includes(state.account.role));
-  return false;
+  if (!state.token) return false;
+  if (!target || target === "local") return ["owner", "admin"].includes(state.account?.role);
+  return targetRootRow(target)?.admin === true;
 }
 function targetAdminDenialText(target) {
   const label = assetTargetLabel(target || "local");
@@ -7162,11 +7364,12 @@ async function loadAssets() {
   // Refresh the list even if the user opens a plan while this page loads.
   const notice = ++state.assetSavedNoticeSeq;
   assetStatus("");
-  let libraries = [];
+  let libraries = [], installedLibraries = [];
   let libraryError = null;
   try {
     const document = await runQuery("library-installer.list");
-    libraries = (document.libraries || []).filter(row => row.name !== "tables");
+    installedLibraries = document.libraries || [];
+    libraries = installedLibraries.filter(row => row.name !== "tables");
     const tables = document.table_library;
     if (tables?.operators?.length) libraries.unshift({name: "tables", operators: tables.operators});
     if (tables?.state === "invalid" || tables?.state === "incomplete") {
@@ -7174,6 +7377,7 @@ async function loadAssets() {
     }
   } catch (error) { libraryError = error; }
   if (epoch !== state.sessionEpoch) return;
+  setFetchLibraries(installedLibraries, Boolean(libraryError));
   state.assetLibraries = libraries;
   const librarySelect = $("#asset-plan-library");
   const previousLibrary = librarySelect ? librarySelect.value : "";
@@ -8106,11 +8310,17 @@ function renderSavedAssetPlanRows() {
   const plans = state.savedAssetPlans || [];
   const rootIsAdmin = targetRootCanAdmin(target);
   const accessNote = $("#asset-saved-access-note");
-  if (accessNote) {
-    accessNote.textContent = rootIsAdmin
-      ? L("当前账户在本根上是所有者/管理员：可见并管理本根下全部账户的资产计划；编辑其他账户的计划不会更改原作者与计划编号。", "This account is an owner/admin on this root: it can view and manage asset plans for all accounts on this root. Editing another account's plan keeps the original author and plan ID unchanged.")
-      : L("当前账户在本根上不是管理员：这里只列出你自己的资产计划。你可以编辑、保存自己的计划；只有本根的所有者/管理员可以下令部署或补全。", "This account is not an admin on this root: only your own asset plans are listed. You can edit and save your own plans; only this root's owner/admin can order deployment/completion.");
+  if (!state.token) {
+    accessNote.textContent = "";
+    host.replaceChildren();
+    syncAssetActions();
+    return;
   }
+  accessNote.textContent = rootIsAdmin
+    ? L("你可以管理和部署本根所有账户的计划。编辑后保留原作者与计划编号。",
+      "You can manage and deploy plans for all accounts on this root. Edits keep the original author and plan ID.")
+    : L("你可以编辑、保存和核验自己的计划。部署请联系本根所有者或管理员。",
+      "You can edit, save and verify your own plans. Ask the root owner or an administrator to deploy them.");
   if (!plans.length) {
     syncAssetActions();
     if (state.assetPlansIncomplete || state.assetListFailed) {
@@ -8143,7 +8353,7 @@ function renderSavedAssetPlanRows() {
       L("只有计划作者或本根管理员可以编辑", "Only the author or a root administrator can edit this plan");
     const runTitle = !canManage ? editTitle : !rootIsAdmin ? targetAdminDenialText(target)
       : canDeploy ? L("部署已保存的计划", "Deploy the saved plan") : L("无需部署外部文件。", "No external files to deploy.");
-    return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main"><div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">编辑</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${canDeploy ? "" : " disabled data-restricted"} title="${esc(runTitle)}">${L("部署已保存的计划", "Deploy saved plan")}</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">删除</button></div></div>`;
+    return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main"><div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">编辑</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${rootIsAdmin ? "" : " hidden"}${canDeploy ? "" : " disabled data-restricted"} title="${esc(runTitle)}">${L("部署已保存的计划", "Deploy saved plan")}</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">删除</button></div></div>`;
   }).join("");
   syncAssetActions();
 }
@@ -8446,8 +8656,9 @@ function syncAssetActions() {
   const fixed = hasDeclaredFiles(plan);
   const editable = Boolean(plan && state.editingAssetPlanCanManage && !state.assetPlanStale);
   const target = state.editingAssetPlanTarget || "local";
-  const deploy = editable && targetRootCanAdmin(target);
   const run = $("#asset-plan-run");
+  run.hidden = !plan || !targetRootCanAdmin(target);
+  const deploy = editable && !run.hidden;
   $("#asset-plan-save").disabled = busy || preparing || !editable;
   $("#asset-plan-add-entry").disabled = busy || !editable || fixed;
   run.disabled = busy || preparing || !deploy || (fixed && !plan.entries.length);

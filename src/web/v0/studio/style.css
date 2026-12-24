@@ -1525,7 +1525,14 @@ button.asset-file-name.ghost:hover { background: var(--accent-soft) !important; 
 #asset-file-status { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .asset-fetched { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
 .asset-fetched summary { cursor: pointer; color: var(--muted); }
-.asset-fetched .row { margin-top: 10px; }
+.asset-fetched .asset-control > * { min-width: 0; width: 100%; }
+#fetch-summary { white-space: pre-line; overflow-wrap: anywhere; }
+#fetch-raw, #fetch-files { margin-top: 10px; }
+#fetch-rows { padding: 0; list-style: none; max-height: 28rem; overflow: auto; }
+#fetch-rows li { border-top: 1px solid var(--line); padding: 8px 0; overflow-wrap: anywhere; }
+#fetch-rows code { display: block; font: 12px/1.6 var(--asset-mono); white-space: pre-wrap; }
+#fetch-rows .error { color: var(--bad); }
+#fetch-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; }
 
 @media (max-width: 900px) {
   .assets-hero { flex-direction: column; }

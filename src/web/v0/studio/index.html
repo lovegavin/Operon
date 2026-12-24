@@ -773,7 +773,7 @@ operon account bootstrap</pre>
         <div>
           <p class="eyebrow">资产工作台</p>
           <h2>资产</h2>
-          <p class="muted">从本根已安装的算子库或胶囊提取资产计划，或把已有计划上传到本根。任何已登录账户都可以提取并保存自己的资产计划；本根的所有者或管理员可以查看并管理本根下全部账户的计划。只有本根的所有者/管理员可以下令部署/补全。</p>
+          <p class="muted">从算子库或胶囊提取资产计划，也可以上传已有计划。保存后可核验本根已安装的文件。</p>
         </div>
         <div id="asset-dependencies" class="assets-installed"></div>
       </div>
@@ -782,7 +782,7 @@ operon account bootstrap</pre>
         <article class="asset-step">
           <div class="asset-step-no">01</div>
           <div class="asset-step-body">
-            <div class="asset-step-heading"><div><h3>按本根算子库提取</h3><p class="muted">只列出本根已安装的算子库。任何已登录账户都可以勾选算子并提取资产计划；提取只生成并保存计划，不会自动部署。</p></div></div>
+            <div class="asset-step-heading"><div><h3>按本根算子库提取</h3><p class="muted">选择已安装的算子库，勾选需要的算子。提取时只保存计划。</p></div></div>
             <div class="asset-step-controls">
               <label class="asset-control">算子库 <select id="asset-plan-library"><option value="">正在读取已安装算子库…</option></select></label>
               <label class="asset-control asset-grow">筛选算子 <input id="asset-operator-filter" placeholder="筛选算子名称或标题" size="22"></label>
@@ -801,7 +801,7 @@ operon account bootstrap</pre>
         <article class="asset-step">
           <div class="asset-step-no">02</div>
           <div class="asset-step-body">
-            <div class="asset-step-heading"><div><h3>按本根胶囊提取</h3><p class="muted">列出当前账户在本根工作空间的胶囊。提取时从冻结计划读取算子声明，保存后由本根管理员部署。</p></div></div>
+            <div class="asset-step-heading"><div><h3>按本根胶囊提取</h3><p class="muted">选择你在本根工作空间的胶囊，从冻结的算子声明提取资产需求。</p></div></div>
             <p id="asset-history-warning" class="small" role="status" data-no-i18n hidden></p>
             <div class="asset-step-controls">
               <label class="asset-control asset-grow">胶囊 <select id="asset-plan-capsule"><option value="">正在读取本根胶囊…</option></select></label>
@@ -822,15 +822,14 @@ operon account bootstrap</pre>
           </div>
           <span id="asset-saved-count" class="muted small"></span>
         </div>
-        <p class="muted">下列<strong>本根当前账户可见</strong>的资产计划中，普通账户只看得到自己的计划；本根的所有者/管理员可以查看并管理全部账户的计划。可见即可编辑——管理员可以打开并修改他人的计划，原作者与计划编号保持不变；是否可编辑以服务端的权限校验为准。只有本根的所有者/管理员可以下令部署/补全。</p>
-        <p id="asset-saved-access-note" class="muted small"></p>
+        <p id="asset-saved-access-note" class="muted small" data-no-i18n></p>
         <p id="asset-saved-warning" class="asset-notice small error" role="status" data-no-i18n hidden></p>
         <div class="asset-step-controls asset-saved-toolbar">
           <button id="asset-saved-refresh" class="ghost" type="button">刷新列表</button>
           <span id="asset-saved-status" class="muted small"></span>
         </div>
         <div id="asset-saved-rows" class="asset-plan-rows"></div>
-        <p class="muted small">“清单完整”只表示计划中的资源条目已全部解析，不代表本根已经安装或就绪；是否可部署仍由本根的管理员身份决定。</p>
+        <p class="muted small">“清单完整”表示已列出全部资源。打开计划，核验本根已安装的资产。</p>
         <details class="asset-manual-load">
           <summary>按计划编号载入</summary>
           <div class="asset-step-controls">
@@ -841,7 +840,7 @@ operon account bootstrap</pre>
 
         <details class="asset-upload" id="asset-upload-panel">
           <summary>上传资产计划到本根</summary>
-          <p class="muted small">选择一个 JSON 计划文件，把它上传到本根的账户计划池。任何已登录账户都可以上传<strong>新的</strong>资产计划，服务端会把作者记为你的账户；若计划文件带有已存在的计划编号，则需要你是原作者或本根的所有者/管理员。管理员可编辑他人计划，原作者与计划编号保持不变。</p>
+          <p class="muted small">上传 JSON 文件即可创建自己的计划。更新已有计划需要原作者、所有者或管理员权限，作者和计划编号保持不变。</p>
           <div class="asset-step-controls">
             <label class="asset-control">计划文件（.json） <input id="asset-upload-file" type="file" accept=".json,application/json"></label>
             <button id="asset-upload-submit" class="ghost" type="button">上传计划到本根</button>
@@ -916,7 +915,7 @@ operon account bootstrap</pre>
               <button id="asset-plan-add-entry" class="ghost" type="button">＋ 添加资源条目</button>
               <span class="asset-footer-spacer"></span>
               <button id="asset-plan-save" type="button">保存计划</button>
-              <button id="asset-plan-run" class="primary" type="button">保存并部署</button>
+              <button id="asset-plan-run" class="primary" type="button" hidden disabled>保存并部署</button>
             </div>
             <p id="asset-plan-edit-status" class="asset-notice small" hidden></p>
             <button id="asset-request-jump" class="ghost" type="button" aria-controls="asset-deployment" data-no-i18n hidden></button>
@@ -926,15 +925,30 @@ operon account bootstrap</pre>
       </section>
 
       <details class="asset-fetched">
-        <summary>已获取文件与资源状态</summary>
-        <p class="muted">读取获取记录并离线检查已下载的文件。</p>
-        <div class="row">
-          <label>获取目录 <input id="fetch-dest" placeholder="data/asset-files" size="26"></label>
-          <button id="fetch-status-btn" type="button">获取状态</button>
-          <button id="verify-assets-btn" type="button">校验文件</button>
+        <summary>下载记录与文件核验</summary>
+        <p class="muted">选择算子库版本，查看下载记录或离线核对目录中的文件。已部署的资产可在上方已保存的计划中核验。</p>
+        <p id="fetch-hint" class="muted small" data-no-i18n hidden></p>
+        <div id="fetch-controls" class="asset-step-controls" hidden>
+          <label class="asset-control asset-grow">算子库与版本 <select id="fetch-library" data-no-i18n></select></label>
+          <label class="asset-control asset-grow">下载目录 <input id="fetch-dest" placeholder="data/asset-files" autocomplete="off" size="22"></label>
+          <button id="fetch-status-btn" type="button" disabled>查看下载记录</button>
+          <button id="verify-assets-btn" type="button" disabled>核验全部文件</button>
         </div>
-        <p id="fetch-summary" class="muted small" hidden></p>
-        <pre id="fetch-result" hidden></pre>
+        <p id="fetch-summary" class="asset-notice small" role="status" aria-live="polite" data-no-i18n hidden></p>
+        <details id="fetch-files" hidden>
+          <summary>逐件核验明细</summary>
+          <div class="asset-step-controls">
+            <label class="asset-control asset-grow">按文件名或资源编号筛选 <input id="fetch-filter" type="search" autocomplete="off"></label>
+            <label class="small"><input id="fetch-problems" type="checkbox"> 仅显示未核实的文件</label>
+          </div>
+          <p id="fetch-tally" class="muted small" role="status" data-no-i18n></p>
+          <ul id="fetch-rows" class="small" data-no-i18n></ul>
+          <button id="fetch-more" class="ghost" type="button" hidden>显示更多文件</button>
+        </details>
+        <details id="fetch-raw" hidden>
+          <summary>查看原始报告（JSON）</summary>
+          <pre id="fetch-result" hidden></pre>
+        </details>
       </details>
     </section>
 
