@@ -45,6 +45,255 @@ def check(code, function, *args):
     assert exc.value.code == code
 
 
+_PREPARE = """
+import json, os, sys
+from pathlib import Path
+from operon.analysis import Workspace
+from operon import analysis_delegation as delegation
+
+data, capsule, target, key, stop = json.load(sys.stdin)
+out = delegation.Outbox(Workspace(Path(data), {'username': 'alice', 'created_at': 'test'}))
+publish = delegation._publish
+
+def interrupt(path, obj):
+    publish(path, obj)
+    if (path.name == 'claim.json' and stop == 'claim') or (path.parent.name == 'outgoing' and stop == 'outgoing'):
+        os._exit(78)
+
+delegation._publish = interrupt
+out.prepare(capsule, target, request_id=key)
+"""
+
+
+@pytest.mark.parametrize('stop', ['claim', 'outgoing'])
+def test_prepare_recovers_first_receipt_after_exit(pair, stop, record_property):
+    out, peer, (legacy, plan) = pair
+    capsule, key = legacy['capsule_id'], 'private-retry_71'
+    args = [str(out.workspace.data), capsule, peer.target, key, stop]
+    proc = subprocess.run([sys.executable, '-B', '-c', _PREPARE], capture_output=True, text=True,
+                          input=json.dumps(args), timeout=20)
+    assert proc.returncode == 78 and not proc.stdout, proc.stderr
+    claim, = (out.workspace.base / 'requests').glob('*/claim.json')
+    first = analysis._read(claim)['run_id']
+    assert (out.directory / (first + '.json')).exists() == (stop == 'outgoing')
+    assert not peer.directory.exists()
+    reopened = Outbox(Workspace(out.workspace.data, {'username': 'alice', 'created_at': 'test'}))
+    run = reopened.prepare(capsule, peer.target, request_id=key)
+    assert run == first and run != legacy['run_id']
+    assert reopened.submission(legacy['run_id'], peer.target) == (legacy, plan)
+    request, same = reopened.submission(run, peer.target)
+    assert same == plan and set(request) == {'target', 'capsule_id', 'run_id'}
+    assert peer.submit(request, same)['state'] == 'queued'
+    assert peer.execute(request)['state'] == 'succeeded'
+    assert reopened.prepare(capsule, peer.target, request_id=key) == run
+    assert peer.submit(*reopened.submission(run, peer.target))['state'] == 'succeeded'
+    assert reopened.collect(run, peer.target, peer.fetch(request))['run_id'] == run
+    assert peer.usage()['usage']['accepted_runs'] == 1
+    assert reopened.workspace.list()['capsules'][0]['runs'] == [run]
+    for path in reopened.workspace.base.rglob('*'):
+        assert key not in path.name
+        if path.is_file():
+            data = path.read_bytes()
+            assert key.encode() not in data and peer.session.encode() not in data
+    record_property('prepare_recovery', json.dumps(dict(
+        stopped_after=stop, exit_code=proc.returncode, reserved=first, recovered=run, accepted_runs=1,
+        plan_sha256=analysis._digest(plan), request_sha256=analysis._digest(request))))
+
+
+def test_prepare_rejects_changed_destination_capsule_and_damaged_binding(pair):
+    out, peer, (legacy, plan) = pair
+    capsule, key = legacy['capsule_id'], 'dispatch-7'
+    for value in ('', '../key', 'X\n', '_bad', 'k' * 65, False, 1):
+        check('invalid_argument', out.prepare, capsule, peer.target, value)
+    check('invalid_argument', out.prepare, capsule, dict(peer.target, session=peer.session), key)
+    assert not (out.workspace.base / 'requests').exists()
+    run = out.prepare(capsule, peer.target, key)
+    for field in ('root_id', 'account', 'binding'):
+        check('request_conflict', out.prepare, capsule, {**peer.target, field: 'changed'}, key)
+    other = build(out.workspace, 'group,value\nB,3\n')
+    check('request_conflict', out.prepare, other, peer.target, key)
+    assert out.prepare(capsule, peer.target, key) == run
+    another = out.prepare(capsule, peer.target, 'dispatch-8')
+    assert len({legacy['run_id'], run, another}) == 3
+    assert out.submission(another, peer.target)[1] == plan
+    path = out.workspace._request_directory(analysis._digest([out.workspace.base.name, key])) / 'claim.json'
+    path.write_bytes(b'{}')
+    check('integrity_error', out.prepare, capsule, peer.target, key)
+    assert path.read_bytes() == b'{}' and not peer.directory.exists()
+    assert {p.stem for p in out.directory.glob('*.json')} == {legacy['run_id'], run, another}
+
+
+def test_prepare_same_name_and_creation_time_on_independent_roots(pair, tmp_path):
+    out, peer, (req, _) = pair
+    other = Outbox(Workspace(tmp_path / 'second-source', {'username': 'alice', 'created_at': 'test'}))
+    assert other.workspace.base.name == out.workspace.base.name
+    capsule = build(other.workspace)
+    assert capsule == req['capsule_id']
+    runs = set()
+    for source in (out, other):
+        run = source.prepare(capsule, peer.target, 'same-key')
+        assert peer.submit(*source.submission(run, peer.target))['state'] == 'queued'
+        runs.add(run)
+    assert len(runs) == peer.usage()['usage']['accepted_runs'] == 2
+
+
+def test_concurrent_prepare_reserves_one_run(pair):
+    out, peer, (legacy, _) = pair
+    capsule, key = legacy['capsule_id'], 'competing'
+    barrier = Barrier(6, timeout=10)
+
+    def prepare(_):
+        independent = Outbox(out.workspace)
+        barrier.wait()
+        try:
+            return independent.prepare(capsule, peer.target, key)
+        except AnalysisError as exc:
+            assert exc.code == 'request_in_progress'
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        attempts = list(pool.map(prepare, range(6)))
+    winner = out.prepare(capsule, peer.target, key)
+    assert winner in attempts and set(attempts) <= {None, winner}
+    assert {p.stem for p in out.directory.glob('*.json')} == {legacy['run_id'], winner}
+    assert not peer.directory.exists()
+
+
+_STOP_LOCAL_STEP = """
+import json, os, sys
+from operon.accounts import Accounts
+from operon.analysis_queue import LocalQueue, work_once
+from operon.capsules import interpreter
+
+data, secrets, capsule, key, queued = json.load(sys.stdin)
+accounts = Accounts(data, secrets)
+original = interpreter._run
+
+def stop(*args):
+    original(*args)
+    os._exit(76)
+
+interpreter._run = stop
+if queued:
+    work_once(accounts)
+else:
+    LocalQueue(accounts, accounts._peer_account('author')).workspace.run(capsule, key)
+"""
+
+
+@pytest.mark.parametrize('first', ['sync', 'queued', 'started', 'delegated'])
+def test_local_recovery_keeps_delegation_separate(pair, tmp_path, monkeypatch, first, record_property):
+    from operon.analysis_queue import LocalQueue, work_once
+
+    _, peer, _ = pair
+    accounts = Accounts(tmp_path / 'source/data', tmp_path / 'source/secrets')
+    author = accounts.create('author')['account']
+    queue = LocalQueue(accounts, author)
+    ws = queue.workspace
+    capsule = build(ws)
+    original = (ws.capsules / capsule / 'plan.json').read_bytes()
+    calls, local_runs = [], set()
+    execute = Workspace._execute
+
+    def counted(cid, run, *args, **kwargs):
+        calls.append((kwargs['data'], run))
+        return execute(cid, run, *args, **kwargs)
+
+    monkeypatch.setattr(Workspace, '_execute', staticmethod(counted))
+    key = 'shared'
+    if first != 'delegated':
+        if first != 'sync':
+            run = queue.submit(capsule, key)['run_id']
+        if first != 'queued':
+            payload = [str(accounts.data_root), str(accounts.secrets_root), capsule, key, first == 'started']
+            child = subprocess.run([sys.executable, '-B', '-c', _STOP_LOCAL_STEP], input=json.dumps(payload),
+                                   text=True, capture_output=True, timeout=20)
+            assert child.returncode == 76, child.stderr
+            if first == 'sync':
+                marker, = (ws.base / 'running').glob('*.json')
+                run = analysis._read(marker)['run_id']
+            else:
+                assert queue.status(run)['state'] == 'started'
+            assert any((ws.base / 'cache' / run).iterdir())
+        out = Outbox(ws)
+        check('request_conflict', out.prepare, capsule, peer.target, key)
+        check('request_conflict', queue.submit if first == 'sync' else ws.run, capsule, key)
+        assert calls == [] and not out.directory.exists() and not peer.directory.exists()
+        assert ws.list()['capsules'][0]['runs'] == []
+        assert ws._recover_one() is (first == 'sync')
+        assert work_once(accounts) is (first != 'sync')
+        if first == 'queued':
+            assert calls == [(accounts.data_root, run)] and queue.status(run)['state'] == 'succeeded'
+        else:
+            assert not calls and not (ws.base / 'cache' / run).exists()
+            check('worker_interrupted', ws.result, capsule, run)
+        check('request_conflict', out.prepare, capsule, peer.target, key)
+        assert not out.directory.exists() and not work_once(accounts)
+        local_runs.add(run)
+        key = 'independent'
+
+    queue = LocalQueue(Accounts(accounts.data_root, accounts.secrets_root), author)
+    ws, out = queue.workspace, Outbox(queue.workspace)
+
+    def lose_outgoing(path, obj):
+        if path.parent == out.directory:
+            raise OSError('outgoing unavailable')
+        analysis._publish(path, obj)
+
+    with monkeypatch.context() as patch:
+        patch.setattr('operon.analysis_delegation._publish', lose_outgoing)
+        with pytest.raises(OSError, match='outgoing unavailable'):
+            out.prepare(capsule, peer.target, key)
+    job = ws._request_directory(analysis._digest([ws.base.name, key]))
+    claim = ws._claim(job)
+    delegated = claim['run_id']
+    published = set(local_runs)
+    jobs = set(local_runs) if first in ('queued', 'started') else set()
+    probes = []
+
+    def probe(stage):
+        previous = list(calls)
+        check('request_conflict', ws.run, capsule, key)
+        check('request_conflict', queue.submit, capsule, key)
+        check('not_found', queue.status, delegated)
+        assert not ws._recover_one() and not work_once(queue.accounts)
+        listing = queue.jobs()
+        assert 'unavailable_count' not in listing and {row['run_id'] for row in listing['jobs']} == jobs
+        assert ws._claim(job) == claim
+        assert set(ws.list()['capsules'][0]['runs']) == published and calls == previous
+        probes.append(stage)
+
+    probe('reserved')
+    assert not out.directory.exists()
+    assert out.prepare(capsule, peer.target, key) == delegated
+    request, plan = out.submission(delegated, peer.target)
+    probe('outgoing')
+    check('not_found', ws.result, capsule, delegated)
+    assert peer.submit(request, plan)['state'] == 'queued'
+    assert peer.execute(request)['state'] == 'succeeded'
+    reply = peer.fetch(request)
+    assert out.collect(delegated, peer.target, reply) == reply['envelope']['record']
+    published.add(delegated)
+    probe('collected')
+    sync = ws.run(capsule, 'another-sync')['run_id']
+    queued = queue.submit(capsule, 'another-job')['run_id']
+    assert work_once(queue.accounts) and queue.status(queued)['state'] == 'succeeded'
+    published.update([sync, queued])
+    jobs.add(queued)
+    probe('after_local_runs')
+    assert out.prepare(capsule, peer.target, key) == delegated
+    assert peer.execute(request)['state'] == 'succeeded' and peer.usage()['usage']['accepted_runs'] == 1
+    assert peer.fetch(request) == reply and ws.result(capsule, delegated) == reply['envelope']['record']
+    assert calls[-3:] == [(peer.accounts.data_root, delegated), (accounts.data_root, sync),
+                          (accounts.data_root, queued)]
+    assert len(calls) == 3 + (first == 'queued') and len(published) == 3 + len(local_runs)
+    assert (ws.capsules / capsule / 'plan.json').read_bytes() == original
+    record_property('delegation_isolation', json.dumps(dict(
+        first=first, delegated=delegated, probes=probes, prior_local_runs=sorted(local_runs),
+        peer_executions=[run for root, run in calls if root == peer.accounts.data_root],
+        local_executions=[run for root, run in calls if root == accounts.data_root],
+        runs=sorted(published), plan_sha256=analysis._digest(plan))))
+
+
 def test_retry_after_lost_responses_and_explicit_rerun(pair, monkeypatch):
     out, peer, (request, plan) = pair
     capsule, run = request['capsule_id'], request['run_id']

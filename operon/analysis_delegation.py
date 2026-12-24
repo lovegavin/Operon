@@ -10,7 +10,7 @@ from .accounts import AccountsError
 from .assets.plan import _exclusive as _asset_writer
 from .engine.fs import FileLock
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _RUN, _RunStorage, _create, _digest,
-                       _encode, _id, _local_paths, _publish, _read, _regular_file, _retire_cache,
+                       _encode, _id, _local_paths, _publish, _read, _regular_file, _request_claim, _retire_cache,
                        _run_cache, _worker_lease)
 
 
@@ -65,15 +65,30 @@ class Outbox:
         self.workspace = workspace
         self.directory = workspace.base / 'outgoing'
 
-    def prepare(self, capsule, target):
+    def prepare(self, capsule, target, request_id=None):
         # The caller provides an explicitly approved destination, not a connection alias.
         if (not isinstance(target, dict) or target.keys() != {'root_id', 'account', 'binding'}
                 or not all(isinstance(v, str) and v.strip() for v in target.values())):
             raise AnalysisError('invalid_argument', 'A verified compute account is required')
+        target = dict(target)
         self.workspace._verified(capsule)
-        run = 'run_' + uuid.uuid4().hex
+        if request_id is None:
+            run = 'run_' + uuid.uuid4().hex
+        else:
+            # A lost first response must not create a second run on the executing root.
+            with self.workspace._locked_request(request_id, ['delegate', capsule, target]) as (key, signature, claim):
+                if claim:
+                    if claim['capsule_id'] != capsule:
+                        raise AnalysisError('integrity_error', 'Wrong outgoing capsule identity')
+                    run = claim['run_id']
+                else:
+                    run = 'run_' + uuid.uuid4().hex
+                    job = self.workspace._request_directory(key)
+                    _publish(job / 'claim.json', _request_claim(key, signature, capsule, run))
         request = {'target': target, 'capsule_id': capsule, 'run_id': run}
-        _publish(self.directory / (run + '.json'), _stored(request))
+        path = self.directory / (run + '.json')
+        _local_paths(self.directory, path)
+        _publish(path, _stored(request))
         return run
 
     def request(self, run, verified_target):

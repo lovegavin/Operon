@@ -991,7 +991,8 @@ class Workspace(_RunStorage):
         marker.unlink()
         return obj['record']
 
-    def _run_once(self, request_id, arguments, prepare):
+    @contextmanager
+    def _locked_request(self, request_id, arguments):
         """Keep the request binding outside the immutable docs/protocol/capsule.md plan."""
         if not isinstance(request_id, str) or not _REQUEST.fullmatch(request_id):
             raise AnalysisError('invalid_argument', 'Use 1-64 ASCII letters, digits, _ or - for request_id, '
@@ -1010,6 +1011,15 @@ class Workspace(_RunStorage):
                 claim = self._claim(job)
                 if claim['signature'] != signature:
                     raise AnalysisError('request_conflict', 'Request ID already used with different arguments')
+            else:
+                if self._request_marker(key).exists():
+                    raise AnalysisError('integrity_error', 'Missing analysis request binding')
+                claim = None
+            yield key, signature, claim
+
+    def _run_once(self, request_id, arguments, prepare):
+        with self._locked_request(request_id, arguments) as (key, signature, claim):
+            if claim:
                 capsule, run = claim['capsule_id'], claim['run_id']
                 result, marker, _ = self._sync_paths(capsule, run, claim)
                 if marker.exists():
@@ -1021,8 +1031,6 @@ class Workspace(_RunStorage):
                     self._interrupted(result, capsule, run, _digest(graph))
                 return self.result(capsule, run)
 
-            if self._request_marker(key).exists():
-                raise AnalysisError('integrity_error', 'Missing analysis request binding')
             capsule = prepare()
             verified = self._verified(capsule)
             run = 'run_' + uuid.uuid4().hex
