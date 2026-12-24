@@ -74,6 +74,9 @@ def test_review_requires_an_exact_destination_and_sends_no_work():
     from operon import mcp_server, root_cli
     tools = {tool.command.id: tool for tool in mcp_server.tool_definitions()}
     assert "remote.run" not in tools
+    for name in ("remote.check", "root.targets"):
+        assert "analysis.review" in tools[name].description
+    assert "before the next step" in tools["remote.logout"].description
     tool = tools["analysis.review"]
     fields = {"target": "peer", "capsule": "frozen", "expected_root_id": "r", "expected_account": "a"}
     assert set(fields) <= set(tool.input_schema["required"])

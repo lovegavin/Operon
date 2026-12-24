@@ -1318,8 +1318,11 @@ async function signOutRemote(button, localOnly) {
   const question = localOnly
     ? L(`仅在本机移除 ${name} 的 ${account} 登录记录？远端会话仍可能有效。`,
         `Forget ${account} on ${name} here only? The remote session may still be active.`)
-    : L(`退出 ${name} 上的 ${account} 并撤销这次远端登录？已提交的任务会保留。`,
-        `Sign out of ${account} on ${name} and revoke this session? Submitted jobs will be kept.`);
+    : row.channel === "https"
+      ? L(`退出 ${name} 上的 ${account}？本次登录下正在运行的任务可能在下一步前停止。已完成的结果会保留。`,
+          `Sign out of ${account} on ${name}? Jobs running under this session may stop before the next step. Completed results are kept.`)
+      : L(`退出 ${name} 上的 ${account} 并撤销这次远端登录？已提交的任务会保留。`,
+          `Sign out of ${account} on ${name} and revoke this session? Submitted jobs will be kept.`);
   if (!window.confirm(question) || !state.rootTargets.includes(row)) return;
   const epoch = state.sessionEpoch;
   const args = {name, expected_account:account, expected_root_id:row.root_id, expected_expires_at:expires,

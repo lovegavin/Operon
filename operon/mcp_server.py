@@ -873,11 +873,11 @@ def dispatch_tool(
     )
     try:
         cli_options: dict[str, Any] = {}
-        if command.id == "root.targets":
-            # Do not read local history on behalf of a locations-only key.
+        if command.id in {"root.targets", "remote.check"}:
+            # Limit history reads and next actions to commands available to this client.
             cli_options["target_actions"] = frozenset(
                 spec.id for spec in loaded.commands
-                if spec.id in {"analysis.discover", "analysis.list", "capsule.list"}
+                if spec.id in {"analysis.discover", "analysis.list", "capsule.list", "analysis.review"}
                 and _scope_allows(scope, spec.id) and authorization.role_allows(account, spec.roles)
             )
         if stdin_text is not None:

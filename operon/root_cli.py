@@ -570,6 +570,7 @@ COMMAND_TREE = """Operon root commands:
   receipt show PLAN_ID
   receipt wait PLAN_ID [--timeout SECONDS]
   root status
+  root targets  (show this workspace and saved connections without contacting them)
   root mode [loopback|public] [--confirm-external]
   root audit
   host status [--json]
@@ -594,9 +595,9 @@ COMMAND_TREE = """Operon root commands:
   remote list
   remote show [NAME]
   remote remove NAME
-  remote connect NAME
-  remote check NAME
-  remote login NAME [--username USER] [--password-stdin]
+  remote connect NAME  (verify the root before signing in)
+  remote login NAME --username USER [--password-stdin]  (use the remote Operon account for HTTPS)
+  remote check NAME  (check account access, then use analysis review for the selected capsule and HTTPS root)
   remote logout NAME --expected-root-id ID --expected-account USER --expected-expires-at EXPIRY [--local-only]
   remote use NAME --account ACCOUNT
   env status
@@ -614,6 +615,15 @@ Exit codes:
   0 success, 2 usage, 3 not logged in or authentication failed,
   4 target/state error, 5 remote transport or unimplemented channel
 """
+
+
+def _print_command_tree(stdout, json_output):
+    tree = COMMAND_TREE.rstrip()
+    if json_output:
+        commands = [line.strip() for line in tree.splitlines()[1:] if line.strip()]
+        tree = _json_text({"commands": commands, "tree": tree})
+    _write_stream(stdout, tree)
+    return EXIT_OK
 
 
 def _verify_audit_sequence(entries):
@@ -1161,7 +1171,11 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     remote_login.add_argument(
         "--password-stdin", action="store_true", help="read the password from stdin"
     )
-    remote_logout = remote_sub.add_parser("logout", help="end one saved sign-in shown by remote show NAME")
+    remote_logout = remote_sub.add_parser(
+        "logout", help="end one saved sign-in shown by remote show NAME",
+        description="Revoking an HTTPS session can stop a running job before the next step. "
+                    "Completed results remain available after signing in again with compute access.",
+    )
     remote_logout.add_argument("name")
     remote_logout.add_argument("--expected-root-id", required=True, help="root_id from remote show")
     remote_logout.add_argument("--expected-account", required=True, help="saved peer account")
@@ -1981,16 +1995,7 @@ class RootApp:
 
     # -- help ---------------------------------------------------------
     def cmd_help(self, args):
-        if self.json_output:
-            commands = [
-                line.strip()
-                for line in COMMAND_TREE.splitlines()
-                if line.strip() and line.strip() != "Operon root commands:"
-            ]
-            self.emit({"commands": commands, "tree": COMMAND_TREE.rstrip()})
-        else:
-            self._print(COMMAND_TREE.rstrip())
-        return EXIT_OK
+        return _print_command_tree(self.stdout, self.json_output)
 
     # -- accounts -----------------------------------------------------
     def _print_new_password(self, account, password, verb):
@@ -3476,8 +3481,9 @@ class RootApp:
     def _compute_availability(result):
         if result.get("quota") is None:
             return "Remote analysis submission unavailable. Quota and cost unknown."
-        state = "available" if result["analysis_submission"] else "unavailable"
-        return f"Remote analysis submission {state}. No charge. Quota: {_json_text(result['quota'])}"
+        state = "Account has capacity." if result["analysis_submission"] else "No capacity for new jobs."
+        return (f"{state} No charge. Quota: {_json_text(result['quota'])} "
+                "Use analysis review to check the selected capsule and find pending runs.")
 
     def cmd_remote_check(self, args):
         self.require_session()
@@ -3487,6 +3493,8 @@ class RootApp:
             raise _map_remote_error(error) from error
         grant = "granted" if result["compute_granted"] else "not granted"
         result.pop("binding", None)
+        if result["quota"] is not None and (self.target_actions is None or "analysis.review" in self.target_actions):
+            result["next_action"] = "analysis.review"
         self.emit(result, f"Signed in to {result['name']} ({result['root_id']}) as {result['account']}. "
                   f"Compute access: {grant}. {self._compute_availability(result)} No plan sent.")
         return EXIT_OK
@@ -3506,7 +3514,10 @@ class RootApp:
                 "  account: %s" % (profile.get("account") or "-"),
             ]
         )
-        self.emit(self._public_remote(profile), text)
+        public = self._public_remote(profile)
+        if public["channel"] == "https" and public["next_action"] == "remote.login":
+            text += f"\n  Sign in with remote login {name} --username USER using your remote Operon account."
+        self.emit(public, text)
         return EXIT_OK
 
     def _emit_analysis(self, args, payload, session):
@@ -3714,9 +3725,9 @@ class RootApp:
         for row in rows:
             if row.get("service_address"):
                 availability = "check before submission" if row["logged_in"] else "submission unavailable"
-                lines.append("%s (https): %s (%s, %s) account: %s, next: %s"
+                lines.append("%s (https): %s (%s, %s) root_id: %s, account: %s, next: %s"
                              % (row["target"], row["display_target"], row["state"], availability,
-                                row["account"] or "-", row["next_action"] or "-"))
+                                row["root_id"] or "-", row["account"] or "-", row["next_action"] or "-"))
             elif not row.get("local"):
                 lines.append(
                     "%s (%s): %s; account: %s; next: %s"
@@ -4585,6 +4596,8 @@ def main(argv=None, stdin=None, *, stdout=None, stderr=None, target_actions=None
         error = _removed_remote_error("remote." + rest[1])
         _report_bootstrap_error(error, json_output, stderr)
         return error.exit_code
+    if rest in (["--help"], ["-h"], ["help"]):
+        return _print_command_tree(stdout, json_output)
     parser = _build_parser(stdout, stderr, local_output=local_output)
     if not rest:
         _write_stream(stdout, COMMAND_TREE.rstrip())

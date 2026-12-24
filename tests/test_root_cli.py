@@ -585,6 +585,20 @@ def test_host_service_install_uses_the_service_manager(tmp_path, monkeypatch):
     assert calls and calls[0][0] == host_service._schtasks()
 
 
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_help_shows_how_to_find_a_compute_root_before_setup(tmp_path, flag):
+    root = tmp_path / "unconfigured"
+    for args in ([flag], ["--json", flag], ["help"]):
+        result = invoke(root, args)
+        assert result.code == 0 and not result.err
+        text = json.loads(result.out)["tree"] if "--json" in args else result.out
+        assert "root targets" in text and "analysis review --capsule" in text
+        assert "remote login NAME --username" in text
+        assert not root.exists()
+    help_text = invoke(root, ["remote", "logout", "--help"])
+    assert "running" in help_text.out and "HTTPS" in help_text.out
+
+
 def test_help_and_usage_errors(tmp_path):
     root = tmp_path / "root"
     help_result = invoke(root, ["help"])

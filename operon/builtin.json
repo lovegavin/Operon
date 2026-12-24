@@ -2707,7 +2707,7 @@
     {
       "name": "remote.check",
       "kind": "query",
-      "description": "Contact a saved HTTPS or SSH target to verify its identity, your current sign-in and your compute grant. No plan or inputs sent. Check analysis_submission, quota and cost. Unknown cost is not zero. Never switch to a local run without permission.",
+      "description": "Verify the selected root, sign-in and compute grant without sending a plan or inputs. Here analysis_submission describes account capacity only. Use analysis.review for the chosen HTTPS root and capsule before requesting approval. Treat unknown cost as unavailable. Never switch to a local run without permission.",
       "args": [
         {
           "name": "name",
@@ -2822,7 +2822,7 @@
     {
       "name": "remote.logout",
       "kind": "invoke",
-      "description": "Sign out of one saved peer account. Use the exact root_id, account and expires_at from remote.show. Other accounts and queued work are unchanged. If confirmation fails, retry. Only use local_only on explicit request to forget a sign-in without revoking it on the peer.",
+      "description": "Sign out of one saved peer account. Use the exact root_id, account and expires_at from remote.show. Revoking an HTTPS session can stop running jobs before the next step. Completed results are retained. Sign in again with compute access to collect them. Other accounts are unchanged. If confirmation fails, retry. Only use local_only on explicit request to forget a sign-in without revoking it on the peer.",
       "args": [
         {
           "name": "name",
@@ -3609,7 +3609,7 @@
     {
       "name": "root.targets",
       "kind": "query",
-      "description": "Discover this workspace and saved compute locations without querying remote inventory. Local analysis_history indicates stored work for analysis.list without checking results. The capsules array covers read-only historical capsules only. Check compute access with remote.check before use. A saved sign-in does not prove connectivity or allow delegation.",
+      "description": "Discover this workspace and saved compute locations without querying remote inventory. Local analysis_history indicates stored work for analysis.list without checking results. The capsules array covers read-only historical capsules only. Use remote.check to verify a saved sign-in. Only offer a selected HTTPS root for a capsule if analysis.review returns analysis_submission=true and a confirmation for that account.",
       "args": [],
       "roles": [
         "owner",

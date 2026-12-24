@@ -106,8 +106,24 @@ CONNECT = r"""
     boundary();
   };
   const disconnect = async () => {
-    doc.defaultView.confirm = msg => msg.includes('worker') && msg.includes('lab');
+    let question;
+    doc.defaultView.confirm = msg => { question = msg; return false; };
+    const language = value => {
+      el('lang').value = value;
+      el('lang').dispatchEvent(new Event('change', {bubbles:true}));
+    };
+    language('zh');
     signOut().click();
+    check(['worker', 'lab', '下一步前停止', '已完成的结果'].every(s => question?.includes(s)),
+          'show effect of revoking a running HTTPS session before confirmation');
+    language('en');
+    check(signOut() && probe(), 'declining keeps the current account');
+    doc.defaultView.confirm = msg => {
+      question = msg;
+      return msg.includes('worker') && msg.includes('lab');
+    };
+    signOut().click();
+    check(question.includes('before the next step') && question.includes('Completed results'), 'sign-out warning');
     await wait('sign out', () => !probe() && !signOut() && signIn() && el('remote-status').innerText.includes('Signed out'));
     boundary();
   };
@@ -192,6 +208,7 @@ def test_studio_https_verifies_identity_and_rechecks_grants_without_submission(
     record_property("https_compute", json.dumps({
         "source": root_fingerprint(tmp_path), "destination": peer.root_id, "local_capsule": verified["capsule"],
         "grants": done["grants"], "run_targets": done["targets"], "requests": peer.calls, "revoked": revoked(),
+        "signout_warnings": ["zh", "en"], "declined_before_signout": True,
         "destination_analysis": (peer.root / "data/analysis").exists(),
         "destination_incoming": (peer.root / "data/incoming").exists(),
     }))
