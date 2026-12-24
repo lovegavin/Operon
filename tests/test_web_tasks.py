@@ -194,7 +194,7 @@ def test_task_submission_agent_capsule_build_is_checked_by_graph_ownership(tmp_p
 class _FakeRemoteAdapter:
     admin = True
     calls = []
-    plans = [{"plan_id": "asp1_fake", "entries": []}]
+    plans = [{"plan_id": "d" * 64, "entries": []}]
 
     def __init__(self, root, data_root=None):
         self.root = root
@@ -225,7 +225,7 @@ def _fake_remote(monkeypatch, admin=True, plans=None):
     _FakeRemoteAdapter.admin = admin
     _FakeRemoteAdapter.calls = []
     _FakeRemoteAdapter.plans = (
-        [{"plan_id": "asp1_fake", "entries": []}] if plans is None else plans
+        [{"plan_id": "d" * 64, "entries": []}] if plans is None else plans
     )
     monkeypatch.setattr(root_remote, "RemoteAdapter", _FakeRemoteAdapter)
     return _FakeRemoteAdapter
@@ -324,18 +324,18 @@ def test_agent_on_remote_admin_can_view_edit_and_delete_remote_asset_plan(
     viewer = _headers(client, "viewer", "viewer-pass-1")
     listed = client.get("/api/asset-plans?target=peer", headers=viewer)
     assert listed.status_code == 200, listed.text
-    assert listed.json()["plans"][0]["plan_id"] == "asp1_fake"
+    assert listed.json()["plans"][0]["plan_id"] == "d" * 64
     saved = client.post(
         "/api/asset-plans/save",
         headers=viewer,
-        json={"target": "peer", "plan": {"plan_id": "asp1_fake"}},
+        json={"target": "peer", "plan": {"plan_id": "d" * 64}},
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["plan"]["plan_id"] == "asp1_fake"
+    assert saved.json()["plan"]["plan_id"] == "d" * 64
     removed = client.post(
         "/api/asset-plans/delete",
         headers=viewer,
-        json={"target": "peer", "plan_id": "asp1_fake"},
+        json={"target": "peer", "plan_id": "d" * 64},
     )
     assert removed.status_code == 200, removed.text
     assert removed.json()["removed"] == 1
@@ -351,11 +351,11 @@ def test_agent_on_remote_admin_can_view_edit_and_delete_remote_asset_plan(
 
 def test_agent_can_access_only_own_remote_asset_plans_without_remote_admin(tmp_path, monkeypatch):
     own = {
-        "schema": "asset-plan/1", "plan_id": "asp1_fake",
+        "schema": "asset-plan/1", "plan_id": "d" * 64,
         "created_by": {"username": "peer-account"}, "entries": [], "unresolved": [],
     }
     foreign = {
-        "schema": "asset-plan/1", "plan_id": "asp1_other",
+        "schema": "asset-plan/1", "plan_id": "e" * 64,
         "created_by": {"username": "another-account"}, "entries": [], "unresolved": [],
     }
     _fake_remote(monkeypatch, admin=False, plans=[own, foreign])
@@ -364,7 +364,7 @@ def test_agent_can_access_only_own_remote_asset_plans_without_remote_admin(tmp_p
     listed = client.get("/api/asset-plans?target=peer", headers=viewer)
     assert listed.status_code == 200, listed.text
     rows = listed.json()["plans"]
-    assert [row["plan_id"] for row in rows] == ["asp1_fake"]
+    assert [row["plan_id"] for row in rows] == ["d" * 64]
     assert rows[0]["owner"] == "peer-account"
     assert rows[0]["can_manage"] is True
     assert rows[0]["complete"] is True and rows[0]["unresolved_count"] == 0
@@ -374,7 +374,21 @@ def test_agent_can_access_only_own_remote_asset_plans_without_remote_admin(tmp_p
         json={"target": "peer", "plan": own},
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["plan"]["plan_id"] == "asp1_fake"
+    assert saved.json()["plan"]["plan_id"] == "d" * 64
+
+
+def test_remote_history_is_read_only_before_forwarding_mutations(tmp_path, monkeypatch):
+    plan = {"plan_id": "asp1_" + "0" * 32, "entries": []}
+    fake = _fake_remote(monkeypatch, admin=True, plans=[plan])
+    client, _ = _client_and_accounts(tmp_path)
+    viewer = _headers(client, "viewer", "viewer-pass-1")
+    listed = client.get("/api/asset-plans?target=peer", headers=viewer)
+    row, = listed.raise_for_status().json()["plans"]
+    assert row["plan_id"] == plan["plan_id"] and not row["can_manage"]
+    for method, args in (("save", {"plan": plan}), ("delete", {"plan_id": plan["plan_id"]})):
+        response = client.post("/api/asset-plans/" + method, headers=viewer, json={"target": "peer", **args})
+        assert response.status_code == 409 and response.json()["error"]["code"] == "asset_plan_read_only"
+    assert all(call[1] in ("root.inventory", "asset.plan.list") for call in fake.calls)
 
 
 def test_agent_cannot_invoke_removed_remote_management_but_local_capsule_build_works(

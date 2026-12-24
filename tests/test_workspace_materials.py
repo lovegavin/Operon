@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from operon import analysis, mcp_server
 from operon.accounts import DEPLOY_ASSETS, Accounts, AccountsError
-from operon.assets import AssetError, local_files, resolver
+from operon.assets import AssetError, local_files
 from src.web.v0 import create_app
 
 
@@ -60,7 +60,7 @@ def test_recreated_account_has_its_own_staging_and_file_selection(site):
     with pytest.raises(AssetError):
         local_files.link(data, "alice", requirements, original)
     with pytest.raises(AssetError):
-        resolver.finalize_plan(original, data_root=data, actor="alice")
+        local_files.link_plan(data, "alice", requirements, mapping, created_at=old["created_at"])
     new_source = path.parent.parent / source.name
     new_source.write_bytes(source.read_bytes())
     with pytest.raises(analysis.AnalysisError):

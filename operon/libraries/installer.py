@@ -738,10 +738,10 @@ def show_operator(
 
 def _read_asset_plan(path: Path) -> dict:
     from ..assets.errors import AssetError
-    from ..assets.plan import load_any_plan
+    from ..assets.plan import load_plan
 
     try:
-        return load_any_plan(path)
+        return load_plan(path)
     except AssetError as error:
         raise LibraryError(error.code, str(error), "plan") from error
     except (OSError, ValueError) as error:

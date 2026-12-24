@@ -7,7 +7,7 @@ import json
 from fastapi.testclient import TestClient
 
 from operon.accounts import Accounts
-from operon.assets import resolver
+from test_asset_resolver_plan_v0 import _historical, _place_history
 from src.web.v0 import create_app
 
 
@@ -44,8 +44,8 @@ def _personal_plan(root, actor):
             }
         ],
     }
-    plan = resolver.resolve(data, requirements, actor, capsule_id="a" * 64)
-    resolver.save_plan(data, plan)
+    plan = _historical(data, requirements, actor, capsule_id="a" * 64)
+    _place_history(data, plan)
     return plan
 
 

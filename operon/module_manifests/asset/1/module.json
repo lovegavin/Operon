@@ -69,7 +69,7 @@
     },
     {
       "name": "resolve",
-      "summary": "Resolve capsule requirements or selected library operators into an asset plan.",
+      "summary": "Extract an asset plan from a frozen capsule or selected installed library operators.",
       "kind": "asset-resolve",
       "args": [
         {
@@ -108,7 +108,7 @@
           "help": "Persist the resolved plan."
         }
       ],
-      "file_flag": "--requirements",
+      "file_flag": null,
       "file_required": false
     },
     {

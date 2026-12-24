@@ -1506,7 +1506,7 @@
       "name": "asset.resolve",
       "owner": "asset",
       "kind": "invoke",
-      "description": "Resolve capsule requirements or selected library operators into an asset plan.",
+      "description": "Extract an asset plan from a frozen capsule or selected installed library operators.",
       "args": [
         {
           "name": "capsule",
@@ -1544,7 +1544,7 @@
           "description": "Persist the resolved plan."
         }
       ],
-      "file_flag": "--requirements",
+      "file_flag": null,
       "file_required": false,
       "roles": [
         "owner",

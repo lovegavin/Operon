@@ -1,13 +1,4 @@
-"""``asset-requirements/1``: what a capsule needs, without any concrete path.
-
-A requirements document is authored next to a graph and copied verbatim into a
-capsule header; it is resolved into an ``asset-plan/1`` later by ``asset
-resolve``.  The vocabulary is deliberately small and path-free: ``mount`` is a
-basename exposed to the operator, and ``selector.path_hint`` is a hint the
-resolver resolves under the actor's workspace.
-
-Normative design: docs/design/OPERON-MODEL-1.0.0.md sections 5.1 and 5.2.
-"""
+"""Validate file requirements for docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 

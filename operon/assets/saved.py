@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import stat
 import tempfile
 from pathlib import Path
 
-from . import plan, resolver
-from .canonical import canonical_bytes
+from . import plan
 from .errors import AssetError
 from .manifest import check_artifact_fields
 
@@ -83,31 +81,6 @@ def _write(path, document, *, create):
             os.unlink(temporary)
 
 
-def persist_resolved(data, document):
-    from .inspection import saved_match
-
-    checked = resolver.validate_resolved(document)
-    path = Path(data) / plan.PLAN_DIR / (checked["plan_id"] + ".json")
-    with plan._exclusive(data):
-        match = saved_match(data, checked["plan_id"])
-        if match:
-            path, current = match
-            if any(current.get(key) != checked.get(key)
-                   for key in ("created_by", "capsule_id", "plan_id", "content_sha256", "entries", "unresolved")):
-                raise AssetError("asset_plan_exists", "A different selection already uses this plan id")
-            return path
-        _write(path, checked, create=True)
-    return path
-
-
-def bind_resolved(document, creator):
-    # Different accounts can have exactly the same unresolved requirements.
-    identity = {"created_by": creator, "digest": document["content_sha256"],
-                "capsule_id": document.get("capsule_id")}
-    identifier = "asp1_" + hashlib.sha256(canonical_bytes(identity)).hexdigest()[:32]
-    return resolver.validate_resolved({**document, "created_by": creator, "plan_id": identifier})
-
-
 def save_plan(data, document, access, *, upload=False, allow_new=False):
     from .inspection import saved_match
 
@@ -122,6 +95,7 @@ def save_plan(data, document, access, *, upload=False, allow_new=False):
         raise AssetError("asset_plan_not_found", "No saved asset plan with that id")
     if not access.allows(existing):
         raise AssetError("permission_denied", "You may only edit your own asset plans")
+    plan.require_current_plan(existing)
     if upload:
         validate_upload(document)
     elif document.get("content_sha256") != existing.get("content_sha256"):
@@ -153,15 +127,13 @@ def delete_plan(data, identifier, access):
         path, document = record
         if not access.allows(document):
             raise AssetError("permission_denied", "You may only delete your own asset plans")
+        plan.require_current_plan(document)
         _remove(data, path, identifier)
     return 1
 
 
 def validate_upload(document):
-    if resolver.is_resolver_plan(document):
-        resolver.validate_resolved(document)
-    else:
-        plan.validate_plan(document)
+    plan.validate_plan(document)
 
 
 def import_plan(data, document, access):
@@ -169,17 +141,13 @@ def import_plan(data, document, access):
     from .inspection import saved_match
 
     data = Path(data)
-    resolved = resolver.is_resolver_plan(document)
     validate_upload(document)
     candidate = dict(document)
     for key in ("created_at", "plan_id", "origin", "content_sha256"):
         candidate.pop(key, None)
     candidate["created_by"] = access.creator()
     checked = plan.finalize_plan(candidate, data_root=data, actor=access.username)
-    if resolved:
-        checked = bind_resolved(checked, candidate["created_by"])
-    directory = plan.PLAN_DIR if resolved else plan.ASSET_PLAN_DIR
-    target = data / directory / (checked["plan_id"] + ".json")
+    target = data / plan.ASSET_PLAN_DIR / (checked["plan_id"] + ".json")
     with plan._exclusive(data):
         if saved_match(data, checked["plan_id"]):
             raise AssetError("asset_plan_exists", "This plan is already saved")

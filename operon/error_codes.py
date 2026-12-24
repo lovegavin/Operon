@@ -54,6 +54,7 @@ ERROR_CODES: dict[str, tuple[int, str]] = {
     "asset_path_denied": (403, "the asset reference resolves outside allowed roots"),
     "asset_unavailable_on_target": (409, "a local asset reference does not exist on the executing root"),
     "asset_plan_invalid": (422, "the asset plan fails validation"),
+    "asset_plan_read_only": (409, "the historical resolution is read-only"),
     "asset_schema_invalid": (422, "the asset declaration fails validation"),
     "asset_plan_id_mismatch": (422, "the plan identity or content digest is invalid"),
     "asset_plan_not_found": (404, "no saved asset plan with this id"),

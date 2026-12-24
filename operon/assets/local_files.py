@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections import Counter
+import hashlib
+import os
 from pathlib import Path
+import stat
 
 from ..graphs.bindings import _filename, _identity, validate_declaration, validate_files
 from . import blob_store, requirements as requirement_lib, resolver
@@ -57,31 +60,62 @@ def link_plan(data: Path, actor: str, requirements: dict, sources: dict, *, caps
     return _link_requirements(data, actor, checked, paths, capsule_id=capsule_id, created_at=created_at)
 
 
+def _local_entry(data, workspace, item, hint):
+    """Read the selected file on a single handle, before publishing any links."""
+    from .. import analysis_files
+    from ..analysis import AnalysisError
+    from .media import guess_media_type
+
+    source = _source(workspace, hint)
+    try:
+        data = Path(data).resolve()
+        parts = source.parent.relative_to(data).parts
+        with analysis_files._pinned_directory(data, parts) as (_, parent, _):
+            info = analysis_files._lstat(source, parent)
+            if not analysis_files._plain(info) or not stat.S_ISREG(info.st_mode):
+                raise AssetError("asset_kind_mismatch", "Expected a regular workspace file")
+            media = guess_media_type(source.name) or "application/octet-stream"
+            selector = item["selector"]
+            blob_store.check_selector(selector, info.st_size, media)
+            with os.fdopen(analysis_files._open(source, parent, folder=False), "rb") as handle:
+                opened = os.fstat(handle.fileno())
+                if not os.path.samestat(info, opened) or not stat.S_ISREG(opened.st_mode):
+                    raise AssetError("asset_mismatch", "Workspace file changed")
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+                after = os.fstat(handle.fileno())
+                current = analysis_files._lstat(source, parent)
+                if (digest != selector["sha256"] or not os.path.samestat(opened, current)
+                        or after.st_size != info.st_size or after.st_mtime_ns != info.st_mtime_ns):
+                    raise AssetError("asset_mismatch", "Workspace file differs from " + item["id"])
+    except (AnalysisError, ValueError) as exc:
+        raise AssetError("asset_path_denied", "Expected a workspace file") from exc
+    return {"requirement_id": item["id"], "path": str(source), "size": info.st_size,
+            "media_type": media, "sha256": digest, "placement": f"{resolver.ASSET_DIR}/{resolver.BLOBS_DIR}/{digest}",
+            "sources": [{"kind": "local", "mode": "hardlink", "path": str(source)}]}
+
+
+def _validate_origin(capsule_id, created_at):
+    from ..analysis import _CAPSULE
+
+    if capsule_id is not None and (not isinstance(capsule_id, str) or not _CAPSULE.fullmatch(capsule_id)):
+        raise AssetError("asset_plan_invalid", "Expected a frozen capsule id")
+    if created_at is not None and (not isinstance(created_at, str) or not created_at.strip()):
+        raise AssetError("asset_plan_invalid", "Expected an account creation time")
+
+
 def _link_requirements(data, actor, checked, paths, *, capsule_id=None, created_at=None):
-    """Check each declared path, including distinct filenames with identical bytes."""
+    """Bind selected bytes in memory for docs/protocol/asset-library.md."""
+    _validate_origin(capsule_id, created_at)
     try:
         workspace = resolver._workspace_root(data, actor, created_at=created_at)
-        entries = [{"requirement_id": item["id"], "mount": item["mount"], "kind": item["kind"],
-                    "path": str(_source(workspace, paths[item["id"]]))}
-                   for item in checked["requirements"]]
-        raw = {"schema": resolver.SCHEMA_ID, "created_by": {"username": actor},
-               "requirements_sha256": requirement_lib.sha256(checked), "entries": entries, "unresolved": []}
+        entries = [_local_entry(data, workspace, item, paths[item["id"]]) for item in checked["requirements"]]
+        owner = {"username": actor}
         if created_at is not None:
-            raw["created_by"]["account_created_at"] = created_at
+            owner["account_created_at"] = created_at
+        binding = {"created_by": owner, "requirements": checked["requirements"], "entries": entries}
         if capsule_id is not None:
-            raw["capsule_id"] = capsule_id
-        plan = resolver.finalize_plan(raw, data_root=data, actor=actor)
-        for item, entry in zip(checked["requirements"], plan["entries"], strict=True):
-            selector = item["selector"]
-            if entry["sha256"] != selector["sha256"]:
-                raise AssetError("asset_mismatch", "local file digest does not match " + item["id"])
-            entry["media_type"] = entry["media_type"] or "application/octet-stream"
-            blob_store.check_selector(selector, entry["size"], entry["media_type"])
-            entry["sources"] = [{"kind": "local", "mode": "hardlink", "path": entry["path"]}]
-            entry["placement"] = f"{resolver.ASSET_DIR}/{resolver.BLOBS_DIR}/{entry['sha256']}"
-        plan["content_sha256"] = resolver.content_sha256(plan["requirements_sha256"], plan["entries"], [])
-        plan["plan_id"] = resolver.plan_id(plan["requirements_sha256"], plan["entries"], [])
-        return resolver.validate_resolved(plan)
+            binding["capsule_id"] = capsule_id
+        return binding
     except blob_store.BlobStoreError as exc:
         raise AssetError(exc.code, exc.message) from exc
     except (OSError, RuntimeError) as exc:
@@ -95,16 +129,18 @@ def link(data: Path, actor: str, requirements: dict, plan: dict) -> list[dict]:
 def _apply_links(data: Path, actor: str, requirements: dict, plan: dict, *, downloaded=()) -> tuple[list[dict], set[str]]:
     """Recheck the complete plan against current sources before linking any file."""
     try:
-        checked = resolver.validate_resolved(plan)
-        created_at = checked["created_by"].get("account_created_at")
+        if (not isinstance(plan, dict) or not isinstance(plan.get("created_by"), dict)
+                or plan["created_by"].get("username") != actor or not isinstance(plan.get("entries"), list)):
+            raise AssetError("asset_plan_invalid", "Invalid workspace selection")
+        created_at = plan["created_by"].get("account_created_at")
+        _validate_origin(plan.get("capsule_id"), created_at)
         workspace = resolver._workspace_root(data, actor, created_at=created_at)
         paths = {item["requirement_id"]: Path(item["path"]).relative_to(workspace).as_posix()
-                 for item in checked["entries"]}
+                 for item in plan["entries"]}
         expected = _link_requirements(data, actor, _checked(requirements), paths,
-                                      capsule_id=checked.get("capsule_id"), created_at=created_at)
-        expected["created_at"] = checked["created_at"]
-        if canonical_bytes(expected) != canonical_bytes(checked):
-            raise AssetError("asset_plan_invalid", "local file plan differs from its requirements")
+                                      capsule_id=plan.get("capsule_id"), created_at=created_at)
+        if canonical_bytes(expected) != canonical_bytes(plan):
+            raise AssetError("asset_plan_invalid", "Local file selection differs from its requirements")
         entries = [*expected["entries"], *downloaded]
         added = blob_store.link_assets(data, entries)
         records = [{field: entry[field] for field in ("requirement_id", "sha256", "size", "media_type")}
@@ -112,7 +148,7 @@ def _apply_links(data: Path, actor: str, requirements: dict, plan: dict, *, down
         return records, added
     except blob_store.BlobStoreError as exc:
         raise AssetError(exc.code, exc.message) from exc
-    except (KeyError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError) as exc:
         raise AssetError("asset_path_denied", "expected a local workspace source") from exc
     except (OSError, RuntimeError) as exc:
         raise AssetError("asset_link_unavailable", "cannot link local file") from exc

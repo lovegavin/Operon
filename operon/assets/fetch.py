@@ -893,6 +893,9 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
                  only: Iterable[str] | None = None, max_entries: int | None = None,
                  installed_data: Path | None = None,
                  on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    from .plan import require_current_plan
+
+    require_current_plan(plan)
     check_artifact_fields(plan)
     source = plan.get("source") or {}
     if not dry_run and "files" in source and source.get("library_version"):

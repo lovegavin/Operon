@@ -148,7 +148,7 @@ def test_remote_asset_plan_save_preserves_server_owned_metadata(tmp_path):
 
 
 def test_remote_asset_plan_upload_assigns_native_owner_and_reports_completeness(tmp_path):
-    from operon.assets import resolver
+    from test_asset_resolver_plan_v0 import _historical, _resource_plan
 
     app = _root_app(tmp_path)
     app.accounts.create("boss", "owner", password="boss-pass-1")
@@ -159,23 +159,15 @@ def test_remote_asset_plan_upload_assigns_native_owner_and_reports_completeness(
     workspace = data / "workspaces" / "viewer"
     workspace.mkdir(parents=True)
     (workspace / "input.csv").write_text("x,y\n1,2\n", encoding="utf-8")
-    plan = resolver.resolve(
-        data,
-        {"schema": "asset-requirements/1", "requirements": [
-            {"id": "rows", "kind": "file", "mount": "input", "required": True,
-             "selector": {"path_hint": "input.csv"}}
-        ]},
-        "viewer",
-    )
-    forged = dict(plan)
-    forged["created_by"] = {"username": "ada", "root_id": "forged-root"}
+    plan = _resource_plan(workspace / "input.csv")
+    forged = asset_plan.finalize_plan({**plan, "created_by": {"username": "ada", "root_id": "forged-root"}})
     viewer_token = _remote_token(app, "viewer")
     saved = app._remote_asset_plan_save({"remote_session": viewer_token, "plan": forged})["plan"]
     assert saved["created_by"] == {
         "username": "viewer", "root_id": app.remote_adapter.local_root_id(),
         "account_created_at": app.accounts.list(only="viewer")[0]["created_at"],
     }
-    assert (data / "plans" / (saved["plan_id"] + ".json")).is_file()
+    assert (data / "asset-plans" / (saved["plan_id"] + ".json")).is_file()
     viewer_rows = app._remote_asset_plan_list({"remote_session": viewer_token})["plans"]
     assert len(viewer_rows) == 1
     row = viewer_rows[0]
@@ -186,7 +178,7 @@ def test_remote_asset_plan_upload_assigns_native_owner_and_reports_completeness(
     other_token = _remote_token(app, "other")
     assert app._remote_asset_plan_list({"remote_session": other_token})["plans"] == []
 
-    missing = resolver.resolve(
+    missing = _historical(
         data,
         {"schema": "asset-requirements/1", "requirements": [
             {"id": "absent", "kind": "file", "mount": "input", "required": True,
@@ -194,17 +186,12 @@ def test_remote_asset_plan_upload_assigns_native_owner_and_reports_completeness(
         ]},
         "viewer",
     )
-    uploaded = app._remote_asset_plan_save({"remote_session": viewer_token, "plan": missing})["plan"]
-    rows = app._remote_asset_plan_list({"remote_session": viewer_token})["plans"]
-    incomplete = next(row for row in rows if row["plan_id"] == uploaded["plan_id"])
-    assert incomplete["complete"] is False
-    assert incomplete["unresolved_count"] == 1
-    assert incomplete["created_by"]["username"] == "viewer"
-
+    with pytest.raises(CLIError) as rejected:
+        app._remote_asset_plan_save({"remote_session": viewer_token, "plan": missing})
+    assert rejected.value.code == "asset_plan_read_only"
     admin_token = _remote_token(app, "ada")
-    assert {row["plan_id"] for row in app._remote_asset_plan_list({"remote_session": admin_token})["plans"]} >= {
-        saved["plan_id"], uploaded["plan_id"]
-    }
+    assert [row["plan_id"] for row in app._remote_asset_plan_list({"remote_session": admin_token})["plans"]] == [
+        saved["plan_id"]]
 
 
 def _client_and_accounts(root):
@@ -509,7 +496,7 @@ def test_existing_id_upload_keeps_author_and_account_recreation_does_not_inherit
 
 def test_unresolved_plans_are_independent_for_each_account_and_safe_to_list(tmp_path):
     from operon import root_modules
-    from operon.assets import resolver
+    from test_asset_resolver_plan_v0 import _historical, _place_history
     from operon.assets.index import AssetIndex
 
     client, accounts = _client_and_accounts(tmp_path)
@@ -518,14 +505,17 @@ def test_unresolved_plans_are_independent_for_each_account_and_safe_to_list(tmp_
     requirements = {"schema": "asset-requirements/1", "requirements": [
         {"id": "absent", "kind": "file", "mount": "input", "required": True, "selector": {"sha256": "0" * 64}},
     ]}
-    source = resolver.resolve(data, requirements, "viewer")
-    first, second = [_upload(client, _headers(client, name, name + "-pass-1"), source).json()["plan"]
-                     for name in ("viewer", "other")]
-    assert first["plan_id"] != second["plan_id"]
-    assert source["content_sha256"] == first["content_sha256"] == second["content_sha256"]
-    with pytest.raises(asset_plan.AssetError) as conflict:
-        resolver.save_plan(data, {**first, "created_by": second["created_by"]})
-    assert conflict.value.code == "asset_plan_exists"
+    source = _historical(data, requirements, "viewer")
+    first = source
+    second = {**first, "plan_id": "asp1_" + "1" * 32, "created_by": {"username": "other"}}
+    paths = [_place_history(data, doc) for doc in (first, second)]
+    before = [path.read_bytes() for path in paths]
+    for name, original in (("viewer", first), ("other", second)):
+        headers = _headers(client, name, name + "-pass-1")
+        row, = client.get("/api/asset-plans", headers=headers).raise_for_status().json()["plans"]
+        assert row["plan_id"] == original["plan_id"] and row["can_manage"] is False
+        assert row["complete"] is False and row["unresolved_count"] == 1
+        assert _upload(client, headers, original).json()["error"]["code"] == "asset_plan_read_only"
     index = AssetIndex(data / "assets")
     index.register({"kind": "resource", "id": "x", "version": "1", "size": 3},
                    data / "private", "a" * 64, {"link_target": "private"})
@@ -537,10 +527,6 @@ def test_unresolved_plans_are_independent_for_each_account_and_safe_to_list(tmp_
         assert "private" not in json.dumps(response) and "assets_root" not in response
     admin = {**ctx, "account": "owner", "role": "owner"}
     query = {"module": "asset", "kind": "resolve", "requirements": requirements, "save": True}
-    saved = root_modules.handle(query, admin)
-    assert saved["code"] == "asset_unresolved", saved
-    record, = [row for row in asset_plan.list_plans(data) if row["created_by"]["username"] == "owner"]
-    assert record["created_by"]["account_created_at"] == accounts.list(only="owner")[0]["created_at"]
-    assert record["created_by"]["root_id"] == first["created_by"]["root_id"]
-    assert root_modules.handle(query, admin)["code"] == "asset_unresolved"
-    assert len(asset_plan.list_plans(data)) == 3
+    assert root_modules.handle(query, admin)["code"] == "invalid_plan"
+    assert len(asset_plan.list_plans(data)) == 2
+    assert before == [path.read_bytes() for path in paths]

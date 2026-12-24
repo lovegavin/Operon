@@ -230,6 +230,15 @@ def _entry_bytes(entries):
     return sum(sizes)
 
 
+def require_current_plan(document):
+    """Keep historical requirement resolutions out of asset operations (docs/protocol/asset-plan.md)."""
+    from .resolver import is_resolver_plan
+
+    if is_resolver_plan(document):
+        raise _fail("Historical resolution is read-only. Extract a new plan from a frozen capsule "
+                    "or an installed library.", "asset_plan_read_only")
+
+
 def finalize_plan(document: Mapping[str, Any], created_at: str | None = None, *,
                   require_complete: bool = True,
                   data_root: str | os.PathLike[str] | None = None,
@@ -241,19 +250,7 @@ def finalize_plan(document: Mapping[str, Any], created_at: str | None = None, *,
     of the digest input.
     """
 
-    identifier = document.get("plan_id")
-    if (document.get("schema") == SCHEMA_ID
-            and ((isinstance(identifier, str) and identifier.startswith("asp1_"))
-                 or "requirements_sha256" in document)):
-        # Capsule plans use the resolved-plan dialect produced by resolver.py.
-        # Their digest covers requirements_sha256 rather than bytes_total.
-        from . import resolver
-        return resolver.finalize_plan(
-            document,
-            created_at=created_at,
-            data_root=data_root,
-            actor=actor,
-        )
+    require_current_plan(document)
     body = {key: value for key, value in document.items()
             if key not in ("plan_id", "created_at", "origin", "content_sha256")}
     if "bytes_total" not in body:
@@ -269,12 +266,14 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
                        actor: str | None = None) -> dict[str, Any]:
     """Finalize an edit without changing a saved plan's stable identity.
 
-    Both resolver and other plans keep the original ``plan_id`` across edits.
+    Saved selections keep the original ``plan_id`` across edits.
     The new content digest is recorded in ``content_sha256`` so the plan stays
     content-verifiable even though its identifier is stable. The caller must
     already have restored server-owned metadata on ``document``.
     """
 
+    require_current_plan(existing)
+    require_current_plan(document)
     check_artifact_fields(document)
     check_artifact_fields(existing)
     if (any(isinstance(p.get("source"), Mapping) and "files" in p["source"] for p in (document, existing))
@@ -283,11 +282,6 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
         raise _fail("An edit cannot change the declared file requirements")
     if document.get("operators") != existing.get("operators"):
         raise _fail("An edit cannot reassign operator asset references")
-    from . import resolver
-    if resolver.is_resolver_plan(existing):
-        return resolver.finalize_plan_edit(
-            document, existing, data_root=data_root, actor=actor
-        )
     saved_id = existing.get("plan_id")
     _hex(saved_id, "plan_id")
     if document.get("plan_id") != saved_id:
@@ -958,6 +952,7 @@ def verify_operator_plans(library_root):
 # Validation
 # ---------------------------------------------------------------------------
 def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> dict[str, Any]:
+    require_current_plan(plan)
     if not isinstance(plan, Mapping) or plan.get("schema") != SCHEMA_ID:
         raise _fail(f"plan schema must be {SCHEMA_ID}")
     _hex(plan.get("plan_id"), "plan_id")
@@ -1068,8 +1063,6 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
         if content_digest != expected:
             raise _fail("content_sha256 does not match its content", "asset_plan_id_mismatch")
     elif plan["plan_id"] != expected:
-        # Purely content-addressed plans (including resolver plans validated by
-        # their own dialect) retain the original strict identity check.
         raise _fail("plan_id does not match its content", "asset_plan_id_mismatch")
     return dict(plan)
 

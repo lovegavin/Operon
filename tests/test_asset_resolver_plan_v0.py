@@ -1,4 +1,4 @@
-"""Edit/save lifecycle for resolved capsule asset plans (asp1_ dialect)."""
+"""Protect historical resolutions without executing them. See docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from operon.accounts import Accounts
-from operon.assets import resolver
+from operon.assets import blob_store, plan as selections, requirements as req, resolver
 from operon.assets.errors import AssetError
 from operon.assets.plan import load_any_plan
-from operon.libraries import deploy_assets
+from operon.libraries import LibraryError, deploy_assets
 from operon.root_cli import CLIError, RootApp
 from src.web.v0 import create_app
 
@@ -39,6 +39,38 @@ def _headers(client, username, password):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
+def _historical(data, requirements, actor, capsule_id=None):
+    """Synthesize an existing record without using a product writer."""
+    matches = resolver.resolve(data, requirements, actor)
+    digest = req.sha256(requirements)
+    content = resolver.content_sha256(digest, matches["entries"], matches["unresolved"])
+    document = {**matches, "schema": resolver.SCHEMA_ID, "plan_id": "asp1_" + content[:32],
+                "requirements_sha256": digest, "content_sha256": content, "target": "local",
+                "created_by": {"username": actor, "root_id": None}, "created_at": "2026-01-01T00:00:00Z"}
+    if capsule_id:
+        document["capsule_id"] = capsule_id
+    return document
+
+
+def _place_history(data, document):
+    path = data / "plans" / (document["plan_id"] + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(document, stream)
+    return path
+
+
+def _resource_plan(*paths):
+    return selections.finalize_plan({
+        "schema": selections.SCHEMA_ID,
+        "source": {"type": "library", "name": "tables"},
+        "entries": [{"id": path.stem, "version": "1", "kind": "resource", "platform": "any",
+                     "unpack": "none", "sources": [{"kind": "local", "path": str(path), "mode": "copy"}],
+                     "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "size": path.stat().st_size}
+                    for path in paths],
+    })
+
+
 def _resolved_plan(root):
     data = root / "data"
     workspace = data / "workspaces" / "alice"
@@ -57,9 +89,9 @@ def _resolved_plan(root):
             }
         ],
     }
-    plan = resolver.resolve(data, requirements, "alice", capsule_id="a" * 64)
+    plan = _historical(data, requirements, "alice", capsule_id="a" * 64)
     assert len(plan["entries"]) == 1
-    resolver.save_plan(data, plan)
+    _place_history(data, plan)
     return plan, workspace / "second.csv"
 
 
@@ -82,10 +114,15 @@ def test_resolved_plan_rejects_runtime_selection_before_edit_save_or_install(tmp
         assert not (data / "assets").exists()
 
 
+def test_resolving_files_cannot_recreate_a_historical_plan(tmp_path):
+    assert not hasattr(resolver, "finalize_plan") and not hasattr(resolver, "plan_id")
+    assert resolver.resolve(tmp_path, req.empty(), "alice") == {"entries": [], "unresolved": []}
+    assert not list(tmp_path.iterdir())
+
+
 def _edit(plan, second):
     edited = copy.deepcopy(plan)
-    # The saved-plan editor posts ``sources``; the resolver finalizer must
-    # accept this local override and recompute digest-bound entry fields.
+    # Try to change both the local source and server-owned provenance.
     edited["entries"][0]["sources"] = [{"kind": "local", "path": str(second)}]
     edited["created_by"] = {"username": "bob", "root_id": "attacker-root"}
     edited["capsule_id"] = "f" * 64
@@ -94,159 +131,122 @@ def _edit(plan, second):
     return edited
 
 
-def _assert_saved_edit(tmp_path, plan, checked, second, old_path, new_path):
-    assert checked["plan_id"] == plan["plan_id"]
-    assert checked["plan_id"].startswith("asp1_")
-    assert checked["content_sha256"] != plan["content_sha256"]
-    assert len(checked["content_sha256"]) == 64
-    assert checked["content_sha256"] == resolver.content_sha256(
-        checked["requirements_sha256"], checked["entries"], checked["unresolved"]
-    )
-    assert checked["plan_id"] != "asp1_" + checked["content_sha256"][:32]
-    assert resolver.validate_resolved(checked)["plan_id"] == checked["plan_id"]
-    entry = checked["entries"][0]
-    assert entry["path"] == str(second.resolve())
-    assert entry["sha256"] == hashlib.sha256(second.read_bytes()).hexdigest()
-    assert entry["size"] == second.stat().st_size
-    assert checked["created_by"] == plan["created_by"]
-    assert checked["capsule_id"] == plan["capsule_id"]
-    assert checked["created_at"] == plan["created_at"]
-    assert "origin" not in checked
-    assert old_path == new_path
-    assert new_path.is_file()
-    stored = json.loads(new_path.read_text(encoding="utf-8"))
-    assert stored["plan_id"] == checked["plan_id"]
-    assert stored["content_sha256"] == checked["content_sha256"]
-    assert [path.name for path in (tmp_path / "data" / "plans").glob("*.json")] == [new_path.name]
-
-
-def test_local_personal_resolver_plan_edit_list_read_and_deploy(tmp_path):
+def test_historical_plan_is_visible_only_to_author_and_admin_and_stays_read_only(tmp_path):
     _accounts(tmp_path)
     client = TestClient(create_app(tmp_path))
     alice = _headers(client, "alice", "alice-pass-1")
     owner = _headers(client, "owner", "owner-pass-1")
     bob = _headers(client, "bob", "bob-pass-1")
-
     plan, second = _resolved_plan(tmp_path)
-    old_path = tmp_path / "data" / "plans" / (plan["plan_id"] + ".json")
-    for headers in (alice, owner):
-        listed = client.get("/api/asset-plans", headers=headers)
-        assert listed.status_code == 200, listed.text
-        assert [row["plan_id"] for row in listed.json()["plans"]] == [plan["plan_id"]]
-    assert client.get("/api/asset-plans", headers=bob).json()["plans"] == []
-
-    response = client.post(
-        "/api/asset-plans/save",
-        headers=alice,
-        json={"target": "local", "plan": _edit(plan, second)},
-    )
-    assert response.status_code == 200, response.text
-    checked = response.json()["plan"]
-    new_path = tmp_path / "data" / "plans" / (checked["plan_id"] + ".json")
-    _assert_saved_edit(tmp_path, plan, checked, second, old_path, new_path)
-
-    for headers in (alice, owner):
-        listed = client.get("/api/asset-plans", headers=headers)
-        assert listed.status_code == 200, listed.text
-        assert [row["plan_id"] for row in listed.json()["plans"]] == [checked["plan_id"]]
-    assert client.get("/api/asset-plans", headers=bob).json()["plans"] == []
-
     data = tmp_path / "data"
-    loaded = load_any_plan(new_path)
-    assert loaded["plan_id"] == checked["plan_id"]
-    assert loaded["content_sha256"] == checked["content_sha256"]
+    path = data / "plans" / (plan["plan_id"] + ".json")
+    before = path.read_bytes()
+    assert client.get("/api/asset-plans", headers=bob).json()["plans"] == []
+    for headers in (alice, owner):
+        listed = client.get("/api/asset-plans", headers=headers)
+        row, = listed.raise_for_status().json()["plans"]
+        assert row["plan_id"] == plan["plan_id"] and row["can_manage"] is False
+        for url, args in (
+            ("/api/asset-plans/save", {"plan": _edit(plan, second)}),
+            ("/api/asset-plans/save", {"plan": plan, "upload": True}),
+            ("/api/asset-plans/delete", {"plan_id": plan["plan_id"]}),
+            ("/api/plans", {"document": plan}),
+            ("/api/plans", {"document": {**plan, "schema": "operon.asset-plan/1"}}),
+        ):
+            denied = client.post(url, headers=headers, json=args)
+            assert denied.status_code == 409, denied.text
+            assert denied.json()["error"]["code"] == "asset_plan_read_only"
+        assert client.get("/api/plans", headers=headers).json()["plans"] == []
+    assert path.read_bytes() == before and load_any_plan(path) == plan
+    assert not (data / "assets").exists()
 
-    deployed = deploy_assets(data, plan=str(new_path), mode="copy")
-    assert deployed["plan_id"] == checked["plan_id"]
-    assert [item["id"] for item in deployed["installed"]] == ["rows"]
-    assert json.loads(new_path.read_text(encoding="utf-8"))["plan_id"] == checked["plan_id"]
 
-
-def test_remote_admin_save_preserves_resolver_identity_and_accepts_for_deploy(tmp_path):
+def test_remote_history_cannot_be_copied_rewritten_deleted_or_deployed(tmp_path):
     _accounts(tmp_path)
     app = _root_app(tmp_path)
     plan, second = _resolved_plan(tmp_path)
     old_path = tmp_path / "data" / "plans" / (plan["plan_id"] + ".json")
-    owner_token = app.accounts.issue_remote_session("owner")["session_token"]
-    alice_token = app.accounts.issue_remote_session("alice")["session_token"]
-
-    checked = app._remote_asset_plan_save(
-        {"remote_session": owner_token, "plan": _edit(plan, second)}
-    )["plan"]
-    new_path = tmp_path / "data" / "plans" / (checked["plan_id"] + ".json")
-    _assert_saved_edit(tmp_path, plan, checked, second, old_path, new_path)
-    listed = app._remote_asset_plan_list({"remote_session": owner_token})["plans"]
-    assert [row["plan_id"] for row in listed] == [checked["plan_id"]]
-    assert load_any_plan(new_path) == checked
-
+    owner = app.accounts.issue_remote_session("owner")["session_token"]
+    alice = app.accounts.issue_remote_session("alice")["session_token"]
+    before = old_path.read_bytes()
     with pytest.raises(CLIError) as denied:
-        app._remote_asset_deploy_plan({"remote_session": alice_token, "plan": checked})
+        app._remote_asset_deploy_plan({"remote_session": alice, "plan": plan})
     assert denied.value.code == "permission_denied"
-    deployed = app._remote_asset_deploy_plan(
-        {"remote_session": owner_token, "plan": checked, "mode": "copy"}
-    )
-    assert deployed["plan_id"] == checked["plan_id"]
-    assert [item["id"] for item in deployed["installed"]] == ["rows"]
+    for method, args in (
+        (app._remote_asset_plan_save, {"plan": _edit(plan, second)}),
+        (app._remote_asset_plan_save, {"plan": {**plan, "plan_id": "asp1_" + "0" * 32}}),
+        (app._remote_asset_plan_delete, {"plan_id": plan["plan_id"]}),
+        (app._remote_asset_deploy_plan, {"plan": plan, "mode": "copy"}),
+    ):
+        with pytest.raises(CLIError) as error:
+            method({"remote_session": owner, **args})
+        assert error.value.code == "asset_plan_read_only"
+    listed = app._remote_asset_plan_list({"remote_session": owner})["plans"]
+    assert [row["plan_id"] for row in listed] == [plan["plan_id"]]
+    assert old_path.read_bytes() == before and load_any_plan(old_path) == plan
+    assert not (tmp_path / "data" / "assets").exists()
 
 
+@pytest.mark.parametrize("legacy_digest", [False, True])
+def test_historical_selection_keeps_its_asset_reference_and_installed_files(tmp_path, legacy_digest):
+    from operon import command_tasks
+    from operon.assets import fetch, install
+    from operon.libraries.installer import fetch_library_assets, fetch_status, verify_library_assets
 
-def test_resolver_admin_edit_other_stable_identity_and_tamper_rejection(tmp_path):
+    data = tmp_path / "data"
+    sample = tmp_path / "sample.csv"
+    sample.write_bytes(b"a,b\n1,2\n")
+    digest = blob_store.add_asset(data, str(sample))["sha256"]
+    requirements = {**req.empty(), "requirements": [
+        {"id": "rows", "kind": "file", "mount": "input", "required": True, "selector": {"sha256": digest}}]}
+    doc = _historical(data, requirements, "alice")
+    ref = {"plan_id": doc["plan_id"], "content_sha256": doc["content_sha256"]}
+    assert not command_tasks.valid_plan_ref(ref) and command_tasks.valid_plan_ref(ref, historical=True)
+    if legacy_digest:
+        doc.pop("content_sha256")
+    path = _place_history(data, doc)
+    before = path.read_bytes()
+    blob = data / "assets" / "blobs" / digest
+    assert load_any_plan(path) == doc
+    for action in (deploy_assets, fetch_library_assets, verify_library_assets, fetch_status):
+        with pytest.raises(LibraryError) as denied:
+            action(data, plan=str(path))
+        assert denied.value.code == "asset_plan_read_only"
+    for action, args in (
+        (resolver.save_plan, (data, doc)), (selections.publish_plan, (data, doc)),
+        (selections.finalize_plan, (doc,)), (selections.finalize_plan_edit, (doc, doc)),
+        (install.install_plan, (doc, data / "assets")), (fetch.fetch_assets, (doc, data / "downloads")),
+    ):
+        with pytest.raises(AssetError) as error:
+            action(*args)
+        assert error.value.code == "asset_plan_read_only"
+    assert blob_store.referencing_files(data, digest) == [str(path)]
+    with pytest.raises(blob_store.BlobStoreError) as blocked:
+        blob_store.remove_asset(data, digest)
+    assert blocked.value.code == "asset_in_use"
+    assert not (data / "downloads").exists() and path.read_bytes() == before
+    assert blob.read_bytes() == sample.read_bytes()
+
+
+def test_refusing_a_rewrite_preserves_readiness_and_rechecks_history_digest(tmp_path):
     _accounts(tmp_path)
     client = TestClient(create_app(tmp_path))
     owner = _headers(client, "owner", "owner-pass-1")
-    alice = _headers(client, "alice", "alice-pass-1")
-
     plan, second = _resolved_plan(tmp_path)
     old_path = tmp_path / "data" / "plans" / (plan["plan_id"] + ".json")
     readiness = tmp_path / "data" / "asset-plans" / "readiness"
-    readiness.mkdir(parents=True, exist_ok=True)
+    readiness.mkdir(parents=True)
     pinned = []
     for suffix in (".json", ".plan.json"):
         cache = readiness / (plan["plan_id"] + suffix)
-        cache.write_text("{}", encoding="utf-8")
+        cache.write_bytes(b"{}")
         pinned.append(cache)
+    denied = client.post("/api/asset-plans/save", headers=owner, json={"plan": _edit(plan, second)})
+    assert denied.json()["error"]["code"] == "asset_plan_read_only"
+    assert all(cache.read_bytes() == b"{}" for cache in pinned)
+    checked = load_any_plan(old_path)
+    assert checked == plan
 
-    # A caller cannot rename an existing plan: the new id has no saved plan,
-    # and the direct finalizer also rejects a changed id before computing.
-    forged = _edit(plan, second)
-    forged["plan_id"] = "asp1_" + "0" * 32
-    response = client.post(
-        "/api/asset-plans/save",
-        headers=owner,
-        json={"target": "local", "plan": forged},
-    )
-    assert response.status_code == 404, response.text
-    assert "asset_plan_not_found" in response.text
-    with pytest.raises(AssetError) as changed_id:
-        resolver.finalize_plan_edit(forged, plan, data_root=tmp_path / "data")
-    assert changed_id.value.code == "asset_plan_id_mismatch"
-    assert all(cache.exists() for cache in pinned)
-
-    # An administrator edits another account's resolver plan. Identity and
-    # provenance stay fixed while the separate digest follows the new content.
-    response = client.post(
-        "/api/asset-plans/save",
-        headers=owner,
-        json={"target": "local", "plan": _edit(plan, second)},
-    )
-    assert response.status_code == 200, response.text
-    checked = response.json()["plan"]
-    assert checked["plan_id"] == plan["plan_id"]
-    assert checked["created_by"] == plan["created_by"]
-    assert checked["created_by"]["username"] == "alice"
-    assert checked["created_at"] == plan["created_at"]
-    assert checked["content_sha256"] != plan["content_sha256"]
-    assert checked["entries"][0]["path"] == str(second.resolve())
-    assert resolver.validate_resolved(checked)["plan_id"] == plan["plan_id"]
-    assert json.loads(old_path.read_text(encoding="utf-8")) == checked
-    assert [item.name for item in (tmp_path / "data" / "plans").glob("*.json")] == [old_path.name]
-    assert all(not cache.exists() for cache in pinned)
-
-    rows = client.get("/api/asset-plans", headers=owner).json()["plans"]
-    assert [row["plan_id"] for row in rows] == [plan["plan_id"]]
-    assert [row["plan_id"] for row in client.get("/api/asset-plans", headers=alice).json()["plans"]] == [plan["plan_id"]]
-
-    # The stored digest, not the now-stable id, gates the edited content.
     tampered = copy.deepcopy(checked)
     tampered["entries"][0]["size"] += 1
     with pytest.raises(AssetError) as digest_error:

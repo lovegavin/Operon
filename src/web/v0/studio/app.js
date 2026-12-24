@@ -7410,7 +7410,11 @@ function assetPlanOwnerName(plan) {
   if (typeof createdBy === "string") return createdBy;
   return "";
 }
+function historicalAssetPlan(plan) {
+  return typeof plan?.plan_id === "string" && /^asp1_[a-f0-9]{32}$/.test(plan.plan_id);
+}
 function assetPlanRowCanManage(plan, target) {
+  if (historicalAssetPlan(plan)) return false;
   if (!plan || typeof plan !== "object") return false;
   if (typeof plan.can_manage === "boolean") return plan.can_manage;
   if (typeof plan.can_edit === "boolean") return plan.can_edit;
@@ -7446,6 +7450,7 @@ function assetFailure(error, zh, en) {
     ticket_consumed: ["此次批准已使用", "Approval already used"],
     plan_not_found: ["未找到资产计划", "Plan not found"],
     asset_plan_invalid: ["资产计划校验未通过", "Invalid asset plan"],
+    asset_plan_read_only: ["历史记录只供查看，请从冻结胶囊或已安装的算子库重新提取计划", "Read-only history. Extract a new plan from a frozen capsule or installed library."],
     asset_plan_id_mismatch: ["计划编号或内容摘要与文件不符", "The plan ID or digest differs from the file"],
     asset_plan_changed: ["计划已更改，请重新载入", "The plan changed. Reopen it to continue"],
     asset_plan_exists: ["已有此计划，可从列表中打开", "This plan already exists. Open it from the saved list"],
@@ -7804,16 +7809,15 @@ async function extractAssetPlan(button, args, progress) {
   }
 }
 
-function deploymentRef(plan) {
-  const id = plan?.plan_id;
-  if (typeof id === "string" && /^asp1_[a-f0-9]{32}$/.test(id) && assetDigest(plan.content_sha256)) {
-    return {plan_id: id, content_sha256: plan.content_sha256};
+function recordedDeploymentRef(plan) {
+  if (historicalAssetPlan(plan) && assetDigest(plan.content_sha256)) {
+    return {plan_id: plan.plan_id, content_sha256: plan.content_sha256};
   }
   return verificationRef(plan);
 }
 
 function deploymentReview(plan) {
-  const ref = deploymentRef(plan);
+  const ref = verificationRef(plan);
   const lines = [
     L("部署到本根共享资产库", "Deploy to this root's shared asset library"),
     L("计划编号 ", "Plan ID ") + ref.plan_id,
@@ -7870,7 +7874,7 @@ function matchesDeployment(view, task) {
     typeof task.task_id === "string" && /^task1_[a-f0-9]{16}$/.test(task.task_id) && (!view.task || view.task.task_id === task.task_id) &&
     ["queued", "running", "succeeded", "failed", "interrupted", "cancelled"].includes(task.state) &&
     (["succeeded", "failed"].includes(task.state) || !task.receipt_id) &&
-    deploymentRef(ref) && assetDigest(ref.content_sha256) &&
+    recordedDeploymentRef(ref) && assetDigest(ref.content_sha256) &&
     (!view.ref || (ref.plan_id === view.ref.plan_id && ref.content_sha256 === view.ref.content_sha256)));
 }
 
@@ -8092,7 +8096,7 @@ function bindDeployment() {
 async function submitAssetDeploy(planPath, feedback, selection) {
   const epoch = state.sessionEpoch;
   if (!targetRootCanAdmin("local")) { feedback(targetAdminDenialText("local"), true); return null; }
-  const ref = deploymentRef(selection);
+  const ref = verificationRef(selection);
   if (!ref) {
     feedback(["计划缺少可核对的内容摘要，未提交。", "No verifiable plan digest. Nothing was submitted."], true);
     return null;
@@ -8446,7 +8450,7 @@ function renderAssetResources() {
   const empty = $("#asset-res-empty");
   if (empty) {
     empty.hidden = entries.length > 0;
-    empty.textContent = hasDeclaredFiles(plan) ? L("所选算子无需外部文件。", "No external files required.") :
+    empty.textContent = historicalAssetPlan(plan) ? L("暂无资源记录。", "No recorded assets.") : hasDeclaredFiles(plan) ? L("所选算子无需外部文件。", "No external files required.") :
       "当前计划没有资源条目。点击下方“添加资源条目”创建，或从上方按算子库 / 胶囊重新提取。";
   }
   host.innerHTML = entries.map((entry, index) => {
@@ -8484,7 +8488,7 @@ function renderAssetResources() {
     if (entry.sha256) facts.push(`<span class="asset-chip" title="${esc(entry.sha256)}">SHA-256 ${esc(assetShortSha(entry.sha256))}</span>`);
     if (entry.media_type) facts.push(`<span class="asset-chip">${esc(entry.media_type)}</span>`);
     if (entry.security_state) facts.push(`<span class="asset-chip">${esc(entry.security_state)}</span>`);
-    return `<div class="asset-resource-row" data-resource-index="${index}"><div class="asset-resource-main"><div class="asset-resource-title"><span class="asset-kind-badge">${esc(assetKindLabel(entry.kind))}</span><code class="asset-resource-id">${esc(label)}</code>${facts.join("")}</div><div class="asset-resource-source">${sourceHtml}</div>${entry.path ? `<div class="asset-resource-path"><span class="asset-resource-path-label">本根路径</span><code>${esc(entry.path)}</code></div>` : ""}${entry.requirement_id && entry.requirement_id !== label ? `<div class="asset-resource-meta muted small">需求标识 ${esc(entry.requirement_id)}</div>` : ""}</div>${!hasDeclaredFiles(plan) || declaredLink(entry) ? `<div class="asset-resource-actions"><button class="ghost asset-edit-btn" type="button" data-asset-resource-edit="${index}" aria-label="${esc(L("编辑资源 ", "Edit resource ") + label)}">${esc(L("编辑", "Edit"))}</button></div>` : ""}</div>`;
+    return `<div class="asset-resource-row" data-resource-index="${index}"><div class="asset-resource-main"><div class="asset-resource-title"><span class="asset-kind-badge">${esc(assetKindLabel(entry.kind))}</span><code class="asset-resource-id">${esc(label)}</code>${facts.join("")}</div><div class="asset-resource-source">${sourceHtml}</div>${entry.path ? `<div class="asset-resource-path"><span class="asset-resource-path-label">本根路径</span><code>${esc(entry.path)}</code></div>` : ""}${entry.requirement_id && entry.requirement_id !== label ? `<div class="asset-resource-meta muted small">需求标识 ${esc(entry.requirement_id)}</div>` : ""}</div>${state.editingAssetPlanCanManage && (!hasDeclaredFiles(plan) || declaredLink(entry)) ? `<div class="asset-resource-actions"><button class="ghost asset-edit-btn" type="button" data-asset-resource-edit="${index}" aria-label="${esc(L("编辑资源 ", "Edit resource ") + label)}">${esc(L("编辑", "Edit"))}</button></div>` : ""}</div>`;
   }).join("");
   syncAssetActions();
   if (!hasDeclaredFiles(plan) || !state.editingAssetPlanCanManage ||
@@ -8513,7 +8517,7 @@ function renderAssetPlanLabels() {
   const canEdit = Boolean(state.editingAssetPlanCanManage);
   const canDeploy = canEdit && targetRootCanAdmin(target);
   const library = state.editingAssetPlanIsLibrary;
-  const kind = library ? L("算子库计划", "Library plan") : L("胶囊解析计划", "Capsule plan");
+  const kind = historicalAssetPlan(plan) ? L("历史记录", "Historical record") : library ? L("算子库计划", "Library plan") : L("胶囊解析计划", "Capsule plan");
   $("#asset-editor-title").textContent = L("计划 ", "Plan ") + (plan.plan_id || L("（无编号）", "(no ID)"));
   $("#asset-editor-kind").textContent = kind;
   const bits = [assetTargetLabel(target)];
@@ -8538,12 +8542,14 @@ function renderAssetPlanLabels() {
     ? L(` 保存后作者仍是 ${owner}，计划编号不变。`, ` Saving keeps the original owner (${owner}) and plan ID.`) : "");
   access.classList.toggle("error", !canEdit);
   access.hidden = false;
-  $("#asset-editor-note").textContent = declared
+  $("#asset-editor-note").textContent = historicalAssetPlan(plan)
+    ? L("如需部署，请从冻结胶囊或已安装的算子库重新提取计划。", "To deploy, extract a new plan from a frozen capsule or installed library.")
+    : declared
     ? L("算子所需文件和摘要已固定。部署时可复用本根已核验的文件。", "Required files and digests are fixed. Deployment can reuse files verified on this root.")
     : library ? L("上方依赖列出算子名称和库版本。可在下方修改下载源或链接。", "Review operator names and library versions above. Edit the download sources or links below.")
     : L("保存时，本根会重新核对胶囊所需的资源路径。", "This root checks the paths for capsule resources when you save.");
   $("#asset-res-count").textContent = L(`${entries.length} 条`, String(entries.length));
-  $("#asset-source-guidance").hidden = declared;
+  $("#asset-source-guidance").hidden = declared || historicalAssetPlan(plan);
   const guidance = $("#asset-file-guidance");
   const hints = [];
   if (hasDeclaredDownloads(plan)) hints.push(L(
@@ -8600,13 +8606,14 @@ async function openAssetPlanEditor(plan) {
     ? plan.can_manage
     : (listed && typeof listed.can_manage === "boolean" ? listed.can_manage : (isRootAdmin || assetPlanRowCanManage(plan, "local")));
   const owner = assetPlanOwnerName(plan) || (listed ? assetPlanOwnerName(listed) : "");
-  if (!canManage) {
+  const historical = historicalAssetPlan(plan) && Boolean(listed);
+  if (!canManage && !historical) {
     assetSavedStatus(["只有作者或本根管理员可以编辑此计划。", "Only the author or a root administrator can edit this plan."], true);
     return;
   }
   resetAssetCheck();
   state.editingAssetPlan = JSON.parse(JSON.stringify(plan));
-  state.editingAssetPlanCanManage = true;
+  state.editingAssetPlanCanManage = canManage && !historical;
   state.editingAssetPlanOwner = owner;
   state.editingAssetPlanTarget = "local";
   state.editingAssetPlanPlanId = plan.plan_id || null;
@@ -8685,7 +8692,8 @@ function renderSavedAssetPlanRows() {
     const entries = typeof plan.entry_count === "number" ? plan.entry_count : (plan.entries || []).length;
     const isLibrary = assetPlanIsLibrary(plan);
     const depsCount = isLibrary ? Object.keys(plan.operators || {}).length : 0;
-    const badge = isLibrary ? L("算子库计划", "Library plan") : L("胶囊解析计划", "Capsule plan");
+    const historical = historicalAssetPlan(plan);
+    const badge = historical ? L("历史记录", "Historical record") : isLibrary ? L("算子库计划", "Library plan") : L("胶囊解析计划", "Capsule plan");
     const owner = assetPlanOwnerName(plan) || L("未记录", "unknown");
     const canManage = assetPlanRowCanManage(plan, target);
     const canDeploy = canManage && rootIsAdmin && (!hasDeclaredFiles(plan) || entries > 0);
@@ -8703,11 +8711,11 @@ function renderSavedAssetPlanRows() {
     }
     const accessBadge = `<span class="asset-badge ${canManage ? "is-editable" : "is-readonly"}">${canManage ? L("可编辑", "Editable") : L("只读", "Read only")}</span>`;
     const completeBadge = completeness ? `<span class="asset-badge ${completeness.ok ? "is-complete" : "is-gap"}">${esc(completeness.text)}</span>` : "";
-    const editTitle = canManage ? L("打开计划并编辑", "Open plan to edit or verify") :
+    const editTitle = historical ? L("查看历史记录", "View historical record") : canManage ? L("打开计划并编辑", "Open plan to edit or verify") :
       L("只有计划作者或本根管理员可以编辑", "Only the author or a root administrator can edit this plan");
-    const runTitle = !canManage ? editTitle : !rootIsAdmin ? targetAdminDenialText(target)
+    const runTitle = historical ? L("请重新提取计划", "Extract a new plan") : !canManage ? editTitle : !rootIsAdmin ? targetAdminDenialText(target)
       : canDeploy ? L("部署已保存的计划", "Deploy the saved plan") : L("无需部署外部文件。", "No external files to deploy.");
-    return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main">${selection ? savedLibrarySelection(selection) : ""}<div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">${L("编辑", "Edit")}</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${rootIsAdmin ? "" : " hidden"}${canDeploy ? "" : " disabled data-restricted"} title="${esc(runTitle)}">${L("部署已保存的计划", "Deploy saved plan")}</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">${L("删除", "Delete")}</button></div></div>`;
+    return `<div class="asset-plan-row" data-plan-id="${esc(id)}"><div class="asset-plan-main">${selection ? savedLibrarySelection(selection) : ""}<div class="asset-plan-title"><span class="asset-badge${isLibrary ? " is-library" : " is-capsule"}">${badge}</span><code class="asset-plan-id">${esc(id)}</code>${accessBadge}${completeBadge}</div><div class="asset-plan-meta muted small">${esc(meta.join(" · "))}</div></div><div class="asset-plan-actions"><button class="ghost" type="button" data-asset-plan-action="edit" data-plan-id="${esc(id)}"${canManage || historical ? "" : " disabled data-restricted"} title="${esc(editTitle)}">${historical ? L("查看", "View") : L("编辑", "Edit")}</button><button type="button" data-asset-plan-action="run" data-plan-id="${esc(id)}"${rootIsAdmin ? "" : " hidden"}${canDeploy ? "" : " disabled data-restricted"} title="${esc(runTitle)}">${L("部署已保存的计划", "Deploy saved plan")}</button><button class="ghost asset-danger" type="button" data-asset-plan-action="delete" data-plan-id="${esc(id)}"${canManage ? "" : " disabled data-restricted"} title="${esc(editTitle)}">${L("删除", "Delete")}</button></div></div>`;
   }).join("");
   syncAssetActions();
 }
@@ -9013,7 +9021,7 @@ function syncAssetActions() {
   const editable = Boolean(plan && state.editingAssetPlanCanManage && !state.assetPlanStale);
   const target = state.editingAssetPlanTarget || "local";
   const run = $("#asset-plan-run");
-  run.hidden = !plan || !targetRootCanAdmin(target);
+  run.hidden = !plan || historicalAssetPlan(plan) || !targetRootCanAdmin(target);
   const deploy = editable && !run.hidden;
   $("#asset-plan-save").disabled = busy || preparing || !editable;
   $("#asset-plan-add-entry").disabled = busy || !editable || fixed;

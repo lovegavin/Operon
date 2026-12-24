@@ -399,6 +399,14 @@ UNSUPPORTED = r"""
     ids.push(action.dataset.planId);
     await wait('editor', () => q('#asset-editor-title').textContent.includes(action.dataset.planId));
     check(verify.hidden && verify.disabled && !panel.querySelector('li'), 'no installed claim');
+    if (old) {
+      const row = action.closest('.asset-plan-row');
+      check(action.textContent.includes('查看') && !action.disabled, 'view historical record');
+      check(row.querySelector('[data-asset-plan-action="delete"]').disabled &&
+            row.querySelector('[data-asset-plan-action="run"]').disabled, 'history has no mutation actions');
+      check(q('#asset-plan-save').disabled && q('#asset-plan-add-entry').disabled &&
+            q('#asset-plan-run').hidden && !q('[data-asset-resource-edit]'), 'historical viewer is read-only');
+    }
     check(old ? panel.innerText.includes('不支持') : panel.hidden && !panel.textContent, 'explanation');
     verify.click();
   }

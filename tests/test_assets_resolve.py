@@ -1,14 +1,8 @@
-"""AC6 surface: ``asset resolve`` turns requirements into an ``asset-plan/1``.
-
-These tests exercise the resolver directly and through the root module handler,
-covering workspace hits, store hits, path denial, size limits, mount conflicts,
-deterministic plan ids and the ``save`` flag.
-"""
+"""Local matches and declared plan extraction under docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 
 import pytest
@@ -51,9 +45,9 @@ def test_workspace_file_resolution_is_deterministic(tmp_path):
     assert entry["sha256"] == digest
     assert entry["size"] == len(payload)
     assert entry["share"] == "workspace"
-    assert resolver.PLAN_ID_PATTERN.match(plan["plan_id"])
+    assert set(plan) == {"entries", "unresolved"}
     again = resolver.resolve(data, _requirements(_require("rows", path_hint="input.csv")), "alice")
-    assert again["plan_id"] == plan["plan_id"]
+    assert again == plan
 
 
 def test_store_hit_wins_for_sha_selector(tmp_path):
@@ -116,46 +110,46 @@ def test_mount_conflict_is_an_error(tmp_path):
     assert info.value.code == "asset_mount_conflict"
 
 
-def test_save_plan_writes_canonical_file(tmp_path):
+def test_command_surfaces_do_not_offer_raw_requirements(tmp_path):
+    from operon import command_catalog, mcp_server, module_cli
+    from src.web.v0 import commands
+    from src.web.v0.errors import ApiError
+
+    spec, = [cmd for cmd in command_catalog.load_catalog().commands if cmd.id == "asset.resolve"]
+    assert spec.file_flag is None
+    properties = mcp_server.input_schema(spec)["properties"]
+    assert set(properties) == {"library", "operators", "version", "capsule", "save"}
+    with pytest.raises(ApiError) as web:
+        commands.argv_for(spec, {"file": "old.json"})
+    assert web.value.code == "invalid_argument"
+    _, manifest = module_cli.resolve_module(tmp_path, "asset")
+    command = module_cli.resolve_command(manifest, "resolve")
+    with pytest.raises(module_cli.ModuleError) as cli:
+        module_cli.build_payload(command, ["--requirements", "old.json"])
+    assert cli.value.code == "usage_error"
+    assert module_cli.build_payload(command, ["--library", "tables", "--operators", "table.group"]) == {
+        "library": "tables", "operators": "table.group"}
+
+
+@pytest.mark.parametrize("payload", [
+    {"requirements": "absent.json"}, {"requirements": _requirements(_require("rows"))},
+    _requirements(_require("rows", path_hint="input.csv")), {"capsule": "cap1_" + "a" * 64},
+    {"library": "tables", "operators": "table.group", "requirements": []},
+    {"capsule": "cap_" + "a" * 64, "requirements": []},
+])
+def test_raw_requests_and_history_do_not_issue_a_plan(tmp_path, payload):
     data = _workspace(tmp_path)
-    (data / "workspaces" / "alice" / "input.csv").write_text("x", encoding="utf-8")
-    plan = resolver.resolve(data, _requirements(_require("rows", path_hint="input.csv")), "alice")
-    path = resolver.save_plan(data, plan)
-    assert path == data / "plans" / (plan["plan_id"] + ".json")
-    assert json.loads(path.read_text(encoding="utf-8"))["plan_id"] == plan["plan_id"]
+    (data / "workspaces" / "alice" / "input.csv").write_bytes(b"x")
+    for role in ("owner", "admin", "agent"):
+        ctx = {"root": tmp_path, "data": data, "account": "alice", "role": role}
+        args = {"module": "asset", "kind": "resolve", **payload, "save": True}
+        result = root_modules.handle(args, ctx)
+        assert result["status"] == "failed" and result["code"] == "invalid_plan", result
+        assert set(result).isdisjoint({"plan", "plan_path", "plan_id", "entries"})
+    assert not (data / "plans").exists() and not (data / "asset-plans").exists()
 
 
-def test_root_module_handler_wires_resolver(tmp_path):
-    data = _workspace(tmp_path)
-    root = tmp_path / "root"
-    root.mkdir()
-    (data / "workspaces" / "alice" / "input.csv").write_text("x", encoding="utf-8")
-    payload = {
-        "module": "asset",
-        "kind": "resolve",
-        "schema": "asset-requirements/1",
-        "requirements": [_require("rows", path_hint="input.csv")],
-    }
-    ctx = {"root": str(root), "data": str(data), "account": "alice", "role": "owner"}
-    result = root_modules.handle(payload, ctx)
-    assert result["status"] == "succeeded", result
-    assert result["plan"]["entries"][0]["requirement_id"] == "rows"
-
-    missing = root_modules.handle(
-        {
-            "module": "asset",
-            "kind": "resolve",
-            "schema": "asset-requirements/1",
-            "requirements": [_require("absent", sha256="0" * 64)],
-        },
-        ctx,
-    )
-    assert missing["status"] == "failed"
-    assert missing["code"] == "asset_unresolved"
-    assert missing["unresolved"][0]["requirement_id"] == "absent"
-
-
-def test_asset_resolution_allows_owned_library_but_keeps_raw_and_foreign_capsules_admin_only(tmp_path):
+def test_asset_resolution_requires_access_to_installed_library(tmp_path):
     data = _workspace(tmp_path)
     root = tmp_path / "root"
     root.mkdir()
@@ -174,19 +168,3 @@ def test_asset_resolution_allows_owned_library_but_keeps_raw_and_foreign_capsule
     # reaching the lookup (rather than a permission denial) proves the gate.
     assert library["status"] == "failed"
     assert library["code"] == "library_not_installed"
-
-    raw = root_modules.handle(
-        {"module": "asset", "kind": "resolve", "schema": "asset-requirements/1",
-         "requirements": [_require("rows")]},
-        agent,
-    )
-    assert raw["status"] == "failed"
-    assert raw["code"] == "permission_denied"
-
-    foreign = root_modules.handle(
-        {"module": "asset", "kind": "resolve", "capsule": "cap1_unknown",
-         "save": True},
-        agent,
-    )
-    assert foreign["status"] == "failed"
-    assert foreign["code"] == "permission_denied"

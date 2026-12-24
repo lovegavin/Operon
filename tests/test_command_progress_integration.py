@@ -9,7 +9,7 @@ import pytest
 from operon import analysis, command_tasks
 from operon.accounts import Accounts
 from operon.analysis_queue import LocalQueue, work_once
-from operon.assets import resolver
+from operon.assets import plan as selections
 from operon.capsules import interpreter
 from operon.libraries import deploy_assets
 from test_analysis_delegation import pair
@@ -79,14 +79,12 @@ def test_real_asset_progress_reaches_only_the_executing_task(tmp_path):
     data = tmp_path / "data"
     folder = data / "workspaces" / "alice"
     folder.mkdir(parents=True)
-    entries = []
-    for name in ("rows", "labels"):
-        (folder / name).write_bytes(name.encode())
-        entries.append({"id": name, "kind": "file", "mount": name, "required": True,
-                        "selector": {"path_hint": name}})
-    plan = resolver.resolve(data, {"schema": "asset-requirements/1", "requirements": entries}, "alice")
-    path = resolver.save_plan(data, plan)
-    assert not plan["unresolved"]
+    from test_asset_resolver_plan_v0 import _resource_plan
+
+    files = [folder / name for name in ("rows", "labels")]
+    for file in files:
+        file.write_bytes(file.name.encode())
+    path = selections.publish_plan(data, _resource_plan(*files))
     task = command_tasks.create(data, command="library-installer.deploy-assets", kind="asset-plan", account="alice")
     unrelated = command_tasks.create(data, command="library-installer.deploy-assets", kind="asset-plan", account="bob")
     task_id = task["task_id"]

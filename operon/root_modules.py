@@ -391,17 +391,6 @@ def _visible_owner(owner: Any, ctx: Mapping[str, Any]) -> bool:
     return not owner_root or owner_root == ctx_root
 
 
-def _capsule_owner(ctx: Mapping[str, Any], capsule_id: str) -> str | None:
-    try:
-        document = capsule_build.load_capsule(ctx["data"], capsule_id)
-    except (capsule_build.CapsuleError, OSError):
-        return None
-    # Every root holds its own native record.  Delegated work records the
-    # initiating account (root-qualified) in created_by and the executor only
-    # in its neutral delegation sidecar; no sidecar overrides pool ownership.
-    return _owner_value(document.get("created_by"), ctx)
-
-
 def _graph_failure(kind: str, error: Exception) -> dict:
     result = failure("graph", kind, error.code, error.message)
     result.update(getattr(error, "detail", {}) or {})
@@ -627,10 +616,7 @@ def _table_asset_plan(ctx, payload, *, names=None, capsule=None):
 
 
 def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
-    """Resolve an ``asset-requirements/1`` document into an ``asset-plan/1``."""
-    from .assets import requirements as requirement_lib
-    from .assets import resolver
-
+    """Extract only declared assets per docs/protocol/asset-plan.md."""
     data = Path(ctx["data"])
     actor = str(ctx.get("account") or "").strip()
     if not actor:
@@ -638,10 +624,10 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
                        "asset resolve needs a logged in account")
     library_name = payload.get("library")
     capsule_id = payload.get("capsule")
-    if (library_name is not None and capsule_id is not None
-            or (library_name is not None or capsule_id is not None)
-            and (payload.get("requirements") is not None or payload.get("schema") == requirement_lib.SCHEMA_ID)):
-        return failure("asset", "resolve", "invalid_plan", "Select exactly one source")
+    if ("requirements" in payload or "requirements_sha256" in payload
+            or payload.get("schema") == "asset-requirements/1"
+            or (library_name is not None and capsule_id is not None)):
+        return failure("asset", "resolve", "invalid_plan", "Choose a frozen capsule or an installed library")
     if isinstance(capsule_id, str) and capsule_id.startswith("cap_"):
         if payload.get("operators") is not None:
             return failure("asset", "resolve", "invalid_plan", "A frozen capsule selects its own operators")
@@ -701,93 +687,7 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
             return failure("asset", "resolve", error.code, "Cannot extract the selected file requirements")
         except OSError:
             return failure("asset", "resolve", "asset_plan_save_failed", "Cannot store the selected plan")
-    if capsule_id is not None and not isinstance(capsule_id, str):
-        raise _Invalid("invalid_plan", "plan.capsule must be a capsule id")
-    if not _ctx_admin(ctx):
-        # An ordinary account may extract library plans (above) or its own
-        # capsule's requirements (below).  Arbitrary raw requirements remain
-        # an administrator operation.
-        if (not capsule_id or payload.get("requirements") is not None
-                or payload.get("schema") == requirement_lib.SCHEMA_ID or not _may_read_graph_history(ctx)):
-            return failure(
-                "asset", "resolve", "permission_denied",
-                "only an administrator may resolve requirements other than an owned capsule",
-            )
-        owner = _capsule_owner(ctx, capsule_id)
-        if not _visible_owner(owner, ctx):
-            return failure(
-                "asset", "resolve", "permission_denied",
-                "an agent may only resolve assets for a capsule it owns",
-            )
-    requested = payload.get("requirements")
-    if isinstance(requested, str):
-        try:
-            requirements = json.loads(Path(requested).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            return failure("asset", "resolve", "asset_requirements_invalid",
-                           f"cannot read requirements file: {error}")
-    elif isinstance(requested, Mapping):
-        requirements = requested
-    elif payload.get("schema") == requirement_lib.SCHEMA_ID:
-        requirements = {
-            key: value
-            for key, value in payload.items()
-            if key not in ("module", "kind", "version", "plan_type", "capsule", "save")
-        }
-    elif capsule_id:
-        document = capsule_build.load_capsule(data, capsule_id)
-        # ``load_capsule`` returns its storage index with the validated capsule
-        # document nested under ``document``; asset requirements live in the
-        # validated document (``requirements.assets``), never in the index.
-        if isinstance(document.get("document"), Mapping):
-            document = document["document"]
-        block = document.get("requirements") or {}
-        requirements = block.get("assets") if isinstance(block, Mapping) else None
-        if requirements is None:
-            requirements = block
-    else:
-        requirements = {
-            key: value
-            for key, value in payload.items()
-            if key not in ("module", "kind", "version", "plan_type", "capsule", "save")
-        }
-    try:
-        checked = requirement_lib.validate(requirements)
-        root_id = root_fingerprint(ctx["root"])
-        plan = resolver.resolve(
-            data,
-            checked,
-            actor,
-            capsule_id=capsule_id if isinstance(capsule_id, str) else None,
-            root_id=root_id,
-        )
-    except AssetError as error:
-        return failure("asset", "resolve", error.code, error.message)
-    path = None
-    if payload.get("save"):
-        try:
-            plan = saved_assets.bind_resolved(plan, _asset_access(ctx, create=True).creator())
-            path = resolver.save_plan(data, plan)
-        except AssetError as error:
-            return failure("asset", "resolve", error.code, error.message)
-    result = success("asset", "resolve", plan=plan, plan_id=plan["plan_id"],
-                     unresolved=plan["unresolved"], entries=plan["entries"])
-    if path is not None:
-        result["plan_path"] = str(path)
-    if plan["unresolved"]:
-        return {
-            "status": "failed",
-            "module": "asset",
-            "kind": "resolve",
-            "code": "asset_unresolved",
-            "message": "asset resolution left required requirements unmatched",
-            "plan": plan,
-            "plan_id": plan["plan_id"],
-            "unresolved": plan["unresolved"],
-            "entries": plan["entries"],
-            **({"plan_path": str(path)} if path is not None else {}),
-        }
-    return result
+    return failure("asset", "resolve", "invalid_plan", "Choose a frozen capsule or an installed library")
 
 
 # -- capsule --------------------------------------------------------------

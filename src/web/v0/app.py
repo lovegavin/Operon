@@ -941,6 +941,14 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
                 and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
+    def _require_current_plan(document):
+        from operon.assets.plan import require_current_plan
+
+        try:
+            require_current_plan(document)
+        except AssetError as error:
+            raise ApiError(error.code, error.message) from None
+
     @app.post("/api/plans", status_code=201)
     async def plan_upload(request: Request) -> dict[str, Any]:
         """Store one JSON plan document in the caller's workspace.
@@ -953,6 +961,8 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         document = payload.get("document")
         if not isinstance(document, dict):
             raise ApiError("invalid_argument", "'document' must be a JSON object")
+        if isinstance(document.get("plan_id"), str) and document["plan_id"].startswith("asp1_"):
+            _require_current_plan(document)
         if document.get("schema") == "asset-plan/1":
             try:
                 saved_assets.validate_upload(document)
@@ -1059,6 +1069,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
     async def asset_plan_list(request: Request, target: str = "local") -> dict[str, Any]:
         principal = _principal(request)
         from operon.assets import plan as asset_plan
+        from operon.assets.resolver import is_resolver_plan
 
         remote_account = ""
         remote_admin = False
@@ -1096,7 +1107,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
                 continue
             row.update(asset_plan.completeness(row))
             row["owner"] = owner
-            row["can_manage"] = True  # visibility == editability for asset plans
+            row["can_manage"] = not is_resolver_plan(row)
             decorated.append(row)
         labels = []
         if target == "local" and decorated:
@@ -1145,6 +1156,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
                 raise ApiError("invalid_argument", "Upload to the signed-in local root only")
             if _remote_target_access(root_path, target_name, principal.username) is None:
                 raise ApiError("permission_denied", "sign in to the target root to edit asset plans")
+            _require_current_plan(plan)
             from operon.root_remote import RemoteError
 
             adapter = _remote_adapter(root_path, principal.username)
@@ -1181,6 +1193,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         if target_name != "local":
             if _remote_target_access(root_path, target_name, principal.username) is None:
                 raise ApiError("permission_denied", "sign in to the target root to delete asset plans")
+            _require_current_plan({"plan_id": plan_id})
             from operon.root_remote import RemoteError
 
             adapter = _remote_adapter(root_path, principal.username)

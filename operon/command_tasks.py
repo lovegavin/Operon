@@ -188,10 +188,11 @@ def _fingerprint(*values) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def valid_plan_ref(value) -> bool:
+def valid_plan_ref(value, *, historical=False) -> bool:
     return (isinstance(value, dict) and set(value) == {"plan_id", "content_sha256"}
             and isinstance(value["plan_id"], str)
-            and re.fullmatch(r"[0-9a-f]{64}|asp1_[0-9a-f]{32}", value["plan_id"]) is not None
+            and (re.fullmatch(r"[0-9a-f]{64}", value["plan_id"]) is not None
+                 or historical and re.fullmatch(r"asp1_[0-9a-f]{32}", value["plan_id"]) is not None)
             and isinstance(value["content_sha256"], str)
             and re.fullmatch(r"[0-9a-f]{64}", value["content_sha256"]) is not None)
 
@@ -233,7 +234,7 @@ class DeploymentRequest:
         if (not record or record.get("task_id") != self.task_id or record.get("command") != DEPLOY_ASSETS
                 or record.get("kind") != "asset-plan" or record.get("target") != "local"
                 or record.get("account") != self.account or record.get("account_created_at") != self.account_created_at
-                or record.get("correlation") != self.request_id or not valid_plan_ref(record.get("plan_ref"))
+                or record.get("correlation") != self.request_id or not valid_plan_ref(record.get("plan_ref"), historical=True)
                 or record.get("state") not in ("queued", "running", *TERMINAL)
                 or not isinstance(record.get("material_path_sha256"), str)
                 or record.get("request_sha256") != _fingerprint(

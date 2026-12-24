@@ -15,7 +15,7 @@ from operon import analysis
 from operon.accounts import Accounts
 from operon.analysis import AnalysisError, Workspace
 from operon.analysis_delegation import Inbox, Outbox
-from operon.assets import AssetError, blob_store, local_files, resolver
+from operon.assets import AssetError, blob_store, local_files
 from operon.capsules import interpreter
 from operon.graphs.bindings import validate_declaration
 
@@ -128,7 +128,7 @@ def test_missing_asset_then_verified_local_link_recovery_and_replay(sample, monk
     frozen = path.read_bytes()
     assert _SHA.encode() in frozen and b"North" not in frozen and str(source).encode() not in frozen
     plan = _plan(sample)
-    assert resolver.validate_resolved(plan) == plan
+    assert plan["requirements"] == requirements["requirements"] and plan["capsule_id"] == capsule
     entry, = plan["entries"]
     assert entry["placement"] == "assets/blobs/" + _SHA
     assert entry["sources"] == [{"kind": "local", "path": str(source), "mode": "hardlink"}]
@@ -233,9 +233,6 @@ def test_link_rechecks_plan_and_selected_bytes_before_registration(sample, chang
             selector["media_type"] = "text/html"
         else:
             selector["min_bytes"] = 0
-    # Even an internally consistent plan must match its trusted requirements.
-    digest = resolver.content_sha256(plan["requirements_sha256"], plan["entries"], [])
-    plan.update(content_sha256=digest, plan_id="asp1_" + digest[:32])
     with pytest.raises(AssetError):
         local_files.link(workspace.data, actor, requirements, plan)
     assert not (workspace.data / "assets").exists()

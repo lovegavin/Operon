@@ -54,7 +54,7 @@ def hold_worker(data, task_id, *, create):
 def matches(task, receipt):
     """Require the sealed, unmodified record of this exact task and approval."""
     plan = task["plan_ref"]
-    return (tasks.valid_plan_ref(plan) and task.get("command") == DEPLOY_ASSETS
+    return (tasks.valid_plan_ref(plan, historical=True) and task.get("command") == DEPLOY_ASSETS
             and task.get("kind") == "asset-plan" and task.get("target") == "local"
             and isinstance(receipt, dict)
             and receipt.get("schema") == "receipt/1"

@@ -497,57 +497,6 @@ def readiness_report(plan: Mapping[str, Any],
     }
 
 
-def _strict_install_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
-    """Build a strict installable plan for a resolved capsule plan.
-
-    Capsule plans name concrete runs, not installable store artifacts.  To use
-    the same transactional installer we adapt each resolved requirement to a
-    store entry.  The version is derived from the file/tree digest so two
-    plans that use the same requirement id for different content never
-    collide on one store target.
-    """
-
-    from .plan import finalize_plan
-
-    entries: list[dict[str, Any]] = []
-    for entry in plan["entries"]:
-        target = Path(entry["path"])
-        if not target.exists():
-            raise AssetError("asset_source_missing", "resolved asset path is missing: " + str(target))
-        digest = entry.get("sha256")
-        if digest is None:
-            try:
-                digest = tree_sha256(target)
-            except OSError as error:
-                raise AssetError("asset_source_missing", "resolved asset path is unreadable: " + str(target)) from error
-        source: dict[str, Any] = {
-            "kind": "local",
-            "path": str(target),
-            "mode": "link",
-            "size": entry["size"],
-        }
-        if entry.get("sha256"):
-            source["sha256"] = entry["sha256"]
-        item: dict[str, Any] = {
-            "id": entry["requirement_id"],
-            "version": "resolved-" + digest[:16],
-            "kind": "resource",
-            "platform": "any",
-            "unpack": "none",
-            "size": entry["size"],
-            "sources": [source],
-        }
-        if entry.get("sha256"):
-            item["sha256"] = entry["sha256"]
-        entries.append(item)
-    adapted = {
-        "schema": "asset-plan/1",
-        "source": {"type": "library", "name": "resolved-capsule"},
-        "entries": entries,
-    }
-    return finalize_plan(adapted)
-
-
 def _checked_file(item: dict, paths) -> dict:
     """Check alternatives in declaration order, retaining only one matching source."""
     label = f"{item['entry']}/{item['path']}"
@@ -620,27 +569,12 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
 
     base = Path(base_dir) if base_dir is not None else Path.cwd()
     original_plan: dict[str, Any] | None = None
-    from .resolver import is_resolver_plan, validate_resolved
-    if is_resolver_plan(plan):
-        if fetched_dir is not None:
-            raise AssetError("asset_plan_invalid", "Resolved requirements already identify local files")
-        original_plan = validate_resolved(plan)
-        unresolved = original_plan.get("unresolved") or ()
-        if unresolved:
-            identifiers = ", ".join(str(item.get("requirement_id", "?")) for item in unresolved)
-            raise AssetError(
-                "asset_unresolved",
-                "capsule asset plan still has unresolved requirements: " + identifiers,
-            )
-        plan = _strict_install_plan(original_plan)
-        file_set = False
-    else:
-        plan = validate_plan(plan)
-        if "files" in plan["source"]:
-            raise AssetError("permission_denied", "Deploy these files through the authenticated root")
-        if fetched_dir is not None:
-            original_plan = plan
-            plan = _plan_with_fetched_sources(plan, Path(fetched_dir), base)
+    plan = validate_plan(plan)
+    if "files" in plan["source"]:
+        raise AssetError("permission_denied", "Deploy these files through the authenticated root")
+    if fetched_dir is not None:
+        original_plan = plan
+        plan = _plan_with_fetched_sources(plan, Path(fetched_dir), base)
 
     def report(**event: Any) -> None:
         # Progress reporting is an observer. A broken observer must never turn

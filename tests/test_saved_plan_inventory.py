@@ -259,8 +259,8 @@ def test_store_id_selection_cannot_show_or_remove_a_duplicate(analysts, tmp_path
 
 
 @pytest.mark.parametrize("problem", ["duplicate", "only-in-other-folder", "unreadable", "linked-directory"])
-def test_resolved_plan_save_also_checks_both_folders(tmp_path, problem):
-    from operon.assets import resolver
+def test_read_only_resolution_checks_both_folders(tmp_path, problem):
+    from operon.assets import inspection
     from test_asset_resolver_plan_v0 import _resolved_plan
     from test_analysis_sync_recovery import directory_link
 
@@ -276,12 +276,12 @@ def test_resolved_plan_save_also_checks_both_folders(tmp_path, problem):
         second.parent.mkdir()
         if problem == "only-in-other-folder":
             original.rename(second)
-            assert resolver.save_plan(data, document) == second
+            assert inspection.saved_match(data, document["plan_id"]) == (second, document)
             assert not original.exists() and second.read_bytes() == raw
             return
         second.write_bytes(b"{" if problem == "unreadable" else raw)
     with pytest.raises(plan.AssetError) as error:
-        resolver.save_plan(data, document)
+        inspection.saved_match(data, document["plan_id"])
     assert error.value.code == "asset_plan_invalid" and original.read_bytes() == raw
 
 
@@ -321,21 +321,25 @@ def test_a_short_name_collision_does_not_replace_an_existing_selection(analysts,
 
 @pytest.mark.parametrize("success", [True, False])
 def test_remote_deployment_material_cannot_change_saved_inventory(tmp_path, success):
-    from test_asset_resolver_plan_v0 import _accounts, _resolved_plan, _root_app
+    from test_asset_resolver_plan_v0 import _accounts, _resolved_plan, _resource_plan, _root_app
     from operon.root_cli import CLIError
 
     _accounts(tmp_path)
     app = _root_app(tmp_path)
-    doc, _ = _resolved_plan(tmp_path)
+    historical, _ = _resolved_plan(tmp_path)
+    source = tmp_path / "data/workspaces/alice/rows.csv"
+    source.write_bytes(b"a,b\n1,2\n")
+    doc = _resource_plan(source)
     session = app.accounts.issue_remote_session("owner")["session_token"]
     args = {"remote_session": session, "plan": doc, "mode": "copy"}
     before = app._remote_asset_plan_list(args)
+    assert [item["plan_id"] for item in before["plans"]] == [historical["plan_id"]]
     files = plan._plan_files(app.data)
     if success:
         result = app._remote_asset_deploy_plan(args)
         assert result["plan_id"] == doc["plan_id"] and [row["id"] for row in result["installed"]] == ["rows"]
     else:
-        (tmp_path / "data/workspaces/alice/first.csv").unlink()
+        source.unlink()
         with pytest.raises(CLIError):
             app._remote_asset_deploy_plan(args)
     assert app._remote_asset_plan_list(args) == before

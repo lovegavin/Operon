@@ -3988,11 +3988,14 @@ class RootApp:
         _, account = self._remote_session_account(params)
         from .assets import AssetError
 
-        access = saved_assets.PlanAccess(self.accounts, account, saved_assets.local_identity(self.root, self.data))
         original = params.get("plan")
         if not isinstance(original, dict):
             raise CLIError("invalid_argument", "plan must be an object", EXIT_USAGE)
         try:
+            from .assets.plan import require_current_plan
+
+            require_current_plan(original)
+            access = saved_assets.PlanAccess(self.accounts, account, saved_assets.local_identity(self.root, self.data))
             checked = saved_assets.save_plan(self.data, original, access, allow_new=True)
         except AssetError as error:
             code = EXIT_AUTH if error.code == "permission_denied" else EXIT_TARGET
@@ -4034,10 +4037,9 @@ class RootApp:
         if mode not in ("auto", "link", "copy"):
             raise CLIError("invalid_request", "mode must be auto, link or copy", EXIT_USAGE)
         from .assets import AssetError, validate_plan
-        from .assets.resolver import is_resolver_plan, validate_resolved
 
         try:
-            (validate_resolved if is_resolver_plan(plan) else validate_plan)(plan)
+            validate_plan(plan)
         except AssetError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error
 
