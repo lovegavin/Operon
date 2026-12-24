@@ -222,6 +222,7 @@ function resetSessionView() {
   state.assetLibraries = [];
   state.assetOperators = [];
   state.assetOperatorLibrary = "";
+  resetAssetCheck();
   state.editingAssetPlan = null;
   state.editingAssetPlanTarget = null;
   state.savedAssetPlans = [];
@@ -6425,6 +6426,7 @@ function renderLocalizedSnapshots() {
     renderAssetOperatorCount();
     renderSavedAssetPlanRows();
     renderAssetPlanLabels();
+    renderAssetCheck();
     renderAssetDependencies();
     if (state.assetDepEditing >= 0) openAssetDepEditor(state.assetDepEditing);
   }
@@ -7777,6 +7779,7 @@ function renderAssetPlanEditor() {
 }
 
 function closeAssetPlanEditor() {
+  resetAssetCheck();
   state.editingAssetPlan = null;
   state.editingAssetPlanCanManage = false;
   state.editingAssetPlanOwner = "";
@@ -7810,6 +7813,7 @@ async function openAssetPlanEditor(plan) {
     assetSavedStatus(`当前账户不能编辑${owner ? ` ${owner} 的` : "这份"}资产计划：只有计划作者或本根所有者/管理员可以编辑。`, true);
     return;
   }
+  resetAssetCheck();
   state.editingAssetPlan = JSON.parse(JSON.stringify(plan));
   state.editingAssetPlanCanManage = true;
   state.editingAssetPlanOwner = owner;
@@ -7849,6 +7853,7 @@ function renderSavedAssetPlanRows() {
       : L("当前账户在本根上不是管理员：这里只列出你自己的资产计划。你可以编辑、保存自己的计划；只有本根的所有者/管理员可以下令部署或补全。", "This account is not an admin on this root: only your own asset plans are listed. You can edit and save your own plans; only this root's owner/admin can order deployment/completion.");
   }
   if (!plans.length) {
+    syncAssetActions();
     host.innerHTML = `<p class="asset-empty small">${esc(rootIsAdmin ? L(`${label}下还没有可查看的资产计划。可用上方 01 / 02 步骤生成计划，或把已有计划上传到本根。`, "There are no asset plans to show on this root yet. Use steps 01 / 02 above to create one, or upload an existing plan to this root.") : L(`${label}下还没有你自己的资产计划。可用上方 01 / 02 步骤生成计划，或把已有计划上传到本根。`, "You do not have any asset plans on this root yet. Use steps 01 / 02 above to create one, or upload an existing plan to this root."))}</p>`;
     return;
   }
@@ -7894,12 +7899,14 @@ async function loadSavedAssetPlans() {
       throw Object.assign(new Error(error.message || String(error)), { code: error.code || "plan_list_failed" });
     }
     state.savedAssetPlans = document.plans || [];
+    checkListedSelection();
     if (count) count.textContent = `${label} · ${assetCount(state.savedAssetPlans.length, "条计划", "plan")}`;
     renderSavedAssetPlanRows();
     assetSavedStatus(L(`已读取 ${state.savedAssetPlans.length} 条计划。`, `Loaded ${assetCount(state.savedAssetPlans.length, "条计划", "plan")}.`));
   } catch (error) {
     if (requestSeq !== state.assetSavedPlansRequestSeq) return;
     state.savedAssetPlans = [];
+    state.assetCheck = null;
     renderSavedAssetPlanRows();
     if (count) count.textContent = `${label} · ${L("读取失败", "load failed")}`;
     assetSavedStatus(L(`读取计划失败：${assetErrorText(error)}`, `Could not load plans: ${assetErrorText(error)}`), true);
@@ -7934,6 +7941,7 @@ async function runSavedPlanRow(planId, target) {
   if (!targetRootCanAdmin(target)) { assetSavedStatus(targetAdminDenialText(target), true); return; }
   if (state.assetPlanRunBusy) { assetSavedStatus("已有部署任务正在提交，请稍候再试。"); return; }
   const epoch = state.sessionEpoch;
+  state.assetCheck = null;
   state.assetPlanRunBusy = true;
   syncAssetActions();
   try {
@@ -7967,12 +7975,185 @@ async function deleteSavedPlanRow(planId, target) {
   }
 }
 
+function assetDigest(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function verificationRef(plan) {
+  if (!assetDigest(plan?.plan_id)) return null;
+  const digest = plan.content_sha256 ?? plan.plan_id;
+  return assetDigest(digest) ? {plan_id: plan.plan_id, content_sha256: digest} : null;
+}
+
+function assetEditorDirty() {
+  return state.assetEditingResource >= 0 || state.assetPlanModified;
+}
+
+function resetAssetCheck() {
+  state.assetCheck = null;
+  state.assetPlanModified = false;
+  state.assetPlanStale = false;
+}
+
+function checkListedSelection() {
+  const ref = verificationRef(state.editingAssetPlan);
+  if (!ref) return;
+  const matches = state.savedAssetPlans.filter(plan => plan.plan_id === ref.plan_id);
+  if (matches.length !== 1 || verificationRef(matches[0])?.content_sha256 !== ref.content_sha256) {
+    state.assetCheck = null;
+    state.assetPlanStale = true;
+  }
+}
+
+function verificationMatches(plan, report) {
+  const ref = verificationRef(plan);
+  if (!ref || !report || report.plan_id !== ref.plan_id || report.content_sha256 !== ref.content_sha256 ||
+      !Array.isArray(report.entries) || report.entry_count !== plan.entries.length ||
+      report.entries.length !== report.entry_count ||
+      report.verified_count !== report.entries.filter(row => row?.state === "verified").length) return false;
+  return report.entries.every((row, i) => {
+    const entry = plan.entries[i];
+    if (!row || !["id", "kind", "platform", "version"].every(key => row[key] === entry[key])) return false;
+    const source = row.recorded_source_sha256, size = row.recorded_source_bytes;
+    if (["missing", "mismatch", "changed", "unavailable"].includes(row.state)) {
+      return [row.sha256, row.bytes, row.artifact_type, source, size].every(v => v === undefined);
+    }
+    if (!["verified", "unconfirmed"].includes(row.state) || !["file", "tree"].includes(row.artifact_type) ||
+        !Number.isSafeInteger(row.bytes) || row.bytes < 0 || !assetDigest(row.sha256)) return false;
+    if (source !== undefined || size !== undefined) {
+      if (row.artifact_type !== "tree" || !assetDigest(source) || !Number.isSafeInteger(size) || size < 0) return false;
+    }
+    if (hasDeclaredFiles(plan) && row.artifact_type !== "file") return false;
+    if (entry.unpack && entry.unpack !== "none" && !source) return false;
+    if (entry.sha256 && (row.state !== "verified" || entry.sha256 !== (source ?? row.sha256))) return false;
+    return !entry.size || entry.size === (size ?? row.bytes);
+  });
+}
+
+function measuredAssetRow(row, selectedFiles) {
+  const labels = {
+    verified: L("已核实", "Verified"),
+    missing: L("缺失", "Missing"),
+    mismatch: L("与计划不符", "Does not match"),
+    changed: L("登记内容已变化", "Stored content changed"),
+    unavailable: L("无法核验", "Unavailable"),
+    unconfirmed: L("缺少预期摘要", "No expected digest"),
+  };
+  const hints = {
+    missing: L("请本根管理员按计划部署后重新核验。", "Ask a root administrator to deploy this item, then check again."),
+    mismatch: L("请核对所选版本、平台和来源。", "Check the version, platform and source."),
+    changed: L("请管理员检查已安装的内容和链接源，修复后重新核验。", "Ask an administrator to check the installed files and link source, then verify again."),
+    unavailable: L("请重试。若仍不可读，请管理员检查资产库和索引。", "Try again. If the issue persists, ask an administrator to check the library and index."),
+    unconfirmed: L("只能与本根登记的信息对照。请补齐来源摘要。", "Only the local index matched. Obtain the expected source digest."),
+  };
+  const ok = row.state === "verified";
+  const id = [row.id];
+  if (!selectedFiles) id.push(row.version, row.platform);
+  let details = "";
+  if (ok || row.state === "unconfirmed") {
+    const type = row.artifact_type === "tree" ? L("已安装目录", "Installed tree") : L("已安装文件", "Installed file");
+    const bytes = n => assetCount(n, "字节", "byte");
+    details = `<p>${type} · ${bytes(row.bytes)}</p><code>SHA-256 ${esc(row.sha256)}</code>`;
+    if (row.recorded_source_sha256) {
+      details += `<p>${L("安装时记录的原包", "Source recorded at installation")} · ${bytes(row.recorded_source_bytes)}</p>
+        <code>SHA-256 ${esc(row.recorded_source_sha256)}</code>`;
+    }
+  }
+  return `<li data-asset-check="${row.state}">
+    <div><strong>${esc(id.join(" · "))}</strong>
+    <span class="asset-badge ${ok ? "is-complete" : "is-gap"}">${labels[row.state]}</span></div>
+    ${details}${ok ? "" : "<p>" + hints[row.state] + "</p>"}</li>`;
+}
+
+function renderAssetCheck() {
+  const button = $("#asset-plan-verify"), host = $("#asset-verification");
+  if (!button || !host) return;
+  const plan = state.editingAssetPlan;
+  const ref = verificationRef(plan);
+  const eligible = Boolean(plan && state.editingAssetPlanTarget === "local" && plan.entries?.length);
+  const dirty = assetEditorDirty();
+  const check = state.assetCheck;
+  if (check && (check.plan !== plan || dirty)) state.assetCheck = null;
+  const current = state.assetCheck;
+  const busy = Boolean(current?.pending);
+  button.hidden = !eligible || !ref;
+  button.disabled = Boolean(button.hidden || dirty || busy || state.assetPlanStale || state.assetPlanRunBusy || state.assetSaveBusy);
+  button.textContent = busy ? L("正在核验…", "Verifying…") : L("核验本根已安装资产", "Verify installed assets");
+  button.title = state.assetPlanStale ? assetCheckError("asset_plan_changed") : dirty ? L("先保存或取消编辑。", "Save or cancel your edits first.") :
+    L("只读取本根资产库。不会下载、部署或运行。", "Read this root’s asset library without downloading, deploying or running.");
+  host.hidden = !eligible;
+  host.classList.remove("error");
+  host.setAttribute("aria-busy", String(busy));
+  if (!eligible) { host.replaceChildren(); return; }
+  if (state.assetPlanStale) {
+    host.classList.add("error");
+    host.textContent = assetCheckError("asset_plan_changed");
+    return;
+  }
+  if (!ref || dirty || !current || busy) {
+    host.textContent = !ref ? L("这份计划不支持逐件核验。", "Per-item checks are unavailable for this plan.")
+      : dirty ? L("保存更改或取消编辑后，可核验已保存的计划。", "Save or cancel your edits before checking the saved plan.")
+      : busy ? L("正在逐件读取本根已安装的内容…", "Reading installed artifacts on this root…")
+      : L("核验只读取本根资产库。工作区内的源文件仍需另行部署。", "Checks read the installed library. Workspace files require separate deployment.");
+    return;
+  }
+  if (current.error) {
+    host.classList.add("error");
+    host.textContent = assetCheckError(current.error);
+    return;
+  }
+  const report = current.report;
+  host.innerHTML = `<div class="asset-check-tally"><strong>${L(
+    "已核实 " + report.verified_count + " / " + report.entry_count + " 项",
+    report.verified_count + " of " + report.entry_count + " verified")}</strong>
+    <time datetime="${current.when.toISOString()}">${esc(current.when.toLocaleString(currentLanguage() === "zh" ? "zh-CN" : "en-US"))}</time></div>
+    <ul>${report.entries.map(row => measuredAssetRow(row, hasDeclaredFiles(plan))).join("")}</ul>`;
+}
+
+function assetCheckError(code) {
+  if (["asset_plan_changed", "asset_plan_not_found", "asset_plan_invalid"].includes(code)) {
+    return L("无法确认这份已保存的计划。请刷新列表，重新打开当前计划后核验。",
+      "Could not confirm this saved plan. Refresh the list and reopen the current plan before checking again.");
+  }
+  if (["permission_denied", "unauthorized", "forbidden", "not_logged_in"].includes(code)) {
+    return L("无法继续核验，请重新登录并核对访问权限。", "Sign in again and check access to this plan.");
+  }
+  return L("未能确认核验结果，请检查连接后重试。", "No verification result was confirmed. Check the connection and try again.");
+}
+
+async function checkInstalledAssets() {
+  const plan = state.editingAssetPlan;
+  const args = verificationRef(plan);
+  if (!args || state.editingAssetPlanTarget !== "local" || $("#asset-plan-verify").disabled) return;
+  const epoch = state.sessionEpoch;
+  const check = state.assetCheck = {plan, pending: true};
+  renderAssetCheck();
+  try {
+    const report = await runQuery("analysis.verify-assets", args);
+    if (!verificationMatches(plan, report)) throw new Error("Invalid asset check");
+    check.report = report;
+    check.when = new Date();
+  } catch (error) {
+    check.error = error?.code || "unavailable";
+  } finally {
+    check.pending = false;
+    if (epoch === state.sessionEpoch && state.assetCheck === check && state.editingAssetPlan === plan) {
+      if (["asset_plan_changed", "asset_plan_not_found", "asset_plan_invalid"].includes(check.error)) {
+        state.assetPlanStale = true;
+      }
+      syncAssetActions();
+    }
+  }
+}
+
+
 function syncAssetActions() {
+  renderAssetCheck();
   const busy = Boolean(state.assetSaveBusy || state.assetPlanRunBusy || state.assetUploadBusy || state.assetResolving);
   const panels = [...document.querySelectorAll("#asset-resources-list .reference-picker")];
   const sending = panels.some(panel => panel.dataset.sending === "true");
   const preparing = panels.some(panel => panel.dataset.blocking === "true");
-  for (const panel of panels) panel.disabled = busy;
+  for (const panel of panels) panel.disabled = busy || state.assetPlanStale;
   for (const control of document.querySelectorAll(
     "#asset-editor-close, #asset-saved-load, #asset-resolve-library, #asset-resolve-capsule, " +
     "#asset-upload-submit, #asset-resources-list [data-asset-resource-edit]")) {
@@ -7980,18 +8161,20 @@ function syncAssetActions() {
   }
   for (const button of document.querySelectorAll("#asset-saved-rows [data-asset-plan-action]")) {
     button.disabled = button.hasAttribute("data-restricted") || busy || sending ||
-      (preparing && button.dataset.assetPlanAction === "run");
+      (button.dataset.assetPlanAction === "run" && (preparing ||
+        (button.dataset.planId === state.editingAssetPlanPlanId && (assetEditorDirty() || state.assetPlanStale))));
   }
   const plan = state.editingAssetPlan;
   const fixed = hasDeclaredFiles(plan);
-  const editable = Boolean(plan && state.editingAssetPlanCanManage);
+  const editable = Boolean(plan && state.editingAssetPlanCanManage && !state.assetPlanStale);
   const target = state.editingAssetPlanTarget || "local";
   const deploy = editable && targetRootCanAdmin(target);
   const run = $("#asset-plan-run");
   $("#asset-plan-save").disabled = busy || preparing || !editable;
   $("#asset-plan-add-entry").disabled = busy || !editable || fixed;
   run.disabled = busy || preparing || !deploy || (fixed && !plan.entries.length);
-  run.title = !deploy ? targetAdminDenialText(target) : preparing ?
+  run.title = state.assetPlanStale ? assetCheckError("asset_plan_changed") :
+    !deploy ? targetAdminDenialText(target) : preparing ?
     L("先保存文件或清除选择。", "Save the file or clear the selection first.") :
     fixed && !plan.entries.length ? L("无需部署外部文件。", "No external files to deploy.") :
     L("保存并部署到本根", "Save and deploy on this root");
@@ -8060,6 +8243,7 @@ function applyAssetResourceEditor(index) {
         assetPlanStatus(L("请填写管理员工作区内的相对路径。", "Enter a relative workspace path."), true);
         return;
       }
+      state.assetPlanModified = true;
       entry.sources = [{kind: "local", path, mode: "hardlink"}];
       cancelAssetResourceEditor();
       assetPlanStatus(L("已更新文件路径，请保存计划。", "File path updated. Save the plan to keep it."));
@@ -8073,6 +8257,7 @@ function applyAssetResourceEditor(index) {
       assetPlanStatus("链接路径必须是本根上的绝对路径（以 / 开头）。", true);
       return;
     }
+    state.assetPlanModified = true;
     entry.sources = [{ kind: "local", path, mode: draft.localMode || "link" }];
     delete entry.urls;
     state.assetEditingResource = -1;
@@ -8100,6 +8285,7 @@ function applyAssetResourceEditor(index) {
     return;
   }
   const existing = Array.isArray(entry.sources) ? entry.sources : [];
+  state.assetPlanModified = true;
   entry.sources = urls.map((url, i) => {
     const prev = Object.assign({}, existing[i] || {});
     delete prev.kind;
@@ -8126,6 +8312,7 @@ function addAssetPlanEntry() {
   } else {
     entry = { requirement_id: `manual-${stamp}`, kind: "file", mount: `new-resource-${stamp}`, path: "", sources: [] };
   }
+  state.assetPlanModified = true;
   plan.entries.push(entry);
   const index = plan.entries.length - 1;
   state.assetEditingResource = index;
@@ -8165,6 +8352,7 @@ async function saveAssetPlanEditor() {
     }
     const saved = document && document.plan;
     if (!saved) throw Object.assign(new Error("服务未返回已保存的计划"), { code: "save_failed" });
+    resetAssetCheck();
     selected = state.editingAssetPlan = JSON.parse(JSON.stringify(saved));
     state.editingAssetPlanCanManage = typeof saved.can_manage === "boolean" ? saved.can_manage : true;
     state.editingAssetPlanTarget = target;
@@ -8198,6 +8386,7 @@ async function runSavedAssetPlan() {
   if (!(await saveAssetPlanEditor())) return;
   if (state.assetPlanRunBusy) { assetPlanStatus("已有部署任务正在提交，请稍候再试。"); return; }
   const epoch = state.sessionEpoch;
+  state.assetCheck = null;
   state.assetPlanRunBusy = true;
   syncAssetActions();
   const plan = state.editingAssetPlan;
@@ -8226,6 +8415,7 @@ function bindAssetPage80Events() {
     if (event.key === "Enter") { event.preventDefault(); $("#asset-saved-load").click(); }
   });
   on("#asset-editor-close", "click", closeAssetPlanEditor);
+  on("#asset-plan-verify", "click", checkInstalledAssets);
   on("#asset-plan-add-entry", "click", addAssetPlanEntry);
   on("#asset-plan-save", "click", () => { saveAssetPlanEditor().catch(() => {}); });
   on("#asset-plan-run", "click", () => { runSavedAssetPlan().catch(() => {}); });

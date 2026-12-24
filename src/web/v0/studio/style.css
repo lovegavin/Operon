@@ -1466,6 +1466,16 @@ select#theme, select#lang {
 .asset-edit-grid .asset-control:not(.asset-grow) { flex: 0 1 220px; }
 .asset-edit-grid input { width: 100%; }
 .asset-edit-hint { margin: 7px 0 0; line-height: 1.6; }
+#asset-plan-verify { margin-top: 12px; max-width: 100%; white-space: normal; }
+#asset-verification { margin-top: 8px; }
+#asset-verification ul { list-style: none; padding: 0; margin: 0; }
+#asset-verification li { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+#asset-verification .asset-check-tally, #asset-verification li > div {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px;
+}
+#asset-verification time, #asset-verification p { color: var(--muted); }
+#asset-verification p { margin: 4px 0 0; }
+#asset-verification code { font: 12px/1.6 var(--asset-mono); white-space: normal; overflow-wrap: anywhere; }
 .asset-resource-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .asset-footer-spacer { flex: 1; }
 .asset-resource-footer button { min-height: 36px; }

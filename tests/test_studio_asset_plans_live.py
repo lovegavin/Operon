@@ -207,6 +207,16 @@ EXTRACT = CHOOSE + r"""
   check(!el('plan-editor').hidden && el('saved-count').textContent.includes('1 ') &&
         el('resources-list').innerText.includes('m49-regions.csv'), el('status').textContent);
   const library = q('.asset-plan-row').dataset.planId;
+  const checks = [];
+  const inspect = async (who, state) => {
+    const verify = el('plan-verify'), checked = el('verification');
+    check(!verify.disabled && !verify.hidden, who + ' can check saved plan');
+    verify.click();
+    await wait('checked library', () => !verify.disabled);
+    check(checked.querySelector('[data-asset-check="' + state + '"]'), checked.textContent);
+    checks.push({who, state, digest:checked.textContent.match(/SHA-256 ([a-f0-9]{64})/)?.[1] || null});
+  };
+  await inspect('alice', 'missing');
   check(el('plan-run').disabled && el('plan-add-entry').disabled &&
         !el('resources-list').querySelector('.reference-picker'), 'locked pins');
   el('resolve-capsule').click();
@@ -215,11 +225,14 @@ EXTRACT = CHOOSE + r"""
   check(other && el('saved-count').textContent.includes('2 ') &&
         el('editor-title').textContent.includes(other.dataset.planId), el('status').textContent);
   const plan = other.dataset.planId;
+  check(!el('verification').querySelector('li'), 'new selection');
+  await inspect('alice', 'missing');
   check(doc.querySelectorAll('[data-asset-dep-view]').length === 4 && el('plan-run').disabled,
         'all frozen operators');
   await switchTo('Bob');
   await assets(0);
-  check(!el('plan-capsule').value && !el('saved-rows').querySelector('button'), 'no shared capsule');
+  check(!el('plan-capsule').value && !el('saved-rows').querySelector('button') &&
+        el('verification').hidden && !el('verification').textContent, 'no shared capsule or results');
   await switchTo('Owner');
   await assets(2);
   check(!el('plan-capsule').value, 'administrator gets plans, not raw inputs');
@@ -250,6 +263,7 @@ EXTRACT = CHOOSE + r"""
   q('#credential-cancel').click();
   await wait('cancel', () => !el('plan-run').disabled);
   check(el('plan-edit-status').textContent.includes('已取消部署'), 'cancelled without submission');
+  await inspect('owner', 'missing');
   el('plan-run').click();
   await wait('repeat confirmation', () => q('#credential-dialog').open);
   q('#credential-input').value = 'Owner-Test-12345';
@@ -258,8 +272,19 @@ EXTRACT = CHOOSE + r"""
   await wait('deployment', () => !el('plan-run').disabled);
   const task = deployment().match(/task1_[0-9a-f]{16}/)?.[0];
   check(task, deployment());
+  check(!el('verification').querySelector('li'), 'deployment clears previous checks');
   await observe({revision, capsule, task, plan, library, failed});
+  await inspect('owner', 'verified');
   await switchTo('Alice');
+  await assets(2);
+  for (const id of [plan, library]) {
+    q('[data-plan-id="' + id + '"] [data-asset-plan-action="edit"]').click();
+    await wait('open saved selection', () => el('editor-title').textContent.includes(id));
+    check(el('plan-run').disabled && !el('resources-list').querySelector('.reference-picker'), 'verification only');
+    await inspect('alice', 'verified');
+  }
+  q('#nav a[href="#/analysis"]').click();
+  await wait('analysis again', () => !q('#page-analysis').hidden && !field('find').disabled);
   input('group', '大区'); input('value','金额');
   await click('find');
   await choose('matches',failed);
@@ -271,7 +296,7 @@ EXTRACT = CHOOSE + r"""
   const success = await result();
   check(success.run !== failed && success.capsule === capsule, 'fresh run');
   for (const kind of ['groups','chart','report']) field('download-' + kind).click();
-  await observe(success);
+  await observe({...success, checks});
 """
 
 
@@ -321,6 +346,12 @@ def test_extract_from_library_and_capsule_approve_deployment_then_recover(publis
     resume.set()
     observed = observations.get(timeout=35)
     assert observed.get("rows") == [["Africa", "1", "3", "3"], ["Asia", "2", "12", "6"]], observed
+    assert observed["checks"] == [
+        {"who": who, "state": "missing" if i < 3 else "verified", "digest": None if i < 3 else published["sha256"]}
+        for i, who in enumerate(["alice", "alice", "owner", "owner", "alice", "alice"])
+    ]
+    assert len(command_tasks.list_tasks(data)) == 1
+    record_property("approval_checks", json.dumps(observed["checks"]))
     listing = verify_exports(tmp_path, accounts, url, observed, wait_for_downloads(tmp_path))
     capsule, = listing["capsules"]
     assert set(capsule["runs"]) == {first["failed"], observed["run"]}
