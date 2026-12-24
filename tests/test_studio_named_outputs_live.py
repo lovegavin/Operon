@@ -317,6 +317,11 @@ STEP_LOOKUP = DRIVER + r"""
     check(data.ok, 'persisted run returned');
     if (mismatch === 'pause') await new Promise(done => { unblock = done; });
     else if (mismatch === 'forbidden') return win.Response.json({ok:false, error:{code:'permission_denied'}});
+    else if (mismatch === 'plain') {
+      const chart = data.result.steps.find(item => item.id === 'sales_chart');
+      chart.outputs = {svg:'<svg>not a chart</svg>', other:chart.outputs.svg};
+      data.result.steps.find(item => item.id === 'cost_report').outputs = {svg:chart.outputs.other};
+    }
     else if (mismatch === 'output') data.result.result.resolved = 'changed';
     else if (mismatch === 'duplicate') data.result.steps[1].id = data.result.steps[0].id;
     else if (mismatch === 'incomplete') delete data.result.steps[1].outputs_sha256;
@@ -344,6 +349,21 @@ STEP_LOOKUP = DRIVER + r"""
       pick('step-output', port);
       const text = field('step-value').textContent;
       check(field('step-value').childElementCount === 0, 'outputs are inert text');
+      const preview = field('step-chart'), source = field('step-source');
+      if (port === 'svg') {
+        await preview.decode();
+        check(!source.hidden && !source.open && preview.naturalWidth && !field('step-value').checkVisibility(),
+              'show chart before source');
+        for (const [locale, label] of [['en','View SVG source'],['zh','查看 SVG 原文']]) {
+          language(locale);
+          check(source.querySelector('summary').textContent === label && field('step-value').textContent === text,
+                'translate preview without changing SVG');
+        }
+        source.querySelector('summary').click();
+      } else {
+        check(source.hidden && !source.open && !preview.hasAttribute('src') && field('step-value').getClientRects().length,
+              'show text again');
+      }
       outputs[port] = port === 'groups' ? JSON.parse(text) : text;
     }
     const item = {id, outputs, operator:{name:field('step-operator').textContent,
@@ -363,9 +383,28 @@ STEP_LOOKUP = DRIVER + r"""
     await open();
     check(emptySteps() && field('step-status').textContent && link.href === prior, 'reject ' + mismatch);
   }
+  mismatch = 'plain';
+  await open();
+  for (const [step, port] of [['sales_chart','svg'], ['sales_chart','other'], ['cost_report','svg']]) {
+    pick('step',step);
+    pick('step-output',port);
+    check(field('step-source').hidden && !field('step-chart').hasAttribute('src') &&
+      field('step-value').textContent.startsWith('<svg') && !field('step-value').childElementCount &&
+      field('step-value').getClientRects().length && link.href === prior, 'plain text fallback ' + step + port);
+  }
+  load.click();
   mismatch = '';
   await open();
   check(!detail.hidden && !field('step-status').textContent, 'retry after a failed read');
+  const image = field('step-chart');
+  image.decode = () => Promise.reject(new Error('decode failed'));
+  pick('step','sales_chart');
+  await wait('decode fallback', () => field('step-source').hidden && !image.hasAttribute('src'));
+  delete image.decode;
+  check(field('step-value').textContent.startsWith('<svg') && field('step-value').getClientRects().length &&
+        !field('step-status').textContent && link.href === prior, 'decode failure preserves original and download');
+  pick('step','cost_chart');
+  await image.decode();
   input('run-id','');
   check(emptySteps() && card.hidden && empty(), 'switch clears step data');
   input('run-id',first);
@@ -378,7 +417,7 @@ STEP_LOOKUP = DRIVER + r"""
   unblock();
   await new Promise(done => setTimeout(done, 50));
   check(card.hidden && emptySteps() && empty() && !options('capsules').length, 'no cross-account response');
-  check(requests.length === 12 && requests.every(args => args.capsule === capsule && args.run === first), 'exact run reads');
+  check(requests.length === 13 && requests.every(args => args.capsule === capsule && args.run === first), 'exact run reads');
   await observe({shown, reads:requests.length, run:first});
 """
 

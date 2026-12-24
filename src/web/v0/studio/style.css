@@ -1828,7 +1828,9 @@ body.canvas-mode #page-canvas #canvas-result { flex: 0 0 auto; max-height: 110px
 #analysis-step-detail .step-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 #analysis-step-detail .step-identity span { font-size: 12px; color: var(--muted); }
 #analysis-step-operator { color: var(--accent); font-weight: 600; }
-#analysis-step-digests summary { cursor: pointer; color: var(--accent); }
+#analysis-step-chart:not([hidden]) { display: block; max-width: 100%; height: auto; margin: 12px 0; }
+#analysis-step-source { margin-bottom: 8px; }
+#analysis-step-detail summary { cursor: pointer; color: var(--accent); }
 #analysis-result-identity { overflow-wrap: anywhere; margin: 0 0 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 #analysis-result-identity, #analysis-step-digests dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; font-size: 12px; }
 #analysis-result-identity dt, #analysis-step-digests dt { color: var(--muted); }

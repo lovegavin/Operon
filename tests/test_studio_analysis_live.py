@@ -1696,7 +1696,24 @@ async function exercise() {
     field('load-steps').click();
     await wait('grouped steps', () => !field('load-steps').disabled);
     check(!field('step-detail').hidden && field('step-operator').textContent === 'table.group', 'group step');
-    await observe({...view, nodes:options('step'), first:JSON.parse(field('step-value').textContent), calls});
+    const first = JSON.parse(field('step-value').textContent), nodes = options('step');
+    const final = field('download-chart').href;
+    field('step').value = 'chart';
+    field('step').dispatchEvent(new Event('change', {bubbles:true}));
+    const preview = field('step-chart'), source = field('step-source'), raw = field('step-value');
+    check(preview && source && !source.open && source.contains(raw), 'chart with collapsed source');
+    await preview.decode();
+    const url = preview.src;
+    check(url.startsWith('blob:') && url !== final && preview.naturalWidth > 0 && preview.getClientRects().length &&
+          raw.textContent === view.chart && !raw.childElementCount && (await (await fetch(url)).text()) === view.chart,
+          'static chart matches export');
+    source.querySelector('summary').click();
+    check(source.open && raw.getClientRects().length, 'show original SVG');
+    field('load-steps').click();
+    check(!source.open && source.hidden && !preview.hasAttribute('src') && !raw.textContent &&
+          await fetch(url).then(() => false, () => true) && field('download-chart').href === final &&
+          (await (await fetch(final)).text()) === view.chart, 'revoke only the step preview');
+    await observe({...view, nodes, first, calls});
   }
   async function roundTrip() {
     const csv = '地区,预算,实收\n华东,100,4\n华西,50,-3\n华东,200,错误\n华西,50,\n';
