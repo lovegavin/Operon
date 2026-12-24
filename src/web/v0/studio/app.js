@@ -259,29 +259,14 @@ function resetSessionView() {
   state.capsuleGraphLoading = false;
   state.capsuleGraphError = "";
   resetCapsulePage();
-  b80ReceiptView.family = "all";
-  b80ReceiptView.page = 1;
-  b80ReceiptView.families = [];
-  b80ReceiptView.familyCounts = {};
-  b80ReceiptView.loading = false;
+  resetHistoryView();
   state.mcpService = null;
   state.mcpServiceError = null;
   state.status = null;
   state.statusOutcome = { kind: "idle" };
   state.statusSeq += 1;
-  b80TaskId = null;
-  b80ReceiptId = null;
-  b80Tasks = [];
-  b80ReceiptItems = [];
-  b80TaskBusy = false;
-  b80ReceiptBusy = false;
-  b80DetailSeq += 1;
-  b80LastTasksAt = null;
-  b80LastReceiptsAt = null;
-  b80RenderedDetail = "";
-  b80RenderedReceipt = "";
   for (const selector of [
-    "#task-detail", "#receipt-detail", "#account-detail", "#capsule-detail",
+    "#account-detail", "#capsule-detail",
     "#operator-detail", "#library-detail", "#library-tables", "#plan-detail",
     "#remote-workspace", "#workspace-identity", "#root-audit-detail", "#token-detail", "#modules-status",
   ]) {
@@ -293,7 +278,7 @@ function resetSessionView() {
     if (node) { node.hidden = true; node.innerHTML = ""; node.textContent = ""; }
   }
   for (const selector of [
-    "#task-rows", "#receipt-rows", "#overview-task-rows", "#account-rows",
+    "#account-rows",
     "#capsule-rows", "#library-rows", "#plan-rows", "#token-rows",
     "#profile-rows", "#remote-rows", "#root-audit-rows", "#operator-rows",
     "#asset-saved-rows", "#asset-operators", "#asset-deps-list",
@@ -405,6 +390,7 @@ async function login(event) {
     // A successful login is a new authorization boundary, even when the
     // previous view did not go through the normal sign-out path.
     state.sessionEpoch += 1;
+    resetHistoryView();
     analysisPage.reset();
     state.tokenOpSeq += 1;
     state.tokenGeneration += 1;
@@ -421,11 +407,12 @@ async function login(event) {
 }
 
 async function enterApp() {
+  const epoch = state.sessionEpoch;
   showApp();
   paintStatus(state.statusOutcome);
   // Pages load their local compute-location snapshot on demand.
   await Promise.all([refreshStatus(), refreshCatalog(), refreshReceipts()]);
-  route();
+  if (epoch === state.sessionEpoch) route();
 }
 
 async function refreshStatus() {
@@ -574,87 +561,6 @@ async function runCommand(event) {
   } catch (error) {
     if (epoch !== state.sessionEpoch || command !== state.selected) return;
     output.textContent = `${b80ErrorBrief(error)}`;
-  }
-}
-
-let taskCache = [];
-
-function taskLabel(kind) {
-  if (kind === "asset-plan") return L("资产计划", "asset plan");
-  if (kind === "capsule-build") return L("胶囊打包", "capsule build");
-  if (kind === "capsule-run") return L("胶囊运行", "capsule run");
-  return kind;
-}
-
-function taskStatusText(task) {
-  const state = b80StateLabel(task.state || "unknown");
-  const progress = task.progress ? ` → ${b80StateLabel(task.progress.state || "unknown")}` : "";
-  return `${state}${progress}`;
-}
-
-function renderTaskRows() {
-  const body = $("#task-rows");
-  if (!body) return;
-  const filter = (($("#receipt-account-filter") || {}).value) || "all";
-  const rows = (taskCache || []).filter((item) => filter === "all" || item.account === filter);
-  body.innerHTML = rows.length ? rows.map((item) => `
-    <tr data-task-id="${esc(item.task_id || "")}">
-      <td>${esc(item.created_at || "")}</td>
-      <td>${esc(item.account || "")}</td>
-      <td>${esc(taskLabel(item.kind))}</td>
-      <td>${esc(taskStatusText(item))}</td>
-      <td>${esc(item.target || "")}</td>
-      <td>${esc(item.finished_at || "")}</td>
-    </tr>`).join("") : `<tr><td colspan="6" class="muted">${esc(L("暂无后台任务。", "No background tasks yet."))}</td></tr>`;
-}
-
-function syncTaskAccountFilter() {
-  const select = $("#receipt-account-filter");
-  if (!select) return;
-  const current = select.value || "all";
-  const accounts = Array.from(new Set((taskCache || []).map((item) => item.account).filter(Boolean))).sort();
-  select.innerHTML = `<option value="all">${esc(L("全部账户", "All accounts"))}</option>` + accounts.map((account) => `<option value="${esc(account)}">${esc(account)}</option>`).join("");
-  select.value = accounts.includes(current) || current === "all" ? current : "all";
-}
-
-async function refreshTasks() {
-  try {
-    const document = await api("/api/tasks?limit=100");
-    taskCache = document.tasks || [];
-    syncTaskAccountFilter();
-    renderTaskRows();
-  } catch (_) { /* keep current rows */ }
-}
-
-function showTask(taskId) {
-  const task = (taskCache || []).find((item) => item.task_id === taskId);
-  if (!task) return;
-  const detail = $("#task-detail");
-  detail.hidden = false;
-  detail.textContent = pretty(task);
-}
-
-async function refreshReceipts() {
-  try {
-    const document = await api("/api/receipts?limit=50");
-    $("#receipt-rows").innerHTML = (document.items || []).map((item) => {
-      const id = item.receipt_id || item.id || "";
-      return `
-      <tr data-id="${esc(id)}">
-        <td>${esc(id)}</td><td>${esc(item.account || "")}</td><td>${esc(item.command)}</td>
-        <td>${esc(item.state || item.status || "")}</td><td>${esc(item.seq)}</td><td>${esc(item.started_at || item.created_at || "")}</td>
-      </tr>`;
-    }).join("");
-  } catch (_) { /* keep current rows */ }
-  await refreshTasks();
-}
-
-async function showReceipt(id) {
-  try {
-    const document = await api(`/api/receipts/${encodeURIComponent(id)}`);
-    $("#receipt-detail").textContent = pretty(document);
-  } catch (error) {
-    $("#receipt-detail").textContent = `${b80ErrorBrief(error)}`;
   }
 }
 
@@ -6502,22 +6408,13 @@ function bind() {
     if (command) openCommand(command);
   });
   $("#command-form").addEventListener("submit", runCommand);
-  $("#receipts-refresh").addEventListener("click", refreshReceipts);
-  const receiptAccountFilter = $("#receipt-account-filter");
-  if (receiptAccountFilter) receiptAccountFilter.addEventListener("change", renderTaskRows);
-  const taskRows = $("#task-rows");
-  if (taskRows) taskRows.addEventListener("click", (event) => {
-    const row = event.target.closest("tr[data-task-id]");
-    if (row) showTask(row.dataset.taskId);
-  });
-
   setInterval(() => {
     const page = document.getElementById("page-receipts");
     // A receipts response can be slow (the API reads up to 500 receipts and
     // joins tasks). Do not start overlapping refreshes: each one bumps seq and
     // makes the previous in-flight response stale, leaving the list loading
     // forever. Wait for the current request to finish first.
-    if (page && !page.hidden && !b80ReceiptView.loading) refreshReceipts().catch(() => {});
+    if (state.token && page && !page.hidden && !b80ReceiptView.loading) refreshReceipts().catch(() => {});
   }, 3000);
   $("#refresh-capsules").addEventListener("click", () => loadCapsulesPage().catch((error) => {
     const output = $("#capsule-detail");
@@ -6881,10 +6778,6 @@ function bind() {
     }
     canvasState.drag = null;
     canvasState.link = null;
-  });
-  $("#receipt-rows").addEventListener("click", (event) => {
-    const row = event.target.closest("tr[data-id]");
-    if (row) showReceipt(row.dataset.id);
   });
 }
 
@@ -8744,9 +8637,10 @@ let b80ReceiptId = null;
 let b80Tasks = [];
 let b80ReceiptItems = [];
 let b80TaskBusy = false;
-let b80ReceiptBusy = false;
 let runCapsuleInFlight = false;
 let b80DetailSeq = 0;
+let b80TaskDetailSeq = 0;
+let b80ReceiptRead = 0;
 let b80LastTasksAt = null;
 let b80LastReceiptsAt = null;
 let b80RenderedDetail = "";
@@ -9238,18 +9132,55 @@ function b80TaskRow(task) {
     <td>${b80Pill(task.state)}</td><td>${esc(b80When(task.created_at))}</td><td class="b80-chevron">›</td>
   </tr>`;
 }
+function resetHistoryView() {
+  b80ReceiptView.seq += 1;
+  b80ReceiptView.family = "all";
+  b80ReceiptView.page = 1;
+  b80ReceiptView.families = [];
+  b80ReceiptView.familyCounts = {};
+  b80ReceiptView.loading = false;
+  b80TaskId = null;
+  b80ReceiptId = null;
+  b80Tasks = [];
+  b80ReceiptItems = [];
+  b80TaskBusy = false;
+  b80TaskDetailSeq += 1;
+  b80ReceiptRead = 0;
+  b80DetailSeq += 1;
+  b80LastTasksAt = null;
+  b80LastReceiptsAt = null;
+  b80RenderedDetail = "";
+  b80RenderedReceipt = "";
+  for (const selector of ["#task-rows", "#receipt-rows", "#overview-task-rows", "#overview-task-note",
+      "#receipt-family-tabs", "#receipt-page-info", "#receipt-page-note", "#receipts-updated", "#tasks-updated"]) {
+    const node = $(selector);
+    if (node) { node.innerHTML = ""; node.textContent = ""; }
+  }
+  for (const selector of ["#task-detail", "#receipt-detail"]) {
+    const detail = $(selector);
+    if (detail) { detail.hidden = true; detail.innerHTML = ""; detail.textContent = ""; }
+  }
+  $("#receipt-page-prev").disabled = true;
+  $("#receipt-page-next").disabled = true;
+}
+
 async function refreshTasks() {
-  if (b80TaskBusy) return;
+  if (b80TaskBusy || !state.token) return;
+  const epoch = state.sessionEpoch;
   b80TaskBusy = true;
   try {
     const document = await api("/api/tasks?limit=50");
+    if (epoch !== state.sessionEpoch) return;
     b80Tasks = Array.isArray(document.tasks) ? document.tasks : [];
     b80LastTasksAt = new Date();
     b80RenderTaskLists();
   } catch (error) {
+    if (epoch !== state.sessionEpoch) return;
     const tbody = $("#task-rows");
     if (tbody) tbody.innerHTML = `<tr class="b80-empty-row"><td colspan="4">${b80ErrorNote(error)}</td></tr>`;
-  } finally { b80TaskBusy = false; }
+  } finally {
+    if (epoch === state.sessionEpoch) b80TaskBusy = false;
+  }
 }
 function b80RenderTaskLists() {
     const tbody = $("#task-rows");
@@ -9280,19 +9211,19 @@ function b80SetTaskDetail(html) {
 async function showTask(taskId) {
   b80TaskId = taskId;
   b80RenderedDetail = "";
-  const seq = ++b80DetailSeq;
+  const seq = ++b80TaskDetailSeq;
   $("#task-detail").hidden = false;
   $("#task-detail").innerHTML = `<div class="b80-loading"><span class="b80-spinner" aria-hidden="true"></span>${esc(L("正在读取任务与最新步骤…", "Loading the task and latest steps…"))}</div>`;
   try {
     const document = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
-    if (seq !== b80DetailSeq) return;
+    if (seq !== b80TaskDetailSeq) return;
     const task = document.task;
     if (!task) throw Object.assign(new Error("task missing"), { code: "task_unknown" });
     const index = b80Tasks.findIndex((item) => item.task_id === task.task_id);
     if (index >= 0) b80Tasks[index] = task;
     b80SetTaskDetail(b80RenderTask(task));
   } catch (error) {
-    if (seq !== b80DetailSeq) return;
+    if (seq !== b80TaskDetailSeq) return;
     $("#task-detail").innerHTML = b80ErrorNote(error);
   }
 }
@@ -9306,12 +9237,15 @@ function b80ReceiptRow(item) {
   </tr>`;
 }
 async function refreshReceipts() {
+  if (!state.token) return;
   const view = b80ReceiptView;
   const seq = ++view.seq;
+  const detail = b80DetailSeq;
   view.loading = true;
   // Task rows are the live progress surface. Refresh them before the slower
   // receipt-list join, then reconcile again after the join completes.
   await refreshTasks().catch(() => {});
+  if (seq !== view.seq) return;
   try {
     const suffix = view.family === "all" ? "" : `&family=${encodeURIComponent(view.family)}`;
     const document = await api(`/api/receipts?limit=500${suffix}`);
@@ -9330,6 +9264,8 @@ async function refreshReceipts() {
     b80UpdateUpdatedTime("#receipts-updated", b80LastReceiptsAt);
     await refreshTasks();
     if (seq !== view.seq) return;
+    // A click during list loading has already started its own detail read.
+    if (detail !== b80DetailSeq || b80ReceiptRead) return;
     if (b80ReceiptId) await b80RefreshOpenReceipt();
   } catch (error) {
     if (seq !== view.seq) return;
@@ -9416,9 +9352,11 @@ async function b80RefreshOpenReceipt() {
   if (!b80ReceiptId) return;
   const wanted = b80ReceiptId;
   const seq = ++b80DetailSeq;
+  b80ReceiptRead = seq;
   try {
     const document = await api(`/api/receipts/${encodeURIComponent(wanted)}`);
     if (seq !== b80DetailSeq || b80ReceiptId !== wanted) return;
+    $("#receipt-read-error")?.remove();
     b80SetReceiptDetail(b80RenderReceipt(document));
     const consoleNode = $("#b80-receipt-console");
     if (!consoleNode) return;
@@ -9436,11 +9374,20 @@ async function b80RefreshOpenReceipt() {
     }
   } catch (error) {
     if (seq !== b80DetailSeq || b80ReceiptId !== wanted) return;
-    if (error.status === 404) { b80ReceiptId = null; $("#receipt-detail").innerHTML = b80ErrorNote(error); }
-    else $("#receipt-detail").innerHTML += b80ErrorNote(error);
+    if (error.status === 404) b80ReceiptId = null;
+    const panel = $("#receipt-detail");
+    if (!b80ReceiptId || !b80RenderedReceipt) {
+      panel.innerHTML = b80ErrorNote(error);
+    } else {
+      $("#receipt-read-error")?.remove();
+      panel.insertAdjacentHTML("afterbegin", `<div id="receipt-read-error">${b80ErrorNote(error)}</div>`);
+    }
+  } finally {
+    if (b80ReceiptRead === seq) b80ReceiptRead = 0;
   }
 }
 function b80ClearReceiptDetail() {
+  b80ReceiptRead = 0;
   b80ReceiptId = null;
   b80RenderedReceipt = "";
   // Invalidate a slow receipt or console read that started for the old row.
@@ -9462,6 +9409,7 @@ function b80SetReceiptDetail(html) {
   $("#receipt-detail").innerHTML = html;
 }
 async function showReceipt(receiptId) {
+  if (b80ReceiptRead && b80ReceiptId === receiptId) return;
   b80ReceiptId = receiptId;
   b80RenderedReceipt = "";
   $("#receipt-detail").hidden = false;

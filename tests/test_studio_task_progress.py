@@ -43,7 +43,8 @@ def test_task_refresh_keeps_the_existing_full_page_and_does_not_drop_older_rows(
     assert "b80Tasks.length\n      ? b80Tasks.map(b80TaskRow).join(\"\")" in render
     # The earlier read must be allowed to fail without aborting the receipt
     # path; refreshTasks owns its error presentation and busy-state reset.
-    assert "b80TaskBusy = true;" in tasks and "finally { b80TaskBusy = false; }" in tasks
+    assert "b80TaskBusy = true;" in tasks
+    assert "if (epoch === state.sessionEpoch) b80TaskBusy = false;" in tasks.split("finally {", 1)[1]
 
 
 def test_task_detail_sealed_and_live_receipt_buttons_have_a_delegated_click_handler():

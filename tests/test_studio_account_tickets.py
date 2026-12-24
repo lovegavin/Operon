@@ -68,7 +68,7 @@ def test_with_ticket_retries_same_command_and_args_once_with_fresh_ticket() -> N
 
 def test_generic_command_form_uses_ticket_challenge_instead_of_direct_post() -> None:
     js = APP.read_text(encoding="utf-8")
-    run_command = _between(js, "async function runCommand(", "let taskCache = [];")
+    run_command = _between(js, "async function runCommand(", "async function runQuery(")
 
     assert 'const document = await commandWithTicket(command.id, args);' in run_command
     assert 'await api("/api/execute"' not in run_command
