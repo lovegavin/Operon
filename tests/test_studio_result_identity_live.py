@@ -55,7 +55,9 @@ GROUPED = IDENTITY + r"""
   choose(latest);
   check(!field('build').disabled && field('open-hint').hidden, 'return to open revision');
   choose(original);
+  const labels = field('saved').textContent;
   await click('open');
+  check(field('saved').textContent === labels, 'opening preserves all saved revision labels');
   check(!field('build').disabled && field('open-hint').hidden && field('value').value === '预算' &&
         field('csv').value === csv, 'opened original');
   await click('build');
@@ -154,7 +156,9 @@ MISSING_CHOICE = IDENTITY + r"""
   await click('refresh');
   check(field('saved').value === old && field('revision').textContent === latest &&
         field('build').disabled && !field('open-hint').hidden, 'pending revision restored');
+  const restored = selected();
   await click('open');
+  check(selected() === restored && !restored.includes('无法核验'), 'opened revision keeps its restored label');
   check(field('revision').textContent === old && field('value').value === '预算' &&
         field('csv').value === csv, 'original graph and unchanged CSV');
   await click('build');

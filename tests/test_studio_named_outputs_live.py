@@ -127,14 +127,36 @@ DRIVER = r"""
 
 
 ROUND_TRIP = DRIVER + r"""
-  const displayed = {};
+  const displayed = {}, images = {};
+  const preview = field('output-chart'), source = field('output-source');
   for (const key of options('output-names')) {
     names.value = key;
     names.dispatchEvent(new Event('change', {bubbles:true}));
-    check(names.selectedOptions[0].text === key && value.childElementCount === 0, 'plain text ' + key);
+    check(names.selectedOptions[0].text === key && value.childElementCount === 0, 'inert output ' + key);
     displayed[key] = key.endsWith('_rows') ? JSON.parse(value.textContent) : value.textContent;
+    if (key.endsWith('_figure')) {
+      check(preview && !preview.hidden && !source.hidden && !source.open && source.contains(value) &&
+            !value.checkVisibility(), 'preview named chart before source ' + key);
+      await preview.decode();
+      check(preview.naturalWidth === 850 && preview.getClientRects().length &&
+            (await (await fetch(preview.src)).text()) === displayed[key], 'chart matches named result ' + key);
+      images[key] = preview.src;
+      for (const [locale, label] of [['en','View SVG source'],['zh','查看 SVG 原文']]) {
+        language(locale);
+        check(source.querySelector('summary').innerText === label && preview.src === images[key] &&
+              !source.open && value.textContent === displayed[key], 'keep named chart ' + locale);
+      }
+      source.querySelector('summary').click();
+      check(source.open && value.getClientRects().length, 'expand named source');
+    } else {
+      check(source.hidden && !source.open && !preview.hasAttribute('src') && value.getClientRects().length,
+            'restore plain output ' + key);
+    }
   }
-  check(!panel.querySelector('svg,img,iframe,object') && displayed.sales_figure.includes('<svg'), 'inert SVG');
+  check(!panel.querySelector('svg,iframe,object') && Object.keys(images).length === 2, 'isolated named charts');
+  for (const url of Object.values(images)) {
+    check(await fetch(url).then(() => false, () => true), 'revoke prior named chart');
+  }
   const selected = names.value, text = value.textContent;
   for (const [locale, label, notice] of [['en','Download all outputs','final graph outputs'],
                                           ['zh','下载全部输出','最终输出']]) {
@@ -166,9 +188,12 @@ ROUND_TRIP = DRIVER + r"""
     reads.length === 1 && reads[0].code === 'ok' && !reads[0].args.format, 'standard grouped view');
   input('capsule', capsule); input('run-id', first);
   await named('lookup');
-  const old = link.href;
+  const old = link.href, oldImage = preview.src;
+  check(oldImage.startsWith('blob:'), 'first named chart loaded');
   await logout();
-  check(empty() && await fetch(old).then(() => false, () => true), 'sign-out revokes the download');
+  check(empty() && !preview.hasAttribute('src') && source.hidden &&
+        await fetch(oldImage).then(() => false, () => true) &&
+        await fetch(old).then(() => false, () => true), 'sign-out revokes both URLs');
   await login('Bob');
   check(empty() && !options('capsules').length, 'separate history');
   input('capsule', capsule); input('run-id', first);
@@ -397,14 +422,39 @@ STEP_LOOKUP = DRIVER + r"""
   await open();
   check(!detail.hidden && !field('step-status').textContent, 'retry after a failed read');
   const image = field('step-chart');
-  image.decode = () => Promise.reject(new Error('decode failed'));
-  pick('step','sales_chart');
-  await wait('decode fallback', () => field('step-source').hidden && !image.hasAttribute('src'));
-  delete image.decode;
-  check(field('step-value').textContent.startsWith('<svg') && field('step-value').getClientRects().length &&
-        !field('step-status').textContent && link.href === prior, 'decode failure preserves original and download');
+  const source = field('step-source'), raw = field('step-value');
+  for (const decode of [undefined, () => Promise.reject(new Error('decode failed'))]) {
+    image.decode = decode;
+    pick('step','sales_chart');
+    await wait('native image load', () => image.complete);
+    check(!image.hidden && image.naturalWidth === 850 && !source.open && source.contains(raw) &&
+          !raw.checkVisibility(), 'a missing or rejected decode does not discard a valid chart');
+    delete image.decode;
+  }
+  // A broken image URL should leave the values readable and the verified source collapsed.
+  const create = win.URL.createObjectURL;
+  try {
+    win.URL.createObjectURL = () => create(new win.Blob(['broken'], {type:'image/svg+xml'}));
+    pick('step','sales_chart');
+  } finally {
+    win.URL.createObjectURL = create;
+  }
+  await wait('unavailable chart', () => image.hidden && !image.hasAttribute('src'));
+  const labels = field('step-labels'), warning = field('step-chart-error');
+  check(!warning.hidden && labels.getClientRects().length && labels.textContent.includes('Africa: 4') &&
+        !source.hidden && !source.open && !raw.checkVisibility() &&
+        raw.textContent === shown.find(row => row.id === 'sales_chart').outputs.svg &&
+        link.href === prior, 'chart load failure preserves values, source and download');
+  for (const [locale, text] of [['en','Chart preview unavailable'],['zh','图表暂时无法显示']]) {
+    language(locale);
+    check(warning.innerText.includes(text), 'localized chart fallback');
+  }
+  source.querySelector('summary').click();
+  check(raw.getClientRects().length && !raw.childElementCount, 'source available after failure');
   pick('step','cost_chart');
   await image.decode();
+  check(warning.hidden && !source.open && !image.hidden && !raw.checkVisibility(),
+        'next chart clears the prior error');
   input('run-id','');
   check(emptySteps() && card.hidden && empty(), 'switch clears step data');
   input('run-id',first);

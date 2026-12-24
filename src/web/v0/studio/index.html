@@ -306,7 +306,13 @@ operon account bootstrap</pre>
           <a id="analysis-download-outputs" class="text-link" download="outputs.json">Download all outputs (JSON)</a>
         </div>
         <label>Output name<select id="analysis-output-names" data-no-i18n></select></label>
-        <pre id="analysis-output-value"></pre>
+        <div class="analysis-scroll">
+          <p id="analysis-output-chart-error" class="small muted" role="status" hidden>Chart preview unavailable. Values are shown below.</p>
+          <img id="analysis-output-chart" class="analysis-chart-preview" alt="Group means" hidden>
+          <div id="analysis-output-labels" class="analysis-chart-labels" data-no-i18n></div>
+        </div>
+        <pre id="analysis-output-value" tabindex="0" data-no-i18n></pre>
+        <details id="analysis-output-source" class="analysis-chart-source" hidden><summary>View SVG source</summary></details>
       </section>
       <section id="analysis-steps" class="card" hidden>
         <dl id="analysis-result-identity">
@@ -330,11 +336,13 @@ operon account bootstrap</pre>
             <code id="analysis-step-operator"></code>
             <span>Implementation version</span><code id="analysis-step-version"></code>
           </div>
-          <div class="analysis-scroll"><img id="analysis-step-chart" alt="Group means" hidden>
-            <div id="analysis-step-labels" data-no-i18n></div>
+          <div class="analysis-scroll">
+            <p id="analysis-step-chart-error" class="small muted" role="status" hidden>Chart preview unavailable. Values are shown below.</p>
+            <img id="analysis-step-chart" class="analysis-chart-preview" alt="Group means" hidden>
+            <div id="analysis-step-labels" class="analysis-chart-labels" data-no-i18n></div>
           </div>
-          <pre id="analysis-step-value" tabindex="0"></pre>
-          <details id="analysis-step-source" hidden><summary>View SVG source</summary></details>
+          <pre id="analysis-step-value" tabindex="0" data-no-i18n></pre>
+          <details id="analysis-step-source" class="analysis-chart-source" hidden><summary>View SVG source</summary></details>
           <details id="analysis-step-digests">
             <summary>Recorded SHA-256 digests</summary>
             <dl>

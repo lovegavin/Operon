@@ -1215,6 +1215,8 @@ function setLocationCheck(row, check) {
     const button = status.parentElement.querySelector("[data-remote-check]");
     if (button) button.disabled = !!check.busy;
   }
+  refreshRunTargets();
+  refreshRunComputeNodes();
   analysisPage.refreshTargets();
 }
 
@@ -4544,6 +4546,7 @@ Object.assign(I18N_ZH, {
   "Graph outputs": "图的最终输出", "Output name": "输出名称",
   "Result revision": "结果修订",
   "View SVG source": "查看 SVG 原文",
+  "Chart preview unavailable. Values are shown below.": "图表暂时无法显示，下方列出了各组数值。",
   "Run steps": "运行步骤", "Execution step": "执行步骤", "Output port": "输出端口",
   "View the operator versions and outputs recorded for this run. Intermediate outputs may include input data.": "可查看本次运行实际使用的算子版本和各步输出。中间输出可能包含输入数据。",
   "Recorded SHA-256 digests": "记录中的 SHA-256 摘要", "All step outputs": "本步全部输出",
@@ -5776,7 +5779,7 @@ const analysisPage = (() => {
     renderPreview();
     showHistoryWarning(field("saved-warning"), unavailableSaves);
     showHistoryWarning(field("matches-warning"), unavailableMatches);
-    for (const option of field("saved").querySelectorAll("option:disabled")) {
+    for (const option of field("saved").querySelectorAll("option[disabled]")) {
       option.text = L("修订暂时无法核验，请刷新或重新选择", "Revision unavailable. Refresh or choose another revision.") + " · " + option.value;
     }
     for (const option of field("saved").querySelectorAll("option[data-current]")) {
@@ -5788,7 +5791,7 @@ const analysisPage = (() => {
         L("选择一条运行记录", "Choose a run");
     }
     field("chart").alt = L("各组均值", "Group means");
-    field("step-chart").alt = field("chart").alt;
+    field("step-chart").alt = field("output-chart").alt = field("chart").alt;
     field("status").textContent = [notice && L(...notice), cannotRun(value("capsule")) && executionUnavailable()]
       .filter(Boolean).join("\n");
   }
@@ -5857,7 +5860,7 @@ const analysisPage = (() => {
     }
     field("steps").hidden = !target;
     field("step-detail").hidden = true;
-    clearStepChart();
+    clearChartPreview("step");
     field("step-digests").open = false;
     field("step").replaceChildren();
     field("step-output").replaceChildren();
@@ -5867,38 +5870,58 @@ const analysisPage = (() => {
     renderStepStatus();
   }
 
-  function clearStepChart() {
-    const image = field("step-chart"), source = field("step-source");
+  function clearChartPreview(prefix) {
+    const image = field(prefix + "-chart"), source = field(prefix + "-source");
+    image.onerror = null;
     if (image.hasAttribute("src")) URL.revokeObjectURL(image.src);
     image.removeAttribute("src");
-    image.hidden = source.hidden = true;
+    image.hidden = source.hidden = field(prefix + "-chart-error").hidden = true;
     source.open = false;
-    field("step-labels").textContent = "";
-    if (source.contains(field("step-value"))) source.before(field("step-value"));
+    field(prefix + "-labels").textContent = "";
+    const raw = field(prefix + "-value");
+    if (source.contains(raw)) source.before(raw);
+  }
+
+  function renderOutputValue(prefix, data, allowChart) {
+    clearChartPreview(prefix);
+    const raw = field(prefix + "-value");
+    raw.textContent = typeof data === "string" ? data : pretty(data);
+    if (!allowChart || typeof data !== "string" || !data.startsWith("<svg ")) return;
+
+    // Named exports carry values without port types. Only preview a verified static bar chart.
+    let svg;
+    try {
+      svg = staticChart(data);
+    } catch {
+      return;
+    }
+    const labels = Array.from(svg.querySelectorAll("g > title"), item => item.textContent);
+    if (!labels.length || !svg.querySelector("g > rect")) return;
+    const image = field(prefix + "-chart"), source = field(prefix + "-source");
+    const error = field(prefix + "-chart-error");
+    field(prefix + "-labels").textContent = labels.join(" · ");
+    source.append(raw);
+    source.hidden = false;
+    try {
+      const url = URL.createObjectURL(new Blob([data], {type: "image/svg+xml;charset=utf-8"}));
+      // The browser can display an SVG even when the optional decode() API rejects.
+      image.onerror = () => {
+        if (image.src !== url) return;
+        URL.revokeObjectURL(url);
+        image.removeAttribute("src");
+        image.hidden = true;
+        error.hidden = false;
+      };
+      image.src = url;
+      image.hidden = false;
+    } catch {
+      error.hidden = false;
+    }
   }
 
   function renderStepOutput() {
-    clearStepChart();
     const step = stepRows[field("step").selectedIndex], port = field("step-output").value;
-    const data = step.outputs[port], raw = field("step-value");
-    raw.textContent = typeof data === "string" ? data : pretty(data);
-    if (step.operator.name !== "chart.bar" || port !== "svg" || typeof data !== "string") return;
-
-    // Keep the recorded text and the final download independent of this optional preview.
-    const image = field("step-chart"), source = field("step-source");
-    try {
-      const svg = staticChart(data);
-      field("step-labels").textContent = Array.from(svg.querySelectorAll("g > title"), item => item.textContent).join(" · ");
-      const url = URL.createObjectURL(new Blob([data], {type: "image/svg+xml;charset=utf-8"}));
-      image.src = url;
-      source.append(raw);
-      image.hidden = source.hidden = false;
-      image.decode().catch(() => {
-        if (image.src === url) clearStepChart();
-      });
-    } catch {
-      clearStepChart();
-    }
+    renderOutputValue("step", step.outputs[port], step.operator.name === "chart.bar" && port === "svg");
   }
 
   function renderStep() {
@@ -5979,6 +6002,7 @@ const analysisPage = (() => {
     namedOutputs = null;
     field("named").hidden = true;
     field("output-names").replaceChildren();
+    clearChartPreview("output");
     field("output-value").textContent = "";
     for (const link of field("named").querySelectorAll("a[href]")) {
       URL.revokeObjectURL(link.href);
@@ -6154,7 +6178,7 @@ const analysisPage = (() => {
   function renderOutput() {
     const name = value("output-names");
     const selected = namedOutputs && Object.hasOwn(namedOutputs, name) ? namedOutputs[name] : "";
-    field("output-value").textContent = typeof selected === "string" ? selected : pretty(selected);
+    renderOutputValue("output", selected, true);
   }
 
   async function showResult(capsule, run, epoch, executed = null) {

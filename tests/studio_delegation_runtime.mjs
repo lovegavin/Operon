@@ -278,6 +278,20 @@ evaluate("refreshRunTargets()");
 assert.deepEqual(destinations.options.map(o => o.value),["","local"]);
 assert.equal(destinations.value,"");
 evaluate("Date.now = () => " + (saved-20000));
+// A fresh review can revoke a location already selected in the run menu.
+select();
+reply = offer;
+analysis.checkRunTargets();
+await new Promise(resolve => setImmediate(resolve));
+destinations.value = "lab";
+evaluate("refreshRunComputeNodes()");
+assert.equal(el("#run-capsule-start").disabled,false);
+await action("review",{...diagnostics,compute_granted:false});
+blocked();
+assert.match(field("scope").textContent,/No compute grant/);
+assert.deepEqual(destinations.options.map(o => o.value),["","local"]);
+assert.equal(destinations.value,"");
+assert.equal(el("#run-capsule-start").disabled,true);
 for (const invalid of [{...offer,compute_granted:false},{...offer,steps:6},diagnostics,
                       {...offer,target:{...target,root_id:"wrong"}},{...offer,cost:null}]) {
   select();
