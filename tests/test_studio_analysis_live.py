@@ -271,6 +271,13 @@ def test_login_visible_after_scrolled_sign_out(live_studio, record_property):
         assert screen['header'] <= screen['brand'] < screen['title'] < screen['account'] < screen['password'], screen
         assert screen['password'] < screen['button'] <= seen['height'], screen
     assert {s['lang'] for s in seen['screens']} == {'zh-CN', 'en'}
+    if seen['page'] == 'canvas':
+        assert seen['navigation'] == [
+            dict(action=action, hash=page, title='Sign in · Operon 1.0.0', cleared=True, requests=[])
+            for action, page in (('back', '#/analysis'), ('forward', '#/canvas'))
+        ]
+        assert seen['reopened'] == dict(account='bob', page='#/canvas', title='Canvas · Operon 1.0.0',
+                                        administrator=False)
 
 
 @pytest.mark.parametrize('live_studio', ['await handoff()'], indirect=True, ids=['cli'])
@@ -1685,7 +1692,8 @@ async function exercise() {
     }
     const maxScroll = doc.documentElement.scrollHeight - win.innerHeight;
     win.scrollTo(0, maxScroll);
-    const before = win.scrollY, screens = [];
+    const before = win.scrollY, screens = [], navigation = [];
+    let reopened;
     await logout();
     const bounds = sel => q(sel).getBoundingClientRect();
     function measure() {
@@ -1700,17 +1708,36 @@ async function exercise() {
     q('#login-lang').dispatchEvent(new Event('change', {bubbles:true}));
     measure();
     if (page === 'canvas') {
-      win.history.back();
-      await wait('back while signed out', () => !q('#page-analysis').hidden);
-      win.history.forward();
-      await wait('forward while signed out', () => !q('#page-canvas').hidden);
-      measure();
-      q('#login-account').value = 'alice';
-      q('#login-password').value = 'Alice-Test-12345';
+      const send = win.fetch.bind(win), requests = [];
+      win.fetch = async (url, options) => {
+        const row = {path:new URL(url, win.location.href).pathname};
+        requests.push(row);
+        const response = await send(url, options);
+        row.status = response.status;
+        return response;
+      };
+      for (const [action, target] of [['back', '#/analysis'], ['forward', '#/canvas']]) {
+        const start = requests.length;
+        win.history[action]();
+        await wait('signed-out ' + action, () => win.location.hash === target);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        measure();
+        navigation.push({action, hash:win.location.hash, title:doc.title,
+          cleared:!q('#login-view').hidden && q('#app-view').hidden && !canvas() &&
+            !q('#whoami').textContent && !q('#menu-identity').textContent && !q('#login-password').value &&
+            !win.sessionStorage.getItem('operon.token') && !field('download-chart').hasAttribute('href'),
+          requests:requests.slice(start)});
+      }
+      win.fetch = send;
+      q('#login-account').value = 'bob';
+      q('#login-password').value = 'Bob-Test-12345';
       q('#login-form').requestSubmit();
-      await wait('reopen canvas', ready);
+      await wait('reopen canvas', () => ready() && doc.title === 'Canvas · Operon 1.0.0');
+      const restricted = ['root-audit-panel','library-installer','library-actions','topbar-accounts','menu-accounts'];
+      reopened = {account:q('#whoami').textContent, page:win.location.hash, title:doc.title,
+        administrator:restricted.some(id => q('#' + id)?.hidden !== true)};
     }
-    await observe({page, width:win.innerWidth, height:win.innerHeight, maxScroll, before, screens});
+    await observe({page, width:win.innerWidth, height:win.innerHeight, maxScroll, before, screens, navigation, reopened});
   }
   async function handoff() {
     input('group', 'team'); input('value', 'cost');

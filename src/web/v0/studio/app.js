@@ -7145,6 +7145,10 @@ const analysisPage = (() => {
 })();
 
 function route(onAnalysis) {
+  if (!state.token || $("#app-view").hidden) {
+    applyPageTitle("login");
+    return;
+  }
   const page = (location.hash || "#/overview").slice(2);
   const names = ["overview", "analysis", "canvas", "commands", "modules", "plans", "operators", "libraries", "profile", "accounts", "root", "capsules", "remotes", "assets", "receipts"];
   let name = names.includes(page) ? page : "overview";
