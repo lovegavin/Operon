@@ -487,7 +487,7 @@ def test_studio_reads_actual_steps_on_demand_and_discards_stale_replies(named_ru
     }))
 
 
-NAMED_HISTORY = r"""
+HISTORY_DRIVER = r"""
   await observe({lease:'ready'});
   await click('refresh');
   const win = doc.defaultView, send = win.fetch, commands = [], searches = [];
@@ -503,7 +503,7 @@ NAMED_HISTORY = r"""
   win.fetch = async (url, init) => {
     if (url !== '/api/execute') return send.call(win, url, init);
     const {command, args} = JSON.parse(init.body);
-    commands.push(command);
+    if (command.startsWith('analysis.')) commands.push(command);
     const reply = await send.call(win, url, init);
     if (command === 'analysis.list' && args.group) {
       const data = await reply.clone().json();
@@ -511,6 +511,35 @@ NAMED_HISTORY = r"""
     }
     return reply;
   };
+  const guide = (ids, placeholder) => {
+    const before = commands.length;
+    for (const [locale, hint, choose] of [['en','canvas',/choose|select|pick/i],['zh','画布',/选/]]) {
+      change(doc.querySelector('#lang'), locale);
+      const notice = ['status','step-status'].map(field).filter(el => el.getClientRects().length)
+        .map(el => el.innerText).join(' ');
+      check(ids.every(id => notice.includes(id)) && notice.toLowerCase().includes(hint), 'keep guidance ' + locale);
+      if (placeholder) {
+        const picker = field(placeholder);
+        check(!picker.value && choose.test(picker.selectedOptions[0]?.text || ''), 'choose ' + placeholder + ' ' + locale);
+      }
+    }
+    check(commands.length === before, 'local language changes');
+  };
+  const digest = async () => {
+    const bytes = await (await win.fetch(link.href)).arrayBuffer();
+    const hash = await win.crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,'0')).join('');
+  };
+  const toggle = async () => {
+    await click('load-steps');
+    await wait('run steps', () => !field('load-steps').disabled);
+  };
+  const noPreview = prefix => !field(prefix + '-value').textContent && !field(prefix + '-chart').hasAttribute('src') &&
+    !field(prefix + '-labels').textContent;
+"""
+
+
+NAMED_HISTORY = HISTORY_DRIVER + r"""
   for (const [group, value, step] of [['门店','支出','cost_total'], ['地区','收入','sales_total']]) {
     const start = commands.length;
     input('group', group);
@@ -537,18 +566,42 @@ NAMED_HISTORY = r"""
     check(field('named').getClientRects().length && field('result').hidden && link.href.startsWith('blob:') &&
       field('open-match').disabled &&
       field('result-identity').getClientRects().length, 'named result and identity');
-    const bytes = await (await win.fetch(link.href)).arrayBuffer();
-    const hash = await win.crypto.subtle.digest('SHA-256', bytes);
-    const sha256 = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,'0')).join('');
-    await click('load-steps');
-    await wait('run steps', () => !field('load-steps').disabled);
+    const names = field('output-names'), picker = field('step'), prior = link.href;
+    const initialOutput = names.value;
+    check(!initialOutput && noPreview('output'), 'do not show an unrelated first output for ' + step);
+    const sha256 = await digest();
+    guide([step], 'output-names');
+    const before = commands.length;
+    for (const name of options('output-names')) {
+      change(names, name);
+      check(names.value === name && field('output-value').textContent && link.href === prior, 'choose ' + name);
+    }
+    check(commands.length === before && commands.slice(start).join() === 'analysis.list,analysis.export,analysis.export',
+      'steps still private');
+    await toggle();
+    const focused = picker.value, firstGroups = field('step-value').textContent;
+    check(focused === step && field('step-output').value === 'groups' && field('step-value').getClientRects().length,
+      'first visible step for ' + step);
+    guide([step]);
+    check(picker.value === step && field('step-value').textContent === firstGroups, 'focus survives translation');
+    change(picker, step === 'cost_total' ? 'sales_total' : 'cost_total');
+    check(picker.value !== step && field('step-value').textContent !== firstGroups, 'inspect other branch');
     change(field('step'), step);
     check(field('step').value === step && field('step-value').getClientRects().length &&
       field('step-output').value === 'groups', 'matched groups');
+    const groups = JSON.parse(field('step-value').textContent);
+    await toggle();
+    check(field('step-detail').hidden && noPreview('step') && commands.length === before + 1, 'collapse locally');
+    guide([step]);
+    await toggle();
+    guide([step]);
+    check(picker.value === step && field('step-value').textContent === firstGroups && link.href === prior &&
+      commands.slice(before).join() === 'analysis.result,analysis.result', 'refocus only on explicit reads');
     rows.push({capsule, run, identity:identity(), languages, names:options('output-names'), sha256,
-      steps:options('step'), groups:JSON.parse(field('step-value').textContent)});
+      steps:options('step'), initialOutput, focused, firstGroups:JSON.parse(firstGroups), groups});
     input(step === 'cost_total' ? 'group' : 'value', '');
-    check(field('history').hidden && !options('matches').length && field('open-match').disabled &&
+    check(!field('status').textContent.includes(step) && !field('step-status').textContent.includes(step) &&
+      field('history').hidden && !options('matches').length && field('open-match').disabled &&
       !field('capsule').value && !field('run-id').value && empty(), 'column edit clears ' + step);
   }
   const submissions = commands.filter(cmd =>
@@ -576,6 +629,8 @@ def test_studio_matches_named_run_by_both_column_pairs(named_run, record_propert
         assert row['identity'] == [revision, capsule, run]
         assert row['languages'] == ['en', 'zh']
         assert sorted(row['names']) == sorted(initial['result'])
+        assert row['initialOutput'] == '' and row['focused'] == step
+        assert row['firstGroups'] == steps[step]['groups']
         assert row['sha256'] == initial['result_sha256']
         assert row['steps'] == list(steps) and row['groups'] == steps[step]['groups']
     plan, = api('list')['capsules']
@@ -583,5 +638,92 @@ def test_studio_matches_named_run_by_both_column_pairs(named_run, record_propert
     record_property('studio_named_history', json.dumps({
         'capsule': capsule, 'run': run, 'revision': revision, 'result_sha256': initial['result_sha256'],
         'searches': seen['searches'], 'steps': list(steps), 'canvas_languages': seen['rows'][0]['languages'],
+        'initial_outputs': [row['initialOutput'] for row in seen['rows']],
+        'focused_steps': [row['focused'] for row in seen['rows']],
+        'step_reads_per_search': 2,
         'explicit_lookup': True, 'cleared_on_column_edit': True, 'submissions': seen['submissions'],
     }, ensure_ascii=False))
+
+
+SAME_COLUMNS = r"""
+  input('group', '部门');
+  input('value', '实收');
+  await click('find');
+  check(options('matches').length === 1 && !matches.value && empty(), 'one unselected run');
+  change(matches, options('matches')[0]);
+  await click('lookup');
+  const prior = link.href;
+  check(field('open-match').disabled && prior.startsWith('blob:') && !field('output-names').value &&
+    noPreview('output') && !commands.includes('analysis.result'), 'keep the full export, no default data');
+  await toggle();
+"""
+
+
+MULTIPLE = HISTORY_DRIVER + SAME_COLUMNS + r"""
+  const picker = field('step'), ids = ['branch_a','branch_z'], groups = {};
+  check(!field('step-detail').hidden && !picker.value && !field('step-output').value && noPreview('step'),
+    'multiple matches wait for a choice');
+  guide(ids, 'step');
+  for (const id of ids) {
+    change(picker, id);
+    check(picker.value === id && field('step-output').value === 'groups' && field('step-value').getClientRects().length,
+      'inspect matched step ' + id);
+    groups[id] = JSON.parse(field('step-value').textContent);
+  }
+  check(link.href === prior, 'keep download');
+  await observe({searches, commands, identity:identity(), groups, sha256:await digest()});
+"""
+
+
+MISDIRECTED = HISTORY_DRIVER + r"""
+  // Simulate only a bad match ID in the filtered history. Preserve the real export and run.
+  const read = win.fetch;
+  win.fetch = async (url, init) => {
+    const response = await read(url, init);
+    if (url !== '/api/execute') return response;
+    const {command, args} = JSON.parse(init.body);
+    if (command !== 'analysis.list' || !args.group) return response;
+    const data = await response.clone().json();
+    data.result.matches[0].matched_steps = ['c1'];
+    return win.Response.json(data);
+  };
+""" + SAME_COLUMNS + r"""
+  check(noPreview('step') && !options('step').length && field('step-status').innerText &&
+    !field('named').hidden && link.href === prior, 'reject a chart as a grouping without losing the export');
+  await observe({searches, commands, identity:identity(), rejected:'c1', sha256:await digest()});
+"""
+
+
+@pytest.mark.parametrize(('live_studio', 'simulated'), [(MULTIPLE, False), (MISDIRECTED, True)],
+                         indirect=['live_studio'], ids=['multiple', 'simulated-wrong-step'])
+def test_studio_same_column_history_shows_only_explicit_group_choices(live_studio, simulated, record_property):
+    from test_analysis_named_outputs import _node
+
+    observations, resume, accounts, _ = live_studio
+    assert observations.get(timeout=35) == {'lease': 'ready'}
+    ws = Workspace(accounts.data_root, accounts.list(only='alice')[0])
+    inputs = {'x': '部门,实收,预算\nA,4,8\nA,,8\n', 'y': '部门,实收,预算\nA,3,8\nA,5,8\n'}
+    graph = {'graph_id': 'same_columns', 'inputs': {k: {'file': k + '.csv', 'type': 'text'} for k in inputs},
+             'nodes': [_node('branch_a', 'table.group', {'csv': 'input.x'}, group='部门', value='实收'),
+                       _node('branch_z', 'table.group', {'csv': 'input.y'}, group='部门', value='实收'),
+                       _node('c1', 'chart.bar', {'groups': 'branch_z.groups'}),
+                       _node('c2', 'chart.bar', {'groups': 'branch_a.groups'})],
+             'outputs': {'one': 'c1.svg', 'two': 'c2.svg'}}
+    revision = ws.save(_json(graph))['revision']
+    capsule = ws.build(revision, _json(inputs))['capsule_id']
+    record = ws.run(capsule)
+    assert record['result']['one'] == record['result']['two']
+    history = ws.list()
+    resume.set()
+    seen = observations.get(timeout=40)
+    assert 'identity' in seen, seen
+    assert seen['identity'] == [revision, capsule, record['run_id']]
+    assert seen['searches'] == [{'group': '部门', 'value': '实收', 'matched_steps': ['branch_a', 'branch_z']}]
+    assert seen['commands'] == ['analysis.list', 'analysis.export', 'analysis.export', 'analysis.result']
+    assert seen['sha256'] == record['result_sha256'] and ws.list() == history
+    if simulated:
+        assert seen['rejected'] == 'c1'
+    else:
+        assert seen['groups'] == {'branch_a': [dict(group='A', count=1, sum=4, mean=4)],
+                                  'branch_z': [dict(group='A', count=2, sum=8, mean=4)]}
+    record_property('studio_same_columns', _json(dict(seen, simulated_wrong_step=simulated)))

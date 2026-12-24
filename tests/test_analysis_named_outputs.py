@@ -332,3 +332,85 @@ def test_column_history_counts_each_run_once_and_only_follows_final_outputs(tmp_
     hit, = ws.list(group='部门', value='实收')['matches']
     assert hit == dict(capsule_id=cap, run_id=run['run_id'], revision=rev, status='succeeded',
                        matched_steps=['first', 'second'])
+
+
+@native_client
+@pytest.mark.parametrize('gateway', [
+    ('analysis.save,analysis.build,analysis.run,analysis.list,analysis.export', False)], indirect=True)
+def test_codex_traces_a_selected_figure_to_its_frozen_input_with_identical_columns(gateway, tmp_path, record_property):
+    from test_codex_queue_live import _select
+
+    config, owner, cli, key = gateway
+    columns = dict(group='部门', value='实收')
+    raw = {'x': '部门,实收\nA,4\nA,\n', 'y': '部门,实收\nA,3\nA,5\n'}
+    graph = {
+        'graph_id': 'department_means',
+        'inputs': {k: {'type': 'text', 'file': k + '.csv'} for k in raw},
+        'nodes': [
+            _node('a', 'table.group', {'csv': 'input.x'}, **columns),
+            _node('z', 'table.group', {'csv': 'input.y'}, **columns),
+            _node('c1', 'chart.bar', {'groups': 'z.groups'}),
+            _node('c2', 'chart.bar', {'groups': 'a.groups'}),
+        ],
+    }
+    runs, base = [], {}
+    with _codex(config, tmp_path / '改接图表') as (_, call):
+        for ref in ('c1.svg', 'c2.svg'):
+            saved = _payload(call('save', graph=_json(dict(graph, outputs={'figure': ref})), **base))
+            base = {'base_revision': saved['revision']}
+            cap = _payload(call('build', revision=saved['revision'], inputs=_json(raw)))['capsule_id']
+            run = _payload(call('run', capsule=cap))
+            assert (run['revision'], run['capsule_id'], run['status']) == (saved['revision'], cap, 'succeeded')
+            runs.append(run)
+        old, current = runs
+        assert all(old[k] != current[k] for k in ('revision', 'capsule_id', 'run_id'))
+        history = _payload(call('list'))
+        assert [g['revision'] for g in history['graphs'] if g['current']] == [current['revision']]
+        control = _payload(call('export', capsule=current['capsule_id'], run=current['run_id'], format='json'))
+        _verify(current, control)
+    cli('mcp-token', 'revoke', key)
+
+    readonly, key = _select(cli, owner, 'analysis.list,analysis.result,analysis.show,analysis.export')
+    with _codex(readonly, tmp_path / '按旧运行号查收') as (tools, call):
+        assert set(tools) == {'analysis__list', 'analysis__result', 'analysis__show', 'analysis__export'}
+        found = _payload(call('list', **columns))
+        expected = [dict(capsule_id=r['capsule_id'], run_id=r['run_id'], revision=r['revision'],
+                         status='succeeded', matched_steps=[node]) for r, node in ((old, 'z'), (current, 'a'))]
+        assert found == dict(columns, matches=sorted(expected, key=lambda row: row['capsule_id']))
+        selected, = [row for row in found['matches'] if row['run_id'] == old['run_id']]
+        ids = dict(capsule=selected['capsule_id'], run=selected['run_id'])
+        record = _payload(call('result', **ids))
+        assert record == old and record['steps'] == current['steps']
+        shown = _payload(call('show', revision=record['revision']))
+        assert shown['revision'] == selected['revision']
+        frozen = shown['graph']
+        assert frozen == dict(graph, outputs={'figure': 'c1.svg'})
+        nodes = {node['id']: node for node in frozen['nodes']}
+        chart, port = frozen['outputs']['figure'].split('.')
+        group, output = nodes[chart]['inputs']['groups'].split('.')
+        source = nodes[group]['inputs']['csv'].removeprefix('input.')
+        assert selected['matched_steps'] == [group] == ['z'] and source == 'y'
+        path, = (tmp_path / 'data/analysis').glob('*/capsules/' + ids['capsule'] + '/plan.json')
+        files = json.loads(path.read_bytes())['files']
+        assert json.loads(files['graph.json']) == frozen
+        assert files['inputs/' + hashlib.sha256(source.encode()).hexdigest() + '.txt'] == raw['y']
+        steps = {step['id']: step for step in record['steps']}
+        for name in (group, chart):
+            step = steps[name]
+            assert step['status'] == 'succeeded' and step['operator'] == nodes[name]['operator']
+            assert step['outputs_sha256'] == hashlib.sha256(_json(step['outputs']).encode()).hexdigest()
+        assert steps[group]['outputs'][output] == [dict(group='A', count=2, sum=8, mean=4)]
+        assert steps['a']['outputs']['groups'] == [dict(group='A', count=1, sum=4, mean=4)]
+        svg = steps[chart]['outputs'][port]
+        assert 'A: 4' in ElementTree.fromstring(svg).itertext()
+        assert svg == steps['c2']['outputs']['svg']
+        assert record['result'] == {'figure': svg} == current['result']
+        bundle = _payload(call('export', **ids, format='json'))
+        _verify(record, bundle)
+        assert bundle['files'] == control['files']
+        assert _payload(call('list')) == history
+    cli('mcp-token', 'revoke', key)
+    record_property('native_branch_history', _json(dict(
+        search=found, selected=selected, graph=frozen, source=source, steps=steps, current=current['revision'],
+        export_sha256=record['result_sha256'], final_files_equal=True, history_unchanged=True,
+        synthetic=True, model_judgement=False, acceptance=False)))

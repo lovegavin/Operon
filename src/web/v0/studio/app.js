@@ -6102,17 +6102,33 @@ const analysisPage = (() => {
     renderStatus();
   }
 
+  function offerChoice(picker) {
+    const prompt = new Option("", "", true, true);
+    prompt.disabled = true;
+    picker.prepend(prompt);
+    picker.selectedIndex = 0;
+  }
+
   function renderStepStatus() {
     const button = field("load-steps");
     button.disabled = !stepTarget || readingSteps || busy;
     button.setAttribute("aria-expanded", String(Boolean(stepRows)));
     button.textContent = readingSteps ? L("正在读取…", "Loading…") :
       stepRows ? L("收起步骤", "Hide steps") : L("查看运行步骤", "View steps");
-    field("step-status").textContent = stepError ? L(...stepError) : "";
+    const matches = stepTarget?.matches?.join(", ");
+    field("step-status").textContent = stepError ? L(...stepError) : matches ? L(
+      `按列匹配的分组节点为 ${matches}。可在画布中核对原修订的连线。`,
+      `Your columns match ${matches}. Check the original revision on the canvas.`) : "";
+    const output = field("output-names").options[0], step = field("step").options[0];
+    if (output?.value === "") output.text = L("选择本次运行的输出", "Choose a run output");
+    if (step?.value === "") step.text = L("有多个匹配，请选择步骤", "Multiple matches. Choose a step");
     field("step-resume").hidden = !stepReuse;
     field("step-resume").textContent = stepReuse ? resumeDetails(stepReuse.run, stepReuse.count) : "";
-    if (stepReuse) for (let index = 0; index < stepReuse.count; index++) {
-      field("step").options[index].text = (index + 1) + " · " + stepRows[index].id + L(" · 复用", " · Reused");
+    if (stepReuse) for (const option of field("step").options) {
+      const index = stepRows.findIndex(row => row.id === option.value);
+      if (index >= 0 && index < stepReuse.count) {
+        option.text = (index + 1) + " · " + option.value + L(" · 复用", " · Reused");
+      }
     }
   }
 
@@ -6185,12 +6201,14 @@ const analysisPage = (() => {
   }
 
   function renderStepOutput() {
-    const step = stepRows[field("step").selectedIndex], port = field("step-output").value;
+    const step = stepRows.find(row => row.id === value("step")), port = field("step-output").value;
+    if (!step) return;
     renderOutputValue("step", step.outputs[port], step.operator.name === "chart.bar" && port === "svg");
   }
 
   function renderStep() {
-    const step = stepRows[field("step").selectedIndex];
+    const step = stepRows.find(row => row.id === value("step"));
+    if (!step) return;
     field("step-operator").textContent = step.operator.name;
     field("step-version").textContent = step.operator.version;
     for (const name of ["source", "metadata", "outputs"]) {
@@ -6225,7 +6243,8 @@ const analysisPage = (() => {
           !Object.keys(step.outputs).length) return false;
       ids.add(step.id);
     }
-    return true;
+    return !selected.matches || selected.matches.every(id => record.steps.some(step =>
+      step.id === id && step.operator.name === "table.group" && Array.isArray(step.outputs.groups)));
   }
 
   async function toggleSteps() {
@@ -6250,7 +6269,11 @@ const analysisPage = (() => {
       if (record.resume_from) stepReuse = {run:record.resume_from, count:record.reused_steps};
       field("step").replaceChildren(...stepRows.map((step, index) =>
         new Option(`${index + 1} · ${step.id}`, step.id)));
-      renderStep();
+      if (selected.matches?.length > 1) offerChoice(field("step"));
+      else {
+        if (selected.matches?.length === 1) field("step").value = selected.matches[0];
+        renderStep();
+      }
       field("step-detail").hidden = false;
     } catch (error) {
       if (!current()) return;
@@ -6461,7 +6484,7 @@ const analysisPage = (() => {
       // Keep the ID available for lookup even if the export request fails.
       field("run-id").value = run;
     }
-    let record, outputs, named = false;
+    let record, display, named = false;
     try {
       record = await request("export", {capsule, run});
     } catch (error) {
@@ -6472,7 +6495,7 @@ const analysisPage = (() => {
     }
     if (epoch !== state.sessionEpoch) return;
     try {
-      outputs = await displayExport(capsule, run, epoch, executed, record, named);
+      display = await displayExport(capsule, run, epoch, executed, record, named);
     } catch {
       if (epoch !== state.sessionEpoch) return;
       clearResult();
@@ -6482,7 +6505,7 @@ const analysisPage = (() => {
       return;
     }
     if (epoch === state.sessionEpoch && capsule === value("capsule") && run === value("run-id")) {
-      resetSteps({capsule, run, outputs, revision: record.revision, result_sha256: record.result_sha256});
+      resetSteps({capsule, run, ...display, revision: record.revision, result_sha256: record.result_sha256});
       syncResultStatus(capsule, run, "succeeded");
     }
   }
@@ -6508,19 +6531,24 @@ const analysisPage = (() => {
           Object.keys(outputs).some(key => !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(key))) {
         throw new Error(L("输出与运行记录不符。", "Outputs do not match the run record."));
       }
+      const matches = match?.value === run && match.dataset.capsule === capsule && match.dataset.status === "succeeded"
+        ? match.dataset.steps?.split(", ") : undefined;
       namedOutputs = outputs;
-      field("output-names").replaceChildren(...Object.keys(outputs).map(key => new Option(key, key)));
+      const picker = field("output-names");
+      picker.replaceChildren(...Object.keys(outputs).map(key => new Option(key, key)));
+      // A matching group alone cannot identify which final output the user wants.
+      if (matches && picker.length > 1) offerChoice(picker);
       renderOutput();
       field("download-outputs").href = URL.createObjectURL(new Blob([content], {type: "application/json;charset=utf-8"}));
       field("named").hidden = false;
       notice = ["已读取图的全部最终输出。", "Loaded all final graph outputs."];
-      return outputs;
+      return {outputs, matches};
     }
     const outputs = await showGroupedFiles(record, field, () => epoch === state.sessionEpoch);
     if (epoch !== state.sessionEpoch) return;
     field("run-id").value = record.run_id;
     notice = ["已读取成功运行的结果。", "Loaded the successful run result."];
-    return outputs;
+    return {outputs};
   }
 
   async function request(action, args = {}) {
