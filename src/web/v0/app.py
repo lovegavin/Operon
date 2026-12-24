@@ -1192,32 +1192,33 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         from operon.receipts import ReceiptStore
 
         store = ReceiptStore(data_dir(root_path))
+        # Snapshot the active tasks first. Between sealing and publishing the
+        # final task the same deployment must occupy just one row.
+        live_tasks = []
+        if family is None:
+            live_tasks = command_tasks.list_tasks(
+                data_dir(root_path), limit=max(50, min(int(limit), 500)), visible=access.task,
+            )
+            for task in live_tasks:
+                if _remote_progress_pending(task):
+                    _schedule_remote_progress_refresh(task)
+        pending = {task["task_id"]: task for task in live_tasks
+                   if isinstance(task.get("task_id"), str) and task.get("request_sha256")
+                   and task.get("state") in ("queued", "running") and not task.get("receipt_id")}
         items = receipt_views.list_documents(
             store,
             limit=limit,
             family=family,
-            visible=access.receipt,
+            visible=access.receipt, pending=pending,
         )
         for item in items:
             task = _task_for_receipt(str(item.get("receipt_id") or ""))
             if task is not None and access.task(task):
                 item["task_id"] = task.get("task_id")
         if family is None:
-            # A command task is a durable local record from the instant it is
-            # submitted. Until the sealed receipt exists (possibly minutes
-            # later, while a remote root is working), project it as the live
-            # receipt row. Remote reconciliation runs in the background so a
-            # slow target cannot delay this list read.
-            live_tasks = command_tasks.list_tasks(
-                data_dir(root_path),
-                limit=max(50, min(int(limit), 500)),
-                visible=access.task,
-            )
+            sealed = {item["task_id"] for item in items if isinstance(item.get("task_id"), str)}
             for task in live_tasks:
-                if _remote_progress_pending(task):
-                    _schedule_remote_progress_refresh(task)
-            for task in live_tasks:
-                if task.get("receipt_id"):
+                if not isinstance(task.get("task_id"), str) or task.get("receipt_id") or task["task_id"] in sealed:
                     continue
                 row = receipt_views.summary(receipt_views.live_document(task))
                 row["live"] = True

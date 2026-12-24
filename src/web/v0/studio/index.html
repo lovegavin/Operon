@@ -848,6 +848,20 @@ operon account bootstrap</pre>
           <p id="asset-upload-status" class="asset-notice small" hidden></p>
         </details>
 
+        <details id="asset-deployment" data-no-i18n hidden>
+          <summary id="asset-request-title"></summary>
+          <p class="small muted" id="asset-request-note"></p>
+          <div class="asset-step-controls">
+            <label class="asset-control">
+              <span id="asset-request-label"></span>
+              <input id="asset-request-id" type="text" autocomplete="off" spellcheck="false"
+                     aria-describedby="asset-request-note" dir="ltr">
+            </label>
+            <button id="asset-request-check" class="ghost" type="button" aria-controls="asset-request-report"></button>
+          </div>
+          <div id="asset-request-report" class="asset-notice small" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+        </details>
+
         <div id="asset-plan-editor" class="asset-editor" hidden>
           <header class="asset-editor-head">
             <div>
@@ -904,6 +918,7 @@ operon account bootstrap</pre>
               <button id="asset-plan-run" class="primary" type="button">保存并部署</button>
             </div>
             <p id="asset-plan-edit-status" class="asset-notice small" hidden></p>
+            <button id="asset-request-jump" class="ghost" type="button" aria-controls="asset-deployment" data-no-i18n hidden></button>
           </section>
 
         </div>

@@ -177,6 +177,8 @@ function resetSessionView() {
   // The asset editor is a separate form with account-scoped capabilities;
   // clear its DOM and every capability flag before another principal signs in.
   state.sessionEpoch += 1;
+  resetDeployment();
+  if ($("#credential-dialog").open) $("#credential-cancel").click();
   analysisPage.reset();
   sshWorkspace.reset();
   resetAccountAuthorityView();
@@ -391,6 +393,7 @@ async function login(event) {
     // A successful login is a new authorization boundary, even when the
     // previous view did not go through the normal sign-out path.
     state.sessionEpoch += 1;
+    resetDeployment();
     resetHistoryView();
     analysisPage.reset();
     state.tokenOpSeq += 1;
@@ -885,13 +888,10 @@ async function withTicket(command, args, run, selection) {
         " " + formatLimits(args) + " " +
         L(`降低额度可能中止运行。请输入 ${who} 的密码。`, `Lower limits may stop active runs. Enter the password for ${who}.`);
     }
-    if (command === "library-installer.deploy-assets" && hasDeclaredFiles(selection)) {
-      const files = selection.entries.map(entry => entry.sources[0].path + " (SHA-256 " + entry.sha256 + ")");
-      detail = L("从你的工作区硬链接以下文件到本根共享资产库，已核验的文件将复用。修改源文件也会影响共享副本。",
-                 "Hardlink these workspace files into this root's shared asset library, reusing verified files. Changes to a source affect its shared copy.") +
-        " " + files.join(" · ") + " " + detail;
+    if (command === "library-installer.deploy-assets" && selection) {
+      detail = deploymentReview(selection) + "\n" + detail;
     }
-    const ticket = await requestTicket(purpose, detail, "local", state.account ? state.account.username : "");
+    const ticket = await requestTicket(purpose, detail, "local", state.account ? state.account.username : "", outcome.deployment_sha256);
     if (epoch !== state.sessionEpoch) throw new Error("Session changed");
     if (!ticket) {
       const cancelled = new Error("cancelled");
@@ -907,8 +907,8 @@ async function commandWithTicket(command, args) {
   return withTicket(command, args, executeCommand);
 }
 
-async function submitTask(command, args, ticket) {
-  const body = { command, args };
+async function submitTask(command, args, ticket, request = {}) {
+  const body = { ...request, command, args };
   if (ticket) body.ticket = ticket;
   return api("/api/tasks", { method: "POST", body: JSON.stringify(body) });
 }
@@ -1582,7 +1582,7 @@ async function askCredential(message, options = {}) {
   const input = $("#credential-input");
   const confirm = $("#credential-confirm");
   const cancel = $("#credential-cancel");
-  if (!dialog || !form || !input || typeof dialog.showModal !== "function") return null;
+  if (!dialog || dialog.open || !form || !input || typeof dialog.showModal !== "function") return null;
   const secret = options.secret !== false;
   $("#credential-title").textContent = options.title || L("需要管理员确认", "Administrator confirmation");
   $("#credential-detail").textContent = message;
@@ -1598,6 +1598,9 @@ async function askCredential(message, options = {}) {
       if (settled) return;
       settled = true;
       input.value = "";
+      $("#credential-detail").textContent = "";
+      $("#credential-title").textContent = "";
+      $("#credential-label").textContent = "";
       form.removeEventListener("submit", onSubmit);
       cancel.removeEventListener("click", onCancelClick);
       dialog.removeEventListener("cancel", onNativeCancel);
@@ -1620,17 +1623,24 @@ async function askCredential(message, options = {}) {
   });
 }
 
-async function requestTicket(purpose, detail, target, username) {
+async function requestTicket(purpose, detail, target, username, deploymentDigest) {
   const epoch = state.sessionEpoch;
   const password = await askCredential(detail || `请输入执行「${b80CommandLabel(purpose, purpose)}」所需的管理员密码：`);
   if (!password) return null;
   if (epoch !== state.sessionEpoch) return null;
   const body = { password, purpose };
+  if (purpose === "library-installer.deploy-assets" && assetDigest(deploymentDigest)) {
+    body.deployment_sha256 = deploymentDigest;
+  }
   if (target && target !== "local") {
     body.target = target;
     if (username) body.username = username;
   }
   const issued = await api("/api/elevated", { method: "POST", body: JSON.stringify(body) });
+  if (body.deployment_sha256 && (issued?.schema !== "ticket/1" || issued.purpose !== purpose ||
+      issued.target !== "local" || typeof issued.ticket !== "string" || !issued.ticket.trim())) {
+    throw new Error("Unconfirmed deployment approval");
+  }
   return issued.ticket;
 }
 
@@ -6332,6 +6342,7 @@ async function logout() {
 // every localized label in the same turn as the chrome, without clearing rows
 // that are already valid. Async callers refresh the snapshots afterwards.
 function renderLocalizedSnapshots() {
+  renderDeployment();
   analysisPage.renderStatus();
   // Keep the live file inputs and any unsaved path edits intact.
   if (!$("#page-assets").hidden || state.editingAssetPlan || state.assetMessages.size) {
@@ -7142,6 +7153,9 @@ async function loadAssetPlanOperators() {
 
 async function loadAssets() {
   const epoch = state.sessionEpoch;
+  renderDeployment();
+  const pending = state.deployment;
+  if (pending && ["queued", "running"].includes(pending.status) && !pending.timer) readDeployment(pending);
   // Refresh the list even if the user opens a plan while this page loads.
   const notice = ++state.assetSavedNoticeSeq;
   assetStatus("");
@@ -7284,30 +7298,332 @@ async function extractAssetPlan(button, args, progress) {
   }
 }
 
+function deploymentRef(plan) {
+  const id = plan?.plan_id;
+  if (typeof id === "string" && /^asp1_[a-f0-9]{32}$/.test(id) && assetDigest(plan.content_sha256)) {
+    return {plan_id: id, content_sha256: plan.content_sha256};
+  }
+  return verificationRef(plan);
+}
+
+function deploymentReview(plan) {
+  const ref = deploymentRef(plan);
+  const lines = [
+    L("部署到本根共享资产库", "Deploy to this root's shared asset library"),
+    L("计划编号 ", "Plan ID ") + ref.plan_id,
+    L("内容摘要 ", "Content SHA-256 ") + ref.content_sha256,
+  ];
+  if (hasDeclaredFiles(plan)) {
+    lines.push(L("从你的工作区硬链接以下文件，复用已核验的文件。修改源文件也会影响共享副本。",
+                 "Hardlink these workspace files and reuse verified files. Changes to a source affect its shared copy."));
+  } else {
+    lines.push(L("本根会尝试链接、复制或下载计划所列文件。未单独指定下载预算。", "This root will try to link, copy or download the listed files. No custom download budget was set."));
+  }
+  for (const entry of plan.entries || []) {
+    const info = assetEntrySourceInfo(entry);
+    const size = Number.isSafeInteger(entry.size) ? L(entry.size + " 字节", entry.size + " bytes") : L("大小未知", "Unknown size");
+    const digest = assetDigest(entry.sha256) ? "SHA-256 " + entry.sha256 : L("未提供预期摘要", "No expected digest");
+    lines.push([entry.id || entry.requirement_id, entry.platform, size].filter(Boolean).join(" · "));
+    const sources = entry.sources?.length ? entry.sources : [
+      ...(info.path ? [{kind: "local", path: info.path}] : []), ...info.urls.map(url => ({url})),
+    ];
+    for (const source of sources) {
+      const kind = source.kind || source.type;
+      if (kind === "local") {
+        lines.push(L("本地文件 ", "Local file ") + source.path);
+      } else if (["rsync", "scp", "git"].includes(kind)) {
+        lines.push(kind + L(" 传输不可用", " transfer unavailable"));
+      } else {
+        try {
+          const remote = new URL(source.url);
+          if (!["http:", "https:"].includes(remote.protocol)) throw new Error();
+          lines.push(L("远程来源 ", "Remote source ") + remote.origin);
+        } catch (_) {
+          lines.push(L("无法确认远程来源", "Unconfirmed remote source"));
+        }
+      }
+    }
+    if (entry.placement) lines.push(L("位置 ", "Destination ") + entry.placement);
+    lines.push(digest);
+  }
+  return lines.join("\n");
+}
+
+function matchesDeployment(view, task) {
+  const ref = task?.plan_ref;
+  return !!(task?.schema === "command-task/1" && task.correlation === view.request && task.command === "library-installer.deploy-assets" &&
+    task.kind === "asset-plan" && task.target === "local" && task.account === state.account?.username &&
+    typeof task.account_created_at === "string" && task.account_created_at && assetDigest(task.request_sha256) &&
+    (!view.signature || view.signature === task.request_sha256) &&
+    typeof task.task_id === "string" && /^task1_[a-f0-9]{16}$/.test(task.task_id) && (!view.task || view.task.task_id === task.task_id) &&
+    ["queued", "running", "succeeded", "failed", "interrupted", "cancelled"].includes(task.state) &&
+    (["succeeded", "failed"].includes(task.state) || !task.receipt_id) &&
+    deploymentRef(ref) && assetDigest(ref.content_sha256) &&
+    (!view.ref || (ref.plan_id === view.ref.plan_id && ref.content_sha256 === view.ref.content_sha256)));
+}
+
+function matchingSeal(task, receipt) {
+  if (!receipt || receipt.live || receipt.schema !== "receipt/1" || !assetDigest(receipt.sha256) ||
+      receipt.task_id !== task.task_id || receipt.task?.task_id !== task.task_id ||
+      receipt.receipt_id !== task.receipt_id || receipt.request_id !== task.correlation ||
+      receipt.executor?.account !== task.account || receipt.account_created_at !== task.account_created_at ||
+      receipt.plan_id !== task.plan_ref.plan_id || receipt.plan_sha256 !== task.plan_ref.content_sha256 ||
+      receipt.command !== task.command || receipt.target !== "local" || receipt.state !== task.state ||
+      receipt.task.state !== task.state || receipt.task.command !== task.command ||
+      receipt.task.kind !== task.kind || receipt.task.target !== task.target ||
+      !Array.isArray(receipt.artifacts)) return false;
+  if (task.state === "failed") {
+    return !receipt.artifacts.length && !!receipt.error?.code && task.error?.code === receipt.error.code;
+  }
+  if (task.state !== "succeeded" || receipt.error || task.error) return false;
+  const rows = receipt.artifacts;
+  if (!rows.every(validDeploymentRow)) return false;
+  // On recovery only the original sealed receipt survives. A normal completion
+  // also has a command result on both the task and the receipt projection.
+  if (task.recovered === true) return task.result == null && receipt.task.result == null;
+  return [task.result, receipt.task.result].every(result => {
+    if (!result || result.plan_id !== receipt.plan_id || result.content_sha256 !== receipt.plan_sha256 ||
+        !Array.isArray(result.installed) || !Array.isArray(result.skipped) || result.dry_run) return false;
+    const expected = [...result.installed, ...result.skipped];
+    return expected.length === rows.length && rows.every((row, i) =>
+      row.outcome === (i < result.installed.length ? "installed" : "skipped") &&
+      ["id", "platform", "version", "mode", "sha256", "size", "code"].every(key => row[key] === expected[i]?.[key]));
+  });
+}
+
+function validDeploymentRow(row) {
+  if (typeof row?.id !== "string" || !row.id || typeof row.mode !== "string" ||
+      (row.size !== undefined && (!Number.isSafeInteger(row.size) || row.size < 0))) return false;
+  if (row.outcome === "installed") {
+    return assetDigest(row.sha256) && (row.mode === "materialize" ||
+      row.mode.split(",").every(mode => ["hardlink", "symlink", "copy", "link"].includes(mode)));
+  }
+  if (row.outcome !== "skipped") return false;
+  return row.mode === "existing" ? assetDigest(row.sha256) :
+    row.mode === "skipped" && typeof row.code === "string" && !!row.code;
+}
+
+function deploymentCurrent(view) {
+  return view === state.deployment && view.epoch === state.sessionEpoch && !!state.token;
+}
+
+function resetDeployment() {
+  clearTimeout(state.deployment?.timer);
+  state.deployment = null;
+  const panel = $("#asset-deployment");
+  if (!panel) return;
+  panel.hidden = true;
+  panel.open = false;
+  $("#asset-request-id").value = "";
+  $("#asset-request-report").replaceChildren();
+  $("#asset-request-report").hidden = true;
+}
+
+function selectDeployment(request, ref = null, signature = null) {
+  clearTimeout(state.deployment?.timer);
+  const view = {epoch: state.sessionEpoch, request, ref, signature, busy: false, status: "checking"};
+  state.deployment = view;
+  $("#asset-request-id").value = request;
+  $("#asset-deployment").open = true;
+  renderDeployment();
+  return view;
+}
+
+async function readDeployment(view) {
+  if (!deploymentCurrent(view) || view.busy) return;
+  clearTimeout(view.timer);
+  view.timer = null;
+  view.busy = true;
+  view.receipt = null;
+  renderDeployment();
+  try {
+    const reply = await api("/api/tasks?request_id=" + view.request);
+    if (!deploymentCurrent(view)) return;
+    if (reply?.schema !== "tasks/1" || reply.ok !== true || !Array.isArray(reply.tasks) || reply.tasks.length !== 1 ||
+        !matchesDeployment(view, reply.tasks[0])) throw new Error("Unconfirmed deployment");
+    const task = reply.tasks[0];
+    view.task = task;
+    view.ref = task.plan_ref;
+    view.signature = task.request_sha256;
+    if (["queued","running"].includes(task.state)) {
+      view.status = task.state;
+      view.timer = setTimeout(() => {
+        view.timer = null;
+        if (deploymentCurrent(view) && !$("#page-assets").hidden) readDeployment(view);
+      }, 1500);
+      return;
+    }
+    if (["interrupted","cancelled"].includes(task.state)) {
+      view.status = task.state;
+      return;
+    }
+    if (!/^rcp1_[a-f0-9]{32}$/.test(task.receipt_id)) throw new Error("Missing receipt");
+    const receipt = await api("/api/receipts/" + task.receipt_id);
+    if (!deploymentCurrent(view)) return;
+    if (!matchingSeal(task, receipt)) throw new Error("Unconfirmed receipt");
+    view.receipt = receipt;
+    view.status = task.state;
+  } catch (_) {
+    if (deploymentCurrent(view)) view.status = "unknown";
+  } finally {
+    if (deploymentCurrent(view)) {
+      view.busy = false;
+      renderDeployment();
+    }
+  }
+}
+
+function deploymentArtifact(row) {
+  let label = L("已安装", "Installed"), state = "installed";
+  if (row.mode === "existing") {
+    label = L("已复用", "Reused");
+    state = "reused";
+  } else if (row.outcome === "skipped") {
+    label = L("已跳过", "Skipped");
+    state = "skipped";
+  } else if (["link", "hardlink", "symlink"].includes(row.mode)) {
+    label = L("已链接", "Linked");
+  }
+  const name = [row.id, row.platform, row.version === row.sha256 ? null : row.version].filter(Boolean).join(" · ");
+  const bytes = Number.isSafeInteger(row.size) ? " · " + L(row.size + " 字节", row.size + " bytes") : "";
+  return '<li data-deployed="' + state + '"><strong>' + esc(label) + '</strong> · ' + esc(name + bytes) +
+    (row.sha256 ? '<br><code>SHA-256 ' + esc(row.sha256) + '</code>' : '') +
+    (row.code ? '<br><code>' + esc(row.code) + '</code>' : '') + '</li>';
+}
+
+function renderDeployment() {
+  const panel = $("#asset-deployment");
+  if (!panel) return;
+  const view = state.deployment;
+  panel.hidden = !state.token || !targetRootCanAdmin("local");
+  const jump = $("#asset-request-jump");
+  jump.hidden = panel.hidden || !view?.ref || view.ref.plan_id !== state.editingAssetPlanPlanId;
+  jump.textContent = L("查看本次部署请求", "View deployment request");
+  if (panel.hidden) return;
+  $("#asset-request-title").textContent = L("查看我的部署请求", "My deployment requests");
+  $("#asset-request-note").textContent = L(
+    "断线后，用本次请求编号查找任务和回执。查询不会重新部署。",
+    "After a disconnect, look up the task and receipt by request ID. Checking never submits another deployment.");
+  $("#asset-request-label").textContent = L("请求编号", "Request ID");
+  const input = $("#asset-request-id"), check = $("#asset-request-check");
+  input.placeholder = L("32 位小写十六进制编号", "32 lowercase hexadecimal characters");
+  input.disabled = !!state.assetPlanRunBusy;
+  check.textContent = view?.busy ? L("正在查询…", "Checking…") : L("查询部署结果", "Check deployment");
+  check.disabled = input.disabled || !!view?.busy || !/^[a-f0-9]{32}$/.test(input.value.trim());
+  const info = $("#asset-request-report");
+  info.hidden = !view;
+  info.setAttribute("aria-busy", String(!!view?.busy));
+  info.dataset.state = view?.status || "";
+  if (!view) { info.replaceChildren(); return; }
+  const {status, task, ref, receipt} = view;
+  const labels = {
+    submitting: L("正在提交，请保留请求编号。", "Submitting. Keep this request ID."),
+    checking: L("正在查找本次部署…", "Looking up the deployment…"),
+    queued: L("已受理，正在排队。", "Accepted and queued."),
+    running: L("正在部署，稍后自动刷新。", "Deployment in progress. This view will refresh."),
+    unknown: L("暂时无法确认结果。请核对编号和连接，再次查询。", "Outcome unconfirmed. Check the ID and connection, then look up this request again."),
+    interrupted: L("部署中断，部分文件可能已写入。请核验已安装资产。", "Deployment interrupted. Some files may have been written. Check installed assets."),
+    cancelled: L("任务已取消。请核验已安装资产。", "Task cancelled. Check installed assets."),
+    failed: L("部署失败。请检查来源与权限，并核验已安装资产。", "Deployment failed. Review sources and permissions, then check installed assets."),
+    succeeded: L("部署命令已完成。请核对下列回执条目。", "Deployment command completed. Review the receipt below."),
+  };
+  info.classList.toggle("error", ["unknown", "interrupted", "failed"].includes(status));
+  const line = (title, value) => '<p>' + esc(title) + ' <code>' + esc(value) + '</code></p>';
+  let html = '<strong>' + esc(labels[status]) + '</strong>';
+  if (task) html += line(L("任务", "Task"), task.task_id);
+  if (ref) html += line(L("计划", "Plan"), ref.plan_id) + line(L("内容摘要", "Content SHA-256"), ref.content_sha256);
+  if (receipt) {
+    html += line(L("封存回执", "Sealed receipt"), receipt.receipt_id);
+    if (receipt.error?.code) html += line(L("错误", "Error"), receipt.error.code);
+    if (receipt.artifacts.length) {
+      html += "<ul>" + receipt.artifacts.map(deploymentArtifact).join("") + "</ul>";
+      html += '<p class="muted">' + esc(L("以上是部署时的记录。如需确认当前文件，请重新核验已安装资产。",
+        "These entries record the deployment. Check installed assets to verify the files now.")) + "</p>";
+    } else if (status === "succeeded") {
+      html += "<p>" + esc(L("回执未列出已安装文件。", "No installed files were listed.")) + "</p>";
+    }
+  }
+  if (task) html += '<button class="ghost" type="button" data-open-task="' + esc(task.task_id) + '">' +
+    esc(L("查看任务与回执", "View task and receipt")) + "</button>";
+  info.innerHTML = html;
+}
+
+function bindDeployment() {
+  const input = $("#asset-request-id"), check = $("#asset-request-check");
+  if (!input || !check) return;
+  $("#asset-request-jump").addEventListener("click", () => {
+    const panel = $("#asset-deployment");
+    panel.open = true;
+    panel.scrollIntoView({block:"start"});
+    input.focus({preventScroll:true});
+    input.select();
+  });
+  input.addEventListener("input", () => {
+    clearTimeout(state.deployment?.timer);
+    state.deployment = null;
+    renderDeployment();
+  });
+  input.addEventListener("keydown", event => {
+    if (event.key === "Enter") { event.preventDefault(); check.click(); }
+  });
+  check.addEventListener("click", () => {
+    const id = input.value.trim();
+    if (check.disabled || !targetRootCanAdmin("local") || !/^[a-f0-9]{32}$/.test(id)) return;
+    const view = state.deployment?.request === id ? state.deployment : selectDeployment(id);
+    view.status = "checking";
+    readDeployment(view);
+  });
+}
+
 async function submitAssetDeploy(planPath, feedback, selection) {
   const epoch = state.sessionEpoch;
   if (!targetRootCanAdmin("local")) { feedback(targetAdminDenialText("local"), true); return null; }
-  try {
-    feedback(["正在提交本根部署任务…", "Submitting the deployment on this root…"]);
-    const outcome = await withTicket("library-installer.deploy-assets", { plan: planPath }, submitTask, selection);
-    if (epoch !== state.sessionEpoch) return;
-    if (outcome && outcome.ok) {
-      const task = outcome.task || {};
-      feedback([`已提交本根部署任务 ${task.task_id || ""}。请在“回执”页查看进度。`,
-        `Submitted task ${task.task_id || ""} on this root. Follow its progress in Receipts.`]);
-      await refreshReceipts().catch(() => {});
-      if (epoch !== state.sessionEpoch) return;
-      return outcome;
-    }
-    const error = (outcome && outcome.error) || { code: "deploy_failed", message: "服务未返回任务信息" };
-    feedback(assetFailure(error, "未确认部署任务，请先查看回执", "Check Receipts to confirm whether the task was accepted"), true);
-    return outcome;
-  } catch (error) {
-    if (epoch !== state.sessionEpoch) return;
-    if (error.code === "cancelled") feedback(["已取消部署，未提交任务。", "Deployment cancelled. No task submitted."]);
-    else feedback(assetFailure(error, "未确认部署任务，请先查看回执", "Check Receipts to confirm whether the task was accepted"), true);
+  const ref = deploymentRef(selection);
+  if (!ref) {
+    feedback(["计划缺少可核对的内容摘要，未提交。", "No verifiable plan digest. Nothing was submitted."], true);
     return null;
   }
+  const request = {request_id: newRequestId(), plan_ref: ref};
+  let view, signature;
+  const send = async (command, args, ticket) => {
+    if (ticket) {
+      view = selectDeployment(request.request_id, ref, signature);
+      view.status = "submitting";
+      renderDeployment();
+    }
+    const outcome = await submitTask(command, args, ticket, request);
+    if (!ticket) {
+      if (outcome?.schema !== "tasks/1" || outcome.ok !== false || outcome.task || outcome.receipt_id ||
+          outcome.error?.code !== "ticket_required" || !assetDigest(outcome.deployment_sha256)) {
+        throw new Error("Missing deployment challenge");
+      }
+      signature = outcome.deployment_sha256;
+    }
+    return outcome;
+  };
+  try {
+    feedback(["正在提交本根部署任务…", "Submitting the deployment on this root…"]);
+    await withTicket("library-installer.deploy-assets", {plan: planPath}, send, selection);
+  } catch (error) {
+    if (epoch !== state.sessionEpoch) return;
+    if (!view) {
+      if (error.code === "cancelled") feedback(["已取消部署，未提交任务。", "Deployment cancelled. No task submitted."]);
+      else feedback(assetFailure(error, "未提交部署", "Deployment was not submitted"), true);
+      return null;
+    }
+  }
+  // A lost or truncated write response never authorizes another POST.
+  if (!view || !deploymentCurrent(view)) return;
+  view.status = "checking";
+  await readDeployment(view);
+  if (!deploymentCurrent(view)) return;
+  const id = view.task?.task_id;
+  feedback(id ? ["已提交本根部署任务 " + id + "。请查看部署请求或回执。",
+                 "Submitted task " + id + " on this root. See My deployment requests or Receipts."] :
+    ["尚未确认受理，请用请求编号 " + view.request + " 再次查询。",
+     "Acceptance unconfirmed. Check request " + view.request + " again."], !id);
+  refreshReceipts().catch(() => {});
+  return view.task;
 }
 
 /* build80 — API rows are the persisted plan plus non-persistent decorations
@@ -8080,6 +8396,7 @@ async function checkInstalledAssets() {
 
 
 function syncAssetActions() {
+  renderDeployment();
   renderAssetCheck();
   const busy = Boolean(state.assetSaveBusy || state.assetPlanRunBusy || state.assetUploadBusy || state.assetResolving);
   const panels = [...document.querySelectorAll("#asset-resources-list .reference-picker")];
@@ -8335,6 +8652,7 @@ async function runSavedAssetPlan() {
 }
 
 function bindAssetPage80Events() {
+  bindDeployment();
   const on = (selector, event, handler) => {
     const el = document.querySelector(selector);
     if (el) el.addEventListener(event, handler);
@@ -8806,6 +9124,8 @@ function b80FailureText(error) {
     unauthorized: ["登录已失效，请重新登录。", "Your session has expired. Sign in again."],
     task_unknown: ["找不到这条任务，或当前账户无权查看。", "This task could not be found or is not visible to the current account."],
     receipt_unknown: ["找不到这条回执，或当前账户无权查看。", "This receipt could not be found or is not visible to the current account."],
+    receipt_unconfirmed: ["无法确认此回执与部署任务相符。请核对任务与已安装资产。", "This receipt could not be matched to the deployment. Check the task and installed assets."],
+    task_interrupted: ["任务已中断，未能确认封存回执。请核对已安装资产。", "The task was interrupted without a confirmed receipt. Check installed assets."],
     receipt_not_sealed: ["这条回执还没有封存，请稍后刷新。", "This receipt is not sealed yet. Refresh again shortly."],
     network_error: ["暂时无法连接本地服务，请检查应用是否在运行。", "Cannot reach the local service. Check that the application is running."],
     command_failed: ["操作没有成功完成，请展开技术详情排查。", "The operation did not complete. Expand Technical details to investigate."],
@@ -9004,6 +9324,8 @@ function b80TaskMeta(task) {
     <div><dt>${esc(L("开始时间", "Started"))}</dt><dd>${esc(b80When(task.started_at))}</dd></div>
     <div><dt>${esc(L("结束时间", "Finished"))}</dt><dd>${esc(b80When(task.finished_at))}</dd></div>
     <div class="wide"><dt>${esc(L("任务编号", "Task ID"))}</dt><dd><code>${esc(task.task_id || "—")}</code></dd></div>
+    ${task.command === "library-installer.deploy-assets" && assetDigest(task.request_sha256) && /^[a-f0-9]{32}$/.test(task.correlation)
+      ? `<div class="wide"><dt>${esc(L("部署请求编号", "Deployment request ID"))}</dt><dd><code>${esc(task.correlation)}</code></dd></div>` : ""}
   </dl>`;
 }
 function b80RenderTask(task) {
@@ -9012,7 +9334,7 @@ function b80RenderTask(task) {
   const remoteSteps = remote ? b80Steps(remote.steps, L("远端尚未报告实际步骤", "The remote has not reported actual steps yet")) : "";
   const link = task.receipt_id
     ? `<button class="btn small primary" data-open-receipt="${esc(task.receipt_id)}">${esc(L("打开已封存回执", "Open sealed receipt"))}</button>`
-    : (["queued", "running"].includes(task.state) ? `<button class="btn small" data-open-live-receipt="${esc("live:" + task.task_id)}">${esc(L("查看实时回执", "View live receipt"))}</button>` : `<span class="b80-muted">${esc(L("任务结束后可在这里查看对应回执", "The matching receipt will be available here after the task ends"))}</span>`);
+    : (["queued", "running"].includes(task.state) ? `<button class="btn small" data-open-live-receipt="${esc("live:" + task.task_id)}">${esc(L("查看实时回执", "View live receipt"))}</button>` : `<span class="b80-muted">${esc(L("此任务没有关联的封存回执。", "No sealed receipt is linked to this task."))}</span>`);
   return `<div class="b80-detail-inner">
     ${b80TaskHeader(task)}
     ${b80TaskMeta(task)}
@@ -9232,11 +9554,11 @@ async function showTask(taskId) {
   }
 }
 function b80ReceiptRow(item) {
-  const isLive = Boolean(item.live);
+  const isLive = item.live && ["queued", "running"].includes(item.state);
   const title = b80CommandLabel(item.command, L("回执", "Receipt"));
   return `<tr data-receipt-id="${esc(item.receipt_id)}" tabindex="0" role="button" aria-label="${esc(L("查看回执：", "View receipt: "))}${esc(title)}">
     <td><strong>${esc(title)}</strong><span class="b80-row-target">${esc(b80ReceiptPartyLine(item))}</span></td>
-    <td>${b80Pill(isLive ? "running" : (item.state || "sealed"))}${isLive ? `<span class="b80-live-mark">${esc(L("实时", "Live"))}</span>` : ""}</td>
+    <td>${b80Pill(item.state || "unknown")}${isLive ? `<span class="b80-live-mark">${esc(L("实时", "Live"))}</span>` : ""}</td>
     <td>${esc(b80When(item.started_at || item.created_at))}</td><td class="b80-chevron">›</td>
   </tr>`;
 }
@@ -9297,12 +9619,19 @@ function b80RenderReceipt(receipt) {
   // shell, while the submitter's task knows the actual remote root it drove.
   const rawTarget = (task && task.target) || receipt.target || "local";
   const target = rawTarget === "local" ? L("本根", "This root") : L(`远端根「${rawTarget}」`, `Remote root “${rawTarget}”`);
-  const state = isLive ? (task && task.state || receipt.state || "running") : (receipt.state || "sealed");
+  const state = task?.state || receipt.state || "unknown";
+  const active = isLive && ["queued", "running"].includes(state);
+  const caption = active ? L("实时回执", "Live receipt") : isLive ? L("任务记录", "Task record") : L("已封存回执", "Sealed receipt");
+  let note;
+  if (!isLive) note = L("这条回执已在本根封存，以下为已保存的执行记录。", "This receipt is sealed in this root. The saved execution record is shown below.");
+  else if (state === "queued") note = L("任务已受理，正在排队。", "Accepted and queued.");
+  else if (state === "running") note = L("任务正在执行，进度会自动刷新。", "The task is running. Progress will refresh automatically.");
+  else note = L("尚无可确认的封存回执。下方是任务记录。", "No sealed receipt is confirmed. The task record is shown below.");
   const error = receipt.error || (task && task.error);
   const result = receipt.result || (task && task.result);
   return `<div class="b80-detail-inner">
-    <div class="b80-item-head"><div><span class="b80-eyebrow">${isLive ? esc(L("实时回执", "Live receipt")) : esc(L("已封存回执", "Sealed receipt"))}</span><strong>${esc(title)}</strong></div>${b80Pill(state)}</div>
-    ${isLive ? `<div class="b80-notice live"><span class="b80-live-dot" aria-hidden="true"></span>${esc(L("任务仍在执行。下面显示的是本根刚刚读到并同步保存的实际任务与步骤，完成后会自动切换到已封存回执。", "The task is still running. Below are the actual task and steps just read and synced by this root; when it finishes this view switches to the sealed receipt."))}</div>` : `<div class="b80-notice good">${esc(L("这条回执已在本根封存，以下为已保存的执行记录。", "This receipt is sealed in this root. The saved execution record is shown below."))}</div>`}
+    <div class="b80-item-head"><div><span class="b80-eyebrow">${esc(caption)}</span><strong>${esc(title)}</strong></div>${b80Pill(state)}</div>
+    <div class="b80-notice ${active ? "live" : isLive ? "warn" : "good"}">${active ? '<span class="b80-live-dot" aria-hidden="true"></span>' : ""}${esc(note)}</div>
     <dl class="b80-meta">
       <div><dt>${esc(L("归属账户（发起者）", "Logical owner (initiator)"))}</dt><dd>${esc(logicalOwner || executorAccount || "—")}</dd></div>
       ${logicalOwner && executorAccount && logicalOwner !== executorAccount ? `<div><dt>${esc(L("执行账户", "Executor account"))}</dt><dd>${esc(executorAccount)}</dd></div>` : ""}
@@ -9314,7 +9643,7 @@ function b80RenderReceipt(receipt) {
     </dl>
     ${error ? b80ErrorNote(error) : ""}
     ${b80ProgressDetail(progress, steps, state)}
-    <section class="b80-subsection"><h4>${esc(L("实际执行步骤", "Actual execution steps"))}</h4>${b80Steps(steps, isLive ? L("正在等待第一条真实步骤记录", "Waiting for the first real step record") : L("这条回执没有记录可展示的步骤", "This receipt has no recorded steps to display"))}</section>
+    <section class="b80-subsection"><h4>${esc(L("实际执行步骤", "Actual execution steps"))}</h4>${b80Steps(steps, active ? L("正在等待第一条真实步骤记录", "Waiting for the first real step record") : L("这条回执没有记录可展示的步骤", "This receipt has no recorded steps to display"))}</section>
     ${taskProgress ? `<section class="b80-subsection"><h4>${esc(L("远端实际进度", "Remote actual progress"))}</h4>${b80ProgressDetail(taskProgress, taskProgress.steps, taskProgress.state)}${remoteSteps}</section>` : ""}
     ${task && task.progress_error ? `<div class="b80-notice warn">${esc(L("暂时无法读取远端进度：", "Could not read remote progress: "))}${esc(b80FailureText(task.progress_error))}<details class="b80-technical"><summary>${esc(L("技术详情", "Technical details"))}</summary><code>${esc((task.progress_error && task.progress_error.message) || "")}</code></details></div>` : ""}
     ${result && typeof result === "object" ? `<section class="b80-subsection"><h4>${esc(L("执行结果摘要", "Execution result summary"))}</h4><div class="b80-result">${b80ResultSummary(result)}</div></section>` : ""}
@@ -9364,12 +9693,15 @@ async function b80RefreshOpenReceipt() {
     b80SetReceiptDetail(b80RenderReceipt(document));
     const consoleNode = $("#b80-receipt-console");
     if (!consoleNode) return;
-    const isLive = document.live === true;
+    const running = document.live && document.state === "running";
+    const queued = document.live && document.state === "queued";
     try {
       const log = await api(`/api/receipts/${encodeURIComponent(wanted)}/console`);
       if (seq !== b80DetailSeq || b80ReceiptId !== wanted) return;
       const text = String(log.text || "");
-      consoleNode.innerHTML = text ? `<pre class="b80-console">${esc(text)}</pre>${log.truncated ? `<p class="b80-muted">${esc(L("日志较长，仅显示已保存的部分。", "The log is long; only the saved portion is shown."))}</p>` : ""}` : b80Empty(isLive
+      consoleNode.innerHTML = text ? `<pre class="b80-console">${esc(text)}</pre>${log.truncated ? `<p class="b80-muted">${esc(L("日志较长，仅显示已保存的部分。", "The log is long; only the saved portion is shown."))}</p>` : ""}` : b80Empty(queued
+        ? L("任务正在排队，暂无命令输出。", "The task is queued. No command output yet.")
+        : running
         ? (document.task && document.task.progress_error ? L("远端进度暂时无法读取，稍后会自动重试。", "Remote progress is temporarily unavailable; this will retry automatically.") : L("任务仍在执行，目前尚未收到命令输出；日志会自动刷新。", "The task is still running and no command output has been received yet; the log refreshes automatically."))
         : L("这条回执没有保存命令输出。", "This receipt has no saved command output."));
     } catch (logError) {

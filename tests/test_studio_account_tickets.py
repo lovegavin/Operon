@@ -57,7 +57,10 @@ def test_with_ticket_retries_same_command_and_args_once_with_fresh_ticket() -> N
     assert 'outcome.error.code === "ticket_required"' in with_ticket
     assert 'let purpose = compute ? `${command}:${args.name}` : command;' in with_ticket
     assert 'purpose = [command, args.name, ...values].join(":");' in with_ticket
-    assert 'const ticket = await requestTicket(purpose, detail, "local", state.account ? state.account.username : "");' in with_ticket
+    assert 'const ticket = await requestTicket(purpose, detail, "local", state.account ? state.account.username : "", outcome.deployment_sha256);' in with_ticket
+    assert 'if (purpose === "library-installer.deploy-assets" && assetDigest(deploymentDigest))' in request
+    assert request.count("body.deployment_sha256 = deploymentDigest;") == 1
+    assert request.index("if (!password)") < request.index("body.deployment_sha256") < request.index('api("/api/elevated"')
     assert "outcome = await run(command, args, ticket);" in with_ticket
     assert with_ticket.count("run(command, args") == 2
     assert "ticket" not in with_ticket.split("let outcome", 1)[0]  # no pre-emptive ticket before challenge
@@ -103,6 +106,7 @@ def test_password_confirmation_uses_masked_in_page_dialog_only() -> None:
     # Password confirmation must fully settle and clear the field on every exit.
     finish = _between(prompt, "const finish = (value) => {", "const onSubmit =")
     assert "input.value = \"\";" in finish
+    assert '$("#credential-detail").textContent = "";' in finish
     assert "dialog.close();" in finish
     assert "resolve(value || null);" in finish
     for forbidden in ("localStorage", "sessionStorage", "console.log", "document.cookie"):

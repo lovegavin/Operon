@@ -107,6 +107,9 @@ def test_restarting_one_gateway_cannot_take_over_live_or_repeat_dead_worker(site
         task_id = first["task_id"]
         assert first["state"] == active
         assert target.exists() == linked and (not linked or target.samefile(source))
+        # While publication is pending, the visible task is the single record.
+        pending, = client.get("/api/receipts", headers=auth).raise_for_status().json()["items"]
+        assert pending["task_id"] == task_id and pending["live"] and pending["state"] == active
         with TestClient(create_app(tmp_path)) as concurrent:
             other, = lookup(concurrent, auth)
             assert child.poll() is None

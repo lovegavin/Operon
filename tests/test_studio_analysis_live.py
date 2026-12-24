@@ -133,7 +133,7 @@ def studio_chrome(monkeypatch):
 @contextmanager
 def _drop_studio_replies(url, root, observations):
     """Break Chromium's connection only after the real service has replied."""
-    count = exports = 0
+    count = exports = deployments = 0
     assert url.startswith('http://127.0.0.1:')
     origin = url.removesuffix('/_driver')
 
@@ -142,13 +142,22 @@ def _drop_studio_replies(url, root, observations):
             pass
 
         def forward(self):
-            nonlocal count, exports
+            nonlocal count, exports, deployments
             body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
             headers = {k: self.headers[k] for k in ('Authorization', 'Content-Type') if k in self.headers}
             reply = local.request(self.command, origin + self.path, content=body, headers=headers)
-            request = json.loads(body) if self.path == '/api/execute' else {}
+            request = json.loads(body) if self.path in ('/api/tasks', '/api/execute') and body else {}
             command = request.get('command')
             truncate = False
+            if self.path == '/api/tasks' and command == 'library-installer.deploy-assets' and request.get('ticket'):
+                deployments += 1
+                if deployments <= 2:
+                    task = reply.json().get('task') or {}
+                    observations.put({'transport': 'disconnect' if deployments == 1 else 'truncate',
+                                      'request': request.get('request_id'), 'task': task.get('task_id')})
+                    if deployments == 1:
+                        return
+                    truncate = True
             if command in ('analysis.group', 'analysis.run'):
                 count += 1
                 paths = list((root / 'data/analysis').glob('*/capsules/*/runs/*.json'))
@@ -257,7 +266,7 @@ def live_studio(tmp_path, monkeypatch, request, studio_chrome):
         app.post('/_observe')(observe)
         app.mount('/', gateway)
         browser_url = (_drop_studio_replies(url, tmp_path, observations)
-                       if scenario.startswith('await recoverReply(') else nullcontext(url))
+                       if scenario.startswith(('await recoverReply(', '/* deploy with lost replies */')) else nullcontext(url))
         with _serve_studio(app, sock), browser_url as driver_url:
             with subprocess.Popen([studio_chrome, '--headless', '--no-first-run', '--disable-background-networking',
                                    *browser_args, f'--user-data-dir={tmp_path / "chrome"}', driver_url],

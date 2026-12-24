@@ -72,7 +72,8 @@ def summary(document: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_documents(store: ReceiptStore, limit: int = DEFAULT_LIMIT, family: str | None = None, account: str | None = None, *, visible=None) -> list[dict[str, Any]]:
+def list_documents(store: ReceiptStore, limit: int = DEFAULT_LIMIT, family: str | None = None,
+                   account: str | None = None, *, visible=None, pending=None) -> list[dict[str, Any]]:
     size = _normalize_limit(limit)
     try:
         documents = store.list(family=family) if family else store.list()
@@ -90,6 +91,8 @@ def list_documents(store: ReceiptStore, limit: int = DEFAULT_LIMIT, family: str 
                 except (OSError, ReceiptError):
                     deployment_index = []
             if not _confirmed_receipt(store, item, index=deployment_index):
+                if pending and _pending_receipt(pending, item):
+                    continue
                 items.append({"receipt_id": item.get("receipt_id"), "command": DEPLOY_ASSETS,
                               "state": "unknown", "started_at": item.get("started_at"),
                               "error": {"code": "receipt_unconfirmed", "message": "Cannot confirm this deployment"}})
@@ -248,6 +251,16 @@ def attach_task(document: dict[str, Any], task: dict[str, Any] | None) -> dict[s
 def _deployment(document):
     return (document.get("command") == DEPLOY_ASSETS
             and ("request_id" in document or ("task_id" in document and document.get("plan_sha256"))))
+
+
+def _pending_receipt(pending, document):
+    from operon import deployment_recovery
+
+    try:
+        task = pending.get(document.get("task_id"))
+        return task is not None and deployment_recovery.matches(task, document)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _confirmed_receipt(store, document, *, index=None):
