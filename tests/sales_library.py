@@ -39,7 +39,7 @@ def _entry(name, url):
 
 
 def _write(path, source, entries, **extras):
-    document = plan.finalize_plan({"schema": "asset-plan/1", "source": source, "entries": entries, **extras})
+    document = plan.finalize_plan({"schema": "asset-plan", "source": source, "entries": entries, **extras})
     path.write_text(json.dumps(document), encoding="utf-8")
     return document
 

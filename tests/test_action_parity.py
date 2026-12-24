@@ -144,6 +144,16 @@ def test_current_root_and_retired_paths_never_become_generic_tools(tmp_path):
             ("POST", "/api/agent/sessions/{session}/run")} <= retired
     assert {("GET", "/api/jobs"), ("GET", "/api/v1/jobs")} <= historical
     assert {"run.submit_job", "run.job_post"}.isdisjoint(ACTIONS)
+    assert {("POST", "/api/studio/plans"), ("POST", "/api/studio/plans/import"),
+            ("PUT", "/api/studio/plans/{draft_id}"), ("PATCH", "/api/studio/plans/{draft_id}"),
+            ("POST", "/api/studio/plans/{draft_id}/validate"), ("POST", "/api/studio/plans/{draft_id}/publish"),
+            ("POST", "/api/v1/assets/plans"), ("PATCH", "/api/v1/assets/plans/{identifier}"),
+            ("POST", "/api/v1/assets/plans/{identifier}/install")} <= retired
+    assert {"assets.plan_publish", "assets.install_asset_plan", "assets.update_asset_plan",
+            "studio.plan_create", "studio.plan_import", "studio.plan_save", "studio.plan_save_put",
+            "studio.plan_validate", "studio.plan_publish"}.isdisjoint(ACTIONS)
+    assert {"assets.plans_list", "assets.plan_show", "assets.delete_asset_plan", "assets.verify_asset_plan",
+            "assets.preflight_asset_plan", "studio.plans", "studio.plan_show", "studio.published_show"} <= set(ACTIONS)
     assert {("POST", "/api/pool/plans"), ("POST", "/api/pool/plans/{tree_fp}/{scope}/{sha}/revoke"),
             ("POST", "/api/remote/{key}/install"), ("POST", "/api/v1/remotes/{key}/install")} <= retired
     for action in [*ACTIONS.values(), *derive_route_actions()]:

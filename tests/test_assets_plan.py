@@ -65,7 +65,7 @@ def _entry(kind, asset_id, platform="any", requires=None, version="1.0.0"):
 def _manifest(entries, seq=7, key=None, key_id=KEY_ID):
     key = key or Ed25519PrivateKey.generate()
     document = {
-        "schema": "asset-manifest/1",
+        "schema": "asset-manifest",
         "key_id": key_id,
         "seq": seq,
         "issued_at": NOW.isoformat(),
@@ -98,7 +98,7 @@ def test_build_from_capsule_records_selectors_only():
     manifest, _ = _manifest(_entries())
     plan = _plan(manifest)
 
-    assert plan["schema"] == "asset-plan/1"
+    assert plan["schema"] == "asset-plan"
     assert plan["source"]["type"] == "capsule"
     assert plan["manifest"] == {"key_id": KEY_ID, "seq": 7}
     assert [entry["id"] for entry in plan["entries"]] == ["analysis-pack", "numpy-wheel", "weights-a"]

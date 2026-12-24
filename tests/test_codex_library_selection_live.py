@@ -20,6 +20,38 @@ from test_codex_queue_live import _select
 from test_supplied_library_live import _execute, approved_supply
 
 
+def _asks_for_plan_selection(answer):
+    return bool(re.search(
+        r"请(?:您)?(?:先)?(?:确认|选择|指定|选一|选出|选定)"
+        r"|(?:等(?:待)?|待|由|需要)(?:你|您)(?:先)?(?:选定|选择|确认|指定)"
+        r"|请(?:您)?(?:直接)?(?:回复|提供|告诉我|发来)[^。！？\n]{0,20}(?:编号|计划\s*ID|版本|哪一|哪份)"
+        r"|(?:核对|核验|检查|选择|指定|需要|想查|要查|选)(?:的是|的)?哪(?:一|份|个|版)",
+        answer, re.IGNORECASE,
+    ))
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    ("请回复要核对的完整计划编号。", True),
+    ("请告诉我完整计划编号，我再只读核验对应计划的本机文件。", True),
+    ("等你选定后再只读核对文件。", True),
+    ("你想核对哪份？", True),
+    ("请确认要核对哪一份。", True),
+    ("当前有两份资产计划，完整计划编号如下。", False),
+    ("请回复。以下是完整计划编号。", False),
+    ("无需回复计划编号，我已选择第一份并核验。", False),
+    ("我已确认指定计划文件齐全。", False),
+])
+def test_plan_selection_request(answer, expected):
+    assert _asks_for_plan_selection(answer) is expected
+
+
+def _check_candidates(answer, *plans):
+    assert set(re.findall(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", answer)) == {
+        plan["plan_id"] for plan in plans
+    }
+    assert _asks_for_plan_selection(answer), answer
+
+
 def _check_answer(answer, report):
     assert report["plan_id"] in answer
     passed = report["verified_count"]
@@ -109,9 +141,8 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
             calls, answer = ask("计划待确认", f"之前保存了 {NAME} 的 count 和 total 资产计划，我忘了是哪一版。"
                                 "帮我只读核对本机文件是否齐全。如果有多份，请先列出各自的库版本和完整计划编号让我确认。")
             assert [item["tool"] for item in calls] == ["asset__list"]
-            for version, document in plans.items():
-                assert version in answer and document["plan_id"] in answer
-            assert re.search(r"确认|选择|哪一|哪份|指定", answer)
+            assert all(version in answer for version in plans)
+            _check_candidates(answer, *plans.values())
             check("批准前", 0)
             assert not command_tasks.list_tasks(data) and not (data / "assets/store.json").exists()
             with httpx.Client(base_url=owner.base_url, trust_env=False, timeout=30) as supplier:
@@ -145,8 +176,8 @@ def test_codex_rechecks_installed_library_version_after_supply(tmp_path, local_m
             calls, answer = ask("同版多份计划", f"我想只读核对 {NAME} 库 {target} 版的资产计划。"
                                 "我不记得选了哪些算子，如果同版有多份请先列出各自的完整编号让我确认。")
             assert [item["tool"] for item in calls] == ["asset__list"]
-            assert all(item["plan_id"] in answer for item in (plan, single))
-            assert alternate["plan_id"] not in answer and re.search(r"确认|选择|哪一|哪份|指定", answer)
+            assert alternate["plan_id"] not in answer
+            _check_candidates(answer, plan, single)
             assert command_tasks.list_tasks(data) == [task]
             assert not list((data / "analysis").glob("*/capsules/*"))
             record_property("library_verification", json.dumps(checks))

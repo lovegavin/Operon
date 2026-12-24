@@ -252,7 +252,7 @@ def _exercise_downloads():
 
     def make_plan(name, rows):
         path = folder / (name + ".json")
-        doc = finalize_plan({"schema": "asset-plan/1", "entries": rows,
+        doc = finalize_plan({"schema": "asset-plan", "entries": rows,
                              "source": {"type": "library", "name": "summary"}})
         path.write_text(json.dumps(doc))
         return path, folder / name

@@ -97,7 +97,7 @@ def test_conflicting_asset_declarations_fail_build(tmp_path):
     seed = root / "seed" / "src" / "steps"
     for name, sha in (("a", "1" * 64), ("b", "2" * 64)):
         plan = {
-            "schema": "asset-plan/1",
+            "schema": "asset-plan",
             "source": {"type": "operator", "operator": name, "version": "1.0.0"},
             "platform": "any",
             "manifest": None,

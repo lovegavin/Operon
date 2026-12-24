@@ -424,11 +424,14 @@ def test_mcp_denies_user_admin_actions_without_side_effects(tmp_path, monkeypatc
 
     monkeypatch.setattr(action_mcp, "perform", perform)
     for action_id in ("library.install", "library.remove",
-                      "assets.plan_publish", "remote.save"):
+                      "assets.delete_asset_plan", "remote.save"):
         envelope = action_mcp.handle_call(action_id, {"path": "bundle.zip"}, client)
         assert envelope["status"] == "error", (action_id, envelope)
         assert envelope["error"]["code"] == CODE_PERMISSION_DENIED
         assert "administrator required" in envelope["error"]["message"]
+    with pytest.raises(action_mcp.ActionError) as rejected:
+        action_mcp.handle_call("assets.plan_publish", {}, client)
+    assert rejected.value.code == "action_unknown"
     assert calls == []
 
     denied = [item for item in audit_entries(root)

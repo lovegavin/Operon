@@ -78,7 +78,7 @@ def _resolved_plan(root):
     (workspace / "first.csv").write_bytes(b"a,b\n1,2\n")
     (workspace / "second.csv").write_bytes(b"second-plan-bytes\n")
     requirements = {
-        "schema": "asset-requirements/1",
+        "schema": "asset-requirements",
         "requirements": [
             {
                 "id": "rows",

@@ -28,7 +28,7 @@ def _run(*args):
 
 def _plan(entries, operator="probe-op"):
     return finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "operator", "operator": operator},
         "manifest": None,
         "platform": "any",

@@ -13,7 +13,7 @@ from test_table_asset_downloads import published
 @pytest.fixture
 def saved_library(tmp_path):
     plan = finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "library", "name": "demo", "library_version": "1.2.0"},
         "created_by": {"username": "alice"},
         "operators": {"group": ["regions@any@1.0"], "report": []},
@@ -85,7 +85,7 @@ def test_operator_assets_read_only_and_scoped_to_account(saved_library, live_stu
 
 def _upload(name):
     return finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "library", "name": name, "library_version": "1.0.0"},
         "created_by": {"username": "bob", "root_id": "foreign"},
         "operators": {"report": []}, "entries": [],

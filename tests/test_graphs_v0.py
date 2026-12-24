@@ -159,7 +159,7 @@ def test_graph_requirements_convert_to_asset_requirements(tmp_path) -> None:
     document = graph_document()
     requirements = asset_requirements.from_graph_requirements(document)
 
-    assert requirements["schema"] == "asset-requirements/1"
+    assert requirements["schema"] == "asset-requirements"
     assert [entry["id"] for entry in requirements["requirements"]] == ["table"]
     assert asset_requirements.validate(requirements) == requirements
     assert asset_requirements.sha256(requirements) == hashlib.sha256(

@@ -18,6 +18,7 @@ from operon.assets.inject import inject_from_capsule, inject_from_library
 from operon.assets.install import install_plan
 from operon.assets.plan import (
     ASSET_PLAN_DIR,
+    SCHEMA_ID,
     STATUS_MISMATCH,
     STATUS_MISSING,
     STATUS_READY,
@@ -122,7 +123,7 @@ def _local_plan(tmp_path: Path, payload: bytes, *, sha256: str | None = None,
         "sources": [{"type": "local", "path": str(source)}],
     }
     plan = finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": SCHEMA_ID,
         "source": {"type": "operator", "operator": "demo"},
         "platform": "any",
         "manifest": None,
@@ -161,7 +162,7 @@ def test_sync_preserves_authored_manifest(tmp_path):
     library = _library(tmp_path)
     seed = library / "seed"
     kept = finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": SCHEMA_ID,
         "source": {"type": "operator", "operator": "demo_op", "version": "1.0.0"},
         "platform": "any",
         "manifest": {"key_id": HEX, "seq": 7},
@@ -323,12 +324,12 @@ def test_install_rejects_bad_digest(tmp_path):
 
 def test_install_requires_a_valid_plan(tmp_path):
     with pytest.raises(AssetError):
-        install_plan({"schema": "asset-plan/1"}, tmp_path / "store")
+        install_plan({"schema": SCHEMA_ID}, tmp_path / "store")
 
 
 def test_install_reports_transport_unavailable(tmp_path):
     plan = finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": SCHEMA_ID,
         "source": {"type": "operator", "operator": "demo"},
         "platform": "any", "manifest": None,
         "entries": [{"id": "remote", "version": "1.0.0", "kind": "resource",
@@ -376,7 +377,7 @@ def test_prepare_reports_stale_when_bytes_disappear(tmp_path):
 
 def test_prepare_reports_transport_only_plans(tmp_path):
     plan = finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": SCHEMA_ID,
         "source": {"type": "operator", "operator": "demo"},
         "platform": "any", "manifest": None,
         "entries": [{"id": "remote", "version": "1.0.0", "kind": "resource",
@@ -391,7 +392,7 @@ def test_install_rejects_transport_sources(tmp_path):
     from operon.assets.errors import AssetError
 
     plan = finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": SCHEMA_ID,
         "source": {"type": "operator", "operator": "demo"},
         "platform": "any", "manifest": None,
         "entries": [{"id": "remote", "version": "1.0.0", "kind": "resource",
@@ -423,6 +424,13 @@ def test_http_plans_endpoints_are_read_only(tmp_path):
         assert shown.status_code == 200
         assert shown.json()["plan"]["plan_id"] == plan["plan_id"]
         assert client.get("/api/v1/assets/plans/" + "0" * 64).status_code == 404
-        assert client.post("/api/v1/assets/plans").status_code in (403, 405, 422)
+        target = "/api/v1/assets/plans/" + plan["plan_id"]
+        for method, route in (
+            ("POST", "/api/v1/assets/plans"), ("PATCH", target), ("POST", target + "/install"),
+            ("POST", "/api/studio/plans"), ("POST", "/api/studio/plans/import"),
+        ):
+            denied = client.request(method, route, json={"plan": plan})
+            assert denied.status_code == 410, denied.text
+            assert denied.json()["error"]["code"] == "asset_plan_read_only"
     assert client.get("/api/v1/assets/plans").json()["count"] == 1
     assert published.parent.name == ASSET_PLAN_DIR

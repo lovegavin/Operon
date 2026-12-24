@@ -47,7 +47,7 @@ def _entry(kind: str, asset_id: str, platform: str = "any", **extra):
 
 def _document(entries, seq=7, issued=NOW, expires=None, **extra):
     document = {
-        "schema": "asset-manifest/1",
+        "schema": "asset-manifest",
         "key_id": KEY_ID,
         "seq": seq,
         "issued_at": issued.isoformat(),

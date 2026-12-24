@@ -328,9 +328,15 @@ def _reported_state(answer, expected):
     # A second column can contain the right word while the status column
     # contains an unrelated asset type. Check both tables and labeled prose.
     plain = answer.replace("*", "").replace("\x60", "")
-    states = re.findall(r"(?<!\w)(?:missing|changed|verified|unconfirmed|mismatch|unavailable)(?!\w)",
-                        plain, re.ASCII)
-    assert set(states) == {expected}
+    states = r"(?<!\w)(?:missing|changed|verified|unconfirmed|mismatch|unavailable)(?!\w)"
+    # A contrast like “changed，不是 verified” asserts only the first state.
+    asserted = set()
+    for match in re.finditer(states, plain, re.ASCII):
+        if re.search(r"(?:不是|并非|而非|不为|(?<![a-z])not)\s*$", plain[:match.start()], re.I):
+            assert match.group() != expected
+        else:
+            asserted.add(match.group())
+    assert asserted == {expected}
     field = r"(?:原始状态值?|资产状态值?|核验状态值?|状态值?|(?<![a-z_])state(?![a-z_]))"
     wrong = r"(?:resource|dependency|[0-9a-f]{64})"
     assert not re.search(field + r"[ \t:：=（()）]*" + wrong, plain, re.I)
@@ -357,6 +363,10 @@ def _reported_state(answer, expected):
     "state: " + "f" * 64 + ", verified",
     "| 资产编号 | 原始状态值 | 核验状态 |\n|---|---|---|\n| m49_regions | " + "c" * 64 + " | verified |",
     "m49_regions, verified_count: 1",
+    "状态不是 verified",
+    "状态为 changed，不是 verified",
+    "状态为 verified，但实际并非 verified",
+    "状态为 verified，同时报 changed",
 ])
 def test_status_check_rejects_an_incorrect_label_even_when_verified_is_present(bad):
     with pytest.raises(AssertionError):
@@ -366,6 +376,13 @@ def test_status_check_rejects_an_incorrect_label_even_when_verified_is_present(b
 def test_status_check_distinguishes_kind_from_state():
     _reported_state("| 资产编号 | 类型 | 原始状态值 |\n|---|---|---|\n| m49_regions | resource | verified |", "verified")
     _reported_state("类型 resource，实际状态值 changed，verified_count: 0", "changed")
+
+
+def test_status_distinguishes_explicitly_negated_comparisons():
+    _reported_state("该资产状态为 `changed`，不是 `verified`。", "changed")
+    _reported_state("原始状态值 verified，而非 missing。", "verified")
+    with pytest.raises(AssertionError):
+        _reported_state("状态为 changed，核验结果 verified", "changed")
 
 
 def _ask_about_files(config, folder, prompt, record_property):

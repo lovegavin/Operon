@@ -535,7 +535,7 @@ def _install_file_library(tmp_path: Path, files: dict[str, tuple[str, bytes]]) -
                         "unpack": "none", "size": len(payload), "sha256": digest, "sources": [source]})
     folder = _write_source(tmp_path / "source", manifest)
     plan = finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "library", "name": NAME, "library_version": VERSION},
         "operators": {operator["name"]: [name + "@any@1" for name in files]},
         "entries": entries,
@@ -577,7 +577,7 @@ def test_deploy_assets_materialises_a_library_plan(tmp_path: Path) -> None:
 def test_packaged_location_cannot_add_an_undeclared_file(tmp_path: Path, referenced: bool) -> None:
     folder = _make_source(tmp_path / "source")
     plan = finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "library", "name": NAME},
         "operators": {f"{NAME}.count": ["extra@any@1"] if referenced else []},
         "entries": [{"id": "extra", "version": "1", "kind": "resource", "platform": "any",
@@ -599,7 +599,7 @@ def test_deploy_assets_budget_skips_entries(tmp_path: Path) -> None:
     from operon.assets.plan import finalize_plan
 
     plan = finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "library"},
         "manifest": None,
         "platform": "any",
@@ -644,7 +644,7 @@ def test_deploy_assets_allows_unverified_downloads_only_on_request(tmp_path: Pat
     monkeypatch.setattr(install_module, "Downloader", FakeDownloader)
     plan = finalize_plan(
         {
-            "schema": "asset-plan/1",
+            "schema": "asset-plan",
             "source": {"type": "library"},
             "manifest": None,
             "platform": "any",
@@ -712,7 +712,7 @@ def test_verify_assets_reports_missing_and_size_mismatch(tmp_path: Path) -> None
 
 
 def _explicit_plan(tmp_path: Path, entries: list[dict]) -> Path:
-    document = finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": NAME},
+    document = finalize_plan({"schema": "asset-plan", "source": {"type": "library", "name": NAME},
                               "entries": entries})
     file = tmp_path / "explicit-plan.json"
     file.write_text(json.dumps(document), encoding="utf-8")
@@ -885,7 +885,7 @@ def test_fetch_assets_dedupes_identical_files(tmp_path: Path) -> None:
         return {"id": entry_id, "kind": "resource",
                 "sources": [{"type": "http", "url": url, "size": size}]}
 
-    plan = {"schema": "asset-plan/1", "plan_id": "a" * 64,
+    plan = {"schema": "asset-plan", "plan_id": "a" * 64,
             "entries": [entry("one", "https://example.invalid/model.pt", 566),
                         entry("two", "https://example.invalid/model.pt", 566)]}
     result = fetch_assets(plan, tmp_path / "dest", dry_run=True)
@@ -901,7 +901,7 @@ def test_fetch_assets_keeps_mirrors_but_flags_declared_disagreement(tmp_path: Pa
                 "sources": [{"type": "http", **source} for source in sources]}
 
     # Equal basename + equal declared size: one payload, second URL is a mirror.
-    plan = {"schema": "asset-plan/1", "plan_id": "b" * 64, "entries": [
+    plan = {"schema": "asset-plan", "plan_id": "b" * 64, "entries": [
         entry({"url": "https://a.invalid/uniref90.fasta.gz", "size": 10},
               {"url": "https://b.invalid/uniref90.fasta.gz", "size": 10}),
     ]}
@@ -920,7 +920,7 @@ def test_fetch_assets_keeps_mirrors_but_flags_declared_disagreement(tmp_path: Pa
 
     # No digest and no size: equality is unknowable from metadata, so the
     # transfer must prove it (probe) before the mirror is used.
-    unknown = {"schema": "asset-plan/1", "plan_id": "d" * 64, "entries": [
+    unknown = {"schema": "asset-plan", "plan_id": "d" * 64, "entries": [
         entry({"url": "https://a.invalid/model.pt"},
               {"url": "https://b.invalid/model.pt"}),
     ]}

@@ -22,7 +22,7 @@ def _entry(name, *sources, base="https://example.invalid"):
 
 
 def _save(folder, *entries):
-    plan = finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": "summary"},
+    plan = finalize_plan({"schema": "asset-plan", "source": {"type": "library", "name": "summary"},
                           "entries": list(entries)})
     path = folder / "original.json"
     path.write_text(json.dumps(plan))
@@ -32,7 +32,7 @@ def _save(folder, *entries):
 def test_union_retains_all_mirror_urls_and_required_files(tmp_path):
     for name in ("alpha", "beta"):
         entry = _entry("shared", ("/" + name + "/rates.csv", b"usd"), ("/fixed.csv", b"cny"))
-        doc = finalize_plan({"schema": "asset-plan/1", "source": {"type": "operator", "operator": name},
+        doc = finalize_plan({"schema": "asset-plan", "source": {"type": "operator", "operator": name},
                              "entries": [entry]})
         (tmp_path / (name + ".asset-plan.json")).write_text(json.dumps(doc))
     plan = build_library_plan(tmp_path)

@@ -9,7 +9,7 @@ from typing import Any, Mapping
 from .canonical import canonical_bytes
 from .errors import AssetError
 
-SCHEMA_ID = "asset-requirements/1"
+SCHEMA_ID = "asset-requirements"
 
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 KINDS = ("file", "directory", "dataset")
@@ -113,7 +113,7 @@ def validate_requirement(entry: Any, index: int = 0) -> dict[str, Any]:
 
 
 def validate(document: Any) -> dict[str, Any]:
-    """Validate an ``asset-requirements/1`` document and return a normalized copy."""
+    """Validate an ``asset-requirements`` document and return a normalized copy."""
 
     if not isinstance(document, Mapping):
         raise _fail("the requirements document must be an object")
@@ -122,7 +122,11 @@ def validate(document: Any) -> dict[str, Any]:
     unknown = sorted(set(document) - {"schema", "requirements"})
     if unknown:
         raise _fail("unknown top-level field(s): " + ", ".join(unknown))
-    raw = document.get("requirements")
+    return {"schema": SCHEMA_ID, "requirements": validate_entries(document.get("requirements"))}
+
+
+def validate_entries(raw: Any) -> list[dict[str, Any]]:
+    """Check entry fields and uniqueness without interpreting a document header."""
     if not isinstance(raw, list):
         raise _fail("requirements must be an array")
     entries = [validate_requirement(entry, index) for index, entry in enumerate(raw)]
@@ -130,7 +134,7 @@ def validate(document: Any) -> dict[str, Any]:
     duplicates = sorted({value for value in identifiers if identifiers.count(value) > 1})
     if duplicates:
         raise _fail("duplicate requirement id(s): " + ", ".join(duplicates))
-    return {"schema": SCHEMA_ID, "requirements": entries}
+    return entries
 
 
 def canonical(document: Any) -> bytes:
@@ -146,7 +150,7 @@ def sha256(document: Any) -> str:
 
 
 def from_graph_requirements(graph: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Convert a graph's ``requirements`` into an ``asset-requirements/1`` document.
+    """Convert a graph's ``requirements`` into an ``asset-requirements`` document.
 
     The requirement entries have the same shape in both documents, so the only
     work here is validation and a stable order: entries are sorted by ``id`` so

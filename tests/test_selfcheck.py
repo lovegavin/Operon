@@ -80,7 +80,7 @@ def test_valid_empty_library_plan_is_readable(tmp_path):
     assets = tmp_path / "assets"
     assets.mkdir()
     document = {
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "created_at": "2026-01-01T00:00:00Z",
         "source": {"type": "library"},
         "manifest": None,

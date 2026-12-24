@@ -258,10 +258,6 @@ _CURATED: list[Action] = [
       "Show one asset plan",
       params=(P("identifier", description="Plan id, file name or path"),),
       errors=("plan_not_found",)),
-    A("assets.plan_publish", "assets", "POST", "/api/v1/assets/plans",
-      "Publish an asset plan over HTTP",
-      description="Publish a validated plan to the local legacy asset store with administrative access.",
-      params=(BODY,), permission="assets:write", errors=("asset_schema_invalid", "asset_plan_incomplete")),
 
     # -- capsules ------------------------------------------------------
     A("capsule.list", "capsule", "GET", "/api/v1/capsules", "List local historical capsule metadata"),
@@ -568,6 +564,11 @@ _HISTORY_PATHS = (
     "/api/v1/remote/capsules", "/api/v1/remote/plans", "/api/pool/plans", "/api/pool/instructions",
 )
 _RETIRED_METHODS = {
+    ("POST", "/api/studio/plans"), ("POST", "/api/studio/plans/import"),
+    ("PUT", "/api/studio/plans/{draft_id}"), ("PATCH", "/api/studio/plans/{draft_id}"),
+    ("POST", "/api/studio/plans/{draft_id}/validate"), ("POST", "/api/studio/plans/{draft_id}/publish"),
+    ("POST", "/api/v1/assets/plans"), ("PATCH", "/api/v1/assets/plans/{identifier}"),
+    ("POST", "/api/v1/assets/plans/{identifier}/install"),
     ("POST", "/api/jobs"), ("POST", "/api/v1/jobs"), ("POST", "/api/agent/sessions/{session}/run"),
     ("POST", "/api/v1/plans"), ("POST", "/api/v1/plans/compile"),
     ("POST", "/api/v1/plans/binding-options"), ("POST", "/api/v1/plan-exports"),

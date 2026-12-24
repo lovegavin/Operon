@@ -511,12 +511,13 @@ def _library_plan_labels(data, documents):
     """Match visible selections to installed declarations. See docs/protocol/operator-library.md."""
     from .assets.inspection import _READ_ERRORS
     from .assets.library_files import check_provenance
+    from .assets.plan import historical_record
 
     labels = []
     incomplete = False
     for doc in documents:
         source = doc.get("source")
-        if (doc["plan_id"].startswith("asp1_") or not isinstance(source, Mapping)
+        if (historical_record(doc) or not isinstance(source, Mapping)
                 or source.get("type") != "library" or "files" not in source or "library_version" not in source):
             continue
         try:
@@ -535,10 +536,11 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     assets = _entry_names(data / "assets") if _ctx_admin(ctx) else []
     try:
         from .assets.inspection import reference
+        from .assets.plan import historical_record
 
         documents, incomplete = _visible_plans(ctx)
         plans = [doc["plan_id"] + ".json" for doc in documents]
-        refs = [reference(doc) for doc in documents if not doc["plan_id"].startswith("asp1_")]
+        refs = [reference(doc) for doc in documents if not historical_record(doc)]
         library_plans, unconfirmed = _library_plan_labels(data, documents)
         stored = blob_store.list_assets(data, include_references=_ctx_admin(ctx))
         materialized = _materialized_asset_rows(data)
@@ -625,7 +627,7 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     library_name = payload.get("library")
     capsule_id = payload.get("capsule")
     if ("requirements" in payload or "requirements_sha256" in payload
-            or payload.get("schema") == "asset-requirements/1"
+            or "schema" in payload
             or (library_name is not None and capsule_id is not None)):
         return failure("asset", "resolve", "invalid_plan", "Choose a frozen capsule or an installed library")
     if isinstance(capsule_id, str) and capsule_id.startswith("cap_"):

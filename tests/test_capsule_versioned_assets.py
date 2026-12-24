@@ -168,7 +168,7 @@ def test_frozen_versions_without_assets_keep_distinct_empty_references(tmp_path)
 ])
 def test_checked_selection_rejects_inconsistent_or_ambiguous_implementation_keys(versions):
     with pytest.raises(AssetError) as invalid:
-        plan.finalize_plan({"schema": "asset-plan/1", "capsule_id": "cap_" + "c" * 64, "entries": [],
+        plan.finalize_plan({"schema": "asset-plan", "capsule_id": "cap_" + "c" * 64, "entries": [],
                             "source": {"type": "capsule", "implementations": versions, "files": []},
                             "operators": dict.fromkeys(versions, [])})
     assert invalid.value.code == "asset_plan_invalid"
@@ -177,7 +177,7 @@ def test_checked_selection_rejects_inconsistent_or_ambiguous_implementation_keys
 def test_only_frozen_graphs_disambiguate_operator_keys():
     versions = {OLD: "1.2.0", NEW: "1.3.0"}
     with pytest.raises(AssetError) as invalid:
-        plan.finalize_plan({"schema": "asset-plan/1", "entries": [], "operators": dict.fromkeys(versions, []),
+        plan.finalize_plan({"schema": "asset-plan", "entries": [], "operators": dict.fromkeys(versions, []),
                             "source": {"type": "library", "name": NAME, "library_version": "2.0.0",
                                        "implementations": versions, "files": []}})
     assert invalid.value.code == "asset_plan_invalid"
@@ -185,7 +185,7 @@ def test_only_frozen_graphs_disambiguate_operator_keys():
 
 def test_non_text_implementation_keys_are_rejected_before_sorting_or_splitting():
     versions = {42: "1.2.0"}
-    document = {"schema": "asset-plan/1", "capsule_id": "cap_" + "c" * 64, "entries": [],
+    document = {"schema": "asset-plan", "capsule_id": "cap_" + "c" * 64, "entries": [],
                 "source": {"type": "capsule", "implementations": versions, "files": []},
                 "operators": dict.fromkeys(versions, [])}
     with pytest.raises(AssetError) as invalid:

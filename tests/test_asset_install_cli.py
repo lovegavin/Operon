@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from operon.assets.install import install_plan, load_readiness
 from operon.assets.plan import (
     ASSET_PLAN_DIR,
+    SCHEMA_ID,
     AssetError,
     finalize_plan,
     prepare_store_plan,
@@ -45,7 +46,7 @@ def _run(*args, cwd=None, root=None):
 
 def _plan(entries, operator="demo-op"):
     return finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": SCHEMA_ID,
         "source": {"type": "operator", "operator": operator},
         "manifest": None,
         "platform": "any",
@@ -206,7 +207,7 @@ def _app(tmp_path) -> FastAPI:
     return app
 
 
-def test_http_install_requires_write_permission_and_reports_status(tmp_path):
+def test_retired_http_install_preserves_live_status_of_registered_artifacts(tmp_path):
     plan = _plan([_local_entry()])
     (tmp_path / "payload.bin").write_bytes(b"payload-bytes")
     published = publish_plan(tmp_path, plan)
@@ -219,12 +220,14 @@ def test_http_install_requires_write_permission_and_reports_status(tmp_path):
     assert client.get(f"{target}/status").status_code == 200
 
     client.headers["X-Studio-Token"] = "studio-token"
-    dry = client.post(f"{target}/install", json={"dry_run": True, "mode": "link"})
-    assert dry.status_code == 200, dry.text
-    assert dry.json()["network_downloads"] == 0
-    installed = client.post(f"{target}/install", json={"mode": "link"})
-    assert installed.status_code == 200, installed.text
-    assert installed.json()["installed"][0]["mode"] == "symlink"
+    before = published.read_bytes()
+    for dry in (True, False):
+        denied = client.post(f"{target}/install", json={"dry_run": dry, "mode": "link"})
+        assert denied.status_code == 410 and denied.json()["error"]["code"] == "asset_plan_read_only"
+    assert client.get(f"{target}/status").json()["status"] == "plan_missing"
+    assert published.read_bytes() == before
+    assert load_readiness(tmp_path, plan["plan_id"]) is None
+    install_plan(plan, tmp_path, mode="link", base_dir=tmp_path)
     status = client.get(f"{target}/status").json()
     assert status["status"] == "plan_ready"
     assert status["readiness"]["plan_id"] == plan["plan_id"]
@@ -232,7 +235,8 @@ def test_http_install_requires_write_permission_and_reports_status(tmp_path):
     (tmp_path / "payload.bin").write_bytes(b"payload-wrong")
     stale = client.get(f"{target}/status").json()
     assert stale["status"] == "plan_stale" and not stale["readiness"]["ready"]
-    assert client.post(f"{target}/install", json={"mode": "link"}).status_code == 422
+    assert client.post(f"{target}/install", json={"mode": "link"}).status_code == 410
+    assert client.post(f"{target}/verify").json() == stale
     (tmp_path / "payload.bin").write_bytes(b"payload-bytes")
     assert client.get(f"{target}/status").json()["status"] == "plan_ready"
 

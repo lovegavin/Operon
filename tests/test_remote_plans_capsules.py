@@ -60,7 +60,7 @@ def _plan(*, sha256, size=0, sources=None, entry_id="payload", requires=None):
     if sources is not None:
         entry["sources"] = sources
     document = {
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "capsule", "capsule_sha256": DIGEST},
         "platform": "linux-x64",
         "manifest": {"key_id": "test-key", "seq": 1},
@@ -104,7 +104,7 @@ def _build_capsule(tmp_path: Path):
 
 
 def test_upload_plan_rejects_invalid_plan(remote: RemoteService) -> None:
-    error = _error(lambda: _call(remote, "upload_plan", plan={"schema": "asset-plan/1"}))
+    error = _error(lambda: _call(remote, "upload_plan", plan={"schema": "asset-plan"}))
     assert error.code == "plan_invalid"
     assert error.status == 400
 

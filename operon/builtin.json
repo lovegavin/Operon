@@ -1944,7 +1944,7 @@
           "flag": "--plan",
           "type": "string",
           "required": false,
-          "description": "Deploy this asset-plan/1 file instead of a library's."
+          "description": "Deploy this asset plan file instead of a library's."
         },
         {
           "name": "store",
@@ -3208,7 +3208,7 @@
           "flag": "--plan",
           "type": "string",
           "required": false,
-          "description": "Fetch this asset-plan/1 file instead of a library's."
+          "description": "Fetch this asset plan file instead of a library's."
         },
         {
           "name": "dest",
@@ -3289,7 +3289,7 @@
           "flag": "--plan",
           "type": "string",
           "required": false,
-          "description": "Verify this asset-plan/1 file instead of a library's."
+          "description": "Verify this asset plan file instead of a library's."
         },
         {
           "name": "dest",
@@ -3342,7 +3342,7 @@
           "flag": "--plan",
           "type": "string",
           "required": false,
-          "description": "Read this asset-plan/1 file instead of a library's."
+          "description": "Read this asset plan file instead of a library's."
         },
         {
           "name": "dest",

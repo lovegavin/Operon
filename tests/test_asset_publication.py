@@ -34,7 +34,7 @@ def _plan(base, name, content, *, files=False):
     if files:
         entry.pop("sha256")
         entry["size"] = sum(map(len, payloads))
-    return finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": "demo"},
+    return finalize_plan({"schema": "asset-plan", "source": {"type": "library", "name": "demo"},
                           "entries": [{**entry, "sources": sources}]})
 
 

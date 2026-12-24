@@ -36,7 +36,7 @@ def _mixed(url, *, one_group=False):
         rest = _entry("units")
         rest["sources"] = [_link("local/stock.csv", stock)]
         entries.extend([_entry("sales", ("/tax.csv", tax), base=url), rest])
-    doc = plan.finalize_plan({"schema": "asset-plan/1",
+    doc = plan.finalize_plan({"schema": "asset-plan",
         "source": {"type": "library", "name": "sample-sales", "library_version": "1.0.0"},
         "entries": entries, "operators": {"count": [item["id"] + "@any@1" for item in entries], "list": []}})
     return doc, downloaded, links
@@ -137,7 +137,7 @@ def test_pure_link_has_no_download_success(tmp_path):
     raw = b"group,cost\nA,3\n"
     row = _entry("only")
     row["sources"] = [_link("local/only.csv", raw)]
-    document = plan.finalize_plan({"schema": "asset-plan/1", "source": {"type": "library"}, "entries": [row]})
+    document = plan.finalize_plan({"schema": "asset-plan", "source": {"type": "library"}, "entries": [row]})
     path = tmp_path / "only.json"
     path.write_text(json.dumps(document), encoding="utf-8")
     dest = tmp_path / "fetched"
@@ -157,7 +157,7 @@ def test_one_registered_file_does_not_satisfy_a_later_multi_file_plan(tmp_path):
     row = _entry("items")
     row["sources"] = [_link("price.csv", first)]
     path = tmp_path / "plan.json"
-    raw = {"schema": "asset-plan/1", "source": {"type": "library"}, "entries": [row]}
+    raw = {"schema": "asset-plan", "source": {"type": "library"}, "entries": [row]}
     path.write_text(json.dumps(plan.finalize_plan(raw)), encoding="utf-8")
     assert len(deploy_assets(data, plan=str(path), mode="link")["installed"]) == 1
     row["sources"].append(_link("count.csv", second))
@@ -184,7 +184,7 @@ def test_url_aliases_and_link_alternatives_never_add_files_or_drop_pins(tmp_path
     (tmp_path / "existing").mkdir()
     existing = tmp_path / "existing/area.csv"
     existing.write_bytes(area)
-    doc = plan.finalize_plan({"schema": "asset-plan/1", "source": {"type": "library"}, "entries": [row]})
+    doc = plan.finalize_plan({"schema": "asset-plan", "source": {"type": "library"}, "entries": [row]})
     path = tmp_path / "plan.json"
     path.write_text(json.dumps(doc), encoding="utf-8")
     dest = tmp_path / "download"
@@ -200,7 +200,7 @@ def test_url_aliases_and_link_alternatives_never_add_files_or_drop_pins(tmp_path
     assert plan.prepare_store_plan(doc, data / "assets")["status"] == plan.STATUS_READY
     for source in row["sources"][1:]:
         source.pop("sha256")
-    missing = plan.finalize_plan({"schema": "asset-plan/1", "source": {"type": "library"}, "entries": [row]})
+    missing = plan.finalize_plan({"schema": "asset-plan", "source": {"type": "library"}, "entries": [row]})
     path.write_text(json.dumps(missing), encoding="utf-8")
     second = deploy_assets(tmp_path / "new", plan=str(path), fetched_dir=dest, mode="link")
     assert second["unverified"] and calls == ["/price.csv"]

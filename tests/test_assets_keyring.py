@@ -33,7 +33,7 @@ def _entry() -> dict:
 
 def _document(seq: int = 7) -> dict:
     return {
-        "schema": "asset-manifest/1",
+        "schema": "asset-manifest",
         "key_id": "key-a",
         "seq": seq,
         "issued_at": NOW.isoformat(),

@@ -7411,7 +7411,7 @@ function assetPlanOwnerName(plan) {
   return "";
 }
 function historicalAssetPlan(plan) {
-  return typeof plan?.plan_id === "string" && /^asp1_[a-f0-9]{32}$/.test(plan.plan_id);
+  return plan?.schema === "asset-plan/1" || (typeof plan?.plan_id === "string" && /^asp1_[a-f0-9]{32}$/.test(plan.plan_id));
 }
 function assetPlanRowCanManage(plan, target) {
   if (historicalAssetPlan(plan)) return false;
@@ -8841,7 +8841,7 @@ function assetDigest(value) {
 }
 
 function verificationRef(plan) {
-  if (!assetDigest(plan?.plan_id)) return null;
+  if (historicalAssetPlan(plan) || !assetDigest(plan?.plan_id)) return null;
   const digest = plan.content_sha256 ?? plan.plan_id;
   return assetDigest(digest) ? {plan_id: plan.plan_id, content_sha256: digest} : null;
 }

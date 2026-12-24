@@ -251,7 +251,7 @@ def test_empty_selection_and_absent_root_identity_do_not_initialize_storage(anal
     alice, _ = analysts
     data = tmp_path / "data"
     assert root_state.root_fingerprint(tmp_path) is None
-    doc = plan.finalize_plan({"schema": "asset-plan/1", "created_by": "alice",
+    doc = plan.finalize_plan({"schema": "asset-plan", "created_by": "alice",
                               "source": {"type": "library", "name": "tables"}, "entries": []})
     plan.publish_plan(data, doc)
     assert alice.cli(COMMAND, **ref(doc)) == {**ref(doc), "entries": [], "entry_count": 0, "verified_count": 0}
@@ -275,7 +275,7 @@ def test_distinguish_each_platform_and_installed_tree_from_zip(library, tmp_path
     zipped.write_bytes(archive.getvalue())
     entries.append({**_entry("bundle", archive.getvalue()), "unpack": "zip",
                     "sources": [{"kind": "local", "path": str(zipped)}]})
-    doc = plan.finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": "labels"},
+    doc = plan.finalize_plan({"schema": "asset-plan", "source": {"type": "library", "name": "labels"},
                               "created_by": access.creator(), "entries": entries})
     plan.publish_plan(data, doc)
     before = alice.cli(COMMAND, **ref(doc))
@@ -317,7 +317,7 @@ def test_missing_digest_does_not_convert_index_agreement_to_verified(library, tm
     install_plan(_plan(tmp_path, "rows", RAW), store.root, mode="copy")
     for row in [entry, *entry["sources"]]:
         row.pop("sha256")
-    doc = plan.finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": "labels"},
+    doc = plan.finalize_plan({"schema": "asset-plan", "source": {"type": "library", "name": "labels"},
                               "created_by": access.creator(), "entries": [entry]})
     plan.publish_plan(data, doc)
     result = alice.cli(COMMAND, **ref(doc))

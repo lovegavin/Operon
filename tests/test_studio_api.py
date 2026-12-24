@@ -1,4 +1,4 @@
-"""Studio console API: draft lifecycle, stable permissions, editable plan fields."""
+"""Historical Studio views and retired plan writes under docs/protocol/asset-plan.md."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from operon.assets.plan import build_operator_plan, write_library_plan
+from operon.assets.plan import SCHEMA_ID, build_operator_plan, publish_plan, write_library_plan
 from src.web.studio_api import mount_studio
 
 
@@ -54,140 +54,41 @@ def entry():
     }
 
 
-
-def union_entry_bare():
-    return {
-        'id': 'reference-genome',
-        'sources': [
-            {'kind': 'http', 'url': 'https://mirror.example.test/genome.tar.gz',
-             'size': 11, 'sha256': 'c' * 64},
-            {'type': 'local', 'path': '/srv/library/genome.tar.gz', 'mode': 'copy'},
-            {'kind': 'rsync', 'url': 'rsync://mirror.example.test/genome.tar.gz'},
-            {'kind': 'scp', 'url': 'scp://mirror.example.test/genome.tar.gz',
-             'size': 3},
-            {'kind': 'git', 'url': 'git+https://mirror.example.test/genome.git',
-             'sha256': 'd' * 64},
-        ],
-    }
+HEADERS = {"x-studio-token": "secret"}
+ROUTE = "/api/studio/plans"
 
 
-def union_entry_pinned():
-    return {
-        'id': 'weights', 'version': '2024.05', 'kind': 'resource',
-        'platform': 'linux-x64', 'sha256': 'b' * 64, 'size': 7,
-        'unpack': 'tar.gz',
-        'sources': [{'kind': 'https', 'url': 'https://example.test/weights.tar.gz',
-                     'size': 7}],
-        'requires': [{'kind': 'http', 'url': 'https://example.test/requires.tar.gz'}],
-    }
+def _old_draft(client):
+    plan = build_operator_plan("studio-manual", [entry()])
+    draft = {"schema": "operon.asset-plan-draft/1", "draft_id": "aa1234567890", "title": "旧草稿",
+             "plan": plan, "updated_by": "user", "updated_at": "2026-01-01T00:00:00Z",
+             "imported_from": {"schema": "operon.asset-plan/1"},
+             "readiness": {"status": "plan_missing"}, "published": None}
+    path = client.service.directory / "asset-plan-drafts" / (draft["draft_id"] + ".json")
+    path.parent.mkdir()
+    path.write_text(json.dumps(draft), encoding="utf-8")
+    return draft, path
 
 
-def union_plan():
-    return {
-        'schema': 'asset-plan/1',
-        'source': {'type': 'library'},
-        'platform': 'any',
-        'manifest': None,
-        'entries': [union_entry_bare(), union_entry_pinned()],
-        'operators': {'demo': ['reference-genome@any@1.0.0',
-                               'weights@linux-x64@2024.05']},
-        'bytes_total': 7,
-        'plan_id': 'a' * 64,
-        'created_at': '2026-01-01T00:00:00+00:00',
-    }
+def _retired(client, method, path, body):
+    assert client.request(method, path, json=body).status_code == 403
+    response = client.request(method, path, json=body, headers=HEADERS)
+    assert response.status_code == 410, response.text
+    assert response.json()["error"]["code"] == "asset_plan_read_only"
 
 
-def test_plan_import_from_union(client):
-    headers = {'x-studio-token': 'secret'}
-    library_plan = union_plan()
-    original = json.loads(json.dumps(library_plan))
-    imported = client.post('/api/studio/plans/import',
-                           json={'plan': library_plan}, headers=headers)
-    assert imported.status_code == 200, imported.text
-    draft = imported.json()['draft']
-    assert draft['title'].endswith('（并集副本）')
-    assert draft['imported_from']['plan_id'] == 'a' * 64
-    assert draft['imported_from']['schema'] == 'asset-plan/1'
-    assert draft['imported_from']['source'] == 'library'
-    assert draft['plan']['source']['type'] == 'operator'
-    by_id = {item['id']: item for item in draft['plan']['entries']}
-
-    bare = by_id['reference-genome']
-    assert bare['version'] == '1.0.0'
-    assert bare['kind'] == 'resource'
-    assert bare['platform'] == 'any'
-    assert bare['unpack'] == 'none'
-    assert bare['size'] == 0
-    assert 'sha256' not in bare
-    assert bare['sources'] == library_plan['entries'][0]['sources']
-
-    pinned = by_id['weights']
-    assert (pinned['version'], pinned['kind'], pinned['platform'],
-            pinned['unpack']) == ('2024.05', 'resource', 'linux-x64', 'tar.gz')
-    assert pinned['sha256'] == 'b' * 64
-    assert pinned['size'] == 7
-    assert pinned['sources'] == library_plan['entries'][1]['sources']
-    assert pinned['requires'] == library_plan['entries'][1]['requires']
-    assert draft['plan']['bytes_total'] == 7
-    assert library_plan == original  # importing never rewrites the source plan
-
-    second = client.post('/api/studio/plans/import',
-                         json={'plan': library_plan}, headers=headers).json()['draft']
-    assert second['draft_id'] != draft['draft_id']
-
-    legacy = client.post(
-        '/api/studio/plans/import',
-        json={'plan': {**library_plan, 'schema': 'operon.asset-plan/1'}},
-        headers=headers)
-    assert legacy.status_code == 200, legacy.text
-    assert legacy.json()['draft']['imported_from']['schema'] == 'operon.asset-plan/1'
-
-    stored = client.get(f"/api/studio/plans/{draft['draft_id']}")
-    assert stored.status_code == 200
-    edited_entries = [dict(item) for item in stored.json()['plan']['entries']]
-    for item in edited_entries:
-        if item['id'] == 'weights':
-            item['size'] = 9
-    edited = client.put(f"/api/studio/plans/{draft['draft_id']}",
-                        json={'entries': edited_entries}, headers=headers)
-    assert edited.status_code == 200, edited.text
-    body = edited.json()
-    assert body['plan']['bytes_total'] == 9
-    kept = {item['id']: item for item in body['plan']['entries']}
-    assert kept['reference-genome']['sources'] == bare['sources']
-    reread = client.get(f"/api/studio/plans/{draft['draft_id']}").json()['plan']
-    assert reread['bytes_total'] == 9
-    assert library_plan == original
+@pytest.mark.parametrize("schema", sorted({SCHEMA_ID, "operon.asset-plan/1", "asset-plan/1", "other"}))
+def test_cannot_make_an_editable_plan_from_a_payload_or_an_alias(client, schema):
+    original = {"schema": schema, "source": {"type": "library"}, "entries": [entry()]}
+    _retired(client, "POST", ROUTE, original)
+    _retired(client, "POST", ROUTE + "/import", {"plan": original})
+    _retired(client, "POST", ROUTE + "/import", {"path": "missing.json"})
+    assert client.get(ROUTE).json()["count"] == 0
+    assert not (client.service.directory / "asset-plan-drafts").exists()
+    assert not (client.service.plugins.directory / "asset-plans").exists()
 
 
-def test_plan_import_rejects_bad_source(client, tmp_path):
-    headers = {'x-studio-token': 'secret'}
-    assert client.post('/api/studio/plans/import', json={}, headers=headers).status_code == 422
-    missing = client.post('/api/studio/plans/import', json={'path': '/nonexistent/plan.json'}, headers=headers)
-    assert missing.status_code == 422
-    assert client.post('/api/studio/plans/import', json={'plan': {'schema': 'x'}}, headers=headers).status_code == 422
-    broken = tmp_path / 'broken.json'
-    broken.write_text('{not json', encoding='utf-8')
-    assert client.post('/api/studio/plans/import', json={'path': str(broken)},
-                       headers=headers).status_code == 422
-    no_entries = {'schema': 'asset-plan/1', 'source': {'type': 'library'},
-                  'platform': 'any', 'entries': 'nope'}
-    assert client.post('/api/studio/plans/import', json={'plan': no_entries},
-                       headers=headers).status_code == 422
-    assert client.post('/api/studio/plans/import',
-                       json={'plan': {**union_plan(), 'entries': [{'sources': []}]}},
-                       headers=headers).status_code == 422
-    unknown_source = {**union_entry_bare(),
-                      'sources': [{'kind': 'http', 'url': 'https://example.test/x',
-                                   'mirror': 'cn'}]}
-    rejected = client.post('/api/studio/plans/import',
-                           json={'plan': {**union_plan(), 'entries': [unknown_source]}},
-                           headers=headers)
-    assert rejected.status_code == 422
-    assert 'unknown fields' in rejected.json()['detail']
-
-
-def test_plan_import_from_generated_union_file(client, tmp_path):
+def test_cannot_import_an_editable_copy_from_a_generated_union_file(client, tmp_path):
     root = tmp_path / 'library-root'
     plan_dir = root / 'operators' / 'demo'
     plan_dir.mkdir(parents=True)
@@ -214,33 +115,11 @@ def test_plan_import_from_generated_union_file(client, tmp_path):
     before = {path: path.read_bytes()
               for path in sorted(root.rglob('*')) if path.is_file()}
 
-    headers = {'x-studio-token': 'secret'}
-    imported = client.post('/api/studio/plans/import',
-                           json={'path': str(union_path)}, headers=headers)
-    assert imported.status_code == 200, imported.text
-    draft = imported.json()['draft']
-    assert draft['title'] == 'library（并集副本）'
-    assert draft['imported_from']['path'] == str(union_path)
-    assert draft['imported_from']['schema'] == 'asset-plan/1'
-    assert draft['imported_from']['plan_id'] == union['plan_id']
-    assert {item['id'] for item in draft['plan']['entries']} == {'genome', 'weights'}
-    assert draft['plan']['bytes_total'] == 7
-
-    from_root = client.post('/api/studio/plans/import',
-                            json={'library_root': str(root)}, headers=headers)
-    assert from_root.status_code == 200, from_root.text
-    assert from_root.json()['draft']['imported_from']['library_root'] == str(root)
-
-    edited = client.put(
-        f"/api/studio/plans/{draft['draft_id']}",
-        json={'entries': [{**item, 'size': 5} if item['id'] == 'weights' else item
-                          for item in draft['plan']['entries']]},
-        headers=headers)
-    assert edited.status_code == 200, edited.text
-    assert edited.json()['plan']['bytes_total'] == 5
-    after = {path: path.read_bytes()
-             for path in sorted(root.rglob('*')) if path.is_file()}
-    assert after == before
+    _retired(client, "POST", ROUTE + "/import", {"plan": json.loads(union_path.read_text(encoding="utf-8"))})
+    _retired(client, "POST", ROUTE + "/import", {"path": str(union_path)})
+    _retired(client, "POST", ROUTE + "/import", {"library_root": str(root)})
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+    assert not (client.service.directory / "asset-plan-drafts").exists()
 
 
 @pytest.mark.parametrize("extra", [
@@ -249,81 +128,60 @@ def test_plan_import_from_generated_union_file(client, tmp_path):
     {"environments": {"demo": {"python": "3.12"}}}, {"environment": {}},
 ])
 def test_studio_rejects_runtime_selection_on_create_import_and_edit(client, extra):
-    headers = {"x-studio-token": "secret"}
-    route = "/api/studio/plans"
-    valid = {"title": "测试资源", "entries": [entry()]}
-    bad = {**valid, **extra}
-    assert client.post(route, json=bad, headers=headers).status_code == 422
-    union = {"schema": "asset-plan/1", "source": {"type": "library"}, **bad}
-    assert client.post(route + "/import", json={"plan": union}, headers=headers).status_code == 422
-    assert client.get(route).json()["count"] == 0
-    draft = client.post(route, json=valid, headers=headers).json()["draft"]
-    path = route + "/" + draft["draft_id"]
-    assert client.put(path, json=bad, headers=headers).status_code == 422
-    assert client.get(path).json()["plan"] == draft["plan"]
+    draft, original = _old_draft(client)
+    before = original.read_bytes()
+    bad = {"title": "测试资源", "entries": [entry()], **extra}
+    _retired(client, "POST", ROUTE, bad)
+    union = {"schema": SCHEMA_ID, "source": {"type": "library"}, **bad}
+    _retired(client, "POST", ROUTE + "/import", {"plan": union})
+    _retired(client, "PUT", ROUTE + "/" + draft["draft_id"], bad)
+    assert original.read_bytes() == before
 
 
-def test_plan_draft_create_validate_publish(client):
-    created = client.post('/api/studio/plans', json={'title': '本地资产'},
-                          headers={'x-studio-token': 'secret'})
-    assert created.status_code == 200, created.text
-    draft = created.json()['draft']
-    assert draft['plan']['entries'] == []
-    assert draft['plan']['plan_id']
-
-    saved = client.put(f"/api/studio/plans/{draft['draft_id']}",
-                       json={'title': '本地资产', 'entries': [entry()]},
-                       headers={'x-studio-token': 'secret'})
-    assert saved.status_code == 200, saved.text
-    body = saved.json()
-    assert body['summary']['entries'] == 1
-    assert body['readiness']['status'] == 'plan_missing'
-
-    checked = client.post(f"/api/studio/plans/{draft['draft_id']}/validate",
-                          headers={'x-studio-token': 'secret'})
-    assert checked.status_code == 200
-    assert checked.json()['readiness']['status'] == 'plan_missing'
-
-    published = client.post(f"/api/studio/plans/{draft['draft_id']}/publish",
-                            headers={'x-studio-token': 'secret'})
-    assert published.status_code == 200, published.text
-    record = published.json()['published']
-    assert Path(record['path']).is_file()
-    assert record['plan_id'] == published.json()['plan']['plan_id']
-
-    listed = client.get('/api/studio/plans')
-    assert listed.status_code == 200
-    payload = listed.json()
-    assert payload['count'] == 2
-    assert {item['plan_id'] for item in payload['published']} == {record['plan_id']}
+def test_old_draft_stays_readable_without_revalidation_or_publication(client):
+    draft, original = _old_draft(client)
+    before = original.read_bytes(), original.stat().st_mtime_ns
+    target = ROUTE + "/" + draft["draft_id"]
+    for method, suffix in (("PUT", ""), ("PATCH", ""), ("POST", "/validate"), ("POST", "/publish")):
+        _retired(client, method, target + suffix, {"title": "new", "entries": [entry()]})
+    for headers in ({}, HEADERS):
+        detail = client.get(target, headers=headers).raise_for_status().json()
+        assert detail["draft"] == draft and detail["plan"] == draft["plan"]
+        assert detail["historical"] and not detail["capabilities"]["write"]
+        recorded = client.get(target + "/readiness", headers=headers).raise_for_status().json()
+        assert recorded["historical"] and recorded["readiness"] == draft["readiness"]
+        catalog = client.get("/api/studio/catalog", headers=headers).raise_for_status().json()
+        assert not catalog["capabilities"]["write"]
+        assert not client.get("/api/studio/identity", headers=headers).json()["capabilities"]["publish"]
+        inventory = client.get(ROUTE, headers=headers).raise_for_status().json()
+        assert inventory["drafts"] == catalog["plans"]["drafts"] == [detail["summary"]]
+        assert inventory["count"] == 1 and not inventory["capabilities"]["write"]
+        assert client.get(ROUTE + "/bbbbbbbbbbbb", headers=headers).status_code == 404
+    assert (original.read_bytes(), original.stat().st_mtime_ns) == before
+    assert list(original.parent.iterdir()) == [original]
+    assert not (client.service.plugins.directory / "asset-plans").exists()
 
 
-def test_write_requires_edit_permission(client):
-    denied = client.post('/api/studio/plans', json={'title': 'x'})
-    assert denied.status_code == 403
-    assert client.get('/api/studio/plans').status_code == 200
+def test_existing_published_selection_remains_readable(client):
+    plan = build_operator_plan("studio-manual", [entry()])
+    published = publish_plan(client.service.plugins.directory, plan)
+    before = published.read_bytes()
+    listing = client.get(ROUTE).raise_for_status().json()
+    assert listing["published"][0]["plan_id"] == plan["plan_id"]
+    for identifier in (plan["plan_id"], published.name):
+        item = client.get("/api/studio/published/" + identifier).raise_for_status().json()
+        assert item["plan"] == json.loads(before)
+        assert item["summary"] == listing["published"][0]
+    assert client.get("/api/studio/published/" + "e" * 64).status_code == 404
+    assert published.read_bytes() == before
 
 
-def test_unknown_draft_is_404_and_bad_entry_is_422(client):
-    missing = client.get('/api/studio/plans/aaaaaaaaaaaa')
-    assert missing.status_code == 404
+def test_current_gateway_does_not_mount_the_legacy_plan_apps(tmp_path):
+    from operon.serve import create_gateway
 
-    created = client.post('/api/studio/plans', json={'title': '校验'},
-                          headers={'x-studio-token': 'secret'}).json()
-    draft_id = created['draft']['draft_id']
-    bad = client.put(f'/api/studio/plans/{draft_id}',
-                     json={'title': '校验', 'entries': [{'id': 'x'}]},
-                     headers={'x-studio-token': 'secret'})
-    assert bad.status_code == 422
-    conflict = client.put(f'/api/studio/plans/{draft_id}',
-                          json={'title': '校验', 'entries': [
-                              {'id': 'x', 'version': '1', 'kind': 'resource',
-                               'platform': 'linux-x64', 'unpack': 'zip',
-                               'sha256': 'a' * 64, 'size': 1,
-                               'urls': [{'url': 'file:///tmp/x'}]}]},
-                          headers={'x-studio-token': 'secret'})
-    assert conflict.status_code == 422
-    assert 'http' in conflict.json()['detail'].lower()
+    with TestClient(create_gateway(tmp_path)) as current:
+        for path in (ROUTE, ROUTE + "/import", "/api/v1/assets/plans", "/api/v1/assets/plans/old/install"):
+            assert current.post(path, json={}).status_code in (404, 405)
 
 
 def test_catalog_reports_actor_capabilities(client):

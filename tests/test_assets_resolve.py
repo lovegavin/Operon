@@ -13,7 +13,7 @@ from operon import root_modules
 
 
 def _requirements(*items: dict) -> dict:
-    return {"schema": "asset-requirements/1", "requirements": list(items)}
+    return {"schema": "asset-requirements", "requirements": list(items)}
 
 
 def _require(identifier: str, kind: str = "file", mount: str = "input", **selector) -> dict:

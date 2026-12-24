@@ -33,7 +33,7 @@ def _personal_plan(root, actor):
     workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "input.txt").write_bytes(b"personal plan input\n")
     requirements = {
-        "schema": "asset-requirements/1",
+        "schema": "asset-requirements",
         "requirements": [
             {
                 "id": "input_file",

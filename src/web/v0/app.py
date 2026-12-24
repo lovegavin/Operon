@@ -969,9 +969,13 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
         document = payload.get("document")
         if not isinstance(document, dict):
             raise ApiError("invalid_argument", "'document' must be a JSON object")
-        if isinstance(document.get("plan_id"), str) and document["plan_id"].startswith("asp1_"):
+        from operon.assets.plan import SCHEMA_ID
+
+        # /api/plans also stages unrelated JSON for other workspace commands.
+        schema, identifier = document.get("schema"), document.get("plan_id")
+        asset_schema = isinstance(schema, str) and schema.split("/", 1)[0] in (SCHEMA_ID, "operon." + SCHEMA_ID)
+        if asset_schema or (isinstance(identifier, str) and identifier.startswith("asp1_")):
             _require_current_plan(document)
-        if document.get("schema") == "asset-plan/1":
             try:
                 saved_assets.validate_upload(document)
             except AssetError as error:
@@ -1077,7 +1081,6 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
     async def asset_plan_list(request: Request, target: str = "local") -> dict[str, Any]:
         principal = _principal(request)
         from operon.assets import plan as asset_plan
-        from operon.assets.resolver import is_resolver_plan
 
         remote_account = ""
         remote_admin = False
@@ -1115,7 +1118,7 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
                 continue
             row.update(asset_plan.completeness(row))
             row["owner"] = owner
-            row["can_manage"] = not is_resolver_plan(row)
+            row["can_manage"] = not asset_plan.historical_record(row)
             decorated.append(row)
         labels = []
         if target == "local" and decorated:

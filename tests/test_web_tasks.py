@@ -251,7 +251,7 @@ def _strict_capsule_plan(tmp_path, plan_id, username, capsule_id):
     from operon.root_remote import RemoteAdapter
 
     document = {
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "library", "name": capsule_id, "library_version": "1.0.0"},
         "entries": [],
         "created_by": {"username": username, "root_id": RemoteAdapter(tmp_path, tmp_path / "data").local_root_id()},
@@ -276,7 +276,7 @@ def test_agent_sees_only_owned_capsule_plans_and_cannot_edit_global_plans(tmp_pa
     own = _strict_capsule_plan(tmp_path, "1" * 64, "viewer", "cap1_0123456789ab")
     other_plan = _strict_capsule_plan(tmp_path, "2" * 64, "other", "cap1_ba9876543210")
     library_document = asset_plan.finalize_plan({
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "library", "name": "demo", "library_version": "1.0.0"},
         "entries": [],
     }, created_at="2026-12-16T04:00:00+00:00")
@@ -351,11 +351,11 @@ def test_agent_on_remote_admin_can_view_edit_and_delete_remote_asset_plan(
 
 def test_agent_can_access_only_own_remote_asset_plans_without_remote_admin(tmp_path, monkeypatch):
     own = {
-        "schema": "asset-plan/1", "plan_id": "d" * 64,
+        "schema": "asset-plan", "plan_id": "d" * 64,
         "created_by": {"username": "peer-account"}, "entries": [], "unresolved": [],
     }
     foreign = {
-        "schema": "asset-plan/1", "plan_id": "e" * 64,
+        "schema": "asset-plan", "plan_id": "e" * 64,
         "created_by": {"username": "another-account"}, "entries": [], "unresolved": [],
     }
     _fake_remote(monkeypatch, admin=False, plans=[own, foreign])

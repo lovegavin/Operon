@@ -25,8 +25,8 @@ from .manifest import (
     resolve_requires,
 )
 
-SCHEMA_ID = "asset-plan/1"
-PLAN_DIR = "plans"                 # legacy location, still read for compatibility
+SCHEMA_ID = "asset-plan"
+PLAN_DIR = "plans"                 # saved records
 ASSET_PLAN_DIR = "asset-plans"     # canonical location for published plans
 STATUS_READY = "plan_ready"
 STATUS_MISSING = "plan_missing"
@@ -230,13 +230,20 @@ def _entry_bytes(entries):
     return sum(sizes)
 
 
-def require_current_plan(document):
-    """Keep historical requirement resolutions out of asset operations (docs/protocol/asset-plan.md)."""
+def historical_record(document):
+    """Identify read-only records without admitting them to asset operations."""
     from .resolver import is_resolver_plan
 
-    if is_resolver_plan(document):
+    return is_resolver_plan(document) or (isinstance(document, Mapping) and document.get("schema") == "asset-plan/1")
+
+
+def require_current_plan(document):
+    """Only current selections can change the asset store (docs/protocol/asset-plan.md)."""
+    if historical_record(document):
         raise _fail("Historical resolution is read-only. Extract a new plan from a frozen capsule "
                     "or an installed library.", "asset_plan_read_only")
+    if isinstance(document, Mapping) and "schema" in document and document["schema"] != SCHEMA_ID:
+        raise _fail(f"plan schema must be {SCHEMA_ID}")
 
 
 def finalize_plan(document: Mapping[str, Any], created_at: str | None = None, *,
@@ -615,6 +622,9 @@ def write_library_plan(library_root, output=None, created_at=None):
 
     root = Path(library_root)
     target = Path(output) if output else root / "asset-plan.json"
+    if target.exists():
+        # Never turn a saved historical selection into a new one in place.
+        load_plan(target)
     plan = build_library_plan(root, created_at)
     payload = json.dumps(plan, ensure_ascii=False, indent=2) + "\n"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -857,9 +867,9 @@ def sync_operator_plans(library_root):
         path = operator_plan_path(seed, doc_path)
         # Read the authored document without the publish gate: a plan that
         # currently declares an unmatched asset must still be syncable again.
-        existing = _read_json(path) if path.is_file() else None
-        if existing is not None:
-            check_artifact_fields(existing)
+        existing = None
+        if path.is_file():
+            existing = validate_plan(strict_loads(path.read_bytes()), require_complete=False)
         derived, declared = _derived_entries(root, operator_id, doc_path)
         if existing is None:
             document: dict[str, Any] = {
@@ -955,6 +965,10 @@ def validate_plan(plan: Mapping[str, Any], *, require_complete: bool = True) -> 
     require_current_plan(plan)
     if not isinstance(plan, Mapping) or plan.get("schema") != SCHEMA_ID:
         raise _fail(f"plan schema must be {SCHEMA_ID}")
+    return _check_contents(plan, require_complete=require_complete)
+
+
+def _check_contents(plan, *, require_complete):
     _hex(plan.get("plan_id"), "plan_id")
     created = plan.get("created_at")
     if not isinstance(created, str) or not created:
@@ -1101,16 +1115,18 @@ def load_plan(path: str | os.PathLike[str]) -> dict[str, Any]:
 
 
 def load_any_plan(path: str | os.PathLike[str]) -> dict[str, Any]:
-    """Load either a strict plan or a resolved capsule plan.
+    """Read a stored record for display or reference protection only."""
+    return inspect_record(strict_loads(Path(path).read_text(encoding="utf-8")))
 
-    This is for listing/display only.  Deploying and publishing strict plans
-    keep using :func:`load_plan` / :func:`validate_plan`.
-    """
 
-    document = strict_loads(Path(path).read_text(encoding="utf-8"))
+def inspect_record(document):
+    """Check the original bytes without rewriting or converting saved records."""
     from . import resolver
+
     if resolver.is_resolver_plan(document):
         return resolver.validate_resolved(document)
+    if isinstance(document, Mapping) and document.get("schema") == "asset-plan/1":
+        return _check_contents(document, require_complete=True)
     return validate_plan(document)
 
 
@@ -1122,6 +1138,7 @@ def resolve_plan(assets_root: str | os.PathLike[str], reference: str) -> dict[st
 
         record = saved_match(assets_root, reference)
         if record:
+            require_current_plan(record[1])
             return record[1]
     else:
         candidate = Path(reference)
@@ -1234,6 +1251,7 @@ def remove_plan(assets_root: str | os.PathLike[str], plan_id: str) -> bool:
         record = saved_match(root, plan_id)
         if not record:
             return False
+        require_current_plan(record[1])
         _remove(root, record[0], plan_id)
     return True
 

@@ -1,10 +1,4 @@
-"""HTTP access to published asset plans.
-
-Plans steer native installs, so the studio and agent connections may read them
-(list/detail); publishing and deleting are profile-owner actions and stay
-unavailable to agent connections (which remain read-only for assets).  The CLI
-keeps the full write surface (``operon assets plan ...``).
-"""
+"""Read published assets and manage stored publications under docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 
@@ -16,17 +10,14 @@ from typing import Any, Mapping
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from operon.assets.install import install_plan, readiness_report
+from operon.assets.inspection import saved_match
+from operon.assets.install import readiness_report
 from operon.assets.plan import (
     AssetError,
-    finalize_plan,
     list_plans,
-    load_plan,
     plan_path,
-    prepare_authored_plan,
-    publish_plan,
-    verification_report,
     remove_plan,
+    require_current_plan,
     resolve_plan,
     validate_plan,
 )
@@ -54,32 +45,30 @@ def _identity(request: Request) -> str:
     return "local"
 
 
-def _require_write(request: Request) -> str:
-    """Writers need the profile owner token or an agent's ``assets:write`` grant.
-
-    The HTTP surface maps ``assets:write`` to the ``plugins`` capability (the
-    same grant the MCP client asks for with ``--allow-plugins``); a context-only
-    agent connection stays read-only.
-    """
-
+def _require_management(request: Request, *, inspect_only=False) -> str:
     bridge = getattr(request.app.state, "bridge", None)
     if bridge is not None:
-        try:
-            return bridge.actor(request, "context")
-        except HTTPException:
-            pass
-        try:
-            return bridge.actor(request, "plugins")
-        except HTTPException as error:
-            raise HTTPException(403, f"资产计划写入需要 assets:write scope：{error.detail}") from error
+        if inspect_only:
+            try:
+                return bridge.actor(request, "context")
+            except HTTPException:
+                pass
+        return bridge.actor(request, "plugins")
     identity = _identity(request)
     if identity != "user":
-        raise HTTPException(
-            403,
-            "发布/删除资产计划需要 profile owner 权限或 assets:write scope；agent 只读连接请用 CLI "
-            "`operon assets plan publish`。",
-        )
+        raise HTTPException(403, "Asset plan management requires permission")
     return identity
+
+
+def _published(root: Path, identifier: str, *, inspect_only=False):
+    record = saved_match(root, identifier)
+    plan = record[1] if record else resolve_plan(root, identifier)
+    if not inspect_only:
+        try:
+            require_current_plan(plan)
+        except AssetError as error:
+            raise HTTPException(409, error.message) from error
+    return plan
 
 
 def _incomplete(plan: Mapping[str, Any]) -> str | None:
@@ -126,12 +115,6 @@ def _summary(plan: dict, path: Path) -> dict:
     }
 
 
-def _split_payload(payload: Any) -> tuple[Any, Any]:
-    if isinstance(payload, Mapping) and "plan" in payload:
-        return payload.get("plan"), payload.get("origin")
-    return payload, None
-
-
 def mount_asset_plans(app, service):
     @app.get("/api/v1/assets/plans")
     async def list_asset_plans_route(request: Request):
@@ -149,7 +132,7 @@ def mount_asset_plans(app, service):
     @app.post("/api/v1/assets/plans/preflight")
     async def preflight_asset_plan_route(request: Request, payload: dict):
         _identity(request)
-        plan, _ = _split_payload(payload)
+        plan = payload.get("plan", payload)
         if not isinstance(plan, Mapping):
             return _error(422, "asset_schema_invalid", "请求体必须是计划 JSON 对象")
         try:
@@ -165,97 +148,42 @@ def mount_asset_plans(app, service):
                 missing.append(entry.get("id"))
         return {"valid": True, "plan_id": checked["plan_id"],
                 "entries": len(checked.get("entries") or ()),
-                "missing": missing, "ready": not missing}
+                "missing": missing, "sources_declared": not missing}
 
     @app.get("/api/v1/assets/plans/{identifier}")
     async def show_asset_plan_route(request: Request, identifier: str):
         _identity(request)
         root = _assets_root(service)
         try:
-            plan = await asyncio.to_thread(resolve_plan, root, identifier)
+            plan = await asyncio.to_thread(_published, root, identifier, inspect_only=True)
         except AssetError as error:
             raise HTTPException(404, str(error)) from error
         path = _plan_file(root, plan)
         return {"plan": plan, "path": str(path), "summary": _summary(plan, path)}
 
-    @app.post("/api/v1/assets/plans")
-    async def publish_asset_plan_route(request: Request, payload: dict):
-        _require_write(request)
-        plan, origin = _split_payload(payload)
-        if not isinstance(plan, Mapping):
-            return _error(422, "asset_schema_invalid", "请求体必须是计划 JSON 对象")
-        try:
-            checked = validate_plan(plan)
-        except AssetError as error:
-            return _error(422, error.code, str(error))
-        reason = _incomplete(checked)
-        if reason:
-            return _error(422, "asset_plan_incomplete", reason)
-        if origin is not None and not isinstance(origin, Mapping):
-            return _error(422, "asset_schema_invalid", "origin 必须是对象")
-        root = _assets_root(service)
-        existed = _plan_file(root, checked).is_file()
-        try:
-            path = await asyncio.to_thread(publish_plan, root, checked, origin=origin)
-        except AssetError as error:
-            return _error(422, error.code, str(error))
-        return JSONResponse(status_code=200, content={
-            "plan_id": checked["plan_id"], "path": str(path), "created": not existed,
-            "summary": _summary(load_plan(path), path),
-        })
-
-    @app.patch("/api/v1/assets/plans/{identifier}")
-    async def update_asset_plan_route(request: Request, identifier: str, payload: dict):
-        _require_write(request)
-        root = _assets_root(service)
-        try:
-            previous = await asyncio.to_thread(resolve_plan, root, identifier)
-        except AssetError as error:
-            raise HTTPException(404, str(error)) from error
-        plan, origin = _split_payload(payload)
-        if not isinstance(plan, Mapping):
-            return _error(422, "asset_schema_invalid", "请求体必须是计划 JSON 对象")
-        merged = dict(plan)
-        merged.setdefault("schema", previous.get("schema"))
-        try:
-            checked = finalize_plan(merged,
-                                    created_at=previous.get("created_at"),
-                                    require_complete=False)
-        except AssetError as error:
-            return _error(422, error.code, str(error))
-        reason = _incomplete(checked)
-        if reason:
-            return _error(422, "asset_plan_incomplete", reason)
-        record = previous.get("origin")
-        if origin is not None and not isinstance(origin, Mapping):
-            return _error(422, "asset_schema_invalid", "origin 必须是对象")
-        changed = checked["plan_id"] != previous.get("plan_id")
-        try:
-            path = await asyncio.to_thread(publish_plan, root, checked, origin=origin or record)
-        except AssetError as error:
-            return _error(422, error.code, str(error))
-        if changed:
-            await asyncio.to_thread(remove_plan, root, previous["plan_id"])
-        return {"plan_id": checked["plan_id"], "path": str(path), "changed": changed,
-                "previous_plan_id": previous.get("plan_id"),
-                "summary": _summary(load_plan(path), path)}
+    @app.post("/api/v1/assets/plans", include_in_schema=False)
+    @app.patch("/api/v1/assets/plans/{identifier}", include_in_schema=False)
+    @app.post("/api/v1/assets/plans/{identifier}/install", include_in_schema=False)
+    async def retired_asset_plan_write(request: Request):
+        _require_management(request)
+        return _error(410, "asset_plan_read_only", "Use a frozen capsule or installed library for asset selection")
 
     @app.post("/api/v1/assets/plans/{identifier}/verify")
     async def verify_asset_plan_route(request: Request, identifier: str):
-        _require_write(request)
+        _require_management(request, inspect_only=True)
         root = _assets_root(service)
         try:
-            plan = await asyncio.to_thread(resolve_plan, root, identifier)
+            plan = await asyncio.to_thread(_published, root, identifier)
         except AssetError as error:
             raise HTTPException(404, str(error)) from error
-        return verification_report(plan)
+        return await asyncio.to_thread(readiness_report, plan, root)
 
     @app.delete("/api/v1/assets/plans/{identifier}")
     async def delete_asset_plan_route(request: Request, identifier: str):
-        _require_write(request)
+        _require_management(request)
         root = _assets_root(service)
         try:
-            plan = await asyncio.to_thread(resolve_plan, root, identifier)
+            plan = await asyncio.to_thread(_published, root, identifier)
         except AssetError as error:
             raise HTTPException(404, str(error)) from error
         removed = await asyncio.to_thread(remove_plan, root, plan["plan_id"])
@@ -263,37 +191,13 @@ def mount_asset_plans(app, service):
             raise HTTPException(404, f"no published plan matches {identifier}")
         return {"removed": True, "plan_id": plan["plan_id"]}
 
-    @app.post("/api/v1/assets/plans/{identifier}/install")
-    async def install_asset_plan_route(request: Request, identifier: str,
-                                       payload: dict | None = None):
-        _require_write(request)
-        body = payload if isinstance(payload, Mapping) else {}
-        mode = str(body.get("mode") or "auto")
-        if mode not in ("auto", "link", "copy"):
-            return _error(422, "asset_install_mode", "mode 必须是 auto、link 或 copy")
-        store = Path(body.get("store") or body.get("root") or _assets_root(service))
-        root = _assets_root(service)
-        try:
-            plan = await asyncio.to_thread(resolve_plan, root, identifier)
-        except AssetError as error:
-            raise HTTPException(404, str(error)) from error
-        base_dir = Path(body.get("base_dir") or store)
-        try:
-            result = await asyncio.to_thread(
-                install_plan, plan, store, mode=mode,
-                dry_run=bool(body.get("dry_run", False)), base_dir=base_dir,
-                record_sha256=bool(body.get("record_sha256", False)))
-        except AssetError as error:
-            return _error(422, getattr(error, "code", "asset_install_failed"), str(error))
-        return result
-
     @app.get("/api/v1/assets/plans/{identifier}/status")
     async def asset_plan_status_route(request: Request, identifier: str,
                                       store: str | None = None):
         _identity(request)
         root = _assets_root(service)
         try:
-            plan = await asyncio.to_thread(resolve_plan, root, identifier)
+            plan = await asyncio.to_thread(_published, root, identifier)
         except AssetError as error:
             raise HTTPException(404, str(error)) from error
         target = Path(store) if store else root

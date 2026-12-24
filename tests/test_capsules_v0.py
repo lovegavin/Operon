@@ -133,7 +133,7 @@ def test_build_derives_mixed_protocol_slots_from_operator_manifests(tmp_path) ->
         {"name": "python", "protocol": 2},
     ]
     assets = document["requirements"]["assets"]
-    assert assets["schema"] == "asset-requirements/1"
+    assert assets["schema"] == "asset-requirements"
     assert [entry["id"] for entry in assets["requirements"]] == ["table"]
     assert document["environment"] == {
         "lock_sha256": None,
@@ -355,7 +355,7 @@ def test_historical_capsule_module_reads_without_executing_or_altering_files(tmp
     assert root_modules.handle({"module": "capsule", "kind": "list"}, ctx) == listed
 
 
-def test_capsule_list_and_asset_resolution_use_the_local_root(tmp_path):
+def test_local_visibility_does_not_make_archived_capsules_eligible_for_asset_resolution(tmp_path, monkeypatch):
     from operon.root_state import root_fingerprint
 
     data = tmp_path / "data"
@@ -372,9 +372,22 @@ def test_capsule_list_and_asset_resolution_use_the_local_root(tmp_path):
     ctx = _module_ctx(tmp_path, "alice", role="agent")
     plan = {"module": "capsule", "kind": "list", "root_id": "elsewhere", "role": "owner"}
     assert [item["capsule_id"] for item in root_modules.handle(plan, ctx)["capsules"]] == [own]
-    for capsule_id in (foreign, unqualified, missing):
-        denied = root_modules.handle({"module": "asset", "kind": "resolve", "capsule": capsule_id}, ctx)
-        assert denied["code"] == "permission_denied"
+    # The retired input is refused before a lookup, regardless of who owns it.
+    def unexpected(*args, **kwargs):
+        pytest.fail("Asset extraction must not consult an archived capsule")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(capsule_build, "load_capsule", unexpected)
+        guard.setattr(capsule_build, "scan_capsules", unexpected)
+        for account, role in (("alice", "agent"), ("admin", "admin"), ("owner", "owner")):
+            reader = _module_ctx(tmp_path, account, role=role)
+            for capsule_id in (own, foreign, unqualified, missing, "cap1_" + "f" * 64):
+                denied = root_modules.handle({"module": "asset", "kind": "resolve", "capsule": capsule_id,
+                                              "save": True}, reader)
+                assert denied["status"] == "failed" and denied["code"] == "invalid_plan"
+                assert not {"plan", "plan_id", "plan_path", "entries"}.intersection(denied)
+                assert capsule_id not in json.dumps(denied)
+    assert not (data / "asset-plans").exists() and not (data / "plans").exists()
     (data / "root_id").unlink()
     assert root_modules.handle(plan, ctx)["capsules"] == []
     assert not (data / "root_id").exists()

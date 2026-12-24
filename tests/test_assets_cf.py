@@ -83,7 +83,7 @@ def _signed(*, entry=None, seq=1, revoked=(), issued=None, expires=None):
     private, raw = _key_material()
     now = datetime.now(timezone.utc)
     document = {
-        "schema": "asset-manifest/1",
+        "schema": "asset-manifest",
         "seq": seq,
         "issued_at": _stamp(issued or (now - timedelta(minutes=5))),
         "expires_at": _stamp(expires or (now + timedelta(days=1))),

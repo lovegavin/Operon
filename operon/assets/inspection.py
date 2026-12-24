@@ -56,8 +56,6 @@ def _same_publication(previous, path, doc):
 
 def _scan(data, identifier=None, *, group_publications=False):
     """Use the same pinned files for lookup, listing and saved-plan edits."""
-    from . import resolver
-
     candidates = {}
     uncertain = set()
     data = Path(data)
@@ -79,7 +77,7 @@ def _scan(data, identifier=None, *, group_publications=False):
                 path = folder / name
                 try:
                     raw = strict_loads(_read(path, fd))
-                    doc = resolver.validate_resolved(raw) if resolver.is_resolver_plan(raw) else plan.validate_plan(raw)
+                    doc = plan.inspect_record(raw)
                     # Metadata excluded from the digest must also survive a JSON response.
                     json.dumps(doc, ensure_ascii=False, allow_nan=False).encode("utf-8")
                     key = doc["plan_id"]
@@ -137,6 +135,8 @@ def _selection(data, requested, access):
     if not match or not access.allows(match[1]):
         raise AnalysisError("asset_plan_not_found", "No saved asset plan with this ID is available") from None
     document = match[1]
+    if plan.historical_record(document):
+        raise AnalysisError("asset_plan_read_only", "Extract a new plan from the library or capsule")
     if reference(document) != requested:
         raise AnalysisError("asset_plan_changed", "Reload the saved plan before checking its assets")
     return document

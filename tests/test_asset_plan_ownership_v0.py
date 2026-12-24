@@ -21,7 +21,7 @@ CREATED_AT = "2026-12-16T04:00:00+00:00"
 def _plan(root, username=None, capsule_id=None, *, origin=None):
     from operon.root_remote import RemoteAdapter
     document = {
-        "schema": "asset-plan/1",
+        "schema": "asset-plan",
         "source": {"type": "library", "name": "demo", "library_version": "1.0.0"},
         "entries": [],
     }
@@ -180,7 +180,7 @@ def test_remote_asset_plan_upload_assigns_native_owner_and_reports_completeness(
 
     missing = _historical(
         data,
-        {"schema": "asset-requirements/1", "requirements": [
+        {"schema": "asset-requirements", "requirements": [
             {"id": "absent", "kind": "file", "mount": "input", "required": True,
              "selector": {"sha256": "0" * 64}}
         ]},
@@ -252,7 +252,7 @@ def test_edit_cannot_reassign_or_drop_referenced_artifacts(tmp_path):
     client, _ = _client_and_accounts(tmp_path)
     viewer = _headers(client, "viewer", "viewer-pass-1")
     plan = asset_plan.finalize_plan({
-        "schema": "asset-plan/1", "source": {"type": "library"},
+        "schema": "asset-plan", "source": {"type": "library"},
         "created_by": {"username": "viewer"}, "operators": {"join": ["codes@any@1"]},
         "entries": [{"id": "codes", "kind": "resource", "version": "1",
                      "platform": "any", "unpack": "none"}],
@@ -388,7 +388,7 @@ def test_asset_plan_ownership_is_root_qualified_with_legacy_fallback():
 
 def _external():
     return asset_plan.finalize_plan({
-        "schema": "asset-plan/1", "source": {"type": "library", "name": "demo"},
+        "schema": "asset-plan", "source": {"type": "library", "name": "demo"},
         "entries": [], "created_by": {"username": "owner", "root_id": "outside"},
     })
 
@@ -502,7 +502,7 @@ def test_unresolved_plans_are_independent_for_each_account_and_safe_to_list(tmp_
     client, accounts = _client_and_accounts(tmp_path)
     accounts.create("other", "agent", password="other-pass-1")
     data = tmp_path / "data"
-    requirements = {"schema": "asset-requirements/1", "requirements": [
+    requirements = {"schema": "asset-requirements", "requirements": [
         {"id": "absent", "kind": "file", "mount": "input", "required": True, "selector": {"sha256": "0" * 64}},
     ]}
     source = _historical(data, requirements, "viewer")

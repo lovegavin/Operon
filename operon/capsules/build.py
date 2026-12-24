@@ -1,21 +1,4 @@
-"""Build, store and verify ``capsule/1`` documents (model §6.2-§6.5).
-
-A capsule is the immutable, executable half of the graph/capsule pair: the
-graph stays editable, the capsule pins every operator, every library version
-and every slot protocol, so the same ``capsule_id`` keeps meaning the same
-thing on every root that can satisfy its requirements.
-
-The ``capsule_id`` is ``cap1_`` plus the sha256 of the canonical manifest
-without the id, so the id is a content address, not a database key.  Storage is
-``<data>/capsules/<capsule_id>.json`` plus ``index.json`` for cheap listing;
-the filesystem stays the source of truth.
-
-Normative design: docs/design/OPERON-MODEL-1.0.0.md sections 6.2-6.5.  There is
-no JSON-Schema engine in this tree, so rule 8 is enforced with the subset of
-JSON Schema that the operator contract actually uses (required, scalar types,
-``additionalProperties: false``); anything richer is reported as a preflight
-gap, never silently accepted.
-"""
+"""Read stored capsule metadata. Current capsules follow docs/protocol/capsule.md."""
 
 from __future__ import annotations
 
@@ -28,9 +11,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from .. import history_files
 from ..assets import requirements as asset_requirements
 from ..assets.canonical import canonical_bytes
 from ..assets.errors import AssetError
+from ..assets.manifest import strict_loads
 from ..graphs import store as graph_store
 from ..libraries.installer import library_path
 from ..libraries.manifest import (
@@ -362,14 +347,21 @@ def validate_step(step: Any, index: int) -> dict[str, Any]:
     }
 
 
-def _validate_requirements_block(value: Any) -> dict[str, Any]:
+def _validate_requirements_block(value: Any, *, inventory: bool) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise _invalid("requirements must be an object", "requirements")
     unknown = sorted(set(value) - {"assets"})
     if unknown:
         raise _invalid("requirements has unknown field(s): " + ", ".join(unknown), "requirements")
+    raw = value.get("assets")
     try:
-        assets = asset_requirements.validate(value.get("assets"))
+        if inventory and isinstance(raw, Mapping) and raw.get("schema") == "asset-requirements/1":
+            # Only the listing reads this archived header. Preserve it in the original digest.
+            entries = raw.get("requirements")
+            if set(raw) != {"schema", "requirements"} or asset_requirements.validate_entries(entries) != entries:
+                raise _invalid("Invalid archived asset requirements", "requirements.assets")
+            return {"assets": raw}
+        assets = asset_requirements.validate(raw)
     except AssetError as error:
         raise _invalid("requirements.assets: " + error.message, "requirements.assets") from error
     return {"assets": assets}
@@ -451,6 +443,13 @@ def validate_capsule(
     fills it from the local root.
     """
 
+    result = _validated_manifest(document)
+    if context:
+        _check_context(result, context)
+    return result
+
+
+def _validated_manifest(document: Any, *, inventory: bool = False) -> dict[str, Any]:
     if not isinstance(document, Mapping):
         raise _invalid("a capsule manifest must be an object", "document")
     unknown = sorted(set(document) - set(TOP_FIELDS))
@@ -491,7 +490,7 @@ def validate_capsule(
 
     result["sdk"] = _validate_sdk(document.get("sdk"))
     result["environment"] = _validate_environment(document.get("environment"))
-    result["requirements"] = _validate_requirements_block(document.get("requirements"))
+    result["requirements"] = _validate_requirements_block(document.get("requirements"), inventory=inventory)
 
     resources = document.get("resources")
     if resources is None:
@@ -510,14 +509,12 @@ def validate_capsule(
     result["tool_version"] = tool
 
     expected_id = make_capsule_id(result)
-    if expected_id != result["capsule_id"]:
+    if expected_id != result["capsule_id"] or (inventory and make_capsule_id(document) != expected_id):
         raise _invalid(
             "capsule_id does not recompute: expected " + expected_id,
             "capsule_id",
         )
 
-    if context:
-        _check_context(result, context)
     return result
 
 
@@ -946,11 +943,25 @@ def _write_atomic(path: Path, payload: bytes) -> None:
 
 def _read_json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return strict_loads(path.read_bytes())
     except OSError as error:
         raise _invalid("cannot read " + str(path) + ": " + str(error)) from error
-    except ValueError as error:
+    except (AssetError, ValueError, RecursionError) as error:
         raise _invalid(str(path) + " is not valid JSON: " + str(error)) from error
+
+
+def _read_stored(path: Path) -> Mapping[str, Any]:
+    try:
+        with history_files.directory(path.parent.parent, CAPSULES_DIR) as (folder, fd):
+            document = strict_loads(history_files.read_bytes(folder, fd, path.name))
+        if not isinstance(document, dict) or document.get("capsule_id") != path.stem:
+            raise ValueError
+        json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        return document
+    except FileNotFoundError:
+        raise _fail("capsule_not_found", "No stored capsule", {"capsule_id": path.stem}) from None
+    except (OSError, AssetError, ValueError, RecursionError):
+        raise _invalid("Unreadable stored capsule") from None
 
 
 def _entry(document: Mapping[str, Any], path: Path) -> dict[str, Any]:
@@ -977,20 +988,25 @@ def scan_capsules(
     """
 
     base = capsules_root(data)
-    if not base.is_dir():
+    try:
+        with history_files.directory(data, CAPSULES_DIR) as (folder, fd):
+            names = history_files.names(folder, fd)
+    except (OSError, ValueError):
         return [], []
     rows: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
-    for path in sorted(base.glob("*.json")):
-        if path.name == INDEX_NAME:
+    for name in names:
+        if not name.endswith(".json") or name == INDEX_NAME:
             continue
+        path = base / name
         document: Any = None
         try:
-            document = _read_json(path)
-            if not isinstance(document, Mapping):
-                raise _invalid("stored capsule is not an object: " + str(path))
-            validated = validate_capsule(document)
-        except CapsuleError as error:
+            document = _read_stored(path)
+            try:
+                validated = _validated_manifest(document, inventory=True)
+            except (ValueError, RecursionError, OverflowError):
+                raise _invalid("Unreadable stored capsule") from None
+        except (CapsuleError, LibraryError) as error:
             errors.append(
                 {
                     "capsule_id": path.stem,
@@ -1056,12 +1072,7 @@ def store_capsule(data: str | Path, document: Mapping[str, Any]) -> dict[str, An
 def load_capsule(data: str | Path, capsule_id: str) -> dict[str, Any]:
     capsule_id = validate_capsule_id(capsule_id)
     path = capsule_path(data, capsule_id)
-    if not path.is_file():
-        raise _fail("capsule_not_found", "no stored capsule: " + capsule_id, {"capsule_id": capsule_id})
-    document = _read_json(path)
-    if not isinstance(document, Mapping):
-        raise _invalid("stored capsule is not an object: " + str(path))
-    validated = validate_capsule(document)
+    validated = validate_capsule(_read_stored(path))
     return {**_entry(validated, path), "document": validated}
 
 
@@ -1076,6 +1087,7 @@ def remove_capsule(data: str | Path, capsule_id: str) -> dict[str, Any]:
 
     capsule_id = validate_capsule_id(capsule_id)
     path = capsule_path(data, capsule_id)
+    load_capsule(data, capsule_id)
     try:
         path.unlink()
     except FileNotFoundError:

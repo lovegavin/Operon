@@ -1,16 +1,10 @@
-"""Studio console HTTP surface.
-
-The studio UI needs object-centric read models plus a small writable asset-plan
-editor. Every write here goes through :mod:`operon.assets.plan`; nothing in this
-module re-implements installation, publishing or validation.
-"""
+"""Historical Studio views. Asset extraction follows docs/protocol/asset-plan.md."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import json
-import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -20,20 +14,7 @@ from urllib.parse import unquote
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from operon.assets.manifest import strict_loads
-from operon.assets.plan import (
-    ASSET_PLAN_DIR,
-    SCHEMA_ID,
-    AssetError,
-    build_library_plan,
-    finalize_plan,
-    load_plan,
-    prepare_store_plan,
-    publish_plan,
-    resolve_plan,
-    validate_plan,
-)
-from operon.assets.manifest import check_artifact_fields
+from operon.assets.plan import ASSET_PLAN_DIR, AssetError, load_any_plan, prepare_store_plan, require_current_plan
 from operon.assets.store import AssetStore
 from operon.authorization import is_admin
 from operon.capsule.cli import history as capsule_history
@@ -41,10 +22,6 @@ from operon.capsule.errors import CapsuleError
 
 UPLOAD_LIMIT = 1024 * 1024 * 1024
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
-_ENTRY_FIELDS = {"id", "version", "kind", "platform", "sha256", "size", "unpack",
-                 "urls", "sources", "requires"}
-# Older library-union exports used this schema for the same asset-plan body.
-_UNION_SCHEMA_ALIAS = "operon.asset-plan/1"
 
 
 def _now() -> str:
@@ -56,9 +33,7 @@ def _plugins_root(service) -> Path:
 
 
 def _drafts_root(service) -> Path:
-    root = Path(service.directory) / "asset-plan-drafts"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return Path(service.directory) / "asset-plan-drafts"
 
 
 def _uploads_root(service) -> Path:
@@ -103,151 +78,11 @@ def _read_draft(path: Path) -> dict:
     return value
 
 
-def _write_json(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n",
-                         encoding="utf-8")
-    os.replace(temporary, path)
-
-
-def _check_plan_payload(document: dict) -> None:
-    try:
-        check_artifact_fields(document)
-    except AssetError as error:
-        raise HTTPException(422, error.message) from error
-
-
-def _normalize_entry(raw: object) -> dict:
-    if not isinstance(raw, dict):
-        raise HTTPException(422, "资源条目必须是对象。")
-    unknown = set(raw) - _ENTRY_FIELDS
-    if unknown:
-        raise HTTPException(422, f"资源条目包含未知字段：{', '.join(sorted(unknown))}")
-    entry = {key: raw[key] for key in _ENTRY_FIELDS if key in raw}
-    for key in ("id", "version", "kind", "platform", "unpack"):
-        if not isinstance(entry.get(key), str) or not entry[key]:
-            raise HTTPException(422, f"资源条目缺少 {key}。")
-    if entry["kind"] not in ("dependency-set", "resource"):
-        raise HTTPException(422, "资源条目 kind 只能是 dependency-set 或 resource。")
-    if entry["platform"] not in ("win-x64", "linux-x64", "darwin-arm64", "any"):
-        raise HTTPException(422, "资源条目 platform 未知。")
-    if entry["unpack"] not in ("zip", "tar.gz", "none"):
-        raise HTTPException(422, "资源条目 unpack 未知。")
-    size = entry.get("size", 0)
-    if not isinstance(size, int) or size < 0:
-        raise HTTPException(422, "资源条目 size 必须是非负整数。")
-    entry["size"] = size
-    # A draft may start from a bare entry: sha256 and mirrors may be filled in
-    # later from the link editor. Keep only fields that were sent so an empty
-    # draft stays savable while publish still re-validates completeness.
-    if not entry.get("sha256"):
-        entry.pop("sha256", None)
-    if not entry.get("urls"):
-        entry.pop("urls", None)
-    if not entry.get("sources"):
-        entry.pop("sources", None)
-    return entry
-
-
-def _is_union_plan(document: dict) -> bool:
-    """Whether a plan document is a library union instead of a studio plan.
-
-    Library unions are ``asset-plan/1`` documents whose ``source.type`` is
-    ``library``; older exports used ``operon.asset-plan/1`` for the same body.
-    """
-
-    schema = document.get("schema")
-    if schema == _UNION_SCHEMA_ALIAS:
-        return True
-    if schema != SCHEMA_ID:
-        return False
-    source = document.get("source")
-    return isinstance(source, dict) and source.get("type") == "library"
-
-
-def _union_entry(raw: object, default_platform: str) -> dict:
-    """Map one library-union entry onto the editable studio entry shape.
-
-    Union entries carry transport ``sources`` (local/http/https/rsync/scp/git)
-    where studio drafts use ``urls``, and they omit fields only capsule
-    plans pin, so the required studio fields are defaulted. Source items are
-    copied verbatim: every mirror keeps the exact fields the union shipped with
-    and plan validation re-checks them, so nothing meaningful is dropped.
-    """
-
-    if not isinstance(raw, dict):
-        raise HTTPException(422, "资源条目必须是对象。")
-    unknown = set(raw) - _ENTRY_FIELDS
-    if unknown:
-        raise HTTPException(422, f"资源条目包含未知字段：{', '.join(sorted(unknown))}")
-    mapped = {
-        "id": raw.get("id"),
-        "version": raw.get("version") or "1.0.0",
-        "kind": raw.get("kind") or "resource",
-        "platform": raw.get("platform") or default_platform or "any",
-        "unpack": raw.get("unpack") or "none",
-    }
-    if raw.get("sha256") is not None:
-        mapped["sha256"] = raw["sha256"]
-    if raw.get("size") is not None:
-        mapped["size"] = raw["size"]
-    for key in ("urls", "sources", "requires"):
-        value = raw.get(key)
-        if value is None:
-            continue
-        if not isinstance(value, list):
-            raise HTTPException(422, f"资源条目 {key} 必须是数组。")
-        mapped[key] = [dict(item) if isinstance(item, dict) else item for item in value]
-    return _normalize_entry(mapped)
-
-
-def _union_entries(document: dict) -> list[dict]:
-    raw_entries = document.get("entries")
-    if not isinstance(raw_entries, list):
-        raise HTTPException(422, "资产计划 entries 必须是数组。")
-    default_platform = str(document.get("platform") or "any")
-    return [_union_entry(item, default_platform) for item in raw_entries]
-
-
-def _import_plan(document: dict) -> dict:
-    """Return an importable view of a plan document without mutating it."""
-
-    check_artifact_fields(document)
-    if _is_union_plan(document):
-        return {**document, "entries": _union_entries(document)}
-    return validate_plan(document)
-
-
-def _read_plan_document(path: Path) -> dict:
-    """Read a plan file for import; studio plans are validated afterwards."""
-
-    try:
-        document = strict_loads(path.read_text(encoding="utf-8"))
-    except OSError as error:
-        raise AssetError(f"asset plan could not be read: {path}: {error}") from error
-    if not isinstance(document, dict):
-        raise AssetError("asset plan must be a JSON object: " + str(path))
-    return document
-
-
-def _build_plan(title: str, entries: list[dict]) -> dict:
-    document = {
-        "schema": SCHEMA_ID,
-        "source": {"type": "operator", "operator": "studio-manual"},
-        "platform": entries[0]["platform"] if entries else "any",
-        "manifest": None,
-        "entries": entries,
-        "bytes_total": sum(int(entry.get("size") or 0) for entry in entries),
-    }
-    try:
-        # Drafts may be incomplete; publish_plan re-validates strictly.
-        return finalize_plan(document, require_complete=False)
-    except AssetError as error:
-        raise HTTPException(422, str(error)) from error
-
-
 def _readiness(service, plan: dict) -> dict:
+    try:
+        require_current_plan(plan)
+    except AssetError:
+        return {"historical": True}
     store_root = AssetStore.default_root(service.root)
     try:
         return prepare_store_plan(plan, store_root)
@@ -265,6 +100,7 @@ def _summary(draft: dict) -> dict:
         "title": draft.get("title"),
         "plan_id": plan.get("plan_id"),
         "kind": "manual",
+        "historical": True,
         "source": (plan.get("source") or {}).get("type"),
         "entries": len(plan.get("entries") or ()),
         "bytes_total": plan.get("bytes_total"),
@@ -279,7 +115,7 @@ def _published_plans(service):
     root = _plugins_root(service) / ASSET_PLAN_DIR
     for path in sorted(root.glob("*.json")):
         try:
-            yield load_plan(path), path
+            yield load_any_plan(path), path
         except AssetError:
             continue
 
@@ -301,15 +137,14 @@ def _published_summary(plan: dict, path: Path) -> dict:
     }
 
 
-def _detail(draft: dict, service, *, actor: str | None = None,
-            readiness: dict | None = None) -> dict:
-    plan = draft.get("plan") or {}
+def _detail(draft: dict, actor: str | None) -> dict:
     return {
         "draft": draft,
-        "plan": plan,
+        "plan": draft.get("plan") or {},
         "summary": _summary(draft),
-        "readiness": readiness if readiness is not None else (draft.get("readiness") or {}),
-        "capabilities": {"write": actor is not None, "actor": actor},
+        "historical": True,
+        "readiness": draft.get("readiness") or {},
+        "capabilities": {"write": False, "actor": actor},
     }
 
 
@@ -323,7 +158,7 @@ def mount_studio(app, service):
         actor = await asyncio.to_thread(_actor_or_none, request)
         return {
             "actor": actor,
-            "capabilities": {"write": actor is not None},
+            "capabilities": {"write": False},
             "plans": {"drafts": drafts, "published": published},
             "counts": {"drafts": len(drafts), "published": len(published)},
         }
@@ -337,165 +172,40 @@ def mount_studio(app, service):
         return {"drafts": drafts, "published": published,
                 "plans": drafts + published,
                 "count": len(drafts) + len(published),
+                "capabilities": {"write": False},
                 "actor": await asyncio.to_thread(_actor_or_none, request)}
 
-    @app.post("/api/studio/plans")
-    async def studio_plan_create(request: Request, payload: dict):
-        actor = await asyncio.to_thread(_actor, request)
-        _check_plan_payload(payload)
-        title = str(payload.get("title") or "").strip() or "未命名资产计划"
-        entries = [_normalize_entry(item) for item in (payload.get("entries") or [])]
-        plan = _build_plan(title, entries)
-        draft = {
-            "schema": "operon.asset-plan-draft/1",
-            "draft_id": uuid.uuid4().hex[:12],
-            "title": title,
-            "plan": plan,
-            "created_at": _now(),
-            "updated_at": _now(),
-            "updated_by": actor,
-            "readiness": {},
-            "published": None,
-        }
-        _write_json(_drafts_root(service) / f"{draft['draft_id']}.json", draft)
-        return _detail(draft, service, actor=actor)
-
-    @app.post("/api/studio/plans/import")
-    async def studio_plan_import(request: Request, payload: dict):
-        """Create an editable draft from a plan file or a library union.
-
-        Editing a library union is an explicit copy: the published plan and the
-        library install are never touched by later draft saves.
-        """
-        actor = await asyncio.to_thread(_actor, request)
-        try:
-            if payload.get("plan") is not None:
-                document = payload["plan"]
-                if not isinstance(document, dict):
-                    raise AssetError("asset plan must be a JSON object")
-                source_plan = _import_plan(document)
-            elif payload.get("path"):
-                candidate = Path(str(payload["path"])).expanduser().resolve()
-                if not candidate.is_file():
-                    raise AssetError("asset plan file not found: " + str(candidate))
-                document = await asyncio.to_thread(_read_plan_document, candidate)
-                source_plan = _import_plan(document)
-            elif payload.get("library_root"):
-                root = Path(str(payload["library_root"])).expanduser().resolve()
-                if not root.is_dir():
-                    raise AssetError("library root not found: " + str(root))
-                union = await asyncio.to_thread(build_library_plan, root)
-                source_plan = _import_plan(union)
-            else:
-                raise HTTPException(422, "需要 plan、path 或 library_root 之一。")
-        except AssetError as error:
-            raise HTTPException(422, str(error)) from error
-        entries = [_normalize_entry(dict(item)) for item in source_plan.get("entries") or ()]
-        origin = source_plan.get("origin") if isinstance(source_plan.get("origin"), dict) else {}
-        source = source_plan.get("source") if isinstance(source_plan.get("source"), dict) else {}
-        default_title = origin.get("name") or source.get("operator") or source.get("type") or "资产计划"
-        title = str(payload.get("title") or "").strip() or default_title + "（并集副本）"
-        plan = _build_plan(title, entries)
-        draft = {
-            "schema": "operon.asset-plan-draft/1",
-            "draft_id": uuid.uuid4().hex[:12],
-            "title": title,
-            "plan": plan,
-            "imported_from": {
-                "path": str(payload.get("path") or ""),
-                "library_root": str(payload.get("library_root") or ""),
-                "plan_id": source_plan.get("plan_id"),
-                "schema": source_plan.get("schema"),
-                "source": source.get("type"),
-            },
-            "created_at": _now(),
-            "updated_at": _now(),
-            "updated_by": actor,
-            "readiness": {},
-            "published": None,
-        }
-        _write_json(_drafts_root(service) / (draft["draft_id"] + ".json"), draft)
-        return _detail(draft, service, actor=actor)
+    @app.post("/api/studio/plans", include_in_schema=False)
+    @app.post("/api/studio/plans/import", include_in_schema=False)
+    @app.put("/api/studio/plans/{draft_id}", include_in_schema=False)
+    @app.patch("/api/studio/plans/{draft_id}", include_in_schema=False)
+    @app.post("/api/studio/plans/{draft_id}/validate", include_in_schema=False)
+    @app.post("/api/studio/plans/{draft_id}/publish", include_in_schema=False)
+    async def retired_plan_write(request: Request):
+        await asyncio.to_thread(_actor, request)
+        return JSONResponse({"error": {"code": "asset_plan_read_only",
+                                       "message": "Historical asset plan drafts are read-only"}}, status_code=410)
 
     @app.get("/api/studio/plans/{draft_id}")
     async def studio_plan_show(request: Request, draft_id: str):
         actor = await asyncio.to_thread(_actor_or_none, request)
-        draft = _read_draft(_draft_path(service, draft_id))
-        readiness = await asyncio.to_thread(_readiness, service, draft["plan"])
-        return _detail(draft, service, actor=actor, readiness=readiness)
-
-    @app.put("/api/studio/plans/{draft_id}")
-    @app.patch("/api/studio/plans/{draft_id}")
-    async def studio_plan_save(request: Request, draft_id: str, payload: dict):
-        actor = await asyncio.to_thread(_actor, request)
-        path = _draft_path(service, draft_id)
-        draft = _read_draft(path)
-        _check_plan_payload(payload)
-        title = str(payload.get("title") or draft.get("title") or "").strip()
-        if not title:
-            raise HTTPException(422, "资产计划需要名称。")
-        raw_entries = payload.get("entries")
-        if raw_entries is None:
-            raw_entries = (draft.get("plan") or {}).get("entries") or []
-        entries = [_normalize_entry(item) for item in raw_entries]
-        plan = _build_plan(title, entries)
-        draft.update({"title": title, "plan": plan, "updated_at": _now(),
-                      "updated_by": actor, "published": draft.get("published")})
-        draft["readiness"] = await asyncio.to_thread(_readiness, service, plan)
-        _write_json(path, draft)
-        return _detail(draft, service, actor=actor)
-
-    @app.post("/api/studio/plans/{draft_id}/validate")
-    async def studio_plan_validate(request: Request, draft_id: str):
-        await asyncio.to_thread(_actor, request)
-        path = _draft_path(service, draft_id)
-        draft = _read_draft(path)
-        readiness = await asyncio.to_thread(_readiness, service, draft["plan"])
-        draft["readiness"] = readiness
-        draft["updated_at"] = _now()
-        _write_json(path, draft)
-        return {"draft_id": draft_id, "readiness": readiness,
-                "plan": draft["plan"], "summary": _summary(draft)}
-
-    @app.post("/api/studio/plans/{draft_id}/publish")
-    async def studio_plan_publish(request: Request, draft_id: str):
-        actor = await asyncio.to_thread(_actor, request)
-        path = _draft_path(service, draft_id)
-        draft = _read_draft(path)
-        plan = validate_plan(draft["plan"])
-        try:
-            published = await asyncio.to_thread(
-                publish_plan, _plugins_root(service), plan,
-                origin={"kind": "manual", "name": draft["title"]},
-                publisher=actor,
-            )
-        except AssetError as error:
-            raise HTTPException(422, str(error)) from error
-        record = {
-            "path": str(published),
-            "plan_id": plan["plan_id"],
-            "published_at": _now(),
-            "publisher": actor,
-        }
-        draft["published"] = record
-        draft["updated_at"] = _now()
-        _write_json(path, draft)
-        return {"draft": draft, "published": record, "plan": plan,
-                "summary": _published_summary(plan, published)}
+        return _detail(_read_draft(_draft_path(service, draft_id)), actor)
 
     @app.get("/api/studio/plans/{draft_id}/readiness")
     async def studio_plan_readiness(draft_id: str):
         draft = _read_draft(_draft_path(service, draft_id))
-        return {"draft_id": draft_id,
-                "readiness": await asyncio.to_thread(_readiness, service, draft["plan"])}
+        return {"draft_id": draft_id, "historical": True, "readiness": draft.get("readiness") or {}}
 
     @app.get("/api/studio/published/{identifier:path}")
     async def studio_published_show(identifier: str):
-        try:
-            path = await asyncio.to_thread(resolve_plan, _plugins_root(service), identifier)
-        except AssetError as error:
-            raise HTTPException(404, str(error)) from error
-        plan = await asyncio.to_thread(load_plan, path)
+        def lookup():
+            matches = [(doc, file) for doc, file in _published_plans(service)
+                       if identifier in (doc["plan_id"], file.name, file.stem, str(file))]
+            if len(matches) != 1:
+                raise HTTPException(404, "Published plan unavailable")
+            return matches[0]
+
+        plan, path = await asyncio.to_thread(lookup)
         return {"plan": plan, "path": str(path), "summary": _published_summary(plan, path),
                 "readiness": await asyncio.to_thread(_readiness, service, plan)}
 
@@ -709,7 +419,7 @@ def mount_studio(app, service):
         account = getattr(request.state, "account", None) or {}
         return {"actor": actor, "authenticated": actor is not None,
                 "role": account.get("role", "anonymous"),
-                "capabilities": {"write": actor is not None, "publish": actor is not None,
+                "capabilities": {"write": actor is not None, "publish": False,
                                  "accept_capsule": False}}
 
     @app.get("/api/studio/objects")
@@ -718,7 +428,7 @@ def mount_studio(app, service):
         from operon.tree_registry import TreeRegistry, TreeRegistryError
 
         actor = await asyncio.to_thread(_actor_or_none, request)
-        drafts_dir = Path(service.directory) / "asset-plan-drafts"
+        drafts_dir = _drafts_root(service)
         drafts = [_summary(_read_draft(path)) for path in sorted(drafts_dir.glob("*.json"))]
         published = [_published_summary(plan, path) for plan, path in _published_plans(service)]
         capsules = []

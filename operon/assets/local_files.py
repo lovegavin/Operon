@@ -169,7 +169,7 @@ def _operator_keys(identities, *, frozen):
 
 def selection(operators, creator, *, capsule=None, library=None, sources=None):
     """Project only the selected operators' file requirements into the asset plan."""
-    from .plan import finalize_plan
+    from .plan import SCHEMA_ID, finalize_plan
 
     keys = _operator_keys(operators, frozen=capsule is not None)
     files = requirements(operators)["requirements"]
@@ -179,7 +179,7 @@ def selection(operators, creator, *, capsule=None, library=None, sources=None):
         source["name"] = library["name"] if library else "tables"
         if library:
             source["library_version"] = library["version"]
-    body = {"schema": "asset-plan/1", "source": source,
+    body = {"schema": SCHEMA_ID, "source": source,
             "operators": {key: [_reference(item) for item in operators[identity][0]["assets"]]
                           for key, identity in keys.items()},
             "entries": [_entry(item, item["mount"]) for item in files]}

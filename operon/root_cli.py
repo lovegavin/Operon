@@ -4028,9 +4028,9 @@ class RootApp:
         from .libraries import LibraryError, deploy_assets
 
         plan = params.get("plan")
-        if not isinstance(plan, dict) or plan.get("schema") != "asset-plan/1":
+        if not isinstance(plan, dict):
             raise CLIError(
-                "invalid_request", "asset.deploy_plan needs an asset-plan/1 document", EXIT_USAGE
+                "invalid_request", "asset.deploy_plan needs an asset plan", EXIT_USAGE
             )
         fetched_dir = params.get("fetched_dir")
         if fetched_dir is not None and not isinstance(fetched_dir, str):

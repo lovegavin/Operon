@@ -46,7 +46,7 @@ def _entry(kind, asset_id, requires=None):
 def _manifest(entries):
     key = Ed25519PrivateKey.generate()
     document = {
-        "schema": "asset-manifest/1",
+        "schema": "asset-manifest",
         "key_id": KEY_ID,
         "seq": 1,
         "issued_at": NOW.isoformat(),

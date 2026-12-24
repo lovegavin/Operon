@@ -12,7 +12,7 @@ from typing import Any, Iterable, Mapping
 from .canonical import canonical_bytes
 from .errors import AssetError
 
-SCHEMA_ID = "asset-manifest/1"
+SCHEMA_ID = "asset-manifest"
 KINDS = {"dependency-set", "resource"}
 PLATFORMS = {"win-x64", "linux-x64", "darwin-arm64", "any"}
 UNPACK = {"zip", "tar.gz", "none"}
@@ -33,6 +33,8 @@ _RUNTIME_FIELDS = frozenset({
 
 def check_artifact_fields(document: Mapping[str, Any]) -> None:
     """Apply docs/protocol/asset-plan.md before normalizing input or acquiring bytes."""
+    if {"protocol", "protocol_version", "schema_version"}.intersection(document):
+        raise _fail("Assets cannot select a protocol")
     if (_RUNTIME_FIELDS.intersection(document) or document.get("kind") == "interpreter"
             or document.get("type") == "lock"):
         raise _fail("Asset plans cannot select an interpreter or configure an environment")
@@ -55,7 +57,7 @@ def _require_hex(value: Any, field: str) -> str:
 
 
 def strict_loads(text: str | bytes) -> Any:
-    """Parse JSON rejecting duplicate object keys (ASSET-MANIFEST-v1 §2)."""
+    """Parse JSON rejecting duplicate object keys."""
 
     if isinstance(text, bytes):
         text = text.decode("utf-8")

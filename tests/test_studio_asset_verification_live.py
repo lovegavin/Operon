@@ -286,7 +286,7 @@ def mixed_assets(tmp_path):
     for platform in ("linux-x64", "win-x64"):
         entry, = _plan(tmp_path / platform, "rows", raw)["entries"]
         entries.append({**entry, "platform": platform})
-    doc = {"schema": "asset-plan/1", "source": {"type": "library", "name": "tables-test"},
+    doc = {"schema": "asset-plan", "source": {"type": "library", "name": "tables-test"},
            "created_by": {"username": "alice"}, "entries": entries}
     data = tmp_path / "data"
     store = AssetStore(data / "assets")
@@ -372,19 +372,26 @@ def test_refresh_keeps_unsaved_changes_after_removal(published, live_studio, tmp
 def empty_and_resolved(tmp_path):
     from test_asset_resolver_plan_v0 import _resolved_plan
 
-    legacy, _ = _resolved_plan(tmp_path)
+    from test_asset_document_identity import _archived
+    from test_asset_resolver_plan_v0 import _resource_plan
+
+    legacy, sample = _resolved_plan(tmp_path)
+    prior = _archived({**_resource_plan(sample), "created_by": {"username": "alice"}})
+    folder = tmp_path / "data" / "asset-plans"
+    folder.mkdir(exist_ok=True)
+    (folder / (prior["plan_id"] + ".json")).write_text(json.dumps(prior), encoding="utf-8")
     empty = plan.finalize_plan({
-        "schema": "asset-plan/1", "source": {"type": "library", "name": "empty"},
+        "schema": "asset-plan", "source": {"type": "library", "name": "empty"},
         "created_by": {"username": "alice"}, "entries": [],
     })
     plan.publish_plan(tmp_path / "data", empty)
-    return [legacy["plan_id"], empty["plan_id"]]
+    return [legacy["plan_id"], prior["plan_id"], empty["plan_id"]]
 
 
 UNSUPPORTED = r"""
   const q = s => doc.querySelector(s);
   q('#nav a[href="#/assets"]').click();
-  await wait('saved plans', () => doc.querySelectorAll('[data-asset-plan-action="edit"]').length === 2);
+  await wait('saved plans', () => doc.querySelectorAll('[data-asset-plan-action="edit"]').length === 3);
   const verify = q('#asset-plan-verify'), panel = q('#asset-verification'), ids = [];
   const send = doc.defaultView.fetch.bind(doc.defaultView);
   let reads = 0;
@@ -392,9 +399,12 @@ UNSUPPORTED = r"""
     if (url === '/api/execute' && JSON.parse(options.body).command === 'analysis.verify-assets') reads++;
     return send(url, options);
   };
-  for (const old of [true, false]) {
+  for (const kind of ["legacy", "archive", "empty"]) {
+    const old = kind !== "empty";
     const action = [...doc.querySelectorAll('[data-asset-plan-action="edit"]')].find(
-      b => b.dataset.planId.startsWith('asp1_') === old);
+      b => kind === "legacy" ? b.dataset.planId.startsWith('asp1_') :
+           !b.dataset.planId.startsWith('asp1_') && b.textContent.includes('查看') === old);
+    check(action, kind);
     action.click();
     ids.push(action.dataset.planId);
     await wait('editor', () => q('#asset-editor-title').textContent.includes(action.dataset.planId));
@@ -415,6 +425,7 @@ UNSUPPORTED = r"""
 
 
 @pytest.mark.parametrize("live_studio", [UNSUPPORTED], indirect=True, ids=["empty"])
-def test_no_claim_for_empty_or_unsupported_plan(empty_and_resolved, live_studio):
+def test_no_claim_for_empty_or_unsupported_plan(empty_and_resolved, live_studio, record_property):
     seen = live_studio[0].get(timeout=45)
     assert seen == {"ids": empty_and_resolved, "reads": 0}, seen
+    record_property("history_browser", json.dumps(seen))
