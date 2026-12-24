@@ -52,6 +52,7 @@ import secrets
 import string
 import tempfile
 import time
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -143,6 +144,12 @@ def _chmod(path, mode):
 def _ensure_dir(path):
     path.mkdir(parents=True, exist_ok=True)
     _chmod(path, 0o700)
+
+
+def _wsl_share(path):
+    # Windows UNC drives include both the server and the share. POSIX drives are empty.
+    server, _, share = path.drive.casefold().replace("\\", "/").rpartition("/")
+    return bool(share) and server in ("//wsl.localhost", "//wsl$", "//?/unc/wsl.localhost", "//?/unc/wsl$")
 
 
 def _hide_path_windows(path):
@@ -544,7 +551,15 @@ class Accounts:
         from .engine.fs import FileLock
 
         # Never let an older sign-in or account update resurrect a deleted account.
-        with FileLock(self.accounts_path.with_suffix(".lock"), timeout=15):
+        lock = FileLock(self.accounts_path.with_suffix(".lock"), timeout=15)
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(lock)
+            except TimeoutError:
+                message = "Timed out waiting for the account store lock. Try again."
+                if os.name == "nt" and _wsl_share(self.data_root):
+                    message += " If this persists on the WSL share, choose a local Windows folder for Operon data."
+                raise AccountsError("storage_error", message) from None
             current = self._load_accounts()
             if document.get("revision", 0) != current.get("revision", 0):
                 raise AccountsError("account_changed", "account state changed, try again")
