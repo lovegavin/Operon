@@ -747,10 +747,10 @@ class Workspace:
         except (ValueError, RecursionError) as exc:
             raise AnalysisError('invalid_plan', str(exc)) from exc
 
-    def preview(self, capsule):
+    def preview(self, capsule, *, require_approved=False):
         """Describe the verified plan, not transport overhead or an authorization."""
         try:
-            plan, (graph, raw, operators) = self._plan(capsule, review=True)
+            plan, (graph, raw, operators) = self._plan(capsule, review=not require_approved)
         except AnalysisError as exc:
             if exc.code != 'invalid_plan':
                 raise

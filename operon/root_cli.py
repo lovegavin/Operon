@@ -3576,7 +3576,7 @@ class RootApp:
                 payload = getattr(LocalQueue(self.accounts, account), verb)(**fields)
             elif verb == "review":
                 # Verify ownership and frozen bytes locally before contacting the selected peer.
-                payload = workspace.preview(args.capsule)
+                payload = workspace.preview(args.capsule, require_approved=True)
                 access = self.remote_adapter.check(args.target, expected_root_id=args.expected_root_id,
                                                    expected_account=args.expected_account)
                 payload.update(target={key: access[key] for key in ("name", "root_id", "account")},

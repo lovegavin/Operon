@@ -633,7 +633,7 @@ async function loadOperators(selection = null) {
     if (!catalog.operators.some(op => op.version === operatorView.version)) operatorView.version = "";
     if (selection) {
       const row = catalog.operators.find(op => op.name === selection.name && op.version === selection.version);
-      if (row) operatorView.selected = {row, metadata: row, description: catalog.descriptions?.[row.name]};
+      if (row) operatorView.selected = {row, metadata: row, description: operatorDescription(catalog, row)};
     }
   } catch (error) {
     if (request !== operatorView.request || epoch !== state.sessionEpoch) return;
@@ -645,6 +645,45 @@ async function loadOperators(selection = null) {
 
 function operatorUnsupported(catalog, op) {
   return catalog?.unsupported_operators?.some(item => item.name === op.name && item.version === op.version);
+}
+
+function operatorDescription(catalog, op) {
+  return catalog.descriptions_by_version?.[op.name]?.[op.version] ?? catalog.descriptions?.[op.name];
+}
+
+function executionUnavailable() {
+  return L("当前根未获准运行这些算子，可查看冻结计划。",
+    "Execution unavailable on this root. You can inspect the frozen plan.");
+}
+
+function operatorScope(catalog, op) {
+  return operatorUnsupported(catalog, op) ? L("可打包，未获准运行", "Execution unavailable") : "";
+}
+
+function operatorConflict(catalog) {
+  const items = catalog?.ambiguous_operators;
+  if (!items?.length) return "";
+  const list = items.map(op => op.name + " " + op.version).join(", ");
+  return L("以下实现有冲突，暂不可选。", "Unavailable due to an implementation conflict. ") + list;
+}
+
+function operatorBindingIssue(catalog, refs) {
+  let warning = null;
+  for (const op of refs) {
+    const matches = item => item.name === op.name && item.version === op.version;
+    const id = op.name + " " + op.version;
+    if (catalog.ambiguous_operators?.some(matches)) {
+      return {blocked: true, message: [id + " 存在实现冲突，请先处理算子库。", id + " has conflicting definitions. Check the installed libraries."]};
+    }
+    if (!catalog.operators.some(matches)) {
+      return {blocked: true, message: [id + " 未安装，无法打包。", id + " is missing. Install it before building."]};
+    }
+    if (operatorUnsupported(catalog, op)) {
+      warning ??= {blocked: false, message: [id + " 可以保存和打包，在当前根未获准运行。",
+        id + " · Execution unavailable on this root. You can save and build the graph."]};
+    }
+  }
+  return warning;
 }
 
 function operatorSearchText(op, descriptions) {
@@ -666,7 +705,7 @@ function renderOperatorList() {
   const words = $("#operator-search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matched = all.filter(op => {
     if (version && op.version !== version) return false;
-    const text = operatorSearchText(op, catalog.descriptions?.[op.name]);
+    const text = operatorSearchText(op, operatorDescription(catalog, op));
     return words.every(word => text.includes(word));
   });
   const pages = Math.max(1, Math.ceil(matched.length / OPERATOR_PAGE_SIZE));
@@ -679,8 +718,8 @@ function renderOperatorList() {
     <li data-operator="${esc(op.name)}" data-version="${esc(op.version)}" role="button" tabindex="0">
       ${operatorIconHtml({id: op.name})}
       <span class="id">${esc(op.name)}</span>
-      <span class="muted">${esc(catalog.descriptions?.[op.name]?.[currentLanguage()])}</span>
-      <span class="badge">${esc(op.version)}</span>
+      <span class="muted">${esc(operatorDescription(catalog, op)?.[currentLanguage()])}</span>
+      <span class="badge">${esc([op.version, operatorScope(catalog, op)].filter(Boolean).join(" · "))}</span>
     </li>`).join("");
   if (all.length && !matched.length) {
     list.innerHTML = `<li class="muted">${L("没有匹配的算子，请调整搜索词或版本。",
@@ -689,6 +728,7 @@ function renderOperatorList() {
   status.hidden = !notice && !catalog;
   status.textContent = notice ? L(...notice) : !catalog ? "" :
     L(`共 ${all.length} 个算子，匹配 ${matched.length} 个`, `${matched.length} of ${all.length} operators`);
+  if (catalog?.ambiguous_operators?.length) status.textContent += " · " + operatorConflict(catalog);
   $("#operator-page-info").textContent = !matched.length ? "" :
     L(`第 ${page + 1} / ${pages} 页`, `Page ${page + 1} of ${pages}`);
   $("#operator-prev").disabled = page === 0;
@@ -707,7 +747,9 @@ async function showOperator(name, version) {
     if (epoch !== state.sessionEpoch || selected !== operatorView.selected) return;
     if (!Array.isArray(result.operators) || !result.table_library) throw new Error("Missing operator details");
     // Another installation may have changed while this page was open.
-    if (JSON.stringify(result.table_library) !== JSON.stringify(operatorView.catalog.table_library)) {
+    if (JSON.stringify(result.table_library) !== JSON.stringify(operatorView.catalog.table_library) ||
+        Boolean(operatorUnsupported(result, row)) !== Boolean(operatorUnsupported(operatorView.catalog, row)) ||
+        JSON.stringify(operatorDescription(result, row)) !== JSON.stringify(operatorDescription(operatorView.catalog, row))) {
       return loadOperators({name, version});
     }
     const [op] = result.operators;
@@ -717,11 +759,11 @@ async function showOperator(name, version) {
     }
     selected.notice = null;
     selected.metadata = op;
-    selected.description = result.descriptions?.[name];
+    selected.description = operatorDescription(result, op);
   } catch (error) {
     if (epoch !== state.sessionEpoch || selected !== operatorView.selected) return;
     if (error.status === 401) return signOutLocal();
-    if (error.code === "library_invalid") return loadOperators();
+    if (["library_invalid", "operator_ambiguous"].includes(error.code)) return loadOperators();
     selected.notice = ["无法读取算子详情，请刷新重试。", "Could not read operator details. Refresh to retry."];
   }
   renderOperatorDetail();
@@ -752,6 +794,7 @@ function renderOperatorDetail() {
     <p class="eyebrow">${L("算子详情", "Operator details")}</p>
     <h3>${esc(op.name)} <span class="badge">${esc(op.version)}</span></h3>
     <p class="muted">${esc(selected.description?.[currentLanguage()])}</p>
+    ${operatorUnsupported(operatorView.catalog, op) ? `<p>${esc(L(...operatorBindingIssue(operatorView.catalog, [op]).message))}</p>` : ""}
     <dl class="operator-detail-meta">
       <div><dt>${L("输入", "Inputs")}</dt><dd>${esc(ports(op.inputs))}</dd></div>
       <div><dt>${L("输出", "Outputs")}</dt><dd>${esc(ports(op.outputs))}</dd></div>
@@ -837,10 +880,13 @@ function refreshRunCapsules() {
 
 function refreshRunComputeNodes() {
   const root = selectedRunTarget();
-  $("#run-capsule-start").disabled = runCapsuleInFlight || state.capsuleGraphLoading || !root || !$("#run-capsule").value;
+  const selected = state.capsules.find(row => row.capsule_id === $("#run-capsule").value);
+  $("#run-capsule-start").disabled = runCapsuleInFlight || state.capsuleGraphLoading || !root ||
+    !selected || selected.run_supported === false;
   const note = $("#run-hint");
   note.hidden = false;
-  note.textContent = state.targetsError ? b80ErrorBrief(state.targetsError)
+  note.textContent = selected?.run_supported === false ? executionUnavailable()
+    : state.targetsError ? b80ErrorBrief(state.targetsError)
     : !root ? L("请选择可用的计算位置。缺少位置？请检查配置和登录状态。", "Choose an available compute location. If it is missing, check its configuration and sign-in.")
     : L("在本根运行。结果和后台任务可在分析页查看。", "Run on this root. View results and background jobs in analysis.");
 }
@@ -1260,7 +1306,7 @@ function showHistoryWarning(element, count) {
 }
 
 const capsulePage = {
-  unavailable: 0, load: 0, detail: 0, choice: 0, building: false, revision: "", inputs: new Map(), verified: null,
+  unavailable: 0, load: 0, detail: 0, choice: 0, building: false, revision: "", inputs: new Map(), verified: null, binding: null,
 };
 
 function resetCapsulePage() {
@@ -1271,6 +1317,7 @@ function resetCapsulePage() {
   capsulePage.building = runCapsuleInFlight = false;
   capsulePage.inputs.clear();
   capsulePage.revision = "";
+  setCapsuleBinding(null);
   capsulePage.verified = null;
   for (const id of ["capsule-graph", "capsule-graph-candidates", "capsule-graph-count", "capsule-inputs",
     "run-capsule", "run-target", "capsule-scope-note", "run-hint"]) $("#" + id).textContent = "";
@@ -1279,9 +1326,16 @@ function resetCapsulePage() {
   $("#build-capsule").disabled = $("#run-capsule-start").disabled = true;
 }
 
+function setCapsuleBinding(issue) {
+  capsulePage.binding = issue;
+  const hint = $("#capsule-binding");
+  hint.hidden = !issue;
+  hint.textContent = issue ? L(...issue.message) : "";
+}
+
 function refreshBuildButton() {
   const {revision, inputs, building} = capsulePage;
-  $("#build-capsule").disabled = building || state.capsuleGraphLoading || !revision ||
+  $("#build-capsule").disabled = building || state.capsuleGraphLoading || capsulePage.binding?.blocked || !revision ||
     revision !== $("#capsule-graph").value || !inputs.size ||
     Array.from(inputs.values()).some(item => item.read || !item.value.trim() || item.value.includes("\0"));
 }
@@ -1321,17 +1375,24 @@ function clearCapsuleChoice() {
   capsulePage.choice++;
   capsulePage.inputs.clear();
   capsulePage.revision = "";
+  setCapsuleBinding(null);
   $("#capsule-inputs").replaceChildren();
   $("#capsule-result").textContent = "";
   $("#capsule-result").hidden = true;
   refreshBuildButton();
 }
 
-async function chooseCapsuleGraph(revision) {
+async function chooseCapsuleGraph(revision, recheck = false) {
   if (capsulePage.building) return;
   const row = state.graphs.find(row => row.revision === revision);
-  if (!row || (capsulePage.revision && capsulePage.revision === revision)) return;
-  clearCapsuleChoice();
+  if (!row) return;
+  const keepInputs = capsulePage.revision === revision;
+  if (keepInputs && !recheck && !capsulePage.binding?.blocked) return;
+  if (keepInputs) {
+    // A library can change between visits. Recheck without discarding edits.
+    capsulePage.choice++;
+    setCapsuleBinding({blocked: true, message: ["正在核对算子…", "Checking operators…"]});
+  } else clearCapsuleChoice();
   $("#capsule-graph").value = revision;
   renderCapsuleGraphPicker();
   const choice = capsulePage.choice;
@@ -1344,6 +1405,16 @@ async function chooseCapsuleGraph(revision) {
     const graph = selected.graph;
     if (selected.revision !== revision || graph.graph_id !== row.graph_id ||
         Object.keys(graph.inputs).length !== row.input_count) throw new Error("Invalid revision");
+    const catalog = await runQuery("analysis.discover");
+    if (choice !== capsulePage.choice) return;
+    const issue = operatorBindingIssue(catalog, graph.nodes.map(node => node.operator));
+    setCapsuleBinding(issue);
+    if (keepInputs || issue?.blocked) {
+      result.hidden = true;
+      result.textContent = "";
+      refreshBuildButton();
+      return;
+    }
     const host = $("#capsule-inputs");
     for (const [key, input] of Object.entries(graph.inputs)) {
       const wrap = document.createElement("div");
@@ -1375,6 +1446,8 @@ async function chooseCapsuleGraph(revision) {
     refreshBuildButton();
   } catch (error) {
     if (choice !== capsulePage.choice) return;
+    setCapsuleBinding({blocked: true, message: ["无法核对算子，请重新选择修订。", "Cannot verify operators. Select the revision again."]});
+    refreshBuildButton();
     result.textContent = b80ErrorBrief(error);
   }
 }
@@ -1483,7 +1556,8 @@ function renderVerifiedCapsule() {
     ${inputs.map(input => `<p><code data-no-i18n>${esc(input.id)}</code> · ${input.bytes} B</p>`).join("")}
     <h4>${L("冻结算子", "Frozen operators")}</h4>
     ${operators.map(op => `<p><code>${esc(op.name)} · ${esc(op.version)}</code></p>`).join("")}
-    <p class="muted">${L("可在分析页检查所需资产和查询运行结果。",
+    <p class="muted">${data.unsupported_operators?.length ? executionUnavailable() :
+      L("可在分析页检查所需资产和查询运行结果。",
       "Open in analysis to check required assets or look up runs.")}</p>`;
 }
 
@@ -1548,7 +1622,12 @@ async function loadCapsules() {
 async function loadCapsulesPage() {
   const epoch = state.sessionEpoch;
   await loadRootTargets();
-  if (state.sessionEpoch === epoch) await loadCapsules();
+  if (state.sessionEpoch !== epoch) return;
+  const {revision, choice} = capsulePage;
+  await loadCapsules();
+  if (revision && epoch === state.sessionEpoch && choice === capsulePage.choice && !$("#page-capsules").hidden) {
+    await chooseCapsuleGraph(revision, true);
+  }
 }
 
 function openCapsuleAnalysis(id, start = false) {
@@ -1571,7 +1650,8 @@ async function runCapsule() {
     const snapshot = await loadRootTargets();
     if (epoch !== state.sessionEpoch) return;
     if (!snapshot || !target || !selectedRunTarget()?.local || target !== $("#run-target").selectedOptions[0]?.dataset.identity ||
-        !id || id !== $("#run-capsule").value || state.capsuleGraphLoading || $("#page-capsules").hidden) {
+        !id || id !== $("#run-capsule").value || state.capsules.find(row => row.capsule_id === id)?.run_supported === false ||
+        state.capsuleGraphLoading || $("#page-capsules").hidden) {
       status.hidden = false;
       status.textContent = L("位置、账号或运行选项已变更或不可用，请重新选择。未提交任务。",
         "Location, account or run options changed or are unavailable. Choose again. No task was submitted.");
@@ -3244,7 +3324,7 @@ async function loadModules() {
 // ---------------------------------------------------------------- canvas (node editor)
 const canvasState = {
   nodes: [], edges: [], seq: 1, drag: null, link: null, selected: null,
-  operators: [], graphs: [], filter: "", history: [], future: [],
+  operators: [], catalog: null, catalogRequest: 0, graphs: [], filter: "", history: [], future: [],
   values: new WeakMap(), reads: new Map(), saved: null, conflict: null, capsule: null, busy: false, request: 0,
   view: { x: 0, y: 0, zoom: 1 }, pan: null,
 };
@@ -3353,6 +3433,8 @@ const canvasGraphPool = { rows: [], loaded: false, error: "", search: "", unavai
 
 function resetCanvasSession() {
   canvasState.request++;
+  canvasState.catalogRequest++;
+  canvasState.catalog = null;
   canvasState.values = new WeakMap();
   canvasState.reads.clear();
   canvasState.saved = canvasState.conflict = canvasState.capsule = canvasState.pan = null;
@@ -3363,7 +3445,7 @@ function resetCanvasSession() {
   $("#canvas-graph-id").value = "canvas_graph";
   $("#canvas-name").value = $("#canvas-search").value = "";
   $("#page-canvas").inert = false;
-  for (const name of ["nodes", "edges", "inspector", "palette", "saved-summary"]) $("#canvas-" + name).textContent = "";
+  for (const name of ["nodes", "edges", "inspector", "palette", "saved-summary", "binding"]) $("#canvas-" + name).textContent = "";
   canvasStatus("", "");
   canvasResult("");
   canvasSyncHistoryButtons();
@@ -3424,19 +3506,24 @@ async function refreshCanvasGraphPool() {
 }
 
 async function initCanvas() {
-  const epoch = state.sessionEpoch;
+  const request = ++canvasState.catalogRequest;
+  canvasState.catalog = null;
+  canvasState.operators = [];
+  renderCanvasPalette();
+  canvasSyncActions();
   await refreshCanvasGraphPool();
-  if (epoch !== state.sessionEpoch) return;
+  if (request !== canvasState.catalogRequest) return;
   try {
     const catalog = await runQuery("analysis.discover");
-    if (epoch !== state.sessionEpoch) return;
+    if (request !== canvasState.catalogRequest) return;
+    if (!Array.isArray(catalog.operators) || !catalog.operators.every(validOperator)) throw new Error("Invalid operator catalog");
     canvasState.operators = catalog.operators.map(op => ({
-      ...op, id: op.name, description: catalog.descriptions[op.name],
+      ...op, id: op.name, description: operatorDescription(catalog, op),
     }));
+    canvasState.catalog = catalog;
     canvasState.inputLimit = catalog.max_inputs_json_bytes;
   } catch (error) {
-    if (epoch !== state.sessionEpoch) return;
-    canvasState.operators = [];
+    if (request !== canvasState.catalogRequest) return;
     canvasResult(b80ErrorBrief(error));
   }
   renderCanvasPalette();
@@ -3451,10 +3538,11 @@ function renderCanvasPalette() {
     [op.name, op.version, op.description?.zh, op.description?.en].some(word => word?.toLowerCase().includes(needle)));
   host.innerHTML = `<button type="button" class="ghost" data-add-input>${L("添加原始输入", "Add raw input")}</button>
     <p class="muted small">${L("保存仅记录图。打包才会将所有输入发送到当前工作空间。", "Save stores the graph only. Building sends all inputs to this workspace.")}</p>
+    ${canvasState.catalog?.ambiguous_operators?.length ? `<p class="error-text small">${esc(operatorConflict(canvasState.catalog))}</p>` : ""}
     ${rows.map(op => `<button type="button" class="palette-item" draggable="true" data-operator="${esc(op.name)}"
       data-library="${esc(op.version)}" title="${esc(op.description?.[currentLanguage()])}">
       <span class="palette-head">${operatorIconHtml(op)}<span class="palette-name">${esc(op.name)}</span></span>
-      <span class="palette-id">${esc(op.version)}</span></button>`).join("") ||
+      <span class="palette-id">${esc([op.version, operatorScope(canvasState.catalog, op)].filter(Boolean).join(" · "))}</span></button>`).join("") ||
       `<p class="muted small">${L("未找到匹配的算子。","No matching operators.")}</p>`}`;
   host.querySelector("[data-add-input]").onclick = canvasAddInput;
   for (const button of host.querySelectorAll("[data-operator]")) {
@@ -3774,6 +3862,7 @@ function renderCanvasInspector() {
     `<label class="field">${esc(name)} · ${esc(type)}
     <input data-final="${esc(name)}" value="${esc(node.finals[name] || "")}" autocomplete="off"></label>`);
   host.insertAdjacentHTML("beforeend", `<p class="muted small">${esc(spec.description?.[currentLanguage()])}</p>
+    ${operatorUnsupported(canvasState.catalog, spec) ? `<p class="small">${esc(L(...operatorBindingIssue(canvasState.catalog, [spec]).message))}</p>` : ""}
     <div class="fields">${inputs.join("")}${fields.join("")}
     ${fields.length ? `<details class="canvas-advanced"><summary>${L("用 JSON 编辑参数", "Edit parameters as JSON")}</summary>
       <textarea data-params-json rows="6" spellcheck="false">${esc(pretty(node.params))}</textarea></details>` : ""}
@@ -3911,7 +4000,12 @@ function canvasSyncActions() {
   $("#canvas-compare").disabled = busy;
   $("#canvas-keep").hidden = !conflict?.reviewed;
   $("#canvas-keep").disabled = busy || !valid || !conflict?.reviewed;
-  $("#canvas-build").disabled = busy || !valid || !pristine || Boolean(conflict) || reads.size > 0 ||
+  const refs = nodes.filter(node => !node.raw).map(node => ({name: node.operator, version: node.version}));
+  const issue = canvasState.catalog && operatorBindingIssue(canvasState.catalog, refs);
+  const binding = $("#canvas-binding");
+  binding.hidden = !issue;
+  binding.textContent = issue ? L(...issue.message) : "";
+  $("#canvas-build").disabled = busy || !valid || !pristine || Boolean(issue?.blocked) || Boolean(conflict) || reads.size > 0 ||
     nodes.some(node => node.raw && !values.get(node.inputRef)?.trim());
   $("#canvas-use").disabled = busy || !canvasState.capsule;
 }
@@ -4018,7 +4112,7 @@ function loadCanvasSavedGraph(revision) {
     canvasAutoLayout(false);
     canvasSyncHistoryButtons();
     canvasResult("");
-    canvasStatus("已载入修订。打包前请提供原始输入。", "Revision loaded. Supply the raw inputs before building.");
+    canvasStatus("已载入修订。", "Revision loaded.");
   });
 }
 
@@ -4041,7 +4135,7 @@ function buildCanvas() {
     if (!current()) return;
     canvasState.capsule = id;
     canvasResult(id);
-    canvasStatus("已打包。可前往分析页核验和运行。", "Capsule built. Open it in analysis to check and run.");
+    canvasStatus("已打包。可前往分析页查看冻结计划。", "Capsule built. Open it in analysis to review the frozen plan.");
   });
 }
 
@@ -5489,6 +5583,7 @@ const analysisPage = (() => {
     const inputs = preview.inputs.map(item => `${item.id}: ${item.bytes} B`).join(", ");
     const operators = preview.operators.map(op => `${op.name} @ ${op.version}`).join(", ");
     scope.textContent = [
+      ...(preview.unsupported_operators?.length ? [executionUnavailable()] : []),
       preview.target ? `${preview.target.name} · ${preview.target.root_id}\n${accessSummary(preview.target.account, preview)}`
         : L("仅在本根核验，未联系远端，费用未知。", "Verified here only. No peer contacted; cost unknown."),
       L(`冻结计划：${preview.plan_bytes} 字节（不含传输开销）`,
@@ -5512,9 +5607,10 @@ const analysisPage = (() => {
 
   function renderOperator() {
     const op = catalog?.operators?.[field("operator").selectedIndex];
-    const description = catalog?.descriptions?.[op?.name];
-    field("description").textContent = !catalog ? "" : op ? description?.[currentLanguage()] || op.name :
-      L("未找到匹配的算子。", "No matching operators.");
+    const description = op && operatorDescription(catalog, op);
+    field("description").textContent = !catalog ? "" : op ?
+      [description?.[currentLanguage()] || op.name, operatorScope(catalog, op)].filter(Boolean).join(" · ") :
+      operatorConflict(catalog) || L("未找到匹配的算子。", "No matching operators.");
     field("operator-meta").textContent = op ? pretty(op) : "";
   }
 
@@ -5603,7 +5699,14 @@ const analysisPage = (() => {
         L("选择一条运行记录", "Choose a run");
     }
     field("chart").alt = L("各组均值", "Group means");
-    field("status").textContent = notice ? L(...notice) : "";
+    field("status").textContent = [notice && L(...notice), cannotRun(value("capsule")) && executionUnavailable()]
+      .filter(Boolean).join("\n");
+  }
+
+  function cannotRun(id) {
+    return Boolean(id && ((preview?.capsule_id === id && preview.unsupported_operators?.length) ||
+      capsules.some(row => row.capsule_id === id && row.run_supported === false) ||
+      state.capsules.some(row => row.capsule_id === id && row.run_supported === false)));
   }
 
   function update() {
@@ -5629,9 +5732,11 @@ const analysisPage = (() => {
     field("keep").disabled = !canBuild || !conflict?.graph || field("find").disabled;
     field("quick").disabled = Boolean(pending) || field("quick").hidden || !example || field("save").disabled || !value("csv");
     field("build").disabled = !canBuild || !revision || !(fromStorage() ? selectedCSV : value("csv"));
-    field("preview").disabled = field("capsule-files").disabled = !value("capsule");
-    field("queue").disabled = field("run").disabled = Boolean(pending) || !value("capsule");
-    field("review").disabled = !value("capsule") || !value("target");
+    const unavailable = !value("capsule") || cannotRun(value("capsule"));
+    field("preview").disabled = !value("capsule");
+    field("capsule-files").disabled = unavailable;
+    field("queue").disabled = field("run").disabled = Boolean(pending) || unavailable;
+    field("review").disabled = unavailable || !value("target");
     field("lookup").disabled = !value("capsule") || !value("run-id");
     field("revision").textContent = revision || "—";
     field("graph").textContent = graph ? pretty(graph) : "";
@@ -5956,6 +6061,7 @@ const analysisPage = (() => {
   async function perform(action) {
     if (busy || !state.token || (action === "group" && (regionNode(graph) || fromStorage()))) return;
     if (action === "build" && field("build").disabled) return;
+    if (["run", "submit", "review"].includes(action) && cannotRun(value("capsule"))) return;
     const inputAction = ["import-csv", "files", "inspect", "up"].includes(action);
     if (inputAction && (action === "import-csv" ? field(action).disabled : !fromStorage())) return;
     if (action === "keep" && !conflict?.graph) return;
@@ -6010,7 +6116,7 @@ const analysisPage = (() => {
         example = data.example;
         libraryInfo = data.table_library;
         setOperators(data);
-        regionVersion = data.operators?.find(op => op.name === regionOperator)?.version;
+        regionVersion = data.operators?.find(op => op.name === regionOperator && !operatorUnsupported(data, op))?.version;
         inputLimit = data.max_inputs_json_bytes;
         if (example && !graph && !capsule && !run) {
           if (!fromStorage() && !csvText() && !value("group") && !value("value")) useExample();
@@ -6366,7 +6472,7 @@ const analysisPage = (() => {
     selectCapsule(id);
     notice = null;
     update();
-    if (start) {
+    if (start && !cannotRun(id)) {
       history.pushState(null, "", "#/analysis");
       route(() => perform("run"));
     } else location.hash = "#/analysis";
@@ -6720,6 +6826,7 @@ function bind() {
       renderCapsulePool();
       renderVerifiedCapsule();
       for (const item of capsulePage.inputs.values()) renderCapsuleInput(item);
+      setCapsuleBinding(capsulePage.binding);
       // Dynamic canvas labels built with L() need a re-render to switch back too.
       if (typeof renderCanvasSavedGraphs === "function") renderCanvasSavedGraphs();
       if (typeof renderCanvasPalette === "function") renderCanvasPalette();
@@ -7507,8 +7614,8 @@ async function loadAssetPlanOperators() {
       const catalog = await runQuery("analysis.discover");
       operators = catalog.operators.filter(op => validOperator(op) && row.operators.includes(op.name) &&
         !operatorUnsupported(catalog, op)).map(op => ({
-        id: op.name, version: op.version, descriptions: catalog.descriptions?.[op.name],
-        title: op.version + " · " + (catalog.descriptions?.[op.name]?.[currentLanguage()] || op.name),
+        id: op.name, version: op.version, descriptions: operatorDescription(catalog, op),
+        title: op.version + " · " + (operatorDescription(catalog, op)?.[currentLanguage()] || op.name),
       }));
     } else {
       const result = await runQuery("operator.list", {library, library_version: row.version});

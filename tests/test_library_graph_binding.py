@@ -547,3 +547,24 @@ def test_review_only_local_capsule_does_not_break_restricted_peer_history(tmp_pa
     assert history["unavailable_count"] == 1
     assert other["capsule_id"] not in json.dumps(history)
     assert history["jobs"] == []
+
+
+def test_review_only_capsule_never_reaches_remote_access_check(ws, analysts, monkeypatch):
+    from operon.root_remote import RemoteAdapter
+
+    reader, _ = analysts
+    _install(ws)
+    revision = reader.http("save", graph=json.dumps(_graph()))["revision"]
+    capsule = reader.cli("build", revision=revision, inputs=json.dumps(RAW))["capsule_id"]
+    assert reader.mcp("preview", capsule=capsule)["unsupported_operators"]
+    attempts = []
+
+    def unexpected(*args, **kwargs):
+        attempts.append(True)
+        raise AssertionError("local approval must precede remote access checks")
+
+    monkeypatch.setattr(RemoteAdapter, "check", unexpected)
+    for read in (reader.cli, reader.http, reader.mcp):
+        read("review", capsule=capsule, target="lab", expected_root_id="chosen", expected_account="worker",
+             error="invalid_plan")
+    assert not attempts

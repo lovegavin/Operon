@@ -44,7 +44,8 @@ def _verify_build(tmp_path, revisions, inputs, record_property):
     seen = observations.get(timeout=45)
     assert seen.get('old') == old['revision'] and seen.get('current') == current['revision'], seen
     assert seen['builds'] == [old['revision']] and not seen['leak']
-    assert set(seen['commands']) <= {'analysis.show', 'analysis.list', 'analysis.build', 'analysis.preview'}
+    assert 'analysis.discover' in seen['commands']
+    assert set(seen['commands']) <= {'analysis.discover', 'analysis.show', 'analysis.list', 'analysis.build', 'analysis.preview'}
     record_property('capsule_requests', json.dumps(seen['commands']))
     capsule = seen['capsule']
     history = api('list')
