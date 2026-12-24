@@ -295,6 +295,11 @@ def finalize_plan_edit(document: Mapping[str, Any], existing: Mapping[str, Any],
     candidate["bytes_total"] = _entry_bytes(candidate.get("entries"))
     checked = finalize_plan(candidate, created_at=existing.get("created_at"),
                             require_complete=require_complete)
+    if "files" in checked["source"] and checked["source"].get("library_version"):
+        from .library_files import source_choices
+
+        if source_choices(checked) != source_choices(existing):
+            raise _fail("An edit cannot change the library's download locations")
     checked["content_sha256"] = checked["plan_id"]
     checked["plan_id"] = saved_id
     return validate_plan(checked, require_complete=require_complete)
@@ -523,7 +528,7 @@ def library_operator_plans(library_root):
     found = []
     union_plan = (root / "asset-plan.json").resolve()
     for path in sorted(root.rglob("*" + OPERATOR_PLAN_NAME)):
-        parts = set(path.parts)
+        parts = set(path.relative_to(root).parts)
         if ".git" in parts or "dist" in parts or "build" in parts:
             continue
         if path.resolve() == union_plan:
@@ -1236,13 +1241,13 @@ def remove_plan(assets_root: str | os.PathLike[str], plan_id: str) -> bool:
 # ---------------------------------------------------------------------------
 # Preparation (read-only check; never downloads)
 # ---------------------------------------------------------------------------
-def _check_installations(root, entries):
+def _check_installations(root, entries, *, file_set=False):
     from .integrity import verify_entry
     from .store import AssetStore
 
     store = AssetStore(root)
     records = store.load_index()["entries"]
-    return [verify_entry(store, entry, records) for entry in entries]
+    return [verify_entry(store, entry, records, file_set=file_set) for entry in entries]
 
 
 def _check_status(checks):
@@ -1312,7 +1317,8 @@ def prepare_authored_plan(plan: Mapping[str, Any],
     if plan["source"]["type"] not in ("operator", "library"):
         raise _fail("authored preparation requires an operator or library plan", "asset_plan_authored")
     checks = []
-    installed = _check_installations(store_root, plan["entries"]) if store_root is not None else []
+    installed = (_check_installations(store_root, plan["entries"], file_set=plan["source"]["type"] == "library")
+                 if store_root is not None else [])
     unaddressed = []
     for index, entry in enumerate(plan["entries"]):
         urls = entry.get("urls") or []
@@ -1346,7 +1352,7 @@ def prepare_store_plan(plan: Mapping[str, Any],
 
         checks = verify_selection(Path(store_root), plan)
     else:
-        checks = _check_installations(store_root, plan["entries"])
+        checks = _check_installations(store_root, plan["entries"], file_set=plan["source"]["type"] == "library")
     for entry, check in zip(plan["entries"], checks):
         sources = entry.get("sources")
         if sources is not None and not any(source_kind(s) in ("local", "http", "https") for s in sources):
@@ -1357,7 +1363,7 @@ def prepare_store_plan(plan: Mapping[str, Any],
               "store": str(store_root), "entries": checks,
               "needs_assets": [r["id"] for r in checks if r["state"] != STATUS_READY]}
     if status != STATUS_READY:
-        result["hint"] = ("Request administrator deployment of the selected workspace files"
+        result["hint"] = ("Request administrator deployment of the selected files"
                           if "files" in plan["source"] else
                           "install the missing bytes with: operon assets install <plan_id> --store <root>")
     from .install import load_readiness

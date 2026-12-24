@@ -64,7 +64,7 @@
     {
       "name": "analysis.verify-assets",
       "kind": "query",
-      "description": "Read-only check of installed files on this root. Copy one whole verification_refs object from asset.list as the arguments, preserving all 64 characters of both values. For each artifact report id and the exact entries[].state value as its original status. kind is the asset type. version identifies the declared artifact. Use only bytes and sha256 from the verified row for file measurements. Only state=verified confirms the installed file. No downloads, deployment, workspace reads or execution.",
+      "description": "Read-only check of installed files on this root. Copy one whole verification_refs object from asset.list as the arguments, preserving all 64 characters of both values. For each artifact report id and the exact entries[].state value as its original status. Omit kind and version unless requested. A version can look like a SHA-256 even for missing files. Only state=verified confirms the installed file. Report file bytes and sha256 only from that verified row. No downloads, deployment, workspace reads or execution.",
       "args": [
         {
           "name": "plan_id",

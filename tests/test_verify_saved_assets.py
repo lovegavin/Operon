@@ -132,7 +132,8 @@ def test_client_gets_the_exact_current_pair_and_original_state(library, tmp_path
     for name in pair:
         assert "verification_refs" in verification.input_schema["properties"][name]["description"]
     assert "entries[].state" in verification.description
-    assert "kind" in verification.description and "version" in verification.description
+    assert "Omit kind and version unless requested" in verification.description
+    assert "Only state=verified" in verification.description
     sha = pair["content_sha256"]
     typo = "a" if sha[26] != "a" else "b"
     wrong = {**pair, "content_sha256": sha[:26] + typo + sha[27:]}

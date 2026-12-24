@@ -28,6 +28,7 @@ import httpx
 from ..engine.fs import FileLock, atomic_json
 from .errors import AssetError
 from .materialize import _file_sha256
+from .sources import supply_files
 from .store import AssetStore
 from .manifest import check_artifact_fields
 
@@ -61,12 +62,6 @@ def _private_file(path: Path) -> None:
         raise AssetError("asset_path_denied", f"Not a private transfer file: {path.name}")
 
 
-def _basename(url: str) -> str:
-    path = urllib.parse.urlsplit(url).path
-    name = urllib.parse.unquote(path.rsplit("/", 1)[-1]) or "download.bin"
-    return "".join(ch if ch.isalnum() or ch in "._-+~" else "_" for ch in name)
-
-
 def _selector(entry):
     return entry["id"], entry.get("platform", "any"), entry.get("version", "")
 
@@ -94,42 +89,7 @@ def _download_layout(entries):
 
 
 def _entry_files(entry: dict[str, Any], *, layout=None) -> list[dict[str, Any]]:
-    """Group alternative sources under the path of each required file."""
-    files: list[dict[str, Any]] = []
-    for source in [*(entry.get("sources") or []), *(entry.get("urls") or [])]:
-        url = source.get("url")
-        if not url:
-            continue
-        name = source.get("path") or _basename(url)
-        existing = next((f for f in files if f["path"] == name), None)
-        if existing is not None:
-            if url != existing["url"] and url not in existing.get("mirrors", []):
-                existing.setdefault("mirrors", []).append(url)
-            declared, seen = existing.get("size"), source.get("size")
-            if declared is not None and seen is not None and declared != seen:
-                existing["mirror_size_mismatch"] = True
-            if (existing.get("sha256") and source.get("sha256")
-                    and existing["sha256"] != source["sha256"]):
-                raise AssetError("asset_plan_conflict", "Mirrors disagree on the file digest")
-            if not existing.get("sha256") and source.get("sha256"):
-                existing["sha256"] = source.get("sha256")
-            if declared is None and seen is not None:
-                existing["size"] = seen
-            continue
-        files.append({"entry": entry["id"], "path": name, "url": url,
-                      "directory": entry["id"] if layout is None else layout[_selector(entry)],
-                      "platform": entry.get("platform", "any"), "version": entry.get("version", ""),
-                      "size": source.get("size"), "sha256": source.get("sha256")})
-    if len({item["path"].casefold() for item in files}) != len(files):
-        raise AssetError("asset_plan_conflict", "Multiple files share a transfer path")
-    if len(files) == 1:
-        for field in ("sha256", "size"):
-            declared = entry.get(field)
-            if declared and files[0].get(field) not in (None, declared):
-                raise AssetError("asset_plan_conflict", f"Source {field} differs from entry")
-            if declared:
-                files[0][field] = declared
-    return files
+    return supply_files(entry, layout=layout)[0]
 
 
 def _file_target(destination: Path, item: dict[str, Any]) -> Path:
@@ -676,14 +636,16 @@ def _load_state(dest: Path, plan: dict) -> dict:
     return state
 
 
-def _plan_files(entries: list[dict], dest: Path, *, layout=None) -> list[dict]:
+def _plan_files(entries: list[dict], dest: Path, *, layout=None) -> tuple[list[dict], int]:
     if layout is None:
         layout = _download_layout(entries)
     items = []
     targets = set()
+    link_files = 0
     for entry in entries:
-        files = _entry_files(entry, layout=layout)
-        if not files:
+        files, links = supply_files(entry, layout=layout)
+        link_files += len(links)
+        if not files and not links:
             raise AssetError("asset_source_missing", f"{entry['id']}: no download source")
         for item in files:
             target = _file_target(dest, item)
@@ -694,7 +656,7 @@ def _plan_files(entries: list[dict], dest: Path, *, layout=None) -> list[dict]:
             if item.get("mirror_size_mismatch"):
                 raise AssetError("asset_plan_conflict", "Mirrors disagree on the file length")
             items.append({**item, "target": target.as_posix()})
-    return items
+    return items, link_files
 
 
 def _payload_key(item: dict) -> tuple:
@@ -891,6 +853,8 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
                  only: Iterable[str] | None = None, max_entries: int | None = None,
                  on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     check_artifact_fields(plan)
+    if not dry_run and (plan.get("source") or {}).get("files") and plan["source"].get("library_version"):
+        raise AssetError("permission_denied", "Deploy selected files with administrator approval")
     dest = Path(dest).resolve()
     entries = list(plan.get("entries") or [])
     wanted = set(only or ())
@@ -902,7 +866,7 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
             raise AssetError("asset_plan_invalid", "Expected a positive entry count")
         selected = selected[:max_entries]
     layout = _download_layout(entries)
-    items = _plan_files(selected, dest, layout=layout)
+    items, link_files = _plan_files(selected, dest, layout=layout)
     if not items:
         raise AssetError("asset_plan_empty", "No downloadable files selected")
     lock = dest / ".fetch-lock"
@@ -950,7 +914,8 @@ def fetch_assets(plan: dict[str, Any], dest: Path, *, concurrency: int = 8,
             queue.append(_pooled_sources(group))
         declared = sum(int(item.get("size") or 0) for item in queue)
         result = {"action": "library_fetch_assets", "dest": str(dest), "plan_id": plan.get("plan_id"),
-                  "entries": len(selected), "files_total": len(items), "files_pending": len(queue),
+                  "entries": len(selected), "link_files": link_files,
+                  "files_total": len(items), "files_pending": len(queue),
                   "bytes_pending": declared, "skipped": len(items) - len(queue), "linked": 0,
                   "fetched": 0, "failed": 0, "errors": [], "done": dry_run, "dry_run": dry_run}
         if dry_run:

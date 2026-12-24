@@ -643,62 +643,39 @@ def _asset_resolve(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
                            "library asset resolution needs at least one operator")
         if library_name == "tables":
             return _table_asset_plan(ctx, payload, names=selected)
-        from .assets import plan as plan_lib
-        from .libraries.installer import _parse_version, _scan_libraries
-        from .libraries.package import WHEEL_DIST
+        from .assets import library_files, plan as plan_lib
+        from .assets.inspection import saved_match
 
-        installed = _scan_libraries(data, name=library_name)
-        if not installed:
-            return failure("asset", "resolve", "library_not_installed",
-                           f"library {library_name!r} is not installed")
-        requested_version = payload.get("version")
-        if isinstance(requested_version, str) and requested_version.strip():
-            matching = [
-                row for row in installed
-                if row.get("version") == requested_version.strip()
-            ]
-            if not matching:
-                return failure(
-                    "asset", "resolve", "library_version_unavailable",
-                    f"library {library_name} version {requested_version.strip()} is not installed",
-                )
-            chosen = matching[0]
-        else:
-            chosen = sorted(
-                installed, key=lambda row: _parse_version(row["version"])
-            )[-1]
-        library_root = Path(chosen["path"]) / WHEEL_DIST / library_name
+        persist = payload.get("save", False)
+        version = payload.get("version")
+        if type(persist) is not bool or (version is not None and (not isinstance(version, str) or not version.strip())):
+            return failure("asset", "resolve", "invalid_plan", "Expected a library version and boolean save flag")
         try:
-            plan = plan_lib.build_library_plan(library_root, operators=selected)
-            plan["created_by"] = (_asset_access(ctx, create=True).creator() if payload.get("save")
-                                  else {"username": actor})
-            plan = plan_lib.finalize_plan(plan)
+            access = _asset_access(ctx)
+            document = library_files.installed_selection(
+                data, library_name, version.strip() if version else None, selected, {"username": access.username})
+            detail = {}
+            if persist:
+                current = _asset_access(ctx, create=True)
+                if current.created_at != access.created_at:
+                    raise AssetError("permission_denied", "Account changed during extraction")
+                document = plan_lib.finalize_plan({**document, "created_by": current.creator()})
+                origin = {"kind": "library", "name": library_name,
+                          "library_version": document["source"]["library_version"]}
+                path = plan_lib.publish_plan(data, document, origin=origin, publisher=access.username)
+                record = saved_match(data, document["plan_id"])
+                if not record or record[0] != path:
+                    raise AssetError("asset_plan_changed", "Saved selection changed during extraction")
+                document = record[1]
+                if document.get("created_by") != current.creator():
+                    raise AssetError("permission_denied", "This selection belongs to another account")
+                detail["plan_path"] = str(path)
+            return success("asset", "resolve", plan=document, plan_id=document["plan_id"],
+                           entries=document["entries"], unresolved=[], **detail)
         except AssetError as error:
-            return failure("asset", "resolve", error.code, error.message)
-        plan_path = None
-        if payload.get("save"):
-            try:
-                plan_path = plan_lib.publish_plan(
-                    data,
-                    plan,
-                    origin={
-                        "kind": "library",
-                        "name": library_name,
-                        "library_version": str(chosen.get("version") or ""),
-                    },
-                )
-            except AssetError as error:
-                return failure("asset", "resolve", error.code, error.message)
-        result = success(
-            "asset", "resolve",
-            plan=plan,
-            plan_id=plan["plan_id"],
-            unresolved=plan.get("unresolved", []),
-            entries=plan["entries"],
-        )
-        if plan_path is not None:
-            result["plan_path"] = str(plan_path)
-        return result
+            return failure("asset", "resolve", error.code, "Cannot extract the selected file requirements")
+        except OSError:
+            return failure("asset", "resolve", "asset_plan_save_failed", "Cannot store the selected plan")
     if capsule_id is not None and not isinstance(capsule_id, str):
         raise _Invalid("invalid_plan", "plan.capsule must be a capsule id")
     if not _ctx_admin(ctx):

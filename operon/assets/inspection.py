@@ -161,7 +161,7 @@ class _Observed(dict):
             return False
 
 
-def _indexed(store, entries, stamps):
+def _indexed(store, entries, stamps, *, file_set):
     try:
         with files._pinned_directory(store.root.parent, (store.root.name,)) as (_, fd, _):
             raw = _read(store.index_file, fd)
@@ -179,7 +179,8 @@ def _indexed(store, entries, stamps):
             if owners[os.path.normcase(os.path.abspath(path))] > 1:
                 checks.append({"state": plan.STATUS_MISMATCH})
             else:
-                checks.append(integrity.verify_entry(store, entry, records, observe=observed.remember))
+                checks.append(integrity.verify_entry(store, entry, records, observe=observed.remember,
+                                                     file_set=file_set))
         except _READ_ERRORS:
             checks.append(None)
     return checks
@@ -201,7 +202,7 @@ def _installed(store, document):
             checks = local_files.verify_selection(store.root, document, measure=True)
         else:
             initial.remember(store.index_file)
-            checks = _indexed(store, entries, stamps)
+            checks = _indexed(store, entries, stamps, file_set=document["source"]["type"] == "library")
     except _READ_ERRORS:
         return [None] * len(entries)
     # Recheck the registry and observed file identities after the last hash.

@@ -10,7 +10,7 @@ from operon.assets.plan import finalize_plan
 from operon.libraries import install_library, verify_library_assets
 from operon.libraries.package import build_library_wheel
 from test_asset_install_cli import local_mirror
-from test_libraries_v0 import _make_source
+from test_libraries_v0 import _make_source, _manifest
 from test_library_acquisition import _entry
 from test_studio_analysis_live import live_studio, studio_chrome
 from test_studio_asset_plans_live import saved_library
@@ -26,9 +26,21 @@ def downloads(tmp_path, local_mirror):
         path = f"/prices-{number}.csv"
         data[path] = f"item,price\nlocal,{number}\n".encode()
         entries.append(_entry(f"price{number}", (path, data[path]), base=mirror))
-    plan = finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": name},
-                          "entries": entries, "operators": {name + ".count": []}})
-    source = _make_source(tmp_path / "source", name)
+    operator, = _manifest(name)["operators"]
+    for entry in entries:
+        item, = entry["sources"]
+        identifier = entry["id"]
+        operator["assets"].append({
+            "id": identifier, "kind": "file", "mount": item["url"].rsplit("/", 1)[1], "required": True,
+            "selector": {"sha256": item["sha256"], "min_bytes": item["size"], "max_bytes": item["size"],
+                         "media_type": "text/csv"},
+        })
+        operator["environment"].append(identifier)
+    plan = finalize_plan({"schema": "asset-plan/1", "source": {"type": "library", "name": name,
+                                                                 "library_version": "1.0.0"},
+                          "entries": entries, "operators": {
+                              operator["name"]: [item["id"] + "@any@1" for item in entries]}})
+    source = _make_source(tmp_path / "source", name, operators=[operator])
     (source / "asset-plan.json").write_text(json.dumps(plan), encoding="utf-8")
     install_library(root, Path(build_library_wheel(source)))
     dest = root / "asset-files"
@@ -101,6 +113,9 @@ INSPECTION = OPEN + r"""
       language(lang);
       await wait('read status', () => note.textContent.includes(lang === 'zh' ? '摘要' : 'digest'));
       check(note.textContent.includes(n+' / 9'), note.textContent);
+      if (state !== 'ok') {
+        check(note.textContent.includes(lang === 'zh' ? '摘要相符 8 / 9' : 'Matching digests for 8 / 9'), note.textContent);
+      }
       check(note.classList.contains('error') === (state !== 'ok'), state);
       check(q('#fetch-tally').innerText.includes(lang === 'zh' ? '显示' : 'Showing'), 'translated tally');
       check(q('#fetch-files summary').innerText === (lang === 'zh' ? '逐件核验明细' : 'File verification details'), lang);
@@ -471,6 +486,10 @@ INCONSISTENT = OPEN + r"""
   await invalid('missing hash', r => r.results[8].observed_sha256 = null);
   await invalid('different hash', r => r.results[8].observed_sha256 = 'e'.repeat(64));
   await invalid('repeated file', r => r.results[8] = r.results[0]);
+  await invalid('bad link count', r => r.link_files = -1);
+  await invalid('missing link count', r => delete r.link_files);
+  await invalid('bad history link count', r => r.link_files = 0.5, status);
+  await invalid('history link type', r => r.link_files = '0', status);
   await invalid('wrong file size', r => r.results[8].bytes += 1);
   await invalid('wrong total', r => r.digest_checked = 8);
   await invalid('mismatch count', r => r.counts.digest_mismatch = 1);
@@ -491,6 +510,6 @@ INCONSISTENT = OPEN + r"""
 @pytest.mark.parametrize("live_studio", [INCONSISTENT], indirect=True, ids=["inconsistent-report"])
 def test_download_count_never_overrides_a_contradictory_file_report(downloads, live_studio, record_property):
     observed = live_studio[0].get(timeout=55)
-    assert len(set(observed.get("refused", []))) == 17 and observed["retry"] == 9, observed
+    assert len(set(observed.get("refused", []))) == 21 and observed["retry"] == 9, observed
     assert not downloads[-1]
     record_property("inconsistent_replies", json.dumps(observed))

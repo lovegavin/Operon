@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import mimetypes
 import os
 import re
 from datetime import datetime, timezone
@@ -14,6 +13,7 @@ from . import requirements as requirement_lib
 from .canonical import canonical_bytes
 from .errors import AssetError
 from .manifest import check_artifact_fields
+from .media import guess_media_type
 
 SCHEMA_ID = "asset-plan/1"
 PLAN_ID_PATTERN = re.compile(r"^asp1_[0-9a-f]{32}$")
@@ -87,7 +87,7 @@ def _selector_error(identifier: str, selector: Mapping[str, Any], target: Path) 
         if not target.name.lower().endswith(suffix):
             return "format_mismatch"
     if selector.get("media_type"):
-        guessed, _ = mimetypes.guess_type(target.name)
+        guessed = guess_media_type(target.name)
         wanted = str(selector["media_type"]).split(";", 1)[0].strip()
         if guessed != wanted:
             return "media_type_mismatch"
@@ -119,7 +119,7 @@ def _entry_for(
         "mount": mount,
         "sha256": sha256,
         "size": size,
-        "media_type": mimetypes.guess_type(target.name)[0],
+        "media_type": guess_media_type(target.name),
         "mode": "ro",
         "share": _inside(realpath, workspace) and "workspace" or "host",
     }
@@ -449,7 +449,7 @@ def _finalized_entry(raw: Mapping[str, Any], data_root: Path, data: Path, worksp
         "mount": mount,
         "sha256": digest,
         "size": _size_of(target),
-        "media_type": mimetypes.guess_type(target.name)[0],
+        "media_type": guess_media_type(target.name),
         "mode": "ro",
         "share": "workspace" if workspace_ok else "host",
     }

@@ -29,6 +29,7 @@ from .errors import AssetError
 from .integrity import verify_entry
 from .materialize import _file_sha256, materialize, publish_staged, tree_sha256
 from .plan import STATUS_READY, source_kind, validate_plan
+from .sources import entry_sources, file_groups, supply_files
 from .store import AssetStore
 
 TRANSPORT_TYPES = {"rsync", "scp", "git"}
@@ -211,47 +212,6 @@ def _rank_sources(entry: Mapping[str, Any], sources: list[dict[str, Any]],
     return [(item[3], item[4]) for item in ranked]
 
 
-def _entry_sources(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
-    sources = list(entry.get("sources") or ())
-    if not sources and entry.get("urls"):
-        sources = [{"kind": "http", "url": item["url"],
-                    "sha256": item.get("sha256"), "size": item.get("size")}
-                   for item in entry["urls"]]
-    return sources
-
-
-def _source_file_name(source: Mapping[str, Any]) -> str:
-    """Return the flat file name a source occupies inside one entry directory."""
-
-    raw = source.get("path")
-    if source_kind(source) == "local":
-        text = str(raw or "")
-        return text.replace(chr(92), "/").rstrip("/").rsplit("/", 1)[-1]
-    if raw:
-        return str(raw)
-    from .fetch import _basename
-
-    return _basename(str(source.get("url") or ""))
-
-
-def _file_set_sources(entry: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """Group a library-plan entry's sources by file name.
-
-    Library asset plans describe one entry as several required files, with
-    several mirror sources per file. The ordinary install path treats sources
-    as alternatives for one payload, so library deployments need this grouping.
-    """
-
-    groups: dict[str, list[dict[str, Any]]] = {}
-    for source in _entry_sources(entry):
-        if not isinstance(source, dict):
-            continue
-        name = _source_file_name(source)
-        if name:
-            groups.setdefault(name, []).append(source)
-    return groups
-
-
 def _file_set_declared_size(entry: Mapping[str, Any]) -> int | None:
     """Declared bytes for all required files of one library asset entry."""
 
@@ -259,7 +219,7 @@ def _file_set_declared_size(entry: Mapping[str, Any]) -> int | None:
         return int(entry["size"])
     total = 0
     seen = False
-    for group in _file_set_sources(entry).values():
+    for group in file_groups(entry).values():
         sizes = [int(item["size"]) for item in group if item.get("size") is not None]
         if sizes:
             total += max(sizes)
@@ -273,7 +233,7 @@ def _install_file_set(entry: Mapping[str, Any], store: AssetStore,
                       force: bool, mode: str) -> tuple[Path, str, str, int]:
     """Attach every distinct file named by a multi-file library entry."""
 
-    groups = _file_set_sources(entry)
+    groups = file_groups(entry)
     if not groups:
         raise _fail(f"{entry['id']} declares no installable file", "asset_source_missing")
     target = store.entry_path(entry)
@@ -395,13 +355,15 @@ def probe_plan(plan: Mapping[str, Any], base_dir: str | os.PathLike[str] | None 
     """Probe every source of a validated plan without installing or downloading."""
 
     plan = validate_plan(plan)
+    if "files" in plan["source"] and plan["source"].get("library_version"):
+        raise AssetError("permission_denied", "Deploy selected files with administrator approval")
     prober = Downloader() if transport is None else transport
     base = Path(base_dir) if base_dir is not None else Path.cwd()
     entries: list[dict[str, Any]] = []
     reachable = 0
     for entry in plan["entries"]:
         sources = [_probe_source(source, base, prober, manifest)
-                   for source in _entry_sources(entry)]
+                   for source in entry_sources(entry)]
         if any(source.get("reachable") for source in sources):
             reachable += 1
         entries.append({"id": entry["id"], "version": entry["version"],
@@ -582,34 +544,52 @@ def _strict_install_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     return finalize_plan(adapted)
 
 
-def _plan_with_fetched_sources(document: dict, destination: Path) -> dict:
+def _checked_file(item: dict, paths) -> dict:
+    """Check alternatives in declaration order, retaining only one matching source."""
+    label = f"{item['entry']}/{item['path']}"
+    if item.get("mirror_size_mismatch"):
+        raise AssetError("asset_size_mismatch", f"{label}: inconsistent file sizes")
+    failure = AssetError("asset_source_missing", f"{label}: missing file")
+    for path in paths:
+        try:
+            if not path.is_file():
+                continue
+            size = path.stat().st_size
+            if item.get("size") not in (None, size):
+                failure = AssetError("asset_size_mismatch", f"{label}: unexpected size")
+                continue
+            digest = _file_sha256(path)
+            if item.get("sha256") and digest != item["sha256"]:
+                failure = AssetError("asset_signature_invalid", f"{label}: unexpected digest")
+                continue
+            return {"kind": "local", "path": str(path.absolute()), "size": size, "sha256": digest}
+        except OSError:
+            continue
+    raise failure
+
+
+def _plan_with_fetched_sources(document: dict, destination: Path, base: Path) -> dict:
     """Check every file against the original selection before publishing any entry."""
-    from .fetch import _download_layout, _entry_files, _file_target
+    from .fetch import _download_layout, _file_target
     from .plan import finalize_plan_edit
 
     destination = destination.resolve()
     entries = []
     layout = _download_layout(document["entries"])
     for entry in document["entries"]:
-        files = _entry_files(entry, layout=layout)
-        if not files:
-            raise AssetError("asset_source_missing", f"{entry['id']}: no downloadable files")
-        sources = []
-        for item in files:
-            target = _file_target(destination, item)
-            if not target.is_file():
-                raise AssetError("asset_source_missing", f"{entry['id']}/{item['path']}: missing file")
-            size = target.stat().st_size
-            if item.get("mirror_size_mismatch") or item.get("size") not in (None, size):
-                raise AssetError("asset_size_mismatch", f"{entry['id']}/{item['path']}: unexpected size")
-            digest = _file_sha256(target)
-            if item.get("sha256") and digest != item["sha256"]:
-                raise AssetError("asset_signature_invalid", f"{entry['id']}/{item['path']}: unexpected digest")
-            sources.append({"kind": "local", "path": str(target), "size": size, "sha256": digest})
+        files, links = supply_files(entry, layout=layout)
+        if not files and not links:
+            raise AssetError("asset_source_missing", f"{entry['id']}: no source")
+        sources = [_checked_file(item, [_file_target(destination, item)]) for item in files]
+        for item in links:
+            paths = (base / Path(s["path"]).expanduser() for s in item["sources"])
+            sources.append(_checked_file(item, paths))
         size = sum(source["size"] for source in sources)
         if entry.get("size") and entry["size"] != size:
             raise AssetError("asset_size_mismatch", f"{entry['id']}: total size differs from the plan")
-        entries.append({**entry, "size": size, "sources": sources})
+        checked = {**entry, "size": size, "sources": sources}
+        checked.pop("urls", None)
+        entries.append(checked)
     if not entries:
         raise AssetError("asset_plan_empty", "No files selected for deployment")
     return finalize_plan_edit({**document, "entries": entries}, document)
@@ -634,6 +614,7 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
     are never downloaded.
     """
 
+    base = Path(base_dir) if base_dir is not None else Path.cwd()
     original_plan: dict[str, Any] | None = None
     from .resolver import is_resolver_plan, validate_resolved
     if is_resolver_plan(plan):
@@ -655,7 +636,7 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
             raise AssetError("permission_denied", "Deploy these files through the authenticated root")
         if fetched_dir is not None:
             original_plan = plan
-            plan = _plan_with_fetched_sources(plan, Path(fetched_dir))
+            plan = _plan_with_fetched_sources(plan, Path(fetched_dir), base)
 
     def report(**event: Any) -> None:
         # Progress reporting is an observer. A broken observer must never turn
@@ -670,7 +651,6 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
         raise _fail(f"unknown install mode {mode!r}", "asset_install_mode")
     store = AssetStore(store_root)
     transport = Downloader() if downloader is None else downloader
-    base = Path(base_dir) if base_dir is not None else Path.cwd()
     installed: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
@@ -704,7 +684,7 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
         selected.append(entry)
     if dry_run:
         for entry in selected:
-            sources = _entry_sources(entry)
+            sources = entry_sources(entry)
             usable = [item for item in sources
                       if source_kind(item) in ("local", "http", "https")]
             record: dict[str, Any] = {"id": entry["id"], "version": entry["version"],
@@ -730,11 +710,11 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                id=entry["id"], version=entry.get("version"))
         target = store.entry_path(entry)
         if not force and (target.exists() or target.is_symlink()):
-            check = verify_entry(store, entry)
+            check = verify_entry(store, entry, file_set=file_set)
             if check["state"] == STATUS_READY:
                 skipped.append({"id": entry["id"], "version": entry["version"],
                                 "platform": entry["platform"], "path": str(target), "mode": "existing",
-                                "sha256": check["content_sha256"]})
+                                "sha256": check["content_sha256"], "size": _local_source_size(target)})
                 status, detail = "skipped", "existing"
             else:
                 status, detail = "failed", "asset_install_target_exists"
@@ -743,7 +723,7 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
             report(phase="entry_done", index=position, total=len(selected),
                    id=entry["id"], version=entry.get("version"), status=status, detail=detail)
             continue
-        if file_set and len(_file_set_sources(entry)) > 1:
+        if file_set and len(file_groups(entry)) > 1:
             try:
                 path, actual_mode, digest, size = _install_file_set(
                     entry, store, base, transport, manifest, force=force, mode=mode)
@@ -761,7 +741,7 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
             report(phase="entry_done", index=position, total=len(selected),
                    id=entry["id"], version=entry.get("version"), status="installed", detail=actual_mode)
             continue
-        sources = _entry_sources(entry)
+        sources = entry_sources(entry)
         if not sources:
             raise _fail(f"{entry['id']} declares no installable source", "asset_source_missing")
         ranked = _rank_sources(entry, sources, base, transport, manifest)
@@ -788,7 +768,7 @@ def install_plan(plan: Mapping[str, Any], store_root: str | os.PathLike[str], *,
                 else:
                     errors.append({"type": kind, "code": "transport_unavailable"})
                     continue
-                check = verify_entry(store, entry)
+                check = verify_entry(store, entry, file_set=file_set)
                 if check["state"] != STATUS_READY:
                     raise _fail(check["reason"], "asset_signature_invalid")
                 installed.append({"id": entry["id"], "version": entry["version"],

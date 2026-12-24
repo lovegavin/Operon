@@ -9,6 +9,7 @@ from typing import Any, Mapping
 from .errors import AssetError
 from .materialize import _file_sha256, _measure_file, measure_tree
 from .plan import STATUS_MISMATCH, STATUS_MISSING, STATUS_READY, STATUS_STALE
+from .sources import entry_sources, file_groups
 from .store import AssetStore
 
 
@@ -17,7 +18,7 @@ def _source_matches(entry, digest, size):
         return False
     if entry.get("size") and entry["size"] != size:
         return False
-    sources = entry.get("sources") or entry.get("urls") or ()
+    sources = entry_sources(entry)
     return not sources or any(
         source.get("sha256") in (None, digest) and source.get("size") in (None, 0, size)
         for source in sources
@@ -27,7 +28,7 @@ def _source_matches(entry, digest, size):
 def _declared(entry, digest, size):
     if entry.get("sha256") == digest:
         return True
-    sources = entry.get("sources") or entry.get("urls") or ()
+    sources = entry_sources(entry)
     return any(source.get("sha256") == digest and source.get("size") in (None, 0, size)
                for source in sources)
 
@@ -77,9 +78,7 @@ def _check_bytes(path, entry, record, observed, observe):
                         or raw.stat().st_size != size or _file_sha256(raw) != digest):
                     return STATUS_STALE, "materialized file changed"
         elif record.get("layout") == "files":
-            from .install import _file_set_sources
-
-            groups = _file_set_sources(entry)
+            groups = file_groups(entry)
             if (set(groups) != {p.name for p in path.iterdir()} or record["sha256"] != actual
                     or length != size):
                 return STATUS_MISMATCH, "file set layout differs from the plan"
@@ -110,7 +109,8 @@ def _check_bytes(path, entry, record, observed, observe):
     return STATUS_READY, ""
 
 
-def verify_entry(store: AssetStore, entry: Mapping[str, Any], records=None, *, observe=None) -> dict[str, Any]:
+def verify_entry(store: AssetStore, entry: Mapping[str, Any], records=None, *, observe=None,
+                 file_set=False) -> dict[str, Any]:
     """Look up the exact selector, then verify only its own store location."""
     observed = {}
     path = store.entry_path(entry)
@@ -128,7 +128,10 @@ def verify_entry(store: AssetStore, entry: Mapping[str, Any], records=None, *, o
         state, reason = STATUS_MISMATCH, "index selector or path differs from the store layout"
     else:
         try:
-            state, reason = _check_bytes(path, entry, record, observed, observe)
+            if file_set and record.get("layout") != "files" and len(file_groups(entry)) > 1:
+                state, reason = STATUS_MISMATCH, "expected the complete file set"
+            else:
+                state, reason = _check_bytes(path, entry, record, observed, observe)
         except (OSError, RuntimeError, ValueError, TypeError, AssetError):
             state, reason = STATUS_STALE, "cannot verify installed bytes"
             unreadable = True

@@ -576,7 +576,7 @@ COMMAND_TREE = """Operon root commands:
   host service install|uninstall|start|stop
   library-build build --source DIR [--out FILE]
   library-installer install --file FILE [--replace]
-  library-installer deploy-assets [--library L] [--version V] [--plan F] [--max-bytes N] [--budget-bytes N] [--dry-run]
+  library-installer deploy-assets [--library L] [--version V] [--plan F] [--fetched-dir D] [--max-bytes N] [--budget-bytes N] [--dry-run]
   library-installer fetch-assets [--library L] [--version V] [--plan F] [--dest D] [--concurrency N] [--only ID] [--dry-run]
   library-installer verify-assets [--library L] [--version V] [--plan F] [--dest D] [--digest-limit N]
   library-installer fetch-status [--library L] [--version V] [--plan F] [--dest D]
@@ -1065,14 +1065,17 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     )
     library_installer_deploy.add_argument("--max-bytes", dest="max_bytes", type=int, default=None)
     library_installer_deploy.add_argument("--budget-bytes", dest="budget_bytes", type=int, default=None)
-    library_installer_deploy.add_argument("--fetched-dir", dest="fetched_dir", default=None)
+    library_installer_deploy.add_argument(
+        "--fetched-dir", dest="fetched_dir", default=None,
+        help="recheck and use files from this download directory alongside local sources",
+    )
     library_installer_deploy.add_argument("--force", action="store_true")
     library_installer_deploy.add_argument("--dry-run", dest="dry_run", action="store_true")
     library_installer_deploy.add_argument(
         "--allow-unverified", dest="allow_unverified", action="store_true"
     )
     library_installer_fetch = library_installer_sub.add_parser(
-        "fetch-assets", help="download every file a library's asset plan declares"
+        "fetch-assets", help="save downloads to a directory and leave local links for deployment"
     )
     library_installer_fetch.add_argument("--library", default=None)
     library_installer_fetch.add_argument("--version", default=None)
@@ -1085,7 +1088,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_fetch.add_argument("--only", action="append", default=None)
     library_installer_fetch.add_argument("--max-entries", dest="max_entries", type=int, default=None)
     library_installer_verify = library_installer_sub.add_parser(
-        "verify-assets", help="check fetched plan files without the network"
+        "verify-assets", help="check download directory files against the plan offline"
     )
     library_installer_verify.add_argument("--library", default=None)
     library_installer_verify.add_argument("--version", default=None)
@@ -1093,7 +1096,7 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     library_installer_verify.add_argument("--dest", default=None)
     library_installer_verify.add_argument("--digest-limit", dest="digest_limit", type=int, default=None)
     library_installer_status = library_installer_sub.add_parser(
-        "fetch-status", help="summarise a fetch loop state file (no network)"
+        "fetch-status", help="recheck recorded downloads and count separate local links offline"
     )
     library_installer_status.add_argument("--library", default=None)
     library_installer_status.add_argument("--version", default=None)
@@ -3014,6 +3017,26 @@ class RootApp:
         self.emit(payload, text)
         return EXIT_OK
 
+    @staticmethod
+    def _library_supply_text(args, result, summary):
+        if args.plan or not result.get("library"):
+            source = f"Plan {result['plan_path']}"
+        else:
+            source = f"Library {result['library']} {result['library_version']}"
+        lines = [source]
+        if result.get("dest"):
+            lines.append(f"Download directory {result['dest']} (installation not checked)")
+            links = result.get("link_files", 0)
+            if links:
+                lines.append(f"{links} local link{'s' if links != 1 else ''} required separately at deployment.")
+        else:
+            if args.fetched_dir:
+                lines.append(f"Download directory {args.fetched_dir}")
+            if result.get("store"):
+                lines.append(f"Asset store {result['store']}")
+        lines.append(summary)
+        return "\n".join(lines)
+
     def cmd_library_installer_fetch_assets(self, args):
         from .libraries import LibraryError, fetch_library_assets
 
@@ -3044,18 +3067,26 @@ class RootApp:
                 on_progress=progress,
             )
         except LibraryError as error:
-            raise CLIError(error.code, str(error), EXIT_TARGET) from error
+            message = str(error)
+            if error.code == "asset_plan_empty" and not self.json_output:
+                message += ". Use library-installer fetch-status to check for separate local links."
+            raise CLIError(error.code, message, EXIT_TARGET) from error
         payload = {"action": "library_assets_fetch"}
         payload.update(result)
-        text = "fetched %d/%d files from %s %s into %s (%d skipped, %d failed)" % (
-            result.get("fetched", 0),
-            result.get("files_pending", 0),
-            result.get("library") or "<plan>",
-            result.get("library_version") or "",
-            result.get("dest"),
-            result.get("skipped", 0),
-            result.get("failed", 0),
-        )
+        total = result["files_total"]
+        if result["dry_run"]:
+            planned = result["files_pending"]
+            transfers = "transfer" if planned == 1 else "transfers"
+            files = "file" if total == 1 else "files"
+            summary = f"Dry run. {planned} {transfers} planned for {total} selected {files}."
+        else:
+            fetched, failed = result["fetched"], result["failed"]
+            summary = f"{fetched} downloaded, {total - fetched - failed} reused, {failed} failed. "
+            if result["verified"]:
+                summary += f"{total}/{total} SHA-256 matches for the selection."
+            else:
+                summary += "SHA-256 verification incomplete."
+        text = self._library_supply_text(args, result, summary)
         self.emit(payload, text)
         return EXIT_OK if result["done"] else EXIT_TARGET
 
@@ -3075,20 +3106,30 @@ class RootApp:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error
         payload = {"action": "library_assets_verify"}
         payload.update(result)
-        counts = result.get("counts") or {}
-        text = (
-            "checked %d files: %d ok, %d missing, %d size mismatch, %d digest mismatch (%s)"
-            % (
-                result.get("files", 0),
-                counts.get("ok", 0),
-                counts.get("missing", 0),
-                counts.get("size_mismatch", 0),
-                counts.get("digest_mismatch", 0),
-                result.get("dest"),
+        counts, files = result["counts"], result["files"]
+        if files:
+            matches = sum(
+                1 for row in result["results"]
+                if row["status"] == "ok" and row["sha256"] and row["observed_sha256"] == row["sha256"]
             )
-        )
+            summary = (
+                f"{matches}/{files} SHA-256 matches, {result['digest_unchecked']} unchecked, "
+                f"{files - result['digest_expected']} without SHA-256.\n"
+                f"{counts['missing']} missing, {counts['size_mismatch']} size mismatch, "
+                f"{counts['digest_mismatch']} digest mismatch."
+            )
+        else:
+            summary = "No download files to verify."
+        if counts["no_source"]:
+            summary += f" {counts['no_source']} entries without sources."
         if not result["verified"]:
-            text += " (verification incomplete)"
+            summary += " Download verification incomplete."
+        for row in result["failures"][:5]:
+            reason = row["status"].replace("_", " ")
+            summary += f"\n{row.get('target') or row['id']} ({reason})."
+        if len(result["failures"]) > 5:
+            summary += "\nUse --json for all affected files."
+        text = self._library_supply_text(args, result, summary)
         self.emit(payload, text)
         return EXIT_OK if result["verified"] else EXIT_TARGET
 
@@ -3130,14 +3171,19 @@ class RootApp:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error
         payload = {"action": "library_assets_status"}
         payload.update(result)
-        text = "assets %d/%d files done, %d partial, %d failed, %s bytes (%s)" % (
-            result.get("files_done", 0),
-            result.get("files_expected", 0),
-            result.get("files_partial", 0),
-            result.get("files_failed", 0),
-            result.get("bytes_done", 0),
-            result.get("dest"),
-        )
+        expected = result["files_expected"]
+        if expected:
+            summary = (
+                f"{result['files_done']}/{expected} recorded files intact, "
+                f"{result['files_verified']}/{expected} SHA-256 matches, "
+                f"{result['files_partial']} partial, {result['files_failed']} failed, "
+                f"{result['bytes_done']} bytes."
+            )
+            if result["files_done"] < expected:
+                summary += " Use library-installer verify-assets to check files without a download record."
+        else:
+            summary = "No download files in this plan."
+        text = self._library_supply_text(args, result, summary)
         self.emit(payload, text)
         return 0
 
@@ -3177,15 +3223,23 @@ class RootApp:
                  ("id", "version", "platform", "size", "mode", "code", "sha256") if k in row}}
                 for outcome in ("installed", "skipped") for row in result.get(outcome, [])
             ]
-        installed = len(result.get("installed") or [])
-        skipped = len(result.get("skipped") or [])
-        text = "deployed %d assets from %s %s (%d skipped)" % (
-            installed,
-            result.get("library") or "<plan>",
-            result.get("library_version") or "",
-            skipped,
-        )
-        self.emit(payload, text.strip())
+        skipped = [row for row in result["skipped"] if row.get("mode") != "existing"]
+        existing = len(result["skipped"]) - len(skipped)
+        if result.get("dry_run"):
+            selected = len(result.get("entries", []))
+            summary = f"Dry run. {selected} {'entry' if selected == 1 else 'entries'} selected"
+            if existing:
+                summary += f", {existing} already installed"
+        else:
+            summary = f"{len(result['installed'])} installed now, {existing} already installed"
+        summary += f", {len(skipped)} skipped."
+        if result.get("unverified"):
+            summary += " Some sources lack a declared SHA-256."
+        for row in skipped[:5]:
+            summary += f"\nSkipped {row['id']} ({row.get('code') or row.get('mode')})."
+        if len(skipped) > 5:
+            summary += "\nUse --json for all skipped entries."
+        self.emit(payload, self._library_supply_text(args, result, summary))
         return EXIT_OK
 
     def cmd_library_installer_uninstall(self, args):

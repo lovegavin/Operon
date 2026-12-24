@@ -987,7 +987,8 @@ def deploy_assets(
             from ..assets.local_files import deploy_selection
 
             result = deploy_selection(Path(root), account, document, dry_run=dry_run,
-                                      max_bytes=max_bytes, budget_bytes=budget_bytes)
+                                      max_bytes=max_bytes, budget_bytes=budget_bytes,
+                                      approved=expected_plan is not None)
         else:
             result = install_plan(
                 document,
@@ -1019,10 +1020,10 @@ def deploy_assets(
     )
     payload["unverified"] = bool(payload.get("recorded_sha256"))
     if fetched_dir is not None:
-        from ..assets.fetch import _entry_files
+        from ..assets.sources import supply_files
 
         payload["unverified"] = any(not item.get("sha256") for entry in document["entries"]
-                                    for item in _entry_files(entry))
+                                    for group in supply_files(entry) for item in group)
     return payload
 
 
@@ -1037,7 +1038,7 @@ def verify_library_assets(
 ) -> dict:
     """Check every fetched file against an asset plan without touching the network.
 
-    ``_entry_files`` resolves each entry into distinct payload paths, treating
+    ``supply_files`` resolves each entry into distinct payload paths, treating
     mirror URLs for the same path as one payload.  Rows and counts therefore
     describe files rather than entries; ``no_source`` remains an entry-level
     placeholder.  Expected and checked totals keep length and digest coverage
@@ -1047,7 +1048,8 @@ def verify_library_assets(
     import hashlib
 
     from ..assets.errors import AssetError
-    from ..assets.fetch import _download_layout, _entry_files, _file_target
+    from ..assets.fetch import _download_layout, _file_target
+    from ..assets.sources import supply_files
 
     document, name, selected, path = _find_deploy_plan(
         root, library=library, version=version, plan=plan
@@ -1058,7 +1060,7 @@ def verify_library_assets(
     results: list[dict] = []
     digest_checked = 0
     bytes_seen = 0
-    files_total = 0
+    files_total = link_files = 0
     bytes_expected = 0
     length_expected = 0
     length_checked = 0
@@ -1069,10 +1071,11 @@ def verify_library_assets(
         raise LibraryError(error.code, str(error), "plan") from error
     for entry in entries:
         try:
-            files = _entry_files(entry, layout=layout)
+            files, links = supply_files(entry, layout=layout)
+            link_files += len(links)
         except AssetError as error:
             raise LibraryError(error.code, str(error), "plan") from error
-        if not files:
+        if not files and not links:
             counts["no_source"] += 1
             results.append({"id": entry.get("id"), "status": "no_source"})
             continue
@@ -1140,6 +1143,7 @@ def verify_library_assets(
         "dest": str(destination),
         "entries": len(entries),
         "files": files_total,
+        "link_files": link_files,
         "files_total": files_total,
         "counts": counts,
         "bytes_seen": bytes_seen,
@@ -1207,7 +1211,7 @@ def fetch_status(
         state = _load_state(destination, document)
         _private_file(destination / ".fetch-samples.jsonl")
         files = state.get("files", {})
-        items = _plan_files(document.get("entries") or [], destination)
+        items, link_files = _plan_files(document.get("entries") or [], destination)
         expected = len(items)
         for item in items:
             declared += item.get("size") or 0
@@ -1260,6 +1264,7 @@ def fetch_status(
         "state_path": str(state_path),
         "updated_at": state.get("updated_at"),
         "files_expected": expected,
+        "link_files": link_files,
         "files_done": covered_files,
         "files_verified": verified,
         "files_partial": partial_files,

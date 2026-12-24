@@ -11,7 +11,6 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
-import mimetypes
 import os
 import stat
 import tempfile
@@ -22,6 +21,7 @@ from typing import Any, BinaryIO, Mapping
 
 from .errors import AssetError
 from .manifest import strict_loads
+from .media import guess_media_type
 from .plan import _exclusive
 
 
@@ -437,7 +437,7 @@ def add_asset(data: str | Path, file: Any, media_type: Any = None) -> dict[str, 
                 writer.write(chunk)
             writer.flush()
             os.fsync(writer.fileno())
-        media = media_type.strip() if media_type else mimetypes.guess_type(source.name)[0]
+        media = media_type.strip() if media_type else guess_media_type(source.name)
         item = _Incoming(source, media or "application/octet-stream", digest.hexdigest(), size, Path(temporary))
         records, _ = _register(data, [item])
         return _public_record(data, records[item.sha], *_reference_index(data, [item.sha]))

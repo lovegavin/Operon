@@ -161,11 +161,15 @@ def test_asset_resolution_allows_owned_library_but_keeps_raw_and_foreign_capsule
     root.mkdir()
     agent = {"root": str(root), "data": str(data), "account": "alice", "role": "agent"}
 
-    library = root_modules.handle(
-        {"module": "asset", "kind": "resolve", "library": "demo",
-         "operators": ["example"], "save": True},
-        agent,
-    )
+    from operon.accounts import Accounts
+
+    request = {"module": "asset", "kind": "resolve", "library": "demo",
+               "operators": ["example"], "save": True}
+    assert root_modules.handle(request, agent)["code"] == "permission_denied"
+    accounts = Accounts(data, root / "secrets")
+    accounts.create("owner", "owner")
+    accounts.create("alice", "agent")
+    library = root_modules.handle(request, agent)
     # Library extraction is available to ordinary authenticated accounts;
     # reaching the lookup (rather than a permission denial) proves the gate.
     assert library["status"] == "failed"
