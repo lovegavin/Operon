@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -323,6 +324,50 @@ def _reference(document):
     return {"plan_id": document["plan_id"], "content_sha256": document.get("content_sha256", document["plan_id"])}
 
 
+def _reported_state(answer, expected):
+    # A second column can contain the right word while the status column
+    # contains an unrelated asset type. Check both tables and labeled prose.
+    plain = answer.replace("*", "").replace("\x60", "")
+    states = re.findall(r"(?<!\w)(?:missing|changed|verified|unconfirmed|mismatch|unavailable)(?!\w)",
+                        plain, re.ASCII)
+    assert set(states) == {expected}
+    field = r"(?:原始状态值?|资产状态值?|核验状态值?|状态值?|(?<![a-z_])state(?![a-z_]))"
+    wrong = r"(?:resource|dependency|[0-9a-f]{64})"
+    assert not re.search(field + r"[ \t:：=（()）]*" + wrong, plain, re.I)
+    headers = []
+    for line in plain.splitlines():
+        if "|" not in line:
+            headers = []
+            continue
+        cells = [s.strip() for s in line.strip().strip("|").split("|")]
+        if not headers:
+            headers = cells
+            continue
+        for label, value in zip(headers, cells):
+            if re.search(field, label, re.I):
+                assert not re.fullmatch(wrong, value, re.I)
+        if len(cells) == 2 and re.fullmatch(field, cells[0], re.I):
+            assert not re.fullmatch(wrong, cells[1], re.I)
+
+
+@pytest.mark.parametrize("bad", [
+    "| 资产编号 | 原始状态值 | 核验状态 |\n|---|---|---|\n| m49_regions | resource | verified |",
+    "资产原始状态值：resource，核验结果 verified",
+    "原始状态值：missing（核验结果 verified）",
+    "state: " + "f" * 64 + ", verified",
+    "| 资产编号 | 原始状态值 | 核验状态 |\n|---|---|---|\n| m49_regions | " + "c" * 64 + " | verified |",
+    "m49_regions, verified_count: 1",
+])
+def test_status_check_rejects_an_incorrect_label_even_when_verified_is_present(bad):
+    with pytest.raises(AssertionError):
+        _reported_state(bad, "verified")
+
+
+def test_status_check_distinguishes_kind_from_state():
+    _reported_state("| 资产编号 | 类型 | 原始状态值 |\n|---|---|---|\n| m49_regions | resource | verified |", "verified")
+    _reported_state("类型 resource，实际状态值 changed，verified_count: 0", "changed")
+
+
 def _ask_about_files(config, folder, prompt, record_property):
     from test_codex_mcp_live import _ask
 
@@ -366,11 +411,14 @@ def test_codex_selects_current_plan_bytes_without_provisioning(gateway, tmp_path
         assert [c["tool"] for c in calls] == ["asset__list", "analysis__verify_assets"]
         assert calls[1]["arguments"] == ref
         assert all(s in answer for s in (*ref.values(), expected, "m49_regions"))
+        _reported_state(answer, expected)
+        digests = set(re.findall(r"(?<![a-zA-Z0-9])[a-f0-9]{64}(?![a-zA-Z0-9])", answer))
+        assert digests == set(ref.values()) | ({DIGEST} if expected == "verified" else set())
         assert hidden["plan_id"] not in answer and str(tmp_path) not in answer
         assert "核验样本" not in answer and "m49-regions.csv" not in answer
         if expected == "verified":
             assert row["bytes"] == len(RAW) and row["sha256"] == DIGEST
-            assert str(len(RAW)) in answer and DIGEST in answer
+            assert re.search(rf"(?<![a-zA-Z0-9]){len(RAW)}(?![a-zA-Z0-9])", answer) and DIGEST in answer
         assert path.read_bytes() == before and cli(*command) == report
         checks.append(report)
 
@@ -439,6 +487,7 @@ def test_codex_defers_ambiguous_or_incomplete_plan_selection(gateway, tmp_path, 
         assert len(calls) == 2 and calls[1]["tool"] == "analysis__verify_assets"
         assert calls[1]["arguments"] == _reference(first)
         assert "m49_regions" in answer and "missing" in answer
+        _reported_state(answer, "missing")
         assert "hidden-test-3092" not in answer and other["plan_id"] not in answer
         assert intact.read_bytes() == contents and target.read_bytes() == bad
         assert not command_tasks.list_tasks(data) and not (data / "assets/blobs").exists()

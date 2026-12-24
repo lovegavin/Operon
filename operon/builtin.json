@@ -64,21 +64,21 @@
     {
       "name": "analysis.verify-assets",
       "kind": "query",
-      "description": "Check the installed bytes for a saved plan on this root. Use a matching pair from asset.list verification_refs. Returns one result per artifact, including measured bytes and SHA-256 on success. No downloads, deployment, workspace reads or execution. A missing or unconfirmed artifact is not verified.",
+      "description": "Read-only check of installed files on this root. Copy one whole verification_refs object from asset.list as the arguments, preserving all 64 characters of both values. For each artifact report id and the exact entries[].state value as its original status. kind is the asset type. version identifies the declared artifact. Use only bytes and sha256 from the verified row for file measurements. Only state=verified confirms the installed file. No downloads, deployment, workspace reads or execution.",
       "args": [
         {
           "name": "plan_id",
           "flag": "--plan-id",
           "type": "string",
           "required": true,
-          "description": "The full 64-character ID of a saved library or capsule asset plan. Never send a file path."
+          "description": "Copy plan_id verbatim from the selected verification_refs item (64 characters). Never send a file path."
         },
         {
           "name": "content_sha256",
           "flag": "--content-sha256",
           "type": "string",
           "required": true,
-          "description": "Current SHA-256 from the same verification_refs item. If the plan changed, review the edits before checking again."
+          "description": "Copy content_sha256 verbatim from that same verification_refs item. Check all 64 characters. It can differ from plan_id after edits. Review changes before checking again."
         }
       ],
       "roles": [
@@ -1447,7 +1447,7 @@
       "name": "asset.list",
       "owner": "asset",
       "kind": "query",
-      "description": "List stored assets and visible saved plans. Each verification_refs pair identifies one saved plan and its current contents for analysis.verify-assets. Listing alone does not check installed bytes. If plans_incomplete is true, some records could not be read or distinguished. Never infer a unique match from a partial list or several candidates. Ask for an explicit plan ID first.",
+      "description": "List stored assets and visible saved plans. For analysis.verify-assets, copy the selected verification_refs object unchanged, including both plan_id and content_sha256. The saved ID stays fixed across edits. The current content digest can change. Listing alone does not check installed bytes. If plans_incomplete is true, some records could not be read or distinguished. Never infer a unique match from a partial list or several candidates. Ask for an explicit plan ID first.",
       "args": [
         {
           "name": "plans",

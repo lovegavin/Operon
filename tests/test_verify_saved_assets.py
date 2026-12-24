@@ -114,6 +114,37 @@ def test_verification_needs_explicit_scope(library, tmp_path, scope):
             assert names == {"analysis__verify_assets"}
 
 
+def test_client_gets_the_exact_current_pair_and_original_state(library, tmp_path):
+    alice, _, accounts, access, source = library
+    data = accounts.data_root
+    doc = saved.import_plan(data, source, access)
+    selected = deepcopy(doc)
+    selected["entries"][0]["sources"][0]["path"] = "业务材料/大区.csv"
+    edited = saved.save_plan(data, selected, access)
+    pair, = visible(tmp_path)
+    assert pair == ref(edited) and pair["content_sha256"] != pair["plan_id"]
+    issued = accounts.issue_mcp_key("alice", scope="asset.list,analysis.verify-assets")
+    key = issued["key"]
+    tools = {t.name: t for t in mcp_server.tool_definitions(account=accounts.verify_mcp_key(key))}
+    listing = tools["asset__list"].description
+    verification = tools["analysis__verify_assets"]
+    assert "verification_refs" in listing and "content_sha256" in listing and "plan_id" in listing
+    for name in pair:
+        assert "verification_refs" in verification.input_schema["properties"][name]["description"]
+    assert "entries[].state" in verification.description
+    assert "kind" in verification.description and "version" in verification.description
+    sha = pair["content_sha256"]
+    typo = "a" if sha[26] != "a" else "b"
+    wrong = {**pair, "content_sha256": sha[:26] + typo + sha[27:]}
+    result = mcp_server.dispatch_tool(tmp_path, key, "analysis.verify-assets", wrong)
+    assert result["error"]["code"] == "asset_plan_changed" and "entries" not in result
+    correct = mcp_server.dispatch_tool(tmp_path, key, "analysis.verify-assets", pair)
+    assert correct == alice.cli(COMMAND, **pair)
+    item, = correct["entries"]
+    assert item["state"] == "missing" and item["kind"] == "resource"
+    assert "bytes" not in item and "sha256" not in item
+
+
 def test_edited_declaration_requires_current_content_and_current_owner(library, tmp_path):
     alice, _, accounts, access, source = library
     data = accounts.data_root
