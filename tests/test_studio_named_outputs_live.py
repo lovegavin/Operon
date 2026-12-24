@@ -485,3 +485,103 @@ def test_studio_reads_actual_steps_on_demand_and_discards_stale_replies(named_ru
         'result_sha256': initial['result_sha256'], 'requests': info['reads'],
         'steps': [{k: v for k, v in row.items() if k != 'outputs'} for row in info['shown']],
     }))
+
+
+NAMED_HISTORY = r"""
+  await observe({lease:'ready'});
+  await click('refresh');
+  const win = doc.defaultView, send = win.fetch, commands = [], searches = [];
+  const matches = field('matches'), link = field('download-outputs'), rows = [];
+  const change = (el, value) => {
+    el.value = value;
+    el.dispatchEvent(new win.Event('change', {bubbles:true}));
+  };
+  const identity = () => ['revision','capsule','run'].map(key => field('result-' + key).textContent);
+  const empty = () => field('result').hidden && field('named').hidden && !options('output-names').length &&
+    !field('output-value').textContent && !link.hasAttribute('href') && field('steps').hidden &&
+    !options('step').length && !field('step-value').textContent && identity().every(v => !v);
+  win.fetch = async (url, init) => {
+    if (url !== '/api/execute') return send.call(win, url, init);
+    const {command, args} = JSON.parse(init.body);
+    commands.push(command);
+    const reply = await send.call(win, url, init);
+    if (command === 'analysis.list' && args.group) {
+      const data = await reply.clone().json();
+      searches.push({group:args.group, value:args.value, matched_steps:data.result?.matches?.[0]?.matched_steps});
+    }
+    return reply;
+  };
+  for (const [group, value, step] of [['门店','支出','cost_total'], ['地区','收入','sales_total']]) {
+    const start = commands.length;
+    input('group', group);
+    input('value', value);
+    await click('find');
+    const [run] = options('matches');
+    check(matches.getClientRects().length && options('matches').length === 1 && !matches.value &&
+      !field('capsule').value && !field('run-id').value && empty(), 'one unselected match for ' + step);
+    change(matches, run);
+    const capsule = field('capsule').value, languages = [];
+    for (const [locale, hint] of [['en','canvas'],['zh','画布']]) {
+      change(doc.querySelector('#lang'), locale);
+      const label = matches.selectedOptions[0].text;
+      const notice = field('status').innerText;
+      check(matches.value === run && capsule && field('capsule').value === capsule && field('run-id').value === run &&
+        field('open-match').disabled &&
+        field('status').getClientRects().length && notice.toLowerCase().includes(hint) &&
+        (label.includes(step) || notice.includes(step)), 'matched step and canvas guidance ' + locale);
+      languages.push(locale);
+    }
+    check(empty() && !commands.slice(start).some(cmd => ['analysis.result','analysis.export'].includes(cmd)),
+      'wait for explicit lookup');
+    await click('lookup');
+    check(field('named').getClientRects().length && field('result').hidden && link.href.startsWith('blob:') &&
+      field('open-match').disabled &&
+      field('result-identity').getClientRects().length, 'named result and identity');
+    const bytes = await (await win.fetch(link.href)).arrayBuffer();
+    const hash = await win.crypto.subtle.digest('SHA-256', bytes);
+    const sha256 = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,'0')).join('');
+    await click('load-steps');
+    await wait('run steps', () => !field('load-steps').disabled);
+    change(field('step'), step);
+    check(field('step').value === step && field('step-value').getClientRects().length &&
+      field('step-output').value === 'groups', 'matched groups');
+    rows.push({capsule, run, identity:identity(), languages, names:options('output-names'), sha256,
+      steps:options('step'), groups:JSON.parse(field('step-value').textContent)});
+    input(step === 'cost_total' ? 'group' : 'value', '');
+    check(field('history').hidden && !options('matches').length && field('open-match').disabled &&
+      !field('capsule').value && !field('run-id').value && empty(), 'column edit clears ' + step);
+  }
+  const submissions = commands.filter(cmd =>
+    ['analysis.run','analysis.group','analysis.submit','analysis.delegate'].includes(cmd));
+  await observe({searches, rows, submissions});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [NAMED_HISTORY], indirect=True, ids=['named-history'])
+def test_studio_matches_named_run_by_both_column_pairs(named_run, record_property):
+    observations, _, api, initial, _ = named_run
+    seen = observations.get(timeout=40)
+    assert 'rows' in seen, seen
+    assert seen['submissions'] == []
+    assert seen['searches'] == [
+        {'group': '门店', 'value': '支出', 'matched_steps': ['cost_total']},
+        {'group': '地区', 'value': '收入', 'matched_steps': ['sales_total']},
+    ]
+    capsule, run, revision = initial['capsule_id'], initial['run_id'], initial['revision']
+    steps = {item['id']: item['outputs'] for item in initial['steps']}
+    assert len(seen['rows']) == 2
+    for row, match in zip(seen['rows'], seen['searches']):
+        step, = match['matched_steps']
+        assert row['capsule'] == capsule and row['run'] == run
+        assert row['identity'] == [revision, capsule, run]
+        assert row['languages'] == ['en', 'zh']
+        assert sorted(row['names']) == sorted(initial['result'])
+        assert row['sha256'] == initial['result_sha256']
+        assert row['steps'] == list(steps) and row['groups'] == steps[step]['groups']
+    plan, = api('list')['capsules']
+    assert plan['capsule_id'] == capsule and plan['revision'] == revision and plan['runs'] == [run]
+    record_property('studio_named_history', json.dumps({
+        'capsule': capsule, 'run': run, 'revision': revision, 'result_sha256': initial['result_sha256'],
+        'searches': seen['searches'], 'steps': list(steps), 'canvas_languages': seen['rows'][0]['languages'],
+        'explicit_lookup': True, 'cleared_on_column_edit': True, 'submissions': seen['submissions'],
+    }, ensure_ascii=False))

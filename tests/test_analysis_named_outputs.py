@@ -196,7 +196,7 @@ def test_multiple_inputs_cross_client_failure_and_scoped_export(analysts, tmp_pa
 
 @native_client
 @pytest.mark.parametrize('gateway', [('analysis.*,analysis.submit,analysis.status', False)], indirect=True)
-def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tmp_path):
+def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tmp_path, record_property):
     config, owner, cli, initial = gateway
     with _codex(config, tmp_path / '编图') as (tools, call):
         schema = tools['analysis__export']['inputSchema']
@@ -258,6 +258,17 @@ def test_codex_named_outputs_from_two_inputs_and_read_only_reconnect(gateway, tm
     with _codex(readonly, tmp_path / '只读接续') as (tools, call):
         assert set(tools) == {'analysis__list', 'analysis__result', 'analysis__export'}
         assert _payload(call('list')) == history
+        branch_matches = {}
+        for group, value, node in [('门店', '支出', 'cost_total'), ('地区', '收入', 'sales_total')]:
+            found = _payload(call('list', group=group, value=value))
+            branch_matches[node] = found
+            assert found == dict(group=group, value=value, matches=[
+                dict(capsule_id=capsule, run_id=rid, revision=rev, status=status, matched_steps=[node])
+                for rid, status in sorted([(record['run_id'], 'succeeded'), (queued['run_id'], 'succeeded'),
+                                           (failed.stem, 'failed')])])
+        assert _payload(call('list', group='门店', value='收入'))['matches'] == []
+        assert _payload(call('list', group='地区', value='支出'))['matches'] == []
+        record_property('native_column_history', _json(branch_matches))
         assert _payload(call('result', **ids)) == record
         assert _payload(call('export', **ids, format='json')) == bundle
     cli('mcp-token', 'revoke', issued['key_id'])
@@ -298,3 +309,26 @@ def test_codex_large_named_outputs_are_complete_json_and_not_individual_paths(ga
             rows = record['result'][label]
             assert len(rows) == 3000 and next(row for row in rows if row['group'] == target)['sum'] == total
     cli('mcp-token', 'revoke', key)
+
+
+def test_column_history_counts_each_run_once_and_only_follows_final_outputs(tmp_path):
+    ws = analysis.Workspace(tmp_path, {'username': 'alice', 'created_at': 'test'})
+    graph = {
+        'graph_id': 'two_metrics',
+        'inputs': {'csv': {'type': 'text', 'file': 'input.csv'}},
+        'nodes': [
+            _node('draw', 'chart.bar', {'groups': 'first.groups'}),
+            _node('second', 'table.group', {'csv': 'input.csv'}, group='部门', value='实收'),
+            _node('unused', 'table.group', {'csv': 'input.csv'}, group='部门', value='预算'),
+            _node('first', 'table.group', {'csv': 'input.csv'}, group=' 部门 ', value=' 实收 '),
+        ],
+        'outputs': {'figure': 'draw.svg', 'alias': 'draw.svg', 'rows': 'second.groups'},
+    }
+    rev = ws.save(_json(graph))['revision']
+    cap = ws.build(rev, _json({'csv': '部门,实收,预算\nA,5,8\n'}))['capsule_id']
+    run = ws.run(cap)
+    assert any(step['id'] == 'unused' for step in run['steps'])
+    assert ws.list(group='部门', value='预算')['matches'] == []
+    hit, = ws.list(group='部门', value='实收')['matches']
+    assert hit == dict(capsule_id=cap, run_id=run['run_id'], revision=rev, status='succeeded',
+                       matched_steps=['first', 'second'])

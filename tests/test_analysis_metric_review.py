@@ -103,3 +103,47 @@ def test_archived_steps_distinguish_metrics_with_identical_final_charts(analysts
         synthetic=True, csv=CSV, intent=INTENT, expected_column="实收", runs=evidence,
         budget_minus_actual=delta, final_files_equal=True, history_unchanged=True,
         review="in-process MCP result, show and export", model_judgement=False, acceptance=False)))
+
+
+def test_column_history_finds_the_frozen_metric_even_when_only_the_figure_is_final(analysts, record_property):
+    alice, bob = analysts
+    named = {}
+    base = {}
+    for column in ("实收", "预算"):
+        saved = alice.http("save", graph=_json(_graph(column)), **base)
+        base = {"base_revision": saved["revision"]}
+        plan = alice.cli("build", revision=saved["revision"], inputs=_json({"csv": CSV}))
+        named[column] = alice.http("run", capsule=plan["capsule_id"])
+    standard = alice.cli("group", csv=CSV, group="部门", value="实收")
+    before = alice.cli("list")
+
+    def row(record):
+        return {key: record[key] for key in ("capsule_id", "revision", "run_id", "status")}
+
+    searches = {}
+    for column, record in named.items():
+        query = dict(group="部门", value=column)
+        matches = [dict(row(record), matched_steps=["grouped"])]
+        if column == "实收":
+            matches.append(row(standard))
+        expected = {**query, "matches": sorted(matches, key=lambda r: r["capsule_id"])}
+        for read in (alice.cli, alice.http, alice.mcp):
+            searches[column] = read("list", **query)
+            assert searches[column] == expected
+        assert bob.mcp("list", **query) == {**query, "matches": []}
+        ids = dict(capsule=record["capsule_id"], run=record["run_id"])
+        assert alice.mcp("result", **ids)["steps"][0]["outputs"]["groups"] == _expected(column)
+        alice.mcp("export", **ids, error="unsupported_export")
+        assert alice.mcp("export", **ids, format="json")["files"].keys() == {"outputs.json"}
+    assert alice.cli("list") == before
+    record_property("column_history", _json(dict(searches=searches, history=before, history_unchanged=True)))
+
+    def damage(run):
+        path, = (alice.root / "data/analysis").glob(f"*/capsules/*/runs/{run['run_id']}.json")
+        path.write_bytes(b"{}")
+
+    damage(named["预算"])
+    assert alice.mcp("list", group="部门", value="实收") == searches["实收"]
+    damage(named["实收"])
+    assert alice.mcp("list", group="部门", value="实收") == {
+        "group": "部门", "value": "实收", "matches": [row(standard)], "unavailable_count": 1}

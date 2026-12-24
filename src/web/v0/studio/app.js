@@ -6082,7 +6082,7 @@ const analysisPage = (() => {
     const missingRevision = selected && !graphNames.has(selected);
     field("open").disabled = !selected || missingRevision;
     field("open-hint").hidden = !needsOpen || missingRevision;
-    field("open-match").disabled = !value("matches");
+    field("open-match").disabled = !value("matches") || Boolean(field("matches").selectedOptions[0]?.dataset.steps);
     field("find").disabled = !group || !measure || group === measure;
     const canBuild = Boolean(example && (!regional || regionVersion));
     field("save").disabled = !canBuild || !graph || field("find").disabled || Boolean(conflict);
@@ -6691,8 +6691,12 @@ const analysisPage = (() => {
         const data = await request("list", {group, value: measure});
         if (epoch !== state.sessionEpoch) return;
         if (group !== value("group") || measure !== value("value")) return;
+        const validSteps = ids => Array.isArray(ids) && ids.length > 0 && ids.length <= 16 &&
+          new Set(ids).size === ids.length && ids.every(id => typeof id === "string" && id !== "input" &&
+            /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(id));
         if (data.group !== group || data.value !== measure || !Array.isArray(data.matches) ||
             data.matches.some(row => !/^cap_[a-f0-9]{64}$/.test(row?.capsule_id) || !/^run_[a-f0-9]{32}$/.test(row?.run_id) ||
+              (row.matched_steps !== undefined && !validSteps(row.matched_steps)) ||
               !/^[a-f0-9]{64}$/.test(row?.revision) || !["succeeded", "failed"].includes(row.status))) {
           throw new Error(L("历史记录不匹配。", "Unexpected history response."));
         }
@@ -6704,6 +6708,7 @@ const analysisPage = (() => {
             option.dataset.capsule = row.capsule_id;
             option.dataset.status = row.status;
             option.dataset.revision = row.revision;
+            if (row.matched_steps) option.dataset.steps = row.matched_steps.join(", ");
             return option;
           }));
           field("history").hidden = false;
@@ -7088,7 +7093,11 @@ const analysisPage = (() => {
       const option = field("matches").selectedOptions[0];
       selectCapsule(option.dataset.capsule || "");
       field("run-id").value = option.value;
-      notice = null;
+      const steps = option.dataset.steps;
+      notice = steps ? [
+        `图中匹配的分组节点为 ${steps}。点“查询结果”查看记录，在画布中核对原修订。`,
+        `The graph matches at ${steps}. Select Look up result to view the record or check the original revision on the canvas.`
+      ] : null;
       update();
     };
     field("saved").onchange = update;

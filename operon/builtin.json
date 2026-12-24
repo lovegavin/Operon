@@ -839,7 +839,7 @@
     {
       "name": "analysis.result",
       "kind": "query",
-      "description": "Read the exact recorded analysis outputs and provenance without rerunning.",
+      "description": "Read recorded steps, actual outputs and provenance without rerunning. When authorized, use analysis.show with this record's revision to check parameters and connections.",
       "args": [
         {
           "name": "capsule",
@@ -904,7 +904,7 @@
     {
       "name": "analysis.list",
       "kind": "query",
-      "description": "Find previous grouped results by both columns. “按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。若有 unavailable_count，请回答“有 N 项无法核验”，并逐个贴出成功候选的完整运行号 run_id，哪怕只剩一个也要写全。检索不完整或有多个成功候选时，等用户选择再打开，不猜先后。 For an incomplete search or multiple successes, include every successful candidate’s full run_id in your answer, even a sole candidate. Report unavailable_count and wait for a choice. A single successful match in a complete search gives capsule_id and run_id for analysis.result and analysis.export. Omit both filters only for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. run_supported=false marks a capsule unavailable for execution on this root. Never reruns.",
+      "description": "Find runs whose final outputs depend on a grouping with both columns. For named outputs, matched_steps identifies matching graph nodes, even in failed runs. Check status before reading steps. 命名输出按 matched_steps 核对分组节点，导出用 format=json。“按 X 分析 Y”已经给出了检索词，首次调用就传 group=X、value=Y，无需确认列名或先列出全部记录。若有 unavailable_count，请回答“有 N 项无法核验”，并逐个贴出成功候选的完整运行号 run_id，哪怕只剩一个也要写全。检索不完整或有多个成功候选时，等用户选择再打开，不猜先后。 For an incomplete search or multiple successes, include every successful candidate’s full run_id in your answer, even a sole candidate. Report unavailable_count and wait for a choice. A single successful match in a complete search gives capsule_id and run_id for analysis.result and analysis.export. Omit both filters only for a general inventory of graph revisions, capsules and run IDs. current=true marks the current graph revision. run_supported=false marks a capsule unavailable for execution on this root. Never reruns.",
       "args": [
         {
           "name": "group",

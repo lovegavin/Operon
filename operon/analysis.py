@@ -583,12 +583,19 @@ def _graph_marker(path):
     return graph_id, revision
 
 
-def _matches_columns(graph, group, value):
-    if not _group_outputs(graph):
-        return False
-    owner, _ = graph['outputs']['groups'].split('.')
-    params = next(node['params'] for node in graph['nodes'] if node['id'] == owner)
-    return params['group'].strip() == group and params['value'].strip() == value
+def _matching_groups(graph, group, value):
+    # The verified frozen graph is in dependency order (docs/protocol/graph.md).
+    needed = {ref.split('.')[0] for ref in graph['outputs'].values()}
+    matches = []
+    for node in reversed(graph['nodes']):
+        if node['id'] not in needed:
+            continue
+        needed.update(ref.split('.')[0] for ref in node['inputs'].values())
+        if node['operator']['name'] == 'table.group':
+            params = node['params']
+            if params['group'].strip() == group and params['value'].strip() == value:
+                matches.append(node['id'])
+    return matches[::-1]
 
 
 def _check_table_columns(graph, catalog):
@@ -1491,8 +1498,11 @@ class Workspace(_RunStorage):
             try:
                 plan, (graph, _, operators) = self._plan(capsule, review=include_unsupported and not filtered,
                                                          history=True)
-                if filtered and not _matches_columns(graph, group, value):
-                    continue
+                if filtered:
+                    matches = _matching_groups(graph, group, value)
+                    if not matches:
+                        continue
+                    named = not _group_outputs(graph)
             except (AnalysisError, OSError):
                 unavailable += 1
                 continue
@@ -1520,8 +1530,10 @@ class Workspace(_RunStorage):
                         continue
                     record = self._verify_record(capsule, run, graph, operators, self._published(file))
                     self._verify_reuse(record, graph, operators)
-                    result['matches'].append({key: record[key] for key in
-                                              ('revision', 'capsule_id', 'run_id', 'status')})
+                    row = {key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status')}
+                    if named:
+                        row['matched_steps'] = matches
+                    result['matches'].append(row)
                 except (AnalysisError, OSError):
                     unavailable += 1
         if unavailable:
