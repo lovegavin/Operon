@@ -4083,10 +4083,12 @@ function renderCanvasInspector() {
     const name = input.dataset.param;
     if (input.hasAttribute("data-string")) {
       const raw = canvasParam(node, name, spec.parameters[name]) ?? "";
+      const isColumn = (node.operator === "table.group" && (name === "group" || name === "value")) ||
+        (node.operator === "table.m49_region" && name === "column");
       input.value = raw;
-      showLineBreaks(input, raw);
+      showStringHint(input, raw, isColumn);
       input.oninput = () => {
-        showLineBreaks(input, input.value);
+        showStringHint(input, input.value, isColumn);
         canvasSetParam(node, name, input.value);
       };
     } else input.oninput = () => canvasSetParam(node, name, canvasReadField(input));
@@ -4114,13 +4116,15 @@ function renderCanvasInspector() {
   }
 }
 
-// Textareas display CR, LF and CRLF alike. Show the exact string alongside a multiline value.
-function showLineBreaks(input, text) {
+// Textareas display CR, LF and CRLF alike. Distinguish invisible U+FEFF from a literal escape in columns.
+function showStringHint(input, text, isColumn) {
   const multiline = /[\r\n]/.test(text);
   input.rows = multiline ? 2 : 1;
   const hint = input.nextElementSibling;
-  hint.hidden = !multiline;
-  hint.textContent = multiline ? JSON.stringify(text) : "";
+  const escaped = isColumn && /\ufeff|\\ufeff/i.test(text);
+  const json = multiline || escaped ? JSON.stringify(text) : "";
+  hint.hidden = !json;
+  hint.textContent = escaped ? json.replaceAll("\ufeff", "\\ufeff") : json;
 }
 
 function canvasParam(node, name, field) {
@@ -5159,7 +5163,15 @@ const analysisPage = (() => {
   // Keep the exact saved column until the user edits that field.
   const groupParams = () => graph?.nodes.find(node => node.operator.name === "table.group").params;
   const column = name => groupParams()?.[name] ?? field(name).value;
-  const value = name => (name === "group" || name === "value" ? column(name) : field(name).value).trim();
+  // Match the table operators' Python str.strip(). U+FEFF inside a CSV is part of the column name.
+  const columnSpace = /[\p{White_Space}\u001c-\u001f]/u;
+  function trimColumn(text) {
+    let start = 0, end = text.length;
+    while (start < end && columnSpace.test(text[start])) start++;
+    while (end > start && columnSpace.test(text[end - 1])) end--;
+    return text.slice(start, end);
+  }
+  const value = name => name === "group" || name === "value" ? trimColumn(column(name)) : field(name).value.trim();
   let baseRevision, conflict;
   let reviewed, retryRemote, receipt, pendingRun;
   let assetVisit = 0;
@@ -6090,7 +6102,7 @@ const analysisPage = (() => {
   function update() {
     const group = value("group"), measure = value("value");
     const regional = Boolean(regionNode(graph));
-    for (const name of ["group", "value"]) showLineBreaks(field(name), column(name));
+    for (const name of ["group", "value"]) showStringHint(field(name), column(name), true);
     field("conflict").hidden = !conflict;
     field("newer").textContent = conflict?.revision || "";
     field("comparison").hidden = !conflict?.graph;
@@ -7166,7 +7178,7 @@ const analysisPage = (() => {
           importedCSV = null;
           field("file").value = "";
         }
-        if ((name === "group" || name === "value") && graph) syncColumns({[name]: field(name).value.trim()});
+        if ((name === "group" || name === "value") && graph) syncColumns({[name]: trimColumn(field(name).value)});
         if (name === "run-id") {
           checkpoint = null;
           stopWatch();

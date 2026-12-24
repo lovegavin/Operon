@@ -2018,3 +2018,150 @@ def test_studio_string_parameters_and_exact_group_across_templates(live_studio, 
     assert grouped['outputs'] == {'groups': [dict(group='B', count=1, sum=8, mean=8)]}
     assert record['result'] == dict(groups=grouped['outputs']['groups'], chart=chart['outputs']['svg'],
                                     report=report['outputs']['report'])
+
+
+@pytest.mark.parametrize('live_studio', [r"""
+  const win = doc.defaultView, q = s => doc.querySelector(s);
+  const csv = '\ufeff部门,\ufeff部门,\ufeff实收,实收,\\ufeff实收\r\nA,B,8,4,2\r\n';
+  const exact = '\ufeff实收', literal = '\\ufeff实收';
+  function shown(el) {
+    const hint = el.nextElementSibling;
+    const visible = e => !!e.getClientRects().length && win.getComputedStyle(e).visibility === 'visible';
+    check(visible(el), 'column field');
+    return [el.value, visible(hint), hint.textContent];
+  }
+  const seed = await save(), current = () => q('#canvas-revision').textContent;
+  q('#nav a[href="#/canvas"]').click();
+  const load = () => q('[data-canvas-graph-load="' + seed + '"]');
+  await wait('canvas', () => load() && q('#canvas-palette [data-operator="table.group"]'));
+  load().click();
+  await wait('load', () => current() === seed && !q('#page-canvas').inert);
+  q('.workflow-node[data-node="grouped"]').click();
+  function type(name, text) {
+    const el = q('#canvas-inspector [data-param="' + name + '"]');
+    el.value = text;
+    el.dispatchEvent(new win.Event('input', {bubbles:true}));
+    return shown(el);
+  }
+  type('group','部门');
+  const hints = [type('value',literal), type('value','实收'), type('value',exact)];
+  q('#canvas-save').click();
+  await wait('save canvas', () => current() && current() !== seed && !q('#page-canvas').inert);
+  const saved = current();
+  q('#nav a[href="#/analysis"]').click();
+  await wait('saved graph', () => options('saved').includes(saved));
+  async function choose(name, value) {
+    field(name).value = value;
+    field(name).dispatchEvent(new win.Event('change', {bubbles:true}));
+    await wait(name, () => true);
+  }
+  await choose('saved',saved); await click('open');
+  const transfer = new win.DataTransfer();
+  transfer.items.add(new win.File([csv], '部门.csv', {type:'text/csv'}));
+  field('file').files = transfer.files;
+  field('file').dispatchEvent(new win.Event('change', {bubbles:true}));
+  await wait('read CSV', () => field('csv').value.includes('A,B,8,4,2'));
+  const graph = () => JSON.parse(field('graph').textContent);
+  const columns = () => [shown(field('group')), shown(field('value'))];
+  async function analyze(quick) {
+    if (quick) await click('quick');
+    else { await click('build'); await click('run'); }
+    const out = await result(), id = field('revision').textContent;
+    const receipt = ['revision','capsule','run'].map(k => field('result-' + k).textContent);
+    const groups = await (await fetch(field('download-groups').href)).json();
+    return {...out, groups, id, receipt, graph:graph(), columns:columns()};
+  }
+  async function find() {
+    await click('find');
+    return options('matches').sort();
+  }
+  const original = await analyze(false), first = await find(), fast = await analyze(true);
+  for (const name of ['groups','chart','report']) field('download-' + name).click();
+  await observe({downloading:true});
+  input('value','实收');
+  const plain = await analyze(true);
+  input('value',literal);
+  const escaped = await analyze(true);
+  input('value',exact);
+  await save();
+  const edited = await analyze(false), matches = await find();
+  input('group','\ufeff部门');
+  await choose('mode','m49');
+  const regional = graph().nodes.map(n => n.params);
+  await choose('mode','standard');
+  const reverse = await analyze(true), byGroup = await find();
+  input('group','部门'); input('value','实收');
+  const byPlain = await find();
+  input('value',literal);
+  const byLiteral = await find();
+  await observe({csv,saved,hints,original,fast,plain,escaped,edited,reverse,regional,first,matches,byGroup,byPlain,byLiteral});
+"""], indirect=True, ids=['interior-feff'])
+def test_studio_exact_column_after_csv_bom(live_studio, tmp_path, record_property):
+    observations, resume, _, _ = live_studio
+    download = observations.get(timeout=60)
+    assert download == {'downloading': True}, download
+    files = wait_for_downloads(tmp_path)
+    downloads = {name: (files / name).read_bytes() for name in ('groups.json', 'chart.svg', 'report.txt')}
+    resume.set()
+    seen = observations.get(timeout=60)
+    assert 'error' not in seen, seen
+    base = tmp_path / 'data/analysis'
+    plans = {p.parent.name: json.loads(p.read_bytes()) for p in base.glob('*/capsules/*/plan.json')}
+    records = {p.stem: json.loads(p.read_bytes()) for p in base.glob('*/capsules/*/runs/*.json')}
+    digests = {k: hashlib.sha256(v).hexdigest() for k, v in downloads.items()}
+    key = 'inputs/' + hashlib.sha256(b'csv').hexdigest() + '.txt'
+    frozen = {k: p['manifest'][key] for k, p in plans.items()}
+    record_property('interior_feff', json.dumps(dict(seen, records=records, downloads=digests, frozen=frozen,
+                                                       synthetic=True, acceptance=False)))
+    exact, literal, plain = '\ufeff实收', '\\ufeff实收', '实收'
+    group, other = '部门', '\ufeff部门'
+    cases = [('original', group, exact, 'A', 8), ('fast', group, exact, 'A', 8), ('edited', group, exact, 'A', 8),
+             ('plain', group, plain, 'A', 4), ('escaped', group, literal, 'A', 2), ('reverse', other, exact, 'B', 8)]
+    assert [seen[k]['rows'] for k, *_ in cases] == [[[label, '1', str(n), str(n)]] for _, _, _, label, n in cases]
+    expected = {plain: '', group: '', exact: r'"\ufeff实收"', literal: r'"\\ufeff实收"', other: r'"\ufeff部门"'}
+
+    def hint(text):
+        return [text, bool(expected[text]), expected[text]]
+
+    assert seen['hints'] == [hint(literal), hint(plain), hint(exact)]
+    assert seen['regional'] == [dict(column=other), dict(group=other, value=exact), {}, {}]
+    assert seen['first'] == [seen['original']['run']]
+    assert seen['matches'] == sorted(seen[k]['run'] for k in ('original', 'fast', 'edited'))
+    for lookup, case in (('byGroup', 'reverse'), ('byPlain', 'plain'), ('byLiteral', 'escaped')):
+        assert seen[lookup] == [seen[case]['run']]
+    assert len(records) == len(cases) and set(records) == {seen[k]['run'] for k, *_ in cases}
+    assert len(plans) == 4 and set(plans) == {seen[k]['capsule'] for k, *_ in cases}
+    assert {seen[k]['id'] for k in ('original', 'fast', 'edited')} == {seen['saved']}
+    assert len({seen[k]['capsule'] for k in ('original', 'fast', 'edited')}) == 1
+    assert seen['csv'] == '\ufeff部门,\ufeff部门,\ufeff实收,实收,\\ufeff实收\r\nA,B,8,4,2\r\n'
+    assert set(frozen.values()) == {hashlib.sha256(seen['csv'].encode()).hexdigest()}
+
+    def encode(item):
+        return json.dumps(item, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
+
+    for name, column, value, label, number in cases:
+        row = seen[name]
+        cap, run, revision = row['capsule'], row['run'], row['id']
+        plan, doc = plans[cap], records[run]
+        record = doc['record']
+        assert row['receipt'] == [revision, cap, run] == [record['revision'], record['capsule_id'], record['run_id']]
+        assert row['columns'] == [hint(column), hint(value)]
+        assert plan['capsule_id'] == cap == 'cap_' + hashlib.sha256(encode(plan['manifest'])).hexdigest()
+        assert plan['files'][key] == seen['csv']
+        assert plan['manifest']['graph.json'] == revision == hashlib.sha256(encode(row['graph'])).hexdigest()
+        assert json.loads(plan['files']['graph.json']) == row['graph']
+        nodes = row['graph']['nodes']
+        assert nodes[0]['params'] == dict(group=column, value=value)
+        assert record['status'] == 'succeeded' and doc['sha256'] == hashlib.sha256(encode(record)).hexdigest()
+        for step, node in zip(record['steps'], nodes, strict=True):
+            assert (step['id'], step['operator'], step['status']) == (node['id'], node['operator'], 'succeeded')
+            assert step['outputs_sha256'] == hashlib.sha256(encode(step['outputs'])).hexdigest()
+        grouped, chart, report = (s['outputs'] for s in record['steps'])
+        assert grouped['groups'] == row['groups'] == [dict(group=label, count=1, sum=number, mean=number)]
+        assert record['result'] == dict(groups=row['groups'], chart=row['chart'], report=row['report'])
+        assert record['result_sha256'] == hashlib.sha256(encode(record['result'])).hexdigest()
+        assert chart['svg'] == row['chart'] and f'{label}: {number}' in ElementTree.fromstring(row['chart']).itertext()
+        assert report['report'] == row['report'] and f'"{label}"：有效值 1 个，合计 {number}，均值 {number}' in row['report']
+        if name == 'fast':
+            assert downloads == {'groups.json': encode(grouped['groups']), 'chart.svg': row['chart'].encode(),
+                                 'report.txt': row['report'].encode()}
