@@ -33,12 +33,12 @@ function send(method, params = {}) {
 }
 
 async function exercise({phase, password, account = "alice", capsule, run, revision, portable, launcher, wheel,
-                         host, remote, remotePassword, inputHash, interrupted = []}) {
+                         host, remote, remotePassword, interrupted = []}) {
   const el = id => document.getElementById(id);
   const field = name => el("analysis-" + name);
   const check = (ok, label) => { if (!ok) throw Error(label); };
   async function wait(label, until) {
-    const end = Date.now() + (["connect", "workspace", "retrieve", "revoke"].includes(phase) ? 60000 : 20000);
+    const end = Date.now() + (["connect", "access", "recheck"].includes(phase) ? 60000 : 20000);
     while (!until() || field("controls")?.disabled) {
       if (el("fatal") && !el("fatal").hidden) throw Error(el("fatal").textContent);
       if (label === "sign in" && el("login-error").textContent) throw Error(el("login-error").textContent);
@@ -90,42 +90,47 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     el("page-overview").querySelector('a[href="#/analysis"]').click();
     await wait("initial analysis", () => !el("page-analysis").hidden && !field("file").disabled);
   }
-  if (phase === "connect" || phase === "workspace" || phase === "retrieve") {
+  if (["connect", "access", "recheck"].includes(phase)) {
     await login();
-    await wait("overview", () => !el("page-overview").hidden);
+    await wait("overview", () => !el("page-overview").hidden && el("workspace-identity").textContent.includes(account));
+    el("lang").value = "en";
+    el("lang").dispatchEvent(new Event("change", {bubbles:true}));
+    const original = el("workspace-identity").textContent;
+    if (phase !== "connect") {
+      document.querySelector('a[href="#/analysis"]').click();
+      await wait("local analysis", () => !el("page-analysis").hidden && !field("file").disabled);
+      enterDraft();
+    }
     document.querySelector('a[href="#/remotes"]').click();
     await wait("locations", () => !el("page-remotes").hidden);
     const location = () => document.querySelector('[data-remote-login="lab"]:not([data-remote-account])');
+    const probe = () => document.querySelector('[data-remote-check="lab"]');
+    const action = () => document.querySelector('[data-remote-logout="lab"][data-remote-account="worker"]');
+    const boundary = () => {
+      check(el("workspace-identity").textContent === original && el("remote-workspace").textContent === original &&
+            el("whoami").textContent === account, "local workspace changed");
+      check(!document.querySelector('[data-remote-workspace], #workspace-panel, #remote-rows a'), "workspace link");
+      const targets = Array.from(el("run-target").options, o => o.value).filter(Boolean);
+      check(targets.join() === "local" && !field("target").value && field("review").disabled, "remote run target");
+      if (phase !== "connect") checkDraft();
+    };
     if (phase === "connect") {
       await wait("manage locations", () => !el("remote-management").hidden);
       el("remote-name").value = "lab";
-      el("remote-channel").value = "ssh";
-      el("remote-channel").dispatchEvent(new Event("change", {bubbles:true}));
+      el("remote-channel").click();
+      check(!el("remote-ssh").hidden && el("remote-service").hidden, "SSH not selected");
       el("remote-ssh-host").value = host;
       el("remote-root").value = remote;
       el("remote-add").click();
       await wait("verified location", location);
+      check(!probe() && !action() && !el("credential-dialog").open, "unexpected sign-in");
+      boundary();
       return {verified:true};
     }
-    const open = () => document.querySelector('[data-remote-workspace="lab"][data-remote-account="worker"]');
-    const ws = name => el("workspace-" + name);
-    const ready = () => !ws("panel").hidden && !ws("controls").disabled;
-    const step = async name => {
-      check(!ws(name).matches(":disabled"), name + " disabled");
-      ws(name).click();
-      await wait(name, ready);
-      check(!ws("status").classList.contains("error"), name + " rejected");
-    };
-    const set = (name, value) => {
-      const control = ws(name);
-      check(!control.matches(":disabled"), name + " disabled");
-      control.value = value;
-      check(control.value === value, "missing choice " + name);
-      control.dispatchEvent(new Event(control.tagName === "SELECT" ? "change" : "input", {bubbles:true}));
-    };
-    if (phase === "workspace") {
-      await wait("remote sign in", location);
-      check(!open(), "signed in before choosing remote account");
+    await wait("shared location", location);
+    check(el("remote-management").hidden, "unexpected administrator controls");
+    if (phase === "access") {
+      check(!probe() && !action(), "unexpected saved session");
       location().click();
       for (const [kind, value] of [["text","worker"],["password",remotePassword]]) {
         await wait(kind, () => el("credential-dialog").open && el("credential-input").type === kind);
@@ -133,43 +138,35 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
         el("credential-form").requestSubmit();
       }
     }
-    await wait("workspace link", open);
-    check(!el("credential-input").value && ws("panel").hidden, "unexpected workspace state");
-    open().click();
-    await wait("workspace ready", ready);
-    check(ws("destination").textContent.includes("worker") &&
-          ws("destination").textContent.includes("lab"), "unexpected destination");
-    if (phase === "workspace") {
-      set("file", "11 月");
-      await step("inspect");
-      set("file", "11 月/明细.CSV");
-      await step("inspect");
-      check(ws("metadata").textContent.includes(inputHash), "wrong selected digest");
-      set("group", "地区");
-      set("value", "净额");
-      await step("save");
-      const saved = ws("revision").textContent;
-      await step("build");
-      const built = ws("capsule").value;
-      await step("submit");
-      const cancelled = ws("run-id").value;
-      await step("cancel");
-      check(ws("export").disabled, "cancelled export enabled");
-      await step("submit");
-      const queued = ws("run-id").value;
-      check(queued && cancelled && queued !== cancelled, "expected distinct runs");
-      return {capsule:built, revision:saved, cancelled, run:queued};
+    await wait("saved sign-in", () => probe() && action());
+    check(!el("credential-input").value && !el("credential-dialog").open, "credential dialog not cleared");
+    probe().click();
+    await wait("check sign-in", () => probe() && !probe().disabled);
+    const status = document.querySelector('[data-remote-status="lab"]').innerText;
+    check(["Signed in as worker", "Compute access granted", "No plan sent", "submission unavailable"]
+          .every(text => status.includes(text)), "unexpected access result");
+    boundary();
+    const result = {local:original, peer:action().dataset.remoteRoot, status};
+    if (phase === "access") return result;
+    const confirmations = [];
+    const previousConfirm = window.confirm;
+    try {
+      window.confirm = message => {
+        confirmations.push(message);
+        return message.includes("worker") && message.includes("lab");
+      };
+      action().click();
+    } finally {
+      window.confirm = previousConfirm;
     }
-    set("run-id", run);
-    await step("check");
-    check(ws("capsule").value === capsule && !ws("export").disabled &&
-          ws("result").hidden, "no automatic result download");
-    await step("export");
-    check(!ws("result").hidden, "output missing");
-    await ws("chart").decode();
-    const rows = Array.from(ws("rows").rows, row => Array.from(row.cells, cell => cell.textContent));
-    for (const kind of ["groups", "chart", "report"]) ws("download-" + kind).click();
-    return {rows, capsule:ws("capsule").value, run:ws("run-id").value};
+    await wait("sign out of SSH", () => !action() && !probe() && location() &&
+      el("remote-status").textContent.includes("Signed out"));
+    check(confirmations.length === 1 && !field("target").querySelector('option[value="lab"]'), "stale sign-in");
+    boundary();
+    document.querySelector('a[href="#/analysis"]').click();
+    await wait("return to local analysis", () => !el("page-analysis").hidden);
+    checkDraft();
+    return {...result, remoteSignedOut:true};
   }
   if (phase === "pickup" || phase === "history") {
     await wait("saved analyses", historyReady);
@@ -205,29 +202,6 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
     const rows = Array.from(field("rows").rows, row => Array.from(row.cells, cell => cell.textContent));
     for (const kind of ["groups", "chart", "report"]) field("download-" + kind).click();
     return {rows, capsule:field("capsule").value, run:field("run-id").value};
-  }
-  if (phase === "revoke") {
-    const action = () => document.querySelector('[data-remote-logout="lab"][data-remote-account="worker"]');
-    check(!!action() && !el("workspace-result").hidden, "missing active SSH result");
-    const confirmations = [];
-    const original = window.confirm;
-    try {
-      window.confirm = message => {
-        confirmations.push(message);
-        return message.includes("worker") && message.includes("lab");
-      };
-      action().click();
-    } finally {
-      window.confirm = original;
-    }
-    await wait("sign out of SSH", () => !action() &&
-      document.querySelector('[data-remote-login="lab"]:not([data-remote-account])') &&
-      /已退出|Signed out/.test(el("remote-status").textContent));
-    check(confirmations.length === 1 && el("whoami").textContent === account &&
-      !document.querySelector('[data-remote-workspace="lab"]') && el("workspace-panel").hidden &&
-      el("workspace-result").hidden && !el("workspace-rows").rows.length && !el("workspace-report").textContent &&
-      !el("workspace-download-groups").hasAttribute("href"), "remote sign-out did not clear workspace");
-    return {remoteSignedOut:true};
   }
   if (phase === "signout") {
     el("profile-menu-toggle").click();
@@ -338,7 +312,7 @@ async function exercise({phase, password, account = "alice", capsule, run, revis
 }
 
 try {
-  if (["create", "empty", "pickup", "history", "connect", "workspace", "retrieve"].includes(inputs.phase)) {
+  if (["create", "empty", "pickup", "history", "connect", "access", "recheck"].includes(inputs.phase)) {
     while (true) {
       const ready = await send("Runtime.evaluate", {
         expression: 'document.readyState === "complete" && !!document.getElementById("login-form")'

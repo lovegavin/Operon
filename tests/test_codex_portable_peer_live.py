@@ -79,23 +79,32 @@ class Peer:
         return json.loads(result.stdout)
 
     @contextmanager
-    def gateway(self):
+    def gateway(self, *, ca=None):
+        import ssl
+
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         forward = f"127.0.0.1:{port}:127.0.0.1:{port}"
-        command = (self.prefix + f"Operon/operon host serve --host 127.0.0.1 --port {port} </dev/null & "
+        url = f"{'https' if ca else 'http'}://127.0.0.1:{port}"
+        tls = (" --tls-cert Operon/workspace/data/tls/server.pem --tls-key Operon/workspace/data/tls/server.key"
+               f" --public-url {url}") if ca else ""
+        command = (self.prefix + f"Operon/operon host serve --host 127.0.0.1 --port {port}{tls} </dev/null & "
                    "pid=$!; trap 'kill $pid 2>/dev/null || true; wait $pid || true' EXIT; "
                    "read -r -t 420 stop || true")
         with subprocess.Popen([*SSH, "-L", forward, HOST, command], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8") as proc:
             try:
-                url = f"http://127.0.0.1:{port}"
-                with httpx.Client(base_url=url, timeout=25, trust_env=False) as web:
+                verify = ssl.create_default_context(cafile=str(ca)) if ca else True
+                with httpx.Client(base_url=url, timeout=25, trust_env=False, verify=verify) as web:
                     deadline = time.monotonic() + 45
                     while time.monotonic() < deadline and proc.poll() is None:
                         try:
                             ready = web.get("/ready").raise_for_status().json()
+                            if ca and ready["ok"]:
+                                assert "root" not in ready
+                                root = None
+                                break
                             if ready["ok"] and ready["root"].endswith("/" + self.folder + "/Operon/workspace"):
                                 root = ready["root"]
                                 break
@@ -727,7 +736,7 @@ print(json.dumps({"issued":len(records), "revoked":sum(bool(s["revoked_at"]) for
     record_property("peer_signout", json.dumps(proof))
 
 
-def _verify_downloads(studio, tmp_path, selected, capsule, run, bundle, *, revoke=False):
+def _verify_downloads(studio, tmp_path, selected, capsule, run, bundle):
     from test_studio_analysis_live import wait_for_downloads
 
     assert set(bundle["files"]) == {"groups.json", "chart.svg", "report.txt"}
@@ -740,8 +749,6 @@ def _verify_downloads(studio, tmp_path, selected, capsule, run, bundle, *, revok
         assert raw == item["content"].encode("utf-8")
         hashes[name] = hashlib.sha256(raw).hexdigest()
         assert hashes[name] == item["sha256"]
-    if revoke:
-        assert studio("revoke") == {"remoteSignedOut": True}
     assert studio("signout") == {"signedOut": True}
     return {**selected, "files": hashes, "signed_out": True}
 
@@ -892,10 +899,7 @@ def test_initiator_accounts_and_reopened_gateway(tmp_path, record_property):
     assert not (initiator.root / "data/root/session.json").exists()
 
 
-def _workspace_pair(tmp_path, request, record_property):
-    from test_workspace_ssh_live import CSV, PATH, _meta
-
-    initiator = Initiator(tmp_path, record_property)
+def _installed_peer(request, record_property):
     peer = Peer()
     record_property("trial", peer.folder)
     record_property("bundle_sha256", SHA)
@@ -907,8 +911,22 @@ def _workspace_pair(tmp_path, request, record_property):
         "if test -f Operon/workspace/data/root/session.json; then Operon/operon --json logout; fi",
         label="logout",
     ))
-    ticket = peer.cli("elevated", "issue", "--purpose", "account.create", "--password-stdin", stdin=owner + "\n")
-    password = peer.cli("account", "create", "worker", "--role", "agent", ticket=ticket["token"])
+
+    def ticket(purpose):
+        return peer.cli("elevated", "issue", "--purpose", purpose, "--password-stdin", stdin=owner + "\n")["token"]
+
+    password = peer.cli("account", "create", "worker", "--role", "agent", ticket=ticket("account.create"))
+    return peer, password, ticket
+
+
+def _workspace_pair(tmp_path, request, record_property, *, grant_worker=False):
+    from test_workspace_ssh_live import CSV, PATH, _meta
+
+    initiator = Initiator(tmp_path, record_property)
+    peer, password, ticket = _installed_peer(request, record_property)
+    if grant_worker:
+        result = peer.cli("account", "grant-compute", "worker", ticket=ticket("account.grant-compute:worker"))
+        assert result["compute_granted"] is True
     peer.cli("logout")
     peer.shell("Operon/tables install ../operon_table_library-1.0.0-py3-none-any.whl", label="install tables")
     remote = peer.shell("cd Operon/workspace && pwd -P").stdout.strip()
@@ -1171,10 +1189,11 @@ def test_codex_ssh_installed_workspace(tmp_path, record_property, request):
 @pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_SSH_BROWSER")),
                     reason="Explicit peer, portable build and desktop browser required")
 def test_studio_ssh_installed_workspace(tmp_path, record_property, request):
-    from test_workspace_ssh_live import CSV, PRIVATE
+    from operon.root_state import root_fingerprint
+    from test_workspace_ssh_live import CSV, PATH, PRIVATE, _meta
 
     started = time.monotonic()
-    peer, password, remote, initiator = _workspace_pair(tmp_path, request, record_property)
+    peer, password, remote, initiator = _workspace_pair(tmp_path, request, record_property, grant_worker=True)
     root = initiator.root
     browser = os.environ["OPERON_TEST_SSH_BROWSER"]
     with initiator.serve() as web:
@@ -1183,38 +1202,100 @@ def test_studio_ssh_installed_workspace(tmp_path, record_property, request):
                           host=HOST, remote=remote) == {"verified": True}
             assert studio("signout") == {"signedOut": True}
         with _browser(web, tmp_path / "analyst", browser) as studio:
-            saved = studio("workspace", password=initiator.analyst, remotePassword=password,
-                           inputHash=hashlib.sha256(CSV).hexdigest())
-            assert saved["run"] != saved["cancelled"]
+            saved = studio("access", password=initiator.analyst, remotePassword=password)
+            assert saved["local"] == f"Current workspace · {root_fingerprint(root)} · alice"
+            assert saved["peer"] and saved["peer"] != root_fingerprint(root)
             assert studio("signout") == {"signedOut": True}
-    # Shut down the initiating root completely while the SSH job is waiting.
-    peer.shell("Operon/tables remove", label="uninstall before worker restart")
-    with peer.gateway() as (web, _):
-        _login(web, "worker", password)
-        try:
-            deadline = time.monotonic() + 45
-            while True:
-                query = {"command": "analysis.result", "args": {"capsule": saved["capsule"], "run": saved["run"]}}
-                reply = web.post("/api/execute", json=query).json()
-                if reply.get("ok"):
-                    break
-                assert time.monotonic() < deadline
-                time.sleep(.3)
-            result = reply["result"]
-            assert result["status"] == "succeeded" and result["revision"] == saved["revision"]
-            query["command"] = "analysis.export"
-            bundle = web.post("/api/execute", json=query).raise_for_status().json()["result"]
-        finally:
-            web.post("/api/auth/logout", json={}).raise_for_status()
-    with initiator.serve() as web:
-        fresh = tmp_path / "reconnected"
-        with _browser(web, fresh, browser) as studio:
-            selected = studio("retrieve", password=initiator.analyst, capsule=saved["capsule"], run=saved["run"])
-            checked = _verify_downloads(studio, fresh, selected, saved["capsule"], saved["run"], bundle, revoke=True)
+
+    # A fresh browser and initiating service must find the same actor's sign-in.
+    with initiator.serve() as web, _browser(web, tmp_path / "reconnected", browser) as studio:
+        assert studio("recheck", password=initiator.analyst) == {**saved, "remoteSignedOut": True}
+        assert studio("signout") == {"signedOut": True}
+
+    peer.cli("login", "--user", "worker", "--password-stdin", stdin=password + "\n")
+    try:
+        listing = peer.cli("analysis", "list")
+        assert listing == {"graphs": [], "capsules": []}
+        assert peer.cli("analysis", "jobs") == {"jobs": []}
+        assert peer.cli("analysis", "inspect", "--path", PATH) == _meta(PATH, CSV)
+    finally:
+        peer.cli("logout")
     _check_peer_signouts(peer, root, 1, record_property)
-    assert not list((root / "data").rglob("plan.json"))
+    assert not list((root / "data").rglob("plan.json")) and not (root / "data/incoming").exists()
     for path in (root / "data").rglob("*"):
         if path.is_file() and PRIVATE.encode() in path.read_bytes():
             pytest.fail("Remote CSV marker found in initiating data", pytrace=False)
     record_property("initiating_studio", json.dumps({
-        "seconds": round(time.monotonic() - started, 2), **saved, **checked}))
+        "seconds": round(time.monotonic() - started, 2), **saved, "peer_history": listing,
+        "remote_signed_out": True, "local_draft_unchanged": True}))
+
+
+@pytest.mark.skipif(not (HOST and BUNDLE and SHA and os.getenv("OPERON_TEST_INITIATOR_ARCHIVE")),
+                    reason="Dedicated peer and portable archives required")
+def test_https_compute_access_from_installed_root(tmp_path, record_property, request):
+    from test_codex_sync_recovery_live import _tables
+
+    source = Initiator(tmp_path, record_property)
+    assert source.proof["mode"] == "portable"
+    _tables(source, "install")
+    peer, password, ticket = _installed_peer(request, record_property)
+    peer.cli("root", "tls", "rotate", ticket=ticket("root.tls"))
+    ca = tmp_path / "peer-ca.pem"
+    ca.write_text(peer.shell("cat Operon/workspace/data/tls/ca.pem").stdout, encoding="ascii")
+    expected, = [row for row in peer.cli("root", "targets")["targets"] if row["local"]]
+    local = source.call
+    with peer.gateway(ca=ca) as (web, _):
+        source.login("owner", source.owner)
+        origin = str(web.base_url).rstrip("/")
+        profile = local("remote", "add", "--name", "lab", "--channel", "https", "--target", origin)
+        assert not profile["identity_verified"] and profile["service_address"] == origin + "/"
+        source.env["SSL_CERT_FILE"] = str(ca)
+        verified = local("remote", "connect", "lab")
+        pin = verified["root_id"]
+        assert pin == expected["root_id"] and pin
+        assert verified["identity_verified"] and not verified["logged_in"] and not verified["selectable"]
+        local("logout")
+        source.login("alice", source.analyst)
+        profile = local("remote", "show", "lab")
+        assert profile["state"] == "sign_in_required" and not profile["accounts"]
+        signed = local("remote", "login", "lab", "--username", "worker", "--expected-root-id", pin,
+                       "--expected-service-address", profile["service_address"], "--password-stdin",
+                       stdin=password + "\n")
+        assert signed["account"] == "worker" and signed["compute_granted"] is signed["analysis_submission"] is False
+        example = local("analysis", "discover")["example"]["graph"]
+        rev = local("analysis", "save", "--graph-stdin", stdin=json.dumps(example))["revision"]
+        cap = local("analysis", "build", "--revision", rev, "--csv-stdin",
+                    stdin="group,value\nlocal-only,5\n")["capsule_id"]
+        plan, = (source.root / "data/analysis").glob(f"*/capsules/{cap}/plan.json")
+        digest = hashlib.sha256(plan.read_bytes()).hexdigest()
+        grants = []
+        identity = ("--expected-root-id", pin, "--expected-account", "worker")
+        for granted in (False, True, False):
+            if grants:
+                command = "grant-compute" if granted else "revoke-compute"
+                change = peer.cli("account", command, "worker", ticket=ticket(f"account.{command}:worker"))
+                assert change["compute_granted"] is granted
+            check = local("remote", "check", "lab")
+            review = local("analysis", "review", "--target", "lab", "--capsule", cap, *identity)
+            assert check["root_id"] == pin and check["account"] == "worker" and check["signed_in"]
+            assert check["compute_granted"] is review["compute_granted"] is granted
+            assert check["plan_sent"] is review["sent"] is review["analysis_submission"] is False
+            assert review["quota"] is review["cost"] is None
+            assert review["capsule_id"] == cap and review["revision"] == rev
+            assert not local("remote", "show", "lab")["selectable"]
+            grants.append(granted)
+        assert local("analysis", "list")["capsules"][0]["runs"] == []
+        assert hashlib.sha256(plan.read_bytes()).hexdigest() == digest
+        ended = local("remote", "logout", "lab", *identity, "--expected-expires-at", signed["expires_at"])
+        assert ended["remote_revoked"] and ended["local_removed"]
+        assert not local("remote", "show", "lab")["accounts"]
+        local("logout")
+        peer.cli("logout")
+    _check_peer_signouts(peer, source.root, 1, record_property)
+    peer.shell("test ! -e Operon/workspace/data/incoming && test ! -e Operon/workspace/data/analysis",
+               label="no remote capsule or project")
+    record_property("https_installed", json.dumps({
+        "transport": "HTTPS through dedicated loopback SSH port forward", "root": pin, "grants": grants,
+        "capsule": cap, "revision": rev, "plan_sha256": digest, "plan_sent": False,
+        "peer_analysis": False, "incoming": False, "local_runs": 0, "revoked": True,
+    }))
