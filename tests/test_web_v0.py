@@ -397,32 +397,10 @@ def test_user_role_cannot_execute_mutation(env):
 
 def _install_valid_library(root, tmp_path):
     from operon.libraries.installer import install_library
-    from operon.libraries.manifest import SCHEMA_ID
     from operon.libraries.package import build_library_wheel
+    from test_libraries_v0 import _make_source
 
-    source = tmp_path / "valid-library-source"
-    operators = source / "operators"
-    operators.mkdir(parents=True)
-    (operators / "__init__.py").write_text("", encoding="utf-8")
-    (operators / "count.py").write_text(
-        "def run(context, params):\n    return []\n", encoding="utf-8"
-    )
-    manifest = {
-        "schema": SCHEMA_ID,
-        "library": {"name": "counts-fixture", "version": "1.0.0"},
-        "operators": [{
-            "id": "counts-fixture.count",
-            "title": "Count rows",
-            "entry": "operators.count:run",
-            "params_schema": {"type": "object", "properties": {}},
-            "outputs": [{"name": "rows", "type": "table"}],
-            "artifacts": [],
-            "runtime": {"slot": {"name": "python", "protocol": 1}},
-        }],
-        "vendor": [],
-        "requires": {"python": ">=3.10", "sdk": SCHEMA_ID},
-    }
-    (source / "library.json").write_text(json.dumps(manifest), encoding="utf-8")
+    source = _make_source(tmp_path / "valid-library-source", name="counts-fixture")
     install_library(root / "data", build_library_wheel(source))
 
 

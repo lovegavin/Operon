@@ -566,7 +566,9 @@ def _build_arguments(command: CommandSpec, arguments: Mapping[str, Any]) -> list
                 "%r must be one of %s" % (arg.name, ", ".join(arg.enum)),
             )
         token = str(value)
-        if arg.flag and command.id.startswith(("analysis.", "workspace.")):
+        if arg.flag and (
+            command.id.startswith(("analysis.", "workspace.")) or command.id in ("operator.list", "operator.show")
+        ):
             tail.append(f"{arg.flag}={token}")
         elif arg.flag:
             tail.extend([arg.flag, token])

@@ -2333,14 +2333,28 @@
     {
       "name": "operator.list",
       "kind": "query",
-      "description": "List operators from an installed library.",
+      "description": "List installed operator declarations with their library and implementation versions.",
       "args": [
         {
           "name": "library",
           "flag": "--library",
           "type": "string",
-          "required": true,
+          "required": false,
           "description": "Installed library name."
+        },
+        {
+          "name": "library_version",
+          "flag": "--library-version",
+          "type": "string",
+          "required": false,
+          "description": "Exact installed library version. Requires library."
+        },
+        {
+          "name": "implementation_version",
+          "flag": "--implementation-version",
+          "type": "string",
+          "required": false,
+          "description": "Exact operator implementation version."
         }
       ],
       "roles": [
@@ -2355,7 +2369,7 @@
     {
       "name": "operator.show",
       "kind": "query",
-      "description": "Describe one operator from an installed library.",
+      "description": "Show one installed declaration. Select a library version if more than one matches.",
       "args": [
         {
           "name": "library",
@@ -2368,8 +2382,22 @@
           "name": "operator",
           "type": "string",
           "required": true,
-          "description": "Operator name.",
+          "description": "Full operator name from operator.list or short name within the library.",
           "flag": "--operator"
+        },
+        {
+          "name": "library_version",
+          "flag": "--library-version",
+          "type": "string",
+          "required": false,
+          "description": "Exact installed library version. Requires library."
+        },
+        {
+          "name": "implementation_version",
+          "flag": "--implementation-version",
+          "type": "string",
+          "required": false,
+          "description": "Exact operator implementation version."
         }
       ],
       "roles": [

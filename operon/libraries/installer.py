@@ -21,7 +21,10 @@ import re
 import statistics
 import os
 import shutil
+import stat
+import tempfile
 import uuid
+from contextlib import contextmanager
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +35,7 @@ from .manifest import (
     SEMVER_RE,
     LibraryError,
     canonical_library,
+    operator_declaration,
     read_manifest_document,
     validate_library_name,
     validate_library_version,
@@ -173,15 +177,17 @@ def _write_index(
                 "installed_at": fresh.get(key) or previous.get(key) or _now(),
             }
         )
+    if fresh.keys() - {(item["name"], item["version"]) for item in libraries}:
+        raise LibraryError("library_not_installed", "Cannot index the published library", "path")
     document = {"schema": INDEX_SCHEMA, "libraries": libraries}
-    path = base / INDEX_FILE
-    staged = base / f".{INDEX_FILE}.{uuid.uuid4().hex}.tmp"
+    temporary = tempfile.NamedTemporaryFile(dir=base, prefix=f".{INDEX_FILE}.", suffix=".tmp", delete=False)
     try:
-        staged.write_bytes(canonical_json_bytes(document))
-        os.replace(staged, path)
-    finally:
-        if staged.exists():
-            staged.unlink()
+        with temporary:
+            temporary.write(canonical_json_bytes(document))
+        os.replace(temporary.name, base / INDEX_FILE)
+    except BaseException:
+        Path(temporary.name).unlink(missing_ok=True)
+        raise
 
 
 def _installed_state(directory: Path, name: str, version: str) -> dict:
@@ -218,8 +224,7 @@ def _installed_state(directory: Path, name: str, version: str) -> dict:
         "version": version,
         "digest": digest,
         "package_sha256": computed,
-        "operators": [operator["id"] for operator in manifest["operators"]],
-        "requires": dict(manifest["requires"]),
+        "operators": [operator["name"] for operator in manifest["operators"]],
         "path": str(directory),
     }
 
@@ -273,7 +278,14 @@ def _installed_manifest(entry: Mapping[str, Any]) -> dict:
     """Re-read the manifest of an already validated install tree."""
 
     path = Path(entry["path"]) / WHEEL_DIST / entry["name"] / LIBRARY_MANIFEST_FILE
-    return validate_manifest(read_manifest_document(path), None, where=str(path))
+    document = read_manifest_document(path)
+    files = payload_files(path.parent)
+    manifest = validate_manifest(document, files, where=str(path))
+    if (manifest["library"] != {"name": entry["name"], "version": entry["version"]}
+            or document.get("package_sha256") != entry["package_sha256"]
+            or payload_digest(manifest, files) != entry["package_sha256"]):
+        raise LibraryError("library_digest_mismatch", "installed library changed", "package_sha256")
+    return manifest
 
 
 def _write_payload(directory: Path, package: Mapping[str, Any]) -> None:
@@ -290,6 +302,127 @@ def _write_payload(directory: Path, package: Mapping[str, Any]) -> None:
     )
     (payload_root / LIBRARY_MANIFEST_FILE).write_bytes(manifest_bytes)
     (directory / DIGEST_FILE).write_text(package["digest"] + "\n", encoding="utf-8")
+
+
+def _unexpected(path: Path) -> LibraryError:
+    return LibraryError("library_path_conflict", f"Unexpected library storage entry: {path}", "path")
+
+
+def _entry(path: Path, *, directory: bool = True) -> bool:
+    """Only traverse plain directories and files, including on Windows."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not (stat.S_ISDIR(info.st_mode) if directory else
+                    stat.S_ISREG(info.st_mode) and info.st_nlink == 1)):
+        raise _unexpected(path)
+    return True
+
+
+@contextmanager
+def _library_writer(base: Path):
+    """All versions share one index, so serialize the entire update across processes."""
+    _entry(base)
+    base.mkdir(parents=True, exist_ok=True)
+    lock = base / ".maintenance.lock"
+    _entry(lock, directory=False)
+    with lock.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        _entry(base / INDEX_FILE, directory=False)
+        _entry(base / TRASH_DIR)
+        yield
+
+
+def _managed_version(path: Path, name: str, version: str) -> dict:
+    """Confirm ownership of every entry before retiring an installation."""
+    dist, digest = path / WHEEL_DIST, path / DIGEST_FILE
+    if (not _entry(path) or set(path.iterdir()) != {dist, digest}
+            or not _entry(digest, directory=False) or not _entry(dist)
+            or set(dist.iterdir()) != {dist / name}):
+        raise _unexpected(path)
+    # The payload digest covers files, but not empty directories or reparse points.
+    pending = [dist / name]
+    while pending:
+        folder = pending.pop()
+        _entry(folder)
+        children = list(folder.iterdir())
+        if not children:
+            raise _unexpected(folder)
+        for child in children:
+            if child.is_dir():
+                pending.append(child)
+            else:
+                _entry(child, directory=False)
+    if not re.fullmatch(rb"[0-9a-f]{64}\r?\n", digest.read_bytes()):
+        raise _unexpected(digest)
+    return _installed_state(path, name, version)
+
+
+def _discard(path: Path, identity, previous=None) -> None:
+    """Best-effort cleanup must leave a reused path or changed backup alone."""
+    try:
+        if not os.path.samestat(identity, path.lstat()):
+            return
+        if previous is not None:
+            current = _managed_version(path, previous["name"], previous["version"])
+            if any(current[key] != previous[key] for key in ("digest", "package_sha256")):
+                return
+        shutil.rmtree(path)
+    except (OSError, LibraryError, ValueError):
+        pass
+
+
+def _commit_version(root, target: Path, *, staging: Path | None, replace: bool) -> None:
+    """Keep the old directory recoverable until the index rename succeeds."""
+    base = libraries_root(root)
+    name, version = target.parent.name, target.name
+    backup = None
+    published = False
+    if staging is not None:
+        prepared = staging.lstat()
+    if replace:
+        original = target.lstat()
+        previous = _managed_version(target, name, version)
+        backup = base / TRASH_DIR / uuid.uuid4().hex
+        backup.parent.mkdir(exist_ok=True)
+        if os.path.lexists(backup):
+            raise _unexpected(backup)
+        os.replace(target, backup)
+    try:
+        if staging is not None:
+            if os.path.lexists(target):
+                raise _unexpected(target)
+            os.replace(staging, target)
+            published = True
+        _write_index(root, fresh={(name, version): _now()} if published else None)
+    except BaseException:
+        try:
+            if published:
+                if os.path.lexists(staging) or not os.path.samestat(prepared, target.lstat()):
+                    raise _unexpected(target)
+                _managed_version(target, name, version)
+                os.replace(target, staging)
+            if backup is not None:
+                if os.path.lexists(target):
+                    raise _unexpected(target)
+                os.replace(backup, target)
+        except (OSError, LibraryError) as error:
+            detail = {"path": str(target)}
+            if backup is not None:
+                detail["backup"] = str(backup)
+            raise LibraryError("library_rollback_failed", "Could not restore the library directory",
+                               "path", detail) from error
+        raise
+    if backup is not None:
+        _discard(backup, original, previous)
 
 
 def install_library(
@@ -322,6 +455,8 @@ def install_library(
                 {"expected": expected, "computed": digest},
             )
     package = read_library_wheel(path)
+    if package["digest"] != digest or file_sha256(path) != digest:
+        raise LibraryError("library_digest_mismatch", "Wheel changed while reading it", "sha256")
     name = package["name"]
     version = package["version"]
     expected_name = wheel_filename(name, version)
@@ -334,35 +469,28 @@ def install_library(
         )
     base = libraries_root(root)
     final = library_path(root, name, version)
-    if final.exists() and not replace:
-        raise LibraryError(
-            "library_exists",
-            f"library {name} {version} is already installed",
-            "path",
-        )
-    base.mkdir(parents=True, exist_ok=True)
-    staging = base / STAGING_DIR / uuid.uuid4().hex
-    trash = base / TRASH_DIR / uuid.uuid4().hex
-    replaced = False
-    try:
-        _write_payload(staging, package)
-        _installed_state(staging, name, version)
-        final.parent.mkdir(parents=True, exist_ok=True)
-        if final.exists():
-            trash.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(final, trash)
-            replaced = True
-        os.replace(staging, final)
-    except BaseException:
-        if replaced:
-            if final.exists():
-                shutil.rmtree(final, ignore_errors=True)
-            os.replace(trash, final)
-        raise
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-        shutil.rmtree(trash, ignore_errors=True)
-    _write_index(root, fresh={(name, version): _now()})
+    with _library_writer(base):
+        _entry(final.parent)
+        replaced = _entry(final)
+        if replaced and not replace:
+            raise LibraryError(
+                "library_exists",
+                f"library {name} {version} is already installed",
+                "path",
+            )
+        _entry(base / STAGING_DIR)
+        (base / STAGING_DIR).mkdir(exist_ok=True)
+        staging = Path(tempfile.mkdtemp(dir=base / STAGING_DIR))
+        identity = staging.lstat()
+        try:
+            _write_payload(staging, package)
+            staged = _managed_version(staging, name, version)
+            if staged["digest"] != digest or staged["package_sha256"] != package["package_sha256"]:
+                raise LibraryError("library_digest_mismatch", "Staged library changed", "package_sha256")
+            final.parent.mkdir(exist_ok=True)
+            _commit_version(root, final, staging=staging, replace=replaced)
+        finally:
+            _discard(staging, identity)
     return {
         "name": name,
         "version": version,
@@ -423,25 +551,25 @@ def uninstall_library(
     name = validate_library_name(name, "name")
     version = validate_library_version(version, "version")
     target = library_path(root, name, version)
-    if not target.is_dir():
-        raise LibraryError(
-            "library_not_installed",
-            f"library {name} {version} is not installed",
-            "path",
-        )
-    if not force and _referenced(root, name, version):
-        raise LibraryError(
-            "library_in_use",
-            f"library {name} {version} is referenced by a capsule or run journal",
-            "version",
-            {"name": name, "version": version},
-        )
-    shutil.rmtree(target)
-    try:
-        target.parent.rmdir()
-    except OSError:
-        pass
-    _write_index(root)
+    with _library_writer(libraries_root(root)):
+        if not _entry(target.parent) or not _entry(target):
+            raise LibraryError(
+                "library_not_installed",
+                f"library {name} {version} is not installed",
+                "path",
+            )
+        if not force and _referenced(root, name, version):
+            raise LibraryError(
+                "library_in_use",
+                f"library {name} {version} is referenced by a capsule or run journal",
+                "version",
+                {"name": name, "version": version},
+            )
+        _commit_version(root, target, staging=None, replace=True)
+        try:
+            target.parent.rmdir()
+        except OSError:
+            pass
     return {"name": name, "version": version, "path": str(target)}
 
 
@@ -450,7 +578,7 @@ def list_libraries(root: str | Path, *, name: str | None = None) -> list[dict]:
 
     if name is not None:
         validate_library_name(name, "name")
-    fields = ("name", "version", "digest", "package_sha256", "operators", "requires")
+    fields = ("name", "version", "digest", "package_sha256", "operators")
     return [
         {field: entry[field] for field in fields}
         for entry in _scan_libraries(root, name=name)
@@ -508,67 +636,104 @@ def resolve_library(
     return dict(max(candidates, key=lambda entry: _parse_version(entry["version"])))
 
 
-def list_operators(
-    root: str | Path, *, library: str | None = None
-) -> list[dict]:
-    """Flatten operator declarations of installed libraries into rows."""
-
+def _operator_entries(root, library, library_version, implementation_version):
+    if implementation_version is not None and (
+        not isinstance(implementation_version, str) or not implementation_version.strip()
+    ):
+        raise LibraryError("invalid_argument", "expected an implementation version", "implementation_version")
     if library is not None:
         validate_library_name(library, "library")
-    rows: list[dict] = []
-    for entry in _scan_libraries(root, name=library):
-        for operator in _installed_manifest(entry)["operators"]:
-            rows.append(
-                {
-                    "library": entry["name"],
-                    "version": entry["version"],
-                    "id": operator["id"],
-                    "title": operator["title"],
-                    "entry": operator["entry"],
-                    "params_schema": operator["params_schema"],
-                }
-            )
+    if library_version is None:
+        return _scan_libraries(root, name=library)
+    if library is None:
+        raise LibraryError("library_name_invalid", "--library-version requires --library", "library")
+    return [resolve_library(root, library, version=library_version)]
+
+
+def _operator_rows(entry):
+    try:
+        operators = _installed_manifest(entry)["operators"]
+    except (LibraryError, OSError, ValueError):
+        raise LibraryError(
+            "library_digest_mismatch", "installed library changed during catalog lookup", "library"
+        ) from None
+    for operator in operators:
+        yield {
+            "library": entry["name"],
+            "version": entry["version"],
+            "id": operator["name"],
+            "title": operator["title"],
+            "entry": operator["entry"],
+            "parameters": operator["parameters"],
+            "implementation_version": operator["version"],
+        }, operator
+
+
+def list_operators(
+    root: str | Path, *, library: str | None = None, library_version: str | None = None,
+    implementation_version: str | None = None,
+) -> list[dict]:
+    """List installed declarations, keeping package and implementation versions separate."""
+
+    rows = [
+        row
+        for entry in _operator_entries(root, library, library_version, implementation_version)
+        for row, _ in _operator_rows(entry)
+        if implementation_version is None or row["implementation_version"] == implementation_version
+    ]
     rows.sort(
         key=lambda row: (row["library"], _parse_version(row["version"]), row["id"])
     )
     return rows
 
 
-def show_operator(root: str | Path, library: str, operator_id: str) -> dict:
-    """Return one operator declaration from the newest installed version."""
+def show_operator(
+    root: str | Path, library: str, operator_id: str, *, library_version: str | None = None,
+    implementation_version: str | None = None,
+) -> dict:
+    """Return the unique matching declaration per docs/protocol/operator-library.md."""
 
     name = validate_library_name(library, "library")
-    entries = _scan_libraries(root, name=name)
+    entries = _operator_entries(root, name, library_version, implementation_version)
     if not entries:
         raise LibraryError(
             "library_not_installed", f"library {name} is not installed", "library"
         )
-    available: list[str] = []
-    ordered = sorted(
-        entries, key=lambda entry: _parse_version(entry["version"]), reverse=True
-    )
-    for entry in ordered:
-        operators = _installed_manifest(entry)["operators"]
-        available.extend(operator["id"] for operator in operators)
-        for operator in operators:
-            if operator["id"] == operator_id:
-                return {
-                    "library": name,
-                    "version": entry["version"],
-                    "id": operator["id"],
-                    "title": operator["title"],
-                    "entry": operator["entry"],
-                    "params_schema": operator["params_schema"],
-                    "outputs": operator["outputs"],
-                    "artifacts": operator["artifacts"],
-                    "runtime": operator["runtime"],
-                }
-    raise LibraryError(
-        "library_not_installed",
-        f"operator {operator_id!r} is not installed by library {name}",
-        "operator",
-        {"available": sorted(available)},
-    )
+    candidates = [
+        (row, operator)
+        for entry in entries if operator_id in entry["operators"]
+        for row, operator in _operator_rows(entry) if row["id"] == operator_id
+    ]
+    if not candidates:
+        raise LibraryError(
+            "library_not_installed",
+            f"operator {operator_id!r} is not installed by library {name}",
+            "operator",
+            {"available": sorted({item for entry in entries for item in entry["operators"]})},
+        )
+    if implementation_version is not None:
+        matching = [
+            pair for pair in candidates if pair[0]["implementation_version"] == implementation_version
+        ]
+        if not matching:
+            versions = sorted({row["implementation_version"] for row, _ in candidates})
+            raise LibraryError(
+                "operator_version_unavailable",
+                f"no implementation {implementation_version!r} for {operator_id}. "
+                f"Available versions include {', '.join(versions)}.",
+                "implementation_version", {"available": versions},
+            )
+        candidates = matching
+    if len(candidates) > 1:
+        versions = [row["version"] for row, _ in candidates]
+        raise LibraryError(
+            "operator_ambiguous",
+            f"{operator_id} occurs in multiple library versions. "
+            f"Select --library-version from {', '.join(versions)}.",
+            "library_version", {"available": versions},
+        )
+    row, operator = candidates[0]
+    return {**row, "declaration": operator_declaration(operator)}
 
 
 def _library_asset_plan(root: str | Path, name: str, version: str) -> Path | None:

@@ -34,10 +34,11 @@ _SAFE_TOKEN = None
 class MaintenanceError(Exception):
     """A maintenance command that cannot proceed."""
 
-    def __init__(self, code, message):
+    def __init__(self, code, message, details=None):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.details = details
 
 
 def _now():
@@ -607,57 +608,52 @@ def operator_index(data):
     return directory, index if isinstance(index, dict) else {}
 
 
-def _library_operator_rows(data, library=None):
-    from .libraries import list_operators
+def _operator_summary(row):
+    return {
+        "id": row["id"],
+        "name": row["id"],
+        "kind": "operator",
+        "library": row["library"],
+        "library_version": row["version"],
+        "version": row["implementation_version"],
+        "implementation_version": row["implementation_version"],
+        "entry_point": row["entry"],
+        "title": row["title"],
+    }
 
-    rows = []
-    for row in list_operators(Path(data), library=library):
-        rows.append(
-            {
-                "id": row.get("id"),
-                "kind": "operator",
-                "library": row.get("library"),
-                "library_version": row.get("version"),
-                "entry_point": row.get("entry"),
-                "title": row.get("title"),
-            }
+
+def operator_list(data, library=None, *, library_version=None, implementation_version=None):
+    from .libraries import LibraryError, list_operators
+
+    try:
+        rows = list_operators(
+            Path(data), library=library, library_version=library_version,
+            implementation_version=implementation_version,
         )
-    return rows
+    except LibraryError as error:
+        raise MaintenanceError(error.code, str(error), error.detail or None) from None
+    return [_operator_summary(row) for row in rows]
 
 
-def operator_list(data, library=None):
-    rows = _library_operator_rows(data)
-    if library:
-        rows = [row for row in rows if row.get("library") == library]
-    return rows
-
-
-def operator_show(data, identifier):
+def operator_show(data, identifier, *, library_version=None, implementation_version=None):
     if not isinstance(identifier, str) or "." not in identifier:
         raise MaintenanceError(
             "operator_unknown", "operator ids look like <library>.<operator>"
         )
     library = identifier.split(".", 1)[0]
-    from .libraries import show_operator
+    from .libraries import LibraryError, show_operator
 
     try:
-        document = show_operator(Path(data), library, identifier)
-    except Exception as error:  # LibraryError keeps a code and detail
-        code = getattr(error, "code", "operator_unknown")
-        detail = getattr(error, "detail", None) or {}
-        raise MaintenanceError(code, str(error)) from None
+        document = show_operator(
+            Path(data), library, identifier, library_version=library_version,
+            implementation_version=implementation_version,
+        )
+    except LibraryError as error:
+        raise MaintenanceError(error.code, str(error), error.detail or None) from None
     return {
-        "id": document.get("id"),
-        "kind": "operator",
-        "library": document.get("library"),
-        "library_version": document.get("version"),
-        "entry_point": document.get("entry"),
-        "title": document.get("title"),
+        **_operator_summary(document),
         "description": document.get("description", ""),
-        "params_schema": document.get("params_schema", {}),
-        "outputs": document.get("outputs"),
-        "artifacts": document.get("artifacts"),
-        "runtime": document.get("runtime"),
+        **document["declaration"],
     }
 
 

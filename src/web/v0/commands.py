@@ -137,7 +137,9 @@ def argv_for(spec: CommandSpec, args: dict[str, Any]) -> list[str]:
             compute_limit_target(args.get("name"), {k: v for k, v in args.items() if k != "name"})
         except AccountsError as error:
             raise ApiError(error.code, str(error)) from error
-    strict = spec.id.startswith(("analysis.", "workspace.")) or spec.id == "remote.logout"
+    strict = spec.id.startswith(("analysis.", "workspace.")) or spec.id in (
+        "remote.logout", "operator.list", "operator.show",
+    )
     argv: list[str] = []
     for arg in spec.args:
         if arg.name == "json":

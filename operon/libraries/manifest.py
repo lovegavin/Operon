@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from collections.abc import Mapping
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 # Identifier stored in historical library.json files.
 SCHEMA_ID = "operator-sdk/1"
 LIBRARY_MANIFEST_FILE = "library.json"
-VENDOR_DIR = "vendor"
-DEFAULT_REQUIRES = {"python": ">=3.10", "sdk": SCHEMA_ID}
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 # Semantic version ordering ignores build metadata.
@@ -21,13 +21,8 @@ SEMVER_RE = re.compile(
     r"(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"
 )
 OPERATOR_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-VENDOR_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 SLOT_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_JSON_TYPES = frozenset(
-    {"object", "array", "string", "number", "integer", "boolean", "null"}
-)
-_OPERATOR_KEYS = ("id", "title", "entry", "params_schema", "outputs", "artifacts", "runtime")
 
 
 class LibraryError(Exception):
@@ -85,15 +80,6 @@ def validate_library_version(value: Any, field: str = "version") -> str:
     return value
 
 
-def _json_copy(value: Any, field: str) -> Any:
-    """Return a JSON-clean deep copy, or fail with a field-bearing error."""
-
-    try:
-        return json.loads(json.dumps(value, ensure_ascii=False))
-    except (TypeError, ValueError) as exc:
-        raise invalid(f"{field} must be JSON-serialisable: {exc}", field) from None
-
-
 def _split_entry(value: Any, field: str) -> tuple[str, str]:
     """Split ``pkg.module.attr`` or ``pkg.module:attr`` into module and attribute."""
 
@@ -115,119 +101,48 @@ def _split_entry(value: Any, field: str) -> tuple[str, str]:
 def _operator_entry(
     value: Any, field: str, payload_files: Mapping[str, bytes] | None
 ) -> str:
-    """Validate the entry path and, when a payload exists, prove it resolves."""
-
+    """Check the source without importing it. Admission is separate."""
     module, attribute = _split_entry(value, field)
+    if attribute != "run":
+        raise invalid("expected the run function", field)
     if payload_files is not None:
         relative = module.replace(".", "/")
-        source: bytes | None = None
-        for candidate in (f"{relative}.py", f"{relative}/__init__.py"):
-            if candidate in payload_files:
-                source = payload_files[candidate]
-                break
-        if source is None:
-            raise invalid(f"entry module is missing from the payload: {module}", field)
+        candidates = [name for name in (f"{relative}.py", f"{relative}/__init__.py") if name in payload_files]
+        if len(candidates) != 1:
+            raise invalid(f"expected one entry module in the payload: {module}", field)
         try:
-            text = source.decode("utf-8")
-        except UnicodeDecodeError:
-            raise invalid(f"entry module is not UTF-8: {module}", field) from None
-        if not re.search(rf"\b{re.escape(attribute)}\b", text):
-            raise invalid(
-                f"entry attribute is missing from module {module}: {attribute}", field
-            )
+            text = payload_files[candidates[0]].decode("utf-8")
+            tree = ast.parse(text, filename=candidates[0])
+            compile(tree, candidates[0], "exec")
+        except (SyntaxError, UnicodeError, TypeError, ValueError, OverflowError, RecursionError):
+            raise invalid(f"invalid operator source: {module}", field) from None
+        entries = [node for node in tree.body
+                   if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == attribute]
+        if len(entries) != 1 or not isinstance(entries[0], ast.FunctionDef):
+            raise invalid("expected one synchronous run function", field)
+        args = entries[0].args
+        if (len(args.posonlyargs) + len(args.args) != 2 or args.kwonlyargs or
+                args.vararg or args.kwarg or entries[0].decorator_list):
+            raise invalid("expected run(inputs, params)", field)
     return f"{module}.{attribute}"
 
 
-def _params_schema(value: Any, field: str) -> Any:
-    """Validate the operator parameter contract (a JSON Schema object)."""
-
-    schema = _json_copy(value, field)
-    if not isinstance(schema, Mapping):
-        raise invalid("params_schema must be a JSON Schema object", field)
-    if schema.get("type") != "object":
-        raise invalid("params_schema must declare type 'object'", f"{field}.type")
-    properties = schema.get("properties")
-    if not isinstance(properties, Mapping):
-        raise invalid(
-            "params_schema must declare a properties object", f"{field}.properties"
-        )
-    for key, subschema in properties.items():
-        subfield = f"{field}.properties.{key}"
-        if not isinstance(key, str):
-            raise invalid("property names must be strings", f"{field}.properties")
-        if not isinstance(subschema, Mapping):
-            raise invalid("property schema must be an object", subfield)
-        declared = subschema.get("type")
-        if declared is not None:
-            types = declared if isinstance(declared, list) else [declared]
-            if not types or any(
-                not isinstance(item, str) or item not in _JSON_TYPES for item in types
-            ):
-                raise invalid(
-                    f"property schema type must be one of {sorted(_JSON_TYPES)}",
-                    f"{subfield}.type",
-                )
-    required = schema.get("required")
-    if required is not None:
-        if not isinstance(required, list) or any(
-            not isinstance(item, str) for item in required
-        ):
-            raise invalid(
-                "params_schema.required must be a list of property names",
-                f"{field}.required",
-            )
-        missing = sorted(item for item in required if item not in properties)
-        if missing:
-            raise invalid(
-                f"params_schema.required names unknown properties: {', '.join(missing)}",
-                f"{field}.required",
-            )
-    return schema
-
-
-def _runtime(value: Any, field: str) -> dict:
-    """Validate the slot requirement owned by an operator."""
-
-    if value is None:
-        raise invalid(
-            "runtime must declare the operator's slot requirement",
-            field,
-        )
-    if not isinstance(value, Mapping):
-        raise invalid("runtime must be an object", field)
-    unknown = sorted(set(value) - {"slot"})
-    if unknown:
-        raise invalid(f"unsupported runtime keys: {', '.join(unknown)}", f"{field}.{unknown[0]}")
-    slot = value.get("slot")
-    if slot is None:
-        raise invalid(
-            "runtime.slot must declare the operator's slot requirement",
-            f"{field}.slot",
-        )
-    if not isinstance(slot, Mapping):
-        raise invalid("runtime.slot must be an object", f"{field}.slot")
-    name = slot.get("name")
-    if not isinstance(name, str) or not SLOT_NAME_RE.fullmatch(name):
-        raise invalid(f"runtime.slot.name is invalid: {name!r}", f"{field}.slot.name")
-    protocol = slot.get("protocol")
-    if not isinstance(protocol, int) or isinstance(protocol, bool) or protocol < 1:
-        raise invalid(
-            "runtime.slot.protocol must be a positive integer",
-            f"{field}.slot.protocol",
-        )
-    extra = sorted(set(slot) - {"name", "protocol"})
+def _check_keys(record, allowed, field):
+    extra = set(record) - allowed
     if extra:
-        raise invalid(
-            f"unsupported runtime.slot keys: {', '.join(extra)}",
-            f"{field}.slot.{extra[0]}",
-        )
-    return {"slot": {"name": name, "protocol": protocol}}
+        key = min(extra, key=str)
+        raise invalid(f"unsupported field: {key}", f"{field}.{key}" if field else str(key))
+
+
+def operator_declaration(operator: Mapping[str, Any]) -> dict:
+    """Only the metadata in docs/protocol/operator.md belongs in a capsule."""
+    return {key: value for key, value in operator.items() if key not in {"title", "entry"}}
 
 
 def _operators(
     value: Any, library_name: str, payload_files: Mapping[str, bytes] | None
 ) -> list[dict]:
-    """Validate the operator declarations and their common namespace."""
+    from ..graphs.bindings import validate_declaration
 
     if not isinstance(value, list) or not value:
         raise invalid("operators must be a non-empty list", "operators")
@@ -237,95 +152,29 @@ def _operators(
         field = f"operators[{index}]"
         if not isinstance(item, Mapping):
             raise invalid("operator must be an object", field)
-        operator_id = item.get("id")
+        _check_keys(item, {"name", "version", "title", "entry", "inputs", "outputs", "parameters",
+                           "environment", "assets"}, field)
+        name = item.get("name")
         prefix = f"{library_name}."
-        if not isinstance(operator_id, str) or not operator_id.startswith(prefix):
-            raise invalid(
-                f"operator id must be namespaced to the library: {prefix}<name>",
-                f"{field}.id",
-            )
-        if not OPERATOR_ID_RE.fullmatch(operator_id[len(prefix):]):
-            raise invalid(f"invalid operator id: {operator_id!r}", f"{field}.id")
-        if operator_id in seen:
-            raise invalid(f"duplicate operator id: {operator_id}", f"{field}.id")
-        seen.add(operator_id)
+        if (not isinstance(name, str) or not name.startswith(prefix) or
+                not OPERATOR_ID_RE.fullmatch(name[len(prefix):])):
+            raise invalid(f"expected an operator name under {prefix}", f"{field}.name")
+        if name in seen:
+            raise invalid(f"duplicate operator: {name}", f"{field}.name")
+        seen.add(name)
         title = item.get("title")
         if not isinstance(title, str) or not title.strip():
             raise invalid("operator title must be a non-empty string", f"{field}.title")
-        outputs = _json_copy(item.get("outputs", []), f"{field}.outputs")
-        artifacts = _json_copy(item.get("artifacts", []), f"{field}.artifacts")
-        if not isinstance(outputs, list):
-            raise invalid("operator outputs must be a list", f"{field}.outputs")
-        if not isinstance(artifacts, list):
-            raise invalid("operator artifacts must be a list", f"{field}.artifacts")
-        operators.append(
-            {
-                "id": operator_id,
-                "title": title.strip(),
-                "entry": _operator_entry(
-                    item.get("entry"), f"{field}.entry", payload_files
-                ),
-                "params_schema": _params_schema(
-                    item.get("params_schema"), f"{field}.params_schema"
-                ),
-                "outputs": outputs,
-                "artifacts": artifacts,
-                "runtime": _runtime(item.get("runtime"), f"{field}.runtime"),
-            }
-        )
+        declaration = operator_declaration(item)
+        try:
+            validate_declaration(declaration)
+        except (TypeError, ValueError, KeyError, RecursionError) as error:
+            raise invalid(f"{field}: {error}", field) from None
+        operators.append({
+            **deepcopy(declaration), "title": title.strip(),
+            "entry": _operator_entry(item.get("entry"), f"{field}.entry", payload_files),
+        })
     return operators
-
-
-def _vendor(value: Any, payload_files: Mapping[str, bytes] | None) -> list[dict]:
-    """Validate vendored dependencies and prove each one is present."""
-
-    if value is None:
-        return []
-    if not isinstance(value, list):
-        raise invalid("vendor must be a list", "vendor")
-    entries: list[dict] = []
-    seen: set[str] = set()
-    for index, item in enumerate(value):
-        field = f"vendor[{index}]"
-        if not isinstance(item, Mapping):
-            raise invalid("vendored dependency must be an object", field)
-        name = item.get("name")
-        if not isinstance(name, str) or not VENDOR_NAME_RE.fullmatch(name):
-            raise invalid(f"invalid vendored dependency name: {name!r}", f"{field}.name")
-        if name in seen:
-            raise invalid(f"duplicate vendored dependency: {name}", f"{field}.name")
-        seen.add(name)
-        version = item.get("version")
-        if not isinstance(version, str) or not version.strip():
-            raise invalid(
-                "vendored dependency version must be a non-empty string",
-                f"{field}.version",
-            )
-        if payload_files is not None:
-            prefix = f"{VENDOR_DIR}/{name}/"
-            if not any(relative.startswith(prefix) for relative in payload_files):
-                raise invalid(
-                    f"vendored dependency is missing from the payload: {name}",
-                    f"{field}.name",
-                )
-        entries.append({"name": name, "version": version.strip()})
-    return entries
-
-
-def _requires(value: Any) -> dict:
-    """Validate (or default) the runtime requirements of the library."""
-
-    if value is None:
-        return dict(DEFAULT_REQUIRES)
-    if not isinstance(value, Mapping):
-        raise invalid("requires must be an object", "requires")
-    python = value.get("python")
-    if not isinstance(python, str) or not python.strip():
-        raise invalid("requires.python must be a non-empty string", "requires.python")
-    sdk = value.get("sdk")
-    if sdk != SCHEMA_ID:
-        raise invalid(f"requires.sdk must be {SCHEMA_ID}", "requires.sdk")
-    return {"python": python.strip(), "sdk": sdk}
 
 
 def validate_manifest(
@@ -334,45 +183,47 @@ def validate_manifest(
     *,
     where: str = LIBRARY_MANIFEST_FILE,
 ) -> dict:
-    """Validate a ``library.json`` document and return its canonical form.
-
-    ``payload_files`` maps payload-relative POSIX paths to bytes; when supplied,
-    every operator entry and vendored dependency is proved to exist.  The
-    returned document never carries ``package_sha256``: the digest is computed
-    over the payload and stored next to it.
-    """
-
+    """Validate a collection of declarations per docs/protocol/operator-library.md."""
     if not isinstance(document, Mapping):
         raise invalid(f"{where} must be a JSON object")
-    schema = document.get("schema")
-    if schema != SCHEMA_ID:
-        raise invalid(f"schema must be {SCHEMA_ID}, got {schema!r}", "schema")
+    _check_keys(document, {"library", "operators", "package_sha256"}, "")
     library = document.get("library")
     if not isinstance(library, Mapping):
         raise invalid("library must be an object", "library")
+    _check_keys(library, {"name", "version"}, "library")
     name = validate_library_name(library.get("name"), "library.name")
     version = validate_library_version(library.get("version"), "library.version")
+    if payload_files is not None and any(path.split("/")[0].casefold() == "vendor" for path in payload_files):
+        raise invalid("supply dependencies through the asset library", "vendor")
     return {
-        "schema": SCHEMA_ID,
         "library": {"name": name, "version": version},
         "operators": _operators(document.get("operators"), name, payload_files),
-        "vendor": _vendor(document.get("vendor"), payload_files),
-        "requires": _requires(document.get("requires")),
     }
+
+
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate field: {key}")
+        result[key] = value
+    return result
+
+
+def parse_manifest(raw: bytes) -> dict:
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+    except (ValueError, RecursionError) as exc:
+        raise invalid(f"invalid {LIBRARY_MANIFEST_FILE}: {exc}", LIBRARY_MANIFEST_FILE) from None
 
 
 def read_manifest_document(path: str | Path) -> Any:
     """Read one manifest as JSON, raising a field-bearing error on failure."""
-
     manifest_path = Path(path)
     try:
-        text = manifest_path.read_text(encoding="utf-8")
+        return parse_manifest(manifest_path.read_bytes())
     except OSError as exc:
         raise invalid(f"cannot read {manifest_path}: {exc}", str(manifest_path)) from None
-    try:
-        return json.loads(text)
-    except ValueError as exc:
-        raise invalid(f"{manifest_path} is not valid JSON: {exc}", LIBRARY_MANIFEST_FILE) from None
 
 
 def load_manifest(
@@ -389,25 +240,7 @@ def load_manifest(
 def canonical_library(manifest: Mapping[str, Any], *, package_sha256: str | None = None) -> dict:
     """Return the canonical document written inside a wheel or install tree."""
 
-    document = {
-        "schema": SCHEMA_ID,
-        "library": {
-            "name": manifest["library"]["name"],
-            "version": manifest["library"]["version"],
-        },
-        "operators": [
-            {key: operator[key] for key in _OPERATOR_KEYS}
-            for operator in manifest.get("operators", [])
-        ],
-        "vendor": [
-            {"name": item["name"], "version": item["version"]}
-            for item in manifest.get("vendor", [])
-        ],
-        "requires": {
-            "python": manifest["requires"]["python"],
-            "sdk": manifest["requires"]["sdk"],
-        },
-    }
+    document = deepcopy({"library": manifest["library"], "operators": manifest["operators"]})
     if package_sha256 is not None:
         document["package_sha256"] = package_sha256
     return document

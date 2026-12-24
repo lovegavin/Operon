@@ -29,6 +29,7 @@ from .manifest import (
     LibraryError,
     canonical_library,
     invalid,
+    parse_manifest,
     read_manifest_document,
     validate_library_name,
     validate_library_version,
@@ -324,14 +325,7 @@ def read_library_wheel(wheel: str | Path) -> dict:
         if member == manifest_member:
             continue
         files[member[len(prefix):]] = data
-    try:
-        document = json.loads(members[manifest_member].decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise LibraryError(
-            "library_manifest_invalid",
-            f"invalid {LIBRARY_MANIFEST_FILE} in wheel: {exc}",
-            LIBRARY_MANIFEST_FILE,
-        ) from None
+    document = parse_manifest(members[manifest_member])
     manifest = validate_manifest(
         document, files, where=f"{path.name}:{manifest_member}"
     )

@@ -583,6 +583,9 @@ COMMAND_TREE = """Operon root commands:
   library-installer search [--name N] [--query TEXT] [--id ID] [--registries P] [--limit N]
   library-installer uninstall NAME VERSION
   library-installer list
+  operator list [--library NAME [--library-version VERSION]] [--implementation-version VERSION]
+  operator show (<library>.<operator> | --library NAME --operator NAME)
+                [--library-version VERSION] [--implementation-version VERSION]
   remote add --name NAME --channel https --target HTTPS_ORIGIN  (browser only)
   remote add --name NAME --channel ssh|loopback|vpn ...
   remote list
@@ -988,11 +991,13 @@ def _build_parser(stdout=None, stderr=None, *, local_output=False):
     operator_list = operator_sub.add_parser(
         "list", help="list installed operators, optionally for one library"
     )
-    operator_list.add_argument("--library", default=None)
     operator_show = operator_sub.add_parser("show", help="show one installed operator")
-    operator_show.add_argument("identifier", nargs="?")
-    operator_show.add_argument("--library", default=None)
-    operator_show.add_argument("--operator", default=None)
+    for action in (operator_list, operator_show):
+        action.add_argument("--library", help="installed library name")
+        action.add_argument("--library-version", help="exact installed library version")
+        action.add_argument("--implementation-version", help="exact operator implementation version")
+    operator_show.add_argument("identifier", nargs="?", help="full operator name from operator list")
+    operator_show.add_argument("--operator", help="full or short name within --library")
 
     operator_readers = operator_sub.add_parser(
         "readers", help="list installed readers, optionally for one library"
@@ -1810,17 +1815,21 @@ class RootApp:
 
     def cmd_operator_list(self, args):
         try:
-            rows = maintenance.operator_list(self.data, library=getattr(args, "library", None))
+            rows = maintenance.operator_list(
+                self.data, library=args.library, library_version=args.library_version,
+                implementation_version=args.implementation_version,
+            )
         except maintenance.MaintenanceError as error:
-            raise CLIError(error.code, str(error), EXIT_TARGET) from None
+            raise CLIError(error.code, str(error), EXIT_TARGET, error.details) from None
         payload = {"action": "operator_list", "operators": rows}
         text = _table(
-            ["OPERATOR", "LIBRARY", "VERSION", "ENTRY"],
+            ["OPERATOR", "LIBRARY", "LIBRARY VERSION", "IMPLEMENTATION VERSION", "ENTRY"],
             [
                 [
                     row.get("id", ""),
                     row.get("library", ""),
                     row.get("library_version", ""),
+                    row.get("implementation_version", ""),
                     row.get("entry_point", ""),
                 ]
                 for row in rows
@@ -1840,21 +1849,23 @@ class RootApp:
 
     def cmd_operator_show(self, args):
         identifier = args.identifier
-        if not identifier and getattr(args, "library", None) and getattr(
-            args, "operator", None
-        ):
-            identifier = "%s.%s" % (args.library, args.operator)
-        if not identifier:
+        if identifier is None and args.library and args.operator:
+            if "." in args.operator and not args.operator.startswith(args.library + "."):
+                raise CLIError("usage_error", "operator name does not match --library", EXIT_USAGE)
+            identifier = args.operator if "." in args.operator else f"{args.library}.{args.operator}"
+        elif not identifier or args.library is not None or args.operator is not None:
             raise CLIError(
                 "usage_error",
-                "operator show needs an id: `operator show <library>.<operator>` "
-                "or `operator show --library NAME --operator NAME`",
+                "use operator show <library>.<operator> or operator show --library NAME --operator NAME",
                 EXIT_USAGE,
             )
         try:
-            row = maintenance.operator_show(self.data, identifier)
+            row = maintenance.operator_show(
+                self.data, identifier, library_version=args.library_version,
+                implementation_version=args.implementation_version,
+            )
         except maintenance.MaintenanceError as error:
-            raise CLIError(error.code, str(error), EXIT_TARGET) from None
+            raise CLIError(error.code, str(error), EXIT_TARGET, error.details) from None
         self.emit(row, _json_text(row))
         return EXIT_OK
     # -- host ---------------------------------------------------------

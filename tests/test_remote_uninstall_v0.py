@@ -13,7 +13,6 @@ import pytest
 from operon import root_cli
 from operon.accounts import Accounts
 from operon.libraries.installer import install_library, library_path
-from operon.libraries.manifest import SCHEMA_ID
 from operon.libraries.package import build_library_wheel
 from operon.root_remote import RemoteAdapter, RemoteError
 
@@ -77,34 +76,9 @@ def _install_fixtures(server, tmp_path):
     old.parent.mkdir(parents=True)
     old.write_bytes(b"historical")
 
-    source = tmp_path / "library-source"
-    (source / "operators").mkdir(parents=True)
-    (source / "operators" / "__init__.py").write_bytes(b"")
-    (source / "operators" / "count.py").write_bytes(
-        b"def run(context, params):\n    return []\n"
-    )
-    (source / "library.json").write_text(
-        json.dumps(
-            {
-                "schema": SCHEMA_ID,
-                "library": {"name": LIBRARY, "version": VERSION},
-                "operators": [
-                    {
-                        "id": f"{LIBRARY}.count",
-                        "title": "Count rows",
-                        "entry": "operators.count:run",
-                        "params_schema": {"type": "object", "properties": {}},
-                        "outputs": [{"name": "rows", "type": "table"}],
-                        "artifacts": [],
-                        "runtime": {"slot": {"name": "python", "protocol": 1}},
-                    }
-                ],
-                "vendor": [],
-                "requires": {"python": ">=3.10", "sdk": SCHEMA_ID},
-            }
-        ),
-        encoding="utf-8",
-    )
+    from test_libraries_v0 import _make_source
+
+    source = _make_source(tmp_path / "library-source", LIBRARY, VERSION)
     install_library(server / "data", build_library_wheel(source))
 
 

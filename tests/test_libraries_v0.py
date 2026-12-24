@@ -27,7 +27,6 @@ from operon.libraries.installer import (
 )
 from operon.assets.plan import finalize_plan
 from operon.libraries.manifest import (
-    SCHEMA_ID,
     LibraryError,
     canonical_library,
     load_manifest,
@@ -45,26 +44,20 @@ VERSION = "1.0.0"
 
 def _manifest(name: str = NAME, version: str = VERSION, **overrides) -> dict:
     document = {
-        "schema": SCHEMA_ID,
         "library": {"name": name, "version": version},
         "operators": [
             {
-                "id": f"{name}.count",
+                "name": f"{name}.count",
+                "version": "1.2.0",
                 "title": "Count rows",
                 "entry": "operators.count:run",
-                "params_schema": {
-                    "type": "object",
-                    "properties": {"limit": {"type": "integer"}},
-                    "required": ["limit"],
-                },
-                "outputs": [{"name": "rows", "type": "table"}],
-                "artifacts": [],
-                "runtime": {"slot": {"name": "python", "protocol": 1}},
+                "inputs": {"csv": "text"},
+                "parameters": {"limit": {"type": "integer", "required": True}},
+                "outputs": {"rows": "json"},
+                "assets": [],
+                "environment": [],
             }
         ],
-        "vendor": [],
-        "requires": {"python": ">=3.10", "sdk": SCHEMA_ID},
-        "extra": "ignored",
     }
     document.update(overrides)
     return document
@@ -76,7 +69,7 @@ def _write_source(source: Path, document: dict) -> Path:
     operators.mkdir(exist_ok=True)
     (operators / "__init__.py").write_bytes(b"")
     (operators / "count.py").write_bytes(
-        b"def run(context, params):\n    return []\n"
+        b'def run(inputs, params):\n    return {"rows": min(len(inputs["csv"].splitlines()), params["limit"])}\n'
     )
     (source / "library.json").write_text(json.dumps(document), encoding="utf-8")
     return source
@@ -181,34 +174,34 @@ _MANIFEST_CASES = [
     ),
     (
         "operator_id",
-        lambda d: d["operators"][0].update(id="other.count"),
+        lambda d: d["operators"][0].update(name="other.count"),
         "library_manifest_invalid",
-        "operators[0].id",
+        "operators[0].name",
     ),
     (
         "operator_id_case",
-        lambda d: d["operators"][0].update(id="operon-core.Count"),
+        lambda d: d["operators"][0].update(name="operon-core.Count"),
         "library_manifest_invalid",
-        "operators[0].id",
+        "operators[0].name",
     ),
-    ("duplicate_id", _duplicate_operator, "library_manifest_invalid", "operators[1].id"),
+    ("duplicate_id", _duplicate_operator, "library_manifest_invalid", "operators[1].name"),
     (
-        "runtime_missing",
-        lambda d: d["operators"][0].pop("runtime"),
+        "missing_environment",
+        lambda d: d["operators"][0].pop("environment"),
+        "library_manifest_invalid",
+        "operators[0]",
+    ),
+    (
+        "runtime_not_allowed",
+        lambda d: d["operators"][0].update(runtime={}),
         "library_manifest_invalid",
         "operators[0].runtime",
     ),
     (
-        "runtime_slot_required",
-        lambda d: d["operators"][0].update(runtime={}),
+        "slot_not_allowed",
+        lambda d: d["operators"][0].update(slot={"name": "python", "protocol": 1}),
         "library_manifest_invalid",
-        "operators[0].runtime.slot",
-    ),
-    (
-        "runtime_slot_protocol",
-        lambda d: d["operators"][0]["runtime"]["slot"].update(protocol=0),
-        "library_manifest_invalid",
-        "operators[0].runtime.slot.protocol",
+        "operators[0].slot",
     ),
     (
         "entry_module",
@@ -224,29 +217,29 @@ _MANIFEST_CASES = [
     ),
     (
         "params_type",
-        lambda d: d["operators"][0].update(params_schema={"type": "string"}),
+        lambda d: d["operators"][0].update(parameters="string"),
         "library_manifest_invalid",
-        "operators[0].params_schema.type",
+        "operators[0]",
     ),
     (
         "params_property",
         lambda d: d["operators"][0].update(
-            params_schema={"type": "object", "properties": {"limit": {"type": "date"}}}
+            parameters={"limit": {"type": "date", "required": True}}
         ),
         "library_manifest_invalid",
-        "operators[0].params_schema.properties.limit.type",
+        "operators[0]",
     ),
     (
         "vendor_missing",
         lambda d: d.update(vendor=[{"name": "pyyaml", "version": "6.0.1"}]),
         "library_manifest_invalid",
-        "vendor[0].name",
+        "vendor",
     ),
     (
         "requires_sdk",
-        lambda d: d["requires"].update(sdk="operator-sdk/2"),
+        lambda d: d.update(requires={"sdk": "operator-sdk/1"}),
         "library_manifest_invalid",
-        "requires.sdk",
+        "requires",
     ),
 ]
 
@@ -279,22 +272,16 @@ def test_build_rejects_unreadable_manifest(tmp_path: Path) -> None:
     assert caught.value.field == "library.json"
 
 
-def test_build_includes_vendored_dependency(tmp_path: Path) -> None:
-    source = _make_source(
-        tmp_path / "vendor-src", vendor=[{"name": "pyyaml", "version": "6.0.1"}]
-    )
+def test_build_rejects_undeclared_vendored_dependency(tmp_path: Path) -> None:
+    source = _make_source(tmp_path / "vendor-src")
     vendored = source / "vendor" / "pyyaml"
     vendored.mkdir(parents=True)
     (vendored / "__init__.py").write_bytes(b"# vendored\n")
-    wheel = Path(build_library_wheel(source))
-    package = read_library_wheel(wheel)
-    assert package["manifest"]["vendor"] == [{"name": "pyyaml", "version": "6.0.1"}]
-    with zipfile.ZipFile(wheel) as archive:
-        assert f"operon_library/{NAME}/vendor/pyyaml/__init__.py" in archive.namelist()
-    root = tmp_path / "data"
-    result = install_library(root, wheel)
-    payload = Path(result["path"]) / "operon_library" / NAME
-    assert (payload / "vendor" / "pyyaml" / "__init__.py").is_file()
+    with pytest.raises(LibraryError) as caught:
+        build_library_wheel(source)
+    assert caught.value.code == "library_manifest_invalid"
+    assert caught.value.field == "vendor"
+    assert not list(tmp_path.glob("*.whl"))
 
 
 def test_install_uninstall_and_index(tmp_path: Path) -> None:
@@ -327,7 +314,7 @@ def test_install_uninstall_and_index(tmp_path: Path) -> None:
     listed = list_libraries(root)
     assert len(listed) == 1
     assert listed[0]["operators"] == [f"{NAME}.count"]
-    assert listed[0]["requires"] == {"python": ">=3.10", "sdk": SCHEMA_ID}
+    assert "requires" not in listed[0]
     removed = uninstall_library(root, NAME, VERSION)
     assert removed["path"] == str(installed)
     assert not installed.exists()
@@ -434,7 +421,6 @@ def test_list_libraries_sorted_and_filtered(tmp_path: Path) -> None:
             "digest",
             "package_sha256",
             "operators",
-            "requires",
         }
 
 
@@ -476,7 +462,8 @@ def test_operators_listing_and_show(tmp_path: Path) -> None:
             "id",
             "title",
             "entry",
-            "params_schema",
+            "parameters",
+            "implementation_version",
         }
     assert [row["id"] for row in list_operators(root, library=NAME)] == [
         f"{NAME}.count"
@@ -484,8 +471,10 @@ def test_operators_listing_and_show(tmp_path: Path) -> None:
     detail = show_operator(root, NAME, f"{NAME}.count")
     assert detail["title"] == "Count rows"
     assert detail["entry"] == "operators.count.run"
-    assert detail["runtime"] == {"slot": {"name": "python", "protocol": 1}}
-    assert detail["outputs"] == [{"name": "rows", "type": "table"}]
+    assert "runtime" not in detail
+    assert detail["implementation_version"] == "1.2.0"
+    assert detail["declaration"]["outputs"] == {"rows": "json"}
+    assert detail["declaration"]["parameters"] == {"limit": {"type": "integer", "required": True}}
     with pytest.raises(LibraryError) as caught:
         show_operator(root, NAME, f"{NAME}.missing")
     assert caught.value.code == "library_not_installed"
