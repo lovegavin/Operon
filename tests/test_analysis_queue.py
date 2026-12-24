@@ -480,7 +480,8 @@ def test_publication_failure_cannot_dispatch_second_execution_or_repeat_first(lo
     with monkeypatch.context() as patch:
         patch.setattr(interpreter, 'execute', lambda *a, **k: pytest.fail('must not replay'))
         assert work_once(accounts)
-        failure('worker_interrupted', ws.result, capsule, first)
+        record = ws.result(capsule, first)
+        assert record['status'] == 'succeeded' and len(record['steps']) == 3
         assert queue.status(second)['state'] == 'queued'
     assert work_once(accounts)
     assert queue.status(second)['state'] == 'succeeded'
@@ -587,3 +588,217 @@ def test_missing_run_index_does_not_hide_published_job_or_replace_it(local, monk
     monkeypatch.setattr(interpreter, 'execute', lambda *a, **k: pytest.fail('missing index'))
     assert not work_once(accounts)
     assert not (ws.capsules / capsule / 'runs').exists()
+
+
+def test_result_storage_checked_before_claim_and_again_before_dispatch(local, monkeypatch):
+    accounts, _, queue, ws, capsule = local
+    queued = queue.submit(capsule, 'before')
+    runs = ws.capsules / capsule / 'runs'
+    runs.write_bytes(b'occupied')
+    with monkeypatch.context() as patch:
+        patch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('must not prepare or execute'))
+        with pytest.raises(OSError):
+            ws.run(capsule, 'sync')
+        failure('storage_error', queue.submit, capsule, 'after')
+        assert not work_once(accounts)
+        assert queue.jobs() == {'jobs': [queued]}
+        assert not list((ws.base / 'requests').glob('*/claim.json'))
+        assert not list((ws.base / 'requests').glob('*/action.json'))
+        assert runs.read_bytes() == b'occupied'
+    runs.unlink()
+    assert work_once(accounts)
+    assert queue.status(queued['run_id'])['state'] == 'succeeded'
+    assert ws.run(capsule, 'sync')['status'] == 'succeeded'
+    assert queue.submit(capsule, 'after')['state'] == 'queued'
+
+
+@pytest.mark.parametrize('mode, outcome', [
+    ('anonymous', 'succeeded'), ('named', 'step_failed'),
+    ('queue', 'succeeded'), ('queue', 'step_failed'), ('queue', 'cancelled'),
+])
+def test_restore_completed_outcome_after_destination_lost_during_execution(local, monkeypatch, mode, outcome):
+    accounts, user, queue, ws, capsule = local
+    if outcome == 'step_failed':
+        capsule = build(ws, csv='group,value\nA,invalid\n')
+    runs = ws.capsules / capsule / 'runs'
+    before = (runs.parent / 'plan.json').read_bytes()
+    if mode == 'queue':
+        job = queue.submit(capsule, 'request')
+    invoke = interpreter._run
+
+    def lose_destination(*args):
+        try:
+            return invoke(*args)
+        finally:
+            if not runs.exists():
+                if outcome == 'cancelled':
+                    assert queue.cancel(job['run_id'])['state'] == 'cancel_requested'
+                runs.write_bytes(b'occupied')
+
+    monkeypatch.setattr(interpreter, '_run', lose_destination)
+    if mode == 'queue':
+        failure('storage_error', work_once, accounts)
+    else:
+        with pytest.raises(OSError):
+            ws.run(capsule, 'request' if mode == 'named' else None)
+    pending, = (ws.base / 'running').glob('*.pending')
+    saved = analysis._read(pending)['outcome']
+    run = saved['record']['run_id']
+    assert pending.stem == run and runs.read_bytes() == b'occupied'
+    assert not (ws.base / 'cache' / run).exists()
+    assert not work_once(accounts) and pending.exists()
+    runs.unlink()
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('must not replay'))
+    fresh = Accounts(accounts.data_root, accounts.secrets_root)
+    reopened = LocalQueue(fresh, user)
+    if mode == 'named':
+        assert failure('step_failed', reopened.workspace.run, capsule, 'request').details['run_id'] == run
+    else:
+        if mode == 'queue' and outcome == 'succeeded':
+            # A late cancellation cannot rewrite a completed result waiting for publication.
+            assert reopened.cancel(run)['state'] == 'started'
+        assert work_once(fresh)
+    assert not pending.exists() and not work_once(fresh)
+    assert analysis._read(runs / (run + '.json')) == saved
+    assert (runs.parent / 'plan.json').read_bytes() == before
+    if mode == 'queue':
+        state = {'step_failed': 'failed'}.get(outcome, outcome)
+        assert reopened.submit(capsule, 'request') == {**job, 'state': state}
+    if outcome == 'succeeded':
+        assert reopened.workspace.result(capsule, run) == saved['record']
+    else:
+        failure(outcome, reopened.workspace.result, capsule, run)
+        step, = saved['record']['steps']
+        assert step['status'] == ('succeeded' if outcome == 'cancelled' else 'failed')
+
+
+@pytest.mark.parametrize('queued', [False, True])
+def test_pending_outcome_requires_intact_binding_plan_and_record(local, monkeypatch, queued):
+    accounts, _, queue, ws, capsule = local
+    publish = analysis._publish
+
+    def unavailable(path, obj):
+        if path.parent.name == 'runs':
+            raise OSError('publication unavailable')
+        return publish(path, obj)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis, '_publish', unavailable)
+        patch.setattr(analysis_queue, '_publish', unavailable)
+        if queued:
+            run = queue.submit(capsule, 'request')['run_id']
+            failure('storage_error', work_once, accounts)
+        else:
+            with pytest.raises(OSError):
+                ws.run(capsule, 'request')
+            run, = [path.stem for path in (ws.base / 'running').glob('*.pending')]
+    monkeypatch.setattr(interpreter, 'execute', lambda *a, **kw: pytest.fail('must not replay'))
+    key = analysis._digest([ws.base.name, 'request'])
+    marker = (ws.base / 'requests' / key / 'action.json' if queued else ws.base / 'running' / (key + '.json'))
+    metadata = marker.read_bytes()
+    binding = analysis._read(marker)['sha256']
+    pending = ws._staging(run)
+    original = pending.read_bytes()
+    record = analysis._read(pending)['outcome']['record']
+    plan = ws.capsules / capsule / 'plan.json'
+    before = plan.read_bytes()
+
+    def blocked():
+        assert not work_once(accounts)
+        assert not (plan.parent / 'runs' / (run + '.json')).exists()
+        if queued:
+            assert queue.submit(capsule, 'request')['state'] == 'started'
+        else:
+            failure('integrity_error', ws.run, capsule, 'request')
+
+    marker.unlink()
+    assert not work_once(accounts)
+    if queued:
+        failure('integrity_error', queue.cancel, run)
+    else:
+        failure('integrity_error', ws.run, capsule, 'request')
+    marker.write_bytes(metadata)
+    plan.write_bytes(b'{}')
+    assert not work_once(accounts) and pending.read_bytes() == original
+    plan.write_bytes(before)
+    pending.write_bytes(b'{}')
+    blocked()
+    for owner, altered in [('0' * 64, record), (binding, {**record, 'run_id': 'run_' + '0' * 32}),
+                           (binding, {**record, 'steps': []})]:
+        obj = {'record': altered, 'sha256': analysis._digest(altered)}
+        pending.write_bytes(analysis._encode({'outcome': obj, 'sha256': analysis._digest([owner, obj])}))
+        blocked()
+    pending.write_bytes(original)
+    assert work_once(accounts) and not work_once(accounts)
+    assert ws.result(capsule, run) == record and not pending.exists()
+
+
+@pytest.mark.parametrize('queued', [False, True])
+def test_stage_write_error_still_publishes_to_available_result_directory(local, monkeypatch, queued):
+    accounts, _, queue, ws, capsule = local
+    link = analysis.os.link
+    attempts = []
+
+    def fault(source, destination, *args, **kwargs):
+        if Path(destination).suffix == '.pending':
+            attempts.append(analysis._read(Path(source))['outcome'])
+            raise OSError('private temporary write failed')
+        return link(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(analysis.os, 'link', fault)
+    if queued:
+        run = queue.submit(capsule, 'once')['run_id']
+        assert work_once(accounts)
+        assert queue.submit(capsule, 'once')['state'] == 'succeeded'
+    else:
+        run = ws.run(capsule, 'once')['run_id']
+        assert ws.run(capsule, 'once')['run_id'] == run
+    actual, = attempts
+    assert ws.result(capsule, run) == actual['record']
+    assert not ws._staging(run).exists() and not work_once(accounts)
+
+
+@pytest.mark.parametrize('queued', [False, True])
+def test_disagreement_after_publication_never_exposes_an_alternate_success(local, monkeypatch, queued):
+    accounts, _, queue, ws, _ = local
+    capsule = build(ws, name='table.m49_region', csv='region,value\n002,6\n142,10\n')
+    publish = analysis._publish
+
+    def pause(path, obj):
+        publish(path, obj)
+        if path.parent.name == 'runs':
+            raise OSError('exit before retirement')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis, '_publish', pause)
+        patch.setattr(analysis_queue, '_publish', pause)
+        if queued:
+            queue.submit(capsule, 'once')
+            failure('storage_error', work_once, accounts)
+        else:
+            with pytest.raises(OSError):
+                ws.run(capsule, 'once')
+    pending, = (ws.base / 'running').glob('*.pending')
+    run = pending.stem
+    result = ws.capsules / capsule / 'runs' / (run + '.json')
+    original = result.read_bytes()
+    failure('environment_failed', ws.result, capsule, run)
+    analysis.blob_store.add_asset(accounts.data_root, str(Path(__file__).resolve().parents[1]
+                                                          / 'assets/tables/m49-regions.csv'))
+    other = ws.run(capsule, 'independent')
+    alternative = {**other, 'run_id': run}
+    result.write_bytes(analysis._encode({'record': alternative, 'sha256': analysis._digest(alternative)}))
+    before = (pending.read_bytes(), result.read_bytes())
+    for read in (ws.result, ws.export):
+        failure('integrity_error', read, capsule, run)
+    history = ws.list('region', 'value')
+    assert history['unavailable_count'] == 1
+    assert [item['run_id'] for item in history['matches']] == [other['run_id']]
+    if queued:
+        failure('integrity_error', queue.status, run)
+        failure('integrity_error', queue.cancel, run)
+        assert queue.jobs() == {'jobs': [], 'unavailable_count': 1}
+    assert not work_once(accounts) and (pending.read_bytes(), result.read_bytes()) == before
+    result.write_bytes(original)
+    assert work_once(accounts) and not pending.exists()
+    failure('environment_failed', ws.result, capsule, run)

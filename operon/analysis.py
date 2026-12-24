@@ -801,6 +801,49 @@ class Workspace:
         _local_paths(self.base.parent, self.base, marker.parent, marker)
         return marker
 
+    def _staging(self, run):
+        path = self.base / 'running' / (_id(_RUN, run) + '.pending')
+        _local_paths(self.base.parent, self.base, path.parent, path)
+        return path
+
+    def _check_destination(self, result):
+        directory = result.parent
+        _local_paths(self.base.parent, self.base, self.capsules, directory.parent, directory, result)
+        staged = self._staging(result.stem)
+        if result.exists() or staged.exists():
+            raise AnalysisError('integrity_error', 'Run identity already exists')
+        # Probe with the same user as _create before claiming or starting this run.
+        for target in (directory, staged.parent):
+            with tempfile.NamedTemporaryFile(dir=target if target.exists() else target.parent):
+                pass
+
+    def _stage(self, cache, binding, obj):
+        # Keep the completed outcome separate from the disposable environment until publication.
+        try:
+            path = self._staging(cache.name)
+            _publish(path, {'outcome': obj, 'sha256': _digest([binding, obj])})
+        except OSError:
+            # A failed temporary write must not discard a completed result if runs is writable.
+            if self._staging(cache.name).exists():
+                raise
+            return None
+        finally:
+            _retire_cache(cache, binding)
+        return path
+
+    def _staged(self, path, binding, capsule, run, revision, *, expected=()):
+        saved = _read(path)
+        obj = saved.get('outcome')
+        if (not isinstance(obj, dict)
+                or saved != {'outcome': obj, 'sha256': _digest([binding, obj])}):
+            raise AnalysisError('integrity_error', 'Damaged pending run record')
+        if obj not in expected:
+            graph, _, operators = self._verified(capsule)
+            record = self._verify_record(capsule, run, graph, operators, obj)
+            if record['revision'] != revision:
+                raise AnalysisError('integrity_error', 'Pending run revision mismatch')
+        return obj
+
     def _sync_paths(self, capsule, run, claim):
         result = self.capsules / _id(_CAPSULE, capsule) / 'runs' / (_id(_RUN, run) + '.json')
         marker = self._request_marker(claim['key']) if claim else self.base / 'running' / (run + '.json')
@@ -838,7 +881,13 @@ class Workspace:
                 or binding != self._marker(capsule, run, revision, claim)
                 or (claim and (claim['capsule_id'] != capsule or claim['run_id'] != run))):
             raise AnalysisError('integrity_error', 'Invalid running analysis binding')
-        if not result.exists():
+        pending = self._staging(run)
+        if pending.exists():
+            obj = self._staged(pending, binding['sha256'], capsule, run, revision)
+            _retire_cache(cache, binding['sha256'])
+            _publish(result, obj)
+            pending.unlink()
+        elif not result.exists():
             _retire_cache(cache, binding['sha256'])
             self._interrupted(result, capsule, run, revision)
         marker.unlink()
@@ -881,7 +930,8 @@ class Workspace:
 
     def _start_sync(self, capsule, run, verified, claim=None):
         result, marker, cache = self._sync_paths(capsule, run, claim)
-        if result.exists() or marker.exists() or cache.exists():
+        self._check_destination(result)
+        if marker.exists() or cache.exists():
             raise AnalysisError('integrity_error', 'Run identity already exists')
         binding = self._marker(capsule, run, _digest(verified[0]), claim)
         if claim:
@@ -889,8 +939,11 @@ class Workspace:
         _publish(marker, binding)
         environment = _run_cache(cache, binding['sha256'], fresh=True)
         obj = self._execute(capsule, run, *verified, environment, data=self.data)
-        _retire_cache(cache, binding['sha256'])
+        pending = self._stage(cache, binding['sha256'], obj)
+        _local_paths(self.base.parent, self.base, self.capsules, result.parent.parent, result.parent, result)
         _publish(result, obj)
+        if pending is not None:
+            pending.unlink()
         marker.unlink()
         return obj['record']
 
@@ -917,6 +970,8 @@ class Workspace:
                 result, marker, _ = self._sync_paths(capsule, run, claim)
                 if marker.exists():
                     self._recover_sync(marker, claim)
+                elif self._staging(run).exists():
+                    raise AnalysisError('integrity_error', 'Missing running analysis binding')
                 elif not result.exists():
                     graph, _, _ = self._verified(capsule)
                     self._interrupted(result, capsule, run, _digest(graph))
@@ -958,11 +1013,27 @@ class Workspace:
     def result(self, capsule, run):
         return self._record(capsule, run)[1]
 
+    def _published(self, path):
+        obj = _read(path)
+        pending = self._staging(path.stem)
+        if not pending.exists():
+            return obj
+        try:
+            saved = _read(pending)
+        except AnalysisError as exc:
+            # Publication can retire the matching temporary copy during a read.
+            if exc.code == 'not_found':
+                return obj
+            raise
+        if _encode(saved.get('outcome')) != _encode(obj):
+            raise AnalysisError('integrity_error', 'Published and pending run records disagree')
+        return obj
+
     def _record(self, capsule, run):
         graph, _, operators = self._verified(capsule)
         path = self.capsules / capsule / 'runs' / (_id(_RUN, run) + '.json')
         _local_paths(path.parent)
-        obj = _read(path)
+        obj = self._published(path)
         record = self._verify_record(capsule, run, graph, operators, obj)
         return graph, self._outcome(record)
 
@@ -1120,7 +1191,7 @@ class Workspace:
                         _regular_file(file)
                         runs.append(run)
                         continue
-                    record = self._verify_record(capsule, run, graph, operators, _read(file))
+                    record = self._verify_record(capsule, run, graph, operators, self._published(file))
                     result['matches'].append({key: record[key] for key in
                                               ('revision', 'capsule_id', 'run_id', 'status')})
                 except (AnalysisError, OSError):

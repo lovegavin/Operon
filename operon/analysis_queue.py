@@ -8,7 +8,7 @@ import uuid
 
 from .accounts import AccountsError, _peer_generation
 from .analysis import (AnalysisError, Workspace, _CAPSULE, _REQUEST, _REVISION, _RUN, _create, _digest,
-                       _id, _publish, _read, _retire_cache, _run_cache, _worker_lease)
+                       _id, _local_paths, _publish, _read, _retire_cache, _run_cache, _worker_lease)
 
 
 def _api(method):
@@ -139,6 +139,7 @@ class LocalQueue:
                      'capsule_id': capsule, 'run_id': run, 'revision': _digest(graph), 'submitted': time.time_ns()}
             if (self.base / 'pending').is_symlink() or (self.base / 'queue').is_symlink():
                 _damaged()
+            self.workspace._check_destination(self._result(entry))
             # Neither index can admit work by itself. Link the complete binding last.
             _publish(self.base / 'queue' / (run + '.json'), {'key': key, 'sha256': _digest(entry)})
             _publish(self.base / 'pending' / key, {'key': key})
@@ -149,9 +150,9 @@ class LocalQueue:
 
     def _result(self, entry):
         directory = self.workspace.capsules / entry['capsule_id']
-        if any(path.is_symlink() for path in (directory.parent, directory, directory / 'runs')):
-            _damaged()
-        return directory / 'runs' / (entry['run_id'] + '.json')
+        result = directory / 'runs' / (entry['run_id'] + '.json')
+        _local_paths(self.base.parent, self.base, directory.parent, directory, result.parent, result)
+        return result
 
     def _status(self, entry):
         capsule, run = entry['capsule_id'], entry['run_id']
@@ -170,13 +171,15 @@ class LocalQueue:
             # A lost action must not turn an interrupted execution into a fresh job.
             # Check the action again in case a worker just started during this read.
             private = _run_cache(self.base / 'cache' / run, _digest(entry))
-            if private.exists() and not _present(job / 'action.json'):
+            if (private.exists() or self.workspace._staging(run).exists()) and not _present(job / 'action.json'):
                 _damaged()
             state = 'queued'
         else:
             action = _action(job, entry)
+            if action == 'cancel' and self.workspace._staging(run).exists():
+                _damaged()
             if _present(result):
-                obj = _read(result)
+                obj = self.workspace._published(result)
                 if action == 'cancel' and obj != _cancelled(entry):
                     _damaged()
                 if obj == _invalid(entry):
@@ -224,8 +227,10 @@ class LocalQueue:
             result['unavailable_count'] = unavailable
         return result
 
-    def _finish(self, entry, obj):
+    def _finish(self, entry, obj, staged=None):
         _publish(self._result(entry), obj)
+        if staged is not None:
+            staged.unlink()
         if (self.base / 'pending').is_symlink():
             _damaged()
         (self.base / 'pending' / entry['key']).unlink(missing_ok=True)
@@ -241,7 +246,7 @@ class LocalQueue:
         if (_create(job / 'action.json', {'action': 'cancel', 'sha256': _digest(entry)})
                 or _action(job, entry) == 'cancel'):
             self._finish(entry, _cancelled(entry))
-        elif self._status(entry)['state'] == 'started':
+        elif self._status(entry)['state'] == 'started' and not self.workspace._staging(run).exists():
             _publish(job / 'cancel.json', {'requested': True})
         return self._status(entry)
 
@@ -257,7 +262,7 @@ class LocalQueue:
                     _damaged()
                 if _present(job / 'action.json'):
                     _action(job, entry)
-                if _present(self._result(entry)):
+                if _present(self._result(entry)) and not self.workspace._staging(entry['run_id']).exists():
                     # A worker can die between result publication and index removal.
                     index.unlink(missing_ok=True)
                     continue
@@ -279,20 +284,34 @@ class LocalQueue:
             _damaged()
         cache = self.base / 'cache' / entry['run_id']
         binding = _digest(entry)
-        _run_cache(cache, binding, fresh=not _present(job / 'action.json'))
-        if _create(job / 'action.json', {'action': 'execute', 'sha256': binding}):
+        fresh = not _present(job / 'action.json')
+        _run_cache(cache, binding, fresh=fresh)
+        if fresh:
+            self.workspace._check_destination(self._result(entry))
+        if fresh and _create(job / 'action.json', {'action': 'execute', 'sha256': binding}):
             return 'start'
-        return 'recover' if _action(job, entry) == 'execute' else 'cancel'
+        if _action(job, entry) == 'execute':
+            return 'recover'
+        if self.workspace._staging(entry['run_id']).exists():
+            _damaged()
+        return 'cancel'
 
     def _work(self, entry, action):
         capsule, run = entry['capsule_id'], entry['run_id']
         cache = self.base / 'cache' / run
         binding = _digest(entry)
+        staged = None
         if action == 'recover':
             # Only the root lease holder can reach here. Never replay an interrupted step.
             _retire_cache(cache, binding)
-            obj = _failure(entry, 'worker_interrupted',
-                           'Worker exited without a published result; execution progress unknown')
+            path = self.workspace._staging(run)
+            if path.exists():
+                obj = self.workspace._staged(path, binding, capsule, run, entry['revision'],
+                                             expected=(_invalid(entry), _cancelled(entry)))
+                staged = path
+            else:
+                obj = _failure(entry, 'worker_interrupted',
+                               'Worker exited without a published result; execution progress unknown')
         elif action == 'cancel' or self._stop(entry):
             obj = _cancelled(entry)
         else:
@@ -304,8 +323,9 @@ class LocalQueue:
                 environment = _run_cache(cache, binding, fresh=True)
                 obj = self.workspace._execute(capsule, run, *verified, environment,
                                               data=self.accounts.data_root, cancelled=lambda: self._stop(entry))
-                _retire_cache(cache, binding)
-        self._finish(entry, obj)
+        if action == 'start':
+            staged = self.workspace._stage(cache, binding, obj)
+        self._finish(entry, obj, staged)
 
 
 @_api
