@@ -88,7 +88,7 @@ INSTRUCTIONS = (
     "candidate's full run_id in your reply, even if only one is visible. "
     "Ask which to open before reading results. "
     "Otherwise open the sole successful match. IDs are not chronological. "
-    "For named outputs, matched_steps lists matching nodes in the frozen graph. "
+    "For named outputs or multiple grouping nodes, matched_steps lists matching nodes in the frozen graph. "
     "Check their actual outputs in analysis__result before attributing a value to a column. "
     "When authorized, check parameters and connections with analysis__show using the run's revision. "
     "Use analysis__export with format=json for named outputs or omit format for standard grouped files. "

@@ -727,3 +727,75 @@ def test_studio_same_column_history_shows_only_explicit_group_choices(live_studi
         assert seen['groups'] == {'branch_a': [dict(group='A', count=1, sum=4, mean=4)],
                                   'branch_z': [dict(group='A', count=2, sum=8, mean=4)]}
     record_property('studio_same_columns', _json(dict(seen, simulated_wrong_step=simulated)))
+
+
+GROUPED_FOCUS = HISTORY_DRIVER + r"""
+  input('group', '部门');
+  input('value', '实收');
+  await click('find');
+  const unselected = options('matches').length === 1 && !matches.value && empty();
+  change(matches, options('matches')[0]);
+  const blocked = field('open-match').disabled;
+  await click('lookup');
+  const shown = await result(), files = {};
+  const links = ['groups','chart','report'].map(key => field('download-' + key));
+  const urls = links.map(el => el.href);
+  const capture = () => ({id:field('step').value, port:field('step-output').value,
+    visible:!!field('step-value').getClientRects().length,
+    groups:field('step-output').value === 'groups' ? JSON.parse(field('step-value').textContent) : null});
+  const before = [...commands];
+  await toggle();
+  const first = capture();
+  change(field('step'), 'a');
+  const manual = capture();
+  await toggle();
+  const collapsed = field('step-detail').hidden && noPreview('step');
+  await toggle();
+  const reopened = capture(), guidance = {};
+  for (const [locale, hint] of [['en','canvas'],['zh','画布']]) {
+    change(doc.querySelector('#lang'), locale);
+    const notice = ['status','step-status'].map(field).filter(el => el.getClientRects().length)
+      .map(el => el.innerText).join(' ');
+    guidance[locale] = /\bz\b/.test(notice) && notice.toLowerCase().includes(hint) &&
+      field('step').value === reopened.id && field('open-match').disabled;
+  }
+  for (const el of links) {
+    const bytes = await (await win.fetch(el.href)).arrayBuffer();
+    const hash = await win.crypto.subtle.digest('SHA-256', bytes);
+    files[el.download] = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
+  }
+  await observe({identity:identity(), searches, unselected, blocked, before, commands, first, manual, collapsed,
+    reopened, guidance, table:shown.rows, files, retained:links.every((el,i) => el.href === urls[i]) &&
+      field('named').hidden && field('chart').src === urls[1] && !!field('chart').naturalWidth &&
+      shown.report === await (await win.fetch(urls[2])).text()});
+"""
+
+
+@pytest.mark.parametrize('live_studio', [GROUPED_FOCUS], indirect=True, ids=['grouped-focus'])
+def test_studio_grouped_history_focuses_the_source_of_the_export(live_studio, record_property):
+    from test_analysis_named_outputs import _grouped_focus_case
+
+    observations, resume, accounts, _ = live_studio
+    assert observations.get(timeout=35) == {'lease': 'ready'}
+    ws = Workspace(accounts.data_root, accounts.list(only='alice')[0])
+    graph, inputs = _grouped_focus_case()
+    revision = ws.save(_json(graph))['revision']
+    capsule = ws.build(revision, _json(inputs))['capsule_id']
+    record = ws.run(capsule)
+    history = ws.list()
+    resume.set()
+    seen = observations.get(timeout=40)
+    assert 'first' in seen, seen
+    record_property('studio_grouped_focus', _json(dict(seen, result_sha256=record['result_sha256'])))
+    assert seen['identity'] == [revision, capsule, record['run_id']] and ws.list() == history
+    assert seen['unselected'] and seen['before'] == ['analysis.list', 'analysis.export']
+    assert seen['commands'] == seen['before'] + ['analysis.result', 'analysis.result']
+    assert seen['table'] == [['A', '2', '8', '4']] and seen['retained']
+    files = ws.export(capsule, record['run_id'])['files']
+    assert seen['files'] == {name: item['sha256'] for name, item in files.items()}
+    target = dict(id='z', port='groups', visible=True, groups=[dict(group='A', count=2, sum=8, mean=4)])
+    assert seen['first'] == target and seen['reopened'] == target
+    other = dict(id='a', port='groups', visible=True, groups=[dict(group='A', count=1, sum=4, mean=4)])
+    assert seen['manual'] == other
+    assert seen['searches'] == [{'group': '部门', 'value': '实收', 'matched_steps': ['z']}]
+    assert seen['collapsed'] and seen['blocked'] and seen['guidance'] == {'en': True, 'zh': True}

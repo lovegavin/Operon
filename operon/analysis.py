@@ -1502,7 +1502,9 @@ class Workspace(_RunStorage):
                     matches = _matching_groups(graph, group, value)
                     if not matches:
                         continue
-                    named = not _group_outputs(graph)
+                    # Even a standard table, chart and report can come from one of several groups.
+                    show_steps = not _group_outputs(graph) or sum(
+                        node['operator']['name'] == 'table.group' for node in graph['nodes']) > 1
             except (AnalysisError, OSError):
                 unavailable += 1
                 continue
@@ -1531,7 +1533,7 @@ class Workspace(_RunStorage):
                     record = self._verify_record(capsule, run, graph, operators, self._published(file))
                     self._verify_reuse(record, graph, operators)
                     row = {key: record[key] for key in ('revision', 'capsule_id', 'run_id', 'status')}
-                    if named:
+                    if show_steps:
                         row['matched_steps'] = matches
                     result['matches'].append(row)
                 except (AnalysisError, OSError):

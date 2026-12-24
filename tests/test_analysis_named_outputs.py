@@ -414,3 +414,46 @@ def test_codex_traces_a_selected_figure_to_its_frozen_input_with_identical_colum
         search=found, selected=selected, graph=frozen, source=source, steps=steps, current=current['revision'],
         export_sha256=record['result_sha256'], final_files_equal=True, history_unchanged=True,
         synthetic=True, model_judgement=False, acceptance=False)))
+
+
+def _grouped_focus_case():
+    inputs = {'x': '部门,实收,预算\nA,4,8\nA,,8\n', 'y': '部门,实收,预算\nA,3,8\nA,5,8\n'}
+    graph = {'graph_id': 'grouped_focus', 'inputs': {k: {'file': k + '.csv', 'type': 'text'} for k in inputs},
+             'nodes': [_node('a', 'table.group', {'csv': 'input.x'}, group='部门', value='实收'),
+                       _node('z', 'table.group', {'csv': 'input.y'}, group='部门', value='实收'),
+                       _node('c1', 'chart.bar', {'groups': 'z.groups'}),
+                       _node('r', 'report.summary', {'groups': 'z.groups'})],
+             'outputs': {'groups': 'z.groups', 'chart': 'c1.svg', 'report': 'r.report'}}
+    return graph, inputs
+
+
+def test_standard_export_points_to_the_group_feeding_all_three_files(analysts, record_property):
+    alice, bob = analysts
+    graph, inputs = _grouped_focus_case()
+    revision = alice.http('save', graph=_json(graph))['revision']
+    capsule = alice.cli('build', revision=revision, inputs=_json(inputs))['capsule_id']
+    record = alice.http('run', capsule=capsule)
+    history = alice.cli('list')
+    ids = dict(capsule=capsule, run=record['run_id'])
+    columns = dict(group='部门', value='实收')
+    match = dict(capsule_id=capsule, revision=revision, run_id=ids['run'], status='succeeded', matched_steps=['z'])
+    searches = {}
+    bundle = alice.cli('export', **ids)
+    for read in (alice.cli, alice.http, alice.mcp):
+        searches[read.__name__] = read('list', **columns)
+        assert read('result', **ids) == record
+        assert read('export', **ids) == bundle
+    assert bob.mcp('list', **columns) == dict(columns, matches=[])
+    assert alice.mcp('show', revision=revision)['graph'] == graph
+    assert alice.cli('list') == history
+    steps = {step['id']: step['outputs'] for step in record['steps']}
+    assert steps['a']['groups'] == [dict(group='A', count=1, sum=4, mean=4)]
+    assert record['result']['groups'] == steps['z']['groups'] == [dict(group='A', count=2, sum=8, mean=4)]
+    files = bundle['files']
+    assert set(files) == {'groups.json', 'chart.svg', 'report.txt'}
+    assert json.loads(files['groups.json']['content']) == steps['z']['groups']
+    assert files['chart.svg']['content'] == steps['c1']['svg']
+    assert files['report.txt']['content'] == steps['r']['report']
+    record_property('standard_group_history', _json(dict(
+        graph=graph, inputs=inputs, searches=searches, record=record, export=bundle, history_unchanged=True)))
+    assert searches == {key: dict(columns, matches=[match]) for key in ('cli', 'http', 'mcp')}

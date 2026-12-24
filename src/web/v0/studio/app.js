@@ -6520,6 +6520,8 @@ const analysisPage = (() => {
         (executed && (record.result_sha256 !== executed.result_sha256 || record.revision !== executed.revision))) {
       throw new Error(L("未收到匹配的完整成功记录。", "No matching complete success record."));
     }
+    const matches = match?.value === run && match.dataset.capsule === capsule && match.dataset.status === "succeeded"
+      ? match.dataset.steps?.split(", ") : undefined;
     if (named) {
       const file = record.files?.["outputs.json"];
       const content = await verifiedContent(file, "application/json");
@@ -6531,8 +6533,6 @@ const analysisPage = (() => {
           Object.keys(outputs).some(key => !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(key))) {
         throw new Error(L("输出与运行记录不符。", "Outputs do not match the run record."));
       }
-      const matches = match?.value === run && match.dataset.capsule === capsule && match.dataset.status === "succeeded"
-        ? match.dataset.steps?.split(", ") : undefined;
       namedOutputs = outputs;
       const picker = field("output-names");
       picker.replaceChildren(...Object.keys(outputs).map(key => new Option(key, key)));
@@ -6548,7 +6548,7 @@ const analysisPage = (() => {
     if (epoch !== state.sessionEpoch) return;
     field("run-id").value = record.run_id;
     notice = ["已读取成功运行的结果。", "Loaded the successful run result."];
-    return {outputs};
+    return {outputs, matches};
   }
 
   async function request(action, args = {}) {
