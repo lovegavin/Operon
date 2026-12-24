@@ -23,7 +23,6 @@ from .plan import (
     _fail,
     build_library_plan,
     import_operator_plans,
-    _plan_files,
     load_plan,
     publish_plan,
     validate_plan,
@@ -125,15 +124,10 @@ def _plan_matches_installed(plan: Mapping[str, Any], library_root: Path) -> None
 
 
 def _already_published(assets_root: Path, plan: Mapping[str, Any]) -> Path | None:
-    plan_id = plan.get("plan_id")
-    for path in _plan_files(assets_root):
-        try:
-            existing = load_plan(path)
-        except AssetError:
-            continue
-        if existing.get("plan_id") == plan_id:
-            return path
-    return None
+    from .inspection import saved_match
+
+    current = saved_match(assets_root, plan["plan_id"])
+    return current[0] if current else None
 
 
 def inject_from_library(assets_root: str | Path, source: str | Path) -> dict[str, Any]:

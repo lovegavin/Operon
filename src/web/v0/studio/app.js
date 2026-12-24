@@ -231,6 +231,9 @@ function resetSessionView() {
   state.editingAssetPlan = null;
   state.editingAssetPlanTarget = null;
   state.savedAssetPlans = [];
+  state.assetPlansIncomplete = false;
+  state.assetListFailed = false;
+  renderPlanListWarning();
   state.assetSavedPlansRequestSeq = (state.assetSavedPlansRequestSeq || 0) + 1;
   state.assetResolving = state.assetUploadBusy = state.assetSaveBusy = state.assetPlanRunBusy = false;
   syncAssetActions();
@@ -8085,7 +8088,17 @@ async function openAssetPlanEditor(plan) {
   if (editor && editor.scrollIntoView) editor.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+function renderPlanListWarning() {
+  const warning = $("#asset-saved-warning");
+  if (!warning) return;
+  warning.hidden = !state.assetPlansIncomplete;
+  warning.textContent = warning.hidden ? "" : L(
+    "计划列表不完整。部分记录无法读取或区分。请核对计划编号，修复后刷新列表。",
+    "The plan list is incomplete. Some records could not be read or distinguished. Check the plan ID and refresh after repair.");
+}
+
 function renderSavedAssetPlanRows() {
+  renderPlanListWarning();
   const host = $("#asset-saved-rows");
   if (!host) return;
   const target = state.savedAssetTarget || assetSavedTarget();
@@ -8100,6 +8113,10 @@ function renderSavedAssetPlanRows() {
   }
   if (!plans.length) {
     syncAssetActions();
+    if (state.assetPlansIncomplete || state.assetListFailed) {
+      host.replaceChildren();
+      return;
+    }
     host.innerHTML = `<p class="asset-empty small">${esc(rootIsAdmin ? L(`${label}下还没有可查看的资产计划。可用上方 01 / 02 步骤生成计划，或把已有计划上传到本根。`, "There are no asset plans to show on this root yet. Use steps 01 / 02 above to create one, or upload an existing plan to this root.") : L(`${label}下还没有你自己的资产计划。可用上方 01 / 02 步骤生成计划，或把已有计划上传到本根。`, "You do not have any asset plans on this root yet. Use steps 01 / 02 above to create one, or upload an existing plan to this root."))}</p>`;
     return;
   }
@@ -8144,7 +8161,13 @@ async function loadSavedAssetPlans(notice = ++state.assetSavedNoticeSeq) {
       const error = document.error || { code: "plan_list_failed", message: "无法读取资产计划" };
       throw Object.assign(new Error(error.message || String(error)), { code: error.code || "plan_list_failed" });
     }
-    state.savedAssetPlans = document.plans || [];
+    if (!Array.isArray(document?.plans) ||
+        ("plans_incomplete" in document && typeof document.plans_incomplete !== "boolean")) {
+      throw new Error("Cannot confirm the saved plan list");
+    }
+    state.assetListFailed = false;
+    state.assetPlansIncomplete = document.plans_incomplete === true;
+    state.savedAssetPlans = document.plans;
     checkListedSelection();
     const total = state.savedAssetPlans.length;
     const plans = total + (total === 1 ? " plan" : " plans");
@@ -8154,6 +8177,8 @@ async function loadSavedAssetPlans(notice = ++state.assetSavedNoticeSeq) {
   } catch (error) {
     if (requestSeq !== state.assetSavedPlansRequestSeq) return;
     state.savedAssetPlans = [];
+    state.assetListFailed = true;
+    state.assetPlansIncomplete = false;
     state.assetCheck = null;
     renderSavedAssetPlanRows();
     if (count) assetMessage(count, ["本根 · 读取失败", "This root · load failed"]);
@@ -8171,6 +8196,10 @@ async function loadSavedAssetPlanById() {
     await loadSavedAssetPlans();
     if (epoch !== state.sessionEpoch) return;
     plan = (state.savedAssetPlans || []).find((row) => String(row.plan_id) === id);
+  }
+  if (!plan && (state.assetPlansIncomplete || state.assetListFailed)) {
+    assetSavedStatus(["无法从当前列表确认此编号。请检查记录并刷新。", "This ID cannot be confirmed from the current list. Check the records and refresh."], true);
+    return;
   }
   if (!plan) { assetSavedStatus([`本根没有编号为 ${id} 的可见计划。`, `No plan with ID ${id} is visible on this root.`], true); return; }
   await openAssetPlanEditor(plan);

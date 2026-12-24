@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import json
 import os
 from pathlib import Path
 import re
@@ -43,36 +44,98 @@ def _read(path, parent):
     return raw
 
 
-def _candidates(data, identifier):
+def _same_publication(previous, path, doc):
+    # Standalone, unowned plans can be published under distinct origin names.
+    other_path, other = previous
+    return (path.parent == other_path.parent and path.name != other_path.name
+            and "created_by" not in doc and "files" not in doc.get("source", {})
+            and all(p.get("origin") and filename == plan._published_name(p, p["origin"])
+                    for filename, p in ((path.name, doc), (other_path.name, other)))
+            and {**doc, "origin": None} == {**other, "origin": None})
+
+
+def _scan(data, identifier=None, *, group_publications=False):
+    """Use the same pinned files for lookup, listing and saved-plan edits."""
+    from . import resolver
+
+    candidates = {}
+    uncertain = set()
+    data = Path(data)
     for directory in (plan.ASSET_PLAN_DIR, plan.PLAN_DIR):
         try:
             files._lstat(data / directory, None)
         except FileNotFoundError:
             continue
         with files._pinned_directory(data, (directory,)) as (folder, fd, _):
-            for name in os.listdir(io_path(folder) if os.name == "nt" else fd):
-                if not plan._PLAN_NAME.fullmatch(name):
+            for name in sorted(os.listdir(io_path(folder) if os.name == "nt" else fd)):
+                if plan._RESOLVED_PLAN_NAME.fullmatch(name):
+                    prefix = name[:-5]
+                elif plan._PLAN_NAME.fullmatch(name):
+                    prefix = name[:-5].rsplit("-", 1)[-1]
+                else:
                     continue
-                suffix = name[:-5].rsplit("-", 1)[-1]
-                if not identifier.startswith(suffix):
+                if identifier is not None and not identifier.startswith(prefix):
                     continue
-                doc = plan.validate_plan(strict_loads(_read(folder / name, fd)))
-                if doc["plan_id"] == identifier:
-                    yield doc
+                path = folder / name
+                try:
+                    raw = strict_loads(_read(path, fd))
+                    doc = resolver.validate_resolved(raw) if resolver.is_resolver_plan(raw) else plan.validate_plan(raw)
+                    # Metadata excluded from the digest must also survive a JSON response.
+                    json.dumps(doc, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                    key = doc["plan_id"]
+                    if not key.startswith(prefix):
+                        raise ValueError
+                except _READ_ERRORS:
+                    uncertain.add(prefix)
+                    continue
+                if key in candidates:
+                    if group_publications and _same_publication(candidates[key], path, doc):
+                        continue
+                    uncertain.add(key)
+                if identifier is None or identifier == key:
+                    candidates[key] = path, doc
+    # A damaged file with a matching short name could hold the same selection.
+    widths = {len(prefix) for prefix in uncertain}
+    for key in list(candidates):
+        if any(key[:n] in uncertain for n in widths):
+            del candidates[key]
+    return candidates, bool(uncertain)
+
+
+def saved_inventory(data, *, group_publications=False):
+    """Return intact, unambiguous plans and a flag without revealing damaged records."""
+    try:
+        records, incomplete = _scan(data, group_publications=group_publications)
+        items = sorted((doc for _, doc in records.values()), key=lambda doc: (doc["created_at"], doc["plan_id"]))
+    except _READ_ERRORS:
+        return [], True
+    return items, incomplete
+
+
+def saved_match(data, identifier):
+    if (not isinstance(identifier, str) or
+            not (_DIGEST.fullmatch(identifier) or re.fullmatch("asp1_[a-f0-9]{32}", identifier))):
+        return None
+    try:
+        records, incomplete = _scan(data, identifier)
+        if not incomplete:
+            return records.get(identifier)
+    except _READ_ERRORS:
+        pass
+    raise AssetError("asset_plan_invalid", "Cannot identify a single intact saved plan")
 
 
 def _selection(data, requested, access):
     try:
-        matches = list(_candidates(data, requested["plan_id"]))
-        if len(matches) > 1:
-            raise ValueError
-    except _READ_ERRORS:
+        match = saved_match(data, requested["plan_id"])
+    except AssetError:
         raise AnalysisError("asset_plan_invalid", "Cannot identify a single intact saved plan") from None
-    if not matches or not access.allows(matches[0]):
+    if not match or not access.allows(match[1]):
         raise AnalysisError("asset_plan_not_found", "No saved asset plan with this ID is available") from None
-    if reference(matches[0]) != requested:
+    document = match[1]
+    if reference(document) != requested:
         raise AnalysisError("asset_plan_changed", "Reload the saved plan before checking its assets")
-    return matches[0]
+    return document
 
 
 def _stamp(path):

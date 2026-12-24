@@ -319,14 +319,15 @@ def test_codex_builds_then_recovers_after_admin_supplies_asset(gateway, tmp_path
     assert cli("analysis", "export", "--capsule", capsule, "--run", record["run_id"]) == export
 
 
-def _ask(config, directory, prompt, record_property):
+def _ask(config, directory, prompt, record_property, *, verify_plans=False):
     directory.mkdir()
     token = config["headers"]["Authorization"].removeprefix("Bearer ")
     model = os.environ["OPERON_TEST_CODEX_MODEL"]
     # Only the temporary loopback gateway with synthetic data may run unattended.
     if not re.fullmatch(r"http://127\.0\.0\.1:\d+/mcp", config["url"]):
         pytest.fail("Model tests require the temporary loopback gateway", pytrace=False)
-    tools = ["analysis__" + verb for verb in ("discover", "group", "list", "result", "export")]
+    tools = (["asset__list", "analysis__verify_assets"] if verify_plans else
+             ["analysis__" + verb for verb in ("discover", "group", "list", "result", "export")])
     cmd = [CODEX, "exec", "--json", "--ephemeral", "--ignore-user-config",
            *(["--model", model] if model != "default" else []),
            "--disable", "memories", "--disable", "plugins", "--disable", "shell_tool", "--no-subagents",

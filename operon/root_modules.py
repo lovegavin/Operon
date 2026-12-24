@@ -483,13 +483,13 @@ def _asset_access(ctx, *, create=False):
 
 
 def _visible_plans(ctx):
-    from .assets import plan as plan_lib
+    from .assets.inspection import saved_inventory
 
-    documents = plan_lib.list_plans(ctx["data"])
+    documents, incomplete = saved_inventory(ctx["data"])
     if not documents:
-        return []
+        return [], incomplete
     access = None if _ctx_admin(ctx) else _asset_access(ctx)
-    return [doc for doc in documents if access is None or access.allows(doc)]
+    return [doc for doc in documents if access is None or access.allows(doc)], incomplete
 
 
 def _materialized_asset_rows(data: Path) -> list[dict[str, Any]]:
@@ -501,7 +501,7 @@ def _asset_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     data = ctx["data"]
     assets = len(_entry_names(data / "assets"))
     try:
-        plans = len(_visible_plans(ctx))
+        documents, incomplete = _visible_plans(ctx)
         store = blob_store.summary(data)
         materialized = _materialized_asset_rows(data)
     except blob_store.BlobStoreError as error:
@@ -509,7 +509,8 @@ def _asset_status(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     except AssetError as error:
         return failure("asset", "status", getattr(error, "code", "asset_index_invalid"), str(error))
     return success(
-        "asset", "status", plans=plans, assets=assets,
+        "asset", "status", plans=len(documents), assets=assets,
+        **({"plans_incomplete": True} if incomplete else {}),
         **({"plans_root": str(data / "plans"), "assets_root": str(data / "assets")} if _ctx_admin(ctx) else {}),
         store_assets=store["assets"], blobs=store["blobs"], store_bytes=store["bytes"],
         materialized=len(materialized),
@@ -523,7 +524,7 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     try:
         from .assets.inspection import reference
 
-        documents = _visible_plans(ctx)
+        documents, incomplete = _visible_plans(ctx)
         plans = [doc["plan_id"] + ".json" for doc in documents]
         refs = [reference(doc) for doc in documents if not doc["plan_id"].startswith("asp1_")]
         stored = blob_store.list_assets(data)
@@ -538,7 +539,7 @@ def _asset_list(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
     except AssetError as error:
         return failure("asset", "list", getattr(error, "code", "asset_index_invalid"), str(error))
     return success("asset", "list", plans=plans, verification_refs=refs, assets=assets,
-                   store=stored, materialized=materialized)
+                   store=stored, materialized=materialized, **({"plans_incomplete": True} if incomplete else {}))
 
 
 def _asset_add(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
@@ -565,7 +566,8 @@ def _asset_remove(payload: Mapping[str, Any], ctx: Mapping[str, Any]) -> dict:
 
 def _table_asset_plan(ctx, payload, *, names=None, capsule=None):
     from .analysis import AnalysisError, Workspace
-    from .assets.plan import finalize_plan, load_plan, publish_plan
+    from .assets.inspection import saved_match
+    from .assets.plan import finalize_plan, publish_plan
 
     try:
         persist = payload.get("save", False)
@@ -584,8 +586,11 @@ def _table_asset_plan(ctx, payload, *, names=None, capsule=None):
             document = finalize_plan({**document, "created_by": current.creator()})
             origin = {"kind": "capsule", "name": capsule} if capsule else {"kind": "library", "name": "tables"}
             path = publish_plan(ctx["data"], document, origin=origin, publisher=access.username)
-            document = load_plan(path)
-            if document["created_by"] != current.creator():
+            record = saved_match(ctx["data"], document["plan_id"])
+            if not record or record[0] != path:
+                raise AssetError("asset_plan_changed", "Saved selection changed during extraction")
+            document = record[1]
+            if document.get("created_by") != current.creator():
                 raise AssetError("permission_denied", "This selection belongs to another account")
             detail["plan_path"] = str(path)
         return success("asset", "resolve", plan=document, plan_id=document["plan_id"],

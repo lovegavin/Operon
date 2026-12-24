@@ -341,14 +341,14 @@ WORKER = DEPLOY + r"""
                          indirect=True, ids=["queued", "linked", "sealed", "failed"])
 def test_recover_deployment_from_other_process_without_retry(published, live_studio, tmp_path, record_property):
     import httpx
-    from operon.assets import saved
+    from operon.assets.inspection import saved_match
     from test_deployment_recovery import stopped_worker
 
     observations, resume, accounts, url = live_studio
     first = observations.get(timeout=45)
     assert first.get("probe") == "prepared", first
     data = accounts.data_root
-    (_, document), = saved._matches(data, first["planId"])
+    _, document = saved_match(data, first["planId"])
     with httpx.Client(base_url=url, trust_env=False) as web:
         token = web.post("/api/auth/login", json={"account": "owner", "password": "Owner-Test-12345"}
                          ).raise_for_status().json()["token"]

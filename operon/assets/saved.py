@@ -84,11 +84,14 @@ def _write(path, document, *, create):
 
 
 def persist_resolved(data, document):
+    from .inspection import saved_match
+
     checked = resolver.validate_resolved(document)
     path = Path(data) / plan.PLAN_DIR / (checked["plan_id"] + ".json")
     with plan._exclusive(data):
-        if path.exists():
-            current = plan.load_any_plan(path)
+        match = saved_match(data, checked["plan_id"])
+        if match:
+            path, current = match
             if any(current.get(key) != checked.get(key)
                    for key in ("created_by", "capsule_id", "plan_id", "content_sha256", "entries", "unresolved")):
                 raise AssetError("asset_plan_exists", "A different selection already uses this plan id")
@@ -105,22 +108,14 @@ def bind_resolved(document, creator):
     return resolver.validate_resolved({**document, "created_by": creator, "plan_id": identifier})
 
 
-def _matches(data, identifier):
-    for path in plan._plan_files(data):
-        try:
-            document = plan.load_any_plan(path)
-        except (AssetError, FileNotFoundError, UnicodeError):
-            continue
-        if document["plan_id"] == identifier:
-            yield path, document
-
-
 def save_plan(data, document, access, *, upload=False, allow_new=False):
+    from .inspection import saved_match
+
     data = Path(data)
     identifier = document.get("plan_id")
     if not isinstance(identifier, str) or not identifier:
         raise AssetError("asset_plan_invalid", "A plan must carry its plan_id")
-    target, existing = next(_matches(data, identifier), (None, None))
+    target, existing = saved_match(data, identifier) or (None, None)
     if existing is None:
         if upload or allow_new:
             return import_plan(data, document, access)
@@ -134,25 +129,32 @@ def save_plan(data, document, access, *, upload=False, allow_new=False):
     return edit_plan(data, target, document, existing)
 
 
-def delete_plan(data, identifier, access):
+def _remove(data, path, identifier):
     from .install import forget_readiness
 
+    if os.name == "nt":
+        mode = stat.S_IMODE(path.stat().st_mode)
+        path.chmod(mode | stat.S_IWRITE)
+    try:
+        path.unlink()
+    finally:
+        if os.name == "nt" and path.exists():
+            path.chmod(mode)
+    forget_readiness(data, identifier)
+
+
+def delete_plan(data, identifier, access):
+    from .inspection import saved_match
+
     with plan._exclusive(data):
-        matches = list(_matches(data, identifier))
-        if any(not access.allows(doc) for _, doc in matches):
+        record = saved_match(data, identifier)
+        if not record:
+            return 0
+        path, document = record
+        if not access.allows(document):
             raise AssetError("permission_denied", "You may only delete your own asset plans")
-        for path, _ in matches:
-            if os.name == "nt":
-                mode = stat.S_IMODE(path.stat().st_mode)
-                path.chmod(mode | stat.S_IWRITE)
-            try:
-                path.unlink()
-            finally:
-                if os.name == "nt" and path.exists():
-                    path.chmod(mode)
-        if matches:
-            forget_readiness(data, identifier)
-    return len(matches)
+        _remove(data, path, identifier)
+    return 1
 
 
 def validate_upload(document):
@@ -164,6 +166,8 @@ def validate_upload(document):
 
 def import_plan(data, document, access):
     """Import as a new local plan, never an implicit edit of another selection."""
+    from .inspection import saved_match
+
     data = Path(data)
     resolved = resolver.is_resolver_plan(document)
     validate_upload(document)
@@ -177,13 +181,14 @@ def import_plan(data, document, access):
     directory = plan.PLAN_DIR if resolved else plan.ASSET_PLAN_DIR
     target = data / directory / (checked["plan_id"] + ".json")
     with plan._exclusive(data):
-        if any(_matches(data, checked["plan_id"])):
+        if saved_match(data, checked["plan_id"]):
             raise AssetError("asset_plan_exists", "This plan is already saved")
         _write(target, checked, create=True)
     return checked
 
 
 def edit_plan(data, target, document, existing):
+    from .inspection import saved_match
     from .install import forget_readiness
 
     check_artifact_fields(document)
@@ -197,7 +202,7 @@ def edit_plan(data, target, document, existing):
     if "origin" in existing:
         checked["origin"] = existing["origin"]
     with plan._exclusive(data):
-        if not target.is_file() or plan.load_any_plan(target) != existing:
+        if saved_match(data, existing["plan_id"]) != (target, existing):
             raise AssetError("asset_plan_changed", "Reload the plan before saving")
         _write(target, checked, create=False)
         forget_readiness(data, checked["plan_id"])

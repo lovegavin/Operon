@@ -3872,15 +3872,16 @@ class RootApp:
     def _remote_asset_plan_list(self, params):
         _, record = self._remote_session_account(params)
         from .assets import plan as asset_plan
+        from .assets.inspection import saved_inventory
 
         access = saved_assets.PlanAccess(self.accounts, record, root_state.root_fingerprint(self.root) or "")
-        plans = asset_plan.list_plans(Path(self.data))
+        plans, incomplete = saved_inventory(Path(self.data))
         plans = [
             {**plan, **asset_plan.completeness(plan)}
             for plan in plans
             if access.allows(plan)
         ]
-        return {"plans": plans}
+        return {"plans": plans, **({"plans_incomplete": True} if incomplete else {})}
 
     def _remote_file_list(self, params):
         self._remote_session_account(params, admin=True)
@@ -3950,24 +3951,40 @@ class RootApp:
             (validate_resolved if is_resolver_plan(plan) else validate_plan)(plan)
         except AssetError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error
-        folder = Path(self.data) / "asset-plans"
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / ("remote-" + uuid.uuid4().hex + ".json")
-        path.write_text(json.dumps(plan, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+
+        from .analysis import AnalysisError
+        from .analysis_files import _pinned_directory
+
         try:
-            return deploy_assets(
-                Path(self.data),
-                plan=str(path),
-                account=record,
-                fetched_dir=fetched_dir or None,
-                mode=mode,
-                max_bytes=params.get("max_bytes"),
-                budget_bytes=params.get("budget_bytes"),
-                force=bool(params.get("force")),
-                dry_run=False,
-                record_sha256=bool(params.get("allow_unverified")),
-                on_progress=progress,
-            )
+            with _pinned_directory(Path(self.data), ("asset-plans",), create=True) as (folder, fd, verify):
+                # In-flight materials are never saved selections, even during a failed deployment.
+                path = folder / (".remote-" + uuid.uuid4().hex + ".json")
+                base = {} if os.name == "nt" else {"dir_fd": fd}
+                name = path if os.name == "nt" else path.name
+                handle = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, **base)
+                try:
+                    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                        json.dump(plan, stream, ensure_ascii=False, sort_keys=True)
+                    verify()
+                    result = deploy_assets(
+                        Path(self.data),
+                        plan=str(path),
+                        account=record,
+                        fetched_dir=fetched_dir or None,
+                        mode=mode,
+                        max_bytes=params.get("max_bytes"),
+                        budget_bytes=params.get("budget_bytes"),
+                        force=bool(params.get("force")),
+                        dry_run=False,
+                        record_sha256=bool(params.get("allow_unverified")),
+                        on_progress=progress,
+                    )
+                finally:
+                    os.unlink(name, **base)
+                result.pop("plan_path", None)
+                return result
+        except AnalysisError:
+            raise CLIError("asset_plan_invalid", "Cannot access the plan directory", EXIT_TARGET) from None
         except LibraryError as error:
             raise CLIError(error.code, str(error), EXIT_TARGET) from error
         except (OSError, ValueError) as error:

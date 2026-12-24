@@ -1447,7 +1447,7 @@
       "name": "asset.list",
       "owner": "asset",
       "kind": "query",
-      "description": "List stored assets and visible saved plans. Each verification_refs pair identifies one saved plan and its current contents for analysis.verify-assets. Listing alone does not check installed bytes.",
+      "description": "List stored assets and visible saved plans. Each verification_refs pair identifies one saved plan and its current contents for analysis.verify-assets. Listing alone does not check installed bytes. If plans_incomplete is true, some records could not be read or distinguished. Never infer a unique match from a partial list or several candidates. Ask for an explicit plan ID first.",
       "args": [
         {
           "name": "plans",

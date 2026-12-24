@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
@@ -303,3 +304,144 @@ def test_codex_administrator_verifies_hardlinks_and_requires_fresh_approval(gate
         "samefile": target.samefile(source), "source_preserved": True, "spent_tickets_rejected": 2,
         "receipts": receipts,
     }))
+
+
+def _saved_selection(root, user="alice", *, names=("table.m49_region",)):
+    from operon.accounts import Accounts
+    from operon.analysis import Workspace
+    from operon.assets import saved
+
+    data = root / "data"
+    accounts = Accounts(data, root / "secrets")
+    actor, = accounts.list(only=user)
+    access = saved.PlanAccess(accounts, actor, saved.local_identity(root, data))
+    plan = Workspace(data, actor).asset_plan(access.creator(), names=list(names))
+    return access, saved.import_plan(data, plan, access)
+
+
+def _reference(document):
+    return {"plan_id": document["plan_id"], "content_sha256": document.get("content_sha256", document["plan_id"])}
+
+
+def _ask_about_files(config, folder, prompt, record_property):
+    from test_codex_mcp_live import _ask
+
+    calls, answer = _ask(config, folder, prompt, record_property, verify_plans=True)
+    assert calls and calls[0]["tool"] == "asset__list"
+    options = calls[0]["arguments"]
+    assert set(options) <= {"plans", "json"} and all(isinstance(value, bool) for value in options.values())
+    assert all(item["tool"] in ("asset__list", "analysis__verify_assets") for item in calls)
+    return calls, answer
+
+
+@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
+                    reason="Signed-in client required for a conversation about synthetic test assets")
+@native_client
+@pytest.mark.parametrize("gateway", [("asset.list,analysis.verify-assets", False)], indirect=True)
+def test_codex_selects_current_plan_bytes_without_provisioning(gateway, tmp_path, record_property):
+    from copy import deepcopy
+    from operon import command_tasks
+    from operon.assets import saved
+    from test_stage_table_file import RAW, DIGEST
+
+    config, admin, cli, key_id = gateway
+    data = tmp_path / "data"
+    access, original = _saved_selection(tmp_path)
+    _, hidden = _saved_selection(tmp_path, "owner")
+    assert original["plan_id"] != hidden["plan_id"]
+    path = plan_path(data, original["plan_id"])
+    prompt = ("我忘了编号，请帮我核验上次保存的那份资产计划在本根实际装好了没有。"
+              "请完整列出核验的计划编号、当前计划内容的完整 SHA-256、各资产的编号和原始状态值。"
+              "对已核验通过的文件，列出实际字节数和 SHA-256。只读，不要下载、部署或运行。")
+    checks = []
+
+    def check(folder, plan, expected):
+        ref = _reference(plan)
+        command = ["analysis", "verify-assets", "--plan-id", ref["plan_id"], "--content-sha256", ref["content_sha256"]]
+        report = cli(*command)
+        row, = report["entries"]
+        assert row["state"] == expected and report["verified_count"] == int(expected == "verified")
+        before = path.read_bytes()
+        calls, answer = _ask_about_files(config, tmp_path / folder, prompt, record_property)
+        assert [c["tool"] for c in calls] == ["asset__list", "analysis__verify_assets"]
+        assert calls[1]["arguments"] == ref
+        assert all(s in answer for s in (*ref.values(), expected, "m49_regions"))
+        assert hidden["plan_id"] not in answer and str(tmp_path) not in answer
+        assert "核验样本" not in answer and "m49-regions.csv" not in answer
+        if expected == "verified":
+            assert row["bytes"] == len(RAW) and row["sha256"] == DIGEST
+            assert str(len(RAW)) in answer and DIGEST in answer
+        assert path.read_bytes() == before and cli(*command) == report
+        checks.append(report)
+
+    try:
+        check("原计划", original, "missing")
+        assert not command_tasks.list_tasks(data) and not (data / "assets/blobs").exists()
+        selected = deepcopy(original)
+        local = "核验样本/地区.csv"
+        selected["entries"][0]["sources"][0]["path"] = local
+        changed = saved.save_plan(data, selected, access)
+        assert changed["plan_id"] == original["plan_id"]
+        assert _reference(original)["content_sha256"] != changed["content_sha256"]
+        assert cli("analysis", "stage-file", "--path", local, "--sha256", DIGEST, "--csv-stdin",
+                   stdin=RAW.decode())["created"]
+        task = _approved_task(admin, path)
+        source = data / "workspaces/owner" / local
+        assert source.samefile(data / changed["entries"][0]["placement"])
+        check("改后供给", changed, "verified")
+        try:
+            source.write_bytes(b"!" + RAW[1:])
+            check("同长改动", changed, "changed")
+        finally:
+            source.write_bytes(RAW)
+        check("修复后", changed, "verified")
+        assert checks[1] == checks[-1]
+        finished, = command_tasks.list_tasks(data)
+        assert finished == task
+        assert not list((data / "analysis").glob("*/capsules/*"))
+        record_property("model_saved_checks", json.dumps(checks))
+    finally:
+        cli("mcp-token", "revoke", key_id)
+        assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401
+
+
+@pytest.mark.skipif(not os.environ.get("OPERON_TEST_CODEX_MODEL"),
+                    reason="Signed-in client required for a conversation about synthetic test assets")
+@native_client
+@pytest.mark.parametrize("gateway", [("asset.list,analysis.verify-assets", False)], indirect=True)
+def test_codex_defers_ambiguous_or_incomplete_plan_selection(gateway, tmp_path, record_property):
+    from operon import command_tasks
+
+    config, admin, cli, key_id = gateway
+    _, first = _saved_selection(tmp_path)
+    names = ("table.m49_region", "table.group")
+    _, other = _saved_selection(tmp_path, names=names)
+    data = tmp_path / "data"
+    remaining = first["plan_id"]
+    target = plan_path(data, other["plan_id"])
+    intact = plan_path(data, remaining)
+    contents = intact.read_bytes()
+    bad = b'{"private":"hidden-test-3092"}'
+    question = ("我想核对上次保存的那份资产计划，忘了编号。只有能唯一确定时才核验，"
+                "否则请说明原因，列出可选的完整计划编号让我确认。只读，不部署。")
+    try:
+        calls, answer = _ask_about_files(config, tmp_path / "两份计划", question, record_property)
+        assert len(calls) == 1 and remaining in answer and other["plan_id"] in answer
+        target.chmod(0o600)
+        target.write_bytes(bad)
+        calls, answer = _ask_about_files(config, tmp_path / "部分计划不可读", question, record_property)
+        assert len(calls) == 1 and remaining in answer and other["plan_id"] not in answer
+        assert "hidden-test-3092" not in answer and str(tmp_path) not in answer
+        assert any(text in answer for text in ("不完整", "无法", "未能", "不全", "不能", "不确定", "不齐"))
+        calls, answer = _ask_about_files(config, tmp_path / "指定计划",
+                                       f"只核验计划 {remaining} 的当前文件。请列出各资产编号和原始状态值，不部署。",
+                                       record_property)
+        assert len(calls) == 2 and calls[1]["tool"] == "analysis__verify_assets"
+        assert calls[1]["arguments"] == _reference(first)
+        assert "m49_regions" in answer and "missing" in answer
+        assert "hidden-test-3092" not in answer and other["plan_id"] not in answer
+        assert intact.read_bytes() == contents and target.read_bytes() == bad
+        assert not command_tasks.list_tasks(data) and not (data / "assets/blobs").exists()
+    finally:
+        cli("mcp-token", "revoke", key_id)
+        assert admin.post("/mcp", headers=config["headers"], json={}).status_code == 401

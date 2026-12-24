@@ -8,7 +8,6 @@ import json
 import os
 import platform
 import re
-import stat
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -70,28 +69,12 @@ def _timestamp() -> str:
 
 
 def plan_path(assets_root: str | os.PathLike[str], plan_id: str) -> Path:
-    """Resolve a published plan, preferring the canonical directory.
-
-    plans/ keeps working for stores published before the asset-plans
-    directory existed; new writes never use it.
-    """
+    """Locate a unique saved plan or return the full name for a new one."""
+    from .inspection import saved_match
 
     ident = _hex(plan_id, "plan_id")
-    root = Path(assets_root)
-    for directory in (ASSET_PLAN_DIR, PLAN_DIR):
-        folder = root / directory
-        candidate = folder / f"{ident}.json"
-        if candidate.is_file():
-            return candidate
-        if not folder.is_dir():
-            continue
-        # Published files carry an origin prefix; accept both the current
-        # 16-hex form and the earlier 12-hex form so stores stay readable.
-        for width in (16, 12):
-            prefixed = sorted(folder.glob(f"*-{ident[:width]}.json"))
-            if prefixed:
-                return prefixed[0]
-    return root / ASSET_PLAN_DIR / f"{ident}.json"
+    record = saved_match(assets_root, ident)
+    return record[0] if record else Path(assets_root) / ASSET_PLAN_DIR / f"{ident}.json"
 
 
 def _slug(value: Any, fallback: str = "plan") -> str:
@@ -1129,18 +1112,19 @@ def load_any_plan(path: str | os.PathLike[str]) -> dict[str, Any]:
 def resolve_plan(assets_root: str | os.PathLike[str], reference: str) -> dict[str, Any]:
     """Load a published plan by file path, file name, or plan id."""
 
-    candidate = Path(reference)
-    if candidate.is_file():
-        return load_plan(candidate)
-    for path in _plan_files(assets_root):
-        if path.name == reference or path.stem == reference:
-            return load_plan(path)
-        try:
-            plan = load_plan(path)
-        except AssetError:
-            continue
-        if plan.get("plan_id") == reference:
-            return plan
+    if isinstance(reference, str) and re.fullmatch("[0-9a-f]{64}", reference):
+        from .inspection import saved_match
+
+        record = saved_match(assets_root, reference)
+        if record:
+            return record[1]
+    else:
+        candidate = Path(reference)
+        if candidate.is_file():
+            return load_plan(candidate)
+        for path in _plan_files(assets_root):
+            if path.name == reference or path.stem == reference:
+                return load_plan(path)
     raise _fail(f"no published plan matches {reference}", "asset_plan_missing")
 
 
@@ -1160,24 +1144,23 @@ def publish_plan(assets_root: str | os.PathLike[str], plan: Mapping[str, Any], *
     record = plan_origin(plan, provided or None)
     directory = root / ASSET_PLAN_DIR
     with _exclusive(root):
-        directory.mkdir(parents=True, exist_ok=True)
+        from .inspection import saved_match
+
         target = directory / _published_name(plan, record)
-        if "files" in plan["source"]:
-            # An uploaded selection may already exist under the full identifier.
-            for candidate in (directory / (plan["plan_id"] + ".json"), target):
-                if candidate.is_file():
-                    existing = load_plan(candidate)
-                    if any(existing.get(field) != plan.get(field)
-                           for field in ("plan_id", "created_by", "operators", "source", "capsule_id")):
-                        raise _fail("Saved selection does not match its origin", "asset_plan_exists")
-                    return candidate
-        if target.is_file():
-            try:
-                existing = load_plan(target)
-            except AssetError:
-                existing = None
-            if existing is not None and existing.get("plan_id") == plan["plan_id"]:
+        bound = "files" in plan["source"] or "created_by" in plan
+        if bound:
+            match = saved_match(root, plan["plan_id"])
+            if match:
+                candidate, existing = match
+                if any(existing.get(field) != plan.get(field)
+                       for field in ("plan_id", "created_by", "operators", "source", "capsule_id")):
+                    raise _fail("Saved selection does not match its origin", "asset_plan_exists")
+                return candidate
+        directory.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(target):
+            if not bound and target.is_file() and load_plan(target)["plan_id"] == plan["plan_id"]:
                 return target
+            raise _fail("This file name already belongs to another selection", "asset_plan_exists")
         document = dict(plan)
         document["origin"] = record
         payload = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
@@ -1188,11 +1171,8 @@ def publish_plan(assets_root: str | os.PathLike[str], plan: Mapping[str, Any], *
                 stream.flush()
                 os.fsync(stream.fileno())
             os.chmod(temporary, 0o444)
-            if target.exists():
-                # Windows refuses to replace a read-only file; POSIX does not
-                # care, so clearing the bits first is safe on both platforms.
-                with contextlib.suppress(OSError):
-                    os.chmod(target, 0o666)
+            if os.path.lexists(target):
+                raise _fail("The saved selection changed during publication", "asset_plan_exists")
             os.replace(temporary, target)
             os.chmod(target, 0o444)
         except BaseException:
@@ -1220,14 +1200,9 @@ def _plan_files(assets_root: str | os.PathLike[str]) -> list[Path]:
 
 
 def list_plans(assets_root: str | os.PathLike[str]) -> list[dict[str, Any]]:
-    plans: dict[str, dict[str, Any]] = {}
-    for path in _plan_files(assets_root):
-        try:
-            plan = load_any_plan(path)
-        except AssetError:
-            continue
-        plans.setdefault(plan["plan_id"], plan)
-    return [plans[key] for key in sorted(plans, key=lambda key: (plans[key]["created_at"], key))]
+    from .inspection import saved_inventory
+
+    return saved_inventory(assets_root, group_publications=True)[0]
 
 
 def completeness(plan: Mapping[str, Any]) -> dict[str, Any]:
@@ -1245,21 +1220,17 @@ def completeness(plan: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def remove_plan(assets_root: str | os.PathLike[str], plan_id: str) -> bool:
+    from .inspection import saved_match
+    from .saved import _remove
+
     _hex(plan_id, "plan_id")
     root = Path(assets_root)
-    removed = False
     with _exclusive(root):
-        for target in _plan_files(root):
-            try:
-                document = json.loads(target.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            if document.get("plan_id") != plan_id:
-                continue
-            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
-            target.unlink()
-            removed = True
-    return removed
+        record = saved_match(root, plan_id)
+        if not record:
+            return False
+        _remove(root, record[0], plan_id)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1842,8 +1813,10 @@ def execute_assets(args) -> int:
         print(json.dumps({"plan_id": plan["plan_id"], "path": str(path)}, indent=2))
         return None
     if plan_action == "list":
-        plans = list_plans(_store_root(args))
-        print(json.dumps({"count": len(plans),
+        from .inspection import saved_inventory
+
+        plans, incomplete = saved_inventory(_store_root(args))
+        print(json.dumps({"count": len(plans), **({"plans_incomplete": True} if incomplete else {}),
                           "plans": [{"plan_id": p["plan_id"], "created_at": p["created_at"],
                                      "entries": len(p["entries"])} for p in plans]},
                          ensure_ascii=False, indent=2))

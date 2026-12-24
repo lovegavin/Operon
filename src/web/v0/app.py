@@ -1068,9 +1068,12 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             except RemoteError as error:
                 raise ApiError(getattr(error, "code", "remote_error"), str(getattr(error, "message", error))) from None
             plans = result.get("plans") or []
+            incomplete = result.get("plans_incomplete") is True
         else:
+            from operon.assets.inspection import saved_inventory
+
             local_access = _plan_access(principal)
-            plans = asset_plan.list_plans(root_path / "data")
+            plans, incomplete = await run_in_threadpool(saved_inventory, data_dir(root_path))
         decorated: list[dict[str, Any]] = []
         for item in plans:
             if not isinstance(item, dict):
@@ -1087,7 +1090,8 @@ def create_app(root: Path | str | None = None, *, releases_dir: Path | str | Non
             row["owner"] = owner
             row["can_manage"] = True  # visibility == editability for asset plans
             decorated.append(row)
-        return {"schema": "asset-plans/1", "ok": True, "plans": decorated}
+        return {"schema": "asset-plans/1", "ok": True, "plans": decorated,
+                **({"plans_incomplete": True} if incomplete else {})}
 
     @app.get("/api/asset-files")
     async def asset_files(request: Request, target: str = "local", path: str = "") -> dict[str, Any]:
